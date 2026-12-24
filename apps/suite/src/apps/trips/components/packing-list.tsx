@@ -89,7 +89,7 @@ export function PackingList({
           <Input
             ref={input}
             aria-label="Add to the packing list"
-            placeholder="Passport"
+            placeholder="Add something to pack"
             autoComplete="off"
             enterKeyHint="done"
             maxLength={MAX_ITEM}

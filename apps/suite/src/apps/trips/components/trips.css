@@ -302,8 +302,11 @@
 .tr-days + .tr-notes {
   margin-top: 24px;
 }
-.tr-map {
+.tr-dialog.tr-map {
   max-width: min(calc(100vw - 32px), 720px);
+}
+.tr-map .pl-map[data-embedded] .pl-map-frame {
+  height: clamp(220px, 38dvh, 360px);
 }
 .tr-stops {
   display: grid;
@@ -559,6 +562,8 @@
 .tr-dialog {
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
+  /* A field reached with the keyboard stops above the buttons. */
+  scroll-padding-bottom: 88px;
 }
 .tr-form,
 .tr-field {
@@ -664,7 +669,8 @@
   gap: 8px;
   margin-bottom: calc(-1 * var(--tr-dialog-edge, 24px));
   padding-block: 12px;
-  background: var(--tr-dialog-surface, var(--background));
+  border-top: 1px solid var(--border);
+  background: var(--background);
 }
 .tr-found {
   display: grid;

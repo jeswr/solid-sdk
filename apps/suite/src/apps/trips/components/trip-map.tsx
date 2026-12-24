@@ -125,6 +125,7 @@ export default function TripMap({
                 <li key={query}>
                   {at ? (
                     <button
+                      data-slot="plain"
                       type="button"
                       aria-pressed={selected === query}
                       onClick={() => setSelected(query)}
