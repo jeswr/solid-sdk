@@ -23,7 +23,7 @@ export function useHeadingTitle(suffix: string | undefined, pathname: string): v
       // While something is selected or loading, the title stays as it was.
       if (found?.dataset.pageTitle === "off") return;
       const heading = found?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-      if (heading === (shown ?? "")) return;
+      if (heading === shown) return;
       shown = heading;
       setDocumentTitle(
         !heading || suffix.startsWith(`${heading} ·`) ? suffix : `${heading} · ${suffix}`,

@@ -23,7 +23,7 @@ afterEach(() => {
 it("names the tab after the heading, also when that comes or changes later", async () => {
   history.pushState(null, "", "/drive/f/a");
   const view = render(<Page path="/drive/f/a" suffix={drive} />);
-  expect(document.title).toBe("Before");
+  expect(document.title).toBe(drive);
   view.rerender(<Page path="/drive/f/a" suffix={drive} heading="Harbour Map" />);
   await pause();
   expect(document.title).toBe("Harbour Map · Drive · Solid Suite");

@@ -503,7 +503,7 @@ export function DeckEditor({
       editor
       sidebar={null}
       context={
-        <div className="sld-name">
+        <div className="sld-name" data-undo-scope="native">
           <IconButton label="All presentations" variant="ghost" size="icon-sm" onClick={onBack}>
             <ArrowLeft aria-hidden="true" size={20} />
           </IconButton>
@@ -535,7 +535,7 @@ export function DeckEditor({
         </div>
       }
       actions={
-        <div className="sld-actions">
+        <div className="sld-actions" data-undo-scope="native">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="sm" className="sld-file" aria-label="File">

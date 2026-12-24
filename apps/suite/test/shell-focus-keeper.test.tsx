@@ -154,9 +154,10 @@ it("skips what is hidden, inert or disabled", async () => {
 it("gives focus back to a control that was only busy", async () => {
   const button = get("new") as HTMLButtonElement;
   button.focus();
-  button.disabled = true;
-  // Browsers drop focus from a disabled control; jsdom does not.
+  // Browsers drop focus from a disabled control; jsdom does not, nor lets it be blurred then.
   button.blur();
+  button.disabled = true;
+  expect(focused()).toBe("BODY");
   await settle();
   button.disabled = false;
   await settle();
@@ -381,4 +382,52 @@ it("does not take a heading in an editor for the page's", async () => {
   go("/publish");
   pageMoved();
   expect(focused()).toBe("title");
+});
+it("does not take a renumbered Remove for the one that went", async () => {
+  const pictures = (left: number) =>
+    Array.from(
+      { length: left },
+      (_, at) =>
+        `<li id="picture-${at}"><button aria-label="Remove image ${at + 1}"></button></li>`,
+    ).join("");
+  draw(`<h1 id="title">Note</h1><ul id="pictures">${pictures(3)}</ul>`);
+  document.querySelector<HTMLElement>("#pictures button")?.focus();
+  get("pictures").innerHTML = pictures(2);
+  await settle();
+  expect(focused()).toBe("picture-0");
+});
+it("gives focus back once a whole form is no longer busy", async () => {
+  draw(
+    `<h1 id="title">Group</h1><fieldset id="form"><input id="name"><button id="save">Save</button></fieldset>`,
+  );
+  const [form, save] = [get("form") as HTMLFieldSetElement, get("save") as HTMLButtonElement];
+  const busy = async (after: () => void = () => {}) => {
+    save.focus();
+    // jsdom only drops focus from a control that is not disabled yet.
+    save.blur();
+    form.disabled = true;
+    expect(focused()).toBe("BODY");
+    await settle();
+    form.disabled = false;
+    after();
+    await settle();
+  };
+  await busy();
+  expect(focused()).toBe("save");
+  // Saved: there is nothing more to save.
+  await busy(() => {
+    save.disabled = true;
+  });
+  expect(focused()).toBe("name");
+});
+it("leaves the page where Page Down took it", async () => {
+  const scroll = vi.fn();
+  HTMLElement.prototype.scrollIntoView = scroll;
+  get("more-b").focus();
+  fireEvent.keyDown(get("more-b"), { key: "PageDown" });
+  get("row-b").remove();
+  await settle();
+  expect(focused()).toBe("more-c");
+  expect(scroll).not.toHaveBeenCalled();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });

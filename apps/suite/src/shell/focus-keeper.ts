@@ -22,7 +22,7 @@ const TYPED = 'input, textarea, select, [contenteditable="true"]';
 /** Buttons that act at once. A menu's button only opens it. */
 const ACTS = "button:not([aria-haspopup]), [role='button']:not([aria-haspopup])";
 const REMOVES =
-  /^(remove|delete|discard|clear|take|leave|revoke|stop|cancel|unpin|unlike|archive|undo|×|✕)\b/i;
+  /^((remove|delete|discard|clear|take|leave|revoke|unpin|unlike|archive|undo)\b|[×✕])/i;
 const REMEMBERED = 20;
 /** Long enough for an app's own timers and frames to have put focus somewhere. */
 const SETTLE_MS = 50;
@@ -132,9 +132,12 @@ export function keepFocus(): () => void {
   const twin = (signature: string | undefined) => {
     if (signature === undefined) return undefined;
     const main = document.querySelector("main");
-    // In a list without rows, another item's "Remove" looks the same.
+    // Another item's "Remove" looks the same without a row whose words tell them apart, and one
+    // called "Remove image 2" becomes "Remove image 1" when the first has gone.
     const mistakable = (el: Element) =>
-      el.matches(ACTS) && REMOVES.test(nameOf(el)) && !el.closest(ROW);
+      el.matches(ACTS) &&
+      REMOVES.test(nameOf(el)) &&
+      !short(el.closest(ROW)?.textContent?.replace(el.textContent ?? "", ""));
     return [...(main?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find(
       (el) => signatureOf(el) === signature && usable(el) && !mistakable(el),
     );
@@ -289,9 +292,29 @@ export function keepFocus(): () => void {
         if (target.isConnected) break;
       }
     }
-    const busy = records.some(({ type, target }) => type === "attributes" && target === current.el);
-    if (busy && !letGo && usable(current.el) && nothingFocused() && current.url === address())
-      current.el.focus({ preventScroll: true });
+    // The control itself, or the form it is in, was only busy.
+    const freed = records.find(
+      ({ type, target }) =>
+        type === "attributes" &&
+        target instanceof Element &&
+        target.contains(current.el) &&
+        !target.matches(":disabled"),
+    );
+    if (freed && !letGo && nothingFocused() && current.url === address()) {
+      const { el } = current;
+      if (usable(el)) el.focus({ preventScroll: true });
+      else if (el.isConnected && el.matches(":disabled") && el.parentElement)
+        // Nothing is left to save, so its button stays disabled.
+        beside({
+          ...current,
+          hole: {
+            parent: el.parentElement,
+            next: el.nextElementSibling,
+            previous: el.previousElementSibling,
+            root: el,
+          },
+        });
+    }
     // Not put off by later changes: a page that never stops changing would never get there.
     if (!letGo && !current.el.isConnected && adrift(current))
       timer ??= setTimeout(recover, SETTLE_MS);
@@ -341,8 +364,9 @@ export function keepFocus(): () => void {
   const onPopState = () => {
     popped = address();
   };
-  const onKeyDown = () => {
-    input = "key";
+  const onKeyDown = ({ key }: KeyboardEvent) => {
+    // Page Down scrolls on, as a wheel does.
+    input = key.startsWith("Page") ? "mouse" : "key";
     following = true;
   };
   const onClick = (event: MouseEvent) => {
