@@ -41,6 +41,7 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
+import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
@@ -279,7 +280,11 @@ function SharingContent({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<SharingPerson[]>([]);
   const [role, setRole] = useState<ShareRole>("viewer");
-  const [notify, setNotify] = useState(caps.notifyAgents);
+  const [notify, setNotify] = useState(true);
+  /** An app with its own notices sends them; for the others, the dialog does. */
+  const tells = caps.notifyAgents && (!!adapter.notify || canTell(session));
+  /** People who were given access but could not be told about it. */
+  const [untold, setUntold] = useState<readonly string[]>([]);
   /** Who a typed name turned out to be: shown for a check before anything is shared. */
   const [found, setFound] = useState("");
   const foundAt = useRef(0);
@@ -473,6 +478,7 @@ function SharingContent({
     setSaving(row);
     setError("");
     setAnnouncement("");
+    setUntold([]);
     let wrote = false;
     let unknown = false;
     let refused = false;
@@ -721,7 +727,15 @@ function SharingContent({
         },
         () => {
           if (added.length) onPeopleAdded?.(added.length);
-          if (notify && caps.notifyAgents && adapter.notify)
+          if (!notify || !tells) return;
+          if (!adapter.notify) {
+            if (session && added.length)
+              void tellShared(session, { url, name, role: newRole, people: added, message }).then(
+                (missed) => {
+                  if (active()) setUntold(missed);
+                },
+              );
+          } else
             void adapter.notify(url, added, message || undefined).catch(() => {
               if (active())
                 setError(
@@ -865,7 +879,7 @@ function SharingContent({
                 onChange={setRole}
                 disabled={grantsDisabled}
               />
-              {caps.notifyAgents && (
+              {tells && (
                 <>
                   <label className={styles.check}>
                     <input
@@ -881,6 +895,8 @@ function SharingContent({
                       <Input
                         id={`${id}-message`}
                         value={message}
+                        maxLength={MESSAGE_LIMIT}
+                        placeholder="Optional"
                         onChange={(event) => setMessage(event.target.value)}
                       />
                     </>
@@ -1254,6 +1270,11 @@ function SharingContent({
         >
           {additionalAction.label}
         </Button>
+      )}
+      {untold.length > 0 && (
+        <p role="status" className="text-sm">
+          {`${new Intl.ListFormat("en").format(untold.map((webId) => people.find((person) => person.webId === webId)?.name ?? shortWebId(webId)))} can open this, but can't get notices yet. Copy the link and send it to them.`}
+        </p>
       )}
       <div className={styles.footer}>
         <Button

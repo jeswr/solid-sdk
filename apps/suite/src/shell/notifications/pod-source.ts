@@ -13,6 +13,7 @@ import { chatPage } from "../../lib/chat-link";
 import { eventInvitationHref } from "../../lib/event-invitation";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
+import { onInboxChange } from "../../lib/shared/inbox-setup";
 import {
   type NotificationSource,
   type SuiteNotification,
@@ -86,21 +87,27 @@ function suiteNotification(
   const invitation =
     type === "invitation" ? invitationOf(notification.object, storageUrl) : undefined;
   const { kind } = presentation[type];
-  const title = invitation?.title ?? presentation[type].title;
   const published = Date.parse(notification.published ?? "");
-  const body = notification.content?.trim();
+  // A share names the thing on the first line, and any message from the sharer follows it.
+  const [name, ...message] =
+    type === "share" ? (notification.content ?? "").trim().split("\n") : [];
+  const body = type === "share" ? message.join("\n").trim() : notification.content?.trim();
+  const title = name
+    ? `“${name.trim()}” was shared with you`
+    : (invitation?.title ?? presentation[type].title);
+  const heading = name ? title : notification.summary?.trim() || title;
   const href =
     type === "invitation" ? invitation?.href : notificationHref(notification, storageUrl);
   return {
     id: notification.url,
     kind,
-    title: notification.summary?.trim() || title,
+    title: heading,
     ...(type === "mention" ? { category: "direct-mention" } : {}),
     ...((notification.target ?? notification.object)
       ? {
           target: {
             id: (notification.target ?? notification.object) as string,
-            title: notification.summary?.trim() || title,
+            title: heading,
           },
         }
       : {}),
@@ -146,10 +153,20 @@ export function createPodNotificationSource({
   clock?: () => number;
 }): NotificationSource & { dispose(): void } {
   const lifetime = new AbortController();
-  const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
-  // Each refresh reads only inbox children this reader has not read (#600 F11).
-  const inbox = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
-  const reader = blocked ? withoutBlocked(inbox, blocked) : inbox;
+  const read = () => {
+    const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
+    // Each refresh reads only inbox children this reader has not read (#600 F11).
+    const inbox = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
+    return blocked ? withoutBlocked(inbox, blocked) : inbox;
+  };
+  let reader = read();
+  // A reader remembers for a while that there is no inbox, or that there was one.
+  lifetime.signal.addEventListener(
+    "abort",
+    onInboxChange(() => {
+      reader = read();
+    }),
+  );
   return {
     id: "pod-inbox",
     async list(requestSignal) {

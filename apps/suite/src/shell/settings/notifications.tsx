@@ -3,7 +3,9 @@
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useState } from "react";
+import { InboxSetting } from "@/lib/shared/inbox-offer";
 import { NativePushSettings } from "../push/settings";
+import { useShareSession } from "../share/share-people";
 import { NotificationSummarySettings } from "./notification-summary";
 import { usePreferences } from "./preferences";
 
@@ -15,6 +17,7 @@ const kinds = [
 ] as const;
 
 export function NotificationSettings() {
+  const session = useShareSession();
   const fromId = useId();
   const untilId = useId();
   const notifications = usePreferences("notifications");
@@ -107,6 +110,7 @@ export function NotificationSettings() {
         {permission === "unavailable" && <p>This browser doesn't support desktop notifications.</p>}
         {error && <p role="alert">{error}</p>}
       </section>
+      {session ? <InboxSetting key={session.webId} session={session} /> : null}
       <NotificationSummarySettings />
       <fieldset>
         <legend>Quiet hours (no desktop pop-ups)</legend>

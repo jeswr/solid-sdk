@@ -10,7 +10,10 @@
 
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { readSharedInbox, type SharedInboxRead } from "@jeswr/suite-sdk/shared";
+import { onBlockedListChange } from "@/lib/chat-blocked";
 import type { PodSession } from "@/lib/session/pod-session";
+import { createBlockedSenders } from "@/shell/notifications/blocked-senders";
+import { onInboxChange } from "./inbox-setup";
 
 /** Container revalidations and remounts reuse a read younger than this. */
 export const INBOX_REFRESH_MS = 60_000;
@@ -52,6 +55,17 @@ function createStore(session: PodSession): SharedInboxStore {
   const profileUrl = session.webId.split("#")[0];
   // Credentials only reach the user's storage; a WebID elsewhere is read credential-free.
   const publicFetch = session.mode === "demo" ? undefined : session.publicFetch;
+  const blocked = session.mode === "demo" ? undefined : createBlockedSenders(session);
+  /** What people blocked in Chat shared is left out here as in the tray. */
+  const withoutBlocked = async (read: SharedInboxRead): Promise<SharedInboxRead> => {
+    if (!blocked || read.status !== "ok" || !read.notifications.some(({ actor }) => actor))
+      return read;
+    const isBlocked = await blocked();
+    return {
+      ...read,
+      notifications: read.notifications.filter(({ actor }) => !actor || !isBlocked(actor)),
+    };
+  };
 
   const load = (): Promise<SharedInboxRead> => {
     pending?.controller.abort();
@@ -72,6 +86,7 @@ function createStore(session: PodSession): SharedInboxStore {
       ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
       signal: controller.signal,
     })
+      .then(withoutBlocked)
       .catch((): SharedInboxRead => ({ status: "failed", reason: "network" }))
       .then((read) => {
         // A superseded read never replaces the snapshot of the read that superseded it.
@@ -106,7 +121,14 @@ function createStore(session: PodSession): SharedInboxStore {
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) {
-        detach = session.subscribe(changed);
+        const stops = [
+          session.subscribe(changed),
+          onBlockedListChange(later),
+          onInboxChange(() => void load()),
+        ];
+        detach = () => {
+          for (const stop of stops) stop();
+        };
         if (!pending && !fresh()) void load();
       }
       return () => {
