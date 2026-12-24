@@ -470,6 +470,171 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     },
   );
 
+  await t.test("each tour stop opens at the event its text describes", async () => {
+    const labels = Array.from(ax.views, ({ label }) => label);
+    // Title, the event, what the text says of it, and facts of the run behind those words.
+    const stops = [
+      ["What you are looking at", { seq: 1 }, /fictional.*same code/],
+      [
+        "Sam's request",
+        { agent: "sams-agent", kind: "principal-instruction" },
+        /mortgage in principle on a flat/,
+        ({ event }) => assert.match(event.chat.text, /mortgage in principle for a flat/),
+      ],
+      [
+        "An agent is two gates around a black box",
+        { agent: "sams-agent", kind: "propose", part: "core" },
+        /can only propose/,
+      ],
+      [
+        "Five checks on the way in",
+        { agent: "sams-agent", kind: "check", check: "fitness", verdict: "pass" },
+        /lets in the bank's statement of Sam's balance.*accepted source.*recent enough.*mandate check does not apply/,
+        ({ event, run }) => {
+          assert.match(event.caption, /bank's deposit balance statement is fit/);
+          assert.partialDeepStrictEqual(run("source"), [
+            { verdict: "pass", reason: "source-accepted" },
+          ]);
+          assert.partialDeepStrictEqual(run("authority"), [
+            { verdict: "not-applicable", reason: "no-action" },
+          ]);
+          assert.equal(run(undefined, "decision")[0].outcome, "admit");
+        },
+      ],
+      [
+        "Trust is looked up",
+        { agent: "bank", kind: "check", check: "source" },
+        /bank asks whether the identity provider may vouch for Sam/,
+        ({ event }) =>
+          assert.match(
+            event.resolution.question,
+            /identity provider an authority for identity approval claims about Sam/,
+          ),
+      ],
+      [
+        "Five checks on the way out",
+        { agent: "sams-agent", kind: "check", check: "evidence", verdict: "pass" },
+        /all five have passed.*two statements.*balance.*income.*leaves next/,
+        ({ lights, after }) => {
+          for (const check of [
+            "mandate",
+            "recipient",
+            "disclosure",
+            "data-terms",
+            "limits-approval",
+            "evidence",
+          ])
+            assert.equal(lights[check], "pass", check);
+          const [decision, sent] = after;
+          assert.equal(decision.outcome, "go");
+          assert.partialDeepStrictEqual(sent, { kind: "message-out", packet: { kind: "deliver" } });
+          assert.equal(sent.packet.rdf.match(/ a awp:EvidenceItem;/g).length, 2);
+        },
+      ],
+      [
+        "The verifiable message",
+        { agent: "sams-agent", kind: "message-out", packet: { kind: "deliver" } },
+        /message with the two statements/,
+        ({ event }) => {
+          const { content, evidence, terms, provenance } = event.packet.layers;
+          for (const layer of [content, evidence, terms, provenance])
+            assert.ok(layer.present && layer.raw);
+        },
+      ],
+      [
+        "Ask for more",
+        { agent: "bank", kind: "check", check: "authority", verdict: "ask-more" },
+        /key of their own.*certified face check/,
+        ({ event }) =>
+          assert.match(event.caption, /signed with their own key.*certified face check/),
+      ],
+      [
+        "Step-up authorization",
+        { agent: "sams-agent", kind: "ask-principal" },
+        /who wants them, what for and for how long.*that one action/,
+        ({ event, after }) => {
+          assert.match(
+            event.chat.text,
+            /lender asks for two of your statements.*use them for .*keep them for \d+ days/,
+          );
+          const reply = after[0];
+          assert.partialDeepStrictEqual(reply, {
+            kind: "principal-reply",
+            approvalDecision: "approve",
+          });
+          const sent = after.find((e) => e.kind === "message-out");
+          assert.ok(reply.actionDigest);
+          assert.equal(reply.actionDigest, sent.actionDigest);
+        },
+      ],
+      [
+        "Switch a layer",
+        { agent: "sams-agent", kind: "message-out" },
+        /transport is email.*same answer as before.*marks the steps that differ/,
+        ({ trace }) => {
+          assert.equal(trace.layersFull.transport, "email");
+          const verdicts = (key) =>
+            JSON.parse(readFileSync(join(dataDir, `traces/${key}.json`), "utf8"))
+              .events.filter((e) => e.kind === "check")
+              .map((e) => [e.step, e.agent, e.check, e.verdict].join());
+          assert.deepEqual(verdicts(trace.key), verdicts("mortgage-main--baseline"));
+          assert.deepEqual(Object.keys(trace.summary.diffSteps), []);
+          const others = ax.data.traces.filter((t) => t.scenario.id === trace.scenario.id);
+          assert.ok(others.some((t) => Object.keys(t.summary.diffSteps).length > 0));
+        },
+      ],
+      ["Three levels of detail", {}, /Steps.*Checks.*Raw/],
+      ["Play, or step by hand", { seq: 1 }, /arrow keys and the space bar.*present=1/],
+      [
+        "Where to read more",
+        { seq: 1 },
+        /./,
+        ({ text }) => {
+          const named = labels.filter((label) => new RegExp(`\\b${label}\\b`).test(text));
+          assert.deepEqual(named, [
+            "Architecture",
+            "Message",
+            "Layers",
+            "Requirements",
+            "Specs",
+            "Conformance",
+            "Evaluation",
+          ]);
+        },
+      ],
+    ];
+    const [tour] = ax.data.tours;
+    assert.deepEqual(
+      Array.from(tour.stops, ({ title }) => title),
+      stops.map(([title]) => title),
+    );
+    for (const [i, [title, expected, words, check]] of stops.entries()) {
+      const { state, text } = tour.stops[i];
+      const rendered = browser(bundle, dataDir);
+      await rendered.ax.go(`#/explore?${state}`);
+      const { trace, idx } = rendered.ax.explore.state;
+      const event = trace.events[idx];
+      assert.partialDeepStrictEqual(event, expected, title);
+      assert.match(text, words, title);
+      check?.({
+        trace,
+        text,
+        event,
+        after: trace.events.slice(idx + 1),
+        lights: rendered.ax.gateAt(trace, event.agent, event.part, idx).checks,
+        run: (name, kind = "check") =>
+          trace.events.filter(
+            (e) =>
+              e.agent === event.agent &&
+              e.part === event.part &&
+              e.gateRun === event.gateRun &&
+              e.kind === kind &&
+              e.check === name,
+          ),
+      });
+    }
+  });
+
   await t.test("every tour stop renders its anchor for its selected event", async () => {
     assert.ok(ax.data.tours.length);
     let anchored = 0;

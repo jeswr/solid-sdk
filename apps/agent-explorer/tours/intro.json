@@ -28,28 +28,28 @@
       "state": "scenario=mortgage-main&config=baseline&step=10&level=checks&focus=sams-agent.check.fitness",
       "target": "stage.inbound-gate",
       "title": "Five checks on the way in",
-      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here they pass the bank's statement of Sam's balance: the bank is an accepted source for it, and it is recent enough for the task."
+      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here the gate lets in the bank's statement of Sam's balance: the bank is an accepted source for it, and it is recent enough. The mandate check does not apply, because the message asks for nothing."
     },
     {
       "view": "explore",
       "state": "scenario=mortgage-main&config=baseline&step=8&level=checks&focus=bank.check.source",
       "target": "inspector.resolution",
       "title": "Trust is looked up",
-      "text": "The trust anchor store holds the principal’s own list with pinned keys, accepted roots, and cached lookup answers. For other parties, the agent follows a chain from an accepted root to the register that can answer. The inspector shows the path each answer came from."
+      "text": "The trust anchor store holds the principal’s own list with pinned keys, accepted roots, and cached lookup answers. For other parties, the agent follows a chain from an accepted root to the register that can answer. Here Sam's bank asks whether the identity provider may vouch for Sam, and the inspector shows the path to the answer."
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.check.evidence",
+      "state": "scenario=mortgage-main&config=baseline&step=11&seq=243&level=checks",
       "target": "stage.outbound-gate",
       "title": "Five checks on the way out",
-      "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Here two statements leave, the bank's on the balance and the payroll provider's on income, with their terms and provenance attached."
+      "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Here all five have passed the message that carries two statements to the lender, the bank's on the balance and the payroll provider's on income. The message leaves next."
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.message-out",
+      "state": "scenario=mortgage-main&config=baseline&step=11&seq=245&level=checks",
       "target": "inspector.layers",
       "title": "The verifiable message",
-      "text": "Every message has the same layers. The carriage is never trusted. Everything inside the sender's signature can be checked. Open any layer to see its raw content and digest."
+      "text": "This is the message with the two statements. Every message has the same layers. The carriage is never trusted. Everything inside the sender's signature can be checked. Open any layer to see its raw content and digest."
     },
     {
       "view": "explore",
@@ -63,14 +63,14 @@
       "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.ask-principal",
       "target": "chat",
       "title": "Step-up authorization",
-      "text": "Sharing Sam's statements with the lender requires step-up authorization, so the outbound gate asks Sam first. The request says who wants them, what for and for how long, and the approval is bound to exactly that."
+      "text": "Sharing Sam's statements with the lender requires step-up authorization, so the outbound gate asks Sam first. The request says who wants them, what for and for how long. Sam's signed answer covers that one action and no other."
     },
     {
       "view": "explore",
       "state": "scenario=mortgage-main&config=transport-email&step=11&level=checks&focus=sams-agent.message-out",
       "target": "config.transport",
       "title": "Switch a layer",
-      "text": "Each selector picks one profile for one layer. Here the transport is email. The checks give the same answers, and the timeline marks the steps whose outline changed."
+      "text": "Each selector picks one profile for one layer. Here the transport is email, and every check gives the same answer as before. When a choice changes what the checks do, the timeline marks the steps that differ."
     },
     {
       "view": "explore",
