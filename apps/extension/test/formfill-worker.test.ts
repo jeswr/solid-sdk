@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFormFillData } from '../src/background/core/formfill-data';
-import { FormFillWorker, registerFormFillMenu } from '../src/background/formfill';
+import { FormFillWorker, registerFormFillMenu, syncFormFillMenu } from '../src/background/formfill';
 import type {
   FormFillCheck,
   FormFillPreviewRequest,
@@ -762,11 +762,18 @@ it('registers an editable menu and routes its click to exactly the clicked tab a
     },
   };
   registerFormFillMenu();
-  expect(chrome.contextMenus.create).toHaveBeenCalledWith({
-    id: 'solid-fill-from-pod',
-    title: 'Fill from pod',
-    contexts: ['editable'],
-  });
+  syncFormFillMenu(false);
+  expect(chrome.contextMenus.create).not.toHaveBeenCalled();
+  syncFormFillMenu(true);
+  expect(chrome.contextMenus.create).toHaveBeenCalledWith(
+    {
+      id: 'solid-fill-from-pod',
+      title: 'Fill from pod',
+      contexts: ['editable'],
+      documentUrlPatterns: ['https://*/*'],
+    },
+    expect.any(Function),
+  );
   click(
     { menuItemId: 'solid-fill-from-pod', frameId: 6 } as chrome.contextMenus.OnClickData,
     { id: 3 } as chrome.tabs.Tab,

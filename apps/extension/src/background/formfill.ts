@@ -332,16 +332,25 @@ export class FormFillWorker {
   }
 }
 
+/** The right-click entry is there while somebody is signed in, on pages that can be filled. */
+export function syncFormFillMenu(signedIn: boolean): void {
+  if (!chrome.contextMenus?.remove) return;
+  chrome.contextMenus.remove(MENU, () => {
+    void chrome.runtime.lastError;
+    if (!signedIn) return;
+    chrome.contextMenus.create(
+      {
+        id: MENU,
+        title: 'Fill from pod',
+        contexts: ['editable'],
+        documentUrlPatterns: ['https://*/*'],
+      },
+      () => void chrome.runtime.lastError,
+    );
+  });
+}
+
 export function registerFormFillMenu(): void {
-  const create = () => {
-    if (!chrome.contextMenus?.remove) return;
-    chrome.contextMenus.remove(MENU, () => {
-      void chrome.runtime.lastError;
-      chrome.contextMenus.create({ id: MENU, title: 'Fill from pod', contexts: ['editable'] });
-    });
-  };
-  chrome.runtime.onInstalled.addListener(create);
-  create();
   chrome.contextMenus?.onClicked.addListener((info, tab) => {
     if (info.menuItemId !== MENU || tab?.id === undefined) return;
     void chrome.tabs

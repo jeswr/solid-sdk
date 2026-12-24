@@ -10,7 +10,6 @@
  */
 
 import { validateBodyFields } from '../shared/body-codec';
-import { installFormFill } from './formfill-controller';
 
 const CHANNEL = 'solid-browser-ext';
 
@@ -230,5 +229,3 @@ chrome.runtime.onMessage.addListener((message) => {
     toPage({ type: 'SOLID_STATE_UPDATE', webId: message.webId ?? null });
   }
 });
-
-installFormFill(window);

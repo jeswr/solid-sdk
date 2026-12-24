@@ -6,6 +6,7 @@ import {
   ICON_PLACEMENTS,
   ICON_WINDOW_MS,
   installFormFill,
+  SCAN_REST_MAX_MS,
 } from '../src/content/formfill-controller';
 import type { FormFillResponse } from '../src/shared/messages';
 import { attachShadowTemplates } from './fixtures/forms/corpus';
@@ -383,7 +384,7 @@ it('finds a root attached after the scan when focus next moves, since attachShad
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(roots).toHaveLength(0);
   dom.window.document.getElementById('elsewhere')!.focus();
-  expect(roots).toHaveLength(1);
+  await vi.waitFor(() => expect(roots).toHaveLength(1));
   cleanup();
   expect(deep('name')!.nextElementSibling).toBeNull();
 });
@@ -400,6 +401,15 @@ it('gives the icon the slot of a slotted first field, so the component renders i
 const settle = async () => {
   for (let turn = 0; turn < 30; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
+/** Changes the page, then waits for the scan that has seen the change. */
+const scanAfter = async (change: () => void) => {
+  const walks = vi.spyOn(dom.window.Document.prototype, 'createTreeWalker');
+  change();
+  await vi.waitFor(() => expect(walks).toHaveBeenCalled(), { timeout: SCAN_REST_MAX_MS * 2 });
+  walks.mockRestore();
+  await settle();
+};
+const addParagraph = () => dom.window.document.body.append(dom.window.document.createElement('p'));
 
 it('stops placing the icon when placing it makes the field ineligible, instead of spinning', async () => {
   // Beside #a the icon makes #a hidden, so the scan removes it, which shows #a again.
@@ -411,23 +421,22 @@ it('stops placing the icon when placing it makes the field ineligible, instead o
   const created = vi.spyOn(dom.window.Document.prototype, 'createElement');
   const spans = () => created.mock.calls.filter(([name]) => name === 'span').length;
   cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
-  await settle();
-  expect(spans()).toBe(ICON_PLACEMENTS);
+  await vi.waitFor(() => expect(spans()).toBe(ICON_PLACEMENTS), { timeout: 10_000 });
+  await scanAfter(addParagraph);
   expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(0);
   // Further mutations in the same window place nothing more.
-  dom.window.document.body.append(dom.window.document.createElement('p'));
-  await settle();
+  await scanAfter(addParagraph);
   expect(spans()).toBe(ICON_PLACEMENTS);
   // The allowance returns with time, and is again bounded.
   now.mockReturnValue(1_000 + ICON_WINDOW_MS);
-  dom.window.document.body.append(dom.window.document.createElement('p'));
-  await settle();
+  await scanAfter(addParagraph);
+  await vi.waitFor(() => expect(spans()).toBe(2 * ICON_PLACEMENTS), { timeout: 10_000 });
+  await scanAfter(addParagraph);
   expect(spans()).toBe(2 * ICON_PLACEMENTS);
   // Once the page stops fighting the icon, it stays.
   dom.window.document.querySelector('style')!.remove();
   now.mockReturnValue(1_000 + 2 * ICON_WINDOW_MS);
-  dom.window.document.body.append(dom.window.document.createElement('p'));
-  await settle();
+  await scanAfter(addParagraph);
   expect(dom.window.document.querySelectorAll('#a + [data-solid-formfill]')).toHaveLength(1);
 });
 
@@ -603,13 +612,106 @@ it('starts a field found again after a break from the later scan', async () => {
   const { onIcon, now } = mountListening(trapHtml.replace(' hidden', ''));
   const trap = dom.window.document.getElementById('trap')!;
   // Found shown at the start, then hidden for a scan, then shown inside the click task.
-  trap.hidden = true;
-  await settle();
+  await scanAfter(() => {
+    trap.hidden = true;
+  });
   const began = now();
   await showTrap();
   onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: began });
   await finished(1);
   expect(requested()).toEqual([['name']]);
+});
+
+// AUTHORED-BY Claude Opus 5.6 (the tests below, to "dates a changed kind")
+/** A page that changes all the time: scans are owed, not run, between presses. */
+async function busyPage() {
+  const view = dom.window as unknown as { performance: { now(): number } };
+  const real = view.performance.now.bind(view.performance);
+  let extra = 0;
+  // One scan that takes a long time earns the longest rest.
+  vi.spyOn(view.performance, 'now').mockImplementation(() => real() + extra);
+  const walker = dom.window.Document.prototype.createTreeWalker;
+  vi.spyOn(dom.window.Document.prototype, 'createTreeWalker').mockImplementation(function (
+    this: Document,
+    ...args: Parameters<Document['createTreeWalker']>
+  ) {
+    extra += 100;
+    return walker.apply(this, args);
+  });
+}
+
+it('rests between scans of a page that keeps changing', async () => {
+  mount();
+  await busyPage();
+  await scanAfter(addParagraph);
+  const walks = vi.spyOn(dom.window.Document.prototype, 'createTreeWalker');
+  for (let change = 0; change < 20; change++) {
+    addParagraph();
+    await settle();
+  }
+  expect(walks.mock.calls.length).toBeLessThanOrEqual(1);
+});
+
+it('sees at the press a field hidden while a scan was owed, however it is shown afterwards', async () => {
+  const { onWindow, onIcon, now } = mountListening(trapHtml.replace(' hidden', ''));
+  await busyPage();
+  await scanAfter(addParagraph);
+  const trap = dom.window.document.getElementById('trap')!;
+  trap.hidden = true;
+  await settle();
+  const press = { isTrusted: true, timeStamp: now() };
+  onWindow.get('pointerdown')!(press);
+  // The page's own listener for the press shows it again.
+  trap.hidden = false;
+  await settle();
+  onIcon.get('click')!({ isTrusted: true, detail: 1, timeStamp: now() });
+  await finished(1);
+  expect(requested()).toEqual([['name']]);
+});
+
+it('drops a field hidden during a review on a busy page, though it is shown again before the answer', async () => {
+  mount('<form><input id="name" autocomplete="name"><input id="other" autocomplete="name"></form>');
+  await busyPage();
+  await scanAfter(addParagraph);
+  let release!: (reply: FormFillResponse) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise<FormFillResponse>((resolve) => {
+        release = resolve;
+      }),
+  );
+  trigger();
+  expect(requested()).toEqual([['name', 'name']]);
+  deep('other')!.hidden = true;
+  await settle();
+  deep('other')!.hidden = false;
+  await settle();
+  release(response);
+  await finished(1);
+  expect(deep('name')!.value).toBe('Alex');
+  expect(deep('other')!.value).toBe('');
+});
+
+it('takes itself out of the page when nobody is signed in, and when the extension is gone', async () => {
+  mount();
+  const icons = () => dom.window.document.querySelectorAll('[data-solid-formfill]').length;
+  expect(icons()).toBe(1);
+  receive({ type: 'SOLID_FORMFILL_STOP' }, { id: 'other' });
+  expect(icons()).toBe(1);
+  receive({ type: 'SOLID_FORMFILL_STOP' }, { id: 'ours' });
+  expect(icons()).toBe(0);
+  addParagraph();
+  await settle();
+  expect(icons()).toBe(0);
+
+  cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
+  expect(icons()).toBe(1);
+  // What an update leaves behind: a copy whose extension can no longer be reached.
+  vi.stubGlobal('chrome', { runtime: {} });
+  await vi.waitFor(() => {
+    addParagraph();
+    expect(icons()).toBe(0);
+  });
 });
 
 it('starts a field whose kind changed from the scan that found the new kind', async () => {
