@@ -315,9 +315,19 @@ export function FileBrowser(props: FileBrowserProps) {
   const rules = useDriveRules();
   const { groupBy } = props;
   const appFilter = props.showAppFilter ? filters.app : undefined;
+  /** Names being saved, by the address the item still has. */
+  const [saving, setSaving] = useState<ReadonlyMap<string, string>>(new Map());
   const sections = useMemo<readonly BrowserSection[]>(() => {
-    const rows = items
-      ? viewItems(appFilter ? items.filter((item) => item.app === appFilter) : items, {
+    // Until the old address is gone, a renamed item can be listed under both: it is shown once.
+    const twice = new Set(
+      folder ? items?.flatMap((item) => saving.get(item.url) ?? []) : undefined,
+    );
+    const listed = items?.filter(
+      (item) =>
+        (!appFilter || item.app === appFilter) && (saving.has(item.url) || !twice.has(item.name)),
+    );
+    const rows = listed
+      ? viewItems(listed, {
           types: filters.types,
           modified: filters.modified,
           modifiedRange: filters.range,
@@ -328,6 +338,8 @@ export function FileBrowser(props: FileBrowserProps) {
     return groupBy ? groupBy(rows) : [{ label: "", items: rows }];
   }, [
     items,
+    folder,
+    saving,
     appFilter,
     filters.types,
     filters.modified,
@@ -358,8 +370,6 @@ export function FileBrowser(props: FileBrowserProps) {
   }, [ids, selection]);
   const listingFocus = useDriveListingFocus(ids, container);
   const [renaming, setRenaming] = useState<{ url: string; value?: string; error?: string }>();
-  /** Names being saved, by the address the item still has. */
-  const [saving, setSaving] = useState<ReadonlyMap<string, string>>(new Map());
   /** Items this listing made or renamed: selected once they are all in it. */
   const [awaited, setAwaited] = useState<readonly string[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: folder change is the event

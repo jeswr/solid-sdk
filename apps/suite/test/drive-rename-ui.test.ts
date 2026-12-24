@@ -145,6 +145,10 @@ describe("renaming in the listing", () => {
     await start(A);
     expect(input()).toBeNull();
     const C = file("C.txt");
+    // The list can hold the old and the new address for a moment; two rows had the same name.
+    await page.render(tree([A, B, C]));
+    expect(at(C)).toBeNull();
+    expect(at(A).textContent).toContain("C.txt");
     await act(async () => saved.resolve(C.url));
     await page.render(tree([B, C]));
     expect(document.activeElement).toBe(at(C));

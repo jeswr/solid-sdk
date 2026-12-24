@@ -63,7 +63,11 @@ test("previews zoom pictures, format Markdown and list a ZIP", async ({ page }) 
   await page.keyboard.press("Escape");
   await openFile(page, "Interview notes.md");
   await expect(dialog.getByRole("heading", { name: "What they said" })).toBeVisible();
+  const steps = await page.evaluate(() => history.state);
   await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // Closing goes one step back, which a new page load would cut across.
+  await expect.poll(() => page.evaluate(() => history.state)).not.toEqual(steps);
   await openFolder(page, "Little Lantern");
   await openFile(page, "Poster print files.zip");
   await expect(dialog.getByText("Read me.txt")).toBeVisible();
@@ -173,6 +177,8 @@ test("a name is edited where it stands, in the list and on a card", async ({ pag
   await page.getByRole("heading", { name: "My Drive", exact: true }).click();
   await expect(row(page, "plans.md")).toBeVisible();
   await expect(row(page, "notes.md")).toHaveCount(0);
+  // The new name shows at once; the storage has it when the address follows.
+  await expect(listing(page).locator('[data-url$="/plans.md"]')).toBeVisible();
 
   await page.keyboard.press("Escape");
   await row(page, "plans.md").focus();
