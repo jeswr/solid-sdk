@@ -37,6 +37,21 @@ async function xml(json: JSONContent, image = noImage) {
   };
 }
 describe("DOCX mapping rows", () => {
+  it("leaves a gap between paragraphs and shades a table's header cells", async () => {
+    // Word used to show a document's paragraphs as one solid block.
+    const cell = (type: string): JSONContent => ({ type, content: [p("cell")] });
+    const { body, styles } = await xml(
+      doc(p("One"), {
+        type: "table",
+        content: [
+          { type: "tableRow", content: [cell("tableHeader")] },
+          { type: "tableRow", content: [cell("tableCell")] },
+        ],
+      }),
+    );
+    expect(styles).toMatch(/<w:pPrDefault>.*w:after="120".*w:line="276".*<\/w:pPrDefault>/s);
+    expect(body.match(/<w:shd [^>]*w:fill="F2F2F2"/g)).toHaveLength(1);
+  });
   it("emits one A4 section, 1in margins, serif defaults and three heading styles", async () => {
     const { body, styles, zip } = await xml(
       doc(
@@ -177,7 +192,7 @@ describe("DOCX mapping rows", () => {
       'w:fill="F2F2F2"',
       'w:val="20"',
       "<w:keepLines/>",
-      'w:sz="48"',
+      'w:sz="6"',
       ">kept<",
     ])
       expect(body).toContain(value);
@@ -237,7 +252,8 @@ describe("DOCX mapping rows", () => {
       "<w:tblHeader/>",
       '<w:gridSpan w:val="2"',
       'w:val="restart"',
-      'w:sz="32"',
+      // Eighths of a point: the lines used to be 4 points thick.
+      'w:sz="4"',
     ])
       expect(body).toContain(value);
   });

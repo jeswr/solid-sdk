@@ -44,7 +44,9 @@ export interface ExportImage {
 }
 export type ReadExportImage = (src: string) => Promise<ExportImage>;
 const children = (node: JSONContent) => node.content ?? [];
+/** Word measures borders in eighths of a point. */
 const border = (size: number) => ({ style: BorderStyle.SINGLE, size, color: "808080" });
+const HAIRLINE = border(4);
 const codeFont = "Source Code Pro";
 // A4 minus two 1in margins, in CSS pixels (docx converts pixels to EMUs).
 export const PAGE_WIDTH = (11906 - 2880) / 15;
@@ -306,7 +308,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
           });
           break;
         case "horizontalRule":
-          addParagraph({ style: "HorizontalRule", border: { bottom: border(48) } });
+          addParagraph({ style: "HorizontalRule", border: { bottom: border(6) } });
           break;
         case "image": {
           const alt = String(node.attrs?.alt ?? "");
@@ -365,11 +367,12 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
                   children: await blocks(children(cell)),
                   columnSpan: Number(cell.attrs?.colspan ?? 1),
                   rowSpan: Number(cell.attrs?.rowspan ?? 1),
+                  ...(cell.type === "tableHeader" ? { shading: { fill: "F2F2F2" } } : {}),
                   borders: {
-                    top: border(32),
-                    bottom: border(32),
-                    left: border(32),
-                    right: border(32),
+                    top: HAIRLINE,
+                    bottom: HAIRLINE,
+                    left: HAIRLINE,
+                    right: HAIRLINE,
                   },
                 }),
               );
@@ -429,7 +432,11 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
         { id: "TaskMarker", name: "Task Marker" },
       ],
       default: {
-        document: { run: { font: "Source Serif 4", size: 22 } },
+        // Without this gap Word sets every paragraph of the document as one solid block.
+        document: {
+          run: { font: "Source Serif 4", size: 22 },
+          paragraph: { spacing: { after: 120, line: 276 } },
+        },
         heading1: { run: { font: "Onest", size: 48, bold: true } },
         heading2: { run: { font: "Onest", size: 36, bold: true } },
         heading3: { run: { font: "Onest", size: 28, bold: true } },
