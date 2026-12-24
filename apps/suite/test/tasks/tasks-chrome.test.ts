@@ -141,6 +141,7 @@ it.each([
   show(created.url);
   await render(h(TasksApp, null, "View content"));
   expect(title()?.value).toBe("Mend the fence");
+  expect(document.querySelector('[role="dialog"] [role="combobox"]')?.textContent).toBe("Plot 12");
   await key(title() as HTMLElement, "Enter");
   await act(() =>
     vi.waitFor(() =>

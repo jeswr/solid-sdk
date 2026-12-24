@@ -45,7 +45,7 @@ import { ViewTools, ViewToolsContext } from "./view-tools";
 
 function TasksChrome({ children }: { children: ReactNode }) {
   const tasks = useTasks();
-  const { dispatch } = useTasksPreferences();
+  const { preferences, dispatch } = useTasksPreferences();
   const pathname = useRoutePathname();
   const params = useSearchParams();
   const listRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]")?.ref;
@@ -66,10 +66,15 @@ function TasksChrome({ children }: { children: ReactNode }) {
   useLiveUpdates(projectUrl);
   const projectLoad = projectUrl ? tasks.tasks[projectUrl] : undefined;
   const onBoard = pathname.endsWith("/board");
+  const query = params.toString();
   useEffect(() => {
-    if (lastingUrl && lastingUrl !== projectUrl)
-      router.replace(projectHref(lastingUrl, onBoard ? "board" : "list"));
-  }, [lastingUrl, projectUrl, onBoard, router]);
+    if (!lastingUrl || lastingUrl === projectUrl) return;
+    const viewId = encodeRef(lastingUrl);
+    if (onBoard && preferences.viewMode[viewId] !== "board")
+      dispatch({ type: "viewMode", viewId, value: "board" });
+    const href = projectHref(lastingUrl, onBoard ? "board" : "list");
+    router.replace(query ? `${href}?${query}` : href);
+  }, [lastingUrl, projectUrl, onBoard, preferences.viewMode, query, router, dispatch]);
   // Navigating to a project may reopen one removed from Shared with me; a re-render on the
   // same route may not, so a project removed while it is showing stays removed.
   useEffect(() => {

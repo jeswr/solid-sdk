@@ -71,7 +71,11 @@ export function PhoneChrome() {
   useEffect(() => {
     if (platform() !== "ios") return;
     // Only the Home indicator leaves an iPhone app.
-    return watchEdgeSwipe(() => closeTopLayer() ?? goBack(window.history.length > 1, () => {}));
+    return watchEdgeSwipe(() => {
+      // The history's length also counts the pages that going back has left ahead.
+      const canGoBack = window.navigation?.canGoBack ?? window.history.length > 1;
+      return closeTopLayer() ?? goBack(canGoBack, () => {});
+    });
   }, [goBack]);
 
   useEffect(() => {

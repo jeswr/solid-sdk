@@ -187,10 +187,24 @@ it("goes back on iPhone for a swipe from the edge, and for no other touch", asyn
   // What draws or scrolls sideways keeps the finger.
   const canvas = layer('<div><p style="touch-action: none"></p></div>').firstElementChild;
   await swipe([10, 300], [120, 300], canvas as Element);
+  const slides = layer('<div style="touch-action: pan-y pinch-zoom"><p></p></div>');
+  await swipe([10, 300], [120, 300], slides.firstElementChild as Element);
+  await swipe([10, 300], [120, 300], layer('<input type="range">'));
+  // A finger that stays first is dragging a row or a slide.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+  touch("touchstart", [[10, 300]]);
+  clock.mockReturnValue(900);
+  touch("touchend", [[120, 300]]);
+  clock.mockRestore();
   const table = layer("<div></div>");
   Object.defineProperty(table, "scrollLeft", { value: 40 });
   await swipe([10, 300], [120, 300], table);
   expect(back).toHaveBeenCalledOnce();
+  // Only pages ahead are left in the history: there is nothing to go back to.
+  Object.assign(window, { navigation: { canGoBack: false } });
+  await swipe([10, 300], [120, 300]);
+  expect(back).toHaveBeenCalledOnce();
+  Reflect.deleteProperty(window, "navigation");
   // What is open closes first, and the page behind it stays.
   const sheet = layer('<div role="dialog" data-state="open"></div>');
   await swipe([10, 300], [120, 300]);

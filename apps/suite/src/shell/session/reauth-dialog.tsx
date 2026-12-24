@@ -64,21 +64,22 @@ export function ReauthDialog({ opened = true }: { opened?: boolean }) {
   const offline = !network || storage === false;
   const locked = !!active && !!isLockedAccount?.(active.id);
   const waited = useRef(false);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
+    // Whoever presses a button has taken over from the page trying again by itself: loading it
+    // afresh now would end the sign-in that the button started.
+    if (busy) return;
     if (offline) waited.current = true;
     // Opening a locked account asks for a fingerprint, so that waits for the person.
     else if (waited.current && !opened && !locked) location.reload();
-  }, [offline, opened, locked]);
+  }, [busy, offline, opened, locked]);
   const others = accounts.filter(
     (account) => account.id !== active?.id && isSignedInAccount?.(account.id),
   );
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
-    // Whoever presses a button has taken over from the page trying again by itself: loading it
-    // afresh now would end the sign-in that the button started.
     waited.current = false;
     try {
       await action();

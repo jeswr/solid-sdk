@@ -39,7 +39,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { useRoutePathname } from "@/lib/route-params";
+import { normalizePathname, useRoutePathname } from "@/lib/route-params";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { dueDate, isOverdue, localDay } from "../lib/format/due";
@@ -417,6 +417,8 @@ export function TasksSidebar() {
   const { preferences, dispatch } = useTasksPreferences();
   const path = useRoutePathname();
   const [creating, setCreating] = useState(false);
+  /** The page of the last project made here. */
+  const madeHere = useRef<string | undefined>(undefined);
   const [clearShared, setClearShared] = useState<StoredProject>();
   const sharedActionButtons = useRef(new Map<string, HTMLButtonElement>());
   const [name, setName] = useState("");
@@ -765,11 +767,17 @@ export function TasksSidebar() {
               const title = name.trim();
               setCreating(false);
               setName("");
-              const from = location.href;
+              const from = normalizePathname(location.pathname);
               void tasks.createProject(title).then((project) => {
                 // Whoever has gone on to something else meanwhile stays there.
-                if (project && location.href === from)
-                  router.push(`/tasks/p/${encodeRef(project.url)}`);
+                // Of several made in a row, the last one is shown.
+                if (
+                  !project ||
+                  ![from, madeHere.current].includes(normalizePathname(location.pathname))
+                )
+                  return;
+                madeHere.current = `/tasks/p/${encodeRef(project.url)}`;
+                router.push(madeHere.current);
               });
             }}
           >
