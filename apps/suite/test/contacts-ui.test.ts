@@ -714,6 +714,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
   it("imports what it can from a mixed file as one change, with the file's labels", async () => {
+    const language = vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB");
     const view = await setup();
     await act(async () => env.push("/contacts/import"));
     const picker = view.host.querySelector('[aria-label="Choose files"]') as HTMLInputElement;
@@ -721,7 +722,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       `BEGIN:VCARD\r\nVERSION:${version}\r\nFN:${name}\r\n${fields}\r\nEND:VCARD\r\n`;
     const file = new File(
       [
-        card("Iris Import", "TEL:(202) 555-0147\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
+        card("Iris Import", "TEL:020 7946 0018\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
           card("Old Olga", "TEL;HOME:555", "2.1") +
           card("Ivo Import", "URL:https://shop.example/\r\nCATEGORIES:Walkers"),
       ],
@@ -737,8 +738,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       "1 contact couldn't be read, so it isn't listed.",
     );
     const text = wizard().textContent;
-    expect(text).toContain("read as numbers in United States");
-    expect(text).toContain("+1 202 555 0147");
+    expect(text).toContain("read as United Kingdom numbers");
+    expect(text).toContain("+44 20 7946 0018");
     expect(text).toContain("left out: phone *100#.");
     expect(text).toContain("left out: website https://shop.example/.");
     expect(text).toContain("Also add the labels in the file: Family, Walkers");
@@ -754,6 +755,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const labels = () => view.host.querySelector('nav[aria-label="Labels"]')?.textContent;
     expect(labels()).toContain("Walkers2");
     expect(labels()).toContain("Family15");
+    language.mockRestore();
     await view.unmount();
   });
   it("exports with labels, and says what the file leaves out", async () => {

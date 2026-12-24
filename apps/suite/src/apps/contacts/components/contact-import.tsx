@@ -76,7 +76,10 @@ export function ContactImport() {
     heading.current?.focus();
   }, [step]);
   // The country the form reads local numbers in, so the same number means the same in both.
-  const region = phoneRegion(homeCountry(navigator.language));
+  const region = phoneRegion(
+    homeCountry(navigator.language),
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
   const preview = (text: string) => {
     setPreview(
       previewVcards(
@@ -282,8 +285,9 @@ export function ContactImport() {
             </p>
           )}
           <p className="con-field-help">
-            {region &&
-              `Phone numbers without a country code are read as numbers in ${new Intl.DisplayNames(["en"], { type: "region" }).of(region)}. `}
+            {region
+              ? `Phone numbers without a country code are read as ${new Intl.DisplayNames(["en"], { type: "region" }).of(region)} numbers. `
+              : "Phone numbers need a country code, such as +44: others are left out. "}
             Photos stored inside the file, and details Contacts has no place for, aren't imported.
             Keep the original file.
           </p>
