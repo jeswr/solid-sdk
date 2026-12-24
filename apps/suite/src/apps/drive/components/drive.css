@@ -233,7 +233,14 @@
   flex: 1;
   min-height: 240px;
 }
+/* The room under the last row is the listing's too, so a box can start there. */
+.drv-content[data-last] {
+  margin-bottom: -96px;
+  padding-bottom: 96px;
+}
 .drv-content[data-marquee] {
+  /* WebKit only knows its own name for it. */
+  -webkit-user-select: none;
   user-select: none;
 }
 .drv-marquee {
@@ -1037,6 +1044,8 @@ tr:focus .drv-star {
   place-items: center;
   overflow: hidden;
   touch-action: none;
+  /* WebKit only knows its own name for it. */
+  -webkit-user-select: none;
   user-select: none;
 }
 .drv-stage[data-zoomed] {

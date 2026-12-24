@@ -1490,6 +1490,7 @@ export function FileBrowser(props: FileBrowserProps) {
             ref={container}
             className="drv-content"
             data-drive-listing
+            data-last={!props.footer || undefined}
             tabIndex={-1}
             onFocusCapture={(event) => {
               listingFocus.onFocusCapture(event);

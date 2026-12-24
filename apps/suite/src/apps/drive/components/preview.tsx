@@ -88,6 +88,9 @@ type Loaded =
   // The native shell hands PDFs to the platform viewer instead of reading them here (E5).
   | { status: "handoff" };
 
+/** Safari and other WebKit browsers apply this site's ban on being framed to its own blob frames. */
+const framesNoBlobs = () => navigator.vendor.startsWith("Apple");
+
 const LABELS: Record<string, string> = {
   fn: "Name",
   hasEmail: "Email",
@@ -477,7 +480,7 @@ export function PreviewBody({
       // Chromium blocks its native PDF viewer in sandboxed frames. The loader
       // verifies the PDF signature and forces application/pdf before creating this URL.
       // Phones have no viewer for it to use, and would show an empty frame.
-      return navigator.pdfViewerEnabled === false ? (
+      return navigator.pdfViewerEnabled === false || framesNoBlobs() ? (
         <div className="drv-preview-card">
           <ItemIcon item={item} size={48} />
           <h2>{item.name}</h2>

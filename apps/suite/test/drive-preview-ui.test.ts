@@ -3,7 +3,7 @@
 
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DriveItem } from "../src/apps/drive/lib/client/client";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -57,6 +57,10 @@ const item: DriveItem = {
 };
 const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
 const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+// The test DOM names Safari's maker; these tests mean Chromium unless they say otherwise.
+beforeEach(() => {
+  vi.spyOn(navigator, "vendor", "get").mockReturnValue("Google Inc.");
+});
 
 it.each([
   "Download",
@@ -481,5 +485,21 @@ it("offers the download when the browser can't draw a picture", async () => {
   expect(
     [...view.host.querySelectorAll("button")].map((button) => button.textContent?.trim()),
   ).toEqual(["Download"]);
+  await view.unmount();
+});
+
+// WebKit left every PDF preview blank: a blob frame inherits the site's ban on being framed.
+it.each([
+  ["Apple Computer, Inc.", false],
+  ["Google Inc.", true],
+])("offers to open a PDF where the frame would stay blank: %s", async (vendor, framed) => {
+  vi.spyOn(navigator, "vendor", "get").mockReturnValue(vendor);
+  client.read.mockResolvedValue(new Blob(["%PDF-1.7"], { type: "application/pdf" }));
+  const view = await mount(h(PreviewBody, { item }));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(framed ? "iframe" : 'a[href="blob:preview"]')).not.toBeNull(),
+  );
+  expect(view.host.querySelector("iframe") !== null).toBe(framed);
+  if (!framed) expect(view.host.textContent).toContain("Open PDF");
   await view.unmount();
 });
