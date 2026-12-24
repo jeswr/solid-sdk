@@ -288,3 +288,97 @@ describe('profile-owned auth credentials', () => {
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
   });
 });
+
+describe('signing in with only a provider', () => {
+  const VICTIM = 'https://victim.example/card#me';
+  let profiles: Record<string, string>;
+  beforeEach(() => {
+    const lists = (webId: string, issuer: string) =>
+      `<${webId}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <${issuer}>; <http://xmlns.com/foaf/0.1/name> "Name" .`;
+    profiles = { [WEBID]: lists(WEBID, ISSUER), [VICTIM]: lists(VICTIM, 'https://real.example/') };
+    const provider = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = input.toString();
+      if (profiles[url]) return new Response(profiles[url]);
+      return url.startsWith(ISSUER) ? provider(input, init) : new Response('', { status: 404 });
+    });
+  });
+  const signIn = () => initiateLogin({ address: 'issuer.example', clientId: CLIENT });
+
+  it('takes the account from the provider and checks it against the account’s own profile', async () => {
+    const result = await signIn();
+    expect(result.session).toMatchObject({ webId: WEBID, issuer: ISSUER });
+    expect(result.name).toBe('Name');
+    expect(fetchMock.mock.calls.map(([url]) => url.toString())).toContain(WEBID);
+  });
+
+  it('refuses a provider that names someone else’s account', async () => {
+    claims = { webid: VICTIM };
+    await expect(signIn()).rejects.toThrow('This provider isn’t listed on that account');
+  });
+
+  it.each([
+    [[]],
+    [['https://other.example/']],
+  ])('sends no code to a provider whose answer names %j', async (named) => {
+    answeredBy = named;
+    await expect(signIn()).rejects.toThrow(/stopped/);
+    expect(fetchMock.mock.calls.map(([url]) => url.toString())).not.toContain(TOKEN);
+  });
+
+  it('refuses another account than the one asked for, even when its profile lists the provider', async () => {
+    profiles[VICTIM] = profiles[WEBID].replaceAll(WEBID, VICTIM);
+    for (const start of [{ webId: WEBID }, { address: WEBID }]) {
+      claims = { webid: VICTIM };
+      await expect(initiateLogin({ ...start, clientId: CLIENT })).rejects.toThrow(
+        'a different account',
+      );
+    }
+  });
+
+  it.each([
+    ['is unsigned', async () => new jose.UnsecuredJWT(claims).encode()],
+    ['is missing', async () => undefined as unknown as string],
+  ])('refuses an ID token that %s', async (_name, mint) => {
+    mintIdToken = mint;
+    await expect(signIn()).rejects.toThrow('ID token');
+    expect(fetchMock.mock.calls.map(([url]) => url.toString())).not.toContain(WEBID);
+  });
+
+  it.each([
+    { nonce: 'fixture-other' },
+    { aud: 'https://other.example/clientid' },
+    { webid: undefined },
+    { webid: 42 },
+  ])('refuses an ID token with %j', async (changed) => {
+    claims = changed;
+    await expect(signIn()).rejects.toThrow('ID token');
+  });
+
+  it.each([
+    undefined,
+    'https://other.example/',
+    `${ISSUER}tenant`,
+  ])('refuses an ID token issued by %s', async (issuer) => {
+    claims = { iss: issuer };
+    await expect(signIn()).rejects.toThrow('ID token');
+  });
+
+  it.each([
+    [{ issuer: 'https://other.example/' }],
+    [{ issuer: undefined }],
+    [{ token_endpoint: 'http://issuer.example/token' }],
+    [{ authorization_endpoint: 'javascript:alert(1)' }],
+    [{ authorization_endpoint: 'http://localhost:8080/' }],
+    [{ token_endpoint: 'https://127.0.0.1/token' }],
+    [{ registration_endpoint: 'http://issuer.example/register' }],
+    [{ token_endpoint: undefined }],
+    [{ jwks_uri: undefined }],
+    [{ jwks_uri: 'http://localhost:8080/keys' }],
+  ])('refuses a provider whose settings say %j before any window opens', async (change) => {
+    const launch = vi.spyOn(chrome.identity, 'launchWebAuthFlow');
+    discovery = change;
+    await expect(signIn()).rejects.toThrow('couldn’t find a provider');
+    expect(launch).not.toHaveBeenCalled();
+  });
+});

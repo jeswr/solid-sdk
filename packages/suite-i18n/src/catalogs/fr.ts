@@ -107,6 +107,8 @@ export const fr = {
     noMore: "Aucun autre contact. Saisissez un identifiant de compte pour ajouter une personne.",
     enter: "Saisissez un nom, un e-mail ou un identifiant de compte",
     noEmail: "Aucun compte pour cet e-mail. Collez l’identifiant de compte",
+    chooseContact:
+      "Plusieurs de vos contacts ont cet e-mail. Choisissez la bonne personne dans la liste",
     invalid: "Saisissez un identifiant de compte commençant par http:// ou https://",
     saved: "Hors connexion. Affichage des copies enregistrées",
     signIn: "Se reconnecter",

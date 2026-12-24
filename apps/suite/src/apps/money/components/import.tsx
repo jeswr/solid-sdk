@@ -18,6 +18,7 @@ import {
 } from "../lib/data/import";
 import { importRules } from "../lib/data/rules";
 import type { CsvOptions, DateFormat } from "../lib/import";
+import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-text";
 import { useMoney } from "../state/money-context";
 import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
 
@@ -80,8 +81,9 @@ export function ImportScreen() {
     setMapping(undefined);
     setBusy(true);
     try {
-      if (chosen.size > 10485760) throw new Error("Choose a statement smaller than 10 MiB.");
-      const text = await chosen.text();
+      if (chosen.size > MAX_STATEMENT_BYTES)
+        throw new Error("Choose a statement smaller than 10 MiB.");
+      const text = await readStatementText(chosen);
       if (request !== generation.current) return;
       const format = detectFormat(chosen.name, text);
       setRecover(false);

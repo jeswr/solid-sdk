@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 "use client";
 import { Button, PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
-import { Check, MessageSquare, MoreVertical, X } from "lucide-react";
+import { Check, MessageSquareText, MoreVertical, X } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
@@ -258,6 +258,7 @@ function CommentMessage({
                       </Button>
                     )}
                     <VersionAction
+                      variant="ghost"
                       reason={reason}
                       run={() => {
                         setMenu(false);
@@ -270,6 +271,7 @@ function CommentMessage({
                 )}
                 {root && comment.resolved && (
                   <VersionAction
+                    variant="ghost"
                     reason={reason}
                     run={() => {
                       setMenu(false);
@@ -400,10 +402,14 @@ export function CommentsSidebar({
       ))}
       {!root.resolved && (
         <div className="docs-comment-actions">
-          <VersionAction reason={reason} run={() => void actions.resolve(root, true)}>
+          <VersionAction
+            variant="outline"
+            reason={reason}
+            run={() => void actions.resolve(root, true)}
+          >
             <Check aria-hidden="true" size={16} /> Resolve
           </VersionAction>
-          <VersionAction reason={reason} run={() => setReplying(root.url)}>
+          <VersionAction variant="ghost" reason={reason} run={() => setReplying(root.url)}>
             Reply to thread
           </VersionAction>
         </div>
@@ -487,35 +493,28 @@ export function CommentsSidebar({
     </aside>
   );
 }
-export function CommentsControls({
+/** Opens and closes the comments panel, with the number still open. */
+export function CommentsToggle({
   count,
   open,
   toggle,
-  add,
-  reason,
 }: {
   count: number;
   open: boolean;
   toggle: () => void;
-  add: () => void;
-  reason: string | undefined;
 }) {
   return (
-    <div role="toolbar" aria-label="Comments controls" className="docs-comments-controls">
-      <VersionAction reason={reason} run={add}>
-        <MessageSquare aria-hidden="true" size={16} />
-        Add comment
-      </VersionAction>
-      <Button
-        variant="ghost"
-        // A comma, not parentheses, so the name still contains the visible count (WCAG 2.5.3).
-        aria-label={`Comments, ${count} open`}
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        <MessageSquare aria-hidden="true" size={16} />
-        {count}
-      </Button>
-    </div>
+    <Button
+      variant="ghost"
+      className="docs-comments-toggle"
+      // A comma, not parentheses, so the name still contains the visible count (WCAG 2.5.3).
+      aria-label={`Comments, ${count} open`}
+      title="Comments"
+      aria-expanded={open}
+      onClick={toggle}
+    >
+      <MessageSquareText aria-hidden="true" size={18} />
+      {count > 0 && <span>{count}</span>}
+    </Button>
   );
 }

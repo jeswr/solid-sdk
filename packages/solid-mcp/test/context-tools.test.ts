@@ -21,7 +21,7 @@ import {
 import { fetchDocument } from "../src/fetch.js";
 import { MemoryNode } from "../src/memory-context.js";
 import { CONTEXT_DISCOVERY_TTL_MS, PodOutput } from "../src/output.js";
-import { PERSONAL_DATA_DENIED } from "../src/personal-data.js";
+import { PERSONAL_DATA_DENIED, TYPE_INDEX_UNREADABLE } from "../src/personal-data.js";
 import { readRdf, readResource, search } from "../src/pod.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
@@ -1677,8 +1677,8 @@ describe("generic reads withhold a context strict discovery refuses (sst-ofi, fa
     };
     for (const url of [OTHER_CONTEXT, Unrelated])
       for (const generic of [readResource, readRdf, fetchDocument])
-        await expect(generic(pod, url)).rejects.toThrow(PERSONAL_DATA_DENIED);
-    await expect(search(pod, "notes/")).rejects.toThrow(PERSONAL_DATA_DENIED);
+        await expect(generic(pod, url)).rejects.toThrow(TYPE_INDEX_UNREADABLE);
+    await expect(search(pod, "notes/")).rejects.toThrow(TYPE_INDEX_UNREADABLE);
     const client = await connect({ pod, readOnly: true });
     for (const [name, args] of [
       ["pod_read", { url: Unrelated }],
@@ -1687,7 +1687,7 @@ describe("generic reads withhold a context strict discovery refuses (sst-ofi, fa
     ] as const) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError, name).toBe(true);
-      expect(JSON.stringify(result.content), name).toContain(PERSONAL_DATA_DENIED);
+      expect(JSON.stringify(result.content), name).toContain(TYPE_INDEX_UNREADABLE);
       expect(JSON.stringify(result.content), name).not.toContain("British English");
     }
   });
@@ -1733,7 +1733,7 @@ describe("generic reads withhold a context strict discovery refuses (sst-ofi, fa
       if (!url.startsWith(ROOT)) throw new Error("pod-scope violation: outside the pod root");
       return read(url, opts);
     };
-    await expect(readResource(failing, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    await expect(readResource(failing, Unrelated)).rejects.toThrow(TYPE_INDEX_UNREADABLE);
   });
 
   describe("discovery cache (cache context-withholding discovery)", () => {
@@ -1828,7 +1828,7 @@ describe("generic reads withhold a context strict discovery refuses (sst-ofi, fa
         if (url === failing) throw new Error("failed to read: HTTP 500 Internal Server Error");
         return read(url, opts);
       };
-      await expect(readResource(pod, Unrelated)).rejects.toThrow(PERSONAL_DATA_DENIED);
+      await expect(readResource(pod, Unrelated)).rejects.toThrow(TYPE_INDEX_UNREADABLE);
       failing = undefined;
       expect(await readResource(pod, Unrelated)).toHaveProperty("text");
       const other = await fixture(registration());

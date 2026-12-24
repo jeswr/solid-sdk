@@ -4,6 +4,7 @@ import type { Mandate } from "@jeswr/agent-mandate";
 import type { Account } from "@jeswr/agent-model";
 import { Ban, CircleCheck, MessageCircleQuestion } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useDateFormat } from "../../../lib/use-date-format";
 import { mandateBoundaries } from "../lib/mandate-rules";
 import {
   exactRules,
@@ -37,12 +38,15 @@ export function MandateDescription({
   const now = useAgentClock(boundaries);
   // The answer can only change when a time in the permissions passes, or on a new day's wording.
   const passed = `${boundaries.filter((at) => at <= now).length} ${new Date(now).toDateString()}`;
+  const { locale } = useDateFormat();
   const [result, setResult] = useState<{
     mandate: Mandate;
     accounts: Account[];
     passed: string;
     summary: PermissionSummary;
   }>();
+  // The summary has dates in it, so it is written again when the language or clock changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     let active = true;
     void permissionSummary(mandate, accounts).then((summary) => {
@@ -51,7 +55,7 @@ export function MandateDescription({
     return () => {
       active = false;
     };
-  }, [mandate, accounts, passed]);
+  }, [mandate, accounts, passed, locale]);
   if (result?.mandate !== mandate || result.accounts !== accounts || result.passed !== passed)
     return <p>Checking permissions…</p>;
   const { summary } = result;

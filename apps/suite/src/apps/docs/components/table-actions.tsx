@@ -1,14 +1,6 @@
 // AUTHORED-BY Codex
 "use client";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  IconButton,
-} from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
-import { Table2 } from "lucide-react";
 export function tableCommands(editor: Editor) {
   const actions: readonly [string, () => void][] = [
     [
@@ -54,6 +46,12 @@ export function tableCommands(editor: Editor) {
       },
     ],
     [
+      "Toggle header column",
+      () => {
+        editor.chain().focus().toggleHeaderColumn().run();
+      },
+    ],
+    [
       "Delete table",
       () => {
         editor.chain().focus().deleteTable().run();
@@ -61,23 +59,4 @@ export function tableCommands(editor: Editor) {
     ],
   ];
   return actions;
-}
-export function TableActions({ editor }: { editor: Editor }) {
-  const actions = tableCommands(editor);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <IconButton label="Table actions" variant="ghost">
-          <Table2 aria-hidden="true" />
-        </IconButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        {actions.map(([label, run]) => (
-          <DropdownMenuItem key={label} onSelect={run}>
-            {label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }

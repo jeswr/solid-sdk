@@ -22,6 +22,7 @@ import { wacAllowOf } from "@jeswr/storage-client";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
 import { validateCommentSnapshot } from "../comments/anchors";
+import { readCappedText } from "../versions/capped";
 import { type Column, csvToGrid, type Grid, gridToCsv } from "./grid";
 import { type Snapshot, serializeSnapshot } from "./snapshot";
 
@@ -61,14 +62,22 @@ function preconditionHeaders(condition: Precondition): Record<string, string> {
  * Resource-level I/O only. The later hook owns save scheduling, container creation,
  * multi-resource partial-save recovery, Type Index discovery and conflict resolution.
  */
-export function createSheetStorage(fetch: typeof globalThis.fetch, podRoot: string) {
+export function createSheetStorage(
+  fetch: typeof globalThis.fetch,
+  podRoot: string,
+  /** The largest answer to read, for a pod whose owner is not the reader. */
+  maxBytes = Number.POSITIVE_INFINITY,
+) {
   const scopedFetch = createPodScopedFetch(httpIri(podRoot), { fetch: refuseRedirects(fetch) });
   async function read(url: string, accept: string): Promise<Stored<string>> {
     const response = await scopedFetch(url, { headers: { Accept: accept }, cache: "no-store" });
     if (!response.ok) throw new SheetStorageError(response.status, response.headers.get("etag"));
     const allow = wacAllowOf(response.headers);
     return {
-      value: await response.text(),
+      value:
+        maxBytes === Number.POSITIVE_INFINITY
+          ? await response.text()
+          : await readCappedText(response, maxBytes),
       etag: response.headers.get("etag"),
       ...(allow && !allow.write ? { readOnly: true } : {}),
     };

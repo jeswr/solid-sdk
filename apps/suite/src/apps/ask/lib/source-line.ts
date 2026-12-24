@@ -30,8 +30,7 @@ export function shortWhen(value: string | undefined, { now, timeZone }: Clock, t
     .replace("Sept", "Sep");
   if (allDay || !time) return day;
   const clock = new Intl.DateTimeFormat(dateLocale() ?? "en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
+    timeStyle: "short",
     ...(zone ? { timeZone: zone } : {}),
   }).format(at);
   return `${day}, ${clock}`;

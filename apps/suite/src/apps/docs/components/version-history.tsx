@@ -39,17 +39,20 @@ export function VersionAction({
   children,
   run,
   busy = false,
+  variant = "default",
 }: {
   reason: string | undefined;
   children: ReactNode;
   run: () => void;
   busy?: boolean;
+  variant?: "default" | "outline" | "ghost";
 }) {
   const id = useId();
   return (
     <>
       <Hint text={reason}>
         <Button
+          variant={variant}
           aria-disabled={!!reason || busy}
           aria-describedby={reason ? id : undefined}
           onClick={() => {
@@ -395,7 +398,7 @@ export function VersionHistory({
           <h2 id={headingId} ref={heading} tabIndex={-1}>
             Version history
           </h2>
-          <Button variant="ghost" onClick={close}>
+          <Button variant="outline" onClick={close}>
             {routed ? "Back to document" : "Back to editing"}
           </Button>
           {!routed && pageHref && <Link href={pageHref}>Open version history as a page</Link>}
@@ -440,7 +443,10 @@ export function VersionHistory({
                       <span>{version.name ?? "Autosaved"}</span>{" "}
                       <time dateTime={version.created}>
                         {group.key === "named"
-                          ? new Date(version.created).toLocaleString()
+                          ? new Date(version.created).toLocaleString(undefined, {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })
                           : new Date(version.created).toLocaleTimeString([], {
                               timeStyle: "short",
                             })}

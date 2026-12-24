@@ -2,7 +2,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { completeOidcLogin, TEST_WEBID } from './helpers';
+import { completeOidcLogin, openAccounts, signInAddress, TEST_WEBID } from './helpers';
 
 async function checkAccessibility(page: Page): Promise<void> {
   const { violations } = await new AxeBuilder({ page })
@@ -64,8 +64,8 @@ test('add two local profiles, switch default across surfaces and manage them by 
   await panel.goto(`chrome-extension://${extensionId}/sidepanel/sidepanel.html`);
   await expect(popup.locator('#signed-out')).toBeVisible();
   await expect(panel.locator('#signed-out')).toBeVisible();
-  await expect(popup.locator('#profiles-empty')).toBeVisible();
-  await expect(panel.locator('#profiles-empty')).toBeVisible();
+  await expect(popup.locator('#profiles')).toBeHidden();
+  await expect(panel.locator('#profiles')).toBeHidden();
   await expect(popup.locator('#pin-nudge')).toBeVisible();
   await captureMatrix(popup, panel, 'signed-out');
   await popup.getByRole('button', { name: 'Got it', exact: true }).focus();
@@ -86,23 +86,26 @@ test('add two local profiles, switch default across surfaces and manage them by 
     [popup, TEST_WEBID, 'test@example.com', 1],
     [panel, 'http://localhost:3000/work-pod/profile/card#me', 'work@example.com', 2],
   ] as const) {
-    // Start both sign-ins through the shared profile UI, including the empty-store state.
+    // The first account comes from the sign-in form, the second from the account list.
     // Clearing only browser cookies avoids reusing the first account's CSS IdP session.
     await context.clearCookies();
-    await surface.getByRole('button', { name: 'Add account', exact: true }).focus();
-    await surface.keyboard.press('Enter');
-    const input = surface
-      .getByRole('form', { name: 'Add account' })
-      .getByRole('textbox', { name: 'Account ID', exact: true });
-    await expect(input).toBeFocused();
-    await checkAccessibility(surface);
+    let input = signInAddress(surface);
+    if (count > 1) {
+      await openAccounts(surface);
+      await surface.getByRole('button', { name: 'Add account', exact: true }).focus();
+      await surface.keyboard.press('Enter');
+      input = surface.getByRole('form', { name: 'Add account' }).getByRole('textbox');
+      await expect(input).toBeFocused();
+      await checkAccessibility(surface);
+    }
     await input.fill(webId);
     const loginWindow = context.waitForEvent('page');
     await input.press('Enter');
     await completeOidcLogin(await loginWindow, email);
     await expect(surface.locator('#profile-list > li')).toHaveCount(count);
-    await expect(surface.locator('#profile-status')).toHaveText('Account added.');
+    if (count > 1) await expect(surface.locator('#profile-status')).toHaveText('Account added.');
   }
+  await openAccounts(popup);
 
   const personal = popup.getByRole('button', { name: 'Set Alex Wilder as default', exact: true });
   const work = popup.getByRole('button', { name: 'Set Morgan Chen as default', exact: true });
@@ -118,6 +121,7 @@ test('add two local profiles, switch default across surfaces and manage them by 
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.locator('#account-menu')).toHaveAttribute('name', 'Morgan Chen');
   await popup.reload();
+  await openAccounts(popup);
   await expect(
     popup.getByRole('button', { name: 'Set Morgan Chen as default', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');

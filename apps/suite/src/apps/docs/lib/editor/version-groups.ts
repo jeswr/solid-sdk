@@ -1,13 +1,11 @@
 // AUTHORED-BY Claude Fable 5.2
+import { formatDay } from "@/lib/dates";
+import { localDay } from "./logic";
 
 export interface VersionGroup<T> {
   key: string;
   label: string;
   versions: T[];
-}
-
-function dayKey(date: Date) {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
 /**
@@ -29,18 +27,18 @@ export function groupVersions<T extends { created: string; kind: "named" | "auto
     }
     const created = new Date(version.created);
     const valid = !Number.isNaN(created.getTime());
-    const key = valid ? dayKey(created) : "unknown";
+    const key = valid ? localDay(created) : "unknown";
     let group = days.get(key);
     if (!group) {
       group = {
         key,
         label: !valid
           ? "Unknown date"
-          : key === dayKey(today)
+          : key === localDay(today)
             ? "Today"
-            : key === dayKey(yesterday)
+            : key === localDay(yesterday)
               ? "Yesterday"
-              : created.toLocaleDateString(undefined, { dateStyle: "long" }),
+              : formatDay(key),
         versions: [],
       };
       days.set(key, group);

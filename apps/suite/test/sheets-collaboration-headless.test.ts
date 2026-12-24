@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import type { ICellData, IWorkbookData } from "@univerjs/core";
+import type { ICellData, ICellDataForSheetInterceptor, IWorkbookData } from "@univerjs/core";
 import { expect, it, vi } from "vitest";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
 
@@ -21,6 +21,7 @@ const headless = await vi.hoisted(async () => {
   const validation = fromPreset("@univerjs/data-validation");
   const sheetsValidation = fromPreset("@univerjs/sheets-data-validation");
   const formatting = fromPreset("@univerjs/sheets-conditional-formatting");
+  const numberFormats = fromPreset("@univerjs/sheets-numfmt");
   const create = () => {
     const univer = new core.Univer({
       locale: core.LocaleType.EN_US,
@@ -34,6 +35,7 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(validation.UniverDataValidationPlugin);
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(formatting.UniverSheetsConditionalFormattingPlugin);
+    univer.registerPlugin(numberFormats.UniverSheetsNumfmtPlugin);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   return {
@@ -52,6 +54,7 @@ const headless = await vi.hoisted(async () => {
 vi.mock("@univerjs/core", () => headless.core);
 vi.mock("@univerjs/sheets", () => headless.sheets);
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: headless.core.CommandType,
   LocaleType: headless.core.LocaleType,
   mergeLocales: headless.core.mergeLocales,
@@ -60,7 +63,11 @@ vi.mock("@univerjs/presets", () => ({
     return headless.current;
   },
 }));
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: () => ({}) }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: () => ({}),
+  ILayoutService: "layout",
+  BaseFunction: class {},
+}));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
 }));
@@ -1053,4 +1060,90 @@ it("does not rewrite a peer's sanitised unsafe link cell on every reconcile (pr5
     replica.engine.dispose();
     doc.destroy();
   }
+});
+
+it("keeps a number format for the other person, through undo, and after opening again", async () => {
+  // Univer sets these with mutations of their own. They never reached the shared log, so
+  // reopening the workbook merged the log over the saved file and every format was lost.
+  const p = await pair();
+  const format = (pattern?: string) =>
+    p.left.execute("sheet.command.numfmt.set.numfmt", {
+      unitId: "collaborative",
+      subUnitId: "data",
+      values: [
+        { row: 0, col: 0, ...(pattern && { pattern }) },
+        { row: 0, col: 1, ...(pattern && { pattern }) },
+      ],
+    });
+  const shown = (replica: { engine: { snapshot(): Snapshot } }) => {
+    const book = replica.engine.snapshot() as unknown as IWorkbookData;
+    return [0, 1].map((column) => {
+      const style = book.sheets.data?.cellData?.[0]?.[column]?.s;
+      return (typeof style === "string" ? book.styles[style] : style)?.n?.pattern;
+    });
+  };
+  try {
+    await p.left.cell(0, 0, { v: 0.25 });
+    await format("0.00%");
+    p.sync();
+    expect(shown(p.left)).toEqual(["0.00%", "0.00%"]);
+    expect(shown(p.right)).toEqual(["0.00%", "0.00%"]);
+    const again = await mounted(p.left.doc, p.left.engine.snapshot());
+    expect(shown(again)).toEqual(["0.00%", "0.00%"]);
+    again.engine.dispose();
+  } finally {
+    p.dispose();
+  }
+  const q = await pair();
+  try {
+    const run = (pattern?: string) =>
+      q.left.execute("sheet.command.numfmt.set.numfmt", {
+        unitId: "collaborative",
+        subUnitId: "data",
+        values: [{ row: 0, col: 0, ...(pattern && { pattern }) }],
+      });
+    await run("0.00%");
+    await run("yyyy-mm-dd");
+    q.sync();
+    expect(shown(q.right)[0]).toBe("yyyy-mm-dd");
+    await q.left.undo();
+    q.sync();
+    expect([shown(q.left)[0], shown(q.right)[0]]).toEqual(["0.00%", "0.00%"]);
+    await run();
+    q.sync();
+    expect([shown(q.left)[0], shown(q.right)[0]]).toEqual([undefined, undefined]);
+  } finally {
+    q.dispose();
+  }
+});
+
+it("marks the cells with open comments, follows them as rows move, and saves no mark", async () => {
+  const { left, right, sync, dispose } = await pair();
+  const marked = () => {
+    const sheet = headless.current?.univerAPI.getActiveWorkbook()?.getActiveSheet().getSheet();
+    const cells: string[] = [];
+    for (let row = 0; row < 6; row++)
+      for (let col = 0; col < 4; col++)
+        if ((sheet?.getCell(row, col) as ICellDataForSheetInterceptor | null)?.markers?.tr)
+          cells.push(`${row},${col}`);
+    return cells;
+  };
+  // `right` was mounted last, so it is the engine these marks are read from.
+  right.engine.registerCommentAnchors?.({
+    empty: { sheetId: "data", cell: "D5", deleted: false },
+    elsewhere: { sheetId: "other", cell: "A1", deleted: false },
+  });
+  expect(marked()).toEqual([]);
+  right.engine.markComments?.(["root", "empty", "elsewhere", "unknown"]);
+  expect(marked()).toEqual(["2,1", "4,3"]);
+  await right.structural("row", "insert", 0);
+  expect(marked()).toEqual(["3,1", "5,3"]);
+  sync();
+  await left.structural("row", "remove", 3);
+  sync();
+  expect(marked()).toEqual(["4,3"]);
+  expect(JSON.stringify(right.engine.snapshot())).not.toContain("markers");
+  right.engine.markComments?.([]);
+  expect(marked()).toEqual([]);
+  dispose();
 });

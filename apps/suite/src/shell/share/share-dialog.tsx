@@ -3,6 +3,9 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  APP_ICONS,
+  AppIcon,
+  type AppId,
   Avatar,
   AvatarFallback,
   AvatarImage,
@@ -53,6 +56,7 @@ import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
 import { inheritedFrom } from "./inherited";
 import { clearInside, type InsideOptions } from "./inside-access";
+import { MissingAccounts } from "./missing-accounts";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import { useShareContacts, useShareNames, useShareSession } from "./share-people";
@@ -99,6 +103,11 @@ export interface ShareDialogProps {
   selfWebId?: string;
   /** AUTHORED-BY Claude Opus 5.5: narrow the roles offered, e.g. view-only for an auditor. */
   roles?: readonly ShareRole[];
+}
+/** The app the shared item opens in. Drive's own files and folders show their type instead. */
+function openingApp(href: string): AppId | undefined {
+  const app = new URL(href).pathname.split("/")[1];
+  return app && app !== "drive" && Object.hasOwn(APP_ICONS, app) ? (app as AppId) : undefined;
 }
 /** AUTHORED-BY Claude Opus 5.5: what an `onSaved` notification changed. */
 export interface ShareSaveEvent {
@@ -339,7 +348,8 @@ function SharingContent({
       row?.matches(focusable) ? row : row?.querySelector(focusable),
       dialog.querySelector<HTMLElement>("[data-share-people-heading]"),
     ].find(usable);
-    candidate?.focus();
+    // Without scrolling: someone may be pressing another button, which must not move away.
+    candidate?.focus({ preventScroll: true });
   }, [settled, saving]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A retry explicitly reloads the same resource.
   useEffect(() => {
@@ -428,6 +438,7 @@ function SharingContent({
   const generalAllowed = generalAccessOptions(caps).some(
     (option) => option.value === state?.general.mode && !option.disabled,
   );
+  const app = openingApp(suiteHref);
   const Title = mobile ? SheetTitle : DialogTitle;
   const Description = mobile ? SheetDescription : DialogDescription;
 
@@ -723,10 +734,14 @@ function SharingContent({
           and the page's own stays exposed while the modal is open (aria-hidden keeps any
           ancestor of an aria-live region, such as the topbar's save status). */}
       <div className={styles.header} ref={header}>
-        <FileTypeIcon
-          name={name}
-          contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
-        />
+        {app ? (
+          <AppIcon app={app} size={32} decorative />
+        ) : (
+          <FileTypeIcon
+            name={name}
+            contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
+          />
+        )}
         <div>
           <Title>Share {name}</Title>
           <Description>
@@ -831,20 +846,7 @@ function SharingContent({
                   {unaddressed} has no account ID in Contacts yet. Add one there to share by name.
                 </p>
               )}
-              {accounts.missing.length > 0 && (
-                <div role="alert" className={styles.unknown}>
-                  <p>Couldn't find an account at:</p>
-                  <ul>
-                    {accounts.missing.map((webId) => (
-                      <li key={webId}>{webId}</li>
-                    ))}
-                  </ul>
-                  <p>
-                    Check the address with the person before you add it. If it's wrong, they won't
-                    get access, and someone else might.
-                  </p>
-                </div>
-              )}
+              <MissingAccounts webIds={accounts.missing} />
               <RoleSelect
                 label="New person's role"
                 value={addRoles.includes(role) ? role : "viewer"}

@@ -43,7 +43,7 @@ describe('profile UI controller', () => {
     const send = vi.fn().mockResolvedValue(snapshot);
     const controller = new ProfileController(vi.fn(), send);
     expect(await controller.add(' https://fixture.invalid/me ')).toBe(true);
-    expect(send).toHaveBeenLastCalledWith({ type: 'SOLID_PROFILE_ADD', webId: profile.webId });
+    expect(send).toHaveBeenLastCalledWith({ type: 'SOLID_PROFILE_ADD', address: profile.webId });
     await controller.rename('1', ' Work ');
     expect(send).toHaveBeenLastCalledWith({
       type: 'SOLID_PROFILE_RENAME',
@@ -72,6 +72,11 @@ describe('profile UI controller', () => {
     send.mockResolvedValue(snapshot);
     expect(await controller.add(profile.webId)).toBe(true);
     expect(controller.state.error).toBe('');
+    // The provider's own session can bring back an account that is already in the list.
+    expect(controller.state.status).toContain('already have that account');
+    send.mockResolvedValue({ ...snapshot, profiles: [profile, { ...profile, id: '2' }] });
+    await controller.add('https://other.invalid/me');
+    expect(controller.state.status).toBe('Account added.');
   });
 
   it('refreshes before retrying pending removals in sequence and preserves other profiles', async () => {

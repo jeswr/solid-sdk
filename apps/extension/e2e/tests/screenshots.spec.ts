@@ -7,7 +7,8 @@ import {
   clickClosingControl,
   grantOrigin,
   openOriginConsent,
-  signInAccountId,
+  openPopup,
+  signInAddress,
   TEST_WEBID,
   WORK_WEBID,
 } from './helpers';
@@ -59,25 +60,39 @@ test.describe('store listing', () => {
     const popup = await context.newPage();
     await popup.setViewportSize(viewport);
     await popup.goto(`chrome-extension://${extensionId}/popup/popup.html`);
-    await expect(signInAccountId(popup)).toBeInViewport();
+    await expect(signInAddress(popup)).toBeInViewport();
     await expect(popup.getByRole('button', { name: 'Sign in', exact: true })).toBeInViewport();
     await expect(popup.locator('#pin-nudge')).toBeInViewport();
     await capture(popup, '01-sign-in.png');
 
     await popup.getByRole('button', { name: 'Got it' }).click();
     await addDemoProfiles(context, popup);
-    await popup.reload();
-    await expect(popup.locator('#signed-in')).toBeVisible();
-    await expect(
-      popup.locator('#profile-list').getByText('Signed in', { exact: true }),
-    ).toHaveCount(2);
-    const personalDefault = popup.getByRole('button', { name: 'Set Alex Wilder as default' });
-    const workDefault = popup.getByRole('button', { name: 'Set Morgan Chen as default' });
-    await expect(personalDefault).toHaveAttribute('aria-pressed', 'true');
-    await expect(workDefault).toHaveAttribute('aria-pressed', 'false');
-    await expect(personalDefault).toBeInViewport();
-    await expect(workDefault).toBeInViewport();
-    await capture(popup, '02-accounts.png');
+
+    await context.route('https://kitchen.example/lentil-soup', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><title>Lentil soup</title><script type="application/ld+json">${JSON.stringify(
+          {
+            '@context': 'https://schema.org',
+            '@type': 'Recipe',
+            name: 'Lentil and lemon soup',
+            keywords: 'soup, quick',
+            recipeIngredient: ['200 g red lentils', '1 onion', '1 lemon', '1 l vegetable stock'],
+            recipeInstructions: ['Soften the onion.', 'Simmer everything.', 'Add the lemon.'],
+          },
+        )}</script>`,
+      }),
+    );
+    const recipe = await context.newPage();
+    await recipe.goto('https://kitchen.example/lentil-soup');
+    const saving = await openPopup(context, recipe);
+    await saving.setViewportSize(viewport);
+    await expect(saving.getByRole('heading', { name: 'Save this recipe' })).toBeInViewport();
+    await saving.getByText('4 ingredients, 3 steps').click();
+    await expect(saving.getByRole('button', { name: 'Save recipe' })).toBeInViewport();
+    await capture(saving, '02-save-page.png');
+    await saving.close();
+    await recipe.close();
 
     const personalSite = await context.newPage();
     await personalSite.goto('http://localhost:8080');

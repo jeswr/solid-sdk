@@ -1,11 +1,23 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+import type { CollabMode } from "../../editor/collaboration";
 
 /** DOC-06 §6.1, the "neither capability" row: others' changes are merged by polling. */
 export const POLL_MERGE_INTERVAL = 30_000;
-export const COLLAB_CHIP_TEXT = "Editing alone — changes merge when others reconnect";
-export const COLLAB_CHIP_HINT =
-  "Live co-editing isn't available on this storage. Other people's changes are merged in about every 30 seconds.";
+
+/** What a person should expect when somebody else edits the same document. */
+export function collabHint(mode: CollabMode): string {
+  switch (mode) {
+    case "live":
+      return "People you share with can edit at the same time.";
+    case "reconnecting":
+      return "Live editing was interrupted. Your changes are still being saved.";
+    case "updates":
+      return "Other people's changes appear within a few seconds.";
+    default:
+      return "Other people's changes are merged in about every 30 seconds.";
+  }
+}
 
 export interface PollMergeOptions {
   interval?: number;

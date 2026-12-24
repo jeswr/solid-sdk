@@ -69,7 +69,15 @@ html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .
 
 /* Buttons and notices that float over a page sit above the tab bar, wherever that is. */
 @media (max-width: 767px) {
-  html[data-phone] :is(.drv-fab-slot, .sht-fab-slot, .docs-fab[data-slot]) {
+  html[data-phone]
+    :is(
+      .drv-fab-slot,
+      .sht-fab-slot,
+      .docs-fab[data-slot],
+      .fm-fab[data-slot],
+      .pub-fab[data-slot],
+      .sld-fab[data-slot]
+    ) {
     bottom: calc(56px + var(--space-4) + var(--phone-bottom));
   }
   html[data-phone] :is(.drv-dock, .drv-docks) {
@@ -89,7 +97,16 @@ html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .
 
 /* While typing, the room goes to the page: no tab bar, and nothing floating over the text. */
 html[data-phone-keyboard]
-:is(.suite-tabbar-slot, .suite-bottom-tabs, .drv-fab-slot, .sht-fab-slot, .docs-fab[data-slot]) {
+:is(
+  .suite-tabbar-slot,
+  .suite-bottom-tabs,
+  .drv-fab-slot,
+  .sht-fab-slot,
+  .docs-fab[data-slot],
+  .fm-fab[data-slot],
+  .pub-fab[data-slot],
+  .sld-fab[data-slot]
+) {
   display: none;
 }
 

@@ -2,23 +2,41 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2
-import { type createRegistry, fileAdapterById } from "@jeswr/pod-connectors";
+// AUTHORED-BY Claude Opus 5.6
+import { type createRegistry, exportGuideFor, fileAdapterById } from "@jeswr/pod-connectors";
 import { EMAIL_MARKUP_TYPES, SCHEMA as MAIL_SCHEMA } from "@jeswr/pod-connectors/mail";
 import { NS } from "@jeswr/suite-vocab";
 import { classificationForSourceClass } from "../model/classify";
+import { summaryFor } from "./service-copy";
 
 export { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 
+/**
+ * What a person can do with a service on this site:
+ *   connect   sign in to it from here;
+ *   import    add a file they downloaded from it;
+ *   token     read it live with an access key they create themselves;
+ *   setup     nothing real yet, because this site has not been set up for it;
+ *   soon      nothing yet, because the service has not approved it;
+ *   elsewhere it only works outside the browser.
+ */
+export type ConnectorStatus = "connect" | "import" | "token" | "setup" | "soon" | "elsewhere";
 export interface ConnectorEntry {
   id: string;
   name: string;
   whatYouGet: string;
   domains: string[];
-  tier: "A" | "B" | "C";
-  status: "connect" | "demo" | "import" | "soon" | "cli-only";
-  logoId: string;
-  howTo?: string;
+  status: ConnectorStatus;
+  /** An export file from the service can be added, whatever else works. */
+  acceptsFile: boolean;
+  /** Invented examples can be added to see what an import looks like. */
+  hasSample: boolean;
 }
+export const worksNow = ({ status }: Pick<ConnectorEntry, "status">): boolean =>
+  status === "connect" || status === "import" || status === "token";
+
+/** Services whose own access keys work from a browser without any set-up by this site. */
+export const TOKEN_SERVICES: readonly string[] = ["github"];
 
 // IntegrationMetadata exposes categories, not classes. Keep this host-side bridge
 // beside Home's taxonomy; these are the classes written by the current adapters.
@@ -103,35 +121,35 @@ export function catalogue(
 ): ConnectorEntry[] {
   return registry
     .allCatalogEntries()
-    .filter((entry) => entry.cliOnly || entry.tier !== "B" || showComingSoon)
+    .filter(
+      (entry) => entry.cliOnly || entry.tier !== "B" || showComingSoon || fileAdapterById(entry.id),
+    )
     .map((entry) => {
-      const metadata = entry.tier === "C" ? (fileAdapterById(entry.id)?.metadata ?? entry) : entry;
-      const status = registry.statusOf(entry);
+      const live = registry.statusOf(entry);
+      const acceptsFile = !!fileAdapterById(entry.id);
+      const status: ConnectorStatus =
+        live === "live"
+          ? "connect"
+          : acceptsFile
+            ? "import"
+            : TOKEN_SERVICES.includes(entry.id)
+              ? "token"
+              : live === "cli-only"
+                ? "elsewhere"
+                : live === "demo"
+                  ? "setup"
+                  : "soon";
       return {
-        id: metadata.id,
-        name: metadata.name,
-        whatYouGet:
-          metadata.id === "spotify" && status === "demo"
-            ? (fileAdapterById("spotify")?.metadata.whatYouGet ?? metadata.whatYouGet)
-            : metadata.whatYouGet,
-        domains: [...new Set(destinationsFor(metadata.id).map(({ domain }) => domain))],
-        tier: metadata.tier,
-        status:
-          status === "cli-only"
-            ? "cli-only"
-            : status === "live"
-              ? "connect"
-              : status === "demo"
-                ? metadata.id === "spotify"
-                  ? "import"
-                  : "demo"
-                : status === "export-file"
-                  ? "import"
-                  : "soon",
-        logoId: metadata.id,
-        ...(metadata.cliOnly ? { howTo: metadata.requirements.join(" ") } : {}),
+        id: entry.id,
+        name: entry.name,
+        whatYouGet: summaryFor(entry.id) ?? entry.whatYouGet,
+        domains: [...new Set(destinationsFor(entry.id).map(({ domain }) => domain))],
+        status,
+        acceptsFile,
+        hasSample: live === "demo",
       };
-    });
+    })
+    .sort((a, b) => a.name.replace(/^The /, "").localeCompare(b.name.replace(/^The /, ""), "en"));
 }
 
 export function filterCatalogue(
@@ -143,6 +161,8 @@ export function filterCatalogue(
   return entries.filter(
     (entry) =>
       (!domains.length || domains.some((id) => entry.domains.includes(id))) &&
-      `${entry.name} ${entry.whatYouGet}`.toLowerCase().includes(query),
+      `${entry.name} ${entry.whatYouGet} ${exportGuideFor(entry.id)?.recognisedAs ?? ""}`
+        .toLowerCase()
+        .includes(query),
   );
 }

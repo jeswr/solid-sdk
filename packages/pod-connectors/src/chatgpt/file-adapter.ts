@@ -15,6 +15,13 @@
  * `eval`, never build a URL to fetch.
  */
 import { DataFactory, Store } from "n3";
+import {
+  archiveFiles,
+  baseName,
+  entryFile,
+  isZipSignature,
+  leadingBytes,
+} from "../core/archive-member.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { jsonEntries } from "../core/file-json.js";
 import { recordFragment, sourceItemUrl } from "../core/slug.js";
@@ -47,9 +54,10 @@ export interface FlatConversation {
 export const chatgptFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
-  accept: ".json,application/json",
+  accept: ".zip,application/zip,.json,application/json",
+  streaming: true,
   fileHint:
-    "ChatGPT → Settings → Data controls → Export data. Unzip the emailed archive and select conversations.json.",
+    "ChatGPT → Settings → Data controls → Export data. Select the emailed ZIP as it is, or the conversations.json inside it.",
   exportUrl: "https://chatgpt.com",
 
   async importFile(file: ImportFile, ctx: FileImportContext): Promise<void> {
@@ -58,28 +66,48 @@ export const chatgptFileAdapter: FileImportAdapter = {
     const doc = ctx.resolve("documents/chatgpt-conversations.ttl");
     const store = new Store();
     let index = 0;
-    for await (const entry of jsonEntries(file, ["", "conversations"], [], ctx.skip)) {
-      if (index >= ctx.maxRows) break;
-      const conv = flattenConversation(entry.value, index);
-      if (!conv) continue;
-      index++;
-      const frag = recordFragment(conv.title, conv.key);
-      const td = new TextDocument(`${doc}#chat-${frag}`, store, DataFactory).mark();
-      td.name = conv.title;
-      td.text = conv.transcript;
-      td.sourceUrl = conv.sourceUrl;
-      if (conv.created) td.dateCreated = conv.created;
+    for (const part of await conversationFiles(file)) {
+      for await (const entry of jsonEntries(part, ["", "conversations"], [], ctx.skip)) {
+        if (index >= ctx.maxRows) break;
+        const conv = flattenConversation(entry.value);
+        if (!conv) continue;
+        index++;
+        const frag = recordFragment(conv.title, conv.key);
+        const td = new TextDocument(`${doc}#chat-${frag}`, store, DataFactory).mark();
+        td.name = conv.title;
+        td.text = conv.transcript;
+        td.sourceUrl = conv.sourceUrl;
+        if (conv.created) td.dateCreated = conv.created;
+      }
     }
 
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
+    // Never empty an earlier import: a file with nothing in it is the wrong file.
+    if (!store.size) return;
     await ctx.write({
       slug: "documents/chatgpt-conversations.ttl",
       category: "documents",
       forClass: CLASSES.TextDigitalDocument,
       dataset: store,
+      // Another file (an earlier period, another profile) adds to what is stored.
+      writeMode: "merge",
     });
   },
 };
+
+/** Exports of long histories split the conversations over several numbered files. */
+export const isConversationsFile = (name: string): boolean =>
+  /^conversations(?:-\d{1,6})?\.json$/.test(baseName(name));
+
+/** The conversation files of an export ZIP in order, or the one extracted file itself. */
+async function conversationFiles(file: ImportFile): Promise<ImportFile[]> {
+  if (!isZipSignature(await leadingBytes(file, 4))) return [file];
+  const entries = (await archiveFiles(file)).filter(({ name }) => isConversationsFile(name));
+  if (!entries.length) throw new Error("That ZIP has no ChatGPT conversations in it.");
+  return entries
+    .sort((a, b) => a.name.localeCompare(b.name, "en"))
+    .map((entry) => entryFile(file, entry));
+}
 
 // `unknown`-narrowing helpers keep the untrusted JSON fully typed-safe.
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -108,20 +136,19 @@ export function parseChatgptExport(
       : [];
 
   const out: FlatConversation[] = [];
-  let idx = 0;
   for (const raw of list) {
     if (out.length >= limit) break;
-    const conversation = flattenConversation(raw, idx);
+    const conversation = flattenConversation(raw);
     if (!conversation) continue;
     out.push(conversation);
-    idx++;
   }
   return out;
 }
 
 /** The existing export parser, shared by buffered callers and streaming input. */
-function flattenConversation(raw: unknown, idx: number): FlatConversation | undefined {
-  if (!isObject(raw)) return undefined;
+function flattenConversation(raw: unknown): FlatConversation | undefined {
+  // Some other list of things, not conversations.
+  if (!isObject(raw) || !("title" in raw || "mapping" in raw)) return undefined;
   const title = asString(raw.title)?.trim() || "Untitled conversation";
   const id = asString(raw.id) ?? asString(raw.conversation_id);
   return {
@@ -129,7 +156,9 @@ function flattenConversation(raw: unknown, idx: number): FlatConversation | unde
     sourceUrl: sourceItemUrl("https://chatgpt.com/c/", id),
     created: numberToDate(raw.create_time),
     transcript: flattenMapping(raw.mapping),
-    key: id ?? `${title}|${idx}`,
+    // Its place in the file says nothing in the next export: use what the conversation holds.
+    key:
+      id ?? `${title}|${numberToDate(raw.create_time)?.getTime() ?? flattenMapping(raw.mapping)}`,
   };
 }
 

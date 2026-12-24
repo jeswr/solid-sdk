@@ -367,7 +367,10 @@ it("keeps Keep mine for an ordinary conflict, but checks the stored id before fo
     await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
   });
   const entry = pendingSaves.get(book.container, WEBID);
-  const remote = { ...book.snapshot, styles: { remote: { bl: 1 } } };
+  // Another program changed a cell without the edit log, which would undo it.
+  const remote = JSON.parse(JSON.stringify(book.snapshot)) as Snapshot;
+  const sheets = remote.sheets as { data: { cellData: { 0: { 0: { v: string } } } } };
+  sheets.data.cellData[0][0].v = "Written outside the log";
   await pod.service.save(book.container, remote, book.version, { title: "Remote title" });
   await act(async () => {
     entry?.schedule(() => ({ ...book.snapshot }));

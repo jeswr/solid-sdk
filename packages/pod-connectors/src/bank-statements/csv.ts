@@ -140,6 +140,8 @@ export interface BankStatementOptions {
 export interface Transaction {
   readonly date?: Date;
   readonly postingTime?: string;
+  /** The calendar day the bank's own file gives, YYYY-MM-DD, whatever the time zone. Known banks only. */
+  readonly day?: string;
   readonly description: string;
   readonly amount: string;
   readonly currency?: string;
@@ -234,6 +236,29 @@ function matchesLayout(bank: BankLayout, headers: readonly string[]): boolean {
     MONZO_REQUIRED.every((header) => names.has(header)) &&
     MONZO_PAIRS.every(([left, right]) => names.has(left) === names.has(right))
   );
+}
+
+/** The bank whose own columns these are, or whose columns they nearly are. */
+function layoutOf(headers: readonly string[]): { bank: BankLayout; exact: boolean } | undefined {
+  const exact = BANK_LAYOUTS.find((bank) => matchesLayout(bank, headers));
+  if (exact) return { bank: exact, exact: true };
+  const names = new Set(headers);
+  const near = BANK_LAYOUTS.map((bank) => ({
+    bank,
+    shared: DISTINCTIVE_HEADERS[bank].filter((header) => names.has(header)).length,
+  }))
+    .sort((left, right) => right.shared - left.shared)
+    .find(({ shared }) => shared >= 2)?.bank;
+  return near && { bank: near, exact: false };
+}
+
+/**
+ * Whether a CSV has a known bank's columns, or nearly has them. `parseBankCsv` reads or refuses
+ * those files; any other one is for `readPlainCsv` when a person can check the result.
+ */
+export function isKnownBankCsv(text: string): boolean {
+  const cells = parseCsvRows(text.slice(0, MAX_CSV_HEADER_CHARS), ",", MAX_CSV_COLUMNS)[0] ?? [];
+  return layoutOf(cells.map(normaliseHeader)) !== undefined;
 }
 
 /**
@@ -399,8 +424,8 @@ export class BankCsvParser {
     }
     if (first) {
       const headers = cells.map(normaliseHeader);
-      const banks = BANK_LAYOUTS;
-      const format = banks.find((bank) => matchesLayout(bank, headers));
+      const layout = layoutOf(headers);
+      const format = layout?.exact ? layout.bank : undefined;
       if (
         format &&
         (!this.options.csvFormat || this.options.csvFormat === format) &&
@@ -414,17 +439,7 @@ export class BankCsvParser {
           parseLegacy(Object.fromEntries(cells.map((header, i) => [header, values[i] ?? ""])));
         return undefined;
       }
-      if (!format) {
-        const names = new Set(headers);
-        const nearMiss = banks
-          .map((bank) => ({
-            bank,
-            shared: DISTINCTIVE_HEADERS[bank].filter((header) => names.has(header)).length,
-          }))
-          .sort((left, right) => right.shared - left.shared)
-          .find(({ shared }) => shared >= 2)?.bank;
-        if (nearMiss) throw new UnrecognisedBankCsvError(cells, nearMiss);
-      }
+      if (layout && !format) throw new UnrecognisedBankCsvError(cells, layout.bank);
       if (!format && !this.options.csvFormat) {
         // Headerless HSBC is never inferred. Other unmatched headers retain the
         // original generic parser, aliases, permissive values and row-derived IDs.
@@ -518,6 +533,8 @@ export class BankCsvParser {
     const txn: Transaction = {
       bank,
       postingTime,
+      // A completed time just after midnight in London is still the day before in UTC.
+      day: (bank === "revolut" ? get("completed date") : postingTime).slice(0, 10),
       date: new Date(postingTime),
       description,
       amount: fee === undefined ? amount : subtractAmount(amount, fee),
@@ -542,10 +559,12 @@ export function parseBankCsv(
   text: string,
   limit = Number.POSITIVE_INFINITY,
   options: BankStatementOptions = {},
+  /** Called for each row left out: pending or incomplete ones, or ones that cannot be read. */
+  onSkip: () => void = () => {},
 ): Transaction[] {
   if (text.length > MAX_FILE_BYTES || new TextEncoder().encode(text).byteLength > MAX_FILE_BYTES)
     throw new Error("Export exceeds the 64 MiB import limit");
-  const parser = new BankCsvParser(options, limit, () => {}, true);
+  const parser = new BankCsvParser(options, limit, onSkip, true);
   const result: Transaction[] = [];
   let start = 0;
   let quoted = false;

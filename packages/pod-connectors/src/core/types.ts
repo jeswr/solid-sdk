@@ -151,6 +151,18 @@ export interface NormalisedDoc {
    * exactly as stored.
    */
   readonly carriedForward?: readonly string[];
+  /**
+   * Absolute IRIs of stored records that this document restates under another IRI or in another
+   * document (a review now keyed by its diary entry, an activity whose type changed). They go
+   * without counting as lost records.
+   */
+  readonly superseded?: readonly string[];
+  /**
+   * The source recomputes this list on every run (this month's top artists), or the adapter has
+   * reconciled it with what is stored (a mail folder's contents), so what leaves it is not lost
+   * data and a replacement needs no question.
+   */
+  readonly recomputed?: boolean;
 }
 
 /**
@@ -236,9 +248,11 @@ export interface ImportContext {
   writeBinary(doc: BinaryDoc): Promise<WrittenBinary>;
   /**
    * Delete a resource the source deleted (RDF or binary). Missing resources are not an
-   * error. Throws `IntegrationSyncError` when the host writer has no delete port.
+   * error. Throws `IntegrationSyncError` when the host writer has no delete port. A host that
+   * asks about losses keeps a resource that holds data, unless the adapter says it is
+   * `superseded`: everything in it is stored elsewhere by now.
    */
-  remove(slug: string): Promise<void>;
+  remove(slug: string, options?: { readonly superseded?: boolean }): Promise<void>;
   /** Report progress to the UI. */
   progress(p: ImportProgress): void;
   /** Incremental cursor from the previous import of this adapter, if any. */
@@ -528,8 +542,8 @@ export interface PodWriter {
     conditions?: WriteConditions,
     guard?: MutationGuard,
   ): Promise<WrittenDoc>;
-  /** Notify the host after the runner accepts a payload write. */
-  onWriteAccepted?(url: string, doc: NormalisedDoc): void;
+  /** Notify the host after the runner accepts a payload write, with the version it created. */
+  onWriteAccepted?(url: string, doc: NormalisedDoc, etag?: string | null): void;
   /**
    * Optional binary port with the same container confinement as `write`. `"create"` sends
    * `If-None-Match: *` and reports a 412 as an existing resource; `"replace"` reads the

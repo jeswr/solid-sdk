@@ -4,14 +4,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
-  fireEvent,
   render,
   screen,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
-import { CollabChip } from "../src/apps/docs/components/save-indicator";
+import { CollabNotice, SaveIndicator } from "../src/apps/docs/components/save-indicator";
 import {
-  COLLAB_CHIP_HINT,
-  COLLAB_CHIP_TEXT,
+  collabHint,
   POLL_MERGE_INTERVAL,
   startPollMerge,
 } from "../src/apps/docs/lib/editor/poll-merge";
@@ -154,24 +152,20 @@ it("keeps polling after a failed merge and tears down mid-run without rescheduli
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("shows the collaboration chip with the spec wording and a link to storage settings", async () => {
-  vi.useRealTimers();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
+it("keeps quiet about collaboration until a live connection drops", () => {
+  const view = render(<CollabNotice />);
+  for (const mode of ["poll", "updates", "live"] as const) {
+    view.rerender(<CollabNotice mode={mode} />);
+    expect(view.container.textContent).toBe("");
+  }
+  view.rerender(<CollabNotice mode="reconnecting" />);
+  expect(screen.getByRole("status").textContent).toBe("Reconnecting…");
+  // How others' changes arrive is a hover away on the save status, for whoever wonders.
+  view.rerender(<SaveIndicator state="saved" status="Saved" detail={collabHint("poll")} />);
+  expect(screen.getByRole("status").title).toBe(
+    "Saved. Other people's changes are merged in about every 30 seconds.",
   );
-  render(<CollabChip />);
-  const chip = screen.getByRole("link", { name: COLLAB_CHIP_TEXT });
-  expect(chip.textContent).toBe("Editing alone — changes merge when others reconnect");
-  expect(chip.getAttribute("href")).toBe("/settings/storage");
-  expect(chip.getAttribute("aria-description")).toBe(COLLAB_CHIP_HINT);
-  expect(screen.queryByRole("tooltip")).toBeNull();
-  // Keyboard users reach the explanation: focusing the chip opens its tooltip (L7).
-  fireEvent.focus(chip);
-  const tooltip = await screen.findByRole("tooltip");
-  expect(tooltip.textContent).toContain("Live co-editing isn't available");
+  expect(new Set((["live", "reconnecting", "updates", "poll"] as const).map(collabHint)).size).toBe(
+    4,
+  );
 });

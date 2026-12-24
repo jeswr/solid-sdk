@@ -6,8 +6,11 @@ import {
   CSP,
   escapeHtml,
   escapeXml,
+  excerpt,
   isSlug,
   pageUrl,
+  publicationFingerprint,
+  readFingerprint,
   renderFeed,
   renderIndex,
   renderMarkdown,
@@ -21,6 +24,13 @@ import { at, pageData, root, siteData } from "./fixtures.js";
 const site = { ...siteData, publicUrl: `${root}public/sites/field/` };
 const post = { ...pageData, status: "published" as const, published: at };
 describe("safe standalone output", () => {
+  it("shows a cover above the text unless it is already in the text", () => {
+    const image = "https://images.example/cover.png";
+    const count = (body: string) =>
+      renderPage(site, { ...post, image, body }, [post]).split(`<img`).length - 1;
+    expect(count("Words")).toBe(1);
+    expect(count(`Words\n\n![A gate](${image})`)).toBe(1);
+  });
   it("renders complete accessible HTML, metadata, skip link and strict script-free CSP", () => {
     const html = renderPage(site, { ...post, image: "https://images.example/cover.png" }, [post]);
     for (const text of [
@@ -38,7 +48,7 @@ describe("safe standalone output", () => {
       "<time datetime=",
     ])
       expect(html).toContain(text);
-    expect(html).toContain(escapeHtml(CSP));
+    expect(renderPage(site, post)).toContain(escapeHtml(CSP));
     expect(html).not.toMatch(/<script\b/i);
     expect(html.match(/<h1>/g)).toHaveLength(1);
     expect(renderPage(site, { ...post, kind: "page" })).not.toContain("<time");
@@ -87,7 +97,7 @@ describe("safe standalone output", () => {
     );
     expect(html).not.toContain("user:secret");
   });
-  it("allows HTTPS images only in Markdown, metadata and CSP", () => {
+  it("shows HTTPS pictures and the site's own, and lets each page contact only what it shows", () => {
     expect(
       renderMarkdown(
         "![insecure](http://images.example/a.jpg) ![secure](https://images.example/b.jpg)",
@@ -101,18 +111,31 @@ describe("safe standalone output", () => {
     expect(renderPage(site, { ...post, image: "http://images.example/a.jpg" })).not.toContain(
       'property="og:image"',
     );
-    expect(renderMarkdown("![relative](cover.jpg)", "http://pod.example/site/")).not.toContain(
-      'src="cover.jpg"',
+    // A site served over plain HTTP (a pod on this computer) can still show its own pictures.
+    const local = { ...site, publicUrl: "http://pod.example/site/" };
+    expect(renderMarkdown("![relative](cover.jpg)", local.publicUrl)).toContain('src="cover.jpg"');
+    expect(renderPage(local, { ...post, image: "cover.jpg" })).toContain('property="og:image"');
+    expect(renderPage(local, { ...post, image: "http://other.example/a.jpg" })).not.toContain(
+      'property="og:image"',
     );
-    expect(
-      renderPage(
-        { ...site, publicUrl: "http://pod.example/site/" },
-        { ...post, image: "cover.jpg" },
-      ),
-    ).not.toContain('property="og:image"');
+    expect(renderPage(site, { ...post, image: "https://u:p@images.example/a.jpg" })).not.toContain(
+      "images.example",
+    );
     expect(renderPage(site, { ...post, image: "cover.jpg" })).toContain('property="og:image"');
-    expect(CSP).toContain("img-src https:;");
-    expect(CSP).not.toContain("http:");
+    expect(renderPage(site, { ...post, image: "https://[" })).not.toContain("og:image");
+    expect(CSP).toContain("img-src 'self' data:;");
+    const policy = (html: string) => /Policy" content="([^"]*)"/.exec(html)?.[1];
+    const own = renderPage(site, { ...post, body: "![mine](mine.png)" });
+    expect(policy(own)).toBe(escapeHtml(CSP));
+    const elsewhere = renderPage(site, {
+      ...post,
+      body: "![a](https://images.example/b.jpg?x=1&y=2) ![b](https://images.example/c.jpg)",
+    });
+    expect(policy(elsewhere)).toContain("data: https://images.example;");
+    // A host may contain ";", which must not add to the policy.
+    expect(policy(renderPage(site, { ...post, body: "![a](https://a;b/c.jpg)" }))).toBe(
+      escapeHtml(CSP),
+    );
   });
   it("allows a narrow Markdown/HTML vocabulary and safe links", () => {
     const html = renderMarkdown(
@@ -198,6 +221,94 @@ describe("safe standalone output", () => {
     ];
     expect(renderIndex(site, undated)).toContain("undated-a/index.html");
     expect(renderFeed(site, undated)).toContain("undated-b/index.html");
+  });
+});
+describe("a site worth reading", () => {
+  const posts = [
+    { ...post, slug: "one", title: "One", published: new Date("2026-01-02"), keywords: ["Tea"] },
+    { ...post, slug: "two", title: "Two", published: new Date("2026-02-02"), keywords: ["Bread"] },
+    {
+      ...post,
+      slug: "three",
+      title: "Three",
+      published: new Date("2026-03-02"),
+      keywords: ["tea", "<b>"],
+    },
+  ];
+  it("links a post to its neighbours, dates it in words and links its topics", () => {
+    const html = renderPage(site, posts[1] as typeof post, posts);
+    expect(html).toContain(">2 February 2026</time>");
+    expect(html).toMatch(/rel="prev" href="[^"]*one\/index.html"><span>Older<\/span>One</);
+    expect(html).toMatch(/rel="next" href="[^"]*three\/index.html"><span>Newer<\/span>Three</);
+    expect(html).toContain('index.html#topic-bread">Bread</a>');
+    expect(html).toContain('<meta property="og:type" content="article">');
+    expect(renderPage(site, posts[0] as typeof post, posts)).not.toContain('rel="prev"');
+    // A draft being previewed is not in the published list, so it has no neighbours.
+    expect(renderPage(site, { ...pageData, slug: "draft" }, posts)).not.toContain("More posts");
+    // An unknown language still gets a readable date.
+    expect(renderPage({ ...site, inLanguage: "not a language" }, post)).toContain("November 2026");
+  });
+  it("gathers topics on the front page once there are two, whatever their capitals", () => {
+    const index = renderIndex(site, posts);
+    expect(index).toContain('<dt id="topic-tea">tea</dt>');
+    expect(index).toContain('<dt id="topic-%3Cb%3E">&lt;b&gt;</dt>');
+    expect(index).not.toContain("<b>");
+    expect(renderIndex(site, posts.slice(0, 1))).not.toContain("Topics</h2>");
+    // Text that is not valid Unicode cannot stop a site being published.
+    expect(renderIndex(site, [{ ...post, keywords: ["a\ud800", "b"] }])).toContain("topic-a");
+  });
+  it("marks the page being read in the menu", () => {
+    const about = { ...post, kind: "page" as const, slug: "about", title: "About" };
+    const html = renderPage(site, about, [about]);
+    expect(html).toMatch(/about\/index.html" aria-current="page">About/);
+    expect(renderIndex(site, [], [about])).toMatch(/index.html" aria-current="page">Home/);
+  });
+  it("shows a cover on the post and the front page, and offers it to link previews", () => {
+    const covered = { ...post, image: "https://images.example/c.jpg" };
+    expect(renderPage(site, covered, [covered])).toContain(
+      '<img class="cover" src="https://images',
+    );
+    const index = renderIndex(site, [covered]);
+    expect(index).toContain('<img class="thumb"');
+    expect(index).toContain("summary_large_image");
+  });
+  it("uses a picture's title as its caption and keeps checklists readable", () => {
+    const html = renderMarkdown(
+      '![A <hut>](a.png "By the <sea>")\n![](b.png)\n\nText ![inline](c.png)\n\n- [x] Pack\n- [ ] Go',
+      site.publicUrl,
+    );
+    expect(html).toContain("<figcaption>By the &lt;sea&gt;</figcaption></figure>");
+    expect(html.match(/<figure>/g)).toHaveLength(2);
+    expect(html).toContain("<p>Text <img");
+    expect(html).toContain("\u2611 Pack");
+    expect(html).toContain("\u2610 Go");
+  });
+  it("describes a page without a summary by its opening words", () => {
+    const words = { ...post, summary: "", body: "**Tea & cake**, <3 it.\n\nMore" };
+    expect(excerpt(words.body)).toBe("Tea & cake, <3 it. More");
+    expect(renderPage(site, words)).toContain(
+      'name="description" content="Tea &amp; cake, &lt;3 it. More"',
+    );
+    expect(renderIndex(site, [words])).toContain("<p>Tea &amp; cake, &lt;3 it. More</p>");
+    expect(renderFeed(site, [words])).toContain("<description>Tea &amp; cake, &lt;3 it. More");
+    expect(renderIndex(site, [{ ...words, body: "" }])).not.toContain("<p></p>");
+    expect(excerpt("word ".repeat(60))).toMatch(/word…$/);
+    expect(excerpt("w".repeat(300))).toHaveLength(161);
+    expect(renderPage({ ...site, description: "" }, { ...words, body: "" })).toContain(
+      'name="description" content=""',
+    );
+  });
+  it("names what a public copy was made from, and nothing about drafts", async () => {
+    const mark = await publicationFingerprint(site, posts);
+    expect(readFingerprint(renderIndex(site, posts, posts, mark))).toBe(mark);
+    expect(readFingerprint(renderIndex(site, posts))).toBeUndefined();
+    const same = [...posts].reverse().map((p) => ({ ...p, position: 9 }));
+    expect(await publicationFingerprint(site, [...same, pageData])).toBe(mark);
+    expect(await publicationFingerprint({ ...site, theme: "garden" }, posts)).not.toBe(mark);
+    expect(await publicationFingerprint(site, posts.slice(1))).not.toBe(mark);
+    expect(
+      await publicationFingerprint(site, [{ ...post, published: undefined, image: "a.png" }]),
+    ).toHaveLength(64);
   });
 });
 describe("URL slugs", () => {

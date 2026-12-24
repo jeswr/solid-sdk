@@ -23,7 +23,16 @@ import {
   validatePage,
   validateSite,
 } from "./model.js";
-import { type RenderSite, renderFeed, renderIndex, renderPage } from "./render.js";
+import {
+  leavingMark,
+  publicationFingerprint,
+  type RenderSite,
+  readFingerprint,
+  readLeaving,
+  renderFeed,
+  renderIndex,
+  renderPage,
+} from "./render.js";
 import { assertSlug } from "./slugs.js";
 
 export interface Stored<T> {
@@ -32,7 +41,10 @@ export interface Stored<T> {
   data: T;
 }
 export type StoredSite = Stored<SiteData>;
-export type StoredPage = Stored<PageData>;
+export interface StoredPage extends Stored<PageData> {
+  /** Private edits to a published page, not yet on the public site. */
+  changes?: Stored<PageData>;
+}
 export interface PublishListing<T> {
   items: T[];
   invalid: { url: string }[];
@@ -51,6 +63,18 @@ export interface PublishRepository {
     confirmed: boolean,
   ): Promise<{ site: StoredSite; page: StoredPage }>;
   unpublish(site: StoredSite, page: StoredPage): Promise<{ site: StoredSite; page: StoredPage }>;
+  /** Keep private edits to a published page. The public copy and its source stay as they are. */
+  saveChanges(site: StoredSite, page: StoredPage, data: PageData): Promise<StoredPage>;
+  /** Drop those edits, so the page reads as it was published. */
+  discardChanges(site: StoredSite, page: StoredPage): Promise<StoredPage>;
+  /** Take the page off the public site, then delete its source, edits and unshared pictures. */
+  deletePage(site: StoredSite, page: StoredPage): Promise<StoredSite>;
+  /** Take the whole site down, then delete everything Publish stored for it. */
+  deleteSite(site: StoredSite): Promise<void>;
+  /** Keep a picture privately beside the site's drafts. Publishing a page copies what it uses. */
+  addPicture(site: StoredSite, picture: Blob): Promise<string>;
+  /** Whether the public files were made from exactly this site and these published pages. */
+  isCurrent(site: StoredSite, listing: PublishListing<StoredPage>): Promise<boolean>;
   refreshPublic(site: StoredSite): Promise<StoredSite>;
   publicUrl(site: StoredSite): string;
 }
@@ -79,7 +103,23 @@ export class RetainedFilesError extends PublicationError {
     this.directory = directory;
   }
 }
+/** Only passive picture formats: an SVG opened by itself may run scripts beside your data. */
+const PICTURE_TYPES: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+const PICTURE = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(?:png|jpg|gif|webp)";
+const PICTURE_NAME = new RegExp(`^${PICTURE}$`);
+/** How many public files are compared at once. */
+const PARALLEL = 6;
 class InvalidDocumentError extends PublicationError {}
+function changedElsewhere() {
+  return new PublicationError(
+    "This was changed in another tab or on another device. Reload to see it.",
+  );
+}
 function occupiedSlug() {
   return new PublicationError(
     "This public URL already has a page and some sources couldn't be read. Fix or remove the unreadable sources, then retry.",
@@ -117,11 +157,20 @@ async function mapBounded<T, U>(items: readonly T[], work: (item: T) => Promise<
 }
 /** All reusable listing, source privacy, Type Index and static I/O stay in the SDK. */
 export function publishRepository(
-  storage: StorageClient,
+  client: StorageClient,
   fetch: typeof globalThis.fetch,
   owner: string,
   onWarning: (message: string) => void = console.warn,
 ): PublishRepository {
+  // Deletions, permissions and versions are decided from these answers, and servers may let a
+  // browser reuse an old one. A folder's kept listing would even miss pages published since.
+  const storage: StorageClient = {
+    ...client,
+    head: (url, options) => client.head(url, { ...options, revalidate: true }),
+    read: (url, options) => client.read(url, { ...options, revalidate: true }),
+    readRdf: (url, options) => client.readRdf(url, { ...options, revalidate: true }),
+    listAll: (url, options) => client.listAll(url, { ...options, revalidate: true }),
+  };
   if (storage.protocol !== "solid")
     throw new PublicationError("Publish needs a Solid pod with stable public file paths.");
   const access = storage.features.accessControl;
@@ -129,6 +178,10 @@ export function publishRepository(
   // On ACP the roles use the Community Solid Server dialect; rules in another one refuse.
   if (model !== "wac" && model !== "acp") throw new UnsupportedPublishAccessError();
   const sourceRoot = new URL("publish/", storage.root).href;
+  const privatePictures = new RegExp(
+    `${sourceRoot.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}[a-z0-9-]+/images/(${PICTURE})`,
+    "g",
+  );
   const roleOptions = { fetch, webId: owner, root: storage.root, model };
   const manager: RoleGrant = {
     agent: { type: "webid", id: owner },
@@ -228,6 +281,7 @@ export function publishRepository(
       throw new TypeError("Site is outside Publish storage.");
     return key;
   }
+  const idOf = (page: StoredPage) => page.url.slice(page.url.lastIndexOf("/") + 1, -".ttl".length);
   function pageScope(site: StoredSite, page: StoredPage): void {
     siteKey(site);
     const root = new URL("pages/", site.url).href;
@@ -235,15 +289,32 @@ export function publishRepository(
     if (!/^[a-z0-9-]+$/.test(id) || page.url !== `${root}${id}.ttl`)
       throw new TypeError("Page is outside its site.");
   }
+  function changesUrl(site: StoredSite, page: StoredPage): string {
+    pageScope(site, page);
+    return new URL(`changes/${idOf(page)}.ttl`, site.url).href;
+  }
+  /** The private pictures a page uses, by file name. */
+  function picturesOf(data: PageData): Map<string, string> {
+    return new Map(
+      [...`${data.body}\n${data.image ?? ""}`.matchAll(privatePictures)].map(([url, name]) => [
+        name as string,
+        url,
+      ]),
+    );
+  }
+  /** The page as readers get it: its pictures are the copies in its own public folder. */
+  function publicCopy(site: StoredSite, data: PageData): PageData {
+    const folder = new URL(`${data.slug}/`, publicUrl(site)).href;
+    const copy = { ...data, body: data.body.replace(privatePictures, `${folder}$1`) };
+    if (copy.image) copy.image = copy.image.replace(privatePictures, `${folder}$1`);
+    return copy;
+  }
   function publicUrl(site: StoredSite): string {
     return new URL(`public/sites/${siteKey(site)}/`, storage.root).href;
   }
   async function requireCurrent(record: StoredSite | StoredPage) {
     const current = await storage.head(record.url);
-    if (validator(current.etag) !== record.etag)
-      throw new PublicationError(
-        "This item changed elsewhere. Reload before publishing or unpublishing.",
-      );
+    if (validator(current.etag) !== record.etag) throw changedElsewhere();
   }
   async function initialise() {
     await container(storage.root, "publish", true);
@@ -418,15 +489,56 @@ export function publishRepository(
     const { items, invalid } = await readAll<SiteData>([...urls], parseSite);
     return { items: items.sort((a, b) => a.data.name.localeCompare(b.data.name)), invalid };
   }
+  async function documentsIn(site: StoredSite, folder: "pages/" | "changes/"): Promise<string[]> {
+    const entries = await members(new URL(folder, site.url).href, async () => []);
+    return entries
+      .filter((entry) => entry.kind === "resource" && /\/[-a-z0-9]+\.ttl$/.test(entry.url))
+      .map((entry) => entry.url);
+  }
+  /** Unreadable edits never hide the page itself; they are left in place and warned about. */
+  async function readChanges(url: string): Promise<Stored<PageData> | undefined> {
+    try {
+      return await read<PageData>(url, parsePage);
+    } catch (error) {
+      if (missing(error)) return undefined;
+      if (!(error instanceof InvalidDocumentError)) throw error;
+      onWarning(
+        `Publish couldn't read the unpublished changes at ${url}. They were left in place.`,
+      );
+      return undefined;
+    }
+  }
   async function listPages(site: StoredSite): Promise<PublishListing<StoredPage>> {
     siteKey(site);
-    const urls: string[] = [];
-    for (const entry of await members(new URL("pages/", site.url).href, async () => [])) {
-      if (entry.kind !== "resource" || !/\/[-a-z0-9]+\.ttl$/.test(entry.url)) continue;
-      pageScope(site, { url: entry.url } as StoredPage);
-      urls.push(entry.url);
+    const urls = await documentsIn(site, "pages/");
+    for (const url of urls) pageScope(site, { url } as StoredPage);
+    const [{ items: stored, invalid }, edited] = await Promise.all([
+      readAll<PageData>(urls, parsePage),
+      documentsIn(site, "changes/"),
+    ]);
+    const items: StoredPage[] = [];
+    const withChanges = await mapBounded(stored, async (page): Promise<StoredPage | null> => {
+      const url = changesUrl(site, page);
+      if (page.data.status !== "published" || !edited.includes(url)) return page;
+      try {
+        const changes = await readChanges(url);
+        // Older edits are already published; only their clean-up was interrupted.
+        return changes && changes.data.modified > page.data.modified ? { ...page, changes } : page;
+      } catch (error) {
+        if (error instanceof StorageError && error.code === "unauthenticated")
+          throw sessionExpired(error);
+        if (
+          error instanceof StorageError &&
+          ["not-rdf", "forbidden", "payload-too-large"].includes(error.code)
+        )
+          return null;
+        throw error;
+      }
+    });
+    for (const [position, page] of withChanges.entries()) {
+      if (page) items.push(page);
+      else invalid.push({ url: (stored[position] as StoredPage).url });
     }
-    const { items, invalid } = await readAll<PageData>(urls, parsePage);
     return {
       items: items.sort(
         (a, b) => a.data.position - b.data.position || a.data.slug.localeCompare(b.data.slug),
@@ -489,6 +601,62 @@ export function publishRepository(
     const made = await privateCreate(root, `${id}.ttl`, await serializePage(url, valid));
     return { ...made, data: valid };
   }
+  async function saveChanges(
+    site: StoredSite,
+    page: StoredPage,
+    data: PageData,
+  ): Promise<StoredPage> {
+    const url = changesUrl(site, page);
+    if (page.data.status !== "published")
+      throw new PublicationError("Only a published page keeps separate changes. Save the draft.");
+    // These words were written over the published ones, so those must still be the same.
+    await requireCurrent(page);
+    const valid = validatePage({ ...data, status: "draft" });
+    // The page's own parser and builder: a private edit is a draft of the same page.
+    const body = await serializePage(url, valid);
+    let etag = page.changes?.etag;
+    if (!etag && (await exists(url))) {
+      // Left behind by an interrupted publish, or written by another tab or device.
+      const other = await readChanges(url);
+      if (other && other.data.modified > page.data.modified) throw changedElsewhere();
+      etag = validator((await storage.head(url)).etag);
+    }
+    if (!etag) {
+      const root = await container(new URL("./", site.url).href, "changes", true);
+      const made = await privateCreate(root, url.slice(root.length), body);
+      return { ...page, changes: { ...made, data: valid } };
+    }
+    const saved = await storage.write(url, body, { ifMatch: etag, contentType: "text/turtle" });
+    const version = await writtenVersion(url, body, saved);
+    return { ...page, changes: { url, etag: version, data: valid } };
+  }
+  /**
+   * The stored edits of a page, refusing when they are not the ones the caller has seen: they were
+   * written in another tab or on another device. Edits older than their page are already in it.
+   */
+  async function seenChanges(
+    site: StoredSite,
+    page: StoredPage,
+  ): Promise<Stored<PageData> | undefined> {
+    const stored = await readChanges(changesUrl(site, page));
+    const unpublished =
+      page.data.status === "published" && stored && stored.data.modified > page.data.modified;
+    if (stored?.etag !== page.changes?.etag && (page.changes || unpublished))
+      throw changedElsewhere();
+    return stored;
+  }
+  /** Only the edits that were read: any written since are kept. */
+  async function removeChanges(stored: Stored<PageData> | undefined) {
+    if (stored) await storage.delete(stored.url, { ifMatch: stored.etag });
+  }
+  /** After a page took them in. Edits older than their page are ignored, so failing is harmless. */
+  const forgetChanges = (stored: Stored<PageData> | undefined) =>
+    removeChanges(stored).catch(() => {});
+  async function discardChanges(site: StoredSite, page: StoredPage): Promise<StoredPage> {
+    await removeChanges(await seenChanges(site, page));
+    const { changes: _changes, ...published } = page;
+    return published;
+  }
   // Saving a draft source must never change what is public. Once a page is published (or would
   // become so), its source only changes through `publish`, which rebuilds the public copy in the
   // same explicit step. Re-ordering is the one exception: it changes no page content.
@@ -509,7 +677,8 @@ export function publishRepository(
   async function savePage(site: StoredSite, page: StoredPage, data: PageData): Promise<StoredPage> {
     pageScope(site, page);
     await assertDraftSave(page, validatePage(data));
-    return writePage(site, page, data);
+    const saved = await writePage(site, page, data);
+    return page.changes ? { ...saved, changes: page.changes } : saved;
   }
   async function writePage(
     site: StoredSite,
@@ -517,7 +686,8 @@ export function publishRepository(
     data: PageData,
   ): Promise<StoredPage> {
     const valid = validatePage(data);
-    await checkSlug(site, valid, page.url);
+    // An unchanged address was checked when it was chosen; the ETag proves it is still this one's.
+    if (valid.slug !== page.data.slug) await checkSlug(site, valid, page.url);
     const body = await serializePage(page.url, valid);
     const saved = await storage.write(page.url, body, {
       ifMatch: page.etag,
@@ -559,10 +729,40 @@ export function publishRepository(
       if (!missing(error)) throw error;
     }
   }
+  /** Delete the pictures Publish keeps in a folder, except those still in use. */
+  async function removePictures(directory: string, keep: ReadonlyMap<string, string> = new Map()) {
+    for await (const entry of storage.listAll(directory)) {
+      const name = entry.url.slice(directory.length);
+      if (entry.kind === "resource" && PICTURE_NAME.test(name) && !keep.has(name))
+        await remove(entry.url);
+    }
+  }
+  /** Copy a page's private pictures beside its public HTML. Names are unique to their bytes. */
+  async function copyPictures(directory: string, page: PageData) {
+    for (const [name, source] of picturesOf(page)) {
+      if (await exists(new URL(name, directory).href)) continue;
+      let picture: Awaited<ReturnType<typeof storage.read>>;
+      try {
+        picture = await storage.read(source);
+      } catch (error) {
+        if (!missing(error)) throw error;
+        onWarning(
+          `A picture in “${page.title}” is missing from your storage, so it can't be shown.`,
+        );
+        continue;
+      }
+      const contentType = Object.keys(PICTURE_TYPES).find((type) =>
+        name.endsWith(`.${PICTURE_TYPES[type]}`),
+      ) as string;
+      await storage.create(directory, await picture.bytes(), { name, contentType });
+    }
+  }
   async function removePageOutput(site: StoredSite, slug: string) {
     assertSlug(slug);
     const directory = new URL(`${slug}/`, publicUrl(site)).href;
+    if (!(await exists(directory))) return;
     await remove(new URL("index.html", directory).href);
+    await removePictures(directory);
     try {
       await remove(directory);
     } catch (error) {
@@ -628,70 +828,120 @@ export function publishRepository(
       if (await hasRetainedFiles(directory)) throw new RetainedFilesError(directory);
     }
   }
-  async function rebuild(site: StoredSite, publishingSlug?: string): Promise<StoredSite> {
+  /** The page whose unpublish stopped part of the way, unless it is the one given. */
+  async function leavingPage(
+    site: StoredSite,
+    listing: PublishListing<StoredPage>,
+    given?: StoredPage,
+  ): Promise<StoredPage | undefined> {
+    const front = await publicText(new URL("index.html", publicUrl(site)).href);
+    const leaving = readLeaving(front ?? "");
+    return listing.items.find(
+      (page) =>
+        page.data.status === "published" && idOf(page) === leaving && page.url !== given?.url,
+    );
+  }
+  async function rebuild(site: StoredSite, publishing?: StoredPage): Promise<StoredSite> {
     const listing = await listPages(site);
     const pages = listing.items.map((p) => p.data).filter((p) => p.status === "published");
     const incomplete = listing.invalid.length > 0;
-    if (pages.length) {
-      const writable: string[] = [];
-      for (const page of pages) {
-        const url = new URL(`${page.slug}/index.html`, publicUrl(site)).href;
-        // Pages whose public HTML is kept as is are not rewritten, so they are not checked.
-        if (!(incomplete && (await exists(url)))) writable.push(page.slug);
-      }
-      await assertNoRetainedFiles(writable, site);
-    }
+    const root = publicUrl(site);
+    // Finish an unpublish that stopped part of the way, unless that page is being published again.
+    const left = await leavingPage(site, listing, publishing);
+    if (left) return (await unpublish(site, left)).site;
+    const renderSite: RenderSite = { ...site.data, publicUrl: root };
+    const copies = pages.map((page) => publicCopy(site, page));
+    const work: { page: PageData; url: string; html: string }[] = [];
+    for (let start = 0; start < pages.length; start += PARALLEL)
+      await Promise.all(
+        pages.slice(start, start + PARALLEL).map(async (page, offset) => {
+          const url = new URL(`${page.slug}/index.html`, root).href;
+          const html = renderPage(renderSite, copies[start + offset] as PageData, copies);
+          const existing = await publicText(url);
+          // Pages whose public HTML is kept as is are not rewritten, so they are not checked.
+          if (existing !== undefined && (incomplete || existing === html)) {
+            if (existing !== html && page.slug === publishing?.data.slug) throw occupiedSlug();
+            return;
+          }
+          work.push({ page, url, html });
+        }),
+      );
+    await assertNoRetainedFiles(
+      work.map(({ page }) => page.slug),
+      site,
+    );
     if (incomplete) {
       unreadableWarning(listing.invalid);
       if (!pages.length) return site;
     } else await cleanStaleOutput(site, pages);
-    const root = publicUrl(site);
     if (!pages.length) {
       await remove(new URL("index.html", root).href);
       await remove(new URL("feed.xml", root).href);
-      try {
-        await storage.head(root);
-        await permissions(root, false);
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
+      if (await exists(root)) await permissions(root, false);
       return writeSite(site, { ...site.data, publicUrl: undefined });
     }
     const publicRoot = await container(storage.root, "public");
     const sites = await container(publicRoot, "sites");
     await container(sites, siteKey(site));
-    const renderSite: RenderSite = { ...site.data, publicUrl: root };
-    for (const page of pages) {
-      const url = new URL(`${page.slug}/index.html`, root).href;
-      // A readable source alone cannot establish ownership of existing public HTML.
-      if (incomplete && (await exists(url))) {
-        if (page.slug === publishingSlug) throw occupiedSlug();
-        continue;
-      }
+    for (const { page, url, html } of work) {
       const directory = await container(root, page.slug);
       // Checked again here: files can appear between the pre-check and this write.
       if (await hasRetainedFiles(directory)) throw new RetainedFilesError(directory);
       const access = await currentGrants(directory);
       if (access.grants.some((grant) => !grant.inherited)) await permissions(directory, true);
-      await output(
-        url,
-        renderPage(renderSite, page, pages),
-        "text/html; charset=utf-8",
-        incomplete,
-      );
+      await copyPictures(directory, page);
+      await output(url, html, "text/html; charset=utf-8", incomplete);
     }
-    await output(
-      new URL("index.html", root).href,
-      renderIndex(renderSite, pages, pages),
-      "text/html; charset=utf-8",
-    );
-    await output(
-      new URL("feed.xml", root).href,
-      renderFeed(renderSite, pages),
-      "application/rss+xml; charset=utf-8",
+    // Every page, not only those rewritten: removing an old picture may have failed last time.
+    if (!incomplete)
+      await mapBounded(pages, (page) =>
+        removePictures(new URL(`${page.slug}/`, root).href, picturesOf(page)),
+      );
+    // Last, because its fingerprint says that everything else is in place.
+    await writeFeed(renderSite, copies);
+    await writeFront(
+      renderSite,
+      copies,
+      incomplete ? undefined : await publicationFingerprint(renderSite, pages),
     );
     await permissions(root, true);
     return writeSite(site, { ...site.data, publicUrl: root });
+  }
+  const writeFeed = (site: RenderSite, pages: readonly PageData[]) =>
+    output(
+      new URL("feed.xml", site.publicUrl).href,
+      renderFeed(site, pages),
+      "application/rss+xml; charset=utf-8",
+    );
+  const writeFront = (site: RenderSite, pages: readonly PageData[], mark?: string) =>
+    output(
+      new URL("index.html", site.publicUrl).href,
+      renderIndex(site, pages, pages, mark),
+      "text/html; charset=utf-8",
+    );
+  async function publicText(url: string): Promise<string | undefined> {
+    try {
+      return await (await storage.read(url, { revalidate: true })).text();
+    } catch (error) {
+      if (missing(error)) return undefined;
+      throw error;
+    }
+  }
+  async function isCurrent(
+    site: StoredSite,
+    listing: PublishListing<StoredPage>,
+  ): Promise<boolean> {
+    const pages = listing.items.map((p) => p.data).filter((p) => p.status === "published");
+    if (!site.data.publicUrl) return !pages.length;
+    // A rebuild could only guess while a source is unreadable, so nothing starts one by itself.
+    if (listing.invalid.length) return true;
+    const root = publicUrl(site);
+    const html = await publicText(new URL("index.html", root).href);
+    return (
+      html !== undefined &&
+      readFingerprint(html) ===
+        (await publicationFingerprint({ ...site.data, publicUrl: root }, pages))
+    );
   }
   async function verifySources(site: StoredSite) {
     await assertOwnerOnly(sourceRoot);
@@ -717,6 +967,7 @@ export function publishRepository(
     await requireCurrent(site);
     const listing = await verifySources(site);
     await assertOwnerOnly(page.url);
+    const edits = await seenChanges(site, page);
     if (listing.invalid.length) {
       assertSlug(data.slug);
       if (await exists(new URL(`${data.slug}/index.html`, publicUrl(site)).href))
@@ -729,9 +980,26 @@ export function publishRepository(
     };
     // Refuse before the source is marked published or any public byte is written.
     await assertNoRetainedFiles([validatePage(next).slug], site);
+    // Only this page was confirmed. Others marked as published in a site that isn't public were
+    // left so by a delete, or a first publish, that stopped: they become drafts.
+    if (!site.data.publicUrl)
+      for (const other of listing.items)
+        if (other.data.status === "published" && other.url !== page.url)
+          await unpublish(site, other);
     const saved = await writePage(site, page, next);
     try {
-      return { page: saved, site: await rebuild(site, saved.data.slug) };
+      // An unpublish of this page that stopped earlier is off now. Until the new words are stored
+      // it still counts, or the old ones would be made public again.
+      const front = new URL("index.html", publicUrl(site)).href;
+      const html = await publicText(front);
+      if (html !== undefined && readLeaving(html) === idOf(page))
+        await output(front, html.replace(leavingMark(idOf(page)), ""), "text/html; charset=utf-8");
+      const rebuilt = await rebuild(site, saved);
+      // Finishing an interrupted update publishes the same words again, not the edits made since.
+      if (page.changes && Number(data.modified) === Number(page.data.modified))
+        return { page: { ...saved, changes: page.changes }, site: rebuilt };
+      await forgetChanges(edits);
+      return { page: saved, site: rebuilt };
     } catch (cause) {
       throw new PublicationError(
         "Your source was saved, but publishing did not finish. Reload and publish again to repair the public files.",
@@ -739,22 +1007,184 @@ export function publishRepository(
       );
     }
   }
-  async function unpublish(site: StoredSite, page: StoredPage) {
+  async function unpublish(
+    site: StoredSite,
+    page: StoredPage,
+  ): Promise<{ page: StoredPage; site: StoredSite }> {
     pageScope(site, page);
     await requireCurrent(site);
     await requireCurrent(page);
-    // Remove public bytes before recording draft status; a failed delete never claims privacy.
     const listing = await listPages(site);
     if (listing.invalid.length)
       throw new PublicationError(
         "Some page sources couldn't be read, so Publish couldn't verify all public URLs for this page. Fix or remove the unreadable sources before unpublishing.",
       );
-    await cleanStaleOutput(
-      site,
-      listing.items.filter((p) => p.url !== page.url).map((p) => p.data),
+    const edits = await seenChanges(site, page);
+    if (site.data.publicUrl) {
+      // The front page can only say that one page is leaving, so an earlier one goes first.
+      const left = await leavingPage(site, listing, page);
+      if (left) return unpublish((await unpublish(site, left)).site, page);
+    }
+    const others = listing.items.filter((p) => p.url !== page.url).map((p) => p.data);
+    // The newest writing carries on as the draft, under its new address if that is still free.
+    const latest = page.changes?.data ?? page.data;
+    const taken = others.some((p) => p.slug === latest.slug);
+    const draft: PageData = {
+      ...latest,
+      position: page.data.position,
+      slug: taken ? page.data.slug : latest.slug,
+      status: "draft",
+    };
+    if (page.data.published) draft.published ??= page.data.published;
+    try {
+      if (!site.data.publicUrl) {
+        // Never public, or closed by a delete that stopped: its other pages must not come back.
+        await takeDown(site);
+        await removePageOutput(site, page.data.slug);
+        const saved = await writePage(site, page, draft);
+        await forgetChanges(edits);
+        return { page: saved, site };
+      }
+      // Remove public bytes before recording draft status; a failed delete never claims privacy.
+      // The front page and the feed hold the page's words too, and lose them first. The front page
+      // also says which page is leaving, so that whatever stops this, a later rebuild finishes it.
+      const root = publicUrl(site);
+      if (await exists(root)) {
+        const live = others.filter((p) => p.status === "published");
+        const front: RenderSite = { ...site.data, publicUrl: root };
+        const copies = live.map((p) => publicCopy(site, p));
+        await writeFront(front, copies, leavingMark(idOf(page)));
+        await writeFeed(front, copies);
+        await removePageOutput(site, page.data.slug);
+        await cleanStaleOutput(site, live);
+      }
+      const saved = await writePage(site, page, draft);
+      await forgetChanges(edits);
+      return { page: saved, site: await rebuild(site) };
+    } catch (cause) {
+      throw new PublicationError(
+        "Unpublishing didn't finish, so some of this page may still be public. Try again.",
+        { cause },
+      );
+    }
+  }
+  /** Every private picture that any site uses, or undefined when some source can't be read. */
+  async function picturesInUse(): Promise<Set<string> | undefined> {
+    const used = new Set<string>();
+    const sites = await listSites();
+    if (sites.invalid.length) return undefined;
+    for (const site of sites.items)
+      for (const folder of ["pages/", "changes/"] as const) {
+        const { items, invalid } = await readAll<PageData>(
+          await documentsIn(site, folder),
+          parsePage,
+        );
+        if (invalid.length) return undefined;
+        for (const { data } of items) for (const url of picturesOf(data).values()) used.add(url);
+      }
+    return used;
+  }
+  /** Delete the pictures nothing uses any more, or none when that can't be told: false. */
+  async function removeUnused(pictures: readonly string[]): Promise<boolean> {
+    if (!pictures.length) return true;
+    const used = await picturesInUse().catch(() => undefined);
+    for (const url of pictures) if (used && !used.has(url)) await remove(url);
+    return used !== undefined;
+  }
+  async function deletePage(site: StoredSite, page: StoredPage): Promise<StoredSite> {
+    pageScope(site, page);
+    let current = { site, page };
+    if (page.data.status === "published") current = await unpublish(site, page);
+    else {
+      await requireCurrent(page);
+      // Nothing of a draft should be public, but this is the last chance to find out.
+      const { items, invalid } = await listPages(site);
+      const { slug } = page.data;
+      if (!invalid.length && !items.some((p) => p.url !== page.url && p.data.slug === slug))
+        await removePageOutput(site, slug);
+    }
+    await storage.delete(page.url, { ifMatch: current.page.etag });
+    await remove(changesUrl(site, page));
+    const own = new URL("images/", site.url).href;
+    await removeUnused(
+      [page.data, ...(page.changes ? [page.changes.data] : [])]
+        .flatMap((data) => [...picturesOf(data).values()])
+        .filter((url) => url.startsWith(own)),
     );
-    const saved = await writePage(site, page, { ...page.data, status: "draft" });
-    return { page: saved, site: await rebuild(site) };
+    return current.site;
+  }
+  /** A folder that still holds something else is left: only what Publish made is deleted. */
+  async function removeFolder(url: string) {
+    try {
+      await remove(url);
+    } catch (error) {
+      if (!(error instanceof StorageError && error.code === "conflict")) throw error;
+    }
+  }
+  /** Remove everything Publish made public for a site. Answers whether there was a folder. */
+  async function takeDown(site: StoredSite): Promise<boolean> {
+    const root = publicUrl(site);
+    if (!(await exists(root))) return false;
+    await cleanStaleOutput(site, []);
+    await remove(new URL("index.html", root).href);
+    await remove(new URL("feed.xml", root).href);
+    await permissions(root, false);
+    return true;
+  }
+  async function deleteSite(site: StoredSite): Promise<void> {
+    await requireCurrent(site);
+    let state = "so some of it may still be public";
+    try {
+      // Before anything else the site stops counting as public. Otherwise its missing files would
+      // look like an unfinished update, and the next opening would publish them again.
+      const closed = site.data.publicUrl
+        ? await writeSite(site, { ...site.data, publicUrl: undefined })
+        : site;
+      // Readers lose access first; the site itself goes last, so an interrupted delete can go on.
+      if (await takeDown(site)) await removeFolder(publicUrl(site));
+      state = "but nothing of it is public any more";
+      await deleteSources(closed);
+    } catch (cause) {
+      throw new PublicationError(
+        `Deleting this site didn't finish, ${state}. Delete it again to finish.`,
+        { cause },
+      );
+    }
+  }
+  async function deleteSources(site: StoredSite): Promise<void> {
+    const home = new URL("./", site.url).href;
+    for (const folder of ["changes/", "pages/"] as const) {
+      for (const file of await documentsIn(site, folder)) await remove(file);
+      await removeFolder(new URL(folder, home).href);
+    }
+    const images = new URL("images/", home).href;
+    const pictures = (await members(images, async () => []))
+      .filter(({ kind, url }) => kind === "resource" && PICTURE_NAME.test(url.slice(images.length)))
+      .map(({ url }) => url);
+    if (!(await removeUnused(pictures)))
+      onWarning(
+        "The site's pictures were kept privately in your storage, because Publish couldn't check whether another site uses them.",
+      );
+    await removeFolder(images);
+    await storage.delete(site.url, { ifMatch: site.etag });
+    await removeFolder(home);
+    try {
+      await index?.unregister(SITE_CLASS, { instance: site.url });
+    } catch {
+      // A leftover registration points at nothing, and every listing skips it.
+    }
+  }
+  async function addPicture(site: StoredSite, picture: Blob): Promise<string> {
+    siteKey(site);
+    const extension = PICTURE_TYPES[picture.type];
+    if (!extension) throw new TypeError("Use a PNG, JPEG, GIF or WebP picture.");
+    const folder = await container(new URL("./", site.url).href, "images", true);
+    await assertOwnerOnly(folder);
+    const name = `${crypto.randomUUID()}.${extension}`;
+    const made = await storage.create(folder, picture, { name, contentType: picture.type });
+    if (made.url !== new URL(name, folder).href)
+      throw new PublicationError("The pod returned a different picture path.");
+    return made.url;
   }
   return {
     listSites,
@@ -765,6 +1195,12 @@ export function publishRepository(
     savePage,
     publish,
     unpublish,
+    saveChanges,
+    discardChanges,
+    deletePage,
+    deleteSite,
+    addPicture,
+    isCurrent,
     refreshPublic,
     publicUrl,
   };

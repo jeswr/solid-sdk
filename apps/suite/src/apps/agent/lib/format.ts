@@ -42,9 +42,7 @@ export function formatDate(at: number | string, now = Date.now()): string {
 /** "09:40" in the reader's time zone. */
 export function formatTime(at: number | string): string {
   const date = new Date(at);
-  return Number.isFinite(date.getTime())
-    ? part(date, { hour: "2-digit", minute: "2-digit" })
-    : "an unknown time";
+  return Number.isFinite(date.getTime()) ? part(date, { timeStyle: "short" }) : "an unknown time";
 }
 /** "Fri 8 Jan, 09:40": the one date style used across the app. */
 export function formatWhen(at: number | string, now = Date.now()): string {

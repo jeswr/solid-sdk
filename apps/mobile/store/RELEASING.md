@@ -19,9 +19,18 @@ Identifiers, which can't change after the first upload:
   [data-safety.md](data-safety.md). The suite's `/privacy` page does, but it gives no way to contact
   us: add an address, and have it read by whoever answers for the app legally.
 - **A support contact.** Google Play publishes an email address. The App Store needs a support page.
-- **Chat.** Both stores expect apps where people message each other to have a way to report content
-  and block a person (App Store guideline 1.2, Google Play's user-generated content policy).
-  Chat has neither yet. Add them, or leave Chat out of the first release.
+- **Chat.** Both stores have rules for apps where people message each other
+  ([App Store guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content),
+  [Google Play's user-generated content policy](https://support.google.com/googleplay/android-developer/answer/9876937)).
+  Chat lets a person report a message and block its author. A report goes to whoever runs the
+  conversation, and never to us. Where Chat can't send one, the person can copy it for the pod's
+  provider. The stores also ask for things the app doesn't have:
+  - someone who answers reports in good time, at an address the app publishes (both stores hold the
+    developer responsible, not the pod's provider);
+  - terms of use that a person accepts before they post (Google Play);
+  - a way to filter objectionable content before it is posted (App Store).
+
+  Decide who answers reports and add these, or leave Chat out of the first release.
 - **Account deletion.** Settings › Account links to the provider's page. Both stores accept
   deletion on a website; Google also wants the link in its form. Check that the provider the app
   suggests by default has such a page.

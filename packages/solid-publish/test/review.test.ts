@@ -215,7 +215,9 @@ describe("Publish review regressions", () => {
       pod.fetch,
       owner,
     );
-    await expect(broken.unpublish(published.site, renamed)).rejects.toThrow("delete failed");
+    await expect(broken.unpublish(published.site, renamed)).rejects.toMatchObject({
+      cause: { message: "delete failed" },
+    });
     expect((await pod.repo.listPages(published.site)).items[0]?.data.status).toBe("published");
     const done = await pod.repo.unpublish(published.site, renamed);
     expect(done.page.data.status).toBe("draft");
@@ -356,15 +358,17 @@ describe("fail-closed source and repair error branches", () => {
       pod.fetch,
       owner,
     );
-    await expect(broken.unpublish(published.site, published.page)).rejects.toThrow(
-      "offline listing",
-    );
+    await expect(broken.unpublish(published.site, published.page)).rejects.toMatchObject({
+      cause: { message: "offline listing" },
+    });
     pod.intercept((url, init) =>
       url === `${publicRoot}.acl` && init.method === "PUT"
         ? new Response(null, { status: 412 })
         : undefined,
     );
-    await expect(pod.repo.unpublish(published.site, published.page)).rejects.toThrow(/permissions/);
+    await expect(pod.repo.unpublish(published.site, published.page)).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("permissions") },
+    });
     // A saved draft is not reported as private after a later cleanup failure.
     expect((await pod.repo.listSites()).items[0]?.data.publicUrl).toBe(publicRoot);
   });
@@ -376,7 +380,7 @@ describe("fail-closed source and repair error branches", () => {
     const repo = publishRepository(
       pod.wrap({
         head: async (url, options) => {
-          if (url === publicRoot && ++reads === 3)
+          if (url === publicRoot && ++reads === 4)
             throw new StorageError("not-found", { url, method: "HEAD" });
           return pod.storage.head(url, options);
         },

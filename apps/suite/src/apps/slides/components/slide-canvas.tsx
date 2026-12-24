@@ -1,187 +1,225 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { isWithinPodScope } from "@jeswr/guarded-fetch";
-import { type Deck, readSlideImage, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
-import { Button } from "@jeswr/suite-ui";
-import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import type { PodSession } from "@/lib/session/pod-session";
-import { loadSlideDrawing, type SlideDrawing } from "../lib/data/drawing";
-import { slideImageFetch } from "../lib/data/image-transport";
+import { type Deck, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
+import {
+  BODY_SIZE,
+  type Box,
+  fitScale,
+  isOpening,
+  PALETTES,
+  type Regions,
+  regions,
+  SLIDE_WIDTH,
+  shownMedia,
+  slideHeight,
+  TITLE_SIZE,
+} from "../lib/design";
+import { DRAWING_ALT, type PictureMode, SlidePicture } from "./slide-picture";
 
-/** The pod session images load through. The presenter window supplies it without the store. */
-export const SlideSessionContext = createContext<PodSession | null>(null);
+const place = ({ x, y, w, h }: Box): CSSProperties => ({ left: x, top: y, width: w, height: h });
+export const titleSize = (layout: Slide["layout"]) =>
+  layout === "title"
+    ? TITLE_SIZE.opening
+    : layout === "section"
+      ? TITLE_SIZE.section
+      : TITLE_SIZE.heading;
 
-function Markdown({ text }: { text: string }) {
+/**
+ * One slide's paper: laid out once at a fixed size and scaled to the width it is given, so the
+ * editor, thumbnails, presenting and print all break lines in the same places.
+ */
+export function SlidePaper({
+  deck,
+  layout,
+  children,
+}: {
+  deck: Pick<Deck, "theme" | "aspectRatio">;
+  layout: Slide["layout"];
+  children: ReactNode;
+}) {
+  const palette = PALETTES[deck.theme];
+  const height = slideHeight(deck.aspectRatio);
+  return (
+    <div
+      className="sld-frame"
+      style={
+        {
+          aspectRatio: `${SLIDE_WIDTH} / ${height}`,
+          "--sld-paper": palette.paper,
+          "--sld-ink": palette.ink,
+          "--sld-muted": palette.muted,
+          "--sld-accent": palette.accent,
+          "--sld-on-accent": palette.onAccent,
+          "--sld-soft": palette.soft,
+        } as CSSProperties
+      }
+    >
+      <div
+        className="sld-slide"
+        data-theme={deck.theme}
+        data-layout={layout}
+        style={{ width: SLIDE_WIDTH, height }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+/** A box whose text shrinks until it fits. `watch` is whatever changes the text's size. */
+export function FitText({
+  box,
+  size,
+  className,
+  watch,
+  onFit,
+  children,
+}: {
+  box: Box;
+  size: number;
+  className: string;
+  watch: unknown;
+  onFit?: ((scale: number, fits: boolean) => void) | undefined;
+  children: ReactNode;
+}) {
+  const inner = useRef<HTMLDivElement>(null);
+  const reported = useRef(onFit);
+  reported.current = onFit;
+  const { w, h } = box;
+  const refit = useCallback(() => {
+    const text = inner.current;
+    if (!text) return;
+    let fitted = true;
+    const scale = fitScale((attempt) => {
+      text.style.setProperty("--sld-fit", String(attempt));
+      fitted = text.offsetHeight <= h + 1 && text.scrollWidth <= w + 1;
+      return fitted;
+    });
+    reported.current?.(scale, fitted);
+  }, [w, h]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: watch names what changes the text.
+  useLayoutEffect(refit, [refit, watch, size]);
+  useEffect(() => {
+    // The first measurement may have used a fallback font.
+    const { fonts } = document;
+    if (!fonts || fonts.status === "loaded") return;
+    let active = true;
+    void fonts.ready.then(() => active && refit());
+    return () => {
+      active = false;
+    };
+  }, [refit]);
+  return (
+    <div className={`sld-region ${className}`} style={place(box)}>
+      <div ref={inner} className="sld-fit" style={{ "--sld-size": `${size}px` } as CSSProperties}>
+        {children}
+      </div>
+    </div>
+  );
+}
+export function SlideRule({ box }: { box: Regions["rule"] }) {
+  return box ? <span className="sld-rule" aria-hidden="true" style={place(box)} /> : null;
+}
+export function MediaBox({ box, children }: { box: Box; children: ReactNode }) {
+  return (
+    <div className="sld-media" style={place(box)}>
+      {children}
+    </div>
+  );
+}
+export function SlideMarkdown({ text }: { text: string }) {
   const html = useMemo(() => renderSlideMarkdown(text), [text]);
   // biome-ignore lint/style/useNamingConvention: React requires the __html property.
   // biome-ignore lint/security/noDangerouslySetInnerHtml: package helper sanitises the marked output with a strict allowlist.
   return <div className="sld-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
-/** Shown on the canvas when a linked board has no title of its own. */
-export const DRAWING_ALT = "Drawing linked to this slide";
-/**
- * Whether an element is on screen yet. A thumbnail waits for this before it loads anything,
- * so a long sorter or library reads only the drawings in view. Without IntersectionObserver
- * everything counts as visible.
- */
-function useVisible(element: Element | null, wait: boolean): boolean {
-  const [visible, setVisible] = useState(
-    () => !wait || typeof IntersectionObserver === "undefined",
-  );
-  useEffect(() => {
-    if (visible || !element) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [element, visible]);
-  return visible;
+/** A link on a slide opens beside the presentation instead of replacing it. */
+export function openSlideLink(event: MouseEvent<HTMLElement>): boolean {
+  const link = event.target instanceof Element && event.target.closest("a[href]");
+  if (!link) return false;
+  event.preventDefault();
+  window.open((link as HTMLAnchorElement).href, "_blank", "noopener,noreferrer");
+  return true;
 }
-/**
- * A picture loaded through the pod session: a slide's raster image, or its linked drawing
- * rendered as SVG. Both are shown through an <img> on a temporary blob URL, where an SVG can
- * neither run scripts nor load anything else. A `quiet` picture (a thumbnail) is decorative:
- * it loads only once it scrolls into view, has empty alt text, and shows nothing while it
- * loads or when it fails. Drawings come from the session's shared cache (`loadSlideDrawing`).
- * A slide image outside the signed-in pod (for example from an imported deck) waits for a
- * click before anything is requested, so opening a deck can't reveal the viewer's address to
- * a third-party host (sst-lxmv).
- */
-function SlidePicture({
-  url,
-  alt,
-  drawing = false,
-  quiet = false,
-}: {
-  url: string;
-  alt: string;
-  drawing?: boolean;
-  quiet?: boolean;
-}) {
-  const session = useContext(SlideSessionContext);
-  const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
-  const visible = useVisible(slot, quiet);
-  const [source, setSource] = useState<string>();
-  const [title, setTitle] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  const external = !drawing && !!session && !isWithinPodScope(session.storageUrl, url);
-  const [allowed, setAllowed] = useState<string>();
-  const waiting = external && allowed !== url;
-  useEffect(() => {
-    let objectUrl: string | undefined;
-    let active = true;
-    setFailed(false);
-    setSource(undefined);
-    setTitle(undefined);
-    if (!session || !visible || waiting) return;
-    const controller = new AbortController();
-    void (
-      drawing
-        ? loadSlideDrawing(session, url)
-        : readSlideImage(slideImageFetch(session, url), url, controller.signal).then(
-            (picture): SlideDrawing => ({ picture }),
-          )
-    )
-      .then(async ({ picture, title }) => {
-        const loaded = await imageBlobUrl(picture);
-        if (!active) {
-          URL.revokeObjectURL(loaded);
-          return;
-        }
-        objectUrl = loaded;
-        setTitle(title);
-        setSource(loaded);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [session, url, drawing, visible, waiting]);
-  if (source && !failed)
-    return (
-      // biome-ignore lint/performance/noImgElement: authenticated pod images use temporary blob URLs.
-      <img
-        src={source}
-        alt={quiet ? "" : drawing && title ? `Drawing: ${title}` : alt}
-        className={drawing ? "sld-drawing" : undefined}
-        onError={() => setFailed(true)}
-      />
-    );
-  if (quiet) return <span ref={setSlot} className="sld-picture-slot" />;
-  if (waiting)
-    return (
-      <p className="sld-external-image">
-        <span>This image is stored outside your pod.</span>{" "}
-        <Button variant="outline" size="sm" onClick={() => setAllowed(url)}>
-          Load external image
-        </Button>
-      </p>
-    );
-  const what = drawing ? "Drawing" : "Image";
-  return (
-    <p role="status">
-      {failed
-        ? `${what} unavailable. ${drawing ? "Check that it is still in your pod, or reconnect." : "Check the URL or reconnect."}`
-        : `Loading ${what.toLowerCase()}…`}
-    </p>
-  );
-}
-export function SlideCanvas({
+
+/** A slide as others see it. */
+export const SlideCanvas = memo(function SlideCanvas({
   slide,
-  deck,
-  thumbnail = false,
+  deck: { theme, aspectRatio },
+  mode = "stage",
 }: {
   slide: Slide;
-  deck: Deck;
-  thumbnail?: boolean;
+  deck: Pick<Deck, "theme" | "aspectRatio">;
+  mode?: PictureMode;
 }) {
-  if (thumbnail)
-    return (
-      <span
-        className="sld-canvas"
-        data-theme={deck.theme}
-        style={{ aspectRatio: deck.aspectRatio === "4:3" ? "4 / 3" : "16 / 9" }}
-      >
-        <strong>{slide.title}</strong>
-        <span>{slide.body?.slice(0, 120)}</span>
-        {slide.drawing && <SlidePicture url={slide.drawing} alt="" drawing quiet />}
-      </span>
-    );
+  const { layout, title = "", body = "", secondBody = "" } = slide;
+  const media = shownMedia(slide);
+  const boxes = regions(layout, aspectRatio, { text: !!body.trim(), media: media.length });
   return (
-    <div
-      className="sld-canvas"
-      data-theme={deck.theme}
-      data-layout={slide.layout}
-      style={{ aspectRatio: deck.aspectRatio === "4:3" ? "4 / 3" : "16 / 9" }}
-    >
-      {slide.layout !== "blank" && (
-        <>
-          {slide.title && <h3>{slide.title}</h3>}
-          {slide.image &&
-            slide.layout === "image" &&
-            (thumbnail ? (
-              <span>Image</span>
-            ) : (
-              <SlidePicture url={slide.image} alt={slide.imageAlt ?? ""} />
-            ))}
-          <div className="sld-columns">
-            <Markdown text={slide.body ?? ""} />
-            {slide.layout === "two-column" && <Markdown text={slide.secondBody ?? ""} />}
-          </div>
-        </>
+    <SlidePaper deck={{ theme, aspectRatio }} layout={layout}>
+      {boxes.title && title.trim() && (
+        <FitText box={boxes.title} size={titleSize(layout)} className="sld-title" watch={title}>
+          <h2>{title}</h2>
+        </FitText>
       )}
-      {slide.drawing && <SlidePicture url={slide.drawing} alt={DRAWING_ALT} drawing />}
-    </div>
+      <SlideRule box={title.trim() ? boxes.rule : undefined} />
+      {boxes.body && body.trim() && (
+        <FitText
+          box={boxes.body}
+          size={isOpening(layout) ? BODY_SIZE.opening : BODY_SIZE.content}
+          className="sld-body"
+          watch={body}
+        >
+          <SlideMarkdown text={body} />
+        </FitText>
+      )}
+      {boxes.second && secondBody.trim() && (
+        <FitText
+          box={boxes.second}
+          size={BODY_SIZE.content}
+          className="sld-body"
+          watch={secondBody}
+        >
+          <SlideMarkdown text={secondBody} />
+        </FitText>
+      )}
+      {media.map(({ url, kind }, index) => (
+        <MediaBox key={kind} box={boxes.media[index] as Box}>
+          <SlidePicture
+            url={url}
+            kind={kind}
+            mode={mode}
+            alt={kind === "drawing" ? DRAWING_ALT : (slide.imageAlt ?? "")}
+          />
+        </MediaBox>
+      ))}
+    </SlidePaper>
+  );
+}, sameSlide);
+/** Slides keep their identity until they change, and most edits touch one slide. */
+function sameSlide(
+  a: { slide: Slide; deck: Pick<Deck, "theme" | "aspectRatio">; mode?: PictureMode },
+  b: { slide: Slide; deck: Pick<Deck, "theme" | "aspectRatio">; mode?: PictureMode },
+) {
+  const { position: _a, ...before } = a.slide;
+  const { position: _b, ...after } = b.slide;
+  return (
+    a.mode === b.mode &&
+    a.deck.theme === b.deck.theme &&
+    a.deck.aspectRatio === b.deck.aspectRatio &&
+    (a.slide === b.slide || JSON.stringify(before) === JSON.stringify(after))
   );
 }

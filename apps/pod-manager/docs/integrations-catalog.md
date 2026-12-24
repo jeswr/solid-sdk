@@ -132,7 +132,7 @@ and is excluded from the new-connection catalog. The Google Health writer retain
 in this package. See the [connector README](../../../packages/pod-connectors/README.md#google-health-con-a4)
 for imported types, bounded incremental sync and the isolated provider assumptions.
 
-## Tier C — import from export file (15 Tier C apps and 3 hybrids)
+## Tier C — import from export file (15 Tier C apps and 5 hybrids)
 
 | App | id | Categories | Export format |
 |---|---|---|---|
@@ -154,9 +154,11 @@ for imported types, bounded incremental sync and the isolated provider assumptio
 | Spotify *(Tier-A hybrid)* | `spotify` | Media | Streaming history ZIP or JSON |
 | WHOOP *(Tier-A hybrid)* | `whoop` | Health | Data export ZIP or individual cycles, sleeps or workouts CSV |
 | Garmin *(Tier-B hybrid)* | `garmin` | Health, Mobility | Full "Export Your Data" ZIP, `Activities.csv` (load all rows before choosing "Export CSV"), or a single activity GPX/TCX file |
+| Strava *(Tier-A hybrid)* | `strava` | Health, Mobility | Bulk export ZIP or its `activities.csv` |
+| Reddit *(Tier-A hybrid)* | `reddit` | Social & interests | Data request ZIP or its saved-posts and communities CSV files |
 
-The 18 file importers include three that share an id with an OAuth adapter. Spotify
-and WHOOP also appear in Tier A. For Garmin, the connect page offers the file import
+The 20 file importers include five that share an id with an OAuth adapter. Spotify,
+WHOOP, Strava and Reddit also appear in Tier A. For Garmin, the connect page offers the file import
 alongside the approval-gated Tier B path.
 
 ## Vocabulary map (normalisation targets)

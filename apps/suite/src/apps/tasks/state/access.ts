@@ -5,7 +5,7 @@ import { checkOwnerOnlyAuto, checkPresetAccess, type OwnerOnlySweep } from "@jes
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
-import type { PodSession } from "@/lib/session/pod-session";
+import type { PodSession } from "@/lib/session/types";
 
 type AccessSession = Pick<PodSession, "fetch" | "storageUrl" | "webId"> & { mode: string };
 

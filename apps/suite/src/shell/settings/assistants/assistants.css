@@ -2,7 +2,7 @@
 .assistant-address {
   display: flex;
   flex-wrap: wrap;
-  align-items: start;
+  align-items: center;
   gap: var(--space-3);
 }
 .assistant-address input {
@@ -61,4 +61,49 @@
 }
 .assistant-connections dd {
   margin: 0;
+}
+
+.assistant-field {
+  margin-block: var(--space-4);
+}
+.assistant-field label {
+  display: block;
+  margin-bottom: var(--space-2);
+}
+.assistant-command + p {
+  margin-top: var(--space-4);
+}
+.assistant-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.assistant-command code {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+  background: var(--muted);
+  border-radius: var(--radius-md, 6px);
+}
+.assistant-warning {
+  padding: var(--space-3) var(--space-4);
+  background: var(--muted);
+  border-inline-start: 3px solid var(--primary);
+}
+.assistant-abilities {
+  margin-block: var(--space-6);
+}
+.assistant-abilities h3 {
+  margin-block: var(--space-4) var(--space-2);
+}
+.assistant-abilities ul {
+  list-style: disc;
+  padding-inline-start: var(--space-6);
+  margin-block: var(--space-2) var(--space-4);
+}
+.assistant-abilities li + li {
+  margin-top: var(--space-2);
 }

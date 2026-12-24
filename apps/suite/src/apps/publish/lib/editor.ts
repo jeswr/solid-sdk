@@ -1,50 +1,158 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { type PageData, validatePage } from "@jeswr/solid-publish";
+// AUTHORED-BY Claude Opus 5.6
+import {
+  isSlug,
+  type PageData,
+  type StoredPage,
+  uniqueSlug,
+  validatePage,
+} from "@jeswr/solid-publish";
+
 export interface EditorDraft {
   title: string;
   slug: string;
   body: string;
   summary: string;
   image: string;
+  /** Tags, separated by commas. */
   keywords: string;
+  /** The date readers see, as YYYY-MM-DD; empty until the page is published or given one. */
+  published: string;
 }
+const FIELDS = ["title", "slug", "body", "summary", "image", "keywords", "published"] as const;
+export const UNTITLED: Record<PageData["kind"], string> = {
+  post: "Untitled post",
+  page: "Untitled page",
+};
+/** When a new version was written: always after the one it replaces, whatever this clock says. */
+export const versionTime = (page: PageData): Date =>
+  new Date(Math.max(Date.now(), Number(page.modified) + 1));
+/** A page nobody has written in yet. It is stored with its first words. */
+export function freshPage(kind: PageData["kind"], others: readonly StoredPage[]): PageData {
+  return {
+    title: UNTITLED[kind],
+    kind,
+    status: "draft",
+    slug: uniqueSlug(
+      UNTITLED[kind],
+      others.map((p) => p.data.slug),
+    ),
+    body: "",
+    summary: "",
+    position: Math.max(-1, ...others.map((p) => p.data.position)) + 1,
+    modified: new Date(),
+  };
+}
+/** What the author is working on: private edits to a published page, or else the page itself. */
+export const working = (page: StoredPage): PageData => page.changes?.data ?? page.data;
+
 export function editorDraft(page: PageData): EditorDraft {
   return {
-    title: page.title,
+    // The placeholder is shown in an empty title, so it is not words to be edited.
+    title: page.title === UNTITLED[page.kind] ? "" : page.title,
     slug: page.slug,
     body: page.body,
     summary: page.summary,
     image: page.image ?? "",
     keywords: (page.keywords ?? []).join(", "),
+    published: page.published?.toISOString().slice(0, 10) ?? "",
   };
 }
+export function tagsOf(keywords: string): string[] {
+  const tags = new Map<string, string>();
+  for (const tag of keywords.split(",").map((word) => word.trim()))
+    if (tag && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
+  return [...tags.values()];
+}
+/**
+ * The address a new page takes from its title. Once the author has chosen one, or readers have
+ * been given one, the title no longer changes it.
+ */
+export function followTitle(
+  draft: EditorDraft,
+  title: string,
+  kind: PageData["kind"],
+  taken: readonly string[],
+): string {
+  const automatic = (words: string) => uniqueSlug(words || UNTITLED[kind], taken);
+  return draft.slug === automatic(draft.title) ? automatic(title) : draft.slug;
+}
+function publishedDate(page: PageData, day: string): Date | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return page.published;
+  // The same day keeps its time, so an edit does not reorder two posts of one day.
+  if (page.published?.toISOString().startsWith(day)) return page.published;
+  const date = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(date.getTime()) ? page.published : date;
+}
+/** The page as it would be stored. Throws, in plain words, when it can't be. */
 export function editorPage(page: PageData, draft: EditorDraft, at: Date): PageData {
   if (draft.image && !/^https?:\/\//.test(draft.image))
-    throw new TypeError("The image URL must start with https:// or http://.");
-  const data: PageData = {
-    ...page,
-    ...draft,
-    keywords: draft.keywords
-      .split(",")
-      .map((keyword) => keyword.trim())
-      .filter(Boolean),
+    throw new TypeError("The cover picture needs an address that starts with https://.");
+  const { image, published: day, ...words } = draft;
+  const { image: _image, published: _published, ...rest } = page;
+  const published = publishedDate(page, day);
+  return validatePage({
+    ...rest,
+    ...words,
+    title: draft.title.trim() || UNTITLED[page.kind],
+    keywords: tagsOf(draft.keywords),
+    ...(image ? { image } : {}),
+    ...(published ? { published } : {}),
     modified: at,
-  };
-  if (!draft.image) delete data.image;
-  return validatePage(data);
+  });
 }
-const FIELDS = ["title", "slug", "body", "summary", "image", "keywords"] as const;
+/** Why a page can't be published yet, or undefined when it can. */
+export function publishProblem(
+  draft: EditorDraft,
+  taken: readonly string[],
+  today: string,
+): string | undefined {
+  if (!draft.title.trim()) return "Give it a title first.";
+  const address = addressProblem(draft.slug, taken);
+  if (address) return address;
+  if (draft.published > today) return "The date can't be in the future.";
+  return undefined;
+}
+export function addressProblem(slug: string, taken: readonly string[]): string | undefined {
+  if (!isSlug(slug)) return "The web address can use small letters, numbers and single hyphens.";
+  if (taken.includes(slug)) return "Another page on this site already has that web address.";
+  return undefined;
+}
+/**
+ * Something that can always be saved while the author is still working: an address that is
+ * half-typed or taken waits on this device, and everything else is stored.
+ */
+export function savable(
+  page: PageData,
+  draft: EditorDraft,
+  taken: readonly string[],
+  at: Date,
+): PageData {
+  const slug = addressProblem(draft.slug, taken) ? page.slug : draft.slug;
+  const image = /^https?:\/\//.test(draft.image) ? draft.image : "";
+  return editorPage(page, { ...draft, slug, image }, at);
+}
+/** How many pictures in the text have no description for people who can't see them. */
+export function undescribedPictures(body: string): number {
+  return body.match(/!\[\s*\]\(/g)?.length ?? 0;
+}
+
 export function draftKey(webId: string, root: string, page: string): string {
   return `publish:editor:1:${JSON.stringify([webId, root, page])}`;
 }
+export interface KeptDraft {
+  draft: EditorDraft;
+  /** When the stored page these words started from was last saved. */
+  base: string;
+}
+/** Words this device still holds because they never reached storage. */
 export function recoverDraft(
   storage: Pick<Storage, "getItem"> | undefined,
   key: string,
-  fallback: EditorDraft,
-): EditorDraft {
+): KeptDraft | undefined {
   try {
     const raw = storage?.getItem(key);
-    if (!raw) return fallback;
+    if (!raw) return undefined;
     const envelope: unknown = JSON.parse(raw);
     if (
       !envelope ||
@@ -53,24 +161,31 @@ export function recoverDraft(
       envelope.key !== key ||
       !("draft" in envelope)
     )
-      return fallback;
-    const draft = envelope.draft as EditorDraft;
-    if (!draft || !FIELDS.every((field) => typeof draft[field] === "string")) return fallback;
-    return Object.fromEntries(
-      FIELDS.map((field) => [field, draft[field]]),
-    ) as unknown as EditorDraft;
+      return undefined;
+    const draft = {
+      published: "",
+      ...(envelope.draft as Omit<EditorDraft, "published"> & Partial<EditorDraft>),
+    };
+    if (!FIELDS.every((field) => typeof draft[field] === "string")) return undefined;
+    return {
+      draft: Object.fromEntries(
+        FIELDS.map((field) => [field, draft[field]]),
+      ) as unknown as EditorDraft,
+      base: "base" in envelope && typeof envelope.base === "string" ? envelope.base : "",
+    };
   } catch {
-    return fallback;
+    return undefined;
   }
 }
 export function keepDraft(
   storage: Pick<Storage, "setItem"> | undefined,
   key: string,
   draft: EditorDraft,
+  base: Date,
 ): boolean {
   try {
     if (!storage) return false;
-    storage.setItem(key, JSON.stringify({ key, draft }));
+    storage.setItem(key, JSON.stringify({ key, draft, base: base.toISOString() }));
     return true;
   } catch {
     return false;
@@ -83,3 +198,5 @@ export function forgetDraft(storage: Pick<Storage, "removeItem"> | undefined, ke
     /* A failed cache cleanup must not undo a pod save. */
   }
 }
+export const sameDraft = (a: EditorDraft, b: EditorDraft): boolean =>
+  FIELDS.every((field) => a[field] === b[field]);

@@ -10,4 +10,5 @@ export {
   parseDeckDocument,
   serializeDeck,
 } from "./model.js";
+export * from "./palette.js";
 export * from "./repository.js";

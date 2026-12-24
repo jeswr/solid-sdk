@@ -35,7 +35,7 @@ export function createPodToolRegistry(
         readOnly: true,
         annotations: READ_HINTS,
         description:
-          "Search by resource name, URL, or RDF literals, including chat titles. Personal memory and audit storage is excluded. Returns {results:[{id,title,url}]} within bounded depth, resources, and time.",
+          "Search all files in the pod by name, address or RDF text, including chat titles, when no everyday tool covers what is wanted. Pass a result's id to fetch. To look inside one folder only, use solid_search. Personal memory, audit storage and health data, imported readings and workouts included, are left out. Returns {results:[{id,title,url}]} within bounded depth, resources, and time.",
         inputSchema: z.object({ query: z.string().describe("Case-insensitive search term.") }),
         async handler({ query }) {
           const matches = await search(pod, query);
@@ -56,7 +56,7 @@ export function createPodToolRegistry(
         readOnly: true,
         annotations: READ_HINTS,
         description:
-          "Fetch a pod URL from search. Returns {id,title,text,url,metadata}: RDF as Turtle, text/* as text, binary metadata only; metadata.etag is the resource version for conditional pod_write and metadata.truncated flags the 1 MiB cap.",
+          "Read one file found with search. To change the file afterwards, or to see binary content, use pod_read instead. Health data, imported readings and workouts included, is refused: use health_query. Returns {id,title,text,url,metadata}: RDF as Turtle, text/* as text, binary metadata only; metadata.etag is the resource version for conditional pod_write and metadata.truncated flags the 1 MiB cap.",
         inputSchema: z.object({ id: z.string().describe("Absolute resource URL within the pod.") }),
         async handler({ id }) {
           return toolText(JSON.stringify(await fetchDocument(pod, id)));
@@ -72,7 +72,7 @@ export function createPodToolRegistry(
         readOnly: true,
         annotations: READ_HINTS,
         description:
-          "List immediate children of an in-pod container, with available resource metadata.",
+          "List immediate children of an in-pod container, with available resource metadata. Places kept back from this tool, such as health data and imported workouts, are left out.",
         inputSchema: z.object({ container: z.string().describe("Container URL within the pod.") }),
         async handler({ container }) {
           return toolText(JSON.stringify(await listContainer(pod, container), null, 2));
@@ -88,7 +88,7 @@ export function createPodToolRegistry(
         readOnly: true,
         annotations: READ_HINTS,
         description:
-          "Read an in-pod resource as Turtle, text, or base64 for binary data. A second text block supplies its ETag when available; pass that ETag as ifMatch to replace it with pod_write.",
+          "Read an in-pod resource as Turtle, text, or base64 for binary data. For a result of search, fetch does the same with a size limit instead of an error. Health data, imported readings and workouts included, is refused: use health_query. A second text block supplies its ETag when available; pass that ETag as ifMatch to replace it with pod_write.",
         inputSchema: z.object({ url: z.string().describe("Resource URL within the pod.") }),
         async handler({ url }) {
           const target = requirePodScopedUrl({ podRoot: pod.root }, url);
@@ -119,7 +119,7 @@ export function createPodToolRegistry(
         readOnly: true,
         annotations: READ_HINTS,
         description:
-          "Search by URL, name and RDF literal using Type Index hints and a bounded container scan.",
+          "The same search within one folder, given as scope, with a snippet for each match. Use search for the whole pod. Matches URL, name and RDF literal using Type Index hints and a bounded container scan.",
         inputSchema: z.object({
           query: z.string().describe("Case-insensitive search term."),
           scope: z.string().optional().describe("Optional in-pod container scope."),
@@ -179,6 +179,7 @@ export function registerPodTools(server: McpServer, tools: readonly PodTool[]): 
           description:
             tool.description + (name === tool.name ? "" : ` Deprecated alias; use ${tool.name}.`),
           inputSchema: tool.inputSchema,
+          ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
           annotations: tool.annotations,
         },
         tool.handler,

@@ -28,6 +28,7 @@ export function useShareContacts(
   useEffect(() => {
     if (!session || !wanted) return;
     let live = true;
+    // Only the whole list: a typed name could mean someone in a book that is still being read.
     void loadSharingContacts(session).then(
       (contacts) => {
         if (live) setLoaded({ session, contacts });

@@ -9,15 +9,25 @@ Solid
 
 ## Short description
 
-Sign in to your Solid accounts, choose which sites can use each account, and manage access from one browser panel.
+Save bookmarks, recipes and events from any page to your own Solid pod, and sign in to Solid apps with one account.
 
 ## Detailed description
+
+Save what you find on the web to a place you own. Solid keeps your bookmarks, recipes and
+events in your own data store, called a pod, where any app you choose can use them.
+
+- Save the page you are on from the toolbar, the side panel, the right-click menu or
+  Alt+Shift+S. Check the title, add a note and tags, then save.
+- Save a recipe with its ingredients and steps, or an event to your calendar, when the page
+  describes one.
+- Save a link without opening it, or keep the words you selected as a note.
+- See when a page is already saved, and undo a save straight away.
 
 Keep your Solid accounts together in your browser and choose what you share with each site.
 Solid lets you keep your account and data with providers you choose. This extension connects
 supported websites to those accounts after you approve access.
 
-- Add up to eight accounts, give them useful names, and choose a default account.
+- Sign in by choosing your provider. Add up to eight accounts, give them useful names, and choose a default account.
 - Choose which account a site can use. Your work and personal sites can use different accounts
   at the same time.
 - Review a site's request before sharing. The approval window shows the account, the data
@@ -36,8 +46,9 @@ Signing in does not automatically share your account with every website. A site 
 your account address and approved data only after you give it access. Sign-in tokens and
 private security keys stay inside the extension's background storage.
 
-You need an existing Solid account and a supported website. This extension does not create
-an account or host your data. Removing an account from the extension leaves the account and
+Saving needs only a Solid account, which several providers offer free. Sharing your account
+with a website needs a website that supports Solid. This extension does not create an account
+or host your data. Removing an account from the extension leaves the account and
 its files with your provider.
 
 There are no analytics, advertisements, or sales of your data.
@@ -48,8 +59,8 @@ Productivity
 
 ## Single purpose statement
 
-Let people sign in to their Solid accounts in the browser and control which account and
-data each supported website can access.
+Connect the browser to a person's own Solid accounts: save pages to their data store, and
+control which account and data each supported website can access.
 
 ## Screenshots
 
@@ -69,8 +80,8 @@ Jesse must review the captures and captions before submission.
 
 | File | Surface and state | Caption |
 |---|---|---|
-| `01-sign-in.png` | Toolbar popup with the account sign-in form and pin reminder | Add your Solid account to your browser. |
-| `02-accounts.png` | Toolbar popup with two signed-in accounts, their names, and the default-account control | Keep work and personal accounts together. |
+| `01-sign-in.png` | Toolbar popup with the providers to choose from and the pin reminder | Choose your provider to sign in. |
+| `02-save-page.png` | Toolbar popup on a recipe page, with the recipe ready to check and save | Save pages, recipes and events to your own pod. |
 | `03-approve-access.png` | Access approval window with the account picker, requesting site, selected data, allowed actions, and expiry | Choose what to share and which account to use. |
 | `04-sites-with-access.png` | Side panel with two sites bound to different accounts; expand one site's access details | Review each site's access in one place. |
 | `05-revoke-access.png` | Side panel with the “Revoke site access?” confirmation open | Stop a site's access whenever you choose. |

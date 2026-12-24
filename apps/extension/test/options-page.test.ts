@@ -5,9 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { PUBLISHED_CLIENT_ID_URL } from '../src/background/client-id-template';
 import { DEFAULT_CLIENT_ID_MODE } from '../src/background/session-store';
 import type { SettingsRequest, SettingsResponse } from '../src/shared/messages';
+import type { SaveDefaults } from '../src/shared/save';
 import { expectAccessible } from './permission-a11y';
 
 let dom: JSDOM;
+let openTab: ReturnType<typeof vi.fn>;
 let send: ReturnType<typeof vi.fn<(message: SettingsRequest) => Promise<unknown>>>;
 
 /** A worker double holding one stored mode; `fail` makes the next write answer an error. */
@@ -18,17 +20,29 @@ async function mount(
     ok: true,
     clientIdMode: mode as 'dcr' | 'document',
   }),
+  saveDefaults: (defaults: SaveDefaults) => SettingsResponse = (defaults) => ({
+    ok: true,
+    clientIdMode: 'dcr',
+    saveDefaults: defaults,
+  }),
 ) {
   dom = new JSDOM(readFileSync(new URL('../src/options/options.html', import.meta.url), 'utf8'), {
     url: 'https://extension.example/options/options.html',
   });
   dom.window.localStorage.setItem('app-shell-theme', theme);
-  send = vi.fn(async (message: SettingsRequest) =>
-    message.type === 'SOLID_SETTINGS_GET' ? initial : write(message.clientIdMode),
-  );
+  send = vi.fn(async (message: SettingsRequest) => {
+    if (message.type === 'SOLID_SETTINGS_GET') return initial;
+    if (message.type === 'SOLID_SETTINGS_SET_CLIENT_ID_MODE') return write(message.clientIdMode);
+    return saveDefaults(message.saveDefaults);
+  });
   vi.stubGlobal('window', dom.window);
   vi.stubGlobal('document', dom.window.document);
-  vi.stubGlobal('chrome', { runtime: { sendMessage: send } });
+  openTab = vi.fn();
+  vi.stubGlobal('chrome', {
+    runtime: { sendMessage: send },
+    tabs: { create: openTab },
+    commands: { getAll: async () => [{ name: 'save-page', shortcut: 'Alt+Shift+S' }] },
+  });
   vi.resetModules();
   await import('../src/options/options');
   const document = dom.window.document;
@@ -189,4 +203,51 @@ it('renders worker text as text, never markup', async () => {
   const { document } = await mount({ error: '<img src=x onerror=alert(1)>' });
   expect(document.querySelector('#error img')).toBeNull();
   expect(document.getElementById('error')!.textContent).toContain('<img');
+});
+
+it('saves the defaults for new saves, trimmed, and says so', async () => {
+  const { document, text } = await mount({
+    ok: true,
+    clientIdMode: 'dcr',
+    saveDefaults: { suggest: true, tags: 'reading' },
+  });
+  const suggest = document.getElementById('save-suggest') as HTMLInputElement;
+  const tags = document.getElementById('save-tags') as HTMLInputElement;
+  const button = document.getElementById('save-defaults-save') as HTMLButtonElement;
+  expect([suggest.checked, tags.value, button.disabled]).toEqual([true, 'reading', true]);
+  suggest.checked = false;
+  tags.value = 'later, home';
+  tags.dispatchEvent(new dom.window.Event('input'));
+  expect(button.disabled).toBe(false);
+  document
+    .getElementById('save-defaults')!
+    .dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await vi.waitFor(() => expect(text('save-status')).toContain('Saved.'));
+  expect(send).toHaveBeenCalledWith({
+    type: 'SOLID_SETTINGS_SET_SAVE_DEFAULTS',
+    saveDefaults: { suggest: false, tags: 'later, home' },
+  });
+  expect(button.disabled).toBe(true);
+});
+
+it('keeps what was typed when the defaults cannot be saved', async () => {
+  const { document, text } = await mount(undefined, 'light', undefined, () => ({ error: 'no' }));
+  const tags = document.getElementById('save-tags') as HTMLInputElement;
+  tags.value = 'home';
+  tags.dispatchEvent(new dom.window.Event('input'));
+  document
+    .getElementById('save-defaults')!
+    .dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await vi.waitFor(() => expect(text('save-error')).toContain('were not saved'));
+  expect(tags.value).toBe('home');
+});
+
+it('shows the shortcut, opens Chrome’s editor for it, and folds sign-in identity away', async () => {
+  const { document, text } = await mount();
+  await vi.waitFor(() => expect(text('shortcut-key')).toBe('Alt+Shift+S'));
+  document.getElementById('shortcut-change')!.click();
+  expect(openTab).toHaveBeenCalledWith({ url: 'chrome://extensions/shortcuts' });
+  const advanced = document.getElementById('advanced') as HTMLDetailsElement;
+  expect(advanced.open).toBe(false);
+  expect(advanced.contains(document.getElementById('settings'))).toBe(true);
 });

@@ -21,6 +21,8 @@ export interface KeptChanges {
   boards?: number;
   presentations?: number;
   pages?: number;
+  /** Forms with answers written here and not sent. */
+  formAnswers?: number;
   /** Calendar changes not sent. */
   calendar?: number;
   /** Deletions confirmed in Home and not carried out. */
@@ -84,6 +86,7 @@ export function keptChangesPhrase(kept: KeptChanges) {
       "Publish page with unsaved changes",
       "Publish pages with unsaved changes",
     ),
+    ...counted(kept.formAnswers, "form with unsent answers", "forms with unsent answers"),
     ...counted(kept.contacts, "change to your contacts", "changes to your contacts"),
     ...counted(kept.calendar, "change to your calendar", "changes to your calendar"),
     ...counted(

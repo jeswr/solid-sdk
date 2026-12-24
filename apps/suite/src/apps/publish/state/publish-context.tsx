@@ -16,12 +16,7 @@ import {
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { connectPublish } from "../lib/data/connect";
-import {
-  createPublishWorkspace,
-  deviceOutdatedStore,
-  outdatedKey,
-  type PublishWorkspace,
-} from "./workspace";
+import { createPublishWorkspace, type PublishWorkspace } from "./workspace";
 
 interface PublishContextValue {
   session: PodSession;
@@ -33,14 +28,6 @@ const accountKey = (session: PodSession) =>
   `${session.mode}\n${session.webId}\n${session.storageUrl}`;
 // The account Publish last rendered, for standalone previews without the shell's accounts.
 let renderedAccount: string | undefined;
-function deviceStorage(): Storage | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    // Private browsing may block storage.
-    return undefined;
-  }
-}
 export function PublishProvider({
   session,
   children,
@@ -74,7 +61,7 @@ export function PublishProvider({
             error:
               error instanceof PublicationError
                 ? error.message
-                : "Couldn't open Publish. Check your connection and pod permissions, then retry.",
+                : "Couldn't open Publish. Check your connection and try again.",
           });
       },
     );
@@ -116,12 +103,9 @@ function Connected({
     return createPublishWorkspace(
       repository,
       session.storageUrl,
-      (message) => toast.error(message),
+      // One at a time: a save that keeps failing says so once.
+      (message) => toast.error(message, { id: "publish-failure" }),
       isCurrent,
-      deviceOutdatedStore(
-        deviceStorage(),
-        outdatedKey(session.webId, `${session.mode}:${session.storageUrl}`),
-      ),
     );
   }, [repository, session]);
   useEffect(() => {

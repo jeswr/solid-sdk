@@ -5,8 +5,14 @@ description: Use when maintaining Settings > Assistants setup instructions or it
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
 The assistant URL comes only from NEXT_PUBLIC_SUITE_MCP_URL via parseSuiteEnv; canonical HTTPS,
-exactly /mcp, no userinfo/query/fragment. Unset or invalid runtime configuration shows setup
-fallback text. Keep the maintainer-provided instructions in copy.ts verbatim.
+exactly /mcp, no userinfo/query/fragment. Unset or invalid runtime configuration says that no
+assistant can be connected yet and shows no steps, fields or examples. The steps in copy.ts follow
+each company's own help pages; check the linked pages again before changing a step, and update the
+date there. Show only values the person pastes (server address, account ID, Codex commands), each
+with its own Copy button. "What it can and can't do" must match the tools in packages/solid-mcp
+and the consent page in apps/mcp-server/src/consent.ts: change all three together. Only
+sensitive facts in assistant memory are audited, not files; keep that sentence exact. Warn in the demo
+(its pod exists only in the browser) and when hardToReach() says a cloud assistant may not connect.
 
 Use suite Tabs, Input, CopyButton and shared async states with theme tokens. Read monthly audit
 metadata through @jeswr/mcp-connections' AuditSource seam using the live account-bound PodSession.

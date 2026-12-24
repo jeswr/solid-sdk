@@ -96,11 +96,12 @@ function memoryLog() {
     updates,
     deletes,
     hooks,
-    open(currency: () => Promise<WorkbookCurrency>, readOnly = false) {
+    open(currency: () => Promise<WorkbookCurrency>, readOnly = false, foreign = false) {
       const store = new Store({ container, fetch });
       return new WorkbookCollaboration(container, fetch, readOnly, store, undefined, {
         workbook,
         currency,
+        ...(foreign && { foreign }),
       });
     },
   };
@@ -196,6 +197,39 @@ it("removes its raced append after a deletion elsewhere but stops at a container
   expect(retired).toHaveBeenCalledTimes(1);
   expect(log.deletes).toEqual([raced, container]);
   await expect(runtime.flush()).rejects.toThrow("deleted or replaced");
+});
+
+it("tidies its raced append from someone else's workbook but never asks to delete the workbook", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const log = memoryLog();
+  let answer: WorkbookCurrency = "current";
+  const runtime = log.open(async () => answer, false, true);
+  await runtime.open(snapshot);
+  edit(runtime, "raced");
+  await runtime.flush();
+  answer = "missing";
+  await runtime.sync();
+  expect(runtime.isRetired).toBe(true);
+  expect(log.deletes).toContain(container);
+  expect(log.deletes).not.toContain(workbook);
+});
+
+it("refuses to merge a save made from cells this screen has not received", async () => {
+  const log = memoryLog();
+  const runtime = log.open(async () => "current");
+  await runtime.open(snapshot);
+  const vector = (clocks: Uint8Array) => ({
+    ...snapshot,
+    collaboration: { stateVector: btoa(String.fromCharCode(...clocks)) },
+  });
+  const ahead = new Y.Doc();
+  ahead.getMap("elsewhere").set("cell", 1);
+  const theirs = vector(Y.encodeStateVector(ahead));
+  expect(runtime.merge(snapshot, snapshot, theirs)).toBeUndefined();
+  // A damaged record of the log counts as having seen none of it, never as an error.
+  const damaged = { ...snapshot, collaboration: { stateVector: "not base64!" } };
+  expect(runtime.merge(snapshot, snapshot, damaged)?.snapshot.sheetOrder).toEqual(["data"]);
+  await runtime.destroy();
 });
 
 it("still retires when cleaning up after a deletion elsewhere fails", async () => {

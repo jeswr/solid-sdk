@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { askWhileSaving } from "@/lib/ask-while-saving";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import type { PodSession } from "@/lib/session/pod-session";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
@@ -60,12 +61,18 @@ export function RecipesProvider({
               "Recipes work, but your pod's Type Index could not be updated. Reopen Recipes to try again.",
             );
         });
-        const state = createRecipeState(recipes, (error) => {
-          if (error instanceof RecipePrivacyError) toast.error(error.message);
-          else if (error instanceof StorageError && error.code === "precondition-failed")
-            toast.error("This changed somewhere else, so nothing was saved. Reload and try again.");
-          else toast.error("Couldn't save that change. Check your connection and try again.");
-        });
+        const state = createRecipeState(
+          recipes,
+          (error) => {
+            if (error instanceof RecipePrivacyError) toast.error(error.message);
+            else if (error instanceof StorageError && error.code === "precondition-failed")
+              toast.error(
+                "This changed somewhere else, so nothing was saved. Reload and try again.",
+              );
+            else toast.error("Couldn't save that change. Check your connection and try again.");
+          },
+          askWhileSaving(),
+        );
         opened = { state, pictures: createPictures(recipes), session };
         setBox(opened);
         stop = session.subscribe(() => {

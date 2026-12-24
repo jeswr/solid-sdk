@@ -32,7 +32,9 @@ describe("shortWhen", () => {
   it("follows the language and clock chosen in Settings", () => {
     setDateLocale("en-US");
     try {
-      expect(shortWhen("2027-01-08T14:30:00Z", clock)).toBe("Fri Jan 8, 02:30 PM");
+      expect(shortWhen("2027-01-08T09:05:00Z", clock).replace(/\s/gu, " ")).toBe(
+        "Fri Jan 8, 9:05 AM",
+      );
     } finally {
       setDateLocale(undefined);
     }

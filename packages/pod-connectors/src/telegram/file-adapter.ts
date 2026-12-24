@@ -19,8 +19,8 @@
  * pins, calls) are not chat content and are left out.
  *
  * Each chat is its own document, `social/telegram/<chat key>.ttl`, where the chat key is
- * a 128-bit SHA-256 hash of the chat id: a single-chat export replaces only that chat,
- * never the others imported from an account export. Message subjects are
+ * a 128-bit SHA-256 hash of the chat id: a single-chat export touches only that chat, and
+ * a narrower export (a date range) adds to its stored messages and never removes one. Message subjects are
  * `#msg-<chat key>-<message id>`. A chat without an id cannot be keyed and is skipped
  * (counted once).
  *
@@ -158,6 +158,7 @@ export const telegramFileAdapter: FileImportAdapter = {
         category: "social",
         forClass: CLASSES.Message,
         dataset: chat.store,
+        writeMode: "merge",
       });
     }
     if (skipped > 0) return { skipped, warnings: ["row-cap"] };

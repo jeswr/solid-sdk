@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -10,18 +11,25 @@ test.beforeEach(({ page }) => seedDemoSession(page));
 test("Netflix imports both CSV rows into Home Media without duplicates after re-import", async ({
   page,
 }) => {
-  const fixture = fileURLToPath(new URL("./fixtures/netflix-viewing-history.csv", import.meta.url));
+  // Under the name Netflix gives it. Under any other name a title and a date are only a guess.
+  const fixture = {
+    name: "NetflixViewingHistory.csv",
+    mimeType: "text/csv",
+    buffer: await readFile(
+      fileURLToPath(new URL("./fixtures/netflix-viewing-history.csv", import.meta.url)),
+    ),
+  };
   const titles = ["The Garden", "A Quiet Weekend"];
   const hrefs: string[] = [];
   for (let run = 0; run < 2; run++) {
     await page.goto("/connect/netflix");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel(/Export file/).setInputFiles(fixture);
+    await page.getByLabel(/Drop your Netflix file here/).setInputFiles(fixture);
     await expect(
       page.getByRole("heading", { name: "Added 2 items to Media", exact: true }),
     ).toBeVisible();
-    await page.getByRole("link", { name: "See in Media", exact: true }).click();
-    await expect(page).toHaveURL("/home/media");
+    await page.getByRole("link", { name: "Open Media", exact: true }).click();
+    await expect(page).toHaveURL("/media");
+    await page.goto("/home/media");
     for (const [index, title] of titles.entries()) {
       const card = page.getByRole("listitem", { name: title, exact: true });
       await expect(card).toHaveCount(1);

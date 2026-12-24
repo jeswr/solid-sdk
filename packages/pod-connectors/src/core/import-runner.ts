@@ -19,8 +19,9 @@ import { RunBudget, type RunLimits, stricterLimits } from "./budget.js";
 import { connectorStorageId } from "./container.js";
 import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import { fixtureFetch } from "./fixture-fetch.js";
-import { createImportSession } from "./import-session.js";
+import { createImportSession, type StoredRecordOptions } from "./import-session.js";
 import { scopeList } from "./oauth.js";
+import { rehearsalWriter } from "./sample-data.js";
 import { budgetedFetch } from "./source-budget.js";
 import type {
   ConnectorRunCounts,
@@ -36,7 +37,7 @@ import type {
 
 export type ImportMode = "live" | "demo";
 
-export interface RunImportOptions extends ConnectorStateOptions {
+export interface RunImportOptions extends ConnectorStateOptions, StoredRecordOptions {
   /** Total source requests, records and response bytes; shared across pages, retries and fallbacks. */
   limits?: Partial<RunLimits>;
   adapter: IntegrationAdapter;
@@ -111,6 +112,28 @@ export function adapterContainerUrl(podRoot: string, adapterId: string): string 
 }
 
 export async function runImport(opts: RunImportOptions): Promise<ImportReport> {
+  if (opts.mode === "demo" && opts.refuseRealData) await refuseSampleOverRealData(opts);
+  return run(opts);
+}
+
+/** Refuse a demo run before its first write when any document it touches holds real data. */
+async function refuseSampleOverRealData(opts: RunImportOptions): Promise<void> {
+  const id = opts.adapter.metadata.id;
+  const rehearsal = rehearsalWriter(id, opts.podWriter);
+  try {
+    const { adapter, mode, demoAgent, limits, scopes, signal, state } = opts;
+    const cursor = opts.cursor ?? state?.cursor;
+    const podWriter = rehearsal.writer;
+    await run({ adapter, mode, demoAgent, limits, scopes, signal, cursor, podWriter });
+  } catch {
+    // Any other failure is the demo run's own to report; it refuses real data again itself.
+    opts.signal?.throwIfAborted();
+  }
+  const refusal = rehearsal.refusal();
+  if (refusal) throw refusal;
+}
+
+async function run(opts: RunImportOptions): Promise<ImportReport> {
   const { adapter, mode } = opts;
   const id = adapter.metadata.id;
   if (mode === "live" && adapter.metadata.deprecated)

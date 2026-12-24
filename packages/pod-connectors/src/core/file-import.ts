@@ -15,7 +15,7 @@
  * overwrite, type-index registration, the WrittenDoc/category report — is
  * identical to the OAuth runner.
  *
- * Security: the uploaded file is fully untrusted. We only decode UTF-8 input
+ * Security: the uploaded file is fully untrusted. We only decode text
  * (the parser never `eval`s, never builds a URL to fetch with the user's auth);
  * parsed values become inert RDF literals. We cap the file size and the number
  * of rows so a hostile or accidental multi-GB export can't exhaust memory or
@@ -25,7 +25,7 @@
 import { abortablePodWriter, unlessAborted } from "./abort.js";
 import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
-import { createImportSession } from "./import-session.js";
+import { createImportSession, type StoredRecordOptions } from "./import-session.js";
 import type {
   BinaryDoc,
   ConnectorStateOptions,
@@ -78,7 +78,7 @@ export interface FileImportContext {
   /** Store a non-RDF resource (see `ImportContext.writeBinary`). */
   writeBinary(doc: BinaryDoc): Promise<WrittenBinary>;
   /** Delete a resource (see `ImportContext.remove`). */
-  remove(slug: string): Promise<void>;
+  remove: ImportContext["remove"];
   /** Report progress to the UI. */
   progress(p: ImportProgress): void;
   /** Count a malformed or oversized source record omitted by the adapter. */
@@ -126,7 +126,7 @@ export interface FileImportOutcome extends Pick<ImportOutcome, "skipped" | "curs
   readonly warnings?: readonly string[];
 }
 
-export interface RunFileImportOptions extends ConnectorStateOptions {
+export interface RunFileImportOptions extends ConnectorStateOptions, StoredRecordOptions {
   adapter: FileImportAdapter;
   cursor?: string;
   file: ImportFile;
@@ -192,8 +192,8 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
       skip: () => skipped++,
       write: checked(session.write),
       writeBinary: checked(session.writeBinary),
-      remove: checked(async (slug: string) => {
-        await session.remove(slug);
+      remove: checked(async (...args: Parameters<ImportContext["remove"]>) => {
+        await session.remove(...args);
         removed = true;
       }),
       signal,
