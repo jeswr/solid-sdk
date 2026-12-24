@@ -213,6 +213,14 @@ it("opens at the New messages line when what is new does not fit, and says how m
   expect(seen).toHaveBeenLastCalledWith(at(59));
 });
 
+it("starts the New messages line after what the reader wrote themselves", async () => {
+  // Written on another device: nothing here says how far the reader had got.
+  const messages = [...range(0, 20), message(20, ME), ...range(21, 60)];
+  await mount(list({ messages, lastRead: null }));
+  expect(page.reading()[0]).toBe("msg 21");
+  expect(document.querySelector(".chat-unread-line")).not.toBeNull();
+});
+
 it("opens a long history at its New messages line too", async () => {
   await mount(list({ messages: range(0, 320), lastRead: START + 99 * 60_000 }));
   expect(page.reading()[0]).toBe("msg 100");

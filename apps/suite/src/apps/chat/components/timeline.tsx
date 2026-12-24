@@ -333,6 +333,7 @@ function MessageArticle({
                 <IconButton
                   ref={addReaction}
                   label="Add reaction"
+                  className="chat-message-react"
                   size="icon-sm"
                   variant="ghost"
                   disabled={reacting}
@@ -613,6 +614,15 @@ export function Timeline({
   }, [all, url]);
   const isOthers = ({ message }: { message: TimelineMessage }) =>
     message.author !== session.webId && !isBlocked(message) && !message.status && !message.deleted;
+  // Writing here means having read what came before, on this device or another.
+  const answered = rows.reduce(
+    (at, { message }) =>
+      message.author === session.webId && !message.status && message.published
+        ? Math.max(at, Date.parse(message.published))
+        : at,
+    Number.NEGATIVE_INFINITY,
+  );
+  const readUntil = Math.max(answered, lastRead ?? Number.NEGATIVE_INFINITY);
   const firstUnread =
     lastRead === undefined
       ? undefined
@@ -620,7 +630,7 @@ export function Timeline({
           (row) =>
             isOthers(row) &&
             row.message.published !== undefined &&
-            (lastRead === null || Date.parse(row.message.published) > lastRead),
+            Date.parse(row.message.published) > readUntil,
         )?.message.id;
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;

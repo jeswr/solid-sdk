@@ -13,7 +13,6 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { MessageSquare, X } from "lucide-react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useSearchFocus } from "@/apps/mail/state/search-focus";
@@ -51,7 +50,7 @@ import { canRemoveMember, DeleteFile, RemoveMember } from "./members";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, roomHost } from "./remote-room";
 import { RoomPageRoute } from "./room";
-import { openRoom } from "./room-link";
+import { openRoom, RoomLink } from "./room-link";
 import { SafetyDialogs, useHiddenRoom } from "./safety";
 import { ChatShortcuts } from "./shortcuts";
 
@@ -143,7 +142,7 @@ export function ChatEmpty() {
         icon={<MessageSquare aria-hidden="true" />}
         primaryAction={
           <Button asChild>
-            <Link href="/chat/new">Start a conversation</Link>
+            <RoomLink href="/chat/new">Start a conversation</RoomLink>
           </Button>
         }
       />

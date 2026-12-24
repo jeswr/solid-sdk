@@ -1019,7 +1019,7 @@
     white-space: nowrap;
   }
   /* "Add reaction" is the first thing in the message's menu, and the words need the room. */
-  .chat-message-tools > button:first-child:not(:last-child) {
+  .chat-message-tools .chat-message-react {
     display: none;
   }
   .chat-composer {

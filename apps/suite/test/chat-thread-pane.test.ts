@@ -483,12 +483,12 @@ it("marks the first unread message from someone else with a New messages line", 
       .querySelector(".chat-unread-line")
       ?.parentElement?.querySelector("article")
       ?.getAttribute("data-message-id");
-  const tree = (lastRead: number | null | undefined) =>
+  const tree = (lastRead: number | null | undefined, messages = [old, mine, gone, fresh]) =>
     h(ChatProvider, {
       session: session(createDemoPod({ root: ROOT })),
       children: h(Timeline, {
         ...timelineProps,
-        messages: [old, mine, gone, fresh],
+        messages,
         outgoing: [pending as never],
         lastRead,
       }),
@@ -496,8 +496,11 @@ it("marks the first unread message from someone else with a New messages line", 
   const view = await mount(tree(Date.parse(old.published as string)));
   expect(view.host.querySelector(".chat-unread-line")?.textContent).toBe("New messages");
   expect(lineBefore(view.host)).toBe(fresh.id);
-  await view.render(tree(null));
+  await view.render(tree(null, [old, gone, fresh]));
   expect(lineBefore(view.host)).toBe(old.id);
+  // Having written there means having read what came before.
+  await view.render(tree(null));
+  expect(lineBefore(view.host)).toBe(fresh.id);
   await view.render(tree(undefined));
   expect(view.host.querySelector(".chat-unread-line")).toBeNull();
   await view.render(tree(Date.parse(fresh.published as string)));

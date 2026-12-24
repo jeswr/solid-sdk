@@ -46,7 +46,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import Link from "next/link";
-import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { notFound, usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { matchRouteParams } from "@/lib/route-params";
@@ -76,7 +76,7 @@ import { Composer } from "./composer";
 import { focusMessage } from "./message-focus";
 import { PersonMenu } from "./person-menu";
 import { RemoteFailure, RoomGate, roomHost } from "./remote-room";
-import { openRoom } from "./room-link";
+import { openRoom, RoomLink } from "./room-link";
 import { UnblockButton } from "./safety";
 import { roomSearchHref } from "./search";
 import { copyRoomLink } from "./share-link";
@@ -266,7 +266,6 @@ export function RoomView({
   /** The open thread's first message; null when the thread link was not valid. */
   thread?: string | null | undefined;
 }) {
-  const router = useRouter();
   const room = useRoom(url);
   const joined = useRooms();
   const messages = useMessages(url, room.data?.created);
@@ -507,7 +506,7 @@ export function RoomView({
             },
           });
           // Leaving a room in another pod also closes it, so there is nothing here to stay on.
-          if (!client.canOpen(url)) router.replace("/chat");
+          if (!client.canOpen(url)) openRoom("/chat", { replace: true });
         },
         () => toast.error(direct ? "Couldn't remove it" : "Couldn't leave this room"),
       )
@@ -633,9 +632,9 @@ export function RoomView({
     <div className="chat-room">
       <header className="chat-room-header">
         {/* Shown where the conversation list is a page of its own rather than a sidebar. */}
-        <Link href="/chat" className="chat-back" aria-label="Back to conversations">
+        <RoomLink href="/chat" className="chat-back" aria-label="Back to conversations">
           <ArrowLeft size={20} aria-hidden="true" />
-        </Link>
+        </RoomLink>
         {data.isDirect ? (
           <DirectAvatar webId={directPartner(data, session.webId)}>
             <RoomAvatar room={data} />
@@ -1058,7 +1057,7 @@ function RoomRouteContent({
       <div className="chat-state" role="alert">
         <AppHeading>This room link isn't valid</AppHeading>
         <p>Ask the sender to copy the invite link again.</p>
-        <Link href="/chat">Back to Chat</Link>
+        <RoomLink href="/chat">Back to Chat</RoomLink>
       </div>
     );
   }

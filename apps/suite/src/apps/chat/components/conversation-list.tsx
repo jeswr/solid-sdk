@@ -10,13 +10,13 @@ import {
   Switch,
 } from "@jeswr/suite-ui";
 import { BellOff, ChevronRight, MessageSquare, Pin, Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useId, useMemo, useState } from "react";
 import { CreateButton } from "@/components/create-button";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
 import { desktopPermission, requestDesktopPermission } from "@/shell/notifications/desktop";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import {
   classifyChatError,
@@ -276,6 +276,8 @@ function Conversations({ page }: { page: boolean }) {
   const { outbox } = useChat();
   const { rooms, hidden, joined } = useListedRooms();
   const summaries = useRoomSummaries(rooms.data);
+  // The page already says so at the top; trying again would not help.
+  const offline = useConnectionState() !== "online";
   const settings = useChatPreferences()?.settings;
   useRoomSignals(joined, summaries.data);
   const now = useMinute();
@@ -322,10 +324,10 @@ function Conversations({ page }: { page: boolean }) {
     <>
       {/* On a phone the page has the round button of the other apps instead. */}
       <Button asChild className={page ? "chat-new-room chat-new-room-page" : "chat-new-room"}>
-        <Link href="/chat/new">
+        <RoomLink href="/chat/new">
           <Plus aria-hidden="true" size={18} />
           New conversation
-        </Link>
+        </RoomLink>
       </Button>
       <Invitations />
       {renderAsync({
@@ -390,6 +392,7 @@ function Conversations({ page }: { page: boolean }) {
         </p>
       ) : (
         summaries.status === "error" &&
+        !offline &&
         joined.length > 0 && (
           <p className="chat-hint">
             Couldn't check for new messages.{" "}
