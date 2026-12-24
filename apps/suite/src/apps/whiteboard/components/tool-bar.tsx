@@ -1,10 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { isPolygonKind, POLYGONS, type PolygonKind } from "@jeswr/excalidraw-scene";
 import { IconButton, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
 import { Lock, LockOpen } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
-import { STICKERS, TOOLS, type Tool } from "./tools";
+import { SHAPES, STICKERS, TOOLS, type Tool } from "./tools";
 
+function Outline({ kind }: { kind: PolygonKind }) {
+  const corners = POLYGONS[kind].corners.map(([x, y]) => `${2 + x * 20},${3 + y * 18}`);
+  return (
+    <svg width={22} height={22} viewBox="0 0 24 24" className="wb-outline" aria-hidden="true">
+      <polygon points={corners.join(" ")} />
+    </svg>
+  );
+}
 export const ToolBar = memo(function ToolBar({
   tool,
   keep,
@@ -13,6 +22,7 @@ export const ToolBar = memo(function ToolBar({
   onImage,
   sticker,
   onSticker,
+  onShape,
   canComment,
 }: {
   tool: Tool;
@@ -24,9 +34,11 @@ export const ToolBar = memo(function ToolBar({
   sticker: string;
   /** Chooses a sticker to put on the board. */
   onSticker: (emoji: string) => void;
+  /** Chooses one of the shapes behind "More shapes" to draw. */
+  onShape: (kind: PolygonKind) => void;
   canComment: boolean;
 }) {
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<"sticker" | "shape" | null>(null);
   const picked = useRef(false);
   const row = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a tool chosen by its key may be scrolled out of the row.
@@ -39,16 +51,22 @@ export const ToolBar = memo(function ToolBar({
     <div className="wb-toolbar" role="toolbar" aria-label="Drawing tools" ref={row}>
       {TOOLS.filter(({ id }) => id !== "comment" || canComment).map(
         ({ id, label, key, icon: Icon }) =>
-          id === "sticker" ? (
-            <Popover key={id} open={picking} onOpenChange={setPicking}>
+          id === "sticker" || id === "shape" ? (
+            <Popover
+              key={id}
+              open={picking === id}
+              onOpenChange={(open) => setPicking(open ? id : null)}
+            >
               <PopoverTrigger asChild>
                 <IconButton
                   data-tool={id}
                   label={`${label} (${key})`}
-                  aria-pressed={tool === id}
+                  aria-pressed={id === "shape" ? isPolygonKind(tool) : tool === id}
                   variant="ghost"
                 >
-                  {tool === id ? (
+                  {id === "shape" && isPolygonKind(tool) ? (
+                    <Outline kind={tool} />
+                  ) : tool === id ? (
                     <span aria-hidden="true">{sticker}</span>
                   ) : (
                     <Icon size={19} aria-hidden="true" />
@@ -57,27 +75,38 @@ export const ToolBar = memo(function ToolBar({
               </PopoverTrigger>
               <PopoverContent
                 className="wb-stickers"
-                aria-label="Stickers"
+                aria-label={id === "shape" ? "Shapes" : "Stickers"}
                 onCloseAutoFocus={(event) => {
                   // The canvas has it once there is a sticker to put down.
                   if (picked.current) event.preventDefault();
                   picked.current = false;
                 }}
               >
-                {STICKERS.map(({ emoji, name }) => (
+                {(id === "shape"
+                  ? SHAPES.map(({ kind, name }) => ({
+                      name,
+                      picture: <Outline kind={kind} />,
+                      pick: () => onShape(kind),
+                    }))
+                  : STICKERS.map(({ emoji, name }) => ({
+                      name,
+                      picture: emoji,
+                      pick: () => onSticker(emoji),
+                    }))
+                ).map(({ name, picture, pick }) => (
                   <button
-                    key={emoji}
+                    key={name}
                     type="button"
                     className="wb-sticker"
                     aria-label={name}
                     title={name}
                     onClick={() => {
                       picked.current = true;
-                      setPicking(false);
-                      onSticker(emoji);
+                      setPicking(null);
+                      pick();
                     }}
                   >
-                    {emoji}
+                    {picture}
                   </button>
                 ))}
               </PopoverContent>

@@ -2,7 +2,9 @@
 import {
   addElement,
   emptyScene,
+  line,
   parseScene,
+  polygon,
   rectangle,
   type Scene,
   serializeScene,
@@ -18,7 +20,7 @@ import {
 } from "../src/apps/whiteboard/lib/comments";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { makeNote } from "../src/apps/whiteboard/lib/notes";
-import { STICKER_DATA } from "../src/apps/whiteboard/lib/stickers";
+import { STICKER_DATA, stickersOn } from "../src/apps/whiteboard/lib/stickers";
 import {
   arrangeByVotes,
   type BoardRound,
@@ -36,6 +38,7 @@ import {
   withRounds,
 } from "../src/apps/whiteboard/lib/votes";
 import { comment, commit, history, undo } from "../src/apps/whiteboard/state/history";
+import { kindOf, stylesFor } from "../src/apps/whiteboard/state/style";
 
 const ANA = "https://ana.example/profile#me";
 const BEN = "https://ben.example/profile#me";
@@ -173,5 +176,24 @@ describe("votes on a board", () => {
     expect(roundsOf(withRounds(removeRound(started, id), roundsOf(started)))).toEqual(
       roundsOf(started),
     );
+  });
+});
+
+describe("shapes made of a closed line", () => {
+  const star = polygon("star", 0, 0, 100, 100, { id: "star" });
+  it("have a fill and an outline to choose, and no path", () => {
+    expect(kindOf(star)).toBe("star");
+    const styles = stylesFor("star");
+    expect(styles).toEqual(expect.arrayContaining(["backgroundColor", "fillStyle", "strokeWidth"]));
+    expect(styles).not.toContain("path");
+  });
+  it("carry what is stuck to them, as a loose line does not", () => {
+    const loose = line(200, 0, [
+      [0, 0],
+      [100, 100],
+    ]);
+    const stuck = [40, 230].map((x) => ({ ...text(x, 40, "👍"), customData: STICKER_DATA }));
+    const scene = { ...emptyScene(), elements: [star, loose, ...stuck] };
+    expect([...stickersOn(scene).values()]).toEqual(["star"]);
   });
 });

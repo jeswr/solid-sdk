@@ -17,6 +17,7 @@ import {
   distributeElements,
   dropDeleted,
   duplicateElements,
+  elementBounds,
   elementsInBox,
   fitLabels,
   followArrows,
@@ -26,15 +27,20 @@ import {
   insertPoint,
   isColour,
   isFull,
+  isPolygonKind,
   isRenderable,
   labelOf,
   labelTarget,
+  localBounds,
   moveElements,
   movePoint,
   newId,
   type Point,
+  type PolygonKind,
   parseScene,
   pathThrough,
+  polygon,
+  polygonOf,
   reorderElements,
   resizeElement,
   resizeFromHandle,
@@ -161,12 +167,12 @@ import { EditorHeader, type ExportFormat } from "./editor-header";
 import { FindBar } from "./find-bar";
 import { Presenter, PrintPages } from "./presenter";
 import { nameOfShape, SceneLayer, ShapeList } from "./scene-layer";
-import { SelectionFrame, type Side } from "./selection-frame";
+import { canGrow, SelectionFrame, type Side } from "./selection-frame";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { type PanelActions, StylePanel } from "./style-panel";
 import { TextBox } from "./text-box";
 import { ToolBar } from "./tool-bar";
-import { isDrawing, STICKERS, TOOLS, type Tool } from "./tools";
+import { isDrawing, nameOfPolygon, SHAPES, STICKERS, TOOLS, type Tool } from "./tools";
 import { usePhone } from "./use-phone";
 import { BoardVotes, StartVote } from "./vote";
 
@@ -202,6 +208,9 @@ function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
   return style;
 }
 const STICKER_SIZE = 48;
+type BoxKind = "rectangle" | "ellipse" | "diamond" | PolygonKind;
+const isBoxKind = (kind: string): kind is BoxKind =>
+  ["rectangle", "ellipse", "diamond"].includes(kind) || isPolygonKind(kind);
 /** What the style panel covers at the left, and how wide a canvas has room to leave it clear. */
 const PANEL = 256;
 const WIDE = 900;
@@ -352,6 +361,7 @@ export function BoardEditor({
     [result, setResult] = useState<string | null>(null),
     [talk, setTalk] = useState<OpenComment | null>(null),
     [listing, setListing] = useState(false),
+    [polygonKind, setPolygonKind] = useState<PolygonKind>(SHAPES[0]?.kind as PolygonKind),
     [sticker, setSticker] = useState<string>(STICKERS[0].emoji),
     /** The last thing done, for people who can't see the board. */
     [said, setSaid] = useState(""),
@@ -882,39 +892,48 @@ export function BoardEditor({
     say("Added a section");
     if (!keep) setTool("select");
   };
-  const addBox = (type: "rectangle" | "ellipse" | "diamond", x: number, y: number) => {
-    const element = createElement(type, x, y, 140, 80, elementStyle(style, type));
+  const addBox = (type: BoxKind, x: number, y: number) => {
+    const element = isPolygonKind(type)
+      ? polygon(type, x, y, 140, 110, elementStyle(style, type))
+      : createElement(type, x, y, 140, 80, elementStyle(style, type));
     edit(() => addElement(current.current.present, element, PREVIEW));
     setSelection([element.id]);
-    say(`Added ${type}`);
+    say(`Added ${isPolygonKind(type) ? nameOfPolygon(type) : type}`);
     if (!keep) setTool("select");
   };
   /** Adds the next step of a diagram beside the chosen shape, joined to it, and writes in it. */
   const grow = (side: Side) => {
     const from = only;
-    if (!from || from.locked || !["rectangle", "ellipse", "diamond"].includes(from.type)) return;
+    if (!from || from.locked || !canGrow(from)) return;
+    const { width, height, ...place } = localBounds(from);
+    const [left, top] = [from.x + place.x, from.y + place.y];
     const now = current.current.present;
     const [dx, dy] = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[side] as [number, number];
-    let [x, y] = [from.x + dx * (from.width + 100), from.y + dy * (from.height + 80)];
+    let [x, y] = [left + dx * (width + 100), top + dy * (height + 80)];
     const taken = () =>
-      now.elements.some(
-        (e) =>
+      now.elements.some((e) => {
+        const box = elementBounds(e);
+        return (
           canAttach(e) &&
-          e.x < x + from.width &&
-          e.y < y + from.height &&
-          e.x + e.width > x &&
-          e.y + e.height > y,
-      );
+          box.x < x + width &&
+          box.y < y + height &&
+          box.x + box.width > x &&
+          box.y + box.height > y
+        );
+      });
     // Another branch goes beside the last one.
     for (let i = 0; i < 50 && taken(); i++) {
-      if (dx) y += from.height + 30;
-      else x += from.width + 30;
+      if (dx) y += height + 30;
+      else x += width + 30;
     }
     const kind = kindOf(from);
-    const next = createElement(from.type as "rectangle", x, y, from.width, from.height, {
-      ...elementStyle(styleOf(from), kind),
-      ...(kind === "note" ? { strokeColor: "transparent", customData: NOTE_DATA } : {}),
-    });
+    const look = elementStyle(styleOf(from), kind);
+    const next = isPolygonKind(kind)
+      ? polygon(kind, x, y, width, height, look)
+      : createElement(from.type as "rectangle", x, y, width, height, {
+          ...look,
+          ...(kind === "note" ? { strokeColor: "transparent", customData: NOTE_DATA } : {}),
+        });
     const line = arrow(
       from.x,
       from.y,
@@ -1295,12 +1314,14 @@ export function BoardEditor({
       ...base,
       pen,
       ...(pen && tool === "freedraw" ? { pressures: [event.pressure] } : {}),
-      element: createElement(stroke ? "freedraw" : tool, p[0], p[1], 1, 1, {
-        ...elementStyle(styleFor(tool), tool),
-        // Drawn as ink, wider where the hand slows, as Excalidraw draws its own strokes.
-        ...(stroke ? { roughness: 1, simulatePressure: tool === "freedraw" && !pen } : {}),
-        ...(tool === "highlighter" ? { customData: HIGHLIGHTER_DATA } : {}),
-      }),
+      element: isPolygonKind(tool)
+        ? polygon(tool, p[0], p[1], 1, 1, elementStyle(style, tool))
+        : createElement(stroke ? "freedraw" : tool, p[0], p[1], 1, 1, {
+            ...elementStyle(styleFor(tool), tool),
+            // Drawn as ink, wider where the hand slows, as Excalidraw draws its own strokes.
+            ...(stroke ? { roughness: 1, simulatePressure: tool === "freedraw" && !pen } : {}),
+            ...(tool === "highlighter" ? { customData: HIGHLIGHTER_DATA } : {}),
+          }),
     };
     if (tool === "arrow") {
       const from = attachTarget(now, p, 10 / view.zoom);
@@ -1490,7 +1511,8 @@ export function BoardEditor({
       if (g.points.length === before) return;
     }
     let e = g.element;
-    if (type === "line" || type === "arrow") {
+    const kind = polygonOf(e);
+    if (!kind && (type === "line" || type === "arrow")) {
       if (event.shiftKey) p = straighten(g.start, p);
       e = { ...e, ...pathThrough([g.start, p]) };
     } else if (type === "freedraw") {
@@ -1506,7 +1528,17 @@ export function BoardEditor({
         ? { dx: 0, dy: 0 }
         : lineUp({ x: p[0], y: p[1], width: 0, height: 0 });
       p = event.shiftKey ? squareOff(g.start, p) : [p[0] + snapped.dx, p[1] + snapped.dy];
-      e = { ...e, ...dragBox(g.start, p) };
+      const box = dragBox(g.start, p);
+      if (kind) {
+        const { x, y, width, height, points } = polygon(
+          kind,
+          box.x,
+          box.y,
+          Math.max(1, box.width),
+          Math.max(1, box.height),
+        );
+        e = { ...e, x, y, width, height, points: points as Point[] };
+      } else e = { ...e, ...box };
     }
     let next = addElement(g.scene, e, PREVIEW);
     if (type === "arrow" && !exact) {
@@ -1518,7 +1550,7 @@ export function BoardEditor({
         endBinding: to === from ? null : (to ?? null),
       });
     } else if (type === "arrow") setTargets([]);
-    if ((type === "arrow" || type === "line") && style.path !== "straight")
+    if (!kind && (type === "arrow" || type === "line") && style.path !== "straight")
       next = shapeArrow(next, [e.id], style.path, PREVIEW);
     show(g, next);
   };
@@ -1534,8 +1566,8 @@ export function BoardEditor({
     }
     if (g.kind === "draw" && g.element) {
       const { type } = g.element;
-      if (type === "rectangle" || type === "ellipse" || type === "diamond")
-        return addBox(type, p[0], p[1]);
+      const kind = polygonOf(g.element) ?? type;
+      if (isBoxKind(kind)) return addBox(kind, p[0], p[1]);
       if (type === "frame") return addSection(p[0], p[1]);
       if (type === "freedraw") {
         const dot = { ...g.element, ...pathThrough([p, [p[0] + 0.1, p[1] + 0.1]]) };
@@ -1686,7 +1718,8 @@ export function BoardEditor({
   /** Colours and widths are then chosen for what will be drawn, not for what was selected. */
   const chooseTool = (next: Tool) => {
     setTool(next);
-    say(`${TOOLS.find(({ id }) => id === next)?.label} tool`);
+    const shape = SHAPES.find(({ kind }) => kind === next);
+    say(`${shape?.name ?? TOOLS.find(({ id }) => id === next)?.label} tool`);
     // Two shapes stay chosen for the arrow, which can join them.
     if (isDrawing(next) && next !== "arrow") setSelection([]);
   };
@@ -1764,8 +1797,7 @@ export function BoardEditor({
           else if (tool === "note") addNote([x, y]);
           else if (tool === "sticker") addSticker(selected[0] ? cornerOf(selected[0]) : [x, y]);
           else if (tool === "comment") commentHere();
-          else if (tool === "rectangle" || tool === "ellipse" || tool === "diamond")
-            addBox(tool, x, y);
+          else if (isBoxKind(tool)) addBox(tool, x, y);
           else if (tool === "arrow" && canConnect) {
             connect();
             setTool("select");
@@ -1801,7 +1833,8 @@ export function BoardEditor({
     }
     const chosen = event.shiftKey ? undefined : TOOLS.find((t) => t.key.toLowerCase() === key);
     if (chosen?.id === "comment" && !me) return;
-    if (chosen && chosen.id !== "image") does(() => chooseTool(chosen.id));
+    if (chosen && chosen.id !== "image")
+      does(() => chooseTool(chosen.id === "shape" ? polygonKind : chosen.id));
   };
   const cornerOf = (e: SceneElement): Point => {
     const box = sceneBounds(current.current.present, [e.id]);
@@ -1914,6 +1947,11 @@ export function BoardEditor({
       else toast("Copy or cut some shapes first, then paste them here.");
     },
     onSelectAll: selectAll,
+    onShape: (kind: PolygonKind) => {
+      setPolygonKind(kind);
+      chooseTool(kind);
+      root.current?.focus({ preventScroll: true });
+    },
     onSticker: (emoji: string) => {
       setSticker(emoji);
       chooseTool("sticker");
@@ -2114,6 +2152,7 @@ export function BoardEditor({
               tabIndex={0}
               className="wb-canvas"
               data-tool={panning ? "hand" : tool}
+              data-polygon={!panning && isPolygonKind(tool) ? "" : undefined}
               data-grid={preferences.grid ? "" : undefined}
               style={{
                 backgroundColor: background,
@@ -2326,6 +2365,7 @@ export function BoardEditor({
             onImage={stable.onImage}
             sticker={sticker}
             onSticker={stable.onSticker}
+            onShape={stable.onShape}
             canComment={me !== undefined}
           />
         )}

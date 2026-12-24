@@ -3,12 +3,22 @@
 import {
   elementBounds,
   elementCentre,
+  isInside,
+  isNear,
   isRenderable,
   localBounds,
   rotatePoint,
 } from "./geometry.js";
-import { changed, createElement, deleteElements, isFull, updateElements } from "./operations.js";
+import {
+  changed,
+  createElement,
+  deleteElements,
+  isFull,
+  resizePatch,
+  updateElements,
+} from "./operations.js";
 import { validateScene } from "./parse.js";
+import { POLYGONS, polygonOf } from "./shapes.js";
 import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
 
 /** The width of one row of text. Browsers pass a real measurement; the default is an estimate. */
@@ -34,12 +44,14 @@ interface Binding {
 }
 /** Shapes that can hold a label. */
 export const canHoldLabel = (e: SceneElement) =>
-  isRenderable(e) && ["rectangle", "ellipse", "diamond", "arrow"].includes(e.type);
+  isRenderable(e) &&
+  (["rectangle", "ellipse", "diamond", "arrow"].includes(e.type) || polygonOf(e) !== undefined);
 /** Shapes an arrow can attach to. */
 export const canAttach = (e: SceneElement) =>
   isRenderable(e) &&
   !e.containerId &&
-  ["rectangle", "ellipse", "diamond", "text", "image"].includes(e.type);
+  (["rectangle", "ellipse", "diamond", "text", "image"].includes(e.type) ||
+    polygonOf(e) !== undefined);
 
 /** What a shape says is attached to it, without entries that name nothing. */
 export const boundLinks = (e: SceneElement): Link[] =>
@@ -119,7 +131,12 @@ function midpoint(e: SceneElement): Point {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 /** How much of a shape's box its label may fill. */
-const inset = (type: string) => (type === "ellipse" ? Math.SQRT1_2 : type === "diamond" ? 0.5 : 1);
+function inset(e: SceneElement): Bounds {
+  const kind = polygonOf(e);
+  if (kind) return POLYGONS[kind].label;
+  const share = e.type === "ellipse" ? Math.SQRT1_2 : e.type === "diamond" ? 0.5 : 1;
+  return { x: (1 - share) / 2, y: (1 - share) / 2, width: share, height: share };
+}
 /** Where a shape's label may go: the box it can fill before the shape has to grow. */
 export function labelBox(container: SceneElement, fontSize: number): Bounds {
   if (container.type === "arrow") {
@@ -127,10 +144,19 @@ export function labelBox(container: SceneElement, fontSize: number): Bounds {
     const width = Math.max(localBounds(container).width * 0.7, fontSize * 11);
     return { x: x - width / 2, y, width, height: 0 };
   }
-  const share = inset(container.type);
-  const width = Math.max(fontSize, container.width * share - LABEL_PADDING * 2);
-  const height = Math.max(0, container.height * share - LABEL_PADDING * 2);
-  const [x, y] = elementCentre(container);
+  const share = inset(container);
+  const { x: left, y: top, ...size } = localBounds(container);
+  const width = Math.max(fontSize, size.width * share.width - LABEL_PADDING * 2);
+  const height = Math.max(0, size.height * share.height - LABEL_PADDING * 2);
+  // A label turns about its own middle, which in a triangle is not the shape's.
+  const [x, y] = rotatePoint(
+    [
+      container.x + left + size.width * (share.x + share.width / 2),
+      container.y + top + size.height * (share.y + share.height / 2),
+    ],
+    elementCentre(container),
+    container.angle,
+  );
   return { x: x - width / 2, y: y - height / 2, width, height };
 }
 /** Re-wraps the labels of these shapes and centres them, growing a shape its label no longer fits. */
@@ -150,19 +176,24 @@ export function fitLabels(
     if (!container || label.type !== "text" || label.isDeleted) continue;
     const size = label.fontSize as number;
     const lineHeight = typeof label.lineHeight === "number" ? label.lineHeight : 1.25;
-    const box = labelBox(container, size);
+    let box = labelBox(container, size);
     const value = wrapText(writtenIn(label), box.width, (row) => measure(row, label));
     const rows = value.split("\n");
     const height = rows.length * size * lineHeight;
     const width = Math.max(1, ...rows.map((row) => measure(row, label)));
-    let { y, height: room } = box;
-    if (container.type === "arrow") room = height;
-    if (height > room) {
-      const grown = (height + LABEL_PADDING * 2) / inset(container.type);
-      patches.set(container.id, { height: grown });
-      y = container.y + (grown - height) / 2;
-      room = height;
-    } else if (container.type === "arrow") y -= height / 2;
+    let { y } = box;
+    if (container.type === "arrow") y -= height / 2;
+    else if (height > box.height) {
+      const grown = resizePatch(
+        container,
+        localBounds(container).width,
+        (height + LABEL_PADDING * 2) / inset(container).height,
+      );
+      patches.set(container.id, grown);
+      box = labelBox({ ...container, ...grown }, size);
+      y = box.y;
+    }
+    const room = Math.max(height, box.height);
     const spareX = box.width - width,
       spareY = room - height;
     patches.set(label.id, {
@@ -254,6 +285,10 @@ function encloses(e: SceneElement, point: Point, margin: number): boolean {
   const [px, py] = rotatePoint(point, centre, -e.angle);
   const x = Math.abs(px - centre[0]) / Math.max(0.001, e.width / 2 + margin),
     y = Math.abs(py - centre[1]) / Math.max(0.001, e.height / 2 + margin);
+  if (polygonOf(e)) {
+    const [at, corners] = [[px - e.x, py - e.y] as const, e.points as Point[]];
+    return isInside(at, corners) || isNear(at, corners, margin);
+  }
   if (e.type === "ellipse") return Math.hypot(x, y) <= 1;
   return e.type === "diamond" ? x + y <= 1 : Math.max(x, y) <= 1;
 }
@@ -284,10 +319,11 @@ function aim(shape: SceneElement, binding: Binding, elbowed: boolean) {
   const at = binding.fixedPoint;
   const fixed = Array.isArray(at) && at.length === 2 && at.every((n) => Number.isFinite(n));
   const centre = elementCentre(shape);
+  const { x, y, width, height } = localBounds(shape);
   return {
     point: fixed
       ? rotatePoint(
-          [shape.x + shape.width * at[0], shape.y + shape.height * at[1]],
+          [shape.x + x + width * at[0], shape.y + y + height * at[1]],
           centre,
           shape.angle,
         )
@@ -419,6 +455,12 @@ function routeElbow(
   // Round by one corner when the usual path would go through another shape.
   const { points, sides } =
     [usual, ...others].find((way) => !crosses(way.points, inTheWay)) ?? usual;
+  // The side of a triangle or a star is further in than its box.
+  for (const [i, { shape, box }] of ends.entries()) {
+    const at = i ? points.length - 1 : 0;
+    if (shape && polygonOf(shape) && encloses(shape, middle(box), GAP))
+      points[at] = clip(shape, middle(box), points[at] as Point, GAP);
+  }
   const same =
     points.length === old.length && points.every((p, i) => apart(p, old[i] as Point) < 0.01);
   if (same) return null;

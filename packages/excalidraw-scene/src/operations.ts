@@ -3,6 +3,7 @@ import { boundLinks, detachDeleted, followMoved, withLabels, withMembers } from 
 import { elementCentre, localBounds, rotatePoint } from "./geometry.js";
 import { pruneFiles } from "./images.js";
 import { isKnown, validateScene } from "./parse.js";
+import { polygonOf } from "./shapes.js";
 import {
   DEFAULT_STYLE,
   type ElementType,
@@ -242,12 +243,15 @@ function checkSize(width: number, height: number) {
     throw new TypeError("Invalid dimensions");
 }
 
-function resizePatch(
+/** What changes to give a shape another size. A path keeps its first point where it is. */
+export function resizePatch(
   e: SceneElement,
   width: number,
   height: number,
   slope = 1,
 ): Partial<SceneElement> {
+  // One squeezed flat would have no shape left to come back to.
+  if (polygonOf(e)) [width, height] = [Math.max(1, width), Math.max(1, height)];
   const patch: Partial<SceneElement> = { width, height };
   if (e.points?.length) {
     const bounds = localBounds(e);

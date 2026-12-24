@@ -4,6 +4,7 @@ import {
   elementBounds,
   isRenderable,
   type Point,
+  polygonOf,
   type Scene,
   type SceneElement,
   shiftElements,
@@ -16,7 +17,10 @@ export const isSticker = (e: SceneElement) =>
   (e.customData as { whiteboard?: unknown } | null | undefined)?.whiteboard === "sticker";
 const LINES = new Set(["arrow", "line", "freedraw", "frame"]);
 const canHold = (e: SceneElement) =>
-  isRenderable(e) && !e.containerId && !LINES.has(e.type) && !isSticker(e);
+  isRenderable(e) &&
+  !e.containerId &&
+  (!LINES.has(e.type) || polygonOf(e) !== undefined) &&
+  !isSticker(e);
 const middleOf = ({ x, y, width, height }: Bounds): Point => [x + width / 2, y + height / 2];
 
 /**

@@ -1058,3 +1058,53 @@ test("a vote is held on the sticky notes, counted when it ends, and puts the bes
   await menu("Result of the last vote");
   await expect(result.getByText("2 votes from 1 person.")).toBeVisible();
 });
+
+test("shapes behind More shapes hold words, take arrows and grow a diagram", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Shapes");
+  const canvas = canvasOf(page);
+  await page.getByRole("button", { name: "More shapes (G)" }).click();
+  const picker = page.getByRole("dialog", { name: "Shapes" });
+  await expect(picker.getByRole("button")).toHaveCount(12);
+  await expect(picker).toHaveCSS("opacity", "1");
+  expect((await new AxeBuilder({ page }).include(".wb-stickers").analyze()).violations).toEqual([]);
+  await picker.getByRole("button", { name: "Triangle" }).click();
+  await expect(page.getByRole("button", { name: "More shapes (G)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Drawn by dragging from one corner to the other.
+  const box = (await canvas.boundingBox()) as { x: number; y: number; width: number };
+  // Clear of the style panel where there is room for one beside it.
+  const x = box.x + (box.width > 500 ? 300 : 60);
+  await page.mouse.move(x, box.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, box.y + 200);
+  await page.mouse.move(x + 120, box.y + 250, { steps: 4 });
+  await page.mouse.up();
+  await expect(shape(page, /\d\. triangle at/)).toHaveCount(1);
+  // Pressed twice in the middle, which is not filled: its words.
+  await page.mouse.dblclick(x + 60, box.y + 215);
+  await page.keyboard.type("Start");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
+  // The next step beside it is the same shape, joined by an arrow.
+  await page.mouse.click(x + 60, box.y + 247);
+  await page.locator('[data-grow="s"] circle').first().click({ force: true });
+  await page.keyboard.type("Next");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /\d\. triangle “Next”/)).toHaveCount(1);
+  await expect(shape(page, /\d\. arrow/)).toHaveCount(1);
+  // The key takes the last shape chosen, and Enter puts one down.
+  await canvas.focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("g");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".wb-status, [role=status]").getByText("Added triangle")).toHaveCount(
+    1,
+  );
+  await expect(shape(page, /\d\. triangle at/)).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await expect(shape(page, /\d\. triangle “Start”/)).toHaveCount(1);
+});
