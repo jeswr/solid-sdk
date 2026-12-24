@@ -20,12 +20,15 @@ import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
 import { createJournalDrafts, type JournalDrafts } from "../lib/drafts";
+import { createPhotoCache } from "../lib/photo-cache";
 import { JournalController } from "./journal-controller";
 
 interface JournalContextValue {
   controller: JournalController;
   store: JournalStore;
   drafts: JournalDrafts;
+  /** A photo, kept at hand once it has been read. */
+  photo: (url: string) => Promise<Blob>;
 }
 /** Whether this browser still lists the account: the other tab that signed it out removed it. */
 function listed({ webId, storageUrl }: PodSession): boolean {
@@ -74,10 +77,8 @@ export function JournalProvider({
     let removals: JournalController | undefined;
     void (async () => {
       const journal = await openJournalData(session);
-      const { store, take } = lendFirstLoad(journal, "list");
       opening = journal;
       await journal.initialize({ opening: true });
-      await ensureSample(session, store);
       if (!live) return;
       const controller = new JournalController(journal, () =>
         toast.error("Couldn't save your journal. Your words are kept here for retry."),
@@ -89,29 +90,31 @@ export function JournalProvider({
         () => session.active?.() !== false,
         () => listed(session),
       );
-      setValue({ controller, store: journal, drafts });
+      const photo = createPhotoCache((url) => journal.photo(url));
+      setValue({ controller, store: journal, drafts, photo });
       // Registering only helps other apps find the journal, so it never holds up the entries.
       void journal.register().then(
         () => {
           // Show the warning registration may have left on the store.
-          if (live && journal.registrationWarning) setValue({ controller, store: journal, drafts });
+          if (live && journal.registrationWarning)
+            setValue({ controller, store: journal, drafts, photo });
         },
         () => {
           if (live) warnRegistrationFailed("Journal entries");
         },
       );
-      // The demo's sample check has just listed the journal; don't list it again. It reports no
-      // skipped entries, so a journal it could not list whole is read as usual.
-      await controller.load(
-        session.mode === "demo"
-          ? (options) => take().catch(() => journal.list(options))
-          : undefined,
-      );
+      await controller.load(async (options) => {
+        const entries = await journal.list(options);
+        if (session.mode !== "demo" || entries.length) return entries;
+        const { store, take } = lendFirstLoad(journal, "list");
+        await ensureSample(session, store);
+        return take();
+      });
       if (!live) return;
       stop = reloadOnChange(
         session,
         // One that waited its turn may find a save under way.
-        async () => !controller.getSnapshot().saving && controller.load(),
+        async () => !controller.getSnapshot().saving && controller.reload(),
         (url) =>
           (url === session.storageUrl || url.startsWith(journal.container)) &&
           !controller.getSnapshot().saving,

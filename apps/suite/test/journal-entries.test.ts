@@ -11,9 +11,11 @@ import {
   moodHistory,
   moodMonths,
   PROMPTS,
+  periodName,
   promptFor,
   relativeDay,
   timeOfDay,
+  yearOf,
 } from "../src/apps/journal/lib/entries";
 
 const entry = (day: string, rest: Partial<EntryData> = {}): EntryData => ({
@@ -50,6 +52,34 @@ it("combines day, mood, tag and every searched word", () => {
   expect(find({ tag: "work" })).toEqual([work]);
   expect(find({ tag: "garden", mood: "bad" })).toEqual([]);
   expect(find({ search: "MEREWICK words" })).toEqual([garden]);
+  expect(find({ place: "Merewick" })).toEqual([garden]);
+  // The start of a day names a month or a year.
+  expect(find({ day: "2026-12" })).toEqual(all);
+  expect(find({ day: "2026-11" })).toEqual([]);
+});
+it("names a day, a month and a year", () => {
+  expect(periodName("2026-12-23", "2026-12-24", "en-GB")).toBe("Wednesday 23 December");
+  expect(periodName("2024-03", "2026-12-24", "en-GB")).toBe("March 2024");
+  expect(periodName("2024", "2026-12-24", "en-GB")).toBe("2024");
+});
+it("counts a year by month, with the average mood of each day", () => {
+  const { count, months, days } = yearOf(
+    [
+      entry("2026-01-05", { mood: "awful" }),
+      entry("2026-01-05", { mood: "okay" }),
+      entry("2026-01-05"),
+      entry("2026-12-31"),
+      entry("2025-12-31", { mood: "great" }),
+    ],
+    2026,
+    "UTC",
+  );
+  expect(count).toBe(4);
+  expect(months).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+  expect([...days]).toEqual([
+    ["2026-01-05", 2],
+    ["2026-12-31", 0],
+  ]);
 });
 it("counts tags, places and moods", () => {
   const all = [
@@ -63,7 +93,10 @@ it("counts tags, places and moods", () => {
     ["a", 1],
     ["c", 1],
   ]);
-  expect(entryPlaces(all)).toEqual(["Merewick", "Ghent"]);
+  expect(entryPlaces(all)).toEqual([
+    ["Merewick", 2],
+    ["Ghent", 1],
+  ]);
   expect(entryMoods(all)).toEqual([
     ["great", 1],
     ["good", 2],
@@ -89,6 +122,13 @@ it("places moods in a period with an average for each week counted back from now
     [27, 5],
   ]);
   expect(averages.map((point) => point.level)).toEqual([1, 4]);
+  // Years of weeks would be a scribble: a long period is averaged by the month.
+  const long = moodHistory(
+    [entry("2026-12-28", { mood: "great" }), entry("2026-12-05", { mood: "okay" })],
+    now,
+    800,
+  );
+  expect(long.averages.map((point) => point.level)).toEqual([4]);
 });
 it("tables moods by month, newest first", () => {
   expect(

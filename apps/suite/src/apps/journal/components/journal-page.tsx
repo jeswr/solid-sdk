@@ -5,7 +5,6 @@ import {
   calculateStreak,
   dayKey,
   type JournalEntry,
-  type Mood,
   markdownToPlainText,
   onThisDay,
   wordCount,
@@ -27,19 +26,25 @@ import {
   CalendarDays,
   Download,
   Ellipsis,
+  FileDown,
+  FileUp,
   LockKeyhole,
+  MapPin,
   Plus,
+  Printer,
   Smile,
   Tag,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
 import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
 import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
+import { dateLocale } from "@/lib/dates";
+import { saveBlob } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -50,18 +55,22 @@ import {
   type EntryFilters,
   entryHeading,
   entryMoods,
+  entryPlaces,
   entryTags,
   filterEntries,
+  periodName,
   relativeDay,
   timeOfDay,
 } from "../lib/entries";
 import { useDrafts, useJournal } from "../state/journal-context";
 import type { FailedEdit } from "../state/journal-controller";
-import { JournalCalendar } from "./calendar";
+import { JournalCalendar, MiniCalendar } from "./calendar";
 import { Editor, type EditorStart, type Unfinished } from "./editor";
+import { ImportDialog } from "./import-dialog";
 import { MoodIcon, moodName } from "./mood";
 import { MoodsView } from "./moods-view";
 import { Photo } from "./photo";
+import { PrintView } from "./print-view";
 import { PrivacyRepair } from "./privacy-repair";
 import { Reader } from "./reader";
 import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
@@ -73,6 +82,8 @@ const VIEWS = [
 ] as const;
 type View = (typeof VIEWS)[number]["key"];
 const PAGE = 20;
+/** Tags and places listed before "Show all". */
+const LISTED = 8;
 const noFilters: EntryFilters = { search: "" };
 /** An entry's own file name: its address in the page carries nothing about its words. */
 const entryName = (url: string) => url.slice(url.lastIndexOf("/") + 1);
@@ -103,6 +114,8 @@ export function JournalPage() {
     skipped,
     needsPrivacy,
     privacyMessage,
+    importing,
+    photo,
     controller,
     store,
     drafts,
@@ -125,6 +138,10 @@ export function JournalPage() {
   const [writings, setWritings] = useState<Writing[]>([]);
   const [openKey, setOpenKey] = useState<string>();
   const [discarding, setDiscarding] = useState<string>();
+  const [importOpen, setImportOpen] = useState(false);
+  /** What is being printed, from the choice until the browser's print window closes. */
+  const [printing, setPrinting] = useState<JournalEntry[]>();
+  const [exporting, setExporting] = useState(false);
   const focusReturn = useRef<HTMLElement | null>(null);
   const writing = useRef(false);
   writing.current = openKey !== undefined;
@@ -132,14 +149,29 @@ export function JournalPage() {
 
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const today = dayKey(now, timeZone);
-  const streak = calculateStreak(entries, now, timeZone).current;
-  const memories = onThisDay(entries, now, timeZone);
+  // A long journal is only counted again when it, or the day, changes: not at every key typed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` matters here only as `today`
+  const { streak, memories, moods, tags, places, words } = useMemo(
+    () => ({
+      streak: calculateStreak(entries, now, timeZone).current,
+      memories: onThisDay(entries, now, timeZone),
+      moods: entryMoods(entries),
+      tags: entryTags(entries),
+      places: entryPlaces(entries),
+      words: entries.reduce((total, entry) => total + wordCount(entry.text), 0),
+    }),
+    [entries, today, timeZone],
+  );
   const filtered = useMemo(
     () => filterEntries(entries, filters, timeZone),
     [entries, filters, timeZone],
   );
-  const terms = searchTerms(filters.search);
-  const filtering = Boolean(filters.search || filters.mood || filters.tag || filters.day);
+  const terms = useMemo(() => searchTerms(filters.search), [filters.search]);
+  const filtering = Boolean(
+    filters.search || filters.mood || filters.tag || filters.place || filters.day,
+  );
+  /** The one day shown, which can be written about. */
+  const oneDay = filters.day && filters.day.length > 7 ? filters.day : undefined;
   const selected = reading ? entries.find((entry) => entryName(entry.url) === reading) : undefined;
   // Turn pages through what is listed, or everything when the entry came from elsewhere.
   const order = selected && filtered.includes(selected) ? filtered : entries;
@@ -151,6 +183,8 @@ export function JournalPage() {
   );
   useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
   // These finish when the person moves to another app, but not when the page closes.
+  const arriving = importing?.running === true;
+  useEffect(() => (arriving ? warnBeforeLeaving() : undefined), [arriving]);
   const busy = saving > 0 || removing > 0;
   useEffect(() => {
     if (!busy) return;
@@ -193,8 +227,10 @@ export function JournalPage() {
     setLimit(PAGE);
     if (view !== "timeline" || reading) go({ view: "timeline", entry: null }, "replace");
   };
-  const toggle = <K extends "mood" | "tag" | "day">(key: K, value: NonNullable<EntryFilters[K]>) =>
-    filter({ [key]: filters[key] === value ? undefined : value });
+  const toggle = <K extends "mood" | "tag" | "place" | "day">(
+    key: K,
+    value: NonNullable<EntryFilters[K]>,
+  ) => filter({ [key]: filters[key] === value ? undefined : value });
   const rememberFocus = () => {
     focusReturn.current = document.activeElement as HTMLElement;
   };
@@ -203,6 +239,14 @@ export function JournalPage() {
     pushed.current = true;
     go({ entry: entryName(entry.url) }, "push");
   };
+  /** The same functions at every render, so a card is only drawn again when its entry changes. */
+  const latest = useRef({ openEntry, toggle });
+  latest.current = { openEntry, toggle };
+  const [actions] = useState<CardActions>(() => ({
+    open: (entry) => latest.current.openEntry(entry),
+    show: (key, value) => latest.current.toggle(key, value),
+  }));
+  const [toggleDay] = useState(() => (day: string) => latest.current.toggle("day", day));
   const closeReader = () => {
     go({ entry: null }, pushed.current ? "back" : "replace");
     pushed.current = false;
@@ -227,6 +271,32 @@ export function JournalPage() {
     // Reopen what was closed unsaved, unless a day was picked for a new entry.
     const held = day ? undefined : writings.findLast((item) => !item.entry);
     write(held ?? { id: crypto.randomUUID(), ...(day ? { day } : {}) });
+  };
+  const exportAll = async () => {
+    const id = crypto.randomUUID();
+    setExporting(true);
+    toast("Preparing your journal…", { id, duration: Number.POSITIVE_INFINITY });
+    try {
+      const { exportArchive } = await import("../lib/export");
+      const { blob, missing } = await exportArchive(entries, photo, (done, total) => {
+        if (done % 10 === 0)
+          toast(`Preparing your journal: ${done} of ${total} photos`, {
+            id,
+            duration: Number.POSITIVE_INFINITY,
+          });
+      });
+      await saveBlob(blob, `my-journal-${today}.zip`, "application/zip");
+      toast.dismiss(id);
+      if (missing)
+        toast.warning(
+          `${missing} ${missing === 1 ? "photo" : "photos"} couldn't be read and ${missing === 1 ? "is" : "are"} not in the file.`,
+        );
+    } catch {
+      toast.dismiss(id);
+      toast.error("Couldn't export your journal. Check your connection and try again.");
+    } finally {
+      setExporting(false);
+    }
   };
   const resume = (draft: JournalDraft) => {
     if (!draft.entry) return write({ id: draft.id, start: draft });
@@ -333,7 +403,6 @@ export function JournalPage() {
   const viewQuery = (next: View) => (next === "timeline" ? "" : `view=${next}`);
 
   const groups = Map.groupBy(filtered.slice(0, limit), (entry) => dayKey(entry.created, timeZone));
-  const tags = entryTags(entries);
   const memoryList = memories.map((entry) => (
     <Button key={entry.url} variant="ghost" onClick={() => openEntry(entry)}>
       <span className="jn-memory-title">{entryHeading(entry)}</span>
@@ -359,12 +428,13 @@ export function JournalPage() {
           </SideLink>
         ))}
       </nav>
-      <JournalCalendar
-        mini
+      <MiniCalendar
         entries={entries}
         timeZone={timeZone}
+        today={today}
+        locale={dateLocale()}
         selected={filters.day ?? ""}
-        select={(day) => toggle("day", day)}
+        select={toggleDay}
       />
       {memories.length > 0 && (
         <section aria-label="On this day">
@@ -372,11 +442,11 @@ export function JournalPage() {
           <div className="jn-side-list">{memoryList}</div>
         </section>
       )}
-      {entries.some((entry) => entry.mood) && (
+      {moods.length > 0 && (
         <section aria-label="Filter by mood">
           <h2>Moods</h2>
           <div className="jn-side-list">
-            {entryMoods(entries).map(([mood, count]) => (
+            {moods.map(([mood, count]) => (
               <Button
                 key={mood}
                 variant={filters.mood === mood ? "secondary" : "ghost"}
@@ -391,29 +461,25 @@ export function JournalPage() {
           </div>
         </section>
       )}
-      {tags.length > 0 && (
-        <section aria-label="Filter by tag">
-          <h2>Tags</h2>
-          <div className="jn-side-list">
-            {tags.map(([tag, count]) => (
-              <Button
-                key={tag}
-                variant={filters.tag === tag ? "secondary" : "ghost"}
-                aria-pressed={filters.tag === tag}
-                onClick={() => toggle("tag", tag)}
-              >
-                <Tag size={18} aria-hidden="true" />
-                <span className="jn-memory-title">{tag}</span>
-                <span className="jn-count">{count}</span>
-              </Button>
-            ))}
-          </div>
-        </section>
-      )}
+      <Filters
+        label="Filter by tag"
+        title="Tags"
+        icon={Tag}
+        values={tags}
+        chosen={filters.tag}
+        choose={(tag) => toggle("tag", tag)}
+      />
+      <Filters
+        label="Filter by place"
+        title="Places"
+        icon={MapPin}
+        values={places}
+        chosen={filters.place}
+        choose={(place) => toggle("place", place)}
+      />
       {entries.length > 0 && (
         <p className="jn-muted jn-totals">
-          {entries.length} {entries.length === 1 ? "entry" : "entries"},{" "}
-          {entries.reduce((total, entry) => total + wordCount(entry.text), 0).toLocaleString()}{" "}
+          {entries.length} {entries.length === 1 ? "entry" : "entries"}, {words.toLocaleString()}{" "}
           words
           {/* Only ever good news: a missed day is not mentioned. */}
           {streak > 1 && <span>{streak} days in a row</span>}
@@ -421,12 +487,16 @@ export function JournalPage() {
       )}
     </div>
   );
-  const chips: { key: "search" | "day" | "mood" | "tag"; label: string }[] = [
+  const chips: { key: "search" | "day" | "mood" | "tag" | "place"; label: string }[] = [
     ...(filters.search ? [{ key: "search" as const, label: `“${filters.search}”` }] : []),
-    ...(filters.day ? [{ key: "day" as const, label: dayName(filters.day, today) }] : []),
+    ...(filters.day ? [{ key: "day" as const, label: periodName(filters.day, today) }] : []),
     ...(filters.mood ? [{ key: "mood" as const, label: moodName(filters.mood) }] : []),
     ...(filters.tag ? [{ key: "tag" as const, label: `#${filters.tag}` }] : []),
+    ...(filters.place ? [{ key: "place" as const, label: filters.place }] : []),
   ];
+  /** Nothing is missing or on its way, so a file of the journal would be the whole of it. */
+  const complete =
+    !loading && !error && !skipped && !saving && !failed.length && !arriving && entries.length > 0;
   return (
     <AppFrame
       app="journal"
@@ -463,19 +533,35 @@ export function JournalPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="jn-menu">
                 <DropdownMenuItem
-                  disabled={
-                    loading ||
-                    error ||
-                    skipped > 0 ||
-                    saving > 0 ||
-                    failed.length > 0 ||
-                    !entries.length
-                  }
+                  disabled={loading || error || arriving || connection !== "online"}
+                  onSelect={() => setImportOpen(true)}
+                >
+                  <FileUp aria-hidden="true" />
+                  Import entries
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!complete || exporting}
+                  onSelect={() => void exportAll()}
+                >
+                  <FileDown aria-hidden="true" />
+                  Export with photos (ZIP)
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!complete}
                   onSelect={() => downloadMarkdown(entries, "my-journal.md")}
                 >
                   <Download aria-hidden="true" />
                   Export as Markdown
                 </DropdownMenuItem>
+                {process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" && (
+                  <DropdownMenuItem
+                    disabled={!complete || !filtered.length || printing !== undefined}
+                    onSelect={() => setPrinting(filtered)}
+                  >
+                    <Printer aria-hidden="true" />
+                    {filtering ? "Print these entries" : "Print or save as PDF"}
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -496,8 +582,32 @@ export function JournalPage() {
             ? `Saving ${saving === 1 ? "your entry" : `${saving} entries`}…`
             : failed.length
               ? "Some changes haven't been saved to your pod."
-              : ""}
+              : printing
+                ? "Preparing pages to print…"
+                : ""}
         </div>
+        {importing && (
+          <div className="jn-notice" role="status">
+            {importing.running ? (
+              <span>
+                Imported {importing.done.toLocaleString()} of {importing.total.toLocaleString()}{" "}
+                entries. Keep Journal open until it finishes.
+              </span>
+            ) : (
+              <>
+                <p>
+                  {importing.failed.toLocaleString()} of {importing.total.toLocaleString()} entries
+                  weren't imported. Import the same file again to finish: what is here already is
+                  left alone.
+                </p>
+                <Button onClick={() => setImportOpen(true)}>Import again</Button>
+                <Button variant="outline" onClick={() => controller.dismissImport()}>
+                  Dismiss
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         <UnsavedChanges edit={rewrite} />
         {openKey === undefined &&
           unfinished.map((draft) => (
@@ -567,7 +677,12 @@ export function JournalPage() {
             ))}
           </fieldset>
         )}
-        {loading ? (
+        {loading && entries.length > 0 && (
+          <p className="jn-muted" role="status">
+            Loading older entries…
+          </p>
+        )}
+        {loading && !entries.length ? (
           <LoadingSkeleton preset="list" label="Loading journal entries" />
         ) : error ? (
           <ErrorState
@@ -595,6 +710,7 @@ export function JournalPage() {
           <JournalCalendar
             entries={entries}
             timeZone={timeZone}
+            today={today}
             select={(day) => filter({ ...cleared, search: "", day })}
           />
         ) : view === "moods" ? (
@@ -604,22 +720,22 @@ export function JournalPage() {
             variant={filtering ? "no-results" : "first-use"}
             headingLevel={2}
             title={
-              filters.day && !filters.search && !filters.mood && !filters.tag
-                ? `Nothing written on ${dayName(filters.day, today)}`
+              oneDay && !filters.search && !filters.mood && !filters.tag && !filters.place
+                ? `Nothing written on ${dayName(oneDay, today)}`
                 : filtering
                   ? "No entries match"
                   : "No entries yet"
             }
             body={
               filtering
-                ? filters.day
+                ? oneDay
                   ? "You can still write about it."
                   : "Try other words, or clear the filters."
                 : "Write a sentence or a whole page. Entries are kept in your pod, for you alone."
             }
             primaryAction={
-              <Button onClick={() => newEntry(filtering ? filters.day : undefined)}>
-                {filters.day
+              <Button onClick={() => newEntry(oneDay)}>
+                {oneDay
                   ? "Write about this day"
                   : filtering
                     ? "New entry"
@@ -643,9 +759,16 @@ export function JournalPage() {
               </section>
             )}
             {filtering && (
-              <p className="jn-muted" role="status">
-                {filtered.length} {filtered.length === 1 ? "entry" : "entries"}
-              </p>
+              <div className="jn-row">
+                <p className="jn-muted" role="status">
+                  {filtered.length} {filtered.length === 1 ? "entry" : "entries"}
+                </p>
+                {oneDay && oneDay <= today && (
+                  <Button variant="outline" size="sm" onClick={() => newEntry(oneDay)}>
+                    Write about this day
+                  </Button>
+                )}
+              </div>
             )}
             <div className="jn-timeline">
               {[...groups].map(([date, group]) => {
@@ -665,9 +788,8 @@ export function JournalPage() {
                           key={entry.url}
                           entry={entry}
                           terms={terms}
-                          open={() => openEntry(entry)}
-                          showMood={(mood) => toggle("mood", mood)}
-                          showTag={(tag) => toggle("tag", tag)}
+                          actions={actions}
+                          locale={dateLocale()}
                         />
                       ))}
                     </div>
@@ -708,6 +830,19 @@ export function JournalPage() {
           returnFocus={() => focusReturn.current?.focus()}
         />
       ))}
+      {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
+      {printing && (
+        <PrintView
+          entries={printing}
+          done={(missing) => {
+            setPrinting(undefined);
+            if (missing)
+              toast.warning(
+                `${missing} ${missing === 1 ? "photo" : "photos"} couldn't be read and ${missing === 1 ? "was" : "were"} left out.`,
+              );
+          }}
+        />
+      )}
       {selected && (
         <Reader
           entry={selected}
@@ -741,20 +876,67 @@ function changedAt(date: Date, timeZone: string, today: string): string {
   const day = dayKey(date, timeZone);
   return `${relativeDay(day, today)?.toLowerCase() ?? dayName(day, today)} at ${timeOfDay(date)}`;
 }
-const cleared = { mood: undefined, tag: undefined, day: undefined };
+const cleared = { mood: undefined, tag: undefined, place: undefined, day: undefined };
 
-function EntryCard({
+/** The tags or places in use, the most used first. */
+function Filters({
+  label,
+  title,
+  icon: Icon,
+  values,
+  chosen,
+  choose,
+}: {
+  label: string;
+  title: string;
+  icon: typeof Tag;
+  values: readonly [string, number][];
+  chosen: string | undefined;
+  choose: (value: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  if (!values.length) return null;
+  const listed = all ? values : values.filter(([value], at) => at < LISTED || value === chosen);
+  return (
+    <section aria-label={label}>
+      <h2>{title}</h2>
+      <div className="jn-side-list">
+        {listed.map(([value, count]) => (
+          <Button
+            key={value}
+            variant={chosen === value ? "secondary" : "ghost"}
+            aria-pressed={chosen === value}
+            onClick={() => choose(value)}
+          >
+            <Icon size={18} aria-hidden="true" />
+            <span className="jn-memory-title">{value}</span>
+            <span className="jn-count">{count}</span>
+          </Button>
+        ))}
+        {values.length > LISTED && (
+          <Button variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${values.length}`}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+interface CardActions {
+  open: (entry: JournalEntry) => void;
+  show: <K extends "mood" | "tag" | "place">(key: K, value: NonNullable<EntryFilters[K]>) => void;
+}
+const EntryCard = memo(function EntryCard({
   entry,
   terms,
-  open,
-  showMood,
-  showTag,
+  actions: { open, show },
 }: {
   entry: JournalEntry;
   terms: readonly string[];
-  open: () => void;
-  showMood: (mood: Mood) => void;
-  showTag: (tag: string) => void;
+  actions: CardActions;
+  /** Only so that a change of language draws the card again. */
+  locale: string | undefined;
 }) {
   const heading = entryHeading(entry);
   const words = matchExcerpt(markdownToPlainText(entry.text), terms, 260);
@@ -763,7 +945,7 @@ function EntryCard({
     <article className="jn-entry">
       <div className="jn-entry-words">
         <h3>
-          <button type="button" className="jn-open" onClick={open}>
+          <button type="button" className="jn-open" onClick={() => open(entry)}>
             <Highlight text={heading} terms={terms} />
           </button>
         </h3>
@@ -780,19 +962,25 @@ function EntryCard({
               type="button"
               className="jn-tag"
               aria-label={`Show ${entry.mood} days`}
-              onClick={() => entry.mood && showMood(entry.mood)}
+              onClick={() => entry.mood && show("mood", entry.mood)}
             >
               <MoodIcon mood={entry.mood} size={16} />
               {moodName(entry.mood)}
             </button>
           )}
           {entry.location && (
-            <span>
+            <button
+              type="button"
+              className="jn-tag"
+              aria-label={`Show entries from ${entry.location}`}
+              onClick={() => entry.location && show("place", entry.location)}
+            >
+              <MapPin size={14} aria-hidden="true" />
               <Highlight text={entry.location} terms={terms} />
-            </span>
+            </button>
           )}
           {entry.tags?.map((tag) => (
-            <button key={tag} type="button" className="jn-tag" onClick={() => showTag(tag)}>
+            <button key={tag} type="button" className="jn-tag" onClick={() => show("tag", tag)}>
               #<Highlight text={tag} terms={terms} />
             </button>
           ))}
@@ -810,4 +998,4 @@ function EntryCard({
       )}
     </article>
   );
-}
+});

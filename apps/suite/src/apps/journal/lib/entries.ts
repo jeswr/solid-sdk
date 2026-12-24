@@ -27,6 +27,15 @@ export function dayName(day: string, today: string, locale = dateLocale()): stri
     ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
   });
 }
+/** A day, month ("2024-03") or year ("2024") as the reader writes it. */
+export function periodName(period: string, today: string, locale = dateLocale()): string {
+  if (period.length > 7) return dayName(period, today, locale);
+  return noon(`${period}-01-01`.slice(0, 10)).toLocaleDateString(locale, {
+    year: "numeric",
+    timeZone: "UTC",
+    ...(period.length > 4 ? { month: "long" } : {}),
+  });
+}
 /** Today and Yesterday by name; other days have none. */
 export function relativeDay(day: string, today: string): string | undefined {
   const days = (noon(today).getTime() - noon(day).getTime()) / 86_400_000;
@@ -40,18 +49,22 @@ export interface EntryFilters {
   search: string;
   mood?: Mood | undefined;
   tag?: string | undefined;
+  place?: string | undefined;
+  /** A day, or the start of one: "2024-03" is a month and "2024" a year. */
   day?: string | undefined;
 }
 export function filterEntries<T extends EntryData>(
   entries: readonly T[],
-  { search, mood, tag, day }: EntryFilters,
+  { search, mood, tag, place, day }: EntryFilters,
   timeZone: string,
 ): T[] {
   const terms = searchTerms(search);
   return entries.filter((entry) => {
-    if (day && dayKey(entry.created, timeZone) !== day) return false;
+    if (day && !dayKey(entry.created, timeZone).startsWith(day)) return false;
     if (mood && entry.mood !== mood) return false;
     if (tag && !entry.tags?.includes(tag)) return false;
+    if (place && entry.location !== place) return false;
+    if (!terms.length) return true;
     const words = [
       entry.title,
       entry.text,
@@ -74,7 +87,7 @@ function counted(values: readonly string[]): [string, number][] {
 export const entryTags = (entries: readonly EntryData[]) =>
   counted(entries.flatMap((entry) => [...new Set(entry.tags ?? [])]));
 export const entryPlaces = (entries: readonly EntryData[]) =>
-  counted(entries.flatMap((entry) => entry.location || [])).map(([place]) => place);
+  counted(entries.flatMap((entry) => entry.location || []));
 /** Best first, and only moods that were recorded. */
 export function entryMoods(entries: readonly EntryData[]): [Mood, number][] {
   return MOODS.toReversed()
@@ -89,7 +102,8 @@ export interface MoodPoint {
   level: number;
   entry: EntryData;
 }
-/** Entries with a mood in the last `days` days, oldest first, and a weekly average line. */
+/** Entries with a mood in the last `days` days, oldest first, and an average line: weekly, or
+ * monthly over more than a year. */
 export function moodHistory(entries: readonly EntryData[], now: Date, days: number) {
   const start = now.getTime() - days * 86_400_000;
   const points = entries
@@ -100,18 +114,47 @@ export function moodHistory(entries: readonly EntryData[], now: Date, days: numb
         : [];
     })
     .sort((a, b) => a.at - b.at);
-  const weeks = new Map<number, MoodPoint[]>();
-  for (const point of points) {
-    // Whole weeks counted back from now, so the newest is never a stub.
-    const week = Math.floor(((1 - point.at) * days) / 7);
-    weeks.set(week, [...(weeks.get(week) ?? []), point]);
-  }
+  // Whole weeks counted back from now, so the newest is never a stub.
+  const weeks = Map.groupBy(points, (point) =>
+    Math.floor(((1 - point.at) * days) / (days > 366 ? 30 : 7)),
+  );
   const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const averages = [...weeks.values()].map((week) => ({
     at: mean(week.map((point) => point.at)),
     level: mean(week.map((point) => point.level)),
   }));
   return { points, averages };
+}
+/**
+ * What was written in a year: how many entries, in which months, and each day's mood, from 1
+ * (awful) to 5 (great), or 0 for a day written without one.
+ */
+export function yearOf(entries: readonly EntryData[], year: number, timeZone: string) {
+  const days = new Map<string, number[]>();
+  const months = Array.from({ length: 12 }, () => 0);
+  let count = 0;
+  for (const { created, mood } of entries) {
+    const day = dayKey(created, timeZone);
+    if (!day.startsWith(`${year}-`)) continue;
+    count++;
+    const month = Number(day.slice(5, 7)) - 1;
+    months[month] = (months[month] as number) + 1;
+    const levels = days.get(day) ?? [];
+    if (mood) levels.push(MOODS.indexOf(mood) + 1);
+    days.set(day, levels);
+  }
+  return {
+    count,
+    months,
+    days: new Map(
+      [...days].map(([day, levels]) => [
+        day,
+        levels.length
+          ? Math.round(levels.reduce((sum, level) => sum + level, 0) / levels.length)
+          : 0,
+      ]),
+    ),
+  };
 }
 /** The same moods as numbers, a month a row, newest first. */
 export function moodMonths(entries: readonly EntryData[], timeZone: string, locale = dateLocale()) {
