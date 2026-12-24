@@ -97,6 +97,7 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
     for (const [i, m] of messages.entries()) {
       const direction = (actor === 1 ? i === 0 : i === 1) ? "out" : "in";
       if (attack === "one-side" && actor === 2 && i === 0) continue;
+      const denied = attack === "aborted-but-received" && actor === 1 && i === 0;
       ledger.append(
         {
           type: `message-${direction}`,
@@ -106,7 +107,32 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
         },
         AT,
       );
-      archived.push({ direction, digest: digestOf(m), jws: wires[i] });
+      if (denied)
+        ledger.append(
+          { type: "message-release-aborted", id: m.id, reason: "record-unavailable" },
+          AT,
+        );
+      else archived.push({ direction, digest: digestOf(m), jws: wires[i] });
+    }
+    if (actor === 1 && attack.startsWith("unreleased")) {
+      const id = "urn:unreleased";
+      const abort = {
+        type: "message-release-aborted",
+        id: attack === "unreleased-other-id" ? "urn:elsewhere" : id,
+        reason: "record-unavailable",
+        ...(attack === "unreleased-core" ? { producer: "core" } : {}),
+      };
+      if (attack === "unreleased-abort-first") ledger.append(abort, AT);
+      ledger.append(
+        {
+          type: "message-out",
+          conversation: common.conversation,
+          id,
+          digest: digestOf("unreleased"),
+        },
+        AT,
+      );
+      if (attack !== "unreleased-abort-first") ledger.append(abort, AT);
     }
     const check = {
       type: "gate-check",
@@ -491,6 +517,32 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
     if (attack === "one-side") expect(decision?.settled).toBe(false);
   }
 });
+it("reads a record that holds an aborted release without its payload (sst-ans.188)", async () => {
+  const f = await fixture("unreleased");
+  expect(await f.forum.submit(f.claim)).toMatchObject({ ok: true });
+  expect(await f.answer()).toMatchObject({ ok: true });
+  expect(await f.decision()).toMatchObject({ reason: "evidence-missing" });
+});
+
+it.each([
+  "unreleased-other-id",
+  "unreleased-core",
+  "unreleased-abort-first",
+])("still requires the payload of a message with no later abort of its own (%s)", async (attack) => {
+  const f = await fixture(attack);
+  expect(await f.forum.submit(f.claim)).toMatchObject({ ok: false, reason: "record-unavailable" });
+  expect(JSON.stringify(await f.decision())).toContain("message-payload-unavailable");
+});
+
+it("does not accept an abort for a message the other party received", async () => {
+  const f = await fixture("aborted-but-received");
+  expect(await f.forum.submit(f.claim)).toMatchObject({ ok: true });
+  expect(await f.answer()).toMatchObject({ ok: false, reason: "record-unavailable" });
+  const decision = await f.decision();
+  expect(decision).toMatchObject({ settled: false });
+  expect(JSON.stringify(decision)).toContain("message-differs");
+});
+
 it("records a non-answer by the deadline and does not replace it with a late answer", async () => {
   const f = await fixture("none", 3);
   await f.forum.submit(f.claim);
