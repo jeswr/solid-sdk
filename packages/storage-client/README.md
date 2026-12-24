@@ -77,7 +77,9 @@ that grants `user` nothing is at most a hint of no grant. Either way the server 
 with ACP). After reading a Turtle document it asks with an N3 patch that deletes a statement the
 document does not have, which changes nothing: 409 means the requester may write, 403 that they may
 not. The answer is added as a `WAC-Allow` header; anything else leaves the response as it came. It
-costs one request per read, so use it for other people's documents, not for a whole pod.
+costs one request per read and waits at most five seconds, so use it for other people's documents,
+not for a whole pod. A proxy that refuses PATCH with 403 but lets PUT through would make an editor
+look like a viewer.
 
 All mutations except `create` require `ifMatch`. A name is exact on Solid and a hint on LWS.
 Solid `create(container, body, { exactUrl, contentType })` preserves a canonical direct child's

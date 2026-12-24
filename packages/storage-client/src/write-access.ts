@@ -2,6 +2,8 @@
 import { DataFactory } from "n3";
 
 type Fetch = typeof globalThis.fetch;
+/** How long a document that has been read waits for this answer. */
+const BOUND_MS = 5000;
 const RDFS_RESOURCE = "http://www.w3.org/2000/01/rdf-schema#Resource";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
@@ -14,7 +16,7 @@ const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 async function mayWrite(
   fetch: Fetch,
   url: string,
-  signal: AbortSignal | null | undefined,
+  { signal, credentials, referrerPolicy }: RequestInit,
 ): Promise<boolean | undefined> {
   try {
     const { buildN3Patch } = await import("./solid-patch.js");
@@ -27,7 +29,11 @@ async function mayWrite(
       method: "PATCH",
       headers: { "content-type": "text/n3" },
       body: await buildN3Patch({ deletes: [absent], inserts: [] }),
-      ...(signal && { signal }),
+      // Another address would answer about something else.
+      redirect: "manual",
+      ...(credentials && { credentials }),
+      ...(referrerPolicy && { referrerPolicy }),
+      signal: AbortSignal.any([AbortSignal.timeout(BOUND_MS), ...(signal ? [signal] : [])]),
     });
     return status === 409 ? true : status === 403 ? false : undefined;
   } catch {
@@ -35,6 +41,15 @@ async function mayWrite(
     return undefined;
   }
 }
+
+const pick = (request: Request | undefined): RequestInit =>
+  request
+    ? {
+        signal: request.signal,
+        credentials: request.credentials,
+        referrerPolicy: request.referrerPolicy,
+      }
+    : {};
 
 /**
  * A transport whose answers to reading a Turtle document (never a folder) say whether the requester may change it,
@@ -59,7 +74,7 @@ export function withWriteAccess(fetch: Fetch): Fetch {
       !headers.get("accept-patch")?.includes("text/n3")
     )
       return response;
-    const write = await mayWrite(fetch, url, init?.signal ?? request?.signal);
+    const write = await mayWrite(fetch, url, { ...pick(request), ...init });
     if (write === undefined) return response;
     const told = new Headers(headers);
     told.set("wac-allow", `user="${write ? "read append write" : "read"}",public=""`);

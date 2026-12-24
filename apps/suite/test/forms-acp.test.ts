@@ -7,7 +7,7 @@ import { openForms } from "../src/apps/forms/lib/data/open-store";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { BOB, createWacPod, overAcp } from "./forms-pod";
+import { ALICE, BOB, createWacPod, overAcp } from "./forms-pod";
 
 // Whether the forms folder itself is private is proven, and tested, elsewhere.
 vi.mock("../src/lib/private-container", () => ({
@@ -27,9 +27,13 @@ async function setup({
   above?: number;
   answer?: (url: string, response: Response) => Response;
 } = {}) {
+  const server = { above, asked: false };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(null, { status: above })),
+    vi.fn(async () => {
+      server.asked = true;
+      return new Response(null, { status: server.above });
+    }),
   );
   const pod = createWacPod();
   await pod.ready;
@@ -42,7 +46,7 @@ async function setup({
   const { model } = await store.create(
     buildForm("https://x.example/new.ttl#form", { label: "Tea" }, [["text", "Name", {}]]),
   );
-  return { access, shape: model.shape, visitor: pod.as() };
+  return { access, shape: model.shape, visitor: pod.as(), server, alice };
 }
 
 it("opens a form for answers that only its owner can read, and closes it", async () => {
@@ -80,4 +84,49 @@ it("refuses a pod whose rules it can't show exactly", async () => {
 it("refuses a pod that everyone can read from a folder above it", async () => {
   const { access, shape } = await setup({ above: 404 });
   await expect(access.open(shape, anyone)).rejects.toMatchObject({ problem: "unsupported" });
+});
+
+it("says a form is still open when the pod's rules can no longer be written", async () => {
+  const { access, shape, visitor, server } = await setup();
+  server.above = 404;
+  // Never opened: there is nothing to close.
+  await expect(access.close(shape)).rejects.toMatchObject({ problem: "unsupported" });
+  server.above = 401;
+  await access.open(shape, anyone);
+  server.above = 404;
+  await expect(access.close(shape)).rejects.toMatchObject({ problem: "stuck-open" });
+  await expect(access.read(shape)).rejects.toMatchObject({ problem: "unknown" });
+  expect((await visitor(formDocument(shape))).status).toBe(200);
+  server.above = 401;
+  await access.close(shape);
+  expect((await visitor(formDocument(shape))).status).toBe(401);
+});
+
+it("says so when the folder forms are kept in is what is shared", async () => {
+  const { access, shape, alice } = await setup();
+  await access.open(shape, anyone);
+  const folder = new URL("./", shape).href;
+  const shared = await alice.fetch(`${folder}.acl`, {
+    method: "PUT",
+    headers: TTL,
+    body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+      <#o> a acl:Authorization; acl:agent <${ALICE}>; acl:accessTo <${folder}>; acl:default <${folder}>;
+        acl:mode acl:Read, acl:Write, acl:Control.
+      <#b> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${folder}>; acl:default <${folder}>;
+        acl:mode acl:Read.`,
+  });
+  expect(shared.ok).toBe(true);
+  await expect(access.close(shape)).rejects.toMatchObject({ problem: "folder-shared" });
+});
+
+it("takes a form for open when its answers folder can't be looked for either", async () => {
+  let gone = () => false;
+  const { access, shape, server } = await setup({
+    answer: (_url, response) => (gone() ? new Response(null, { status: 500 }) : response),
+  });
+  await access.open(shape, anyone);
+  Object.assign(server, { above: 404, asked: false });
+  // The server stops answering once it has shown that everyone can read the pod.
+  gone = () => server.asked;
+  await expect(access.read(shape)).rejects.toMatchObject({ problem: "unknown" });
 });

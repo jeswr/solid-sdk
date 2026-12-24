@@ -2126,6 +2126,19 @@ describe("a recorded sign-out", () => {
     expect(localStorage.getItem("suite.accounts.v1")).toContain(one.id);
   });
 
+  it("is not undone by this tab storing something else before the other has finished", async () => {
+    const { solid } = recorded(one, two, three);
+    await start(solid);
+    await act(async () => elsewhere(one));
+    // What this tab reads of the stored list still names the account.
+    expect(localStorage.getItem("suite.accounts.v1")).toContain(`"${one.id}"`);
+    await act(async () => accounts.switchTo(two.id));
+    const stored = JSON.parse(localStorage.getItem("suite.accounts.v1") ?? "") as {
+      accounts: SuiteAccount[];
+    };
+    expect(stored.accounts.map(({ id }) => id).sort()).toEqual([three.id, two.id].sort());
+  });
+
   it("is kept when ending the session fails, and is finished on the next start", async () => {
     const { solid, land } = recorded(one, three);
     solid.signOut.mockRejectedValueOnce(new Error("storage unavailable"));

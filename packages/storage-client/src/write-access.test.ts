@@ -24,12 +24,10 @@ test.each([
   [new TypeError("offline"), null],
 ])("a patch answered with %s reads as %j", async (patched, expected) => {
   const fetch = server(SILENT, patched);
-  const { signal } = new AbortController();
-  const response = await withWriteAccess(fetch)(URL_, { signal });
+  const response = await withWriteAccess(fetch)(URL_);
   expect(wacAllowOf(response.headers)).toEqual(expected);
   expect(await response.text()).toBe("<> a <#x>.");
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(fetch.mock.calls[1]?.[1]?.signal).toBe(signal);
 });
 
 test("the patch only deletes one statement, about nothing the document names", async () => {
@@ -78,4 +76,37 @@ test("asks nothing about a folder", async () => {
   const fetch = server(SILENT);
   await withWriteAccess(fetch)("https://pod.example/deck/");
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("the question goes where, and as whom, the read went, and stops with it", async () => {
+  const fetch = server(SILENT);
+  const reading = new AbortController();
+  const as = { credentials: "omit", referrerPolicy: "no-referrer" } as const;
+  await withWriteAccess(fetch)(URL_, { ...as, signal: reading.signal });
+  await withWriteAccess(fetch)(new Request(URL_, { ...as, signal: reading.signal }));
+  for (const call of [1, 3]) {
+    const init = fetch.mock.calls[call]?.[1];
+    expect(init).toMatchObject({ ...as, method: "PATCH", redirect: "manual" });
+    expect(init?.signal?.aborted).toBe(false);
+  }
+  reading.abort();
+  expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+});
+
+test("a question that is never answered does not hold up the document", async () => {
+  const limit = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+  const fetch = vi.fn<typeof globalThis.fetch>((_input, init) =>
+    init?.method === "PATCH"
+      ? new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          limit.abort();
+        })
+      : Promise.resolve(new Response("<> a <#x>.", { headers: SILENT })),
+  );
+  const response = await withWriteAccess(fetch)(URL_);
+  expect(timeout).toHaveBeenCalledWith(5000);
+  expect(await response.text()).toBe("<> a <#x>.");
+  expect(response.headers.has("wac-allow")).toBe(false);
+  timeout.mockRestore();
 });

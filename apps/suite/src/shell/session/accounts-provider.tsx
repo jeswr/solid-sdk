@@ -559,10 +559,16 @@ export function AccountsProvider({
     retireReminderSurfaces();
   }, []);
   const persist = useCallback((value: AccountsState, removed: readonly string[] = []) => {
+    // The stored list may still name an account that another tab is signing out.
+    const leaving = signedOutAccounts()
+      .map(({ id }) => id)
+      .filter((id) => !value.accounts.some((account) => account.id === id));
     try {
       localStorage.setItem(
         ACCOUNTS_KEY,
-        serializeAccounts(mergeAccounts(value, storedAccounts() ?? emptyAccounts, removed)),
+        serializeAccounts(
+          mergeAccounts(value, storedAccounts() ?? emptyAccounts, [...removed, ...leaving]),
+        ),
       );
       persisted.current = new Set(value.accounts.map(({ id }) => id));
     } catch {
@@ -660,8 +666,9 @@ export function AccountsProvider({
     (value: AccountsState, removed?: readonly string[], elsewhere = false) => {
       current.current = value;
       setState(value);
-      if (elsewhere) persisted.current = new Set(value.accounts.map(({ id }) => id));
-      else persist(value, removed);
+      if (!elsewhere) return persist(value, removed);
+      for (const id of persisted.current)
+        if (!value.accounts.some((account) => account.id === id)) persisted.current.delete(id);
     },
     [persist],
   );
