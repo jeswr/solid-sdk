@@ -132,6 +132,7 @@ export type {
   Presentation,
   PresentedResourceContent,
   RelatedResource,
+  TypedLiteral,
   VerifiableCredential,
   VerifiablePresentation,
   VerificationError,

@@ -511,6 +511,12 @@ export const SVC: "https://jeswr.org/ns/solid-vc#";
 export const SVC_AGENT_AUTHORIZATION: "https://jeswr.org/ns/solid-vc#AgentAuthorizationCredential";
 
 // @public
+export type TypedLiteral = {
+    readonly "@value": string;
+    readonly "@type": string;
+};
+
+// @public
 export type ValidCredentialResult = {
     readonly valid: true;
     readonly credential: {

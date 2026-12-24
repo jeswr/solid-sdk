@@ -110,6 +110,28 @@ containing them makes `verifyCredential` and `verifyRelatedResources` return
 `verified: false` with `RELATED_RESOURCE_MISMATCH`, without throwing. Ordinary language-tagged
 literals such as `"v"@en` remain supported.
 
+## Datatyped claims
+
+A plain string claim is signed as a plain literal, or as an IRI when it looks like one. Give any
+other value its datatype with a JSON-LD value object:
+
+```ts
+credentialSubject: {
+  id: "https://alice.example/profile/card#me",
+  "https://schema.org/birthDate": {
+    "@value": "1990-04-01",
+    "@type": "http://www.w3.org/2001/XMLSchema#date",
+  },
+}
+```
+
+The signed graph and `credentialToJsonLd` carry the same typed literal. Building, issuing and
+verifying fail closed when `@type` is not a full datatype IRI (`xsd:date` is refused), the XSD or
+`rdf:` datatype is not a supported one, the value is not valid for it (`2026-02-30`), or the object
+has any other key such as `@language`. `verifyCredential` reports `MALFORMED`. Supported XSD types:
+string, anyURI, boolean, integer, nonNegativeInteger, positiveInteger, decimal, double, float, date,
+dateTime, time, gYear, gYearMonth, duration. Other http(s) datatypes are signed without a value check.
+
 ## Key API
 
 - Credentials: builders, RDF/JSON-LD serializers, and parsers from the root; presentation types

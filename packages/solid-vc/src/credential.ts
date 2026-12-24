@@ -16,6 +16,7 @@ import { credentialDocumentLoader } from "./context-loader.js";
 import { digestRdfContent } from "./digest.js";
 import { isAbsoluteIri, requireObjectIri, safeObjectIri } from "./iri.js";
 import { serialize } from "./serialize.js";
+import { assertTypedLiterals, readTypedLiteral } from "./typed-literal.js";
 import type {
   AgentAuthorization,
   BitstringStatusListEntry,
@@ -245,6 +246,12 @@ function writeClaim(b: GraphBuilder, subject: NodeRef, claim: string, value: Jso
     b.addLiteral(subject, predicate, String(value), dt);
     return;
   }
+  // `{ "@value", "@type" }` is a datatyped literal, not a node (throws when malformed).
+  const typed = readTypedLiteral(value);
+  if (typed !== undefined) {
+    b.addLiteral(subject, predicate, typed["@value"], typed["@type"]);
+    return;
+  }
   // A nested object → a fresh blank node carrying its own claims.
   const child = b.linkBlankNode(subject, predicate);
   for (const [k, v] of Object.entries(value)) {
@@ -424,7 +431,11 @@ function jsonLdSubject(subject: CredentialSubject): Record<string, unknown> {
     return value;
   }
   return Object.fromEntries(
-    Object.entries(subject).map(([claim, value]) => [claim, valueFor(claim, value)]),
+    Object.entries(subject).map(([claim, value]) => {
+      // A value object is copied as it is, so refuse here what the RDF lowering refuses to sign.
+      assertTypedLiterals(value);
+      return [claim, valueFor(claim, value)];
+    }),
   );
 }
 

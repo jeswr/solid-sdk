@@ -160,6 +160,7 @@ const TYPE_NAMES: readonly string[] = [
   "ResolveWebIdKeyOptions",
   "ResolvedWebIdKey",
   "SuiteKeyType",
+  "TypedLiteral",
   "ValidCredentialResult",
   "VerifiableCredential",
   "VerifiablePresentation",
