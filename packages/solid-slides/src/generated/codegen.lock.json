@@ -6,8 +6,8 @@
   },
   "adapter": "owl-rdfs-v1",
   "inputs": {
-    "ontology.ttl": "c148fa2321491edc1b8b949182db8e4b96c30a8d0df122fd09c2a6e5b831f12b",
-    "shapes.shacl.ttl": "5c95732cde5b028ba964988889d90e645ff424a6c842fa158d45d4570b8fe3b1",
-    "codegen.config.json": "179d3b43bcd317aadfb945ffb82faf2e56f9919f9e08cc4127e0477855ca9d2a"
+    "ontology.ttl": "21f99ba8da4fd64d905ad09b197413336b7bd2b03127972664e539fc65ad6a01",
+    "shapes.shacl.ttl": "98a378e324d498431b9edf2be1243a90b48bd41addf9499d7684400118043521",
+    "codegen.config.json": "602e8790f9ecb015f1190b3e06015f16aa77c3fb0784c52d20697a84d70e5466"
   }
 }

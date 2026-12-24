@@ -74,7 +74,7 @@ export function useSlideComments(url: string, deck: Deck, saved: boolean, consen
     };
     const timer = setInterval(look, REFRESH_MS);
     addEventListener("focus", look);
-    const folder = `${url.slice(0, url.lastIndexOf("/") + 1)}.comments/`;
+    const folder = `${url.slice(0, url.lastIndexOf("/") + 1)}comments/`;
     const stop = reloadOnChange(session, refresh, (changed) => changed.startsWith(folder));
     return () => {
       request.current++;

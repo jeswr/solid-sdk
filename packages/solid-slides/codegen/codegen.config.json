@@ -47,7 +47,39 @@
         "hidden": {},
         "drawing": {
           "iriScheme": "http-https"
+        },
+        "objectUrls": {
+          "iriScheme": "http-https"
         }
+      }
+    },
+    {
+      "name": "SlideObject",
+      "targetClass": "https://jeswr.org/ns/slides#SlideObject",
+      "subject": {
+        "convention": "self"
+      },
+      "fields": {
+        "position": {},
+        "x": {},
+        "y": {},
+        "width": {},
+        "height": {},
+        "rotation": {},
+        "behindText": {},
+        "image": {
+          "iriScheme": "http-https"
+        },
+        "alt": {},
+        "text": {},
+        "shape": {},
+        "flip": {},
+        "fill": {},
+        "stroke": {},
+        "strokeWidth": {},
+        "textColour": {},
+        "textSize": {},
+        "textAlign": {}
       }
     }
   ]

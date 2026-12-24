@@ -5,8 +5,8 @@
  * PowerPoint export: hand-written OOXML (ECMA-376 PresentationML), zipped with fflate.
  *
  * What is exported: each slide's title, body text (both columns) with its headings, lists, tables,
- * bold, italic, strikethrough, code and links, its speaker notes, image and hidden flag, plus the deck's
- * name, aspect ratio and colours. Positions and sizes come from `design.ts`, so a slide looks as
+ * bold, italic, strikethrough, code and links, its speaker notes, pictures, text boxes, shapes and
+ * hidden flag, plus the deck's name, aspect ratio and colours. Positions and sizes come from `design.ts`, so a slide looks as
  * it does here. Linked drawings are not exported: `pptxExportWarning` says which slides lose one.
  * Every string passes through `xmlText` before it reaches a part.
  */
@@ -16,6 +16,8 @@ import {
   EXTRA_ACCENTS,
   mixColours,
   type Slide,
+  type SlideObject,
+  slidePictures,
   type Typeface,
 } from "@jeswr/solid-slides";
 import { strToU8, zipSync } from "fflate";
@@ -26,11 +28,27 @@ import {
   deckFonts,
   deckPalette,
   isOpening,
+  isPlaced,
   regions,
   SLIDE_WIDTH,
+  slideRegions,
   TITLE_SIZE,
 } from "./design";
 import { lookName } from "./look";
+import {
+  flips,
+  isLine,
+  isTextBox,
+  knownColour,
+  objectName,
+  PADDING,
+  SHAPES,
+  shapeOf,
+  strokeOf,
+  type ThemeColour,
+  textRoom,
+  textSizeOf,
+} from "./objects";
 import {
   type BlockNote,
   blockNote,
@@ -42,6 +60,7 @@ import {
   isPptxTable,
   LINE_HEIGHT,
   markdownParts,
+  OWN_PICTURE_NOTE,
   PART_GAP,
   type PptxParagraph,
   type PptxRun,
@@ -49,6 +68,7 @@ import {
   paragraphGap,
   partHeights,
   partsFit,
+  placedNote,
   plainParagraphs,
   pptxFit,
   rowHeights,
@@ -143,8 +163,23 @@ const SECTION_COLOURS =
 const SAME_COLOURS = "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>";
 const BACKGROUND =
   '<p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>';
-type Colour = "tx1" | "tx2" | "accent1";
-const fill = (colour: Colour) => `<a:solidFill><a:schemeClr val="${colour}"/></a:solidFill>`;
+type Colour = "tx1" | "tx2" | "bg1" | "bg2" | "accent1" | `#${string}`;
+const fill = (colour: Colour) =>
+  `<a:solidFill>${colour.startsWith("#") ? `<a:srgbClr val="${colour.slice(1).toUpperCase()}"/>` : `<a:schemeClr val="${colour}"/>`}</a:solidFill>`;
+/** What a presentation in PowerPoint calls each of the theme's colours. */
+export const THEME_SLOTS: Record<ThemeColour, Colour> = {
+  accent: "accent1",
+  ink: "tx1",
+  muted: "tx2",
+  soft: "bg2",
+  paper: "bg1",
+};
+const slotOf = (colour: string | undefined): Colour | undefined => {
+  const known = knownColour(colour);
+  return known?.startsWith("#")
+    ? (known as `#${string}`)
+    : known && THEME_SLOTS[known as ThemeColour];
+};
 /** One unit of slide layout, in English Metric Units. */
 const unit = (deck: Pick<Deck, "aspectRatio">) =>
   (deck.aspectRatio === "4:3" ? 9144000 : 12192000) / SLIDE_WIDTH;
@@ -161,6 +196,8 @@ interface TextStyle {
   /** Gives a link its relationship in the slide's part. */
   link?: (href: string) => string;
   align?: "center" | "right";
+  /** How wide the box is, in EMU: a rule goes all the way across it. */
+  width?: number;
 }
 function runXml(run: PptxRun, paragraph: PptxParagraph, style: TextStyle): string {
   if (run.lineBreak) return "<a:br/>";
@@ -193,8 +230,16 @@ function paragraphXml(paragraph: PptxParagraph, index: number, style: TextStyle)
     ...(quote ? ["quote" as const] : []),
     ...(paragraph.rule ? ["rule" as const] : []),
   ];
+  // PowerPoint has no line across a text box, but an underlined tab to its far side is one.
+  const rule = paragraph.rule && style.width;
+  const across = rule
+    ? `<a:tabLst><a:tab pos="${Math.round(rule - left)}" algn="r"/></a:tabLst>`
+    : "";
+  const drawn = rule
+    ? `<a:r><a:rPr lang="en-GB" sz="${Math.round(style.size * 50)}" u="sng" dirty="0">${fill("tx2")}</a:rPr><a:t>\t</a:t></a:r>`
+    : "";
   const extensions = notes.map((name) => `<a:ext uri="${blockNote(name)}"/>`).join("");
-  return `<a:p><a:pPr marL="${left}" indent="${marker ? -indent : 0}"${style.align ? ` algn="${style.align === "right" ? "r" : "ctr"}"` : ""}${level ? ` lvl="${level}"` : ""}><a:lnSpc><a:spcPct val="${Math.round(((style.lineHeight ?? LINE_HEIGHT) / 1.17) * 100) * 1000}"/></a:lnSpc><a:spcBef><a:spcPts val="${Math.round(gap * 100)}"/></a:spcBef>${bullet}${extensions && `<a:extLst>${extensions}</a:extLst>`}</a:pPr>${paragraph.runs.map((run) => runXml(run, paragraph, style)).join("")}</a:p>`;
+  return `<a:p><a:pPr marL="${left}" indent="${marker ? -indent : 0}"${style.align ? ` algn="${style.align === "right" ? "r" : "ctr"}"` : ""}${level ? ` lvl="${level}"` : ""}><a:lnSpc><a:spcPct val="${Math.round(((style.lineHeight ?? LINE_HEIGHT) / 1.17) * 100) * 1000}"/></a:lnSpc><a:spcBef><a:spcPts val="${Math.round(gap * 100)}"/></a:spcBef>${bullet}${across}${extensions && `<a:extLst>${extensions}</a:extLst>`}</a:pPr>${drawn}${paragraph.runs.map((run) => runXml(run, paragraph, style)).join("")}</a:p>`;
 }
 function textShape(
   id: number,
@@ -205,7 +250,9 @@ function textShape(
   style: TextStyle,
 ): string {
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr${placeholder ? '><a:spLocks noGrp="1"/></p:cNvSpPr>' : ' txBox="1"/>'}<p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${style.anchor ?? "t"}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${
-    paragraphs.map((paragraph, index) => paragraphXml(paragraph, index, style)).join("") || "<a:p/>"
+    paragraphs
+      .map((paragraph, index) => paragraphXml(paragraph, index, { ...style, width: box.w }))
+      .join("") || "<a:p/>"
   }</p:txBody></p:sp>`;
 }
 /** The line under a row: the text's colour, faint on the slide's own. */
@@ -243,6 +290,88 @@ function tableXml(
 const block = (id: number, name: string, box: Box, shape = "rect") =>
   `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${shape}"><a:avLst/></a:prstGeom>${fill("accent1")}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
 
+/** A table inside a text box, which PowerPoint can't have: its rows as lines, its cells apart. */
+const tableLines = ({ rows }: PptxTable): PptxParagraph[] =>
+  rows.map((cells) => ({
+    level: 0,
+    scale: 1,
+    runs: cells.flatMap(({ paragraph }, at) => [
+      ...(at ? [{ text: "\t" }] : []),
+      ...paragraph.runs,
+    ]),
+  }));
+interface ObjectPicture {
+  id: string;
+  size: { width: number; height: number };
+}
+/** A picture, text box, shape or line placed on the slide; empty for one with nothing to show. */
+function objectXml(
+  number: number,
+  object: SlideObject,
+  emu: number,
+  picture: ObjectPicture | undefined,
+  link: (href: string) => string,
+  own: boolean,
+): string {
+  const { x, y, width: w, height: h, rotation = 0, text = "", alt = "" } = object;
+  if (object.image && !picture) return "";
+  const shape = shapeOf(object);
+  const line = isLine(object);
+  const flip = flips(object);
+  const place = picture ? fitInside({ x, y, w, h }, picture.size) : { x, y, w, h };
+  const attributes = [
+    ...(rotation && !line ? [` rot="${rotation * 60000}"`] : []),
+    ...(flip.x ? [' flipH="1"'] : []),
+    ...(flip.y ? [' flipV="1"'] : []),
+  ].join("");
+  const transform = xfrm({
+    x: place.x * emu,
+    y: place.y * emu,
+    w: place.w * emu,
+    h: place.h * emu,
+  }).replace("<a:xfrm", `<a:xfrm${attributes}`);
+  // `objectName` holds words of the slide's own; import doesn't read it.
+  const identity = `<p:cNvPr id="${number}" name="${xmlText(objectName({ ...object, alt: "", text: "" }))} ${number}" descr="${xmlText(alt)}"><a:extLst><a:ext uri="${placedNote(textSizeOf(object))}"/>${own ? `<a:ext uri="${OWN_PICTURE_NOTE}"/>` : ""}</a:extLst></p:cNvPr>`;
+  const geometry = (preset: string) =>
+    `${transform}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>`;
+  if (picture)
+    return `<p:pic><p:nvPicPr>${identity}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${picture.id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${geometry("rect")}</p:spPr></p:pic>`;
+  const stroke = slotOf(object.stroke) ?? (line ? ("tx1" as const) : undefined);
+  const outline = stroke
+    ? `<a:ln w="${Math.round(strokeOf(object) * emu)}">${fill(stroke)}${object.shape === "arrow" ? '<a:tailEnd type="triangle"/>' : ""}</a:ln>`
+    : "<a:ln><a:noFill/></a:ln>";
+  const preset = SHAPES[shape ?? "rectangle"].preset;
+  if (line)
+    return `<p:cxnSp><p:nvCxnSpPr>${identity}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${geometry(preset)}${outline}</p:spPr></p:cxnSp>`;
+  const ground = slotOf(object.fill);
+  const box = isTextBox(object);
+  if (box && !text.trim() && !ground && !stroke) return "";
+  const room = textRoom(object);
+  const paragraphs = markdownParts(text).flatMap((part) =>
+    isPptxTable(part) ? tableLines(part) : part,
+  );
+  const size = textSizeOf(object);
+  const align = { center: "center", end: "right" } as const;
+  const style: TextStyle = {
+    size: ((size * emu) / EMU_PER_POINT) * (box ? 1 : pptxFit(paragraphs, room, size)),
+    colour: slotOf(object.textColour) ?? "tx1",
+    link,
+    width: room.w * emu,
+    ...(object.textAlign && object.textAlign in align
+      ? { align: align[object.textAlign as keyof typeof align] }
+      : {}),
+  };
+  const inset = (["l", "t", "r", "b"] as const)
+    .map(
+      (side) =>
+        `${side}Ins="${Math.round((side === "l" || side === "r" ? PADDING.x : PADDING.y) * emu)}"`,
+    )
+    .join(" ");
+  return `<p:sp><p:nvSpPr>${identity}<p:cNvSpPr${box ? ' txBox="1"' : ""}/><p:nvPr/></p:nvSpPr><p:spPr>${geometry(preset)}${ground ? fill(ground) : "<a:noFill/>"}${outline}</p:spPr><p:txBody><a:bodyPr wrap="square" ${inset} anchor="${box ? "t" : "ctr"}">${box ? "<a:spAutoFit/>" : "<a:normAutofit/>"}</a:bodyPr><a:lstStyle/>${
+    paragraphs.map((paragraph, index) => paragraphXml(paragraph, index, style)).join("") || "<a:p/>"
+  }</p:txBody></p:sp>`;
+}
+
 const TITLE_PLACEHOLDER = '<p:ph type="title"/>';
 const BODY_PLACEHOLDER = '<p:ph type="body" idx="1"/>';
 const TITLE_LINE_HEIGHT = 1.12;
@@ -261,11 +390,11 @@ const layoutPart = (layout: Slide["layout"]) =>
     LAYOUT_PARTS.findIndex((part) => part.layout === layout),
   ) + 1;
 
-/** `picture` is the size of the image to show; `link` and the picture's rId come from the caller. */
+/** `pictures` are those the file holds, by address; they and `link` come from the caller. */
 function slideXml(
   slide: Slide,
   deck: Deck,
-  picture: { width: number; height: number } | undefined,
+  pictures: ReadonlyMap<string, ObjectPicture>,
   link: (href: string) => string,
 ) {
   const emu = unit(deck);
@@ -273,14 +402,33 @@ function slideXml(
   const scaled = ({ x, y, w, h }: Box): Box => ({ x: x * emu, y: y * emu, w: w * emu, h: h * emu });
   const { layout, title = "", body = "", secondBody = "" } = slide;
   const opening = isOpening(layout);
-  const boxes = regions(layout, deck.aspectRatio, {
-    text: Boolean(body.trim()),
-    media: picture ? 1 : 0,
-  });
+  const own = slide.layout === "image" ? pictures.get(slide.image ?? "") : undefined;
+  const { drawing: _drawing, image: _image, ...without } = slide;
+  // A picture that isn't in the file leaves its room to the text.
+  const boxes = slideRegions(
+    own ? { ...without, image: slide.image as string } : without,
+    deck.aspectRatio,
+  );
+  const picture = isPlaced(slide) ? undefined : own;
   const shapes: string[] = [];
+  const objects = (behind: boolean) =>
+    (slide.objects ?? []).forEach((object, at) => {
+      if (!!object.behindText === behind)
+        shapes.push(
+          objectXml(
+            100 + at,
+            object,
+            emu,
+            pictures.get(object.image ?? ""),
+            link,
+            !!own && object.image === slide.image,
+          ),
+        );
+    });
   if (layout === "title") shapes.push(block(6, "Accent", { x: 0, y: 0, w: 20 * emu, h: HEIGHT }));
   else if (!opening && layout !== "blank")
     shapes.push(block(6, "Accent", scaled({ x: 64, y: 0, w: 72, h: 8 })));
+  objects(true);
   if (boxes.title && title.trim()) {
     const paragraphs = plainParagraphs(title);
     const size =
@@ -335,8 +483,9 @@ function slideXml(
   if (boxes.second) text(4, "Second column", "", boxes.second, secondBody);
   if (picture)
     shapes.push(
-      `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Image" descr="${xmlText(slide.imageAlt ?? "")}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(scaled(fitInside(boxes.media[0] as Box, picture)))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
+      `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Image" descr="${xmlText(slide.imageAlt ?? "")}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${picture.id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(scaled(fitInside(boxes.media[0] as Box, picture.size, 1)))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
     );
+  objects(false);
   const section = layout === "section";
   return `${DECLARATION}<p:sld ${NS}${slide.hidden ? ' show="0"' : ""}><p:cSld>${section ? BACKGROUND : ""}<p:spTree>${GROUP}${shapes.join("")}</p:spTree></p:cSld>${section ? SECTION_COLOURS : SAME_COLOURS}</p:sld>`;
 }
@@ -388,18 +537,25 @@ const relationships = (entries: Relationship[]) =>
 const LEVEL_STYLE = (size: number, font = "+mn-lt") =>
   `<a:lvl1pPr><a:defRPr sz="${size}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="${font}"/></a:defRPr></a:lvl1pPr>`;
 
-/** Largest box with the picture's proportions that fits the image area, centred in it. */
-function fitInside(area: Box, size: { width: number; height: number }): Box {
-  const scale = Math.min(area.w / size.width, area.h / size.height);
+/** The largest box with the picture's proportions that fits an area, in the middle of it. */
+function fitInside(
+  area: Box,
+  size: { width: number; height: number },
+  /** A picture beside the text is never enlarged. */
+  most = Number.POSITIVE_INFINITY,
+): Box {
+  const scale = Math.min(most, area.w / size.width, area.h / size.height);
   const w = size.width * scale;
   const h = size.height * scale;
   return { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
 }
 
+/** The pictures a slide shows; other layouts keep one without showing it. */
+const shownPictures = (slide: Slide) =>
+  slidePictures(slide.layout === "image" ? slide : { ...slide, image: "" });
 /**
- * Builds the .pptx file. `images` maps a slide's image URL to its bytes; an image-layout slide
- * whose image is missing from the map, or is not a readable PNG, JPEG or GIF, is exported
- * without its picture.
+ * Builds the .pptx file. `images` maps a picture's URL to its bytes; one that is missing from the
+ * map, or is not a readable PNG, JPEG or GIF, is left out.
  */
 export function deckToPptx(
   deck: Deck,
@@ -416,14 +572,15 @@ export function deckToPptx(
   const extensions = new Set<string>();
   const slideParts = slides.map((slide, index) => {
     const number = index + 1;
-    const image = slide.layout === "image" && slide.image ? images.get(slide.image) : undefined;
-    const size = image && imageSize(image);
     const rels: Relationship[] = [
       ["slideLayout", `../slideLayouts/slideLayout${layoutPart(slide.layout)}.xml`],
       ["notesSlide", `../notesSlides/notesSlide${number}.xml`],
     ];
-    if (image && size) {
-      const url = slide.image as string;
+    const pictures = new Map<string, ObjectPicture>();
+    for (const url of shownPictures(slide)) {
+      const image = images.get(url);
+      const size = image && imageSize(image);
+      if (!size) continue;
       let name = media.get(url);
       if (!name) {
         const extension = IMAGE_EXTENSIONS[image.type];
@@ -432,9 +589,9 @@ export function deckToPptx(
         media.set(url, name);
         mediaFiles[`ppt/media/${name}`] = image.bytes;
       }
-      rels.push(["image", `../media/${name}`]);
+      pictures.set(url, { id: `rId${rels.push(["image", `../media/${name}`])}`, size });
     }
-    const xml = slideXml(slide, deck, size, (href) => {
+    const xml = slideXml(slide, deck, pictures, (href) => {
       let at = rels.findIndex(([, target, external]) => external && target === href);
       if (at < 0) at = rels.push(["hyperlink", href, "external"]) - 1;
       return `rId${at + 1}`;
@@ -567,16 +724,14 @@ export function deckToPptx(
 /** The most picture data put into one file; what is over it is left out and counted. */
 export const PPTX_IMAGE_BYTES = 200 * 1024 * 1024;
 /**
- * Loads the pictures an export needs: one read per distinct image on an image-layout slide.
+ * Loads the pictures an export needs: one read for each that a slide shows.
  * Images that fail to load or are in a format PowerPoint cannot embed are counted in `skipped`.
  */
 export async function collectPptxImages(
   deck: Deck,
   read: (url: string) => Promise<Blob>,
 ): Promise<{ images: Map<string, PptxImage>; skipped: number }> {
-  const urls = new Set(
-    deck.slides.flatMap((slide) => (slide.layout === "image" && slide.image ? [slide.image] : [])),
-  );
+  const urls = new Set(deck.slides.flatMap(shownPictures));
   const images = new Map<string, PptxImage>();
   let bytes = 0;
   // A few at a time, so that reading stops once there is enough.

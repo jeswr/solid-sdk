@@ -14,7 +14,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
 import type { PodSession } from "@/lib/session/pod-session";
 import { cropKey, cropSize, dragCrop, HANDLES, type Handle, isWhole, WHOLE } from "../lib/crop-box";
 import { loadPicture } from "../lib/data/pictures";
-import { croppedPicture } from "../lib/import/crop";
+import { type Crop, croppedPicture } from "../lib/import/crop";
 
 const percent = (share: number) => `${share * 100}%`;
 /** Chooses the part of a slide's picture to keep. `onCrop` saves it, as a picture of its own. */
@@ -26,7 +26,7 @@ export function CropDialog({
 }: {
   session: PodSession;
   url: string;
-  onCrop: (picture: File) => Promise<void>;
+  onCrop: (picture: File, crop: Crop) => Promise<void>;
   onClose: () => void;
 }) {
   const [picture, setPicture] = useState<{ blob: Blob; source: string }>();
@@ -93,7 +93,7 @@ export function CropDialog({
       const cut = await croppedPicture(picture.blob, crop);
       if (!cut) throw new Error("This browser can't cut the picture");
       const type = cut.type.replace("image/", "").replace("jpeg", "jpg");
-      await onCrop(new File([cut], `cropped.${type}`, { type: cut.type }));
+      await onCrop(new File([cut], `cropped.${type}`, { type: cut.type }), crop);
       onClose();
     } catch {
       setProblem("The cropped picture couldn't be saved. Check your connection and try again.");

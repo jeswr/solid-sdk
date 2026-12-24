@@ -19,6 +19,7 @@ import { deviceWritesEnded } from "@/lib/session/device-storage";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
+import { tellStillOpen } from "../components/delete-deck";
 import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
 import { connectSlides } from "../lib/data/connect";
@@ -117,7 +118,7 @@ export function SlidesProvider({
       drafts = local;
       const versions = new DeckVersions(session, opened.container);
       store = new SlidesStore(
-        keepingVersions(deletingToTrash(opened, session), versions),
+        keepingVersions(deletingToTrash(opened, session, tellStillOpen), versions),
         listing.decks,
         (message) => toast.error(message),
         // A save that fails after the person signed out and discarded the drafts must not put

@@ -68,6 +68,11 @@
 <https://jeswr.org/ns/slides/shapes#SlideShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/slides#Slide>;
     sh:property [
+  sh:name "objectUrls";
+  sh:path schema:hasPart;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
   sh:name "image";
   sh:maxCount 1;
   sh:path schema:image;
@@ -123,4 +128,111 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path <https://jeswr.org/ns/slides#speakerNotes>
+].
+<https://jeswr.org/ns/slides/shapes#SlideObjectShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/slides#SlideObject>;
+    sh:property [
+  sh:name "alt";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
+  sh:name "image";
+  sh:maxCount 1;
+  sh:path schema:image;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "position";
+  sh:maxCount 1;
+  sh:path schema:position;
+  sh:minCount 1;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "text";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:text
+], [
+  sh:name "behindText";
+  sh:datatype xsd:boolean;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#behindText>
+], [
+  sh:name "fill";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#fill>
+], [
+  sh:name "flip";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#flip>
+], [
+  sh:name "height";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#height>;
+  sh:minCount 1;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "rotation";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#rotation>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "shape";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#shape>
+], [
+  sh:name "stroke";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#stroke>
+], [
+  sh:name "strokeWidth";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#strokeWidth>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "textAlign";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#textAlign>
+], [
+  sh:name "textColour";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#textColour>
+], [
+  sh:name "textSize";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#textSize>;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "width";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#width>;
+  sh:minCount 1;
+  sh:datatype xsd:integer;
+  sh:minInclusive 0
+], [
+  sh:name "x";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#x>;
+  sh:minCount 1;
+  sh:datatype xsd:integer;
+  sh:minInclusive -1000000
+], [
+  sh:name "y";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/slides#y>;
+  sh:minCount 1;
+  sh:datatype xsd:integer;
+  sh:minInclusive -1000000
 ].

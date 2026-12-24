@@ -95,15 +95,17 @@ it("links the selected words, changes that link, or adds the address where the c
 it("shows what the editor can't change as the slide does, sanitised, and never its scripts", () => {
   const table = "| a | <i>b</i> |\n|---|---|\n| 1 | 2 |";
   const html = '<img src=x onerror="alert(1)">';
-  const markdown = open(`${table}\n\n${html}`);
+  const words = "One <u>under</u>";
+  const markdown = open(`${table}\n\n${html}\n\n${words}`);
   const blocks = [...editor.view.dom.querySelectorAll<HTMLElement>("[data-sld-verbatim]")];
-  expect(blocks).toHaveLength(2);
-  expect(blocks[0]?.textContent).toContain("1");
+  expect(blocks).toHaveLength(3);
+  expect(blocks[0]?.querySelectorAll("tr")).toHaveLength(2);
+  expect(blocks[2]?.textContent?.trim()).toBe("One under");
   expect(blocks[1]?.querySelector("img")).toBeNull();
   // Nothing of it can be shown, so its source is.
   expect(blocks[1]?.textContent).toBe(html);
   expect(blocks[0]?.contentEditable).toBe("false");
-  expect(markdown()).toBe(`${table}\n\n${html}`);
+  expect(markdown()).toBe(`${table}\n\n${html}\n\n${words}`);
   expect(editor.getHTML()).toContain("data-sld-verbatim");
   // Pasted HTML can't make one.
   editor.commands.setContent('<div data-sld-verbatim="">x</div>');
@@ -184,6 +186,41 @@ it("adds and deletes rows and columns around the cursor", () => {
   expect(markdown().split("\n")[0]).toBe("|  | a |  |");
   act("Delete table");
   expect(markdown()).toBe("");
+});
+/** Each row's cells in the editor: `#` for a heading, and which side its words are on. */
+const looks = () => {
+  const rows: string[] = [];
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "tableRow") rows.push("");
+    if (node.type.name === "tableHeader" || node.type.name === "tableCell")
+      rows[rows.length - 1] +=
+        `[${node.type.name === "tableHeader" ? "#" : ""}${node.textContent}${node.attrs.align ? ` ${node.attrs.align}` : ""}]`;
+  });
+  return rows;
+};
+const act = (label: string) => TABLE_ACTIONS.find(([name]) => name === label)?.[1](editor);
+it("shows a changed table as its slide will", () => {
+  // The heading used to stay with its old row, and new cells took no side, until reopened.
+  const markdown = open("| a | b |\n| --- | --: |\n| c | d |");
+  editor.commands.setTextSelection(4);
+  act("Add row above");
+  expect(looks()).toEqual(["[#][# right]", "[a][b right]", "[c][d right]"]);
+  expect(markdown().split("\n")[0]).toBe("|  |  |");
+  editor.commands.setTextSelection(4);
+  act("Delete row");
+  expect(looks()).toEqual(["[#a][#b right]", "[c][d right]"]);
+  act("Delete row");
+  expect(looks()).toEqual(["[#c][#d right]"]);
+  expect(markdown()).toBe("| c | d |\n| --- | --: |");
+});
+it.each([
+  "Delete row",
+  "Delete column",
+])("%s takes the table when nothing would be left", (label) => {
+  const markdown = open("Before\n\n| a |\n| --- |");
+  editor.commands.setTextSelection(12);
+  act(label);
+  expect(markdown()).toBe("Before");
 });
 const paste = (html: string) => editor.view.pasteHTML(html, new Event("paste") as ClipboardEvent);
 it("pastes a table as a table, whatever its cells hold", () => {

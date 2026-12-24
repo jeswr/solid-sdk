@@ -4,112 +4,123 @@
 import { defineModel } from "@jeswr/model-runtime";
 
 const manifest = {
-  manifestVersion: 1,
-  runtime: {
-    name: "@jeswr/model-runtime",
-    major: 0,
+  "manifestVersion": 1,
+  "runtime": {
+    "name": "@jeswr/model-runtime",
+    "major": 0
   },
-  prefixes: {
-    schema: "http://schema.org/",
-    slides: "https://jeswr.org/ns/slides#",
-    dct: "http://purl.org/dc/terms/",
+  "prefixes": {
+    "schema": "http://schema.org/",
+    "slides": "https://jeswr.org/ns/slides#",
+    "dct": "http://purl.org/dc/terms/"
   },
-  entities: [
+  "entities": [
     {
-      name: "Presentation",
-      typeIris: ["http://schema.org/PresentationDigitalDocument"],
-      subject: {
-        convention: "hash-it",
+      "name": "Presentation",
+      "typeIris": [
+        "http://schema.org/PresentationDigitalDocument"
+      ],
+      "subject": {
+        "convention": "hash-it"
       },
-      fields: [
+      "fields": [
         {
-          name: "created",
-          predicate: "http://purl.org/dc/terms/created",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
-          minCount: 1,
-          maxCount: 1,
-          guards: {
-            requiredFailClosed: true,
-          },
+          "name": "created",
+          "predicate": "http://purl.org/dc/terms/created",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
         },
         {
-          name: "modified",
-          predicate: "http://purl.org/dc/terms/modified",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
-          minCount: 1,
-          maxCount: 1,
-          guards: {
-            requiredFailClosed: true,
-          },
+          "name": "modified",
+          "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
         },
         {
-          name: "description",
-          predicate: "http://schema.org/description",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
+          "name": "description",
+          "predicate": "http://schema.org/description",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
         },
         {
-          name: "slideUrls",
-          predicate: "http://schema.org/hasPart",
-          kind: "iri",
-          collection: "set",
-          guards: {
-            iriScheme: "http-https",
-            iriPattern: "http-https",
-          },
+          "name": "slideUrls",
+          "predicate": "http://schema.org/hasPart",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
         },
         {
-          name: "name",
-          predicate: "http://schema.org/name",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          minCount: 1,
-          maxCount: 1,
-          guards: {
-            requiredFailClosed: true,
-          },
+          "name": "name",
+          "predicate": "http://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
         },
         {
-          name: "accent",
-          predicate: "https://jeswr.org/ns/slides#accentColour",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
+          "name": "accent",
+          "predicate": "https://jeswr.org/ns/slides#accentColour",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
         },
         {
-          name: "aspectRatio",
-          predicate: "https://jeswr.org/ns/slides#aspectRatio",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          minCount: 1,
-          maxCount: 1,
-          in: ["16:9", "4:3"],
-          guards: {
-            requiredFailClosed: true,
-          },
+          "name": "aspectRatio",
+          "predicate": "https://jeswr.org/ns/slides#aspectRatio",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "16:9",
+            "4:3"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
         },
         {
-          name: "fonts",
-          predicate: "https://jeswr.org/ns/slides#fonts",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          in: ["modern", "editorial", "classic", "plain", "technical"],
-          guards: {},
+          "name": "fonts",
+          "predicate": "https://jeswr.org/ns/slides#fonts",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "modern",
+            "editorial",
+            "classic",
+            "plain",
+            "technical"
+          ],
+          "guards": {}
         },
         {
-          name: "theme",
-          predicate: "https://jeswr.org/ns/slides#theme",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          minCount: 1,
-          maxCount: 1,
-          in: [
+          "name": "theme",
+          "predicate": "https://jeswr.org/ns/slides#theme",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
             "light",
             "dark",
             "contrast",
@@ -119,125 +130,331 @@ const manifest = {
             "berry",
             "slate",
             "citrus",
-            "dusk",
+            "dusk"
           ],
-          guards: {
-            requiredFailClosed: true,
-          },
+          "guards": {
+            "requiredFailClosed": true
+          }
         },
         {
-          name: "transition",
-          predicate: "https://jeswr.org/ns/slides#transition",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          in: ["fade", "slide", "rise"],
-          guards: {},
-        },
-      ],
+          "name": "transition",
+          "predicate": "https://jeswr.org/ns/slides#transition",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "fade",
+            "slide",
+            "rise"
+          ],
+          "guards": {}
+        }
+      ]
     },
     {
-      name: "Slide",
-      typeIris: ["https://jeswr.org/ns/slides#Slide"],
-      subject: {
-        convention: "self",
-      },
-      fields: [
-        {
-          name: "image",
-          predicate: "http://schema.org/image",
-          kind: "iri",
-          maxCount: 1,
-          guards: {
-            iriScheme: "http-https",
-            iriPattern: "http-https",
-          },
-        },
-        {
-          name: "title",
-          predicate: "http://schema.org/name",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
-        },
-        {
-          name: "position",
-          predicate: "http://schema.org/position",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#integer",
-          minCount: 1,
-          maxCount: 1,
-          guards: {
-            requiredFailClosed: true,
-            minInclusive: 0,
-          },
-        },
-        {
-          name: "body",
-          predicate: "http://schema.org/text",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
-        },
-        {
-          name: "drawing",
-          predicate: "https://jeswr.org/ns/slides#drawing",
-          kind: "iri",
-          maxCount: 1,
-          guards: {
-            iriScheme: "http-https",
-            iriPattern: "http-https",
-          },
-        },
-        {
-          name: "hidden",
-          predicate: "https://jeswr.org/ns/slides#hidden",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#boolean",
-          maxCount: 1,
-          guards: {},
-        },
-        {
-          name: "imageAlt",
-          predicate: "https://jeswr.org/ns/slides#imageAlt",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
-        },
-        {
-          name: "layout",
-          predicate: "https://jeswr.org/ns/slides#layout",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          minCount: 1,
-          maxCount: 1,
-          in: ["title", "title-and-body", "two-column", "section", "image", "blank"],
-          guards: {
-            requiredFailClosed: true,
-          },
-        },
-        {
-          name: "secondBody",
-          predicate: "https://jeswr.org/ns/slides#secondBody",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
-        },
-        {
-          name: "notes",
-          predicate: "https://jeswr.org/ns/slides#speakerNotes",
-          kind: "literal",
-          datatype: "http://www.w3.org/2001/XMLSchema#string",
-          maxCount: 1,
-          guards: {},
-        },
+      "name": "Slide",
+      "typeIris": [
+        "https://jeswr.org/ns/slides#Slide"
       ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "objectUrls",
+          "predicate": "http://schema.org/hasPart",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "image",
+          "predicate": "http://schema.org/image",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "title",
+          "predicate": "http://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "position",
+          "predicate": "http://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "body",
+          "predicate": "http://schema.org/text",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "drawing",
+          "predicate": "https://jeswr.org/ns/slides#drawing",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "hidden",
+          "predicate": "https://jeswr.org/ns/slides#hidden",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#boolean",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "imageAlt",
+          "predicate": "https://jeswr.org/ns/slides#imageAlt",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "layout",
+          "predicate": "https://jeswr.org/ns/slides#layout",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "title",
+            "title-and-body",
+            "two-column",
+            "section",
+            "image",
+            "blank"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "secondBody",
+          "predicate": "https://jeswr.org/ns/slides#secondBody",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "notes",
+          "predicate": "https://jeswr.org/ns/slides#speakerNotes",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
     },
-  ],
+    {
+      "name": "SlideObject",
+      "typeIris": [
+        "https://jeswr.org/ns/slides#SlideObject"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "alt",
+          "predicate": "http://schema.org/description",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "image",
+          "predicate": "http://schema.org/image",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "position",
+          "predicate": "http://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "text",
+          "predicate": "http://schema.org/text",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "behindText",
+          "predicate": "https://jeswr.org/ns/slides#behindText",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#boolean",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "fill",
+          "predicate": "https://jeswr.org/ns/slides#fill",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "flip",
+          "predicate": "https://jeswr.org/ns/slides#flip",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "height",
+          "predicate": "https://jeswr.org/ns/slides#height",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "rotation",
+          "predicate": "https://jeswr.org/ns/slides#rotation",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "shape",
+          "predicate": "https://jeswr.org/ns/slides#shape",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "stroke",
+          "predicate": "https://jeswr.org/ns/slides#stroke",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "strokeWidth",
+          "predicate": "https://jeswr.org/ns/slides#strokeWidth",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "textAlign",
+          "predicate": "https://jeswr.org/ns/slides#textAlign",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "textColour",
+          "predicate": "https://jeswr.org/ns/slides#textColour",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "textSize",
+          "predicate": "https://jeswr.org/ns/slides#textSize",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "width",
+          "predicate": "https://jeswr.org/ns/slides#width",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "x",
+          "predicate": "https://jeswr.org/ns/slides#x",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": -1000000
+          }
+        },
+        {
+          "name": "y",
+          "predicate": "https://jeswr.org/ns/slides#y",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": -1000000
+          }
+        }
+      ]
+    }
+  ]
 };
 
 const model = defineModel(manifest);

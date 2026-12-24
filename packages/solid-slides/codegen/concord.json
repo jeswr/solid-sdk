@@ -31,15 +31,42 @@
       "https://jeswr.org/ns/slides#drawing": {
         "name": "drawing",
         "links": "http"
+      },
+      "http://schema.org/hasPart": {
+        "name": "objectUrls",
+        "links": "http"
       }
+    },
+    "https://jeswr.org/ns/slides#SlideObject": {
+      "http://schema.org/position": "position",
+      "https://jeswr.org/ns/slides#x": "x",
+      "https://jeswr.org/ns/slides#y": "y",
+      "https://jeswr.org/ns/slides#width": "width",
+      "https://jeswr.org/ns/slides#height": "height",
+      "https://jeswr.org/ns/slides#rotation": "rotation",
+      "https://jeswr.org/ns/slides#behindText": "behindText",
+      "https://jeswr.org/ns/slides#shape": "shape",
+      "https://jeswr.org/ns/slides#flip": "flip",
+      "https://jeswr.org/ns/slides#fill": "fill",
+      "https://jeswr.org/ns/slides#stroke": "stroke",
+      "https://jeswr.org/ns/slides#strokeWidth": "strokeWidth",
+      "https://jeswr.org/ns/slides#textColour": "textColour",
+      "https://jeswr.org/ns/slides#textSize": "textSize",
+      "https://jeswr.org/ns/slides#textAlign": "textAlign",
+      "http://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      },
+      "http://schema.org/description": "alt",
+      "http://schema.org/text": "text"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/slides",
     "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "c148fa2321491edc1b8b949182db8e4b96c30a8d0df122fd09c2a6e5b831f12b",
-      "ontology.shacl.ttl": "3ddfdf51f2e826c85ed4abd72801430c50f370efd5f1899dce7c98297188b634"
+      "ontology.ttl": "21f99ba8da4fd64d905ad09b197413336b7bd2b03127972664e539fc65ad6a01",
+      "ontology.shacl.ttl": "40240d30c3ece115a848a5dd3cac1a318e7341d436c98967cdbcb18b2470ebbf"
     }
   }
 }

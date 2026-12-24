@@ -152,12 +152,33 @@ export const LAYOUT_LABELS: Record<Slide["layout"], string> = {
   image: "Picture",
   blank: "Blank",
 };
-/** The pictures and drawings a slide shows. Other layouts keep a picture without showing it. */
+/** The slide's own picture is placed by an object that shows it, if there is one. */
+export const isPlaced = ({ image, objects }: Slide) =>
+  !!image && !!objects?.some((object) => object.image === image);
+/**
+ * The pictures and drawings a slide shows where its layout puts them. Other layouts keep a picture
+ * without showing it.
+ */
 export function shownMedia(slide: Slide): { url: string; kind: "image" | "drawing" }[] {
   return [
-    ...(slide.layout === "image" && slide.image
+    ...(slide.layout === "image" && slide.image && !isPlaced(slide)
       ? [{ url: slide.image, kind: "image" as const }]
       : []),
     ...(slide.drawing ? [{ url: slide.drawing, kind: "drawing" as const }] : []),
   ];
+}
+/** The room a layout still keeps for its picture once that was moved, so the text stays put. */
+export const keptMedia = (slide: Slide) => (slide.layout === "image" && isPlaced(slide) ? 1 : 0);
+/** The box for each of `shownMedia`, among the slide's other regions. */
+export function slideRegions(
+  slide: Slide,
+  aspectRatio: Deck["aspectRatio"],
+  { text = !!slide.body?.trim(), placeholder = false } = {},
+): Regions {
+  const kept = keptMedia(slide) + (placeholder ? 1 : 0);
+  const boxes = regions(slide.layout, aspectRatio, {
+    text,
+    media: shownMedia(slide).length + kept,
+  });
+  return { ...boxes, media: boxes.media.slice(placeholder ? 0 : kept) };
 }

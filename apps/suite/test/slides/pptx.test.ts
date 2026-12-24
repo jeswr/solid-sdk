@@ -26,6 +26,9 @@ import {
 } from "../../src/apps/slides/lib/pptx-text";
 import "../drive-ui-dom";
 
+// Not among the globals the shared harness sets up.
+Object.assign(globalThis, { DOMParser: (window as Window & typeof globalThis).DOMParser });
+
 const png = (width: number, height: number): PptxImage => ({
   type: "image/png",
   bytes: new Uint8Array([
@@ -538,8 +541,12 @@ it("keeps code line by line, and the words of what the editor does not model", (
     },
   ]);
   expect(markdownParagraphs("```\n```")[0]?.runs).toEqual([{ text: "", code: true }]);
-  // A table with HTML in it is kept as it was written, so it has no cells to export.
-  expect(markdownParagraphs("| a | **b** |\n|---|---|\n| 1 | <i>2</i> |")).toEqual([
+  // A table with HTML in a cell is still one, with the cell's words.
+  const [table, ...others] = markdownParts("| a |\n|---|\n| <i>2</i> |");
+  expect(others).toEqual([]);
+  expect((table as PptxTable).rows[1]?.[0]?.paragraph.runs).toEqual([{ text: "2" }]);
+  // One in a quote has no cells to export.
+  expect(markdownParagraphs("> | a | **b** |\n> |---|---|\n> | 1 | <i>2</i> |")).toEqual([
     { level: 0, scale: 1, runs: [{ text: "| a | b |" }] },
     { level: 0, scale: 1, runs: [{ text: "| 1 | 2 |" }] },
   ]);

@@ -35,7 +35,7 @@ import { SlidesContext } from "../../src/apps/slides/state/slides-context";
 import { SlidesStore } from "../../src/apps/slides/state/slides-store";
 
 const url = "https://alice.example/slides/plan.ttl";
-const comments = "https://alice.example/slides/.comments/plan/";
+const comments = "https://alice.example/slides/comments/plan/";
 const deck = newDeck("Plan", new Date(0));
 const failed = (status: number) => Object.assign(new Error("no"), { status });
 const read = vi.fn<(url: string) => Promise<StoredDeck>>();

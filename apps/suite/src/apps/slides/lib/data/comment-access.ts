@@ -15,10 +15,13 @@ const ACL = "http://www.w3.org/ns/auth/acl#";
 export type CommentRole = "commenter" | "editor";
 export type CommentRoles = ReadonlyMap<string, CommentRole>;
 
-/** Where a presentation's comments are kept: a folder of their own beside it. */
+/**
+ * Where a presentation's comments are kept: a folder of their own beside it. No part of the address
+ * starts with a dot, as nobody may be let into such a folder when the pod is where they sign in.
+ */
 export function commentsFolder(deck: string): string {
   const name = deck.slice(deck.lastIndexOf("/") + 1).replace(/\.ttl$/, "");
-  return new URL(`.comments/${name}/`, deck).href;
+  return new URL(`comments/${name}/`, deck).href;
 }
 
 class Rule extends Authorization {

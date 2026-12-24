@@ -11,7 +11,7 @@ import { VerifiedWacSharingAdapter } from "../../src/shell/share/verified-wac-ad
 import { ALICE, BOB, createWacPod, overAcp, ROOT } from "../forms-pod";
 
 const DECK = `${ROOT}slides/talk.ttl`;
-const FOLDER = `${ROOT}slides/.comments/talk/`;
+const FOLDER = `${ROOT}slides/comments/talk/`;
 const CAROL = "https://carol.example/profile/card#me";
 const TTL = { "content-type": "text/turtle" };
 const signal = new AbortController().signal;
@@ -55,7 +55,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("keeps comments in a folder of their own beside the presentation", () => {
   expect(commentsFolder(DECK)).toBe(FOLDER);
-  expect(commentsFolder(`${ROOT}work/a%20b`)).toBe(`${ROOT}work/.comments/a%20b/`);
+  expect(commentsFolder(`${ROOT}work/a%20b`)).toBe(`${ROOT}work/comments/a%20b/`);
 });
 
 for (const acp of [false, true])

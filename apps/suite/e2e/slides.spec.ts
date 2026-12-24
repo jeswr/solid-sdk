@@ -374,7 +374,7 @@ test("a picture is dropped or chosen, described, and still there after a reload"
   );
   await page.locator(".sld-editing").dispatchEvent("dragover", { dataTransfer: dropped });
   await page.locator(".sld-editing").dispatchEvent("drop", { dataTransfer: dropped });
-  const picture = page.locator(".sld-stage .sld-media img");
+  const picture = page.locator(".sld-editing .sld-object img");
   await expect(picture).toBeVisible();
   await page.getByLabel("Picture description", { exact: true }).fill("Four raised beds");
   await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
@@ -837,7 +837,8 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea saves meanwhile.
+  // Bea changes the same title meanwhile.
+  pod.body = pod.body.replace("Open day in June", "Open day in May");
   pod.version++;
   const writes = pod.writes.length;
   await title(page).fill("Open day in July");
@@ -847,6 +848,30 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
   await expect(title(page)).toHaveValue("Open day in July");
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
+});
+test("two people work on one presentation at once, and each sees what the other did", async ({
+  page,
+}) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  await expect(title(page)).toHaveValue("Open day");
+  // Bea changes the second slide, and it shows here without a reload.
+  pod.body = pod.body.replace("By the gate", "By the pond");
+  pod.version++;
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(strip(page).getByText("By the pond")).toBeVisible();
+  // Both change something before either has seen it. This used to ask which version to keep.
+  pod.body = pod.body.replace("By the pond", "By the oak");
+  pod.version++;
+  await title(page).fill("Open day in June");
+  await expect.poll(() => pod.writes.at(-1) ?? "").toContain("Open day in June");
+  expect(pod.writes.at(-1)).toContain("By the oak");
+  await expect(strip(page).getByText("By the oak")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Undo takes back what was done here, and leaves Bea's words.
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(title(page)).toHaveValue("Open day");
+  await expect(strip(page).getByText("By the oak")).toBeVisible();
 });
 test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({
   page,
@@ -878,8 +903,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await choose(page, "Options for Spring fair", "Delete");
   const deleted = page.getByText("Deleted “Spring fair”");
   await expect(deleted).toBeVisible();
-  // The keyboard once lost its place here: it carries on from the presentation beside this one.
-  await expect(page.locator(".sld-cards h3 button:focus")).toHaveCount(1);
+  // The keyboard goes on from the next presentation, not from the top of the page.
+  await expect(page.locator(":is([data-deck], [data-deck] *):focus")).toHaveCount(1);
   // The message stays while the pointer rests on it, which on a phone is where Delete was.
   await page.mouse.move(0, 0);
   // It moves once it can no longer be undone.
@@ -891,6 +916,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   }).toPass();
   await restore.click();
   await expect(page.getByText("Restored Spring fair")).toBeVisible();
+  // Nobody it was shared with before can open it, or its pictures, until it is shared again.
+  await expect(page.getByText("Only you can open it.", { exact: false })).toBeVisible();
   await page.goto("/slides");
   await page.getByRole("button", { name: "Spring fair", exact: true }).click();
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Spring fair");

@@ -19,13 +19,14 @@ vi.mock("@jeswr/solid-slides", async (original) => ({
   readSlideImage: reads.image,
 }));
 
-import { FitText, RefitContext, SlideCanvas } from "../../src/apps/slides/components/slide-canvas";
+import { SlideCanvas } from "../../src/apps/slides/components/slide-canvas";
 import { SlideTextField } from "../../src/apps/slides/components/slide-fields";
 import {
   DRAWING_ALT,
   SharedDeckContext,
   SlideSessionContext,
 } from "../../src/apps/slides/components/slide-picture";
+import { FitText, RefitContext } from "../../src/apps/slides/components/slide-text";
 import { DrawingError } from "../../src/apps/slides/lib/data/drawing";
 
 const deck = newDeck("Deck", new Date(0));
