@@ -170,6 +170,14 @@ const manifest = {
           }
         },
         {
+          "name": "code",
+          "predicate": "https://schema.org/ticketToken",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "validFrom",
           "predicate": "https://schema.org/validFrom",
           "kind": "literal",
