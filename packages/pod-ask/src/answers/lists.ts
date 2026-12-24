@@ -87,7 +87,7 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
     corpus.entries.some((entry) => entry.item.kind === "task" && isTheirs(entry));
   const notTheirs = forThem && claims.says(/\bnot (?:assigned to|for)\b/gu);
   const personal =
-    /\b(?:do|must|should|can|did|have) (?:i|we)\b|\b(?:i|we) (?:not )?(?:need|have|must|should|am|finish\w*|complet\w*|did)\b|\bmy (?:tasks?|todos?|list)\b/u.test(
+    /\b(?:do|must|should|can|did|have) (?:i|we)\b|\b(?:i|we) (?:not )?(?:need|have|must|should|am|finish\w*|complet\w*|did)\b|\bmy (?:tasks?|todos?|list)\b|\b(?:to|for) me\b/u.test(
       full,
     );
   const late = (entry: Entry) =>
@@ -288,7 +288,7 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
   );
   claims.period();
   if (kind.kinds.some((name) => name === "journal" || name === "note"))
-    claims.says(/\b(?:write|wrote|written)\b/gu);
+    claims.says(/\b(?:write|wrote|written|say|said)\b/gu);
   const terms = reading.subject.filter((term) => !filler.has(term) || !!(kind.term === term));
   const time = kind.kinds.some((name) => ["event", "booking", "trip"].includes(name));
   const upcoming = time && !past && !period && !many;

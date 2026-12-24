@@ -68,13 +68,22 @@ export interface Token {
   readonly word: string;
   readonly start: number;
   readonly end: number;
+  /** The second half of a word such as "check-in", which means more than "in". */
+  readonly joined?: boolean;
 }
 export function tokensOf(text: string): Token[] {
   const found: Token[] = [];
   for (const { segment, index, isWordLike } of segmenter.segment(text)) {
     if (!isWordLike) continue;
     const word = segment.replace(/'s$|'$/u, "").replace(/'/gu, "");
-    if (word) found.push({ word, start: index, end: index + segment.length });
+    const joined = text[index - 1] === "-" && index > 1;
+    if (word)
+      found.push({
+        word,
+        start: index,
+        end: index + segment.length,
+        ...(joined ? { joined } : {}),
+      });
   }
   return found;
 }

@@ -12,7 +12,7 @@ const SAID =
 const REPLY = /\b(?:reply|replied|replies)\b/gu;
 /** "Did I send", "I told", "my reply" and "from me". */
 const OUTGOING =
-  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just |not )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer|messages?|emails?)\b|\bfrom me\b/gu;
+  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer|messages?|emails?)\b|\bfrom me\b/gu;
 /** "Did I get", "sent me" and "to me". */
 const INCOMING =
   /\b(?:get|got|gotten|receive|received)\b|\b(?:have|had) (?:i|we) had\b|\b(?:sent|send|to|told|tell|asked|ask|emailed|messaged|texted|wrote|write|email|message|text) (?:me|us)\b/gu;
@@ -119,12 +119,17 @@ export const messages: Answerer = (context) => {
   const matching = (entries: readonly Entry[]) =>
     entries.map((entry) => ({ entry, ...corpus.relevance(entry, terms) })).filter(({ all }) => all);
   let matches = matching(from());
-  const weekday = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/u.exec(full)?.[0];
+  const weekday =
+    /\b(?:about|for)\b(?:.* on)? ((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b(?! \d)/u.exec(
+      full,
+    )?.[1];
   if (!matches.length && weekday) {
     // "What did we agree about Saturday?" is about what was said of it, not on it.
+    const before = { terms, period };
     terms = [...terms, stem(weekday)];
     period = undefined;
     matches = matching(from());
+    if (!matches.length) ({ terms, period } = before);
   }
   claims.terms(terms);
   if (!replied) claims.says(REPLY);
@@ -178,6 +183,18 @@ export const messages: Answerer = (context) => {
       all,
       `The people who sent you ${noun}s${during(period)}`,
     );
+  }
+  if (outgoing && /\bwhom? (?:did|have) (?:i|we)\b/u.test(full)) {
+    const names = [...new Set(all.flatMap(({ item }) => item.people ?? []))].map((name) =>
+      clean(name, 80),
+    );
+    if (names.length)
+      return result(
+        "list",
+        `You wrote to ${listed(names, 6)}${subject}${when}.`,
+        all,
+        `The people you sent ${noun}s to${during(period)}`,
+      );
   }
   const [first] = shown as [Entry];
   if (/\b(?:last|latest|newest|most recent)\b/u.test(full) || (all.length === 1 && !counting))

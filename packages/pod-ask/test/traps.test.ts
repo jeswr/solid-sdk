@@ -298,6 +298,20 @@ const held: readonly Trap[] = [
   ["What did Bob say yesterday about the museum?", "answers", "shut on Mondays"],
   ["messages from Bob to Maya", "answers", "museum", "!Labels"],
   ["Did I go to the library last week?", "answers", "Yes.", "16 December"],
+  ["Which emails did I not answer?", "closest", "“not”"],
+  ["Which emails did Bram send before Tuesday?", "answers", "Monday 21 December", "Proofs"],
+  [
+    "Which emails did Dana send before Saturday 12 December?",
+    "answers",
+    "no email from Dana Finch before",
+  ],
+  ["Who did I email this week?", "answers", "Bram Kerst"],
+  ["What time is check-in?", "closest", "!09:30"],
+  ["Do I have a stand-up on 8 March 2028?", "answers", "epeating events", "!Yes"],
+  ["When is the piano lesson in March?", "answers", "nothing like that in March", "29 December"],
+  ["When did I last see Dana?", "closest", "!blue house"],
+  ["Which tasks are assigned to me?", "answers", "Fix the map labels", "!Tickets"],
+  ["How much did I spend on rent a year?", "closest", "!no spending"],
   ["Anything on between 1 and 3 January?", "answers", "from Friday 1 to Sunday 3 January"],
 ];
 

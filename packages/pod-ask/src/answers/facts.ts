@@ -165,7 +165,9 @@ export const attribute: Answerer = (context) => {
   const { labels, noun, words } = wanted;
   const own = new Set(words.map(stem));
   claims.terms([...own, ...words]);
-  claims.says(/\bstill(?= valid)|\b(?:renew|need|or|and|soon|due|issued|insured|insurance)\b/gu);
+  claims.says(
+    /\bstill(?= valid)|\b(?:now|currently|renew|need|or|and|soon|due|issued|insured|insurance)\b/gu,
+  );
   const soonest = labels[0] === "expires" && claims.says(/\b(?:first|next|soonest)\b/gu);
   const terms = reading.terms.filter(
     (term) => !own.has(term) && !words.includes(term) && !(soonest && term === "first"),

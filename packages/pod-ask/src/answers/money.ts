@@ -225,7 +225,9 @@ export const spending: Answerer = (context) => {
     }
     return result(
       "not-found",
-      `Your pod shows ${income ? "no money received" : `no spending${on}`}${say(period)}.`,
+      !income && topic && !category.size && !outside
+        ? `I found no payment that mentions “${topic}”${say(period)}.`
+        : `Your pod shows ${income ? "no money received" : `no spending${on}`}${say(period)}.`,
       [],
       understood,
     );

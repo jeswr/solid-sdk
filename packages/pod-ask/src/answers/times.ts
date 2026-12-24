@@ -64,6 +64,10 @@ function subjectOf({ corpus, reading }: Question, drop: ReadonlySet<string>): st
   return isTitle(name) ? name : kept;
 }
 
+/** The words are what it is called or where it is, not somewhere in its text. */
+const called = ({ title, side }: Entry, terms: readonly string[]) =>
+  terms.every((term) => title.has(term) || side.has(term));
+
 /** Items with a time that match, best first. Those that fit equally well are ordered by time. */
 function dated(
   context: Question,
@@ -82,7 +86,9 @@ function dated(
     let fit = score;
     if (item.kind === "event" || item.kind === "booking" || item.kind === "trip")
       span = occurrence(entry, corpus, past, period);
-    else if (item.kind === "place" && past) span = occurrence(entry, corpus, past, period);
+    // A place where someone is only named in the notes says nothing about them.
+    else if (item.kind === "place" && past && called(entry, terms))
+      span = occurrence(entry, corpus, past, period);
     else if (
       item.kind === "task" &&
       !item.done &&
@@ -206,10 +212,10 @@ export const when: Answerer = (context) => {
         ? item.kind !== "task"
         : !(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind);
   // "Holiday" names a kind of thing, and it is also what people call a day off.
-  const called = having(corpus, [...terms, ...reading.kindStems], ["event"]).some(({ entry }) =>
+  const titled = having(corpus, [...terms, ...reading.kindStems], ["event"]).some(({ entry }) =>
     [...reading.kindStems].every((term) => entry.title.has(term)),
   );
-  if (called && !terms.length) terms = [...reading.kindStems];
+  if (titled && !terms.length) terms = [...reading.kindStems];
   if (!terms.length && !(asked && reading.kind && past)) return theDate(context);
   claims.period();
   claims.terms([...terms, ...GOING, ...PAYING]);
@@ -221,8 +227,7 @@ export const when: Answerer = (context) => {
   let hits = dated(context, terms, past, suits);
   // Without a day: "Is the open day on Sunday?" is answered by the day that it is on.
   const { period } = reading;
-  const elsewhere =
-    !hits.length && !asked && period ? dated(context, terms, past, suits, { label: "" }) : [];
+  const elsewhere = !hits.length && period ? dated(context, terms, past, suits, { label: "" }) : [];
   if (elsewhere.length) return otherDay(context, terms, elsewhere);
   if (claims.says(/\b(?:land|lands|landing|arrive|arrives|arriving|arrived)\b/gu)) {
     // Only a journey lands: the last day of a trip is not its answer.
@@ -304,8 +309,7 @@ export const when: Answerer = (context) => {
   }
   const over = isOver(first.span, corpus);
   const { now } = corpus.calendar;
-  // The words have to be what it is called or where it is, not somewhere in its text.
-  const firm = terms.every((term) => first.entry.title.has(term) || first.entry.side.has(term));
+  const firm = called(first.entry, terms);
   if (past && first.span.start.at > now.at)
     text.unshift("I found nothing like that before now. Coming up:");
   else if (!asked && !past && over)
@@ -361,9 +365,7 @@ export const order: Answerer = (context) => {
       ({ entry }) => entry.item.kind !== "task",
     );
     const [first] = hits;
-    return first && terms.every((term) => first.entry.title.has(term) || first.entry.side.has(term))
-      ? first
-      : undefined;
+    return first && called(first.entry, terms) ? first : undefined;
   };
   const first = find(one);
   const second = find(two);
@@ -392,7 +394,8 @@ export const order: Answerer = (context) => {
 export function whole(answer: PodAnswer, { corpus, reading }: Question): PodAnswer {
   const { period, kind } = reading;
   const calendar = !kind || kind.kinds.includes("event");
-  const agenda = answer.understood?.startsWith("Events");
+  const agenda =
+    answer.understood?.startsWith("Events") || answer.text.startsWith("I found nothing like that");
   if (!period || !calendar || !agenda) return answer;
   const { today } = corpus.calendar;
   const repeats = corpus.entries.flatMap(({ item }) => item.repeats ?? []);

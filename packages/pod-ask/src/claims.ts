@@ -54,7 +54,7 @@ export class Claims {
       if (this.#claimed.has(token)) return true;
       if (reverses(token.word)) return false;
       // The closest text is a quotation: it claims nothing about the words that are not in it.
-      if (answer.kind === "excerpt" || isFiller(token.word)) return true;
+      if (answer.kind === "excerpt" || (isFiller(token.word) && !token.joined)) return true;
       const term = reading.termOf(token);
       if (reading.kindStems.has(term))
         return (
@@ -73,8 +73,11 @@ export class Claims {
         if (open) open.push(token);
         else {
           const before = tokens[at - 1];
-          const joined = before && /^(?:on|in|at|per)$/u.test(before.word) && token.word !== "not";
-          open = joined ? [before, token] : [token];
+          const phrase =
+            before &&
+            (token.joined || /^(?:on|in|at|per)$/u.test(before.word)) &&
+            token.word !== "not";
+          open = phrase ? [before, token] : [token];
           spans.push(open);
         }
       } else open = undefined;
