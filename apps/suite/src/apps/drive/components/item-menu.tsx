@@ -449,16 +449,19 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
+/** Where `.drv-menu-sheet` makes a menu a sheet. */
+const SHEET = "(max-width: 767px) and (pointer: coarse)";
 /**
  * For the button of a menu that comes up as a sheet. A menu opens as soon as it is pressed, and
  * here that puts an action under the finger that is still on the glass: letting go would choose it.
- * So a touch opens the menu once it has ended.
+ * So a touch opens the menu once it has ended, and so does a pen or a mouse on such a screen.
  */
 export function useSheetTrigger(open: () => void) {
   const touched = useRef(false);
   return {
     onPointerDown: (event: PointerEvent) => {
-      touched.current = event.pointerType === "touch";
+      touched.current =
+        event.pointerType === "touch" || (event.button === 0 && window.matchMedia(SHEET).matches);
       if (touched.current) event.preventDefault();
     },
     onClick: (event: MouseEvent) => {
