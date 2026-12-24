@@ -20,14 +20,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { CreateButton } from "@/components/create-button";
+import { formatDateTime } from "@/lib/dates";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
-import { useConnectionState } from "@/shell/sync/connection-state";
-import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { findTrip, othersTrip, readView, tripHolding, tripHref, tripsIn } from "../lib/address";
 import { localDay } from "../lib/when";
-import { TripsProvider, useTrips } from "../state/trips-context";
+import { TripsProvider, useReadOnly, useTrips } from "../state/trips-context";
 import { BookingEditor, TripEditor } from "./editors";
 import { ImportDialog } from "./import-dialog";
 import { OpenedTrips } from "./opened-trips";
@@ -50,7 +49,8 @@ const empty = {
   archive: { title: "Nothing archived", body: "Trips you archive are kept here, out of the way." },
 };
 function Workspace() {
-  const { trips, reservations, store, state, saving, error, notice, session } = useTrips();
+  const { trips, reservations, store, state, saving, error, notice, session, savedAt, retry } =
+    useTrips();
   const router = useRouter();
   const params = useSearchParams();
   const now = useNow();
@@ -102,8 +102,7 @@ function Workspace() {
     record: T,
   ) => records(state.getSnapshot()).find(({ id }) => id === state.resolveId(record.id)) ?? record;
   const [scan, setScan] = useState<Scan>();
-  const online = useConnectionState() === "online";
-  const connection = useNeedsConnection();
+  const connection = useReadOnly();
   // A new trip opens at a temporary address; once saved, the page takes its lasting one.
   const address = trip && !trip.id.startsWith("pending:") ? tripHref(trip.id) : undefined;
   useEffect(() => {
@@ -121,7 +120,7 @@ function Workspace() {
   const addMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant={trip ? "default" : "outline"}>
+        <Button variant={trip ? "default" : "outline"} disabled={connection.disabled}>
           Add bookings
           <ChevronDown size={16} aria-hidden="true" />
         </Button>
@@ -133,10 +132,7 @@ function Workspace() {
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={() => setImporting({})}>From an email or file</DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={runScan}
-          disabled={connection.disabled || scan?.status === "running"}
-        >
+        <DropdownMenuItem onSelect={runScan} disabled={scan?.status === "running"}>
           Find bookings in my pod
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -148,14 +144,23 @@ function Workspace() {
       app="trips"
       sidebar={
         <div className="tr-sidebar">
-          <CreateButton label="New trip" place="sidebar" onClick={create} />
+          <CreateButton
+            label="New trip"
+            place="sidebar"
+            disabled={connection.disabled}
+            onClick={create}
+          />
           <ViewLinks className="tr-views" current={current} />
         </div>
       }
       actions={
         trip ? undefined : (
           // For the widths between: no docked sidebar, and no floating button either.
-          <Button className="tr-new suite-in-sidebar" onClick={create}>
+          <Button
+            className="tr-new suite-in-sidebar"
+            disabled={connection.disabled}
+            onClick={create}
+          >
             <Plus size={16} aria-hidden="true" />
             New trip
           </Button>
@@ -170,15 +175,27 @@ function Workspace() {
         }}
         onDrop={(event) => {
           const file = event.dataTransfer.files[0];
-          if (!file) return;
+          if (!file || connection.disabled) return;
           event.preventDefault();
           setImporting({ file });
         }}
       >
-        {!online && (
-          <p className="tr-notice" role="status">
-            You're offline. You can read your trips; wait until you're back online to change them.
-          </p>
+        {savedAt !== undefined ? (
+          <div className="tr-notice tr-sharing" role="status">
+            <p>
+              We couldn't reach your pod, so these are your trips as they were on{" "}
+              {formatDateTime(savedAt)}. You can change them once you're connected.
+            </p>
+            <Button size="sm" variant="outline" onClick={retry}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          connection.disabled && (
+            <p className="tr-notice" role="status">
+              You're offline. You can read your trips; wait until you're back online to change them.
+            </p>
+          )
         )}
         <ReadNotice notice={notice} />
         <StorageNotice store={store} />
@@ -227,9 +244,17 @@ function Workspace() {
                 headingLevel={2}
                 {...empty[view]}
                 {...(view === "upcoming" && {
-                  primaryAction: <Button onClick={create}>Create a trip</Button>,
+                  primaryAction: (
+                    <Button disabled={connection.disabled} onClick={create}>
+                      Create a trip
+                    </Button>
+                  ),
                   secondaryAction: (
-                    <Button variant="outline" onClick={() => setImporting({})}>
+                    <Button
+                      variant="outline"
+                      disabled={connection.disabled}
+                      onClick={() => setImporting({})}
+                    >
                       Use a confirmation
                     </Button>
                   ),
@@ -244,7 +269,12 @@ function Workspace() {
         </p>
       </div>
       {!param && !editing && !importing && (
-        <CreateButton label="New trip" place="phone" onClick={create} />
+        <CreateButton
+          label="New trip"
+          place="phone"
+          disabled={connection.disabled}
+          onClick={create}
+        />
       )}
       {editing && (
         <TripEditor

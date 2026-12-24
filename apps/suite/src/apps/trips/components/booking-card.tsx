@@ -18,7 +18,7 @@ export const kindIcons = {
   EventReservation: Ticket,
 };
 /** A map search on OpenStreetMap: a plain link, so nothing is asked of it until it is opened. */
-function MapLink({ place, label }: { place: string; label?: string | undefined }) {
+export function MapLink({ place, label }: { place: string; label?: string | undefined }) {
   return (
     <a
       className="tr-place"
@@ -34,7 +34,7 @@ function MapLink({ place, label }: { place: string; label?: string | undefined }
     </a>
   );
 }
-function Confirmation({ value }: { value: string }) {
+export function Confirmation({ value }: { value: string }) {
   return (
     <p className="tr-confirmation">
       <span>Confirmation</span>
