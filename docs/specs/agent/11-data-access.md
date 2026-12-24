@@ -29,7 +29,8 @@ registry name it.
 
 Revised 24 December 2026: in `aggregate-mpc`, the signed question names the kind of
 completeness statement the receiver needs (DA-7), the holder's policy names its input kinds
-(DA-8), and an attestation has a size limit (DA-9). These are version 0.2 of that profile, as
+(DA-8), and an attestation has a size limit (DA-9). DA-8 also states what accepting or
+refusing an opening reveals. These are version 0.2 of that profile, as
 its section says.
 
 **Question: how does the content get there?**
@@ -364,8 +365,8 @@ output before it leaves (DER-21).
 
 ### `aggregate-mpc`
 
-*Versions.* The completeness kind in the question, the input kinds in the holder's policy and
-the size limit of an attestation, added on 24 December 2026, are version 0.2 of
+*Versions.* The completeness kind in the question, the input kinds in the holder's policy, the
+limit stated in DA-8 and the size limit of an attestation, added on 24 December 2026, are version 0.2 of
 `aggregate-mpc`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it is
 unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them. Version
 0.2 has no description in the registry on 24 December 2026, so it cannot yet be selected.
@@ -400,6 +401,12 @@ partial sums and gets the total. No share and no partial sum says anything on it
   the first three. The refusal sent to the requester MUST NOT show which test failed,
   because the difference would tell the requester whether the holder has records about
   the subject. The holder records the failed test in its own record.
+  *Limit.* One reason for every refusal does not hide the answer itself. A requester whose
+  openings a holder accepts for one subject and refuses for another can infer that the holder
+  has no records about the second. This version does not prevent that, and it is part of what
+  the requester learns (DA-2). A later version is
+  expected to require the subject's authorization, checked before the holder looks for
+  records, so that a requester without it learns nothing.
 - **DA-9. Input attestation.** Each holder that commits an input MUST sign, with the key
   that identifies it to the receiver, an input attestation for the session. It states:
   the session; a digest of the question (DA-7); the item and the subject, which MUST be
