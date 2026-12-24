@@ -17,7 +17,8 @@ const saved = (page: Page) => expect(page.locator(".media-save-status")).toHaveT
 const YEAR_PAGE = `/media/year?year=${new Date(Date.now() - 8 * 86_400_000).getFullYear()}`;
 async function open(page: Page, path = "/media") {
   await page.goto(path);
-  await expect(page.getByRole("heading", { level: 1 })).toBeAttached(opened);
+  // The import dialog can open first, and then hides the page from screen readers.
+  await expect(page.getByRole("heading", { level: 1, includeHidden: true })).toBeAttached(opened);
   await expect(page.getByLabel("Loading your shelf")).toHaveCount(0, opened);
 }
 /** Search is behind a button on phones. */
