@@ -67,7 +67,8 @@ const sentence = ({ act = "save", what, changed }: Unsaved) =>
 export function reportUnsaved(session: Session, unsaved: Unsaved): void {
   if (!inUse(session)) return;
   const { app, act, what, changed, detail, retry } = unsaved;
-  const id = `suite.unsaved:${JSON.stringify([session.webId, app, act, what, !!changed, !!retry])}`;
+  // Without a retry, the detail may be all there is of it: a second loss must not cover the first.
+  const id = `suite.unsaved:${JSON.stringify([session.webId, app, act, what, !!changed, retry ? true : detail])}`;
   const notice = notices.get(id) ?? { session, entries: [] };
   notice.entries.push(unsaved);
   notices.set(id, notice);

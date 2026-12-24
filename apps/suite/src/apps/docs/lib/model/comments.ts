@@ -21,7 +21,10 @@ import {
   setCommentText,
 } from "@jeswr/solid-docs/comments";
 
-const changed = () => new Error("This comment changed; try again.");
+const CHANGED = "This comment changed; try again.";
+const changed = () => new Error(CHANGED);
+/** Whether a change was refused because the comment is no longer the version that was shown. */
+export const commentChanged = (error: unknown) => commentError(error) === CHANGED;
 /** One Web Annotation per direct Turtle child; all mutations retain validators. */
 export class DocumentCommentStore {
   constructor(
@@ -238,11 +241,14 @@ export class DocumentCommentStore {
     return "removed";
   }
 }
+/** Whether the comment is no longer there. */
+export const commentGone = (error: unknown) =>
+  error instanceof Error && "status" in error && (error.status === 404 || error.status === 410);
 export function commentError(error: unknown): string {
   if (error instanceof Error && "status" in error) {
     if (error.status === 401 || error.status === 403)
       return "You don't have permission to comment on this document.";
-    if (error.status === 412) return changed().message;
+    if (error.status === 412) return CHANGED;
   }
   return error instanceof Error
     ? error.message

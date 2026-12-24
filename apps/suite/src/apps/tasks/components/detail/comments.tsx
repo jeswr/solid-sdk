@@ -5,6 +5,8 @@
 import { Button, Textarea, toast } from "@jeswr/suite-ui";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
+import type { Unsaved } from "@/shell/lib/unsaved";
+import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import { ModifiedTime } from "../../../docs/components/modified-time";
 import {
   DELETED_COMMENT,
@@ -24,6 +26,9 @@ import {
 } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import "./comments.css";
+
+/** The words are kept nowhere else, so the message has them to copy. */
+const wrote = (what: string, text: string) => ({ what, detail: `You wrote: ${text.trim()}` });
 
 function CommentForm({
   label,
@@ -154,6 +159,7 @@ export function TaskComments({ stored, project }: { stored: StoredTask; project:
 }
 function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl: string }) {
   const tasks = useTasks();
+  const leftUnsaved = useLeftUnsaved(tasks.groupSession);
   const id = useId();
   const [threads, setThreads] = useState<TaskCommentThread[]>([]);
   const [loading, setLoading] = useState(true);
@@ -215,7 +221,16 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
   }, [refresh]);
   const newComment = draftKey(tasks.webId, `${taskUrl} comment`);
   useSentDraft(newComment, () => void refresh());
-  const act = async (operation: () => Promise<unknown>) => {
+  /**
+   * `left` is what to say if this fails once the task has closed. Changes to a stored comment are
+   * conditional on the version shown, so those can be done `again`. A new one can't: it may have
+   * arrived although its answer didn't, and would then be there twice.
+   */
+  const act = async (
+    operation: () => Promise<unknown>,
+    left: Pick<Unsaved, "what" | "act" | "detail">,
+    again = false,
+  ) => {
     if (pending.current) return false;
     pending.current = true;
     setBusy(true);
@@ -224,6 +239,24 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
       if (live.current) await refresh();
       return true;
     } catch (cause) {
+      const lost = (failure: unknown): Unsaved => ({
+        app: "Tasks",
+        ...left,
+        ...(classifyError(failure) === "conflict"
+          ? { changed: true }
+          : again && {
+              retry: () =>
+                operation().then(
+                  () => undefined,
+                  // The first try may have deleted it although its answer was lost.
+                  (cause) =>
+                    left.act === "delete" && classifyError(cause) === "not-found"
+                      ? undefined
+                      : lost(cause),
+                ),
+            }),
+      });
+      leftUnsaved(lost(cause));
       const message =
         classifyError(cause) === "forbidden" || classifyError(cause) === "reauth"
           ? "You don't have permission to do that"
@@ -275,7 +308,9 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
         <CommentForm
           label="Edit comment"
           initial={editing.text}
-          submit={(text) => act(() => store.edit(editing, text))}
+          submit={(text) =>
+            act(() => store.edit(editing, text), wrote("edited comment", text), true)
+          }
           cancel={cancel}
         />
       ) : (
@@ -304,11 +339,15 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
             size="sm"
             disabled={busy}
             onClick={() =>
-              void act(async () => {
-                await store.delete(comment);
-                if (live.current)
-                  setEditing((current) => (current?.url === comment.url ? undefined : current));
-              }).then((saved) => {
+              void act(
+                async () => {
+                  await store.delete(comment);
+                  if (live.current)
+                    setEditing((current) => (current?.url === comment.url ? undefined : current));
+                },
+                { act: "delete", what: "comment" },
+                true,
+              ).then((saved) => {
                 if (saved) document.getElementById(`${id}-heading`)?.focus();
               })
             }
@@ -378,7 +417,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
             {writable !== false && replying?.url === root.url && (
               <CommentForm
                 label="Reply"
-                submit={(text) => act(() => store.reply(root, text))}
+                submit={(text) => act(() => store.reply(root, text), wrote("reply", text))}
                 cancel={cancel}
               />
             )}
@@ -389,7 +428,12 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
         <CommentForm
           label="Comment"
           draft={newComment}
-          submit={(text) => act(() => store.create(text))}
+          submit={(text) =>
+            act(() => store.create(text), {
+              what: "comment",
+              detail: "What you wrote is still there. Open the task to send it again.",
+            })
+          }
         />
       )}
     </section>
