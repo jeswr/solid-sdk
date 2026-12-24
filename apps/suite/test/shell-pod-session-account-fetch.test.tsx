@@ -1,11 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import { usePodSessionState } from "../src/lib/session/pod-session";
 import { CLOSING_GRACE_MS, ShellPodSessionProvider } from "../src/lib/session/shell-pod-session";
 import type { PodSession } from "../src/lib/session/types";
+import { reportUnsaved } from "../src/shell/lib/unsaved";
 import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
 import type { SessionBackend, SuiteAccount } from "../src/shell/session/types";
+import { UnsavedNotices } from "../src/shell/unsaved/unsaved-notices";
 import { act, mount } from "./drive-ui-dom";
+import { clearMessages, messages, shown, tryAgain } from "./unsaved-toasts";
 
 // The app pod session sends as its own account through fetchFor(account), never through the
 // provider's active-account fetch (SH-03).
@@ -269,4 +273,85 @@ it("accepts the answer to a request that was in flight when the app closed", asy
   await act(() => accounts.switchTo(bob.id));
   answers[1]?.resolve(new Response("saved"));
   await refused;
+});
+
+it("resumes a closed app's session for a retry the person asked for, and only while it lasts", async () => {
+  localStorage.clear();
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: alice.id, accounts: [alice, bob] }),
+  );
+  const sent: string[] = [];
+  const backend: SessionBackend = {
+    kind: "solid",
+    restore: async () => alice,
+    restoreAll: async () => [alice, bob],
+    signIn: async () => alice,
+    signOut: async () => {},
+    onExpired: () => () => {},
+    fetchFor: (account: SuiteAccount) => async (input: RequestInfo | URL) => {
+      sent.push(`${account.id} ${String(input)}`);
+      return new Response(account.id);
+    },
+  };
+  let accounts!: ReturnType<typeof useAccounts>;
+  let session: PodSession | undefined;
+  function Probe() {
+    const state = usePodSessionState();
+    session = state.status === "ready" ? state.session : undefined;
+    return null;
+  }
+  function Bridge({ app }: { app: boolean }) {
+    accounts = useAccounts();
+    return app ? (
+      <ShellPodSessionProvider accounts={accounts}>
+        <Probe />
+      </ShellPodSessionProvider>
+    ) : null;
+  }
+  const tree = (app: boolean) => (
+    <AccountsProvider backends={[backend]}>
+      <UnsavedNotices />
+      <Bridge app={app} />
+    </AccountsProvider>
+  );
+  const view = await mount(tree(true));
+  const closed = session;
+  if (!closed) throw new Error("Alice's session did not open");
+  await view.render(tree(false));
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 10 * CLOSING_GRACE_MS);
+  const save = () => closed.fetch(`${alice.storageUrl}trip`, { method: "PUT", body: "x" });
+  await expect(save()).rejects.toThrow("Sign in to continue");
+  const lost = {
+    app: "Trips",
+    what: "trip Lisbon",
+    retry: async () => {
+      await save();
+      return undefined;
+    },
+  };
+  reportUnsaved(closed, lost);
+  tryAgain("We couldn't save your trip Lisbon.");
+  await vi.waitFor(() => expect(messages()).toEqual(["Saved your trip Lisbon"]));
+  expect(sent).toEqual([`alice ${alice.storageUrl}trip`]);
+  clock.mockRestore();
+  // A switch closes Alice's messages, and what fails later is not told to Bob.
+  clearMessages();
+  reportUnsaved(closed, lost);
+  expect(messages()).toHaveLength(1);
+  await act(() => accounts.switchTo(bob.id));
+  expect(messages()).toEqual([]);
+  reportUnsaved(closed, lost);
+  expect(messages()).toEqual([]);
+  expect(closed.resume?.()).toBe(false);
+  await act(() => accounts.switchTo(alice.id));
+  // Alice again, but in a new session: hers to see, and not to send with the old one.
+  reportUnsaved(closed, lost);
+  tryAgain("We couldn't save your trip Lisbon.");
+  await vi.waitFor(() => expect(shown("couldn't save")?.action).toBeUndefined());
+  await vi.waitFor(() => expect(messages()).toEqual(["We couldn't save your trip Lisbon."]));
+  await act(() => accounts.signOut(alice.id));
+  expect(messages()).toEqual([]);
+  expect(sent).toHaveLength(1);
 });

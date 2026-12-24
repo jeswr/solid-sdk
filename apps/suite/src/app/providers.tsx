@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { installPrompt } from "@jeswr/suite-sdk/pwa";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -27,6 +28,7 @@ import {
   ServiceWorkerRegistration,
 } from "@/shell/sync/service-worker";
 import { UndoProvider } from "@/shell/undo/provider";
+import { UnsavedNotices } from "@/shell/unsaved/unsaved-notices";
 import { WalkthroughProvider } from "@/welcome/walkthrough-provider";
 
 function ThemeAttribute() {
@@ -53,6 +55,7 @@ export function Providers({
           <RememberedPagesAccountGuard />
           <FeedbackDraftCleanup />
           <AppDraftCleanup />
+          <UnsavedNotices />
           <NativePushProvider>
             <Suspense>
               <NativeShareLaunch />

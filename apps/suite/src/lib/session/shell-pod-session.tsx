@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 
 /** Shared shell account adapter for web and native app sessions. */
@@ -116,6 +117,12 @@ export function ShellPodSessionProvider({
     // Subscriptions, grants and `active` end with the app. After unmount the native cache is
     // gone, so requests go straight to the network. Work that must not run after unmount fences
     // itself (a stopped flag, say).
+    //
+    // A save that fails after unmount must not fail silently: nothing of the app is on screen to
+    // say so. Its failure path calls `reportUnsaved` (@/shell/lib/unsaved) with what was not
+    // saved and a way to try again that keeps the app's conditional write. While mounted, the app
+    // shows its own error instead. "Try again" calls `resume`, which starts a new grace at the
+    // person's request; the account fence still applies.
     const usable = (sending = false) =>
       (mounted.current || sending) &&
       binding.current.version === version &&
@@ -184,6 +191,11 @@ export function ShellPodSessionProvider({
       fetch,
       subscribe,
       active: () => usable(),
+      resume: () => {
+        if (!usable(true)) return false;
+        closedAt.current = Date.now();
+        return true;
+      },
     };
     if (account.kind === "demo")
       return {
