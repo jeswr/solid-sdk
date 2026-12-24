@@ -37,7 +37,8 @@ export function OpenedFromOthers({
               <span>
                 {title}
                 <small>
-                  {new URL(container).host} · opened {when(new Date(opened)).toLowerCase()}
+                  {new URL(container).host} · opened{" "}
+                  {when(new Date(opened)).replace(/^Just/, "just")}
                 </small>
               </span>
             </Link>

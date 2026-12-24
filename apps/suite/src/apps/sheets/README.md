@@ -146,6 +146,10 @@ the failed read; clearing search restores the list. Offline and view-only notice
 when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,
 use the remembered demo session and persistent demo pod, and import `e2e/fixtures/sheets-import.csv`.
 
+Delete, in the list and in the File menu, moves the workbook's folder to Drive's Trash at once and
+offers Undo (`components/trash-actions.ts`). It waits for every edit to be saved first, because
+Undo brings back what is on the pod.
+
 Autosave serializes all writes, debounces edits for one second, holds edits offline, retries
 on reconnection, and stops on conflicts until a version is chosen. Collaborative edits also
 have a durable IndexedDB mirror scoped to the signed-in WebID and workbook URL. Reopening

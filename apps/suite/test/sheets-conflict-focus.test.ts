@@ -470,7 +470,7 @@ it.each([
 it.each([
   "list",
   "editor",
-])("deletes from the %s and clears offline pending data before reconnect", async (view) => {
+])("deletes from the %s only once every edit is on the pod, so Undo has them", async (view) => {
   const { service, book } = await setup(false);
   const entry = pendingSaves.acquire(service, book);
   entry.setOnline(false);
@@ -479,24 +479,43 @@ it.each([
   const screen = await mount(
     view === "list" ? h(SheetsList) : h(SheetEditor, { container: book.container }),
   );
-  const trigger =
-    view === "list"
-      ? screen.host.querySelector<HTMLButtonElement>('[aria-label="Actions for Conflict"]')
-      : button(screen.host, "File");
-  if (!trigger) throw new Error("Missing menu trigger");
-  await key(trigger, "ArrowDown");
-  const remove = [...document.querySelectorAll('[role="menuitem"]')].find(
-    (item) => item.textContent === "Delete",
-  );
-  if (!remove) throw new Error("Missing delete menu item");
-  await click(remove);
-  await click(button(document, "Delete"));
-  await vi.waitFor(() => expect(pendingSaves.get(book.container, WEBID)).toBeUndefined());
+  const remove = async () => {
+    const trigger =
+      view === "list"
+        ? screen.host.querySelector<HTMLButtonElement>('[aria-label="Actions for Conflict"]')
+        : button(screen.host, "File");
+    if (!trigger) throw new Error("Missing menu trigger");
+    await key(trigger, "ArrowDown");
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      ({ textContent }) => textContent === "Delete",
+    );
+    if (!item) throw new Error("Missing delete menu item");
+    await click(item);
+  };
+  const trash = vi.spyOn(service, "trash");
+  await remove();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(trash).not.toHaveBeenCalled();
+  expect(entry.dirty).toBe(true);
+  expect((await service.open(book.container)).metadata.title).toBe("Conflict");
+  await act(async () => {
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    entry.setOnline(true);
+    await vi.waitFor(() => expect(entry.dirty).toBe(false));
+  });
+  await remove();
+  await act(async () => {
+    await vi.waitFor(() => expect(trash).toHaveBeenCalled());
+    await trash.mock.results[0]?.value;
+  });
+  await act(async () => {});
   await expect(service.open(book.container)).rejects.toMatchObject({
     name: "WorkbookNotFoundError",
   });
+  expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   const save = vi.spyOn(service, "save");
-  vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
   window.dispatchEvent(new Event("online"));
   const closing = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(closing);

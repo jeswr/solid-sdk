@@ -4,14 +4,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -32,28 +24,19 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { TemplateLauncher } from "@/components/templates/template-picker";
-import { AppFrame } from "@/shell/app-frame";
+import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
+import { formatAge } from "../lib/age";
 import type { WorkbookSummary } from "../lib/contract";
-import { pendingSaves } from "../lib/pending-saves";
 import { useWorkbookService } from "../state/service";
 import { OpenedFromOthers } from "./opened-shared";
 import { ShareWorkbook } from "./share-workbook";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import { SheetsAccessNotice, SheetsEmpty, SheetsLoadError } from "./sheets-states";
+import { trashWithUndo } from "./trash-actions";
 import { UploadSpreadsheet } from "./upload-spreadsheet";
-
-function relativeTime(date: Date) {
-  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-  if (Math.abs(seconds) < 60) return "Just now";
-  if (Math.abs(seconds) < 3600) return formatter.format(Math.round(seconds / 60), "minute");
-  if (Math.abs(seconds) < 86400) return formatter.format(Math.round(seconds / 3600), "hour");
-  if (Math.abs(seconds) < 30 * 86400) return formatter.format(Math.round(seconds / 86400), "day");
-  return date.toLocaleDateString(undefined, { dateStyle: "medium" });
-}
 
 type Sort = { by: "title" | "modified"; ascending: boolean };
 const compare: Record<Sort["by"], (a: WorkbookSummary, b: WorkbookSummary) => number> = {
@@ -114,7 +97,7 @@ function SpreadsheetList() {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState<{
-    kind: "rename" | "delete" | "share";
+    kind: "rename" | "share";
     row: WorkbookSummary;
   }>();
   const [name, setName] = useState("");
@@ -160,6 +143,17 @@ function SpreadsheetList() {
       setBusy(false);
     }
   };
+  const discard = async (row: WorkbookSummary) => {
+    setBusy(true);
+    try {
+      if (!(await trashWithUndo(service, row, refresh))) return refresh();
+      setRows((current) => current?.filter(({ container }) => container !== row.container));
+      // The menu's button went with its row.
+      document.getElementById("main-content")?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <AppFrame
       app="sheets"
@@ -174,14 +168,10 @@ function SpreadsheetList() {
     >
       <section className="sht-list" aria-labelledby="sht-list-title">
         <div className="sht-list-heading">
-          <h1 id="sht-list-title">All spreadsheets</h1>
+          <AppHeading id="sht-list-title">Spreadsheets</AppHeading>
           <div className="sht-list-create">
             <TemplateLauncher app="sheets" />
             <UploadSpreadsheet />
-            <Button className="sht-list-new" onClick={() => router.push("/sheets/new")}>
-              <Plus aria-hidden="true" />
-              New spreadsheet
-            </Button>
           </div>
         </div>
         <SheetsAccessNotice offline={offline} readOnly={false} />
@@ -232,14 +222,14 @@ function SpreadsheetList() {
                       <span>
                         {row.title}
                         <time className="sht-mobile-time" dateTime={row.modified.toISOString()}>
-                          {relativeTime(row.modified)}
+                          {formatAge(row.modified)}
                         </time>
                       </span>
                     </Link>
                   </td>
                   <td className="sht-owner">You</td>
                   <td className="sht-modified">
-                    <time dateTime={row.modified.toISOString()}>{relativeTime(row.modified)}</time>
+                    <time dateTime={row.modified.toISOString()}>{formatAge(row.modified)}</time>
                   </td>
                   <td>
                     <DropdownMenu>
@@ -285,7 +275,7 @@ function SpreadsheetList() {
                         >
                           Make a copy
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => setDialog({ kind: "delete", row })}>
+                        <DropdownMenuItem disabled={busy} onSelect={() => void discard(row)}>
                           Delete
                         </DropdownMenuItem>
                       </DropdownMenuContent>
@@ -297,7 +287,7 @@ function SpreadsheetList() {
           </table>
         )}
         {service.webId && (
-          <OpenedFromOthers account={service.webId} search={search} when={relativeTime} />
+          <OpenedFromOthers account={service.webId} search={search} when={formatAge} />
         )}
       </section>
       {dialog?.kind === "share" && (
@@ -354,46 +344,15 @@ function SpreadsheetList() {
           </form>
         </DialogContent>
       </Dialog>
-      <AlertDialog
-        open={dialog?.kind === "delete"}
-        onOpenChange={(open) => {
-          if (!open && !busy) setDialog(undefined);
-        }}
-      >
-        <AlertDialogContent onCloseAutoFocus={restoreFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete spreadsheet?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes “{dialog?.row.title}” from your pod.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              onClick={(event) => {
-                event.preventDefault();
-                if (dialog)
-                  void mutate(async () => {
-                    await service.remove(dialog.row.container);
-                    pendingSaves.drop(dialog.row.container, service.webId);
-                  });
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <div className="sht-fab-slot">
-        <button
-          type="button"
+        <Button
           className="sht-fab"
+          size="icon"
           aria-label="New spreadsheet"
           onClick={() => router.push("/sheets/new")}
         >
-          <Plus aria-hidden="true" size={24} />
-        </button>
+          <Plus aria-hidden="true" />
+        </Button>
       </div>
     </AppFrame>
   );

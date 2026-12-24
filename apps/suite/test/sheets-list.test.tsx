@@ -10,7 +10,25 @@ import {
 import { SheetsList } from "../src/apps/sheets/components/sheets-list";
 import type { WorkbookSummary } from "../src/apps/sheets/lib/contract";
 
-const state = vi.hoisted(() => ({ list: vi.fn(), offline: false, query: "", push: vi.fn() }));
+const state = vi.hoisted(() => ({
+  list: vi.fn(),
+  trash: vi.fn(),
+  offline: false,
+  query: "",
+  push: vi.fn(),
+}));
+const notes = vi.hoisted(() =>
+  Object.assign(vi.fn(), {
+    error: vi.fn(),
+    success: vi.fn(),
+    loading: vi.fn(() => "note"),
+    dismiss: vi.fn(),
+  }),
+);
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: notes,
+}));
 vi.mock("../src/apps/sheets/state/service", () => ({
   useWorkbookService: () => state,
 }));
@@ -41,10 +59,20 @@ const row: WorkbookSummary = {
   creator: "https://alice.demo.pod/profile/card#me",
   sheetCount: 1,
 };
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
 beforeEach(() => {
   state.offline = false;
   state.query = "";
   state.push.mockReset();
+  state.trash.mockReset();
+  vi.clearAllMocks();
   state.list.mockReset().mockResolvedValue([row]);
 });
 afterEach(cleanup);
@@ -115,4 +143,51 @@ it("shows the first-run action for an empty list and explains offline access", a
     "/sheets/new",
   );
   expect(screen.getByText(/You're offline/)).toBeTruthy();
+});
+
+async function choose(item: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for Budget" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+const undo = () =>
+  vi
+    .mocked<(text: string, options: { action: { onClick: () => Promise<void> } }) => void>(notes)
+    .mock.lastCall?.[1].action.onClick();
+
+it("deletes at once, says so, and brings the spreadsheet back with Undo", async () => {
+  const restore = vi.fn().mockResolvedValue(row.container);
+  state.trash.mockResolvedValue({ whole: true, restore });
+  render(<SheetsList />);
+  await choose("Delete");
+  await screen.findByRole("heading", { name: "No spreadsheets yet" });
+  expect(state.trash).toHaveBeenCalledWith(row.container, "Budget");
+  expect(notes).toHaveBeenCalledWith("Deleted “Budget”", expect.anything());
+  await undo();
+  expect(notes.success).toHaveBeenCalledWith("Restored “Budget”");
+  await screen.findByRole("link", { name: /^Budget/ });
+  restore.mockResolvedValue(undefined);
+  await undo();
+  expect(notes.error).toHaveBeenCalledWith(
+    "Couldn't restore all of “Budget”. Open Trash to get it back.",
+  );
+});
+
+it("keeps the spreadsheet listed, and says so, when it could not be deleted", async () => {
+  state.trash.mockRejectedValueOnce(new Error("Pod unavailable"));
+  render(<SheetsList />);
+  await choose("Delete");
+  await vi.waitFor(() =>
+    expect(notes.error).toHaveBeenCalledWith("Couldn't delete “Budget”. Try again."),
+  );
+  state.trash.mockResolvedValueOnce({ whole: false });
+  await choose("Delete");
+  await vi.waitFor(() =>
+    expect(notes.error).toHaveBeenCalledWith(
+      "Couldn't delete all of “Budget”. Open Trash to see what moved.",
+    ),
+  );
+  expect(notes).not.toHaveBeenCalled();
+  expect(screen.getByRole("link", { name: /^Budget/ })).toBeTruthy();
 });

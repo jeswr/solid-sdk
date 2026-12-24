@@ -148,6 +148,12 @@ export interface CreateFromCsvInput {
   readonly delimiter?: "," | ";" | "\t" | undefined;
 }
 
+export interface TrashedWorkbook {
+  /** False when only some of it moved. */
+  whole: boolean;
+  /** Put it back, and answer its address; undefined when some of it could not be. */
+  restore(): Promise<string | undefined>;
+}
 export interface WorkbookService {
   /** Pod-backed JSON snapshots, independent of the workbook RDF model. */
   versions?(container: string): import("./versions").VersionHistory;
@@ -237,6 +243,8 @@ export interface WorkbookService {
   copy(container: string, title: string): Promise<OpenedWorkbook>;
   /** Deletes the workbook container and everything in it. */
   remove(container: string): Promise<void>;
+  /** Move a workbook to Drive's Trash. `title` is the name it is listed under there. */
+  trash(container: string, title: string): Promise<TrashedWorkbook>;
 }
 
 export interface WorkbookServiceOptions {

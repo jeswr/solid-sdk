@@ -478,32 +478,23 @@
   border-block-end: 1px solid var(--border);
 }
 
-/* Below the sidebar breakpoint the "New spreadsheet" button lives in the drawer, so offer a FAB. */
+/* Below the sidebar breakpoint the "New spreadsheet" button lives in the drawer: float one. */
 .sht-fab-slot {
   display: none;
 }
-.sht-fab {
-  display: grid;
-  place-content: center;
-  width: 56px;
-  height: 56px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  box-shadow: var(--shadow-3);
-  cursor: pointer;
-}
 @media (max-width: 767px) {
-  .sht-list-new[data-slot] {
-    display: none;
-  }
   .sht-fab-slot {
     display: block;
     position: fixed;
     right: var(--space-4);
-    bottom: calc(64px + var(--space-4));
-    z-index: 30;
+    bottom: 72px;
+    z-index: 10;
+  }
+  .sht-fab[data-slot] {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    box-shadow: var(--shadow-2);
   }
 }
 
@@ -776,15 +767,4 @@
   .sht-version-list {
     max-height: 25vh;
   }
-}
-.sht-list-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-.sht-list-heading h1 {
-  margin: 0;
 }

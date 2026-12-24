@@ -43,7 +43,7 @@ test("an editor load error retries and a missing workbook has a way back", async
   await expect(page.locator('[data-category="not-found"]')).toBeVisible();
   await accessible(page, info, "missing-workbook");
   await page.getByRole("link", { name: "Back to spreadsheets", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "All spreadsheets" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Spreadsheets", exact: true })).toBeVisible();
 });
 
 test("view-only access disables mutations and still permits downloading", async ({

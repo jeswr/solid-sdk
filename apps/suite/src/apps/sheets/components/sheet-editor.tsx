@@ -70,6 +70,7 @@ import {
   type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
+import { trashWithUndo } from "./trash-actions";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
 import "@univerjs/preset-sheets-find-replace/lib/index.css";
@@ -434,14 +435,7 @@ export function SheetEditor({ container }: { container: string }) {
   const input = useRef<HTMLInputElement>(null);
   const excelInput = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<
-    | "import"
-    | "delete"
-    | "share"
-    | "template"
-    | "fromTemplate"
-    | "history"
-    | "name-version"
-    | "account"
+    "import" | "share" | "template" | "fromTemplate" | "history" | "name-version" | "account"
   >();
   // One side panel at a time: the grid keeps most of the window.
   const [panel, setPanel] = useState<"comments" | "charts">();
@@ -783,7 +777,15 @@ export function SheetEditor({ container }: { container: string }) {
     null,
     {
       label: "Delete",
-      run: () => setDialog("delete"),
+      run: () =>
+        void action(async () => {
+          const book = { container, title };
+          if (await trashWithUndo(service, book, (restored) => router.push(workbookHref(restored))))
+            router.push("/sheets");
+          // Its edit log was closed, unless edits still had to be saved: open the grid on it again.
+          else if (!state.isUnsaved())
+            setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
+        }),
       disabled: state.readOnly || state.shared,
     },
   ];
@@ -1188,41 +1190,6 @@ export function SheetEditor({ container }: { container: string }) {
           )}
         </DialogContent>
       </Dialog>
-      <AlertDialog
-        open={dialog === "delete"}
-        onOpenChange={(open) => {
-          if (!open && !busy) setDialog(undefined);
-        }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            fileTrigger.current?.focus();
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete spreadsheet?</AlertDialogTitle>
-            <AlertDialogDescription>This removes “{title}” from your pod.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy || state.readOnly}
-              onClick={(event) => {
-                event.preventDefault();
-                void action(async () => {
-                  await state.flush();
-                  await service.remove(container);
-                  pendingSaves.drop(container, service.webId);
-                  router.push("/sheets");
-                });
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <AlertDialog open={state.status === "conflict" && !state.readOnly}>
         <AlertDialogContent
           onOpenAutoFocus={(event) => {

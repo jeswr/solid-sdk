@@ -43,9 +43,13 @@ test("renames, filters, opens and deletes a spreadsheet from the list", async ({
   await page.getByRole("link", { name: "Back to spreadsheets", exact: true }).click();
   await page.getByRole("button", { name: "Actions for Quarterly budget" }).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-  const remove = page.getByRole("alertdialog", { name: "Delete spreadsheet?" });
-  await accessible(page, info, "delete-dialog");
-  await remove.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “Quarterly budget”")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No spreadsheets yet" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Actions for Quarterly budget" }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No spreadsheets yet" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "No spreadsheets yet" })).toBeVisible();
@@ -66,6 +70,6 @@ test("offers someone else's spreadsheet again after opening it, until it is remo
   await opened.getByRole("button", { name: "Remove Trip budget from this list" }).click();
   await expect(opened).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "All spreadsheets" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Spreadsheets", exact: true })).toBeVisible();
   await expect(opened).toHaveCount(0);
 });

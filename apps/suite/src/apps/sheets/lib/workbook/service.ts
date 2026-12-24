@@ -551,6 +551,11 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     // stop appending into collab/) from the first request of the deletion (sst-47g8).
     await io.remove(workbookLayout(container).snapshot);
     await descend(container);
+    await forgetCopies(container);
+  }
+
+  /** What this device keeps of a workbook that has gone. */
+  async function forgetCopies(container: string) {
     const { clearWorkbookMirrors } = await import("../collaboration/persistence");
     await clearWorkbookMirrors(options.webId, container);
     const { clearOfflineCopy } = await import("../collaboration/offline-copy");
@@ -718,6 +723,21 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       return create({ title, snapshot: { ...snapshot, name: title } });
     },
     remove,
+    async trash(container, title) {
+      container = checked(container);
+      // Close this browser's publisher first. Anything it could not send stays in its mirror.
+      const sent = await collaborations
+        .get(container)
+        ?.destroy()
+        .then(
+          () => true,
+          () => false,
+        );
+      const { trashWorkbook } = await import("./trash");
+      const trashed = await trashWorkbook(options, container, title);
+      if (trashed.whole && sent !== false) await forgetCopies(container);
+      return trashed;
+    },
     async dropUnsent(container) {
       container = sharedLink(container);
       await collaborations
