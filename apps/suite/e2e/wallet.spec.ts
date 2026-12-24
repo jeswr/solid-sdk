@@ -771,9 +771,42 @@ test("keeps the cards in the order they are given, by dragging and by keyboard",
   await dialog.getByRole("button", { name: "Save order", exact: true }).click();
   await expect.poll(() => names(page)).toEqual(before);
 });
+test("asks before an order that isn't saved is lost, and moves a card by touch", async ({
+  page,
+}) => {
+  const before = await names(page);
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Arrange cards" });
+  const rows = dialog.getByRole("list").last().getByRole("listitem");
+  const first = (await rows.nth(0).locator("b").textContent()) as string;
+  const from = await rows.nth(0).locator(".wallet-grip").boundingBox();
+  const to = await rows.nth(1).boundingBox();
+  if (!from || !to) throw new Error("The rows aren't on the screen");
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+    client.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: y === undefined ? [] : [{ x: from.x + 10, y }],
+    });
+  const start = from.y + from.height / 2;
+  const end = to.y + to.height - 6;
+  await touch("touchStart", start);
+  for (let step = 1; step <= 6; step++)
+    await touch("touchMove", start + ((end - start) * step) / 6);
+  await touch("touchEnd");
+  await expect(rows.nth(1).locator("b")).toHaveText(first);
+  await page.keyboard.press("Escape");
+  const question = page.getByRole("alertdialog", { name: "Discard this order?" });
+  await question.getByRole("button", { name: "Keep editing" }).click();
+  await expect(rows.nth(1).locator("b")).toHaveText(first);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await names(page)).toEqual(before);
+});
 test("puts a ticket in Calendar, takes it out again, and leads to it", async ({ page }) => {
-  await addCard(page, "Ticket", { Name: "Harbour concert", Date: "2027-02-03" });
-  await page.getByRole("button", { name: "Harbour concert", exact: true }).click();
+  await addCard(page, "Ticket or booking", { With: "Harbour concert", Date: "2027-02-03" });
+  await page.getByRole("button", { name: "Harbour concert ticket", exact: true }).click();
   const add = page.getByRole("button", { name: "Add to calendar", exact: true });
   await add.click();
   const panel = page.getByRole("dialog", { name: "Add to calendar" });
@@ -803,9 +836,16 @@ test("gives a card's code away as a picture that can be scanned", async ({ page 
   ]);
   expect(download.suggestedFilename()).toBe("Willow gym.png");
   await expect(page.getByText(/Saved a picture of the/)).toBeVisible();
-  const { readBarcodes } = await import("zxing-wasm/reader");
+  const { prepareZXingModule, readBarcodes } = await import("zxing-wasm/reader");
+  const file = createRequire(import.meta.url).resolve("zxing-wasm/reader/zxing_reader.wasm");
+  const wasm = await readFile(file);
+  await prepareZXingModule({
+    overrides: { wasmBinary: wasm.buffer as ArrayBuffer },
+    fireImmediately: true,
+  });
   const [found] = await readBarcodes(new Uint8Array(await readFile(await download.path())));
   expect(found?.text).toBeTruthy();
+  await expect(page.getByText(/^Anyone you give the (bar)?code to/)).toBeVisible();
   const typed = await page.locator(".wallet-face-number strong").textContent();
   expect(typed?.replace(/\s/g, "")).toContain(found?.text);
 });

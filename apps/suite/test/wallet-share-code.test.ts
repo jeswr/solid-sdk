@@ -60,6 +60,10 @@ it("draws a square code, wide enough however many dots it has, and no empty numb
   expect(context.scale).toHaveBeenLastCalledWith(2, 2);
   expect(made.mock.calls.at(-1)?.[0]).toBe(1280);
 });
+it("cuts a name that would be too small to read", async () => {
+  await codePicture({ shape: "matrix", path: "", width: 30, height: 30 }, "Long ".repeat(20), "7");
+  expect(context.fillText.mock.calls[0]?.[0]).toBe(`${"Long ".repeat(9)}Lo…`);
+});
 it("says so when the browser can't draw", async () => {
   const drawing = { shape: "matrix" as const, path: "", width: 30, height: 30 };
   made.mockReturnValueOnce(null);

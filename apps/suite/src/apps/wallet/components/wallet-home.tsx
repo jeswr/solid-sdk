@@ -249,7 +249,15 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
               aria-describedby={online ? undefined : noticeId}
               onClick={() => {
                 void state
-                  .save({ ...item, favourite: !item.favourite, modified: new Date() }, item)
+                  .save(
+                    {
+                      ...item,
+                      favourite: !item.favourite,
+                      position: undefined,
+                      modified: new Date(),
+                    },
+                    item,
+                  )
                   .catch(() => {});
               }}
             >
@@ -529,9 +537,9 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           close={selection.close}
           closed={formClosed}
         />
-      ) : view === "arrange" && ready && online ? (
+      ) : view === "arrange" && ready ? (
         <ArrangeCards
-          items={orderCards(cards)}
+          items={orderCards(arrangeCards(items, now).cards)}
           save={(places) => void state.arrange(places)}
           close={selection.close}
           closed={() => arrangeButton.current?.focus()}

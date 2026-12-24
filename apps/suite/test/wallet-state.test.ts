@@ -369,7 +369,7 @@ it("gives several cards their place at once, as they are now, and says once what
     { item, position: 2 },
     { item: third, position: 3 },
   ]);
-  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([1, 2]);
+  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([2, 1]);
   await done;
   expect(vi.mocked(repository.save).mock.calls[0]?.[0]).toMatchObject({
     notes: "New",
@@ -380,6 +380,39 @@ it("gives several cards their place at once, as they are now, and says once what
   vi.mocked(repository.save).mockRejectedValue("offline");
   const now = state.getSnapshot().items;
   await state.arrange(now.map((card) => ({ item: card, position: undefined })));
-  expect(failed.mock.calls).toEqual([["offline"]]);
-  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([1, 2]);
+  expect(failed.mock.calls).toEqual([["offline", { action: "arrange" }]]);
+  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([2, 1]);
+});
+it("saves a few places at a time, leaves alone what is still saving, and stops with its account", async () => {
+  const { state, repository, failed } = fixture();
+  const cards = Array.from({ length: 9 }, (_, index) => ({ ...item, url: `${item.url}?${index}` }));
+  vi.mocked(repository.list).mockResolvedValue(cards);
+  await state.refresh();
+  const answers: (() => void)[] = [];
+  vi.mocked(repository.save).mockImplementation(
+    (data, existing) =>
+      new Promise((resolve) => {
+        answers.push(() => resolve({ ...data, url: existing?.url as string, etag: '"v2"' }));
+      }),
+  );
+  const starred = state.save({ ...cards[0], favourite: true } as WalletRecord, cards[0]);
+  const done = state.arrange(cards.map((card, index) => ({ item: card, position: index + 1 })));
+  expect(state.getSnapshot().busy).toHaveLength(9);
+  expect(repository.save).toHaveBeenCalledTimes(7);
+  for (let index = 0; index < 9; index++) {
+    await vi.waitFor(() => expect(answers.length).toBeGreaterThan(index));
+    answers[index]?.();
+  }
+  await Promise.all([starred, done]);
+  expect(state.getSnapshot().busy).toEqual([]);
+  const [first, ...others] = [...state.getSnapshot().items].sort((a, b) =>
+    a.url.localeCompare(b.url),
+  );
+  expect(first).toMatchObject({ favourite: true });
+  expect(first?.position).toBeUndefined();
+  expect(others.map(({ position }) => position)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(failed).toHaveBeenCalledExactlyOnceWith("still saving", { action: "arrange" });
+  state.dispose();
+  await state.arrange([{ item, position: 1 }]);
+  expect(repository.save).toHaveBeenCalledTimes(9);
 });

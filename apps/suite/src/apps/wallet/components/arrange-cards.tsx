@@ -9,12 +9,16 @@ import {
   DialogTitle,
   IconButton,
 } from "@jeswr/suite-ui";
+import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { ArrowDown, ArrowUp, ArrowUpToLine, GripVertical } from "lucide-react";
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { moveCard } from "@/apps/notes/lib/ui/card-order";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { newPositions, usualOrder } from "../lib/arrange";
 import { cardType, issuerText, numberTail } from "../lib/card-types";
 import { CardIcon, cardColour } from "./card-face";
+import { usePodAccess } from "./use-pod-access";
 
 /** How near the edge of the list a dragged card makes it scroll. */
 const EDGE = 48;
@@ -49,29 +53,45 @@ function Section({
   };
   /** While a card is dragged the rows only change places on the screen, so none lets go of it. */
   const start = (from: number) => (down: PointerEvent) => {
-    if (down.button !== 0) return;
+    // One card at a time, and only the finger that took it moves it.
+    if (down.button !== 0 || stop.current) return;
+    const { pointerId } = down;
     down.preventDefault();
     let to = from;
+    let at = down.clientY;
     setDrag({ from, to });
-    const follow = (event: globalThis.PointerEvent) => {
+    const place = () => {
       const rows = [...(list.current as HTMLElement).children].map((row) =>
         row.getBoundingClientRect(),
       );
-      const before = rows.filter(
-        (row, index) => index !== from && event.clientY > row.top + row.height / 2,
-      );
+      const before = rows.filter((row, index) => index !== from && at > row.top + row.height / 2);
+      if (to === before.length) return;
       to = before.length;
       setDrag({ from, to });
+    };
+    const follow = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      at = event.clientY;
+      place();
+    };
+    // Held at an edge, it keeps going through a list longer than the screen.
+    let frame = requestAnimationFrame(function scroll() {
       const box = list.current?.closest<HTMLElement>('[data-slot="dialog-content"]');
       const edges = box?.getBoundingClientRect();
-      if (box && edges && event.clientY < edges.top + EDGE) box.scrollTop -= 12;
-      else if (box && edges && event.clientY > edges.bottom - EDGE) box.scrollTop += 12;
-    };
-    const end = (event: Event) => {
+      const step = !edges ? 0 : at < edges.top + EDGE ? -8 : at > edges.bottom - EDGE ? 8 : 0;
+      if (box && step) {
+        box.scrollTop += step;
+        place();
+      }
+      frame = requestAnimationFrame(scroll);
+    });
+    const end = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
       stop.current?.();
       if (event.type === "pointerup") move(from, to);
     };
     stop.current = () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", follow);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
@@ -150,13 +170,24 @@ export function ArrangeCards({
   close: () => void;
   closed: () => void;
 }) {
+  const { online, reason } = usePodAccess();
   // A change from elsewhere must not move the rows under someone's finger.
-  const [cards, setCards] = useState(items);
+  const [before] = useState(items);
+  const [cards, setCards] = useState(before);
+  const moved = cards.some((item, index) => item !== before[index]);
+  // Closing is a step back in the history, which must not ask once there is nothing to lose.
+  const settled = useRef(false);
+  useEffect(() => (moved ? warnBeforeLeaving(() => !settled.current) : undefined), [moved]);
+  const leave = () => {
+    settled.current = true;
+    close();
+  };
+  const discard = useDiscardQuestion(moved, "Discard this order?", leave);
   const favourites = cards.filter((item) => item.favourite);
   const others = cards.filter((item) => !item.favourite);
   const usual = [...usualOrder(favourites), ...usualOrder(others)];
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent
         className="wallet-dialog"
         onCloseAutoFocus={(event) => {
@@ -189,16 +220,17 @@ export function ArrangeCards({
           />
         )}
         <div className="wallet-row wallet-arrange-foot">
-          <Button
-            onClick={() => {
-              // Of a card that changed or went meanwhile, only what is still true is saved.
-              save(newPositions(cards));
-              close();
-            }}
-          >
-            Save order
-          </Button>
-          <Button variant="ghost" onClick={close}>
+          <OnlineGate online={online} reason={reason}>
+            <Button
+              onClick={() => {
+                save(newPositions(cards));
+                leave();
+              }}
+            >
+              Save order
+            </Button>
+          </OnlineGate>
+          <Button variant="ghost" onClick={discard.close}>
             Cancel
           </Button>
           {usual.some((item, index) => item !== cards[index]) && (
@@ -207,6 +239,12 @@ export function ArrangeCards({
             </Button>
           )}
         </div>
+        {!online && (
+          <p role="status" className="wallet-muted">
+            There is no connection now. Keep this open, and save the order once it is back.
+          </p>
+        )}
+        {discard.question}
       </DialogContent>
     </Dialog>
   );

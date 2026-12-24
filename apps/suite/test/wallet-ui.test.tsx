@@ -1540,7 +1540,7 @@ it("puts the cards in the order their owner wants, and keeps the keyboard on the
     ["Alpha", 2],
     ["Beta", 3],
   ]);
-  await vi.waitFor(() => expect(focused()).toBe("Arrange"));
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("Arrange"));
 });
 it("goes back to the usual order, and saves nothing on Cancel", async () => {
   tooltips();
@@ -1552,6 +1552,11 @@ it("goes back to the usual order, and saves nothing on Cancel", async () => {
   expect(rows()).toEqual(["Alpha", "Beta", "Gamma"]);
   expect(() => button("Back to the usual order")).toThrow();
   await press("Cancel");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this order?",
+  );
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Discard");
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   expect(arrange).not.toHaveBeenCalled();
 });
@@ -1581,4 +1586,37 @@ it("offers a ticket to Calendar, and no card that isn't for one day", async () =
   await press("Close");
   await press("Gym");
   expect(() => button("Add to calendar")).toThrow();
+});
+// Each drag left its listeners behind when a second finger took another card.
+it("moves one card at a time, with the pointer that took it", async () => {
+  tooltips();
+  await holding(...three);
+  await press("Arrange");
+  const list = document.querySelectorAll<HTMLElement>(".wallet-arrange li");
+  list.forEach((row, index) => {
+    row.getBoundingClientRect = () => ({ top: index * 50, height: 50 }) as DOMRect;
+  });
+  const point = (target: EventTarget, type: string, pointerId: number, clientY = 0) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 });
+      target.dispatchEvent(Object.assign(event, { pointerId }));
+    });
+  const grip = (index: number) => list[index]?.querySelector(".wallet-grip") as Element;
+  await point(grip(0), "pointerdown", 1, 25);
+  await point(grip(2), "pointerdown", 2, 125);
+  await point(window, "pointermove", 2, 0);
+  await point(window, "pointerup", 2, 0);
+  expect(rows()).toEqual(["Alpha", "Beta", "Gamma"]);
+  await point(window, "pointermove", 1, 90);
+  expect(list[0]?.style.order).toBe("1");
+  await point(window, "pointerup", 1, 90);
+  expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
+  // A call or a gesture of the phone takes the finger away: nothing moves.
+  await point(grip(0), "pointerdown", 3, 25);
+  await point(window, "pointermove", 3, 140);
+  await point(window, "pointercancel", 3, 140);
+  await point(window, "pointermove", 3, 140);
+  await point(window, "pointerup", 3, 140);
+  expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
+  expect(document.querySelector("[data-dragged]")).toBeNull();
 });

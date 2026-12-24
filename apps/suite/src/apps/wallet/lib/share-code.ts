@@ -8,12 +8,14 @@ const ACROSS = 900;
 const BARS_HIGH = 260;
 const MARGIN = 40;
 const LINE = 56;
+/** A longer name would be squeezed until nobody can read it. */
+const LONGEST = 48;
 
-/** The code in black on white, with the card's name above it and its number below, as a PNG. */
+/** The code in black on white, with the card's name above it and what is `written` below, as a PNG. */
 export async function codePicture(
   drawing: Exclude<Drawing, { shape: "none" }>,
   name: string,
-  number: string | undefined,
+  written: string | undefined,
 ): Promise<Blob> {
   const [across, down] =
     drawing.shape === "bars" ? [drawing.bars.width, 1] : [drawing.width, drawing.height];
@@ -34,8 +36,9 @@ export async function codePicture(
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.font = "600 38px system-ui, sans-serif";
-    context.fillText(name, middle, MARGIN + LINE / 2, room);
-    if (number) context.fillText(number, middle, canvas.height - MARGIN - LINE / 2, room);
+    const title = name.length > LONGEST ? `${name.slice(0, LONGEST - 1).trimEnd()}…` : name;
+    context.fillText(title, middle, MARGIN + LINE / 2, room);
+    if (written) context.fillText(written, middle, canvas.height - MARGIN - LINE / 2, room);
     context.translate(Math.floor(middle - (across * scale) / 2), MARGIN + LINE);
     if (drawing.shape === "bars")
       for (const { x, width } of drawing.bars.bars)

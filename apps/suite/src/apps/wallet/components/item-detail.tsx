@@ -145,7 +145,7 @@ export function ItemDetail({
                     : "Show full screen"}
               </Button>
             )}
-            {scans && <ShareCode item={item} own={own} made={made} />}
+            {scans && <ShareCode item={item} own={own} made={made} visible={visible} />}
             {item.identifier && (
               <>
                 <Button
@@ -171,6 +171,11 @@ export function ItemDetail({
               </>
             )}
           </div>
+          {scans && (
+            <p className="wallet-muted">
+              Anyone you give the {own ? "code" : "barcode"} to can use it as you do.
+            </p>
+          )}
           {alert && !claimed && (
             <p className="wallet-warning" data-alert={alert}>
               <TriangleAlert size={18} aria-hidden="true" />

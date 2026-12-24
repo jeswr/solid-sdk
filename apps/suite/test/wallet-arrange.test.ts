@@ -51,6 +51,22 @@ it("keeps any order, saves nothing twice, and goes back to the usual one", () =>
     expect(usual.every(({ position }) => position === undefined)).toBe(true);
   }
 });
+// The order they were just given passed for the usual one, so it was never saved.
+it("tells cards of one name apart, however the list comes", () => {
+  const twin = (url: string, created = 0) => ({ ...card("Gym"), url, created: new Date(created) });
+  const [first, second, third] = [twin("b"), twin("c"), twin("a", 5)] as const;
+  for (const list of [
+    [first, second, third],
+    [third, second, first],
+  ])
+    expect(orderCards(list)).toEqual([first, second, third]);
+  expect(orderCards([card("Gym"), first]).map((item) => "url" in item)).toEqual([false, true]);
+  expect(orderCards([first, card("Gym")]).map((item) => "url" in item)).toEqual([false, true]);
+  expect(newPositions([second, first, third])).toEqual([
+    { item: second, position: 1 },
+    { item: first, position: 2 },
+  ]);
+});
 it("puts a new card after those that have a place, and favourites always first", () => {
   const cards = saved([d, a, b, c]);
   expect(names(orderCards([...cards, card("AA")]))).toBe("DABCAA");
@@ -88,6 +104,12 @@ it("tells the hour in the name, as the ticket has it", () => {
     name: "Night train, 21:50",
     start: "2027-02-03",
   });
+  expect(ticketEntry({ ...ticket, notes: "Departs: 2027-02-03 9:05" })?.name).toBe(
+    "Night train, 9:05",
+  );
+  expect(ticketEntry({ ...ticket, notes: "Doors: 18:30\nCall by 17:00" })?.name).toBe(
+    "Night train",
+  );
 });
 it("has nothing for Calendar of a card that isn't for one day, or has no day", () => {
   expect(ticketEntry({ ...ticket, kind: "passport" })).toBeUndefined();
