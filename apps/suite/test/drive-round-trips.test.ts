@@ -128,3 +128,22 @@ it("checks one resource's access once per recheck, and both ends of a transfer t
   await expect(one.recheck()).rejects.toThrow();
   await expect(both.recheck()).rejects.toThrow();
 });
+
+// Only a race between two writers used to reach this refusal, and the timing above removed it.
+it("does not merge into a folder that someone else filled as it was created", async () => {
+  const f = await rdfPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
+  const to = `${PUBLIC}merged/`;
+  f.after(async (url, method, response) => {
+    if (url !== to || method !== "GET" || !response.ok) return response;
+    // A server whose folder validator does not change with its members.
+    const members = `<${to}> <http://www.w3.org/ns/ldp#contains> <${to}theirs.txt> .`;
+    return new Response(members, { status: response.status, headers: response.headers });
+  });
+  f.calls.length = 0;
+  await expect(
+    client.mergeContainer(PUBLIC, to, { kind: "preserve-source" }),
+  ).rejects.toMatchObject({ kind: "conflict", status: 409, url: to });
+  expect(f.calls.filter(({ url, method }) => url === to && method === "PUT")).toHaveLength(1);
+  expect(f.calls).not.toContainEqual({ url: to, method: "DELETE" });
+});
