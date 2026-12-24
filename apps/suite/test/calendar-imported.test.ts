@@ -11,6 +11,7 @@ import {
   fileImport,
   type MemoryPod,
   memoryFile,
+  sparseImport,
   TEST_POD_ROOT,
   TEST_WEBID,
 } from "@jeswr/pod-connectors/testing";
@@ -106,6 +107,56 @@ describe("calendars imported from Google", () => {
     expect(await open(first?.url as string, null, failing(410))).toBeUndefined();
     await expect(open(first?.url as string, null, failing(500))).rejects.toThrow();
     await expect(open(`${takeout}other.ttl#event-1`)).rejects.toThrow("outside your calendars");
+  });
+  it("reads what the importers allow and Calendar's own events don't", async () => {
+    const adapter = [...ADAPTERS, ...ALL_ADAPTERS].find(
+      ({ metadata }) => metadata.id === "google-calendar",
+    ) as IntegrationAdapter;
+    const zone = "America/New_York";
+    const daily = (id: string, summary: string, time: string, ...more: string[]) => ({
+      id,
+      status: "confirmed",
+      summary,
+      start: { dateTime: `2026-03-06T${time}-05:00`, timeZone: zone },
+      end: { dateTime: `2026-03-06T${time}-05:00`, timeZone: zone },
+      recurrence: ["RRULE:FREQ=DAILY;COUNT=4", ...more],
+    });
+    const { pod: written, report } = await sparseImport(adapter, [
+      {
+        url: "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        json: {
+          nextSyncToken: "1",
+          timeZone: zone,
+          items: [
+            daily("run", "", "09:00:00", `EXDATE;TZID=${zone}:20260307T090000`),
+            daily("owl", "Owl", "02:30:00", `EXDATE;TZID=${zone}:20260308T023000`),
+          ],
+        },
+      },
+    ]);
+    const from = { ...account, fetch: written.fetch };
+    const { imported } = await discoverImports(from, (await discoverCalendars(from)).importFolders);
+    expect(report.skipped).toBeUndefined();
+    const { events, warnings } = await loadRange(
+      from,
+      imported,
+      new Date("2026-03-01T00:00Z"),
+      new Date("2026-04-01T00:00Z"),
+      "Europe/London",
+    );
+    expect(warnings).toEqual([]);
+    const starts = (name: string) =>
+      events
+        .filter(({ data }) => data.name === name && data.end === undefined)
+        .map(({ data }) => (data.start as Date).toISOString());
+    // This device is in London: 7 March is taken out at nine in New York, not at nine here.
+    expect(starts("(no title)")).toEqual([
+      "2026-03-06T14:00:00.000Z",
+      "2026-03-08T13:00:00.000Z",
+      "2026-03-09T13:00:00.000Z",
+    ]);
+    // A day taken out at a time its clocks skip doesn't lose the series.
+    expect(starts("Owl")).toContain("2026-03-06T07:30:00.000Z");
   });
   it("says once that some events can't be read, and shows the others", async () => {
     const event = (id: string, start: string) =>

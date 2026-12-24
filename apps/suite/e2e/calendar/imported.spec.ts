@@ -15,6 +15,7 @@ async function importFromGoogle(page: Page) {
   await page.goto("/calendar/week?d=2026-11-01");
   await expect(page.getByText(/events loaded/)).toBeAttached();
   const events =
+    event("c", "Bins out", "2026-10-28T20:00:00Z", "2026-10-28T20:00:00Z") +
     event("a", "Choir rehearsal", "2026-11-01T17:00:00Z", "2026-11-01T18:30:00Z") +
     event(
       "b",
@@ -99,6 +100,8 @@ test("an imported event can't be dragged", async ({ page }) => {
   test.skip(phone(page), "events are dragged with a mouse on a wide window");
   await importFromGoogle(page);
   await page.goto("/calendar/week?d=2026-11-01");
+  // One that ends as it starts, which Google allows, still has a place in the day.
+  await expect(page.getByRole("button", { name: /^Bins out, 20:00/ })).toBeVisible();
   const chip = page.getByRole("button", { name: /^Choir rehearsal, 17:00–18:30,/ });
   await chip.scrollIntoViewIfNeeded();
   await expect(chip.locator(".cal-resize-handle")).toHaveCount(0);

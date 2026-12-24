@@ -3,12 +3,16 @@ import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
-import { DatasetWrapper, TermWrapper } from "@rdfjs/wrapper";
+import { DatasetWrapper, LiteralAs, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import {
+  type CalendarDate,
   type CalendarEvent,
   calendarIO,
+  EventDoc,
   expandEvent,
+  fromWallClock,
+  type RecurrenceRule,
   readEvent,
   type StoredItem,
 } from "../lib/model";
@@ -90,6 +94,40 @@ class ImportedEvents extends DatasetWrapper {
     return [...this.instancesOf(IMPORTED_EVENT_CLASS, TermWrapper)].map((event) => event.value);
   }
 }
+/**
+ * One event as the importers write it, which is looser than Calendar's own: a title may be blank,
+ * an event may end as it starts, and the days taken out of a series are wall-clock times in the
+ * zone of its rule, not in the zone of this device.
+ */
+function readImported(url: string, dataset: DatasetCore): CalendarEvent | undefined {
+  const doc = new EventDoc(url, dataset, DataFactory);
+  if (!doc.name?.trim()) doc.name = "(no title)";
+  const { start, end } = doc;
+  if (start !== undefined && end !== undefined && +new Date(start) === +new Date(end))
+    doc.end = undefined;
+  const event = readEvent(url, dataset);
+  const [rule] = doc.nodes(`${NS.SCHEDULING}recurrence`);
+  if (!event || !rule) return event;
+  const zone = rule.text(`${NS.SCHEMA}scheduleTimezone`);
+  const date = (term: TermWrapper): CalendarDate => {
+    const text = LiteralAs.string(term);
+    if (zone && /T[\d:.]+$/.test(text))
+      try {
+        return fromWallClock(new Date(`${text}Z`), zone);
+      } catch {
+        // A zone this browser doesn't know, or a time its clocks skip: read as it stands.
+      }
+    return rule.dateValue(term);
+  };
+  return {
+    ...event,
+    recurrence: {
+      ...(event.recurrence as RecurrenceRule),
+      until: rule.read(`${NS.SCHEDULING}until`, date),
+      exceptDate: rule.values(`${NS.SCHEMA}exceptDate`, date),
+    },
+  };
+}
 async function readImport(
   account: CalendarAccount,
   calendar: CalendarInfo,
@@ -113,7 +151,7 @@ export async function importedEventsInRange(
   const events: StoredItem<CalendarEvent>[] = [];
   for (const url of new ImportedEvents(dataset, DataFactory).ids) {
     try {
-      const event = readEvent(url, dataset);
+      const event = readImported(url, dataset);
       if (event)
         for (const data of expandEvent(event, from, to, timeZone)) events.push({ url, etag, data });
     } catch (error) {
@@ -131,7 +169,7 @@ export async function importedEvent(
 ): Promise<StoredItem<CalendarEvent> | undefined> {
   try {
     const { dataset, etag } = await readImport(account, calendar);
-    const data = readEvent(url, dataset);
+    const data = readImported(url, dataset);
     return data && { url, etag, data };
   } catch (error) {
     const { status } = error as { status?: number };
