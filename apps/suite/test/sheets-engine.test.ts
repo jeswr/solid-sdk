@@ -123,6 +123,7 @@ const mock = vi.hoisted(() => {
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: mock.preset,
   ILayoutService: "layout",
+  BaseFunction: class {},
 }));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
@@ -221,6 +222,7 @@ describe("Univer engine adapter", () => {
       { filter: "Filter" },
       { find: "Find" },
       { hyperlink: "Link" },
+      expect.objectContaining({ "sheets-ui": expect.anything() }),
     );
     expect(mock.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -234,7 +236,7 @@ describe("Univer engine adapter", () => {
           { plugins: ["hyper-link"] },
         ],
         locales: {
-          "en-US": {
+          "en-US": expect.objectContaining({
             core: "Core",
             dataValidation: "Data validation",
             conditionalFormatting: "Conditional formatting",
@@ -242,7 +244,7 @@ describe("Univer engine adapter", () => {
             filter: "Filter",
             find: "Find",
             hyperlink: "Link",
-          },
+          }),
         },
       }),
     );

@@ -64,12 +64,14 @@ import {
   sanitizeWorkbookLinks,
 } from "../hyperlinks";
 import { serializeSnapshot } from "../model/snapshot";
+import { safeCellStyle } from "../pictures";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
 import { NUMBER_FORMATS, sheetCommand } from "./commands";
+import { SHEET_FUNCTIONS } from "./functions";
 import { viewOnlyMessages } from "./messages";
 import { sheetsTheme } from "./theme";
 
@@ -160,6 +162,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         ribbonType: "simple",
         toolbar: !options.compact,
         formulaBar: true,
+        formula: { function: SHEET_FUNCTIONS },
         footer: {
           sheetBar: true,
           statisticBar: !options.compact,
@@ -675,7 +678,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       options.snapshot,
       (styles) => {
         for (const [id, style] of styles)
-          workbook.getWorkbook().getStyles().addCustomStyle(id, style);
+          workbook
+            .getWorkbook()
+            .getStyles()
+            .addCustomStyle(id, safeCellStyle(style) as typeof style);
       },
       metadata,
     );
