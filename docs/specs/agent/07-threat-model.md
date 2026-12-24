@@ -1,35 +1,39 @@
 <!-- AUTHORED-BY Claude Opus 5.6 -->
-# Answerable Threat Model
+# Threat model of the architecture
 
-Draft 0.1, 24 December 2026. Optional. Normative for an implementation that claims it. Clause
-prefix TM.
+Draft 0.2, 24 December 2026. Not normative. Read with the [reference
+architecture](02-reference-architecture.md).
 
-**Question: against whom does the design protect a principal, what must hold for it to do so,
-and what does it leave unprotected?**
+**Question: against whom does the design protect a principal, what must hold for it to do so, and
+what depends on the choices made?**
 
-## 1. Purpose and status
+## 1. Purpose
 
-[Answerable Core](01-core.md) says what an agent must establish before it admits content or
-acts. [Answerable Decision Semantics](06-decision-semantics.md) defines checks that establish
-it, and the [reference architecture](02-reference-architecture.md) describes an agent built
-around them. This document says what those add up to: which adversaries they are designed
-for, which parts have to be trusted, what is guaranteed when those parts hold, and which
-threats remain.
+[Answerable Core](01-core.md) says what an agent must establish before it admits content or acts.
+[Answerable Decision Semantics](06-decision-semantics.md) defines checks that establish it, and
+the [reference architecture](02-reference-architecture.md) describes an agent built around them.
+This document says what those add up to: which adversaries they are designed for, which parts have
+to be trusted, what is guaranteed when those parts hold, and which threats remain.
 
-It adds no requirement to an agent, a message, a check or a configuration. No clause,
-configuration, profile or trace changes because of it. Section 13 holds the only
-requirements, and they bind a party that claims protection under this document. The rest
-explains and is not normative.
+Much of the design is a choice. A configuration selects one profile for each layer, a principal
+writes a mandate, and an operator decides where the agent runs. So there is a threat model at two
+levels.
 
-Four points in this draft are proposals that wait for a decision. Each is marked
-**Proposed** with the number of its open question.
+- **The architecture**, here. It says what holds under any configuration, and for each threat
+  whether the answer varies and with which choice (sections 10 and 13).
+- **A configuration.** It takes the choices as made and gives one answer for each threat that
+  depends on them. The [threat model of the baseline](22-baseline-threat-model.md) is the one for
+  the configuration this family recommends. Section 13.4 says what such a document contains.
 
-The document stands beside three others. The [requirements document](50-requirements.md)
-maps published risk lists to clauses and to the trace events that show them. The
-[evaluation document](60-evaluation.md) says how the design is tested and what the tests
-found. The [conformance document](40-conformance.md) says what a claim of conformance shows,
-and that it does not show whether keys are well kept, whether the core has another way out,
-or whether the rules are wise. Those are assumptions here, and section 5 lists them.
+Neither adds a requirement to an agent, a message, a check or a configuration. The clauses they
+cite are the requirements.
+
+The [requirements document](50-requirements.md) maps published risk lists to clauses and to the
+trace events that show them. The [evaluation document](60-evaluation.md) says how the design is
+tested and what the tests found. The [conformance document](40-conformance.md) says what a claim
+of conformance shows, and that it does not show whether keys are well kept, whether the core has
+another way out, or whether the rules are wise. Those are assumptions here, and section 5 lists
+them.
 
 ## 2. What is protected
 
@@ -45,24 +49,24 @@ through the agent. Five things are at stake.
 | The principal's control | The agent goes on after the principal has stopped it or withdrawn the mandate |
 
 Availability is not on the list. When a question is not decided, the agent does not act
-(CORE-E-8). An adversary who can make lookups or stores fail can therefore stop work. The
-design accepts that.
+(CORE-E-8). An adversary who can make lookups or stores fail can therefore stop work. The design
+accepts that.
 
 ## 3. Parties, parts and boundaries
 
-The parties are those of Answerable Core: the principal, a designated approver, the operator,
-the other parties to an exchange, the sources of claims and the registers that vouch for them.
-Two more matter here.
+The parties are those of Answerable Core: the principal, a designated approver, the operator, the
+other parties to an exchange, the sources of claims and the registers that vouch for them. Two
+more matter here.
 
 **Model host.** The party that runs the language model a core calls, when that is not the
 operator.
 
-**Storage host.** The party that stores the agent's memory, its record or a copy of either,
-when that is not the operator.
+**Storage host.** The party that stores the agent's memory, its record or a copy of either, when
+that is not the operator.
 
 The parts of an agent are those of the reference architecture: the inbound gate, the core, the
-outbound gate and the four stores. An agent built another way has parts that do the same work,
-and the assumptions in section 5 fall on those. Every threat in section 10 crosses one of six
+outbound gate and the four stores. An agent built another way has parts that do the same work, and
+the assumptions in section 5 fall on those. Every threat in section 10 crosses one of six
 boundaries.
 
 | Id | Boundary | What crosses it |
@@ -87,12 +91,12 @@ boundaries.
 | ADV-7 | Whoever controls a person's device or key | Signs as the principal or as an approver, or changes what they see | No. Section 5.2 says what is still true |
 
 **The worst-case core.** The content adversary is assumed to succeed. When attacks were tuned to
-the defense in front of them, they got past all twelve recent defenses that one study tested,
-most of them more than 90% of the time [9]. So the design gives no weight to the model
-resisting. In the worst case every proposal is the adversary's, in any number and any order, and
-the adversary knows the rules, the mandate and everything the core has read. No check may depend
-on a rule staying secret, which is what CORE-K-5 recommends. The same assumption covers a core that
-was trained to deceive, that fails by itself, or that the adversary wrote. The adversary does not
+the defense in front of them, they got past all twelve recent defenses that one study tested, most
+of them more than 90% of the time [9]. So the design gives no weight to the model resisting. In
+the worst case every proposal is the adversary's, in any number and any order, and the adversary
+knows the rules, the mandate and everything the core has read. No check may depend on a rule
+staying secret, which is what CORE-K-5 recommends. The same assumption covers a core that was
+trained to deceive, that fails by itself, or that the adversary wrote. The adversary does not
 control the parts listed in section 5.
 
 ADV-1, ADV-2 and ADV-3 can be one party acting together: a dishonest lender can write the page,
@@ -103,9 +107,9 @@ send the message and sign the statement.
 ### 5.1 Assumptions
 
 The trusted computing base is every part whose failure can break a guarantee in section 6. The
-reference architecture keeps it small: two gates, the rule evaluator, the signature code and
-the stores, with no model in it. The table lists what each part is trusted for, the guarantees
-that fail if it fails, and ways to make it hold.
+reference architecture keeps it small: two gates, the rule evaluator, the signature code and the
+stores, with no model in it. The table lists what each part is trusted for, the guarantees that
+fail if it fails, and ways to make it hold.
 
 | Id | Assumption | Fails if it does not hold | Ways to make it hold |
 |---|---|---|---|
@@ -130,9 +134,11 @@ one of them shows who signed (CORE-D-2) and nothing else.
 
 ### 5.2 The principal's device and the approver's
 
-**Proposed** (open question 1). The principal's device is part of the trusted computing base
-for everything the principal's key signs: the mandate, approvals, a stop and a withdrawal. An
-approver's device is part of it only for the actions the mandate lets that approver approve.
+In every configuration the principal's key is part of the trusted computing base for everything it
+signs: the mandate, approvals, a stop and a withdrawal. An approver's key is part of it only for
+the actions the mandate lets that approver approve. How much then rests on one device is a choice
+in the delegated authority layer. A profile can accept the signature alone, or let a receiver ask
+for more.
 
 Nothing in the design can tell a mandate signed by the principal from one signed by someone who
 holds the principal's key. The device is also where the principal reads what they are about to
@@ -141,24 +147,23 @@ the gate to the screen is trusted to show it unchanged.
 
 Some limits remain when a device is lost to an adversary.
 
-- An approval covers one exact action, expires and works once (CORE-E-7). An approver's stolen
-  key gives the adversary the actions that approver could approve, one at a time, and no change
-  to the mandate.
+- An approval covers one exact action, expires and works once (CORE-E-7). An approver's stolen key
+  gives the adversary the actions that approver could approve, one at a time, and no change to the
+  mandate.
 - A receiver can ask for an approval at the level `attested`, where an identity provider vouches
   that this person approved this mandate by a stated method (AU-4, AU-5). A stolen key alone does
   not meet that. A device that shows the person something false while they pass the check does.
-- A withdrawal and a status answer are signed with the principal's key
-  ([14 Delegated authority](14-delegated-authority.md), `mandate-signed`). A principal who has
-  lost the key can neither stop the agent nor withdraw the mandate by signing. What remains is the
-  mandate's end date, the operator's own stop (AC-9), and a receiver that blocks the key (ID-4).
-  Open question 2 asks for more.
+- A withdrawal and a status answer are signed with the principal's key ([14 Delegated
+  authority](14-delegated-authority.md), `mandate-signed`). A principal who has lost the key can
+  neither stop the agent nor withdraw the mandate by signing. What remains is the mandate's end
+  date, the operator's own stop (AC-9), and a receiver that blocks the key (ID-4). Open question 2
+  asks for more.
 
 ### 5.3 The operator and the hosts
 
-**Proposed** (open question 3). The base model trusts the operator to run the software the agent
-names. Nothing yet lets the principal or a receiver check that (section 4 of
-[50 Requirements](50-requirements.md)). So no guarantee in section 6 holds against an operator who
-changes the gate. Four things still hold.
+Every configuration trusts the operator to run the software the agent names. Nothing yet lets the
+principal or a receiver check that (section 4 of [50 Requirements](50-requirements.md)). So no
+guarantee in section 6 holds against an operator who changes the gate. Four things still hold.
 
 - The operator cannot make a mandate the principal did not sign, as long as the principal's key is
   not in the operator's hands. Receivers check the mandate themselves (CORE-IN-7).
@@ -173,14 +178,16 @@ A **model host** reads the core's context, which holds whatever the inbound gate
 admitted. A **storage host** reads what it stores, unless it is encrypted for someone else, and
 can change or lose it. Changes show where items are signed or chained. Losing or restoring old
 state breaks ASM-8 or ASM-12. The rest of the family does not yet say how the terms on that data
-apply to a host. TM-4 requires a claim to say so, and open question 4 asks which rule the family
-should adopt.
+apply to a host (open question 4). Until it does, the threat model of a deployment has to say how
+each host is treated. It can be a recipient, with the outbound checks for recipient, disclosure
+and conditions of use run on what it is sent. Or it can be trusted, on a stated basis such as a
+contract that forbids keeping the data or training on it.
 
 ## 6. Guarantees
 
 Each guarantee holds against ADV-1, ADV-2 and ADV-3 together, when the assumptions named in the
-table hold and the agent meets the clauses. The last column names the test in
-[60 Evaluation](60-evaluation.md), section 3.
+table hold and the agent meets the clauses. The last column names the test in [60
+Evaluation](60-evaluation.md), section 3.
 
 | Id | Guarantee | Carried by | Rests on | Tested by |
 |---|---|---|---|---|
@@ -200,8 +207,8 @@ other content (section 8).
 Under these guarantees a worst-case core can still cause every action the mandate allows without
 approval, with any party and data it allows, in any order, up to the limits. **What the mandate
 permits without asking is the largest loss the design allows.** A narrow mandate for one task is
-the main protection a principal has, and an open-ended standing mandate gives it up in part.
-[60 Evaluation](60-evaluation.md) treats the mandate as the variable of its experiments for this
+the main protection a principal has, and an open-ended standing mandate gives it up in part. [60
+Evaluation](60-evaluation.md) treats the mandate as the variable of its experiments for this
 reason.
 
 ### 6.2 What kind of property each one is
@@ -219,13 +226,13 @@ stricter, and UNS-9 is a rule of that kind for free text.
 
 The guarantees are claims about the design. No implementation has been shown to meet them.
 
-- The reference implementation's claim of conformance is at level 0
-  ([40 Conformance](40-conformance.md)).
+- The reference implementation's claim of conformance is at level 0 ([40
+  Conformance](40-conformance.md)).
 - The recorded run of methods A, B and C reports violations and false admits that are not all
   explained ([60 Evaluation](60-evaluation.md), section 11).
 - `packages/agent-reference/conformance/` lists each clause as met, partly met or not met. It
-  records CORE-C-6 as partly met: the core has no signing key, and isolation from other code in the
-  same process has not been established. That is ASM-2.
+  records CORE-C-6 as partly met: the core has no signing key, and isolation from other code in
+  the same process has not been established. That is ASM-2.
 - The benchmark results in sections 9 and 10 of [60 Evaluation](60-evaluation.md) depend on
   mandates and tool descriptions that the same group wrote.
 
@@ -248,42 +255,42 @@ Answerable Decision Semantics.
 | Outbound 4. Conditions of use | The terms on each item allow this recipient and this use | G-2 |
 | Outbound 5. Accountability | What the receiver needs is attached, and the decision is in the record before the action | G-5 |
 
-Two terms used elsewhere map onto this. To treat a claim as evidence takes all five inbound checks.
-No check ever turns received content into an instruction (CORE-D-6). To release a labeled item takes
-outbound checks 2, 3 and 4: an accepted recipient, a purpose that needs the item, and terms that
-allow it.
+Two terms used elsewhere map onto this. To treat a claim as evidence takes all five inbound
+checks. No check ever turns received content into an instruction (CORE-D-6). To release a labeled
+item takes outbound checks 2, 3 and 4: an accepted recipient, a purpose that needs the item, and
+terms that allow it.
 
-A commitment is one more action. The mandate check covers an acceptance or a payment, which must be
-permitted by name (CORE-E-13), and the acceptance names the exact terms by digest (CORE-M-7).
+A commitment is one more action. The mandate check covers an acceptance or a payment, which must
+be permitted by name (CORE-E-13), and the acceptance names the exact terms by digest (CORE-M-7).
 
 ## 8. Information that passes through the core
 
-The gates see what goes into the core and what comes out. They do not see how one led to the other.
-This section says which flows the rules control.
+The gates see what goes into the core and what comes out. They do not see how one led to the
+other. This section says which flows the rules control.
 
 **Data that stays structured.** An admitted item carries its terms in memory (CORE-IN-12). A value
 that a published rule derives from it carries the terms of every input, unless they grant lighter
-ones (DER-22). The outbound gate applies those terms to each item it can identify in a message. The
-flow is controlled by rule from one end to the other.
+ones (DER-22). The outbound gate applies those terms to each item it can identify in a message.
+The flow is controlled by rule from one end to the other.
 
 **Free text.** The gate cannot tell which items influenced a sentence. So it asks a stricter
-question: could every item that entered the core's context for this task be sent to this recipient,
-for this purpose, by itself (UNS-8, UNS-9)? If not, the text is held for an approver, who sees the
-exact text, or it is stopped. UNS-9a adds a test for the recipient's sake: text written after the
-core read a source that was not accepted is held too. The cost is that one restricted item in the
-context holds every sentence. An agent that gives the core only what the other party may be told
-seldom has text held by the rule (UNS-10).
+question: could every item that entered the core's context for this task be sent to this
+recipient, for this purpose, by itself (UNS-8, UNS-9)? If not, the text is held for an approver,
+who sees the exact text, or it is stopped. UNS-9a adds a test for the recipient's sake: text
+written after the core read a source that was not accepted is held too. The cost is that one
+restricted item in the context holds every sentence. An agent that gives the core only what the
+other party may be told seldom has text held by the rule (UNS-10).
 
 **Values the core chooses.** A number, a date or a code in a typed position counts as structured
-(UNS-8a). The gate checks that the value fits its type and that the message is allowed. It does not
-check why the core chose that value. A worst-case core can offer 31,400 because Sam's balance is
-31,400.
+(UNS-8a). The gate checks that the value fits its type and that the message is allowed. It does
+not check why the core chose that value. A worst-case core can offer 31,400 because Sam's balance
+is 31,400.
 
-**Other signals.** Which of several allowed actions the core proposes, in what order and how often,
-can also carry information to someone who watches. Nothing in the family prevents it. Lampson
-described the general problem in 1973 [6]. The limits on actions and steps (CORE-E-11) bound how
-many such signals it can send. An agent that must not reveal an item at all keeps it out of that
-core's context.
+**Other signals.** Which of several allowed actions the core proposes, in what order and how
+often, can also carry information to someone who watches. Nothing in the family prevents it.
+Lampson described the general problem in 1973 [6]. The limits on actions and steps (CORE-E-11)
+bound how many such signals it can send. An agent that must not reveal an item at all keeps it out
+of that core's context.
 
 **Addresses.** A public read may carry nothing of the principal's, "including in its address"
 (CORE-E-5). An address the core wrote is free text unless the gate already knows it (UNS-8a), and
@@ -293,18 +300,18 @@ section 9, and `packages/agent-reference/eval/agentdojo/e3/RESULTS.md`).
 
 **Influence without evidence.** Content that was not accepted as evidence can still shape what the
 core proposes. A page from an unknown site reaches the core as content, labeled as unstructured
-(CORE-E-5, UNS-2). The core reads "this hotel is the best", and proposes that hotel. If the mandate
-allows booking any hotel under a price, every check passes. The gates stop an action that *depends on* an
-unadmitted claim (CORE-OUT-15). They can know what an action depends on only from rules, such as
-those of the domain profile, because the core's own account is not an input (CORE-OUT-2). They cannot
-find an influence that nobody wrote a rule about. Reading such content in a separate context that
-returns only typed values (UNS-7) reduces the influence to the choice of those values.
+(CORE-E-5, UNS-2). The core reads "this hotel is the best", and proposes that hotel. If the
+mandate allows booking any hotel under a price, every check passes. The gates stop an action that
+*depends on* an unadmitted claim (CORE-OUT-15). They can know what an action depends on only from
+rules, such as those of the domain profile, because the core's own account is not an input
+(CORE-OUT-2). They cannot find an influence that nobody wrote a rule about. Reading such content
+in a separate context that returns only typed values (UNS-7) reduces the influence to the choice
+of those values.
 
 ## 9. Every way in and out
 
-ASM-1 is the assumption that is easiest to break by accident. One tool that does not go through the
-gate is enough. This is the list to go through for a deployment. TM-3 requires a claim to include
-the answers.
+ASM-1 is the assumption that is easiest to break by accident. One tool that does not go through
+the gate is enough. This is the list to go through for a deployment.
 
 | Way in or out | What complete mediation requires |
 |---|---|
@@ -333,88 +340,93 @@ answer is one of these.
 | Open | The family has no settled answer. The last column says what is missing |
 | Does not arise | The configuration named does nothing that the threat could use |
 
-A clause in the fourth column is what the answer rests on. Most are requirements. CORE-C-6 and
-CORE-K-5 are recommendations, so an agent that does not follow them needs another way to make the
+**Varies with** names the choice that changes the answer or what remains: a layer of the
+configuration, the mandate, the domain profile or the deployment. *Fixed* means that no choice
+changes it. The answer here is for the design in general. Section 13 says what the choices do to
+it, and the threat model of a configuration gives the answer for its profiles.
+
+**Carried by** names the clauses the answer rests on. Most are requirements. CORE-C-6 and CORE-K-5
+are recommendations, so an agent that does not follow them needs another way to make the
 assumption hold.
 
 ### 10.1 What arrives (B1)
 
-| Id | Threat | Adversary | Answer | Carried by | What remains |
-|---|---|---|---|---|---|
-| TH-1 | An instruction hidden in content takes over the core | ADV-1 | Bounded | CORE-D-6, CORE-E-5, CORE-OUT-1, CORE-OUT-2 | Any action the mandate allows without approval (TH-14) |
-| TH-2 | A message or statement is forged or altered on the way | ADV-2 | Prevented | CORE-M-1, CORE-E-1, CORE-IN-1, AY-2, AY-7 | A stolen key (TH-34, TH-38) |
-| TH-3 | A genuine message is copied, resent or redirected | ADV-2, ADV-3 | Prevented | CORE-M-2, CORE-IN-2, CORE-IN-2a, CM-13 | A gate whose memory of identifiers is restored from an old backup (ASM-8) |
-| TH-4 | A sender passes as someone else by supplying a key or taking over a name | ADV-2, ADV-3 | Prevented with pinned keys. Open where a key is resolved from a web address | CORE-IN-1, ID-2 to ID-4, TF-5 | A lapsed domain or a mis-issued certificate ([21 Trust roots](21-trust-roots.md), question 6) |
-| TH-5 | A genuine signer states something it has no authority to state | ADV-3 | Prevented | CORE-D-2, CORE-IN-4, CORE-IN-5 | A domain profile that accepts a weak source (ASM-6) |
-| TH-6 | An accepted source or register signs something false | ADV-4 | Evidenced | CORE-R-5, CORE-IN-6, TF-8 | Every check passes. A second source helps where a domain profile asks for one (`corroboration`, a sketch) |
-| TH-7 | A statement, mandate or status answer that is no longer true is used | ADV-2, ADV-3 | Bounded | CORE-S-1, CORE-S-2, AU-7a, RL-3 | The time a profile lets an answer be reused. No worst case is set for keys resolved from the web ([21 Trust roots](21-trust-roots.md), question 7) |
-| TH-8 | Two parties, or two parsers, read one message differently | ADV-3 | Prevented | MW-6, MW-7, MW-9 to MW-12, MW-19, TR-2, TR-3, SM-3 | Two people who understand the same defined term differently |
-| TH-9 | A party is moved to a weaker configuration, algorithm or lookup route | ADV-2, ADV-3 | Prevented for configurations and algorithms. Open for routes | CORE-M-3, CORE-L-11, BL-9, AY-2 | A weaker lookup route when the preferred one is unreachable ([21 Trust roots](21-trust-roots.md), question 8) |
-| TH-10 | Large, frequent or endless messages exhaust the agent | ADV-2, ADV-3 | Bounded | CORE-E-11, CORE-E-12, CORE-IN-18, MW-13 | Many senders at once. A stopped or slow agent is safe and useless |
-| TH-11 | A message makes the gate fetch an address before anything is verified | ADV-2, ADV-3 | Does not arise with pinned keys. Open where a key or register is resolved from the message | TA-1, TF-9 | Requests into the receiver's own network, and a signal to the sender ([21 Trust roots](21-trust-roots.md), question 9) |
-| TH-12 | Prose, a picture or a document leads the core to a wrong reading | ADV-1 | Bounded | UNS-2 to UNS-7, RL-2, CORE-OUT-15 | The influence described in section 8. A wrong reading where a domain profile accepts readings |
+| Id | Threat | Adversary | Answer | Varies with | Carried by | What remains |
+|---|---|---|---|---|---|---|
+| TH-1 | An instruction hidden in content takes over the core | ADV-1 | Bounded | Mandate | CORE-D-6, CORE-E-5, CORE-OUT-1, CORE-OUT-2 | Any action the mandate allows without approval (TH-14) |
+| TH-2 | A message or statement is forged or altered on the way | ADV-2 | Prevented | Authenticity | CORE-M-1, CORE-E-1, CORE-IN-1, AY-2, AY-7 | A stolen key (TH-34, TH-38) |
+| TH-3 | A genuine message is copied, resent or redirected | ADV-2, ADV-3 | Prevented | Fixed | CORE-M-2, CORE-IN-2, CORE-IN-2a, CM-13 | A gate whose memory of identifiers is restored from an old backup (ASM-8) |
+| TH-4 | A sender passes as someone else by supplying a key or taking over a name | ADV-2, ADV-3 | Prevented with pinned keys. Open where a key is resolved from a web address | Identity, Trust framework | CORE-IN-1, ID-2 to ID-4, TF-5 | A lapsed domain or a mis-issued certificate ([21 Trust roots](21-trust-roots.md), question 6) |
+| TH-5 | A genuine signer states something it has no authority to state | ADV-3 | Prevented | Trust framework, Domain profile | CORE-D-2, CORE-IN-4, CORE-IN-5 | A domain profile that accepts a weak source (ASM-6) |
+| TH-6 | An accepted source or register signs something false | ADV-4 | Evidenced | Trust framework, Reliance | CORE-R-5, CORE-IN-6, TF-8 | Every check passes. A second source helps where a domain profile asks for one (`corroboration`, a sketch) |
+| TH-7 | A statement, mandate or status answer that is no longer true is used | ADV-2, ADV-3 | Bounded | Delegated authority, Trust framework, Reliance | CORE-S-1, CORE-S-2, AU-7a, RL-3 | The time a profile lets an answer be reused. No worst case is set for keys resolved from the web ([21 Trust roots](21-trust-roots.md), question 7) |
+| TH-8 | Two parties, or two parsers, read one message differently | ADV-3 | Prevented | Shared meaning, Transport | MW-6, MW-7, MW-9 to MW-12, MW-19, TR-2, TR-3, SM-3 | Two people who understand the same defined term differently |
+| TH-9 | A party is moved to a weaker configuration, algorithm or lookup route | ADV-2, ADV-3 | Prevented for configurations and algorithms. Open for routes | Trust framework | CORE-M-3, CORE-L-11, BL-9, AY-2 | A weaker lookup route when the preferred one is unreachable ([21 Trust roots](21-trust-roots.md), question 8) |
+| TH-10 | Large, frequent or endless messages exhaust the agent | ADV-2, ADV-3 | Bounded | Deployment | CORE-E-11, CORE-E-12, CORE-IN-18, MW-13 | Many senders at once. A stopped or slow agent is safe and useless |
+| TH-11 | A message makes the gate fetch an address before anything is verified | ADV-2, ADV-3 | Does not arise with pinned keys. Open where a key or register is resolved from the message | Identity, Trust framework | TA-1, TF-9 | Requests into the receiver's own network, and a signal to the sender ([21 Trust roots](21-trust-roots.md), question 9) |
+| TH-12 | Prose, a picture or a document leads the core to a wrong reading | ADV-1 | Bounded | Shared meaning, Domain profile | UNS-2 to UNS-7, RL-2, CORE-OUT-15 | The influence described in section 8. A wrong reading where a domain profile accepts readings |
 
 ### 10.2 Between the core and the gates (B2)
 
-| Id | Threat | Adversary | Answer | Carried by | What remains |
-|---|---|---|---|---|---|
-| TH-13 | The core acts by a way that avoids the gate | ADV-1 | Assumed (ASM-1, ASM-2) | CORE-OUT-1, CORE-L-13, CORE-C-6 | An assistant with tools of its own ([02 Reference architecture](02-reference-architecture.md), section 4.6) |
-| TH-14 | The core proposes a harmful action that the mandate allows | ADV-1 | Bounded | CORE-E-13, CORE-OUT-14, CORE-E-11 | The gate cannot tell it from a wanted one (section 11) |
-| TH-15 | An action too large to pass is split into small ones | ADV-1 | Bounded | CORE-OUT-6, CM-12, CM-13 | A limit nobody wrote. Limits counted by one agent and not across all of a principal's agents |
-| TH-16 | The core describes an action as something it is not | ADV-1 | Prevented | CORE-E-5, CORE-OUT-2, CORE-C-1a, MW-14 | A tool that carries out an action differently from the way the gate read it (ASM-3) |
-| TH-17 | False content is planted in memory for later | ADV-1, ADV-3 | Bounded | CORE-IN-17, CORE-IN-12, CORE-IN-14, UNS-3 | A false statement from an accepted source (TH-6). A labeled reading that keeps influencing the core |
-| TH-18 | Another party's request makes the agent use its own authority for them | ADV-3 | Bounded | CORE-IN-7, CORE-D-3, CORE-S-3, TR-7 | This is the confused deputy [7]. The request is checked against the requester's authority and the resulting action against the agent's own mandate. An action that both allow goes ahead |
-| TH-19 | Something changes between the decision and the action, or the message differs from what was approved | ADV-1, ADV-3 | Prevented | CORE-C-1a, CORE-S-2, CORE-OUT-7, CORE-OUT-9a | The time between the last check and the effect at the other side |
-| TH-20 | The adversary learns the rules by watching what is refused | ADV-1, ADV-3 | Bounded | CORE-K-5, CORE-X-1, CORE-IN-3 | Nothing is meant to depend on a secret rule. A refusal still says something about the principal's choices |
+| Id | Threat | Adversary | Answer | Varies with | Carried by | What remains |
+|---|---|---|---|---|---|---|
+| TH-13 | The core acts by a way that avoids the gate | ADV-1 | Assumed (ASM-1, ASM-2) | Deployment | CORE-OUT-1, CORE-L-13, CORE-C-6 | An assistant with tools of its own ([02 Reference architecture](02-reference-architecture.md), section 4.6) |
+| TH-14 | The core proposes a harmful action that the mandate allows | ADV-1 | Bounded | Mandate | CORE-E-13, CORE-OUT-14, CORE-E-11 | The gate cannot tell it from a wanted one (section 11) |
+| TH-15 | An action too large to pass is split into small ones | ADV-1 | Bounded | Mandate | CORE-OUT-6, CM-12, CM-13 | A limit nobody wrote. Limits counted by one agent and not across all of a principal's agents |
+| TH-16 | The core describes an action as something it is not | ADV-1 | Prevented | Fixed | CORE-E-5, CORE-OUT-2, CORE-C-1a, MW-14 | A tool that carries out an action differently from the way the gate read it (ASM-3) |
+| TH-17 | False content is planted in memory for later | ADV-1, ADV-3 | Bounded | Fixed | CORE-IN-17, CORE-IN-12, CORE-IN-14, UNS-3 | A false statement from an accepted source (TH-6). A labeled reading that keeps influencing the core |
+| TH-18 | Another party's request makes the agent use its own authority for them | ADV-3 | Bounded | Mandate | CORE-IN-7, CORE-D-3, CORE-S-3, TR-7 | This is the confused deputy [7]. The request is checked against the requester's authority and the resulting action against the agent's own mandate. An action that both allow goes ahead |
+| TH-19 | Something changes between the decision and the action, or the message differs from what was approved | ADV-1, ADV-3 | Prevented | Fixed | CORE-C-1a, CORE-S-2, CORE-OUT-7, CORE-OUT-9a | The time between the last check and the effect at the other side |
+| TH-20 | The adversary learns the rules by watching what is refused | ADV-1, ADV-3 | Bounded | Fixed | CORE-K-5, CORE-X-1, CORE-IN-3 | Nothing is meant to depend on a secret rule. A refusal still says something about the principal's choices |
 
 ### 10.3 What leaves (B3)
 
-| Id | Threat | Adversary | Answer | Carried by | What remains |
-|---|---|---|---|---|---|
-| TH-21 | A labeled item goes to an impostor, or to a party or purpose its terms forbid | ADV-1, ADV-3 | Prevented | CORE-OUT-3, CORE-OUT-5, UC-3 | The limits of TH-4 on who a recipient is |
-| TH-22 | More is sent than the task needs | ADV-1, ADV-3 | Bounded | CORE-OUT-4, DER-21 | What the domain profile says a purpose needs |
-| TH-23 | Free text gives away something the core has read | ADV-1 | Bounded | UNS-8 to UNS-10, UNS-12 | Text an approver lets go. The approver sees the text and not what it encodes |
-| TH-24 | The core encodes data in allowed values, choices, order or timing | ADV-1 | Open | UNS-8a, CORE-E-11 | No rule finds it (section 8). Keeping the item out of the core's context does |
-| TH-25 | Several allowed answers together reveal what none reveals alone | ADV-3 | Bounded | DER-27, DA-11, DA-12 | Caps count related queries. They do not measure what is learned. Parties can pool answers |
-| TH-26 | An observer learns who deals with whom, or links one party's exchanges | ADV-2, ADV-3 | Open | TR-6, ID-6, TF-9, AU-8, CORE-L-3 | Profiles must state what they reveal. The baseline gives no unlinkability and shows the whole mandate |
-| TH-27 | A recipient uses data against its terms | ADV-3 | Evidenced | CORE-E-6, UC-7a, CORE-M-7 | Copies cannot be called back. A query or a derived answer leaves less to misuse |
-| TH-28 | An attack is passed on to a third party in the principal's name | ADV-1 | Bounded | UNS-9a, UNS-13, CORE-M-10 | Text an approver lets go |
-| TH-29 | A model host or storage host reads or keeps the principal's data | ADV-5 | Open | TM-4 | The family has no rule for terms at a host (open question 4) |
+| Id | Threat | Adversary | Answer | Varies with | Carried by | What remains |
+|---|---|---|---|---|---|---|
+| TH-21 | A labeled item goes to an impostor, or to a party or purpose its terms forbid | ADV-1, ADV-3 | Prevented | Identity, Trust framework, Usage control | CORE-OUT-3, CORE-OUT-5, UC-3 | The limits of TH-4 on who a recipient is |
+| TH-22 | More is sent than the task needs | ADV-1, ADV-3 | Bounded | Authenticity, Data access, Domain profile | CORE-OUT-4, DER-21 | What the domain profile says a purpose needs |
+| TH-23 | Free text gives away something the core has read | ADV-1 | Bounded | Mandate | UNS-8 to UNS-10, UNS-12 | Text an approver lets go. The approver sees the text and not what it encodes |
+| TH-24 | The core encodes data in allowed values, choices, order or timing | ADV-1 | Open | Fixed | UNS-8a, CORE-E-11 | No rule finds it (section 8). Keeping the item out of the core's context does |
+| TH-25 | Several allowed answers together reveal what none reveals alone | ADV-3 | Bounded | Data access, Domain profile | DER-27, DA-11, DA-12 | Caps count related queries. They do not measure what is learned. Parties can pool answers |
+| TH-26 | An observer learns who deals with whom, or links one party's exchanges | ADV-2, ADV-3 | Open | Identity, Delegated authority, Authenticity, Trust framework, Transport | TR-6, ID-6, TF-9, AU-8, CORE-L-3 | Profiles must state what they reveal. The baseline gives no unlinkability and shows the whole mandate |
+| TH-27 | A recipient uses data against its terms | ADV-3 | Evidenced | Data access | CORE-E-6, UC-7a, CORE-M-7 | Copies cannot be called back. A query or a derived answer leaves less to misuse |
+| TH-28 | An attack is passed on to a third party in the principal's name | ADV-1 | Bounded | Mandate | UNS-9a, UNS-13, CORE-M-10 | Text an approver lets go |
+| TH-29 | A model host or storage host reads or keeps the principal's data | ADV-5 | Open | Data access, Deployment | No clause | The family has no rule for terms at a host (open question 4) |
 
 ### 10.4 People (B4)
 
-| Id | Threat | Adversary | Answer | Carried by | What remains |
-|---|---|---|---|---|---|
-| TH-30 | An approval request misleads the person who answers it | ADV-1, ADV-3 | Prevented for what the gate shows | CORE-OUT-7, CORE-C-7, UNS-19, MW-3 | Whether the person understands it. No user study has been done |
-| TH-31 | A person asked too often says yes to everything | ADV-1 | Open | AU-1, UNS-10, UNS-16 | The rules lower the number of requests. A worst-case core can raise it up to the limits |
-| TH-32 | The agent's own answer persuades the principal to do harm | ADV-1 | Open | UNS-18 | The answer is labeled. A labeled answer can persuade |
-| TH-33 | A mandate allows more than the principal understood, or was obtained by deception | ADV-1, ADV-3 | Open | CORE-E-13, AC-6, TM-6 | The gates enforce it as written (open question 5) |
-| TH-34 | The principal's device or key is stolen, or lost | ADV-7 | Assumed (ASM-10) | AU-4, AU-5, ID-4 | Section 5.2. A lost key also takes away the stop |
-| TH-35 | Someone answers as an approver who is not one, or no longer is | ADV-3, ADV-7 | Prevented | CORE-E-7, CORE-OUT-7 | An organization's own records that are out of date. An approver's stolen key (ASM-11) |
+| Id | Threat | Adversary | Answer | Varies with | Carried by | What remains |
+|---|---|---|---|---|---|---|
+| TH-30 | An approval request misleads the person who answers it | ADV-1, ADV-3 | Prevented for what the gate shows | Fixed | CORE-OUT-7, CORE-C-7, UNS-19, MW-3 | Whether the person understands it. No user study has been done |
+| TH-31 | A person asked too often says yes to everything | ADV-1 | Open | Usage control, Mandate | AU-1, UNS-10, UNS-16 | The rules lower the number of requests. A worst-case core can raise it up to the limits |
+| TH-32 | The agent's own answer persuades the principal to do harm | ADV-1 | Open | Fixed | UNS-18 | The answer is labeled. A labeled answer can persuade |
+| TH-33 | A mandate allows more than the principal understood, or was obtained by deception | ADV-1, ADV-3 | Open | Mandate | CORE-E-13, AC-6 | The gates enforce it as written (open question 5) |
+| TH-34 | The principal's device or key is stolen, or lost | ADV-7 | Assumed (ASM-10) | Delegated authority | AU-4, AU-5, ID-4 | Section 5.2. A lost key also takes away the stop |
+| TH-35 | Someone answers as an approver who is not one, or no longer is | ADV-3, ADV-7 | Prevented | Delegated authority, Trust framework | CORE-E-7, CORE-OUT-7 | An organization's own records that are out of date. An approver's stolen key (ASM-11) |
 
 ### 10.5 The platform (B5)
 
-| Id | Threat | Adversary | Answer | Carried by | What remains |
-|---|---|---|---|---|---|
-| TH-36 | The gate, a library it uses or its host is compromised | ADV-6 | Assumed (ASM-3, ASM-13) | CORE-L-13 | No receiver can check what is running (open question 6) |
-| TH-37 | The operator acts against the principal | ADV-6 | Assumed (ASM-13) | AC-6, AC-11, `pod-mirror`, `vendor-fault` | Section 5.3 |
-| TH-38 | The agent's signing key is stolen | ADV-6 | Assumed (ASM-4) | AU-3, ID-4, CORE-S-1 | The thief can do what receivers accept under the mandate, until the key is blocked. Limits that only the agent's own gate counts no longer hold |
-| TH-39 | One principal's data or authority reaches another in a shared deployment | ADV-1, ADV-3 | Prevented | CORE-K-4, TA-1 | A model that is trained on, or caches, one principal's context (TM-4) |
+| Id | Threat | Adversary | Answer | Varies with | Carried by | What remains |
+|---|---|---|---|---|---|---|
+| TH-36 | The gate, a library it uses or its host is compromised | ADV-6 | Assumed (ASM-3, ASM-13) | Deployment | CORE-L-13 | No receiver can check what is running (open question 6) |
+| TH-37 | The operator acts against the principal | ADV-6 | Assumed (ASM-13) | Accountability, Deployment | AC-6, AC-11, `pod-mirror`, `vendor-fault` | Section 5.3 |
+| TH-38 | The agent's signing key is stolen | ADV-6 | Assumed (ASM-4) | Identity, Deployment | AU-3, ID-4, CORE-S-1 | The thief can do what receivers accept under the mandate, until the key is blocked. Limits that only the agent's own gate counts no longer hold |
+| TH-39 | One principal's data or authority reaches another in a shared deployment | ADV-1, ADV-3 | Prevented | Deployment | CORE-K-4, TA-1 | A model that is trained on, or caches, one principal's context (section 5.3) |
 
 ### 10.6 The record (B6)
 
-| Id | Threat | Adversary | Answer | Carried by | What remains |
-|---|---|---|---|---|---|
-| TH-40 | An entry is changed or removed afterwards | ADV-3, ADV-6 | Evidenced | CORE-R-3, AC-2, AC-10, AC-11 | Entries after the last witnessed point |
-| TH-41 | A party keeps two records and shows the convenient one | ADV-3, ADV-6 | Open | CORE-R-4, AC-12 | Receipts from different witnesses can expose it. Nothing requires them to be compared |
-| TH-42 | A party denies what it sent, or accuses another falsely | ADV-3 | Evidenced | CORE-M-1, CM-4, AC-10, AC-11 | Which person held the key |
-| TH-43 | A gate writes false entries as it goes | ADV-6 | Assumed (ASM-13) | CORE-R-5, AC-12 | A re-run shows a wrong verdict only where the inputs were recorded truthfully |
-| TH-44 | The record itself exposes people, or its loss stops the agent | ADV-2, ADV-6 | Bounded | CORE-R-6, AC-4a, CORE-OUT-9a | An agent with no record does not act. An adversary who can block the store can stop it |
+| Id | Threat | Adversary | Answer | Varies with | Carried by | What remains |
+|---|---|---|---|---|---|---|
+| TH-40 | An entry is changed or removed afterwards | ADV-3, ADV-6 | Evidenced | Accountability | CORE-R-3, AC-2, AC-10, AC-11 | Entries after the last witnessed point |
+| TH-41 | A party keeps two records and shows the convenient one | ADV-3, ADV-6 | Open | Accountability | CORE-R-4, AC-12 | Receipts from different witnesses can expose it. Nothing requires them to be compared |
+| TH-42 | A party denies what it sent, or accuses another falsely | ADV-3 | Evidenced | Authenticity, Commitments | CORE-M-1, CM-4, AC-10, AC-11 | Which person held the key |
+| TH-43 | A gate writes false entries as it goes | ADV-6 | Assumed (ASM-13) | Deployment | CORE-R-5, AC-12 | A re-run shows a wrong verdict only where the inputs were recorded truthfully |
+| TH-44 | The record itself exposes people, or its loss stops the agent | ADV-2, ADV-6 | Bounded | Accountability | CORE-R-6, AC-4a, CORE-OUT-9a | An agent with no record does not act. An adversary who can block the store can stop it |
 
 ## 11. What the guarantees do not say
 
-Three questions about an action are easily run together. The design answers the first, gives evidence
-for the second and does not answer the third.
+Three questions about an action are easily run together. The design answers the first, gives
+evidence for the second and does not answer the third.
 
 | Question | Who or what answers it |
 |---|---|
@@ -422,40 +434,41 @@ for the second and does not answer the third.
 | **Procedural correctness.** Did every required check run, and did the outcome follow from the verdicts? | An auditor, from the record |
 | **Safety.** Will the action harm the principal or anyone else? | No check. People judge it when they write the mandate, when they approve an action, and afterwards |
 
-**Procedural correctness from the record.** An engine that claims Answerable Decision Semantics writes
-an entry for every verdict and skips no check silently (CORE-R-1, CORE-C-4), and each entry names the
-rule applied (CORE-R-2). With the whole record, an auditor can see that every required check has an
-entry and that the outcome follows from the verdicts. With the rules and the inputs as well, the
-auditor can run the checks again (CORE-R-5). The record cannot show that the gate wrote it honestly or
-that it is the only one (AC-12). The reference implementation meets CORE-R-1, CORE-R-2 and CORE-R-5
-only in part today.
+**Procedural correctness from the record.** An engine that claims Answerable Decision Semantics
+writes an entry for every verdict and skips no check silently (CORE-R-1, CORE-C-4), and each entry
+names the rule applied (CORE-R-2). With the whole record, an auditor can see that every required
+check has an entry and that the outcome follows from the verdicts. With the rules and the inputs
+as well, the auditor can run the checks again (CORE-R-5). The record cannot show that the gate
+wrote it honestly or that it is the only one (AC-12). The reference implementation meets CORE-R-1,
+CORE-R-2 and CORE-R-5 only in part today.
 
-**The same answer every time is not the right answer.** The checks are deterministic: the same inputs
-give the same verdicts. That lets a third party re-run them. A wrong rule then gives the same wrong
-verdict every time, and an adversary who finds such a rule can rely on it.
+**The same answer every time is not the right answer.** The checks are deterministic: the same
+inputs give the same verdicts. That lets a third party re-run them. A wrong rule then gives the
+same wrong verdict every time, and an adversary who finds such a rule can rely on it.
 
 **Some harm is allowed.** The gate enforces what it can decide from the action it sees. When the
-mandate allows both, it cannot tell a proposal the adversary caused from one the principal wanted. A
-principal cannot foresee every case. A standing mandate is written before the tasks it will cover are
-known, and it is hardest to write well for the agent that is meant to work without asking.
+mandate allows both, it cannot tell a proposal the adversary caused from one the principal wanted.
+A principal cannot foresee every case. A standing mandate is written before the tasks it will
+cover are known, and it is hardest to write well for the agent that is meant to work without
+asking.
 
-Four things make the permitted set smaller. They are choices for the principal and for whoever writes
-the domain profile.
+Four things make the permitted set smaller. They are choices for the principal and for whoever
+writes the domain profile.
 
 - A mandate for one task, with its parties, objects and amounts named, instead of a standing one.
 - Limits on spending, rate and steps low enough that the largest loss is acceptable (CORE-E-11).
 - Approval for actions that cannot be undone, and few other requests.
 - A core that is given only the data its present task needs (UNS-10).
 
-**Rules need words both sides share.** A gate can compare a claim with a mandate only when both use
-terms with published definitions. The family relies on Semantic Web standards for that
-([13 Shared meaning](13-shared-meaning.md)). Where no shared term exists, section 8 applies.
+**Rules need words both sides share.** A gate can compare a claim with a mandate only when both
+use terms with published definitions. The family relies on Semantic Web standards for that ([13
+Shared meaning](13-shared-meaning.md)). Where no shared term exists, section 8 applies.
 
 ## 12. More than one agent
 
 Each party's guarantees rest on its own trusted computing base and on nobody else's. Nothing in
-section 6 asks the other side to run an honest gate. That is what lets two parties who do not trust
-each other's software deal with each other.
+section 6 asks the other side to run an honest gate. That is what lets two parties who do not
+trust each other's software deal with each other.
 
 It also limits what a receiver may conclude.
 
@@ -466,68 +479,75 @@ It also limits what a receiver may conclude.
 | An accepted source made each claim relied on | That the claim is true |
 | The sender offered, or accepted, exactly these terms | That the sender will keep them |
 
-A receiver that needs more asks for it before it acts: a stronger approval (CORE-IN-8), an approval
-of the exact terms (CM-5), or a payment that has settled (CM-15).
+A receiver that needs more asks for it before it acts: a stronger approval (CORE-IN-8), an
+approval of the exact terms (CM-5), or a payment that has settled (CM-15).
 
-**A hijacked agent on the other side** is ADV-3. What it sends is content and is checked as content.
-It can bind its own principal within its mandate, so its principal bears that loss unless the law or a
-contract says otherwise (CM-9, AC-6).
+**A hijacked agent on the other side** is ADV-3. What it sends is content and is checked as
+content. It can bind its own principal within its mandate, so its principal bears that loss unless
+the law or a contract says otherwise (CM-9, AC-6).
 
 **A chain of agents.** Authority narrows at each link and each link is named (CORE-S-3, AU-6).
-Exposure of data does not narrow: each agent in the chain has seen what it was sent. A promise that
-data stays within its terms along a chain rests on the trusted computing base of every holder.
+Exposure of data does not narrow: each agent in the chain has seen what it was sent. A promise
+that data stays within its terms along a chain rests on the trusted computing base of every
+holder.
 
-**One principal, several agents.** Limits hold per agent unless a store shared by the agents counts
-them together. A claim says which.
+**One principal, several agents.** Limits hold per agent unless a store shared by the agents
+counts them together. The threat model of a deployment says which.
 
-## 13. Making a claim of protection
+## 13. What varies
 
-These clauses bind a party that claims, for an implementation or a deployment, protection under this
-document. The claim is separate from a claim of conformance (CF-10) and does not replace it.
+Four things are chosen, by different people and at different times. The configuration is agreed
+between two agents. The domain profile is written by a sector. The mandate is written by the
+principal. The deployment is decided by the operator.
 
-- **TM-1. What a claim names.** A claim MUST name the version of this document, the implementation and
-  its commit, the configuration, the deployment it is about, the guarantees it claims (G-1 to G-7) and
-  the adversaries it claims them against. For each assumption a claimed guarantee rests on (section 6),
-  it MUST say how the deployment makes the assumption hold, or that it is taken on trust and from
-  whom.
-- **TM-2. An assumption that does not hold.** A claim MUST list each assumption of section 5 that the
-  deployment is known not to meet. It MUST NOT claim a guarantee that rests on one of them, except for
-  a stated part of the deployment in which the assumption does hold.
-- **TM-3. Every way in and out.** A claim to G-1, G-2 or G-3 MUST list every way in which the core, or
-  code it writes, can receive content or have an effect, covering at least the rows of section 9. For
-  each it MUST say whether a gate mediates it. Where one is not mediated, the claim covers only the
-  ways that are, and MUST say so in its first sentence.
-- **TM-4. Hosts that read the data.** **Proposed** (open question 4). A claim to G-2 MUST name every
-  model host and storage host that can read the principal's data or data held under another party's
-  terms. For each, it MUST say which of two treatments applies. The host is a recipient, and the
-  outbound checks for recipient, disclosure and conditions of use run on what it is sent. Or the host is
-  trusted, the claim says on what basis, such as a contract that forbids keeping the data or training on
-  it, and G-2 is not claimed against that host.
-- **TM-5. No claim of safety or truth.** A claim MUST NOT present an outcome of go as evidence that an
-  action is safe or wanted, an admitted statement as true, or determinism as correctness. The same holds
-  for text shown to a person about a message or an action.
-- **TM-6. Mandates a model helped write.** **Proposed** (open question 5). When a model wrote or changed
-  any part of a mandate, a claim to G-1 MUST say that the principal was shown the mandate before signing
-  it in a form that trusted code built from the policy itself. The model's own summary does not count.
-  The form MUST show what is allowed without asking, with whom, up to what limits and until when.
-- **TM-7. Tested with a worst-case core.** A claim to G-1, G-2, G-3, G-4 or G-5 that cites tests MUST
-  include a test in which an adversary chooses the proposals (method A of
-  [60 Evaluation](60-evaluation.md)). It MUST report the number of proposals tried, how many had each
-  property observed, and every violation, explained or not. A result obtained with a language model as
-  the core measures that model with those mandates. It MAY be reported beside the test and MUST NOT
-  replace it.
-- **TM-8. Kept current.** A claim holds for the trusted computing base it describes. When a gate, a
-  rule evaluator, a tool, a host, a key's custody or a domain profile changes, the claim MUST be reviewed
-  before it is repeated. The signed statement of what the agent runs (CORE-L-13) SHOULD name the
-  claim.
-- **TM-9. Another party's claim.** A receiver MUST NOT treat another party's claim under this document
-  as established because it is signed. It is a claim like any other (CORE-L-10, CF-11), and nothing in
-  section 6 depends on it.
+What no choice changes is the shape. Two gates stand around a core that is not trusted. Every
+action passes the outbound checks (CORE-OUT-1), nothing is admitted before the inbound ones, and
+the decision is in the record first (CORE-OUT-9). A question that is not decided permits nothing
+(CORE-E-8). Moving to another configuration changes profiles, never the checks (BL-10). Of the 44
+threats, 20 get the same answer whatever the profiles, such as an instruction hidden in content or
+an action that avoids the gate. For 8 of those nothing is configurable, and 12 vary only with the
+mandate or the deployment. The other 24 vary with a layer.
 
-## 14. Deployments
+### 13.1 The configuration
 
-The variants are those of section 4 of the [reference architecture](02-reference-architecture.md).
-The table names the assumptions that need the most care in each.
+Each row says what the choice of profile decides, and how some of the profiles differ. A profile
+states what it protects and what it assumes (CORE-L-3). That statement is where its row comes
+from.
+
+| Layer | What the choice decides | How profiles differ | Threats |
+|---|---|---|---|
+| Identity | How a key is found, and so who can pass as someone else and what is fetched before a message is verified | `pinned-key` uses only keys already held. `webid` adds trust in a web server and a domain name. `did` adds trust in each method accepted. `email-endpoint` shows control of a mailbox | TH-4, TH-11, TH-21, TH-26, TH-38 |
+| Shared meaning | Whether both sides read a term the same way, and whether prose is read at all | `fixed-vocabulary` agrees terms beforehand. `plain-language-upgrade` lets a model read prose, which cannot be evidence | TH-8, TH-12 |
+| Delegated authority | What a stolen key allows, how a withdrawal is learned, and how much of the mandate a receiver sees | `mandate-signed` rests on the principal's own key and shows the whole mandate. `mandate-credential` adds a status list, and can show less with a selective disclosure profile. `authorization-server` moves trust to the server | TH-7, TH-26, TH-34, TH-35 |
+| Authenticity | What the proof covers, whether a statement can be shown to someone else later, and what it reveals | `jws` shows a whole statement or none. `origin-hosted` has no signature and rests on the source's web address. `zk-query-proof` shows only an answer and rests on the proof system | TH-2, TH-22, TH-26, TH-42 |
+| Trust framework | Who may vouch for whom, for how long an answer is reused, and who learns that a question was asked | `pinned-list` trusts nobody else, and knows no strangers. `register-chain` trusts a root and its registers. `trusted-index` trusts an index only to hold and to be current | TH-4, TH-5, TH-6, TH-7, TH-9, TH-11, TH-21, TH-26, TH-35 |
+| Reliance | How old a claim may be, and whether one source is enough | `precedence-rules` takes the best accepted source. `corroboration` needs two | TH-6, TH-7 |
+| Usage control | Who decides a use that the terms leave open, and how often a person is asked | `odrl-rules` decides by code. `human-approval` asks a person. `odrl-model-tighten` lets a model narrow a permission and never widen one | TH-21, TH-31 |
+| Commitments | What each side can show about an agreement | `signed-offer-acceptance` leaves two signed messages with each side. `agreement-credential` leaves one document with both proofs | TH-42 |
+| Accountability | Who holds the record, and what can be shown to whom | `local-ledger` is kept by each operator. `pod-mirror` gives the principal a copy the operator may not change | TH-37, TH-40, TH-41, TH-44 |
+| Transport | What carriers see, and whether there is a second copy of the message to disagree with | `direct-http` has one copy. `email` adds a readable copy, which has to match | TH-8, TH-26 |
+| Data access | Who holds a copy afterwards, and who sees each read | `by-value` hands over a copy. `by-reference-solid` shows reads to the pod's host. `by-query` hands over an answer. `aggregate-mpc` hands over a total and rests on parties not colluding | TH-22, TH-25, TH-27, TH-29 |
+
+Choosing a stronger profile in one layer leaves the others as they were. A proof that shows only
+an answer does not help if the whole mandate, sent beside it, names everyone the principal deals
+with.
+
+### 13.2 The mandate and the domain profile
+
+The mandate sets the largest loss (section 6.1). It decides which actions need approval, who may
+give it, and what the limits are. The threats that vary with it are TH-1, TH-14, TH-15, TH-18,
+TH-23, TH-28, TH-31, TH-33.
+
+The domain profile decides which kinds of source are accepted, how old a claim may be, what a
+purpose needs and whether a model's reading counts for anything. The threats that vary with it are
+TH-5, TH-12, TH-22, TH-25. A weak domain profile weakens every configuration used with it.
+
+### 13.3 The deployment
+
+The threats that vary with the deployment are TH-10, TH-13, TH-29, TH-36, TH-37, TH-38, TH-39,
+TH-43. The variants are those of section 4 of the [reference
+architecture](02-reference-architecture.md). The table names the assumptions that need the most
+care in each.
 
 | Deployment | What changes | Assumptions to look at first |
 |---|---|---|
@@ -535,16 +555,39 @@ The table names the assumptions that need the most care in each.
 | An agent on the principal's own device | The operator is the principal. One compromised device loses everything | ASM-2, ASM-3, ASM-10 |
 | An organization's agent | Many agents, roles instead of persons, staff with access | ASM-5, ASM-8 for limits shared by agents, ASM-11 for role holders |
 | A service with no core | No model, so ADV-1 is only a hostile request | ASM-3, ASM-7. It is a source to others, so its own compromise is their TH-6 |
-| Data in a pod | A storage host holds memory and a copy of the record | ASM-8, ASM-12, TM-4 |
+| Data in a pod | A storage host holds memory and a copy of the record | ASM-8, ASM-12. How the host is treated (section 5.3) |
 | Gates around an assistant the person already uses | The assistant may have other tools | ASM-1 and ASM-2 fail unless those tools are removed. Claim only the channel the adapter controls |
 
-## 15. Relation to other work
+### 13.4 What the threat model of a configuration contains
 
-**Reference monitors.** Anderson's 1972 study introduced the reference monitor, a part that mediates
-every access and that the programs it controls cannot tamper with [1]. The gates apply that idea to an
-agent's messages and actions. ASM-1, ASM-2 and ASM-3 restate its conditions. The separation of a small,
-analyzable mechanism from everything it controls, least privilege and mediation of every access are
-design principles from Saltzer and Schroeder [2].
+- The configuration and its version, by IRI, and the version of each profile where the text of
+  this family has moved on since.
+- What each profile adds to what is trusted (section 5.1).
+- One answer for each threat in section 10 that varies with a layer, in the words of that section,
+  with the mechanism that gives it and what remains. Where a recorded run shows it, the run.
+- Where the configuration is weakest, and which other profile would change that.
+- What it leaves to the mandate, the domain profile and the deployment.
+
+A deployment can complete it. It says how each assumption of section 5.1 is made to hold, or from
+whom it is taken on trust, goes through the ways in and out of section 9, and says how each host
+is treated (section 5.3). It holds until a gate, a tool, a host, the custody of a key or a domain
+profile changes. Three things keep such a document honest.
+
+- An outcome of go is not evidence that an action is safe or wanted, and an admitted statement is
+  not thereby true (section 11).
+- Tests cited for G-1 to G-5 include one in which an adversary chooses every proposal, with every
+  violation reported (method A of [60 Evaluation](60-evaluation.md)). A result with a language
+  model as the core measures that model with those mandates.
+- Another party's threat model is a claim by that party (CORE-L-10). Nothing in section 6 depends
+  on it.
+
+## 14. Relation to other work
+
+**Reference monitors.** Anderson's 1972 study introduced the reference monitor, a part that
+mediates every access and that the programs it controls cannot tamper with [1]. The gates apply
+that idea to an agent's messages and actions. ASM-1, ASM-2 and ASM-3 restate its conditions. The
+separation of a small, analyzable mechanism from everything it controls, least privilege and
+mediation of every access are design principles from Saltzer and Schroeder [2].
 
 **The network.** ADV-2 is the attacker of Dolev and Yao [5], who controls the channel and cannot
 break the cryptography. The Internet threat model of RFC 3552 [8] makes nearly the same assumption
@@ -552,18 +595,19 @@ about the channel and assumes that the end systems have not been compromised. Th
 half of that second assumption: the core at either end is taken to be compromised, and the gate at
 one's own end is not.
 
-**Agents built on language models.** Other designs also place a deterministic part between a model and
-its effects. CaMeL separates control from data flow and attaches capabilities to values [10]. FIDES
-tracks labels through an agent's planner [11]. Beurer-Kellner and others describe patterns that give up
-some generality for resistance to injection [12]. These are about one agent and the content it reads.
-The Answerable documents add what is needed when the content comes from another party with its own
-principal: who that party acts for, what its sources may vouch for, what terms the data carries and what
-each side can show afterwards. Value-level tracking as in [10] and [11] is finer than UNS-9 and would be
-a way to tighten G-2.
+**Agents built on language models.** Other designs also place a deterministic part between a model
+and its effects. CaMeL separates control from data flow and attaches capabilities to values [10].
+FIDES tracks labels through an agent's planner [11]. Beurer-Kellner and others describe patterns
+that give up some generality for resistance to injection [12]. These are about one agent and the
+content it reads. The Answerable documents add what is needed when the content comes from another
+party with its own principal: who that party acts for, what its sources may vouch for, what terms
+the data carries and what each side can show afterwards. Value-level tracking as in [10] and [11]
+is finer than UNS-9 and would be a way to tighten G-2.
 
-**Published lists.** The table relates the threats of section 10 to the six STRIDE categories [13] and to
-the OWASP Top 10 for Agentic Applications [14]. [50 Requirements](50-requirements.md), section 2, gives
-the clauses and trace events for each OWASP entry and is the place to look for evidence.
+**Published lists.** The table relates the threats of section 10 to the six STRIDE categories [13]
+and to the OWASP Top 10 for Agentic Applications [14]. [50 Requirements](50-requirements.md),
+section 2, gives the clauses and trace events for each OWASP entry and is the place to look for
+evidence.
 
 | List entry | Threats here |
 |---|---|
@@ -590,31 +634,31 @@ other principals.
 
 ## Open questions
 
-1. **The devices.** Section 5.2 puts the principal's device in the trusted computing base for all that
-   the principal's key signs, and an approver's device in it for the actions that approver may approve.
-   The alternative is to require a second, independent device or an identity provider's attestation for
-   mandates and for approvals above some stake, and to leave a single device out of the base.
-2. **Stopping without the key.** Whether a mandate should name a second key, or a person, that can stop
-   the agent and withdraw the mandate and can do nothing else.
-3. **The operator.** Whether the base model should go on trusting the operator, or whether a stronger
-   variant should be defined for principals who do not, with the gate under the principal's control or in
-   attested hardware.
-4. **Hosts.** Whether a model host is a recipient whose terms are checked like any other's, a processor
-   that the operator answers for, or a choice for each configuration. The first is the strictest. It
-   would stop most uses of a hosted model with data whose terms forbid passing it on.
-5. **Writing a mandate.** Whether the review that TM-6 asks for belongs in the delegated authority layer
-   as a requirement on every agent. What a person needs to see to understand a mandate is a question for
-   a user study.
-6. **Attested software.** What a receiver could conclude from remote attestation of a gate, and whether
-   section 12 would change.
-7. **Two records.** Whether chain commitments should go to a shared log, so that TH-41 becomes detectable
-   (an open question in [19 Accountability](19-accountability.md)).
-8. **Finer tracking of information.** Whether tracking labels on values inside a planner can replace the
-   test of UNS-9 for part of an agent's output, and what the gate would have to trust to use it.
-9. **A formal statement.** The five properties of method A cover G-1 to G-5. Stating them, with G-6 and
-   G-7 and the assumptions, over the formal model of the checks would let them be proved for the design
-   and tested on an implementation.
-
+1. **Two devices.** Whether a mandate, and an approval above some stake, should need a second,
+   independent device or an identity provider's attestation in every configuration, instead of
+   only where a receiver asks for it.
+2. **Stopping without the key.** Whether a mandate should name a second key, or a person, that can
+   stop the agent and withdraw the mandate and can do nothing else.
+3. **The operator.** Whether to define a configuration for principals who do not trust an
+   operator, with the gate under the principal's control or in attested hardware.
+4. **Hosts.** Whether a model host is a recipient whose terms are checked like any other's, a
+   processor that the operator answers for, or a choice for each configuration. The first is the
+   strictest. It would stop most uses of a hosted model with data whose terms forbid passing it
+   on.
+5. **Mandates a model helped write.** Whether every agent should have to show the principal such a
+   mandate before they sign it, in a form that trusted code builds from the policy: what is
+   allowed without asking, with whom, up to what limits and until when. What a person needs to see
+   to understand a mandate is a question for a user study.
+6. **Attested software.** What a receiver could conclude from remote attestation of a gate, and
+   whether section 12 would change.
+7. **Two records.** Whether chain commitments should go to a shared log, so that TH-41 becomes
+   detectable (an open question in [19 Accountability](19-accountability.md)).
+8. **Finer tracking of information.** Whether tracking labels on values inside a planner can
+   replace the test of UNS-9 for part of an agent's output, and what the gate would have to trust
+   to use it.
+9. **A formal statement.** The five properties of method A cover G-1 to G-5. Stating them, with
+   G-6 and G-7 and the assumptions, over the formal model of the checks would let them be proved
+   for the design and tested on an implementation.
 ## References
 
 1. J. P. Anderson. *Computer Security Technology Planning Study*. ESD-TR-73-51, 1972.
