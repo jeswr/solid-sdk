@@ -94,7 +94,7 @@ contributor for the writer, and Dublin Core modified as an `xsd:dateTimeStamp`.
 [contributor](https://www.dublincore.org/specifications/dublin-core/dcmi-terms/terms/contributor/),
 [modified](https://www.dublincore.org/specifications/dublin-core/dcmi-terms/terms/modified/).
 
-The model is a release of the Counters that only go up ontology made in
+The model is a release of the ontology "Counters that only go up", made in
 [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
 and pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
@@ -106,6 +106,8 @@ To change the model, change it in Concord, pull the release, then run
 From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
 `src/generated/`. The generated model uses the suite RDF parser and serializer at runtime. The
 package publishes the generated shapes as its [SHACL profile](./counter.shacl.ttl).
+Its shape is `https://jeswr.org/ns/profiles/counter/shapes#DigitalDocumentShape`. The address used
+before, `counter.shacl.ttl#Counter`, is gone; the rules are the same.
 
 ```sh
 pnpm --filter @jeswr/federation-codegen... run build

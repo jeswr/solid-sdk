@@ -30,6 +30,7 @@ rewrite the counter can defeat detection. The probe tests one sibling and the cu
 behavior. See [README.md](./README.md) for the API, threat model and codegen commands.
 
 The model is generated from a Concord release pinned in `codegen/concord.json`. Change it in
-Concord and pull the release with `pnpm run concord pull <release>`. Never edit `src/generated/`,
-`codegen/concord/`, `codegen/ontology.ttl`, `codegen/shapes.ttl` or `counter.shacl.ttl`, a copy of
-the generated shapes.
+Concord, pull the release with `pnpm run concord pull <release>`, run `pnpm run codegen --update-lock`
+and copy `src/generated/shapes.ttl` to `counter.shacl.ttl`. Never edit `src/generated/`,
+`codegen/concord/`, `codegen/ontology.ttl`, `codegen/shapes.ttl` or `counter.shacl.ttl`
+by hand.

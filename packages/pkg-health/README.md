@@ -430,7 +430,7 @@ kidney/urinary, reproductive/sexual. This prioritization only stabilizes display
 
 The model
 
-The model is a release of the Health records for a personal assistant ontology made in
+The model is a release of the ontology "Health records for a personal assistant", made in
 [Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
 and pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
@@ -446,7 +446,8 @@ advice (`severity`) and lists the older types and addresses it still reads. Comp
 
 - Condition, MedicationStatement, MedicinalProduct, Observation and its four subtypes, Immunization,
   Encounter and CodeableConcept are included. FHIR AllergyIntolerance, schema.org PropertyValue and
-  DigitalDocument, and OWL-Time Instant are added. HealthRecord, ClinicalEntry, the patient and
+  DigitalDocument, OWL-Time Instant, three Web Annotation classes for evidence and six classes for
+  what an assistant imported are added. HealthRecord, ClinicalEntry, the patient and
   care-team roles, clinical activities, and the aggregation, custodian and IDMP rules are left out.
 - Every field is optional and holds one value. The sector's required fields and classes of linked
   things are left out, because the PKG templates don't type patients as `core:Person` or require
