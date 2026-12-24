@@ -49,6 +49,9 @@ export interface FederationKey extends PublicKeyRecord {
   readonly exp?: number;
 }
 
+/** The last second a four-digit year can state. A signed expiry after it means "no stated end". */
+export const LAST_EXPIRY_SECONDS = 253_402_300_799;
+
 export function federationKeyCurrent({ nbf, exp }: FederationKey, at: string): boolean {
   const now = Date.parse(at) / 1000;
   return (
@@ -85,7 +88,7 @@ export async function admitEntityStatement(
       alg: "EdDSA",
       publicJwk,
       ...(key.nbf === undefined ? {} : { nbf: key.nbf }),
-      ...(key.exp === undefined ? {} : { exp: key.exp }),
+      ...(key.exp === undefined || key.exp > LAST_EXPIRY_SECONDS ? {} : { exp: key.exp }),
     });
   }
   return { node: SuiteValuesNode.fromSignedPayload(value), keys: admitted, kid: verified.kid };

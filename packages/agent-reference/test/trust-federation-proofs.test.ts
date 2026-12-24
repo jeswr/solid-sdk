@@ -274,6 +274,23 @@ it("ID-4: keeps the window a register states for the subject's key", async () =>
   expect(await f.check(until)).toMatchObject({ ok: false, reason: "lookup-failed" });
 });
 
+it.each([
+  ["in milliseconds", Date.parse("2026-11-13T10:00:00.000Z")],
+  ["past the last date a clock can state", 1e13],
+])("ID-4: reads a key expiry %s as no end, never as an early one", async (_, exp) => {
+  const f = await editableChain((payloads) => windowKey(payloads[2], 1, { exp }));
+  const checked = await f.check();
+  expect(checked).toMatchObject({ ok: true, key: { kid: f.actor.kid } });
+  expect(checked.key).not.toHaveProperty("validUntil");
+  // A statement's own expiry is bounded the same way, so every reported time is a plain instant.
+  const statement = await editableChain((payloads) => {
+    for (const payload of payloads) payload.exp = exp;
+  });
+  const { expires, answers } = await statement.check();
+  for (const seconds of [expires, ...answers.map((answer) => answer.expires)])
+    expect(new Date(Number(seconds) * 1000).toISOString()).toBe("9999-12-31T23:59:59.000Z");
+});
+
 it("ID-4: a subject cannot widen its key's window, and may narrow it", async () => {
   const later = "2026-11-13T11:00:00.000Z";
   const sooner = "2026-11-13T09:30:00.000Z";

@@ -9,6 +9,7 @@ import {
   admitEntityStatement,
   type FederationKey,
   federationKeyCurrent,
+  LAST_EXPIRY_SECONDS,
 } from "../wire/federation.js";
 export interface FederationPolicy {
   readonly anchor: string;
@@ -46,7 +47,7 @@ export async function verifyFederationChain(
   const path: string[] = [];
   const answers: FederationAnswer[] = [];
   let subjectKey: FederationSubjectKey | undefined;
-  let expires = Number.POSITIVE_INFINITY;
+  let expires = LAST_EXPIRY_SECONDS;
   try {
     const statements = evidence.filter(
       (e) => e.role === "membership" && e.format === "openid-entity-statement+jwt",
@@ -84,7 +85,7 @@ export async function verifyFederationChain(
         issuer: iss,
         subject: sub,
         issuedAt: node.number("iat")!,
-        expires: node.number("exp")!,
+        expires: Math.min(node.number("exp")!, LAST_EXPIRY_SECONDS),
         ...(status === undefined ? {} : { status }),
       });
       if (i > 0) {

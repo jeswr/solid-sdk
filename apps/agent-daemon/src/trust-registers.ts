@@ -248,6 +248,7 @@ export interface TrustLookup {
 }
 type Accepted = TrustLookup & {
   readonly party: string;
+  readonly expires: string;
   readonly key: PinnedKey;
   readonly scope: TrustRegister;
 };
@@ -792,11 +793,9 @@ export class RegisterLookups {
     if (looked.outcome !== "accepted" || !("key" in looked))
       return this.refuse(scope, looked.reason ?? "lookup-failed");
     scope.accepted = looked;
-    // The engine may reply to this key, so it stops with the answer that vouched for it.
-    const until = [looked.key.validUntil, looked.expires]
-      .filter((at) => at !== undefined)
-      .sort()[0];
-    return { ok: true as const, key: { ...looked.key, ...(until ? { validUntil: until } : {}) } };
+    // The engine may reply to this key, so it stops with the answer that vouched for it. That
+    // expiry is never later than the key's own.
+    return { ok: true as const, key: { ...looked.key, validUntil: looked.expires } };
   }
 
   /**

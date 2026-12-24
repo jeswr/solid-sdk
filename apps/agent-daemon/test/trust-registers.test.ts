@@ -1835,6 +1835,26 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     }
   });
 
+  it("ID-4: admits a sender whose register states a key expiry in milliseconds", async () => {
+    const o = options();
+    await configure(o);
+    const registerFetch = fetcher({
+      [REGISTER]: () => answer({ keyWindow: { exp: START.getTime() + 86_400_000 } }),
+    });
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(
+        o,
+        async () => gate.check((await signedInput(o, { reply: true })).input),
+        {
+          reply: true,
+        },
+      );
+    } finally {
+      await gate.close();
+    }
+  });
+
   it("ID-4: stops using a register's key at the end of the window the register signed", async () => {
     const o = options();
     await configure(o);
