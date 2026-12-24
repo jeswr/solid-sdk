@@ -38,12 +38,23 @@ import { useAccounts } from "@/shell/session/accounts-provider";
 import { SignInError, type SignInHint } from "@/shell/session/types";
 import { landingFor } from "@/shell/settings/start-page";
 
+/**
+ * The address's query is known only in the browser, so the page the server sends holds the card
+ * without it: a slow line shows the ways to sign in at once. They wait for the session check,
+ * as they always do, and that runs only once the real page is here.
+ */
 export default function Page() {
   return (
-    <Suspense>
-      <SignIn />
+    <Suspense fallback={<SignIn params={NO_PARAMS} />}>
+      <SignInHere />
     </Suspense>
   );
+}
+
+const NO_PARAMS = new URLSearchParams();
+
+function SignInHere() {
+  return <SignIn params={useSearchParams()} />;
 }
 
 type Pending = { kind: "webid" | "provider" | "account" | "custom"; key: string } | null;
@@ -53,13 +64,12 @@ type Failure =
   | "signin.failed"
   | "signin.extensionFailed";
 
-function SignIn() {
+function SignIn({ params }: { params: Pick<URLSearchParams, "get"> }) {
   const t = useT();
   const env = useSuiteEnvironment();
   const { signIn, signInWith, backendKinds, accounts, active, status, signingOut } = useAccounts();
   const extension = useSolidExtension();
   const router = useRouter();
-  const params = useSearchParams();
   const next = params.get("next");
   const adding = params.get("add") === "1" && active;
   const redirecting = useRef(false);

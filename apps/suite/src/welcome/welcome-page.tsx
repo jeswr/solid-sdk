@@ -10,9 +10,9 @@ import { useRegistration } from "@/shell/registration/use-registration";
 import { companionApps, welcomeApps } from "./apps";
 import { WelcomeVideos } from "./videos";
 
-function Welcome() {
+/** `next` is undefined in the page the server sends, where the address's query isn't known. */
+function Welcome({ next }: { next?: string | null }) {
   const registration = useRegistration();
-  const next = useSearchParams().get("next");
   const suffix = next ? `?next=${encodeURIComponent(safeNext(next))}` : "";
   return (
     <>
@@ -41,7 +41,7 @@ function Welcome() {
               <Link href={`/signup${suffix}`}>Create account</Link>
             </Button>
           )}
-          <DemoButton next={next} />
+          <DemoButton next={next ?? null} waiting={next === undefined} />
         </div>
         <p className="welcome-note">
           The demo pod lives in this browser only. Nothing is shared. You can also{" "}
@@ -108,8 +108,12 @@ function Welcome() {
 
 export function WelcomePage() {
   return (
-    <Suspense>
-      <Welcome />
+    <Suspense fallback={<Welcome />}>
+      <WelcomeHere />
     </Suspense>
   );
+}
+
+function WelcomeHere() {
+  return <Welcome next={useSearchParams().get("next")} />;
 }
