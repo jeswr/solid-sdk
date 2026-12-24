@@ -125,6 +125,8 @@ export interface ScheduledDose {
   dose: DoseRecord | null;
   state: DoseState;
 }
+/** How far a time can be moved and still be the same dose, when the schedule changed as well. */
+const CLOSE = 2 * 3_600_000;
 const second = (at: Date) => Math.floor(at.getTime() / 1000) * 1000;
 function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
   if (!record.date) return record.reminders.filter((at) => at >= start && at < end);
@@ -143,8 +145,8 @@ function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
 /**
  * The doses due in [start, end) and what became of each. A dose logged before its time of day was
  * moved still counts for that day, for whichever unanswered time is closest. Once the schedule
- * itself changed, a dose logged before that answers only its own time: with the morning dose taken
- * and its time then removed, the evening one is still to come. The days before followed a schedule
+ * itself changed, a dose logged before that answers only a time close to its own that had passed by
+ * then: with the morning dose taken and its time removed, the evening one is still to come. The days before followed a schedule
  * that is no longer known, so only a dose logged then is listed: nothing there is "missed".
  */
 export function scheduledDoses(
@@ -163,12 +165,7 @@ export function scheduledDoses(
   );
   const times = new Set(due.map((at) => at.getTime()));
   const moved = record.date
-    ? own.filter(
-        (dose) =>
-          dose.scheduledAt &&
-          !times.has(dose.scheduledAt.getTime()) &&
-          (!since || dose.at >= since),
-      )
+    ? own.filter((dose) => dose.scheduledAt && !times.has(dose.scheduledAt.getTime()))
     : [];
   const dayIn = (at: Date) => instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
   const open = due.filter((at) => !exact.has(at.getTime()));
@@ -181,7 +178,11 @@ export function scheduledDoses(
       const day = dayIn(was);
       return days
         .filter((entry) => entry.day === day)
-        .map(({ at }) => ({ at, dose, apart: Math.abs(at - was.getTime()) }));
+        .map(({ at }) => ({ at, dose, apart: Math.abs(at - was.getTime()) }))
+        .filter(
+          ({ at, apart }) =>
+            !since || dose.at >= since || (apart <= CLOSE && at <= since.getTime()),
+        );
     })
     .sort((a, b) => a.apart - b.apart);
   for (const { at, dose } of pairs)

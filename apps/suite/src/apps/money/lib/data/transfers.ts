@@ -231,8 +231,9 @@ export async function updateTransfer(
     const key = transactionKey(old.id);
     const copies = [...tried.keys()]
       .filter((id) => id !== old.id && transactionKey(id) === key)
-      .flatMap((id) => stored(id) ?? [])
-      .filter(isOurs);
+      .flatMap((id) => stored(id) ?? []);
+    // Somebody changed a copy this form made, so which one to keep isn't for Money to say.
+    if (copies.some((row) => row.id !== next.id && !isOurs(row))) throw new Error(OLD_COPY_LEFT);
     const original = stored(old.id);
     // The original as long as it is there, or else the copy that has taken its place.
     const source = original ?? copies.find(({ id }) => id !== next.id) ?? copies[0];
@@ -367,7 +368,11 @@ export async function deleteTransfer(
         own(url).every((row) => !find(document, row.id)),
       );
     } catch (cause) {
-      throw index ? new PartlyDeletedError(deleted.slice(0, index), cause) : cause;
+      // The answer may be all that was lost, and then this side is gone too.
+      const now = await store.read(url).catch(() => undefined);
+      if (now && own(url).every((row) => !find(now.document, row.id))) continue;
+      // Every side, for this one may have gone unseen; putting back skips what is still there.
+      throw index ? new PartlyDeletedError(deleted, cause) : cause;
     }
   }
   return deleted;

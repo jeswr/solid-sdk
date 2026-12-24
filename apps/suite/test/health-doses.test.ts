@@ -677,7 +677,11 @@ describe("several reminder times a day", () => {
     const opened = await load(store);
     expect(opened).toMatchObject({ times: ["08:00"], frequency: "daily" });
     await save(store, { ...opened, times: ["08:00", "20:00"] }, opened);
-    expect((await load(store)).times).toEqual(["08:00", "20:00"]);
+    // The other app's used to be mixed in on the next read, and no dose was due any more.
+    const twice = await load(store);
+    expect(twice).toMatchObject({ times: ["08:00", "20:00"], frequency: "daily" });
+    await save(store, { ...twice, times: ["08:00", "09:00"] }, twice);
+    expect((await load(store)).times).toEqual(["08:00", "09:00"]);
     expect(await times(pod)).toContain("round 11:00");
     expect(await text(pod)).toContain("a leaflet");
   });
@@ -776,6 +780,9 @@ describe("several reminder times a day", () => {
     expect(dosesToday([evening], [taken], NOW)).toMatchObject([{ state: "later", dose: null }]);
     const night = new Date("2026-11-10T20:30:00Z");
     expect(dosesToday([evening], [taken], night)).toMatchObject([{ state: "due", dose: null }]);
+    // Moved an hour as well as joined by another: still the dose that was taken, not one to repeat.
+    const more = record({ times: ["09:00", "21:00"], scheduleChanged: NOW });
+    expect(dosesToday([more], [taken], NOW).map(({ state }) => state)).toEqual(["taken", "later"]);
   });
   it("counts a dose for the closest time once its own time was moved", () => {
     const at = (id: string, hour: string) =>

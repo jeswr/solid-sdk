@@ -220,6 +220,9 @@ function describe(iri: string, document: HealthDocument) {
     .filter((part) => part.termType !== "Literal")
     .map((part) => ({ part, fields: new ScheduleFields(part, document, DataFactory) }))
     .filter((schedule) => schedule.fields.types.has(`${NS.SCHEMA}Schedule`));
+  // Health's own, once it stored any with a time, say it all. Another app's may serve another end.
+  const own = schedules.filter(({ part }) => part.value.startsWith(scheduleIri(iri)));
+  const read = own.some((schedule) => schedule.fields.text("startTime")) ? own : schedules;
   const repeating = (source: { text(key: ScheduleKey): string | undefined }): Repeating => ({
     startTime: source.text("startTime"),
     repeatFrequency: source.text("repeatFrequency"),
@@ -227,7 +230,7 @@ function describe(iri: string, document: HealthDocument) {
   });
   const { times, mixed, followed } = storedTimes(
     repeating(fields),
-    schedules.map((schedule) => repeating(schedule.fields)),
+    read.map((schedule) => repeating(schedule.fields)),
   );
   const frequency = mixed ? "other" : frequencyOf(repeat);
   const changed = new ScheduleFields(scheduleIri(iri), document, DataFactory).modified;
@@ -237,9 +240,7 @@ function describe(iri: string, document: HealthDocument) {
     frequency,
     times,
     // What a new schedule replaces. One that another app keeps for something else isn't Health's.
-    schedules: schedules
-      .map(({ part }) => part)
-      .filter((part) => followed || part.value.startsWith(scheduleIri(iri))),
+    schedules: (followed ? read : own).map(({ part }) => part),
     date: fields.text("startDate") ?? "",
     scheduleChanged: changed && Number.isFinite(changed.getTime()) ? changed : undefined,
     reminders: [...fields.reminders].flatMap((reminder) => {

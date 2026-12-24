@@ -28,6 +28,7 @@ import {
   editedTransfer,
   findTransfer,
   fixedAccounts,
+  type PartlyDeletedError,
   rejoinTransfer,
   separateTransfer,
   type TransferEdit,
@@ -433,6 +434,25 @@ describe("moving a transfer to another month", () => {
     expect(third.rows).toHaveLength(2);
   });
 
+  it("stops when somebody changed the copy that a stopped move left", async () => {
+    const f = await setup();
+    const { debit, credit } = await moved(f);
+    const tried = new Map();
+    const move = edit(f, { date: "2026-12-02" });
+    await expect(
+      updateTransfer(failing(f.client, NOV), debit, credit, move, tried),
+    ).rejects.toThrow();
+    const id = `${f.month(DEC)}#move-debit`;
+    const december = await f.store.read(f.month(DEC));
+    december.document.node(id).description = "Mine";
+    await f.store.write(december.url, december.document, december.condition);
+    // Saving in the old month used to succeed and leave both to be counted.
+    await expect(updateTransfer(f.client, debit, credit, edit(f), tried)).rejects.toThrow(
+      "delete the copy you don't want",
+    );
+    expect((await f.row(id)).description).toBe("Mine");
+  });
+
   it("goes on from the copy once the old one is gone, and not over somebody's change", async () => {
     const f = await setup();
     const { debit, credit } = await moved(f);
@@ -638,6 +658,30 @@ describe("deleting a transfer", () => {
     expect(await f.balances()).toEqual(["45", "150", "100", "100", "100"]);
   });
 
+  it("puts back both sides after connections that broke once the deletes had landed", async () => {
+    const broken = (f: Setup, blind: boolean) => {
+      let landed = "";
+      return intercept(f.client, async (url, init) => {
+        if (blind && url === landed) throw new TypeError("Failed to fetch");
+        if (init?.method !== "PUT" || !url.endsWith(DEC)) return undefined;
+        await f.client.fetch(url, init);
+        landed = url;
+        throw new TypeError("Failed to fetch");
+      });
+    };
+    for (const blind of [false, true]) {
+      const f = await setup();
+      const { debit, credit } = await imported(f);
+      const before = await f.rows();
+      const deleted = await deleteTransfer(broken(f, blind), [debit, credit]).catch(
+        (error: PartlyDeletedError) => error.deleted,
+      );
+      expect(await f.rows()).toEqual([]);
+      // Only the first side used to come back.
+      await restoreRecords(f.client, must(deleted));
+      expect(await f.rows()).toEqual(before);
+    }
+  });
   it("still offers what Undo needs when the answer was lost", async () => {
     const f = await setup();
     const { debit, credit } = await moved(f);
