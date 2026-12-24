@@ -234,7 +234,9 @@ assertion attribution is always the owner. Quoted unhedged facts are explicit,
 hedged facts are hedged, other facts inferred; embedded solid-memory notes are
 always Mentioned and uncategorized. Never infer a permissive category from prose.
 Recall requires a closed purpose and defaults to definitely plus Current. Reuse
-`purposeFilter` per call and preserve edited policies. Recall must never create a
+`purposeFilter` per call and preserve edited policies. Return the permitted facts, and
+`withheld: true` if any was refused; decide it before categories, query or subject are
+looked at and never say how many or what kind. Recall must never create a
 missing policy, including on a writable server. Retraction is append-only; deletion
 requires this client's pubinfo attribution and a strong conditional ETag. Private pkg-memory is bundled
 without leaking its imports into public declarations or mirror manifests.

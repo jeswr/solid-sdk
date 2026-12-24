@@ -114,18 +114,15 @@ policy) or create `private/pkg/mcp-policy.ttl` themselves.
 - Anything you worked out yourself is `Inferred`. Never present an inference as a quote.
 - Use a typed `fact` (email, phone, address, preference, condition, allergy, medication,
   relationship) when one fits. Free `text` without a fact becomes an uncategorised
-  `Mentioned` note, and a recall that includes `mentioned` is denied while one exists.
+  `Mentioned` note, which recall always withholds.
 - `about` defaults to the owner. Facts about other people stay attributed to the owner as
   claims.
 
-Recall fails as a whole if any matching fact is denied: the result is
-`purpose denied: <category>` rather than the permitted facts alone. Pass `categories` (for
-example `["https://w3id.org/dpv/pd#Preference"]`) to recall only kinds the policy permits.
-Under the default policy health facts (condition, allergy, medication) are prohibited and
-relationship facts (`SocialNetwork`) have no permit, so one such memory makes a plain
-`memory_recall({purpose})` fail; and `include: ["mentioned"]` is denied as `uncategorized`
-whenever a free-text note exists. When a denial follows such a recall, tell the person which
-category blocked it, not that their request itself was refused.
+Recall returns the facts the policy permits, and adds `withheld: true` when it kept any other
+memory back. The flag doesn't say how many, of what kind, or whether they bear on the
+request. With it, never tell the person that nothing is saved: say that their pod's rules keep
+some memories from you. Under the default policy health facts (condition, allergy,
+medication), relationship facts (`SocialNetwork`) and free-text notes are withheld.
 
 Recall defaults to definitely-true, current facts. Add `include: ["might", "mentioned",
 "past"]` only when the task needs them, and say so when you rely on them. Correct a wrong

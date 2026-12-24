@@ -146,8 +146,8 @@ that names the setting; on a read-only server `memory_remember` and `memory_forg
 with `write disabled: server is read-only` first. The Claude Desktop bundle asks for it as
 "Client IRI", prefilled with `https://github.com/jeswr/solid-mcp` (the bundle's own IRI); change
 it to tell installations apart in the owner policy. The packaging validator checks the default
-with `cliClientIri`. The bundle does not collect `SOLID_MCP_WEBID` yet, and the chat and
-personal tools also need the owner WebID.
+with `cliClientIri`. It asks for the owner's WebID too, because saving anything, the chat tools and
+the personal tools need it.
 
 ### Claude Desktop
 
@@ -606,10 +606,9 @@ const server = createSolidMcpServer({
   other facts are `Inferred`. Quotes retain up to 300 Unicode code points.
 - Without `fact`, the assertion embeds a `@jeswr/solid-memory` `MemoryItem` as
   `Mentioned`, including when quoted. It has no separate resource to orphan.
-  Free text has no inferred DPV category and remains uncategorized; requesting it
-  through recall fails closed under the purpose filter.
+  Free text has no inferred DPV category and remains uncategorized, so recall withholds it.
 - `memory_recall({query?, about?, categories?, purpose, include?, limit?})`
-  returns `{facts:[...]}`. `purpose` is `ServiceProvision` or `Personalisation`.
+  returns `{facts:[...]}`, with `withheld: true` when the policy kept any memory back. `purpose` is `ServiceProvision` or `Personalisation`.
   The default selects `belief: "definitely"` and `validity: "Current"`;
   `include` can add `might`, `mentioned` and `past`. Query matching is case
   insensitive over text and assertion values; categories are absolute DPV IRIs.
@@ -642,8 +641,10 @@ including legacy `acl:defaultForNew` scopes, refuse the write. ACL mutations use
 strong read ETags with `If-Match`, or `If-None-Match: *` when absent.
 
 Recall evaluates the owner-editable `private/pkg/mcp-policy.ttl` for this client on
-every call. Health and finance are denied by default. Denials expose category names
-only. The first memory write creates the default policy; recall always requires an
+every call. Health and finance are denied by default. Permitted facts are returned; if any
+other stored memory of the requested `include` kinds was refused, the result also has
+`withheld: true`. The flag gives no number, category or subject, and does not change with
+`categories`, `query` or `about`, so it can't be used to test for a particular memory. The first memory write creates the default policy; recall always requires an
 existing policy and never creates one. Existing owner policies are preserved, and
 unreadable or malformed policies fail closed. When the policy document does not exist,
 recall and the profile, address and health tools fail with the fixed diagnostic
