@@ -16,7 +16,10 @@ two known gaps. None of this changes what `baseline/0.1` or `public-read/0.1` se
 draft number is unchanged, as for the other documents revised on those dates.
 
 Revised 24 December 2026: BL-1 says which configuration its scenarios are run under, and what a
-configuration made from the baseline for one domain is.
+configuration made from the baseline for one domain is. BL-9 has a representation verified
+before the capacity of the configuration memory is checked. The changes to BL-9 bind
+a configuration published after them, and `baseline/0.1` as published is unchanged (CORE-L-15).
+BL-1 is a rule about claims, and applies to every claim to the baseline made from this date.
 
 ## Why there is a baseline
 
@@ -244,8 +247,11 @@ run the reference agent.
   rounded down and bounded between 1 and 32, with evictions disabled when the capacity is at
   most 1. If the cap prevents an eviction known to be required, the agent refuses with
   `capacity` before requesting configuration approval. For an unbound signer whose
-  representation would update configuration memory, the agent checks the capacity that
-  would apply to the represented party before requesting approval. If a held offer hits
+  representation would update configuration memory, the agent MUST verify the representation
+  first. If it does not verify, the agent refuses the offer for that reason, whatever the
+  memory holds. Only then does it check the capacity that would apply to the represented
+  party, before requesting approval. So `capacity` never tells a signer that cannot show it
+  acts for a party whether that party has an entry. If a held offer hits
   this capacity check on replay, the hold and unused approval remain available for retry
   while valid.
 
