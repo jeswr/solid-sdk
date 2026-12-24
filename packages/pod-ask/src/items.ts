@@ -61,6 +61,21 @@ export interface PodDue {
   state: "taken" | "skipped" | "missed" | "due" | "later";
 }
 
+/** One table of a spreadsheet, as it is shown: numbers, dates and times are text. */
+export interface PodTable {
+  /** The name of the tab, when the spreadsheet has several or gives one. */
+  name?: string;
+  /** What each column is called, in order. A column without a heading is "". */
+  columns: readonly string[];
+  /** The rows below the headings. A row may be shorter than `columns`. */
+  rows: readonly (readonly string[])[];
+}
+/** One line of a list with boxes to tick, in the order it is written. */
+export interface PodCheck {
+  text: string;
+  done: boolean;
+}
+
 /**
  * Labels that `answerQuestion` knows more about than their name: "email", "phone", "address",
  * "birthday", "organisation", "expires", "number", "issued by", "booking reference",
@@ -124,6 +139,10 @@ export interface PodItem {
   from?: string;
   location?: string;
   facts?: readonly PodFact[];
+  /** The cells of a spreadsheet, for questions about one of them. `text` has the same words. */
+  tables?: readonly PodTable[];
+  /** The boxes to tick in a note or document. `text` has the same words. */
+  checks?: readonly PodCheck[];
   readings?: PodReadings;
   /** The doses of a medication that were recorded, oldest first. */
   doses?: readonly PodDose[];
