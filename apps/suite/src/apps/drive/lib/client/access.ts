@@ -421,7 +421,7 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
     };
     await onWritten?.(written);
     const saved = await read(url, written);
-    if (saved.status !== "known" || !sameGraph(dataset, saved.policy.dataset))
+    if (saved.status !== "known" || !samePolicy(dataset, saved.policy.dataset))
       throw new DriveAccessError("Policy verification failed");
     return saved.policy;
   };
@@ -902,6 +902,51 @@ function materializeAccess(own: OwnAccess, resource: string): OwnAccess {
     deny.accessTo = resource;
   }
   return { ...own, dataset };
+}
+
+const SCOPES = ["accessTo", "default", "defaultForNew"] as const;
+/**
+ * Every single permission a WAC document states: scope, target, principal, conditions, mode.
+ * Nothing when the document states anything else, which cannot be compared this way.
+ */
+function permissions(dataset: Store): Set<string> | undefined {
+  const stated = new Set<string>();
+  let understood = 0;
+  for (const authorization of new AclResource(dataset, DataFactory).authorizations) {
+    const rule = new WritableAuthorization(authorization as Term, dataset, DataFactory);
+    const terms = (names: readonly string[]) =>
+      names.flatMap((name) =>
+        [...rule.values(`${ACL}${name}`)].map((value) => [name, value] as const),
+      );
+    const [scopes, agents, origins, modes] = [
+      terms(SCOPES),
+      terms(SELECTORS),
+      terms(["origin"]),
+      terms(["mode"]),
+    ];
+    understood += 1 + scopes.length + agents.length + origins.length + modes.length;
+    const conditions = origins.map(([, origin]) => origin).sort();
+    const allowed = new Set(modes.map(([, mode]) => mode));
+    if (allowed.has(`${ACL}Write`)) allowed.add(`${ACL}Append`);
+    for (const scope of scopes)
+      for (const agent of [...agents, ...origins])
+        for (const mode of allowed) stated.add(JSON.stringify([scope, agent, conditions, mode]));
+  }
+  return understood === dataset.size ? stated : undefined;
+}
+
+/**
+ * Whether two WAC documents say the same. A pod with ACP hands back its rules regrouped, so equal
+ * graphs are not required: each document must state exactly the other's permissions.
+ */
+export function samePolicy(expected: Store, actual: Store): boolean {
+  if (sameGraph(expected, actual)) return true;
+  const [left, right] = [permissions(expected), permissions(actual)];
+  return (
+    left !== undefined &&
+    left.size === right?.size &&
+    [...left].every((permission) => right.has(permission))
+  );
 }
 
 /** Rebase ACL targets with distinct rule identities, preserving principals and conditions. */

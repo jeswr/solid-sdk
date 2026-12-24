@@ -207,8 +207,8 @@ from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks a
 Treat false or rejection as a refusal.
 
 **Rules above a CSS ACP pod.** CSS applies the member rules of every folder up to the server's
-root, above the pod as well, and the root of a stock CSS server with ACP gives everyone Read, Write
-and Control over everything below it, pods included. The owner cannot read those rules, so on a
+root, above the pod as well. The public root that CSS's `default.json` creates gives everyone Read,
+Write and Control over everything below it once ACP is switched on, pods included. The owner cannot read those rules, so on a
 CSS-dialect ACP pod that is not at its server's root a private verdict also needs an anonymous HEAD
 of a random name in the pod to be refused (401 or 403): 404 or a success is reported as public Read,
 anything else as `unknown`. The request uses `publicFetch` (default `globalThis.fetch`), once per
@@ -300,6 +300,27 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   (the resource's own, or the inherited ancestor's), for ACP private the resource's own ACR, and
   when exposed the document holding the first non-owner rule; `evaluated` lists every access
   document read, nearest first.
+
+### WAC code on a pod with ACP: `createWacView`
+
+`createWacView({ fetch, root, publicFetch })` returns a `fetch` for code that reads and writes
+access rules as WAC documents. On a server with WAC it changes nothing. Where the server links an
+ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answers with WAC:
+
+- **Reading** gives the resource's own rules together with what the pod's folders above pass on,
+  because ACP adds rules up. The ETag covers both, so an unchanged ETag means unchanged access.
+- **Writing** needs an ETag the view has shown (or `If-None-Match: *`), answers 412 when the
+  resource's rules or those of a folder above have changed since, and stores an ACR with the same meaning.
+- **Refusing.** What either model cannot say exactly is refused rather than approximated: ACP deny
+  rules, client, issuer or credential conditions, WAC groups and origins, and removing access that a
+  folder above gives. So are rules for a missing resource when nothing says where they belong. The
+  call rejects, and `wacViewRefusal(error)` gives the reason.
+- **Above the pod.** Where the folders above let everyone in, the view refuses with `open`: nothing in
+  such a pod can be kept private. It asks with `publicFetch`, which must carry no credentials. What
+  those folders give to signed-in or named people, or to everyone without Read, cannot be seen from
+  the pod and is not shown.
+- **Co-owners.** Someone with Control from a folder keeps a rule of their own on each item whose rules
+  are written, as when WAC code copies a folder's rules. Removing them from the folder does not remove those.
 
 ### Inheritance, as implemented
 
