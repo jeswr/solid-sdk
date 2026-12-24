@@ -53,7 +53,7 @@
       return '<option value="' + esc(id) + '">' + esc(AX.scenarioTitle(id) + (AX.scenarioHasReal(id) ? '' : ' (fixture)')) + '</option>';
     }).join('');
     return '' +
-      '<section class="explore" aria-label="Explore a trace">' +
+      '<section class="explore" aria-label="Explore a trace"><h1 class="sr-only">Explore a trace</h1>' +
       '<div class="cfg" data-anchor="config">' +
       '  <div class="cfg-scn" id="indexed-scenario"><label for="scenario">Scenario</label><select id="scenario">' + scen + '</select>' +
       '  <p class="scn-summary" id="scn-summary"></p>' +

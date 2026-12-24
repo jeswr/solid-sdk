@@ -31,6 +31,7 @@ function browser(bundle, dataDir) {
         setAttribute() {},
         removeAttribute() {},
         remove() {},
+        scrollIntoView() {},
         addEventListener() {},
         closest: node,
         querySelector: (key) => (/^(?:\.(?:tick|scrub)|#ax-)/.test(key) ? null : node(key)),
@@ -67,6 +68,7 @@ function browser(bundle, dataDir) {
   for (const [filename, code] of scripts) vm.runInContext(code, context, { filename });
   return {
     ax: window.AX,
+    title: () => context.document.title,
     html: () => [index, ...[...nodes.values()].map((n) => n.innerHTML)].join("\n"),
   };
 }
@@ -250,6 +252,18 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     ax.render.specs(root, { doc: "formal" });
     assert.match(root.innerHTML, /href="#\/specs\?doc=01-core"/);
     assert.match(root.innerHTML, /\/docs\/specs\/agent\/formal\/answerable-clauses\.ttl"/);
+  });
+
+  await t.test("each view names itself in the title, and a link cut short still opens", async () => {
+    const rendered = browser(bundle, dataDir);
+    const titles = new Set();
+    for (const { id } of rendered.ax.views) {
+      await rendered.ax.go(`#/${id}`);
+      titles.add(rendered.title());
+    }
+    assert.equal(titles.size, rendered.ax.views.length);
+    await rendered.ax.go("#/specs?doc=60-evaluation&at=%E2%80");
+    assert.match(rendered.title(), /^Evaluation.* · Answerable Agent Explorer$/);
   });
 
   await t.test("every tour stop renders its anchor for its selected event", async () => {

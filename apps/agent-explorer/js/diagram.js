@@ -188,7 +188,7 @@
     var R = draw(o.right, posR);
     var vw = R && !tall ? 2 * W + 112 : W + 56;
     var vh = tall ? posR.y + HX + 8 : laneY + 62;
-    var s = '<svg class="stage-svg' + (R ? '' : ' single') + '" viewBox="-28 -4 ' + vw + ' ' + vh + '" role="img" aria-label="' + esc(o.label || 'Two agents and the message between them') + '">' + DEFS;
+    var s = '<svg class="stage-svg' + (R ? '' : ' single') + '" viewBox="-28 -4 ' + vw + ' ' + vh + '" role="group" aria-label="' + esc(o.label || 'Two agents and the message between them') + '">' + DEFS;
     // Transport lane.
     var laneW = vw - 12;
     s += '<g class="lane' + (o.lane && o.lane.lit ? ' lit' : '') + '"' + ' data-anchor="stage.transport">';

@@ -53,7 +53,7 @@
   // ================= Architecture =================
   R.architecture = function (root, p) {
     var sel = AX.checkById[p.select]?.id || p.select || '';
-    var svg = '<svg class="arch-svg" viewBox="-24 -4 590 ' + (D.HX + 8) + '" role="img" aria-label="One agent: principal on top, inbound gate with five checks, the core, outbound gate with five checks, and four stores underneath.">' + D.DEFS +
+    var svg = '<svg class="arch-svg" viewBox="-24 -4 590 ' + (D.HX + 8) + '" role="group" aria-label="One agent: principal on top, inbound gate with five checks, the core, outbound gate with five checks, and four stores underneath.">' + D.DEFS +
       D.agent({ name: 'Sam\'s agent', role: 'Personal agent, acts for Sam', principal: 'Sam', full: true, selectable: true, selected: sel, anchors: 'arch' }).svg + '</svg>';
     function qlist(list, title) {
       return '<div><p class="qhead">' + esc(title) + '</p><ol class="qlist">' + list.map(function (c) {

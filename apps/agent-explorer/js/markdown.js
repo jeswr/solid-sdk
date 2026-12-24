@@ -118,13 +118,13 @@
           return /^:-+:$/.test(c) ? 'center' : /-+:$/.test(c) ? 'right' : /^:-+/.test(c) ? 'left' : '';
         });
         i += 2;
-        var t = '<table><thead><tr>' + head.map(function (c, k) { return '<th' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(c, ctx.opts) + '</th>'; }).join('') + '</tr></thead><tbody>';
+        var t = '<div class="table-scroll"><table><thead><tr>' + head.map(function (c, k) { return '<th' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(c, ctx.opts) + '</th>'; }).join('') + '</tr></thead><tbody>';
         while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') >= 0) {
           var cells = splitRow(lines[i]);
           t += '<tr>' + head.map(function (_, k) { return '<td' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(cells[k] || '', ctx.opts) + '</td>'; }).join('') + '</tr>';
           i++;
         }
-        out += t + '</tbody></table>';
+        out += t + '</tbody></table></div>';
         continue;
       }
       if ((m = line.match(RE.item))) {

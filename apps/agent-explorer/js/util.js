@@ -1049,6 +1049,14 @@
     mirror(h, !(opts && opts.replace) && !same);
     if (!(opts && opts.silent) && Ax.route) return Ax.route();
   };
+  // A link cut short in an email can end in half an escape: read it as it stands.
+  function decode(text) {
+    try {
+      return decodeURIComponent(text);
+    } catch (e) {
+      return text;
+    }
+  }
   Ax.parseHash = function (hash) {
     var h = (hash == null ? Ax.hash.cur : hash).replace(/^#\/?/, "");
     var q = h.indexOf("?");
@@ -1060,7 +1068,7 @@
         .forEach(function (kv) {
           if (!kv) return;
           var p = kv.split("=");
-          params[decodeURIComponent(p[0])] = decodeURIComponent(p.slice(1).join("=") || "");
+          params[decode(p[0])] = decode(p.slice(1).join("="));
         });
     }
     return { view: view, params: params };
