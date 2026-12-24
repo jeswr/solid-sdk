@@ -11,9 +11,12 @@ import {
   putBalance,
   type Transaction,
 } from "@jeswr/solid-money";
+import { Container } from "@solid/object";
+import { DataFactory } from "n3";
 import { MoneyIoError } from "../model";
 import { parseMoney } from "../reports";
 import { type MoneyClient, type MoneyOwnerClient, provision, storeOf } from "./container";
+import { readImportPlan } from "./import";
 import { allTransactions } from "./ledger";
 import { reconcileMutation } from "./mutations";
 export const accountTypes = ["current", "savings", "credit card", "cash"] as const;
@@ -165,19 +168,44 @@ export async function correctBalance(client: MoneyClient, was: Balance, amount: 
 /** Its transactions would be left with an account that isn't there. */
 export const ACCOUNT_IN_USE =
   "This account has transactions. Move or delete them first, then delete the account.";
-/** Deletes an account that nothing is recorded in. Returns what `restoreAccount` needs. */
-export async function deleteAccount(client: MoneyClient, id: string) {
-  const store = storeOf(client);
-  const loaded = await store.read(id.slice(0, id.indexOf("#")));
+export const UNFINISHED_IMPORT_HERE =
+  "An import into this account hasn't finished. Choose its file again on Import to finish it first.";
+/** Refuses an account that something is recorded in, or that an import still has rows for. */
+async function assertAccountUnused(client: MoneyClient, id: string) {
   const rows = await allTransactions(client);
   if (rows.some((row) => [row.account, row.debitAccount, row.creditAccount].includes(id)))
     throw new Error(ACCOUNT_IN_USE);
-  if (loaded.exists) await store.remove(loaded.url, loaded.condition);
+  const listing = await storeOf(client).read("statements/");
+  const { contains } = new Container(listing.url, listing.document.dataset, DataFactory);
+  for (const { value } of contains) {
+    const [, key] = /\/(statement-[a-f0-9]+)\.import\.json$/.exec(value) ?? [];
+    const plan = key && (await readImportPlan(client, key)).previous;
+    if (plan && plan.status === "pending" && plan.account === id)
+      throw new Error(UNFINISHED_IMPORT_HERE);
+  }
+}
+/**
+ * Deletes an account that nothing is recorded in. Returns what `restoreAccount` needs, or nothing
+ * when it was gone already.
+ */
+export async function deleteAccount(client: MoneyClient, id: string) {
+  const store = storeOf(client);
+  const loaded = await store.read(id.slice(0, id.indexOf("#")));
+  await assertAccountUnused(client, id);
+  if (!loaded.exists) return undefined;
+  await store.remove(loaded.url, loaded.condition);
+  try {
+    // Transactions are in other documents, so nothing stopped one from being added meanwhile.
+    await assertAccountUnused(client, id);
+  } catch (cause) {
+    await restoreAccount(client, loaded);
+    throw cause;
+  }
   return loaded;
 }
 export async function restoreAccount(
   client: MoneyClient,
-  { url, document }: Awaited<ReturnType<typeof deleteAccount>>,
+  { url, document }: NonNullable<Awaited<ReturnType<typeof deleteAccount>>>,
 ) {
   const store = storeOf(client);
   if (!(await store.read(url)).exists) await store.write(url, document, { create: true });

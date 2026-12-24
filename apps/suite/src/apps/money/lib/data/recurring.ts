@@ -12,7 +12,10 @@ export interface RecurringPayment {
   readonly accountId: string;
   readonly payee: string;
   readonly currency: string;
-  /** The latest amount close to the usual one, as a signed decimal string. */
+  /**
+   * What the next one is expected to cost, as a signed decimal string: the new amount when there
+   * is a `change`, else the latest amount close to the usual one.
+   */
   readonly amount: string;
   readonly recurrence: Recurrence;
   readonly count: number;
@@ -38,16 +41,26 @@ export interface AmountChange {
 }
 /** A change this many payments ago is no longer news. */
 export const CHANGE_NEWS = 3;
+/** Nor is one this many days ago, unless it is the latest payment, as for a yearly bill. */
+export const CHANGE_NEWS_DAYS = 92;
 /**
- * The last change in payments given latest first, when the amount before it was steady (twice the
- * same). A bill that varies every time has no price to rise.
+ * The last change in a schedule's payments, given latest first, when the amount before it was
+ * steady (twice the same). A bill that varies every time has no price to rise. `others` are the
+ * payee's payments that aren't on the schedule: when the old amount is still paid, or the new one
+ * was paid already, these are two things that cost different amounts, and nothing has changed.
  */
-function lastChange(payments: readonly Payment[]) {
+function lastChange(payments: readonly Payment[], others: readonly Payment[], today: number) {
   const [latest] = payments;
   const at = payments.findIndex((payment) => payment.minor !== latest?.minor);
   const before = payments[at];
   if (at < 1 || at > CHANGE_NEWS || before?.minor !== payments[at + 1]?.minor) return undefined;
-  return { from: before as Payment, to: payments[at - 1] as Payment };
+  const from = before as Payment;
+  const to = payments[at - 1] as Payment;
+  if (at > 1 && today - to.day > CHANGE_NEWS_DAYS) return undefined;
+  const separate = others.some(({ day, minor }) =>
+    day < to.day ? minor === to.minor : minor === from.minor,
+  );
+  return separate ? undefined : { from, to };
 }
 
 /** Bills vary (energy, phone): one-offs within a fifth of a schedule's amount look like it. */
@@ -90,6 +103,8 @@ interface Run {
   readonly exact: number;
   /** The latest payment within the amount tolerance: the schedule's amount. */
   readonly amount: number;
+  /** How many payments are for exactly that amount. */
+  readonly steady: number;
 }
 
 const DAY = 86_400_000;
@@ -140,25 +155,33 @@ function rulesFor(anchor: number): Recurrence[] {
 const windowFor = (rule: Recurrence) =>
   rule.frequency === "weekly" || rule.frequency === "biweekly" ? WEEKLY_SHIFT_DAYS : SHIFT_DAYS;
 
-/** The unused payment closest to `expected` (earliest on a tie), within `window` days either way. */
+/**
+ * The unused payment closest to `expected`, within `window` days either way. On a tie it is the one
+ * whose amount is closest to `like`, the payment beside it on the schedule, then the earliest: one
+ * payee may be paid for two things on one day.
+ */
 function nearest(
   payments: readonly Payment[],
   used: ReadonlySet<number>,
   from: number,
   expected: number,
   window: number,
+  like: number,
   fits: (payment: Payment) => boolean,
 ): number | undefined {
   let found: number | undefined;
   let distance = window + 1;
+  let difference = 0;
   for (let index = from; index >= 0; index--) {
     const payment = payments[index] as Payment;
     if (payment.day < expected - window) break;
     const gap = Math.abs(payment.day - expected);
     if (payment.day <= expected + window && !used.has(index) && fits(payment)) {
-      if (gap <= distance) {
+      const away = Math.abs(payment.minor - like);
+      if (gap < distance || (gap === distance && away <= difference)) {
         found = index;
         distance = gap;
+        difference = away;
       }
     }
   }
@@ -208,6 +231,7 @@ function walk(
   const indexes = [start];
   const onTimes = [onTime((payments[start] as Payment).day, anchor, rule, true)];
   let sum = amount;
+  let like = amount;
   const fits = (payment: Payment) => {
     if (fixed) return Math.abs(payment.minor - amount) <= fixedTolerance(amount, floor);
     const mean = sum / indexes.length;
@@ -220,7 +244,7 @@ function walk(
     const previous = step(expected, rule, -1);
     if (previous === undefined) break;
     while (cursor >= 0 && (payments[cursor] as Payment).day > previous + window) cursor--;
-    const found = nearest(payments, used, cursor, previous, window, fits);
+    const found = nearest(payments, used, cursor, previous, window, like, fits);
     if (found === undefined) break;
     indexes.push(found);
     onTimes.push(
@@ -231,7 +255,8 @@ function walk(
         Math.abs((payments[found] as Payment).minor - amount) <= fixedTolerance(amount, floor),
       ),
     );
-    sum += (payments[found] as Payment).minor;
+    like = (payments[found] as Payment).minor;
+    sum += like;
     cursor = found - 1;
     expected = previous;
   }
@@ -249,18 +274,24 @@ function walk(
       }
     });
   }
+  const kept = indexes.slice(0, length);
   return {
     rule,
     anchor,
-    indexes: indexes.slice(0, length),
+    indexes: kept,
     exact: onTimes.slice(0, length).filter(Boolean).length,
     amount,
+    steady: kept.filter((index) => (payments[index] as Payment).minor === amount).length,
   };
 }
 
 /** A payment off its date counts for a quarter, so moved dates don't invent a schedule. */
 const score = (run: Run) => run.exact + (run.indexes.length - run.exact) / 4;
-const better = (run: Run, best: Run | undefined) => !best || score(run) > score(best);
+/** On a tie the usual amount counts, not that of a one-off on the same day. */
+const better = (run: Run, best: Run | undefined) =>
+  !best ||
+  score(run) > score(best) ||
+  (score(run) === score(best) && run.anchor === best.anchor && run.steady > best.steady);
 
 /**
  * The schedules in one payee's payments (sorted by date). Each pass keeps the
@@ -325,13 +356,23 @@ function schedules(payments: readonly Payment[], floor: number): Run[] {
     let amount = run.amount;
     const indexes = [...run.indexes];
     const rolled: number[] = [];
-    const changed = (minor: number) =>
-      Math.abs(minor - run.amount) <= Math.max(Math.abs(run.amount) * PRICE_CHANGE, floor);
+    const since = (payments[run.indexes.at(-1) as number] as Payment).day;
+    /** A new amount that was paid beside this schedule already belongs to another one. */
+    const separate = ({ day, minor }: Payment) =>
+      payments.some(
+        (other, index) =>
+          !used.has(index) && other.minor === minor && other.day >= since && other.day < day,
+      );
+    const continues = (payment: Payment, latest: number) =>
+      Math.abs(payment.minor - run.amount) <=
+        Math.max(Math.abs(run.amount) * PRICE_CHANGE, floor) &&
+      (payment.minor === latest || !separate(payment));
     for (;;) {
       const next = step(anchor, run.rule, 1);
       if (next === undefined) break;
-      const found = nearest(payments, used, payments.length - 1, next, window, (payment) =>
-        changed(payment.minor),
+      const latest = (payments[indexes[0] as number] as Payment).minor;
+      const found = nearest(payments, used, payments.length - 1, next, window, latest, (payment) =>
+        continues(payment, latest),
       );
       if (found === undefined) break;
       used.add(found);
@@ -395,7 +436,12 @@ export function recurringPayments(
       // 29 February in a century year that isn't a leap year.
       if (next === undefined || next + STOPPED_AFTER_DAYS < todayDay) return;
       const latest = payments[run.indexes[0] as number] as Payment;
-      const change = lastChange(run.indexes.map((position) => payments[position] as Payment));
+      const own = new Set(run.indexes);
+      const change = lastChange(
+        run.indexes.map((position) => payments[position] as Payment),
+        payments.filter((_, position) => !own.has(position)),
+        todayDay,
+      );
       const text = (minor: number) =>
         formatMoney({
           currency: group.currency as Parameters<typeof formatMoney>[0]["currency"],
@@ -406,7 +452,7 @@ export function recurringPayments(
         accountId: group.accountId,
         payee: group.payee,
         currency: group.currency,
-        amount: text(run.amount),
+        amount: text(change?.to.minor ?? run.amount),
         ...(change && {
           change: {
             from: text(change.from.minor),

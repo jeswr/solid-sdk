@@ -15,6 +15,7 @@ import {
 } from "@jeswr/solid-money";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { assertIncomeKept } from "./budget";
 import { type MoneyClient, storeOf } from "./container";
 import { allTransactions, bulkCategorise } from "./ledger";
 import { reconcileMutation } from "./mutations";
@@ -108,6 +109,7 @@ export function usesCategory(row: CategoryLinked, id: string): boolean {
 }
 export const CATEGORY_IN_UNREADABLE_RECORD =
   "A transaction that uses this category holds links Money can't read. Repair it in the pod first.";
+export const CATEGORY_IN_USE = "This category is in use. Choose a replacement category.";
 /** Everything filed under the category, or an error when some of it can't be filed elsewhere. */
 export async function assertCategoryMovable(client: MoneyClient, id: string) {
   const rows = await allTransactions(client);
@@ -137,9 +139,9 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
         (replacement !== undefined && !categories.some((c) => c.id === replacement))
       )
         throw new Error("Choose another category");
+      assertIncomeKept(categories, id);
       const affected = await assertCategoryMovable(client, id);
-      if (affected.length && !replacement)
-        throw new Error("This category is in use. Choose a replacement category.");
+      if (affected.length && !replacement) throw new Error(CATEGORY_IN_USE);
       const next = categories
         .filter((c) => c.id !== id)
         .map((c) =>
@@ -151,6 +153,7 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
           client,
           affected.map((row) => row.id),
           replacement,
+          true,
         );
       await writeCategories(client, loaded, next);
     },

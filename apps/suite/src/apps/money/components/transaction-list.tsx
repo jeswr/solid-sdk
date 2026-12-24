@@ -323,10 +323,15 @@ export function CategoryPicker({
   const { create, addStarter } = useNewCategories();
   const [query, setQuery] = useState("");
   const name = query.trim();
-  const found = categories.filter((category) =>
-    category.label.toLowerCase().includes(name.toLowerCase()),
-  );
-  const missing = name && !categories.some((row) => row.label.toLowerCase() === name.toLowerCase());
+  /** The name itself, then names that start with it, then ones that hold it. */
+  const rank = (label: string) => {
+    const [text, sought] = [label.trim().toLowerCase(), name.toLowerCase()];
+    return text === sought ? 0 : text.startsWith(sought) ? 1 : text.includes(sought) ? 2 : 3;
+  };
+  const found = categories
+    .filter((category) => rank(category.label) < 3)
+    .sort((a, b) => (name ? rank(a.label) - rank(b.label) : 0));
+  const missing = name && !categories.some((row) => rank(row.label) === 0);
   const choose = (id: string) => {
     setQuery("");
     onChoose(id);
@@ -368,16 +373,22 @@ export function CategoryPicker({
             : `No category matches. Enter adds ${name}.`)}
       </p>
       <ul className="mon-picker" aria-label="Categories">
-        {found.map((category) => (
+        {found.map((category, index) => (
           <li key={category.id}>
             <button
               type="button"
+              data-enter={(name && index === 0) || undefined}
               aria-pressed={category.id === value}
               onClick={() => choose(category.id)}
             >
               <CategoryIcon look={categoryLook(category.id, categories)} small />
               <span>{category.label}</span>
               {category.id === value && <Check size={16} aria-hidden="true" />}
+              {name && index === 0 && (
+                <span className="mon-enter" aria-hidden="true">
+                  Enter
+                </span>
+              )}
             </button>
           </li>
         ))}

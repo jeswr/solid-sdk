@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { must } from "../../test/money/helpers";
 import { seedDemoSession } from "../demo-session";
+import { openMoney } from "./open";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -24,7 +25,7 @@ async function saved(page: Page, name: string) {
 }
 
 test("many transactions are deleted at once and Undo brings them all back", async ({ page }) => {
-  await page.goto("/money/transactions");
+  await openMoney(page, "/money/transactions");
   await expect(rows(page).first()).toBeVisible();
   const before = await bar(page).innerText();
   await page.getByRole("button", { name: "Select", exact: true }).click();
@@ -43,7 +44,7 @@ test("many transactions are deleted at once and Undo brings them all back", asyn
 });
 
 test("the list downloads as a table, and goes back in as duplicates", async ({ page }) => {
-  await page.goto("/money/transactions");
+  await openMoney(page, "/money/transactions");
   await expect(rows(page).first()).toBeVisible();
   const count = Number((await bar(page).innerText()).replace(/,/g, "").split(" ")[0]);
   const file = await saved(page, "Download");
@@ -74,7 +75,7 @@ test("the list downloads as a table, and goes back in as duplicates", async ({ p
 });
 
 test("a report downloads as a table", async ({ page }) => {
-  await page.goto("/money/reports");
+  await openMoney(page, "/money/reports");
   await page.getByRole("radio", { name: "Last 90 days", exact: true }).check();
   const file = await saved(page, "Download");
   expect(file.name).toBe("money-report-gbp-2026-08-04-to-2026-11-01.csv");
@@ -84,7 +85,7 @@ test("a report downloads as a table", async ({ page }) => {
 });
 
 test("a payment is found by its amount, and a category shows its months", async ({ page }) => {
-  await page.goto("/money/transactions");
+  await openMoney(page, "/money/transactions");
   const shown = (
     await rows(page).locator(".mon-tx-amount .mon-amount").first().innerText()
   ).replace(/[^\d.]/g, "");
@@ -105,7 +106,7 @@ test("a payment is found by its amount, and a category shows its months", async 
 });
 
 test("a card is compared by what is owed", async ({ page }) => {
-  await page.goto("/money/accounts");
+  await openMoney(page, "/money/accounts");
   await page
     .getByRole("main")
     .getByRole("link", { name: "Everyday card", exact: true })
@@ -125,7 +126,7 @@ test("a card is compared by what is owed", async ({ page }) => {
 });
 
 test("a payment is moved to another account", async ({ page }) => {
-  await page.goto("/money/transactions");
+  await openMoney(page, "/money/transactions");
   await page.getByRole("button", { name: "Add transaction", exact: true }).first().click();
   const add = page.getByRole("dialog", { name: "Add transaction", exact: true });
   await add.getByLabel(/^Amount/).fill("4.56");
@@ -143,7 +144,7 @@ test("a payment is moved to another account", async ({ page }) => {
 });
 
 test("an account is compared with the bank and its opening balance put right", async ({ page }) => {
-  await page.goto("/money/accounts");
+  await openMoney(page, "/money/accounts");
   await page.getByRole("main").getByRole("link", { name: "Savings", exact: true }).first().click();
   await page.getByRole("button", { name: "Compare with your bank", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Compare with your bank", exact: true });

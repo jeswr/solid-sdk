@@ -1465,6 +1465,13 @@ button.mon-chip:not(:disabled):hover {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
+/* The one that Enter takes. */
+.mon-picker button[data-enter] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.mon-enter {
+  font-size: var(--text-xs);
+}
 
 /* The transaction sheet */
 .mon-form .mon-segmented label {

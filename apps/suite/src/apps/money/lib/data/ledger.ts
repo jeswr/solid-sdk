@@ -381,15 +381,21 @@ async function deleteAtVersion(
 }
 const TRANSFERS_IN_SELECTION =
   "Transfer legs must be changed together. Exclude transfers from your selection.";
+/**
+ * `transfers` takes transfers along too: a category says nothing about one, but one that is kept
+ * for it, by another app say, would hold on to a category that is going away.
+ */
 export async function bulkCategorise(
   client: MoneyClient,
   ids: readonly string[],
   category?: string,
+  transfers = false,
 ) {
   const rows = (await allTransactions(client)).filter((row) => ids.includes(row.id));
   if (rows.length !== new Set(ids).size) throw new Error("A selected transaction no longer exists");
-  if (rows.some((row) => row.debitAccount || row.creditAccount))
-    throw new Error(TRANSFERS_IN_SELECTION);
+  const refused = (row: Transaction) =>
+    !transfers && Boolean(row.debitAccount || row.creditAccount);
+  if (rows.some(refused)) throw new Error(TRANSFERS_IN_SELECTION);
   // Refuse before any shard is written, so a selection never half-applies.
   if (!rows.every(isTransactionWritable))
     throw new Error(
@@ -403,7 +409,7 @@ export async function bulkCategorise(
   for (const key of new Set(rows.map((row) => monthKey(row.postingTime)))) {
     const loaded = await store.read(`transactions/${key}.ttl`);
     const group = rows.filter((row) => monthKey(row.postingTime) === key);
-    if (group.some((row) => isStoredTransfer(loaded.document, row.id)))
+    if (!transfers && group.some((row) => isStoredTransfer(loaded.document, row.id)))
       throw new Error(TRANSFERS_IN_SELECTION);
     months.push({ loaded, group });
   }
@@ -415,11 +421,7 @@ export async function bulkCategorise(
         const current = value.document.transactions();
         return group.every((row) =>
           current.some(
-            (latest) =>
-              latest.id === row.id &&
-              !latest.debitAccount &&
-              !latest.creditAccount &&
-              latest.category === category,
+            (latest) => latest.id === row.id && !refused(latest) && latest.category === category,
           ),
         );
       },
@@ -427,14 +429,14 @@ export async function bulkCategorise(
         const current = loaded.document.transactions();
         for (const row of group) {
           const latest = current.find((value) => value.id === row.id);
-          if (
-            !latest ||
-            latest.debitAccount ||
-            latest.creditAccount ||
-            !isTransactionWritable(latest)
-          )
+          if (!latest || refused(latest) || !isTransactionWritable(latest))
             throw new MoneyIoError(412);
+          const { types } = loaded.document.node(row.id);
+          // The model writes no single side of a transfer, but only the category changes here.
+          const transfer = types.has(V.transferClass);
+          if (transfer) types.delete(V.transferClass);
           putTransaction(loaded.document, categorised(latest, category));
+          if (transfer) types.add(V.transferClass);
         }
         await store.write(loaded.url, loaded.document, loaded.condition);
       },

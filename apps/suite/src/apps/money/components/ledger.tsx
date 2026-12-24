@@ -245,8 +245,10 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
       gone = await deleteAccount(session, account.id);
     });
     const was = gone;
-    if (!deleted || !was) return;
+    if (!deleted) return;
     router.push("/money/accounts");
+    // Another device was first, and there is nothing here that Undo could bring back.
+    if (!was) return void toast.success(`“${account.label}” was already deleted`);
     toast.success(`Deleted “${account.label}”`, {
       duration: 8000,
       action: {

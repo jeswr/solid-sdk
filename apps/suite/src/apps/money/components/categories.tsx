@@ -7,14 +7,19 @@ import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-mon
 import { Button, EditableText, EmptyState, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, FolderInput, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
-import { deleteCategory, reparent, saveCategories, usesCategory } from "../lib/data/categories";
+import { assertIncomeKept, incomeCategoryIds } from "../lib/data/budget";
+import { reparent, saveCategories, usesCategory } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
-import { mergeCategory, withCategoryBack } from "../lib/data/merge-category";
+import { deleteUnusedCategory, mergeCategory, withCategoryBack } from "../lib/data/merge-category";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { Modal, MoneySelect } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 import { useNewCategories } from "./new-categories";
+
+/** Where a category's budget goes when no other category takes it over. */
+const READY = "ready";
+
 export function CategoriesScreen() {
   const money = useMoney();
   const { addStarter } = useNewCategories();
@@ -96,7 +101,7 @@ export function CategoriesScreen() {
         row.id === gone.id ? [] : [row.parent === gone.id ? reparent(row, gone.parent) : row],
       );
     const saving = mutate(
-      () => deleteCategory(session, gone.id),
+      () => deleteUnusedCategory(session, gone.id),
       (snapshot) => ({ ...snapshot, categories: without(snapshot.categories) }),
     );
     focusBesides(next);
@@ -117,6 +122,20 @@ export function CategoriesScreen() {
     });
   };
   const count = (id: string) => money.transactions.filter((row) => usesCategory(row, id)).length;
+  const planned = (id: string) =>
+    money.budgets.some(({ assignments }) =>
+      assignments.some((row) => row.categoryId === id && row.amount.minor !== 0),
+    );
+  const ruled = (id: string) => money.rules.filter((rule) => rule.category === id).length;
+  /** Why it has to stay, when it has to. */
+  const kept = (id: string) => {
+    try {
+      assertIncomeKept(money.categories, id);
+      return undefined;
+    } catch (cause) {
+      return (cause as Error).message;
+    }
+  };
   const uses = (id: string) =>
     count(id) === 1 ? "1 transaction" : `${count(id).toLocaleString()} transactions`;
   const render = (nodes: CategoryNode[], level: number) =>
@@ -225,7 +244,8 @@ export function CategoriesScreen() {
               label={`Delete ${node.label}`}
               onClick={() => {
                 const own = money.categories.find((row) => row.id === node.id);
-                if (count(node.id) || !own) open({ kind: "delete", id: node.id });
+                if (!own || count(node.id) || planned(node.id) || ruled(node.id) || kept(node.id))
+                  open({ kind: "delete", id: node.id });
                 else void remove(own);
               }}
             >
@@ -241,6 +261,34 @@ export function CategoriesScreen() {
       </div>
     ));
   const selected = money.categories.find((c) => c.id === dialog?.id);
+  const deleting = dialog?.kind === "delete" ? (dialog.id ?? "") : undefined;
+  const staying = deleting === undefined ? undefined : kept(deleting);
+  /** What Delete says about all that has to go somewhere. */
+  const leaving = (id: string) => {
+    const used = count(id);
+    const rules = ruled(id);
+    const rest = [
+      ...(planned(id) ? ["a budget"] : []),
+      ...(rules ? [rules === 1 ? "1 rule" : `${rules} rules`] : []),
+    ].join(" and ");
+    return [
+      used
+        ? `${used === 1 ? "1 transaction uses it and needs" : `${used.toLocaleString()} transactions use it and need`} another category. Its budget and rules move there too.`
+        : rest
+          ? `It has ${rest}.`
+          : "Nothing uses it any more.",
+      ...(money.categories.some((row) => row.parent === id)
+        ? ["The categories under it move up a level."]
+        : []),
+      "This can't be undone.",
+    ].join(" ");
+  };
+  const income = incomeCategoryIds(money.categories);
+  /** The category that income would be set aside for, if it went there. */
+  const spending =
+    deleting && income.has(deleting) && count(deleting) && !income.has(replacement)
+      ? money.categories.find((row) => row.id === replacement)?.label
+      : undefined;
   return (
     <>
       <header className="mon-heading">
@@ -294,12 +342,8 @@ export function CategoriesScreen() {
               : `Delete ${selected?.label ?? "category"}?`
         }
         description={
-          dialog?.kind === "delete"
-            ? `${count(dialog.id ?? "") === 1 ? "1 transaction uses it and needs" : `${count(dialog.id ?? "").toLocaleString()} transactions use it and need`} another category. Its budget and rules move there too.${
-                money.categories.some((row) => row.parent === dialog.id)
-                  ? " The categories under it move up a level."
-                  : ""
-              }`
+          deleting !== undefined
+            ? (staying ?? leaving(deleting))
             : "Group related categories under a parent, or keep them at the top level."
         }
         returnFocus={() =>
@@ -308,99 +352,127 @@ export function CategoriesScreen() {
           ) ?? document.querySelector<HTMLElement>(".mon-page h1")
         }
       >
-        <form
-          className="mon-form"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            setError("");
-            if (!dialog) return;
-            if (dialog.kind === "delete") {
-              const { id } = dialog;
-              if (!id || !selected) return;
-              if (replacement === "none") {
-                setError("Choose where its transactions go.");
+        {staying === undefined && (
+          <form
+            className="mon-form"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setError("");
+              if (!dialog) return;
+              if (dialog.kind === "delete") {
+                const { id } = dialog;
+                if (!id || !selected) return;
+                if (replacement === "none") {
+                  setError(
+                    count(id) ? "Choose where its transactions go." : "Choose where they go.",
+                  );
+                  return;
+                }
+                const target = replacement === READY ? undefined : replacement;
+                const into = money.categories.find((row) => row.id === target)?.label;
+                const next = besides(id);
+                if (!(await money.mutate(() => mergeCategory(money.session, id, target)))) return;
+                after.current = next === id ? undefined : next;
+                setDialog(undefined);
+                toast.success(
+                  target === undefined
+                    ? `Deleted “${selected.label}”`
+                    : `Moved “${selected.label}” into ${into}`,
+                );
                 return;
               }
-              const into = money.categories.find((row) => row.id === replacement)?.label;
-              const next = besides(id);
-              if (!(await money.mutate(() => mergeCategory(money.session, id, replacement))))
+              const next =
+                dialog.kind === "add"
+                  ? [
+                      ...money.categories,
+                      {
+                        id: `${storeOf(money.session).resolve("categories.ttl")}#${crypto.randomUUID()}`,
+                        label: name.trim(),
+                        ...(parent === "root" ? {} : { parent }),
+                      },
+                    ]
+                  : money.categories.map((c) =>
+                      c.id === dialog.id ? reparent(c, parent === "root" ? undefined : parent) : c,
+                    );
+              try {
+                categoryTree(next);
+              } catch {
+                setError("Choose a parent outside this category's children and enter a name.");
                 return;
-              after.current = next === id ? undefined : next;
-              setDialog(undefined);
-              toast.success(`Moved “${selected.label}” into ${into}`);
-              return;
-            }
-            const next =
-              dialog.kind === "add"
-                ? [
-                    ...money.categories,
-                    {
-                      id: `${storeOf(money.session).resolve("categories.ttl")}#${crypto.randomUUID()}`,
-                      label: name.trim(),
-                      ...(parent === "root" ? {} : { parent }),
-                    },
-                  ]
-                : money.categories.map((c) =>
-                    c.id === dialog.id ? reparent(c, parent === "root" ? undefined : parent) : c,
-                  );
-            try {
-              categoryTree(next);
-            } catch {
-              setError("Choose a parent outside this category's children and enter a name.");
-              return;
-            }
-            if (await save(next)) setDialog(undefined);
-          }}
-        >
-          {dialog?.kind === "add" && (
-            <label htmlFor="mon-categories-field-0">
-              Category name
-              <Input
-                id="mon-categories-field-0"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </label>
-          )}
-          {dialog?.kind !== "delete" ? (
-            <MoneySelect
-              label="Parent category"
-              value={parent}
-              onChange={setParent}
-              options={[
-                { value: "root", label: "Top level" },
-                ...money.categories
-                  .filter((c) => c.id !== dialog?.id)
-                  .map((c) => ({ value: c.id, label: c.label })),
-              ]}
-            />
-          ) : (
-            <MoneySelect
-              label="Move them to"
-              value={replacement}
-              onChange={setReplacement}
-              options={[
-                { value: "none", label: "Choose a category" },
-                ...money.categories
-                  .filter((c) => c.id !== dialog.id)
-                  .map((c) => ({ value: c.id, label: c.label })),
-              ]}
-            />
-          )}
-          {error && <p role="alert">{error}</p>}
-          <Button
-            type="submit"
-            variant={dialog?.kind === "delete" ? "destructive" : "default"}
-            disabled={money.saving}
+              }
+              if (await save(next)) setDialog(undefined);
+            }}
           >
-            {dialog?.kind === "delete"
-              ? "Move and delete"
-              : dialog?.kind === "move"
-                ? "Move category"
-                : "Create category"}
-          </Button>
-        </form>
+            {dialog?.kind === "add" && (
+              <label htmlFor="mon-categories-field-0">
+                Category name
+                <Input
+                  id="mon-categories-field-0"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </label>
+            )}
+            {dialog?.kind !== "delete" ? (
+              <MoneySelect
+                label="Parent category"
+                value={parent}
+                onChange={setParent}
+                options={[
+                  { value: "root", label: "Top level" },
+                  ...money.categories
+                    .filter((c) => c.id !== dialog?.id)
+                    .map((c) => ({ value: c.id, label: c.label })),
+                ]}
+              />
+            ) : (
+              <MoneySelect
+                label="Move them to"
+                value={replacement}
+                onChange={setReplacement}
+                options={[
+                  { value: "none", label: "Choose a category" },
+                  ...(count(dialog.id ?? "")
+                    ? []
+                    : [
+                        {
+                          value: READY,
+                          label: !planned(dialog.id ?? "")
+                            ? "Nowhere: delete its rules"
+                            : ruled(dialog.id ?? "")
+                              ? "Ready to assign, and delete its rules"
+                              : "Ready to assign",
+                        },
+                      ]),
+                  ...money.categories
+                    .filter((c) => c.id !== dialog.id)
+                    .map((c) => ({ value: c.id, label: c.label })),
+                ]}
+              />
+            )}
+            {spending && (
+              <p className="mon-hint" role="status">
+                {spending} isn't income, so what came in is set aside for {spending} instead of
+                being ready to assign.
+              </p>
+            )}
+            {error && <p role="alert">{error}</p>}
+            <Button
+              type="submit"
+              variant={dialog?.kind === "delete" ? "destructive" : "default"}
+              disabled={money.saving}
+            >
+              {dialog?.kind === "delete"
+                ? replacement === READY
+                  ? "Delete category"
+                  : "Move and delete"
+                : dialog?.kind === "move"
+                  ? "Move category"
+                  : "Create category"}
+            </Button>
+          </form>
+        )}
       </Modal>
     </>
   );

@@ -53,9 +53,16 @@ export function MoveMoney({
   const over = startTo ? Math.max(0, -leftIn(startTo)) : 0;
   const [to, setTo] = useState(startTo ?? "");
   const [from, setFrom] = useState(
-    () => sources.find((source) => leftIn(source) >= over) ?? sources[0] ?? "",
+    () =>
+      sources.find((source) => leftIn(source) >= over) ??
+      // None has it all, so the one with most gives what it can.
+      [...sources].sort((a, b) => leftIn(b) - leftIn(a))[0] ??
+      "",
   );
-  const start = over ? formatMoney(amountOf(currency, over)) : "";
+  /** What the form fills in: all that is over, or as much of it as that place has. */
+  const filled = (source: string) =>
+    over ? formatMoney(amountOf(currency, Math.min(over, leftIn(source)))) : "";
+  const start = filled(from);
   const [typed, setTyped] = useState(start);
   const [error, setError] = useState("");
   const save = async () => {
@@ -94,6 +101,13 @@ export function MoveMoney({
       },
     });
   };
+  /** How much the category is over by once this has moved. */
+  const still = () => {
+    if (!over || to !== startTo) return 0;
+    const { value } = typedAmount(currency, typed, { known: start });
+    return value === undefined ? 0 : over - parseMoney(currency, value).minor;
+  };
+  const stays = still();
   const option = (categoryId: string) => ({
     value: categoryId,
     label: `${nameOf(categoryId)} · ${say(leftIn(categoryId))}`,
@@ -142,6 +156,7 @@ export function MoveMoney({
             value={from}
             onChange={(value) => {
               setFrom(value);
+              if (typed === start) setTyped(filled(value));
               setError("");
               if (value === to) setTo("");
             }}
@@ -157,6 +172,11 @@ export function MoveMoney({
             }}
             options={categories.filter((row) => row.id !== from).map((row) => option(row.id))}
           />
+          {stays > 0 && (
+            <p className="mon-hint" role="status">
+              {nameOf(to)} will still be {say(stays)} over.
+            </p>
+          )}
           <p id={`${id}-error`} role="alert" className="mon-rules-error">
             {error}
           </p>

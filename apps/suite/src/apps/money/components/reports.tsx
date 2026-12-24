@@ -20,6 +20,7 @@ import {
   type CategoryBar,
   type MoneyReport,
   REPORT_PRESETS,
+  type Recorded,
   type ReportChange,
   type ReportPreset,
   reportCurrencies,
@@ -175,11 +176,34 @@ function ReportBody({
         {dateText(current.start)} to {dateText(current.end)}, compared with {versus}. Transfers
         between your accounts are left out, and refunds count as money in.
       </p>
+      {report.since && report.recorded !== "all" && (
+        <p className="mon-hint mon-report-period">
+          {report.recorded === "none"
+            ? `Money has no records from ${versus}. They start on ${dateText(report.since)}.`
+            : `Money's records start on ${dateText(report.since)}, partway through ${versus}.`}
+        </p>
+      )}
       <SkippedNotice count={report.skipped} currency={currency} period="in this period" />
       <div className="mon-worth-grid mon-report-totals">
-        <Total title="Money in" value={report.income} currency={currency} />
-        <Total title="Spending" value={report.expense} currency={currency} />
-        <Total title="Left over" value={report.net} currency={currency} signed />
+        <Total
+          title="Money in"
+          value={report.income}
+          currency={currency}
+          recorded={report.recorded}
+        />
+        <Total
+          title="Spending"
+          value={report.expense}
+          currency={currency}
+          recorded={report.recorded}
+        />
+        <Total
+          title="Left over"
+          value={report.net}
+          currency={currency}
+          recorded={report.recorded}
+          signed
+        />
       </div>
       <MonthBars
         months={months}
@@ -207,11 +231,14 @@ function Total({
   title,
   value,
   currency,
+  recorded,
   signed = false,
 }: {
   title: string;
   value: ReportChange;
   currency: string;
+  /** How much of the time before there are records of: only all of it can be compared with. */
+  recorded: Recorded;
   signed?: boolean;
 }) {
   const direction = value.change.startsWith("-")
@@ -227,20 +254,26 @@ function Total({
       <p className="mon-big">
         <Amount amount={value.amount} currency={currency} signed={signed} />
       </p>
-      <p className="mon-report-change">
-        <Icon size={16} aria-hidden="true" />
-        {direction === "same" ? (
-          "No change"
-        ) : size === null ? (
-          "No previous figure"
-        ) : (
-          <span>
-            {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}%, by{" "}
-            {amountText(value.change.replace("-", ""), currency)}
-          </span>
-        )}
+      {recorded === "all" && (
+        <p className="mon-report-change">
+          <Icon size={16} aria-hidden="true" />
+          {direction === "same" ? (
+            "No change"
+          ) : size === null ? (
+            "No previous figure"
+          ) : (
+            <span>
+              {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}%, by{" "}
+              {amountText(value.change.replace("-", ""), currency)}
+            </span>
+          )}
+        </p>
+      )}
+      <p className="mon-report-was">
+        {recorded === "none"
+          ? "Nothing to compare with yet"
+          : `Was ${amountText(value.previous, currency)}${recorded === "part" ? " in the part with records" : ""}`}
       </p>
-      <p className="mon-report-was">Was {amountText(value.previous, currency)}</p>
     </section>
   );
 }
@@ -282,6 +315,7 @@ function Categories({
     </div>
   );
   const change = (row: CategoryBar, before: SpentBefore) => {
+    if (report.recorded !== "all") return null;
     const was = before.get(row.id)?.minor ?? 0;
     const by = moneyOf(report.currency, Math.abs(row.minor - was));
     return (

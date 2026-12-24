@@ -7,9 +7,11 @@ import {
   deleteAccount,
   listAccounts,
   restoreAccount,
+  UNFINISHED_IMPORT_HERE,
 } from "../src/apps/money/lib/data/accounts";
 import {
   budgetMove,
+  budgetView,
   loadBudgetHistory,
   saveBudgetAssignments,
   withAssignments,
@@ -20,13 +22,26 @@ import {
   saveCategories,
 } from "../src/apps/money/lib/data/categories";
 import { type MoneyClient, provision, storeOf } from "../src/apps/money/lib/data/container";
-import { addTransaction, allTransactions, createTransfer } from "../src/apps/money/lib/data/ledger";
-import { mergeCategory, withCategoryBack } from "../src/apps/money/lib/data/merge-category";
+import { commitImport, previewImport, suggestMapping } from "../src/apps/money/lib/data/import";
+import {
+  addTransaction,
+  allTransactions,
+  bulkCategorise,
+  createTransfer,
+} from "../src/apps/money/lib/data/ledger";
+import {
+  CATEGORY_HAS_PLANS,
+  deleteUnusedCategory,
+  mergeCategory,
+  withCategoryBack,
+} from "../src/apps/money/lib/data/merge-category";
 import { loadRules, saveRules } from "../src/apps/money/lib/data/rules";
 import {
   saveStarterCategories,
   starterCategories,
 } from "../src/apps/money/lib/data/starter-categories";
+import { unnamedTransfers } from "../src/apps/money/lib/data/unnamed-transfers";
+import { V } from "../src/apps/money/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const GBP = (minor: number) => money("GBP", minor);
@@ -142,6 +157,163 @@ describe("merging one category into another", () => {
     expect(await budgets()).toEqual({ "2026-11": { out: 5000 } });
   });
 
+  it("finishes after stopping between two months of budgets, or before the transactions", async () => {
+    const { client, state, id, add, budgets } = await setup();
+    await add("one", "coffee");
+    for (const [month, minor] of [
+      ["2026-11", 5000],
+      ["2026-12", 4000],
+    ] as const)
+      await saveBudgetAssignments(
+        client,
+        month,
+        [
+          { categoryId: id("coffee"), amount: GBP(minor) },
+          { categoryId: id("out"), amount: GBP(100) },
+        ],
+        [],
+      );
+    for (const stop of ["budgets/2026-12.ttl", "transactions/2026-11.ttl"]) {
+      state.fail = (url, method) => (method === "PUT" && url.endsWith(stop) ? 500 : undefined);
+      await expect(mergeCategory(client, id("coffee"), id("out"))).rejects.toThrow();
+      expect((await allTransactions(client))[0]?.category).toBe(id("coffee"));
+    }
+    state.fail = () => undefined;
+    await mergeCategory(client, id("coffee"), id("out"));
+    expect(await budgets()).toEqual({ "2026-11": { out: 5100 }, "2026-12": { out: 4100 } });
+    expect((await allTransactions(client))[0]?.category).toBe(id("out"));
+  });
+
+  it("takes a category off income only when no category stops being income by it", async () => {
+    const { client, state, id, add, budgets } = await setup();
+    await saveCategories(client, (now) => [
+      ...now,
+      { id: id("salary"), label: "Salary", parent: id("income") },
+      { id: id("bonus"), label: "Bonus", parent: id("salary") },
+    ]);
+    await add("pay", "salary");
+    await saveBudgetAssignments(
+      client,
+      "2026-11",
+      [{ categoryId: id("food"), amount: GBP(500) }],
+      [],
+    );
+    const ready = async () =>
+      budgetView(
+        await loadBudgetHistory(client),
+        await allTransactions(client),
+        (await loadCategories(client)).categories,
+        "2026-11",
+        [],
+        "2026-11",
+      ).current.currencies[0]?.availableToBudget;
+    const before = [await ready(), await budgets(), await loadCategories(client)];
+    let writes = 0;
+    state.fail = (_url, method) => {
+      if (method !== "GET") writes++;
+      return undefined;
+    };
+    // Pay under Salary used to become money set aside, and the budget over-assigned.
+    const refused = "Salary and Bonus count as income because they are under Income.";
+    await expect(deleteCategory(client, id("income"))).rejects.toThrow(refused);
+    await expect(mergeCategory(client, id("income"), id("salary"))).rejects.toThrow(refused);
+    await expect(mergeCategory(client, id("income"), id("food"))).rejects.toThrow(refused);
+    expect(writes).toBe(0);
+    expect([await ready(), await budgets(), await loadCategories(client)]).toEqual(before);
+    // One under it leaves its children where they still count.
+    await mergeCategory(client, id("salary"), id("income"));
+    expect(await ready()).toBe(before[0]);
+    await expect(deleteCategory(client, id("income"), id("food"))).rejects.toThrow(
+      "Bonus counts as income because it is under Income. Delete or merge it first.",
+    );
+  });
+
+  it("moves transfers that carry the category too, and they stay transfers", async () => {
+    const { client, id, account, add, budgets } = await setup();
+    await add("one", "coffee");
+    const pot = await createAccount(client, "pot", {
+      name: "Pot",
+      type: "savings",
+      currency: "GBP",
+      openingBalance: "0",
+      date: "2026-01-01",
+    });
+    const accounts = await listAccounts(client, "2026-12-24");
+    const [from, to] = [account.id, pot.id].map((key) => accounts.find((row) => row.id === key));
+    if (!from || !to) throw new Error("Missing fixture");
+    await createTransfer(client, "t", from, to, "2026-11-04", "3", "Saving");
+    // Another app's transfer that names no accounts.
+    const old = await add("old", "coffee");
+    const store = storeOf(client);
+    const month = await store.read("transactions/2026-11.ttl");
+    const leg = month.document.transactions().find((row) => row.debitAccount);
+    if (!leg) throw new Error("Missing fixture");
+    month.document.node(leg.id).category = id("coffee");
+    month.document.node(old.id).types.add(V.transferClass);
+    await store.write(month.url, month.document, month.condition);
+    await saveBudgetAssignments(
+      client,
+      "2026-11",
+      [{ categoryId: id("coffee"), amount: GBP(5000) }],
+      [],
+    );
+    const before = await allTransactions(client);
+    expect(before.filter((row) => row.category === id("coffee"))).toHaveLength(3);
+    // The budget used to move, and then nothing else could, however often it was tried.
+    await mergeCategory(client, id("coffee"), id("out"));
+    const byId = (rows: typeof before) => [...rows].sort((a, b) => a.id.localeCompare(b.id));
+    expect(byId(await allTransactions(client))).toEqual(
+      byId(before.map((row) => (row.category ? { ...row, category: id("out") } : row))),
+    );
+    const { document } = await store.read("transactions/2026-11.ttl");
+    expect(document.node(leg.id).types.has(V.transferClass)).toBe(true);
+    expect(unnamedTransfers(document)).toEqual([old.id]);
+    expect(await budgets()).toEqual({ "2026-11": { out: 5000 } });
+    // A selection still has to leave them out.
+    await expect(bulkCategorise(client, [leg.id], id("out"))).rejects.toThrow("Transfer legs");
+  });
+
+  it("changes nothing when the other category is gone, or nowhere is given for what it holds", async () => {
+    const { client, id, add, budgets } = await setup();
+    await add("one", "coffee");
+    const set = [{ categoryId: id("coffee"), amount: GBP(5000) }];
+    await saveBudgetAssignments(client, "2026-11", set, []);
+    await expect(mergeCategory(client, id("coffee"), id("gone"))).rejects.toThrow(
+      "Choose another category",
+    );
+    await expect(mergeCategory(client, id("coffee"))).rejects.toThrow("in use");
+    expect(await budgets()).toEqual({ "2026-11": { coffee: 5000 } });
+  });
+
+  it("gives back the budget and drops the rules of one that no transaction uses", async () => {
+    const { client, state, id, budgets } = await setup();
+    const rule = (key: string, name: string) =>
+      ({ id: key, match: "contains", value: key, category: id(name) }) as const;
+    await saveRules(client, () => [rule("beans", "coffee"), rule("pizza", "out")]);
+    await expect(deleteUnusedCategory(client, id("coffee"))).rejects.toThrow(CATEGORY_HAS_PLANS);
+    await saveBudgetAssignments(
+      client,
+      "2026-11",
+      [{ categoryId: id("food"), amount: GBP(5000) }],
+      [],
+    );
+    await expect(deleteUnusedCategory(client, id("food"))).rejects.toThrow(CATEGORY_HAS_PLANS);
+    expect((await loadCategories(client)).categories).toHaveLength(5);
+    await mergeCategory(client, id("coffee"));
+    await mergeCategory(client, id("food"));
+    expect(await budgets()).toEqual({ "2026-11": {} });
+    expect((await loadRules(client)).rules).toEqual([rule("pizza", "out")]);
+    await deleteUnusedCategory(client, id("beans"));
+    // Again, or on another device: it is gone either way.
+    await mergeCategory(client, id("beans"));
+    state.fail = (url) => (url.endsWith("rules.json") ? 500 : undefined);
+    await expect(deleteUnusedCategory(client, id("income"))).rejects.toThrow();
+    expect((await loadCategories(client)).categories.map((row) => row.label).sort()).toEqual([
+      "Eating out",
+      "Income",
+    ]);
+  });
+
   it("goes on without rules that can't be read, and stops when the pod doesn't answer", async () => {
     const { client, state, id, add } = await setup();
     await add("one", "coffee");
@@ -217,8 +389,9 @@ it("deletes an account nothing is recorded in, brings it back, and refuses one i
   state.fail = () => undefined;
   const gone = await deleteAccount(client, other.id);
   expect(await labels()).toEqual(["Main"]);
-  // Pressed again, or on another device: it is gone either way.
-  await deleteAccount(client, other.id);
+  if (!gone) throw new Error("Missing what Undo needs");
+  // Gone already, on another device: there is nothing for Undo to write.
+  expect(await deleteAccount(client, other.id)).toBeUndefined();
   await restoreAccount(client, gone);
   await restoreAccount(client, gone);
   expect((await labels()).sort()).toEqual(["Main", "Mistake"]);
@@ -231,4 +404,65 @@ it("deletes an account nothing is recorded in, brings it back, and refuses one i
   const store = storeOf(client);
   const loaded = await store.read(other.id.split("#")[0] as string);
   await expect(store.remove(loaded.url, loaded.condition)).resolves.toBeUndefined();
+});
+
+it("puts an account back when something is added to it while it is deleted", async () => {
+  const { client, state, account, add } = await setup();
+  const labels = async () => (await listAccounts(client, "2026-12-24")).map((row) => row.label);
+  let racing: Promise<unknown> | undefined;
+  const late: MoneyClient = {
+    ...client,
+    fetch: async (input, init) => {
+      if (init?.method === "DELETE") {
+        racing ??= add("late");
+        await racing;
+      }
+      return client.fetch(input, init);
+    },
+  };
+  await expect(deleteAccount(late, account.id)).rejects.toThrow(ACCOUNT_IN_USE);
+  expect(await labels()).toEqual(["Main"]);
+  expect(await allTransactions(client)).toHaveLength(1);
+  const spare = await createAccount(client, "spare", {
+    name: "Spare",
+    type: "cash",
+    currency: "GBP",
+    openingBalance: "0",
+    date: "2026-01-01",
+  });
+  // Nobody can say whether something was added, so it stays too.
+  let gone = false;
+  state.fail = (url, method) => {
+    if (method === "DELETE") gone = true;
+    return gone && method === "GET" && url.endsWith("transactions/") ? 500 : undefined;
+  };
+  await expect(deleteAccount(client, spare.id)).rejects.toThrow();
+  state.fail = () => undefined;
+  expect((await labels()).sort()).toEqual(["Main", "Spare"]);
+});
+
+it("keeps an account that an unfinished import still has rows for", async () => {
+  const { client, state, account } = await setup();
+  const text = "Date,Payee,Amount\n2026-11-03,A,-1";
+  const { options } = suggestMapping(text);
+  const rows = await previewImport(client, account.id, "GBP", text, "csv", options);
+  const run = (recover = false) =>
+    commitImport(client, account.id, "GBP", text, "csv", options, rows, () => {}, recover);
+  state.fail = (url, method) =>
+    method === "PUT" && url.includes("transactions/") ? 500 : undefined;
+  await expect(run()).rejects.toThrow();
+  state.fail = () => undefined;
+  expect(await allTransactions(client)).toEqual([]);
+  await expect(deleteAccount(client, account.id)).rejects.toThrow(UNFINISHED_IMPORT_HERE);
+  // One for another account, and a finished one, are no reason to keep this one.
+  const other = await createAccount(client, "other", {
+    name: "Other",
+    type: "cash",
+    currency: "GBP",
+    openingBalance: "0",
+    date: "2026-01-01",
+  });
+  expect(await deleteAccount(client, other.id)).toBeDefined();
+  await run(true);
+  await expect(deleteAccount(client, account.id)).rejects.toThrow(ACCOUNT_IN_USE);
 });
