@@ -472,7 +472,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           )}
         </>
       )}
-      <span className="wallet-fab-gate">
+      <span className="wallet-new-gate">
         <OnlineGate online={online} reason={reason}>
           <button
             type="button"

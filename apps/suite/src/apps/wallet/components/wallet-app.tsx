@@ -51,7 +51,7 @@ function SessionWallet() {
 }
 export function WalletApp() {
   return (
-    <AppSessionGuard sidebar={false}>
+    <AppSessionGuard>
       <PodSessionProvider>
         <SessionWallet />
         <Toaster />

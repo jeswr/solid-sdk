@@ -48,7 +48,7 @@ test.describe("before any script has arrived", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/tasks");
     await expect(page.locator(".shell-boot-sidebar")).toBeVisible();
-    await page.goto("/wallet");
+    await page.goto("/slides");
     await expect(page.locator(".shell-boot-topbar")).toBeVisible();
     await expect(page.locator(".shell-boot-sidebar")).toHaveCount(0);
   });

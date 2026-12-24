@@ -54,20 +54,12 @@
 .wallet-header .wallet-new {
   margin-left: auto;
 }
-/* The way in to a new card where there is no sidebar: a round button, as in the other apps. */
+/* The way in to a new card where there is no sidebar. The shell places it, as in the other apps. */
 .wallet-fab {
-  position: fixed;
-  right: var(--space-4);
-  bottom: var(--space-4);
-  z-index: 30;
-  display: none;
+  display: grid;
   place-content: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-full);
   background: var(--primary);
   color: var(--primary-foreground);
-  box-shadow: var(--shadow-3);
   cursor: pointer;
 }
 .wallet-fab:disabled {
@@ -76,9 +68,6 @@
   cursor: default;
 }
 @media (max-width: 1023px) {
-  .wallet-fab {
-    display: grid;
-  }
   .suite-shell .wallet-header .wallet-new {
     display: none;
   }
@@ -86,12 +75,6 @@
     padding-bottom: calc(56px + var(--space-6) + var(--space-4));
   }
 }
-@media (max-width: 767px) {
-  .wallet-fab {
-    bottom: calc(64px + var(--space-4) + env(safe-area-inset-bottom));
-  }
-}
-
 .wallet-results {
   display: flex;
   flex-wrap: wrap;

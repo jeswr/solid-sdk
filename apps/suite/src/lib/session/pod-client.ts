@@ -56,6 +56,11 @@ export function sharePodDescription(fetch: typeof globalThis.fetch, account: obj
   byFetch.set(fetch, shared);
 }
 
+/** Let the next session of `account` learn about its pod afresh, its saved answers being outdated. */
+export function forgetPodDescription(account: object): void {
+  byAccount.delete(account);
+}
+
 /** What is known of the pod that `fetch` reaches, for a client that `openPodClient` can't open. */
 export function podCapabilities(fetch: typeof globalThis.fetch): DescriptionCache {
   return known(fetch).cache;

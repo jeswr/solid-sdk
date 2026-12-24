@@ -183,9 +183,9 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   {
     prefix: HOME_TODAY_PREFIX,
     owns: byWebId,
-    shared: true,
+    shared: "storage",
     atSignOut: "delete",
-    copy: true,
+    copy: "offline",
   },
   {
     prefix: TASKS_CACHE_PREFIX,

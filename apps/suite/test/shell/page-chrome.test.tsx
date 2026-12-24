@@ -35,6 +35,7 @@ it("draws every app's floating create button the same, with messages clear of it
 it("lets the create button scroll with the page on a very short screen", () => {
   const short = shell.slice(shell.indexOf("(max-width: 767px) and (max-height: 480px)"));
   expect(short).toMatch(/\[class\*="-fab"\]:not\([^{]*\{\s*position: absolute;/);
+  expect(short.split(".hlt-main-action").length - 1).toBe(2);
   // The slots move, not the buttons in them, and Music's keeps its own place above the player.
   document.body.innerHTML =
     '<i class="tsk-fab"></i><i class="drv-fab-slot"><i class="drv-fab"></i></i><i class="mus-fab-slot"><i class="mus-fab"></i></i>';
