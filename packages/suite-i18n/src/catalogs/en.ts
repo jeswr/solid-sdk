@@ -103,6 +103,10 @@ export const en = {
     noContacts: "No contacts yet. Add someone using their account ID.",
     noMore: "No more contacts. Enter an account ID to add someone.",
     enter: "Enter a name, email or account ID",
+    noAccount: "No Solid account yet",
+    noAccountNote: "{name} has no Solid account yet, so they can't be added here.",
+    noContact: "No contact has this name. Enter an account ID to add someone else",
+    choosePerson: "Choose the person you mean from the list",
     noEmail: "No account found for this email — paste their account ID",
     chooseContact:
       "More than one of your contacts has this email. Choose the person you mean from the list",

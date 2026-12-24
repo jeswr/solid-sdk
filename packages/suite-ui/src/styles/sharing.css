@@ -165,6 +165,23 @@
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
+/* Somebody who can't be added: found, but quieter than the people who can. */
+.su-contact-option[data-without-account] strong {
+  color: var(--foreground-muted);
+  font-weight: 500;
+}
+.su-instead {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.su-instead p {
+  margin: 0;
+}
 .su-person-chip {
   border: 1px solid var(--border);
   background: var(--surface-2);
