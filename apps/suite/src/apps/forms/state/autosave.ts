@@ -18,12 +18,13 @@ const MAX_STEPS = 200;
 function placeOf(before: FormModel, after: FormModel): string | undefined {
   if (before.fields.length !== after.fields.length || before.groups.length !== after.groups.length)
     return undefined;
+  const fields = after.fields.filter((field, at) => field !== before.fields[at]);
+  // Rewording a choice also rewords the conditions that go by it.
+  const follows = (path: string | undefined) => fields.some((field) => field.path === path);
   const places = [
-    ...after.fields.flatMap((field, at) =>
-      field === before.fields[at] ? [] : [`question ${field.key}`],
-    ),
+    ...fields.map(({ key }) => `question ${key}`),
     ...after.groups.flatMap((group, at) =>
-      group === before.groups[at] ? [] : [`section ${group.iri}`],
+      group === before.groups[at] || follows(group.when?.question) ? [] : [`section ${group.iri}`],
     ),
     ...(["label", "description", "thanks", "closes"] as const).filter(
       (name) => before[name] !== after[name],

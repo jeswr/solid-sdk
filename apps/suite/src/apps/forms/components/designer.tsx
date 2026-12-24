@@ -44,6 +44,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { MAX_WORDS } from "../lib/data/extras";
 import {
   addQuestion,
   addSection,
@@ -624,7 +625,17 @@ function SectionCondition({
 }
 
 /** What happens once people have answered, and until when they can. */
-function Afterwards({ form, change }: { form: FormModel; change: Change }) {
+function Afterwards({
+  form,
+  change,
+  closed,
+  share,
+}: {
+  form: FormModel;
+  change: Change;
+  closed: boolean;
+  share: () => void;
+}) {
   const over = hasClosed(form);
   return (
     <section className="fm-card" aria-labelledby="fm-after">
@@ -634,6 +645,7 @@ function Afterwards({ form, change }: { form: FormModel; change: Change }) {
         <Textarea
           id="fm-thanks"
           rows={2}
+          maxLength={MAX_WORDS}
           placeholder="Thanks! We'll be in touch soon."
           value={form.thanks ?? ""}
           onChange={(event) => change({ ...form, thanks: event.target.value })}
@@ -659,11 +671,21 @@ function Afterwards({ form, change }: { form: FormModel; change: Change }) {
         </div>
         <p id="fm-closes-help" className={over ? "fm-problem" : "fm-muted"}>
           {over
-            ? "This day has passed, so nobody can answer. Choose a later day to take answers again."
+            ? closed
+              ? "This day has passed and the form is closed. To take answers again, choose a later day and then open the form in Share."
+              : "This day has passed, so nobody can answer. Choose a later day to take answers again."
             : form.closes
               ? "The form stops taking answers when this day ends."
               : "Without one, the form takes answers until you close it in Share."}
         </p>
+        {closed && form.closes && !over && (
+          <div className="fm-notice" role="status">
+            <p>The form is still closed, so nobody can answer yet.</p>
+            <Button size="sm" variant="outline" onClick={share}>
+              Open it for answers
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -678,11 +700,16 @@ export function Designer({
   form,
   latest,
   change,
+  closed,
+  share,
 }: {
   form: FormModel;
   /** The form at the moment it is asked for, which an Undo pressed later needs. */
   latest: () => FormModel;
   change: Change;
+  /** The form took answers once, and was closed. */
+  closed: boolean;
+  share: () => void;
 }) {
   const [active, setActive] = useState<string | undefined>(() =>
     form.fields.every((field) => !field.label) ? "title" : undefined,
@@ -878,7 +905,7 @@ export function Designer({
         </Button>
         <p className="fm-muted">Each section is a page of its own.</p>
       </div>
-      <Afterwards form={form} change={change} />
+      <Afterwards form={form} change={change} closed={closed} share={share} />
     </div>
   );
 }

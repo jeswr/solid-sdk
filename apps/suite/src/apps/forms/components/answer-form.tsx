@@ -204,6 +204,8 @@ export function AnswerForm({
   const onPage = page?.fields.filter((field) => found[field.key]).length ?? 0;
   const required = form.fields.some((field) => field.minCount > 0);
   const focusOn = (field: FieldDescriptor) => {
+    const own = document.getElementById(`${idOf(field)}-own`) as HTMLInputElement | null;
+    if (own && !own.value.trim()) return own.focus();
     const control = document.getElementById(idOf(field));
     (control?.matches("input,textarea,button")
       ? control
@@ -281,6 +283,7 @@ export function AnswerForm({
           own={
             choseOther(field, inputs) && (
               <Input
+                id={`${id}-own`}
                 className="fm-own"
                 aria-label={`Your own answer to ${field.label ?? "this question"}`}
                 placeholder="Your own answer"

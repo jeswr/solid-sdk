@@ -332,10 +332,9 @@ test("an invitation asks only people who are coming, takes own answers, and than
   await page.getByRole("link", { name: "2 answers to Midwinter supper", exact: true }).click();
   await button(page, "Open in Sheets").click();
   await expect(page).toHaveURL(/\/sheets\/s\//, { timeout: 60_000 });
-  await expect(page.getByLabel(/^(Spreadsheet name|Title|Name)/).first()).toHaveValue(
-    /Midwinter supper/,
-    { timeout: 60_000 },
-  );
+  await expect(
+    page.getByRole("heading", { level: 1, name: /^Midwinter supper: answers on/ }),
+  ).toBeAttached({ timeout: 60_000 });
 });
 
 test("changes to a form can be taken back and made again, also after a pause", async ({ page }) => {
@@ -385,8 +384,8 @@ test("a form with a last day closes by itself", async ({ page }) => {
     .getByRole("listitem")
     .filter({ has: page.getByRole("heading", { name: "Harvest survey", exact: true }) });
   await expect(card).toContainText("Open to anyone until");
-  // Two days later nobody has done anything, and the form has closed.
-  await page.clock.setSystemTime(new Date(Date.now() + 2 * 86_400_000));
+  // Three days later nobody has done anything, and the form has closed everywhere.
+  await page.clock.setSystemTime(new Date(Date.now() + 3 * 86_400_000));
   await list(page);
   await expect(card).toContainText("Closed");
   await expect(card).not.toContainText("until");

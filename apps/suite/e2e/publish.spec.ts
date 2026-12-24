@@ -390,7 +390,11 @@ test("a site of pages alone opens on its first page, with a table readers can us
   await button(page, "New page").click();
   await title(page).fill("Opening hours");
   await title(page).press("Enter");
+  // Words that are selected stay, and the table follows them.
+  await page.keyboard.type("When we are open:");
+  await page.keyboard.press("Shift+Home");
   await button(page, "Table").click();
+  await expect(text(page)).toContainText("When we are open:");
   // The table starts with its headings, and Tab goes from cell to cell and on to a new row.
   const table = text(page).getByRole("table");
   await expect(table.getByRole("row")).toHaveCount(3);
@@ -421,6 +425,7 @@ test("a site of pages alone opens on its first page, with a table readers can us
   // The next page can start from this one, and stays private until it is published.
   await button(page, "More for Opening hours").click();
   await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await button(page, "Open").click();
   await expect(title(page)).toHaveValue("Copy of Opening hours");
   await expect(table.getByRole("cell").first()).toHaveText("Monday");
   await expect(button(page, "Publish")).toBeEnabled();

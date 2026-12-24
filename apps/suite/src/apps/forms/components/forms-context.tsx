@@ -16,7 +16,7 @@ import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
-import { type FormModel, hasClosed } from "../lib/questions";
+import { type FormModel, hasClosedEverywhere } from "../lib/questions";
 import { countNew } from "../lib/seen";
 
 /** A form in the list. Who can answer and how many have arrive after the form itself. */
@@ -45,16 +45,16 @@ interface FormsValue extends FormsState {
 const FormsContext = createContext<FormsValue | undefined>(undefined);
 
 /**
- * Who can answer a form. After the last day its author chose, a form that is still open is closed
- * for good, as they asked: until then only the answer page itself turned people away.
+ * Who can answer a form. Once the last day its author chose has ended everywhere, a form that is
+ * still open is closed on the storage too: until then only the answer page turned people away.
  */
 async function readAccess({ access }: FormsLibrary, model: FormModel) {
   try {
     const found = await access.read(model.shape);
-    if (found.status !== "open" || !hasClosed(model)) return found;
+    if (found.status !== "open" || !hasClosedEverywhere(model)) return found;
     // When it can't be closed now, it is tried again the next time Forms opens.
     return await access.close(model.shape).then(
-      () => ({ status: "closed" as const }),
+      () => ({ status: "closed" as const, was: found.audience }),
       () => found,
     );
   } catch {

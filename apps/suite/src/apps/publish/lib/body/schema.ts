@@ -70,13 +70,33 @@ function oneParagraph(cell: Node): HTMLElement {
   whole.append(words);
   return whole;
 }
-/** A pasted row with an empty cell for each one that a wide cell covered. */
-function oneByOne(row: Node): HTMLElement {
-  const copy = row.cloneNode(true) as HTMLElement;
-  for (const cell of copy.querySelectorAll<HTMLTableCellElement>(":scope > td, :scope > th"))
-    for (let extra = 1; extra < Math.min(cell.colSpan, MAX_COLUMNS); extra++)
-      cell.after(copy.ownerDocument.createElement(cell.tagName));
-  return copy;
+/** A pasted table with an empty cell for each place that a wide or tall cell covered. */
+function oneByOne(pasted: Node): HTMLElement {
+  const table = pasted.cloneNode(true) as HTMLTableElement;
+  const rows = [...table.rows];
+  /** For each column, how many of the next rows a cell above reaches into. */
+  const covered: number[] = [];
+  rows.forEach((row, at) => {
+    const empty = () => table.ownerDocument.createElement("td");
+    let column = 0;
+    for (const cell of [...row.cells]) {
+      for (; covered[column]; column++) {
+        covered[column] = (covered[column] as number) - 1;
+        cell.before(empty());
+      }
+      const wide = Math.min(cell.colSpan, MAX_COLUMNS);
+      // A height of 0 means all the way down.
+      const tall = Math.min(cell.rowSpan || rows.length, rows.length - at);
+      for (let extra = 1; extra < wide; extra++) cell.after(empty());
+      covered.splice(column, wide, ...Array(wide).fill(tall - 1));
+      column += wide;
+    }
+    for (; column < covered.length; column++) {
+      covered[column] = Math.max(0, (covered[column] as number) - 1);
+      row.append(empty());
+    }
+  });
+  return table;
 }
 const MAX_COLUMNS = 50;
 const cellRule = (tag: string) => () => [{ tag, contentElement: oneParagraph }];
@@ -123,8 +143,11 @@ const HeadingRow = Extension.create({
 });
 /** Tables stand on their own, never inside a list or a quotation. */
 const tables = [
-  Table.extend({ group: "" }).configure({ resizable: false }),
-  TableRow.extend({ parseHTML: () => [{ tag: "tr", contentElement: oneByOne }] }),
+  Table.extend({
+    group: "",
+    parseHTML: () => [{ tag: "table", contentElement: oneByOne }],
+  }).configure({ resizable: false }),
+  TableRow,
   TableHeader.extend({ ...alone, parseHTML: cellRule("th") }),
   TableCell.extend({ ...alone, parseHTML: cellRule("td") }),
   HeadingRow,

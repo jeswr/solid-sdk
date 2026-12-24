@@ -17,9 +17,11 @@ import type { Answer } from "../answers";
 import { answersFolder } from "../form-url";
 import {
   atAddress,
+  type FieldDescriptor,
   type FormModel,
   type FormValues,
   formFrom,
+  otherField,
   shapeOf,
   storable,
 } from "../questions";
@@ -51,6 +53,8 @@ export interface ReceivedAnswers {
   /** Which part of everything received this is, newest first, starting at 0. */
   page: number;
   pages: number;
+  /** When the newest document arrived, whether or not it can be read. */
+  newest: Date | undefined;
   /** How many answers there are on all pages, before any is read. */
   total: number;
 }
@@ -100,7 +104,14 @@ const interrupted = (error: unknown) =>
  * not make their answers disappear, so only each question's kind of value is held to.
  */
 export function readingModel(form: FormModel) {
-  const shape = shapeOf(form);
+  // Words written beside "Other" are read whether or not the question still offers it.
+  const couldBeOwn = ({ kind, other }: FieldDescriptor) =>
+    !other && ["choice", "text", "multiline"].includes(kind);
+  const now = shapeOf(form);
+  const shape = {
+    ...now,
+    fields: [...now.fields, ...form.fields.filter(couldBeOwn).map(otherField)],
+  };
   const loose = {
     ...shape,
     fields: shape.fields
@@ -334,7 +345,14 @@ export function createFormsStore(options: {
         if (twin) twin.urls.push(...answer.urls);
         else found.set(id, answer);
       }
-      return { answers: [...found.values()], unreadable, page, pages, total: possible.length };
+      return {
+        answers: [...found.values()],
+        unreadable,
+        page,
+        pages,
+        total: possible.length,
+        newest: listed[0]?.sent,
+      };
     },
     async deleteAnswers(urls, form) {
       const folder = answersFolder(form.shape);

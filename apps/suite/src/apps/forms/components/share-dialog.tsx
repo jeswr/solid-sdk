@@ -103,8 +103,13 @@ export function ShareDialog({
   const { access: control } = useLibrary();
   const { shape } = form.model;
   const [access, setAccess] = useState<FormAccess>();
-  const [kind, setKind] = useState<Kind>("anyone");
-  const [people, setPeople] = useState<SharingPerson[]>([]);
+  // A form that closed after its last day offers the same people again.
+  const known = form.access;
+  const was = known !== "unknown" && known?.status === "closed" ? known.was : undefined;
+  const [kind, setKind] = useState<Kind>(was?.kind ?? "anyone");
+  const [people, setPeople] = useState<SharingPerson[]>(
+    was?.kind === "people" ? was.webIds.map((webId) => ({ webId })) : [],
+  );
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [problem, setProblem] = useState<FormAccessError>();
@@ -113,7 +118,7 @@ export function ShareDialog({
   const content = useRef<HTMLDivElement>(null);
   const show = (next: FormAccess) => {
     setAccess(next);
-    put({ ...form, access: next });
+    put({ ...form, access: next.status === "closed" && was ? { ...next, was } : next });
     if (next.status !== "open") return;
     setKind(next.audience.kind);
     if (next.audience.kind === "people")

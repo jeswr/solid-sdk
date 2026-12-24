@@ -158,3 +158,42 @@ test("a new look reaches readers without publishing again", async ({ page, me, b
     .toMatch(/class="garden"[\s\S]*Dry at last/);
   await visitor.close();
 });
+
+test("a site of pages alone gives readers its first page, with its table", async ({
+  page,
+  me,
+  browser,
+}) => {
+  test.slow();
+  const visitor = await newVisitor(browser);
+  await page.goto("/publish");
+  await startSite(page);
+  const create = page.getByRole("dialog", { name: "Create a site" });
+  await create.getByLabel("Site name", { exact: true }).fill("Village hall");
+  await create.getByRole("button", { name: "Create site", exact: true }).click();
+  await button(page, "New page").click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Opening hours");
+  await page.getByRole("textbox", { name: "Title", exact: true }).press("Enter");
+  await button(page, "Table").click();
+  for (const words of ["Day", "From", "To", "Monday", "9:00", "17:00"]) {
+    await page.keyboard.type(words);
+    await page.keyboard.press("Tab");
+  }
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click({ timeout: 30_000 });
+  const front = await visitor.get(`${me.person.storage}public/sites/village-hall/index.html`);
+  expect(front.status).toBe(200);
+  expect(front.text).toMatch(/<th[^>]*>Day<\/th>[\s\S]*<td[^>]*>17:00<\/td>/);
+
+  // The copy is private until it is published, like any other draft.
+  const copies = seen(page, /\/publish\/village-hall\/pages\/[0-9a-f-]{36}\.ttl$/);
+  const known = new Set(copies);
+  await button(page, "More for Opening hours").click();
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(page.getByText("Made “Copy of Opening hours”")).toBeVisible();
+  const made = [...copies].filter((url) => !known.has(url));
+  expect(made.length).toBeGreaterThan(0);
+  for (const url of made) expect(PRIVATE, url).toContain(await status(visitor, url));
+  await visitor.close();
+});

@@ -21,6 +21,11 @@ export interface Condition {
   /** The question's predicate, which stays when the question is reworded. */
   question: string;
   answers: string[];
+  /**
+   * The place of the choice this follows, while its words are the same as another choice's: "Yes"
+   * on the way to "Yes, later". Only while the form is written; it is not stored.
+   */
+  following?: number;
 }
 export interface GroupDescriptor extends ShapeGroup {
   when?: Condition;
@@ -229,23 +234,32 @@ export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormMo
     ...(old ? { groups: reworded(form.groups, old, field) } : {}),
   };
 }
-/** A choice that is reworded still decides the sections it decided before. */
+/**
+ * A choice that is reworded still decides the sections it decided before. It is called for every
+ * letter, so on the way a choice can read the same as another one, whose sections stay its own.
+ */
 function reworded(groups: GroupDescriptor[], old: FieldDescriptor, field: FieldDescriptor) {
-  if (old.options === field.options || old.options?.length !== field.options?.length) return groups;
-  const names = new Map(
-    old.options?.map((option, index) => [option.value, field.options?.[index]?.value]),
-  );
-  return groups.map((group) =>
-    group.when?.question === old.path
-      ? {
-          ...group,
-          when: {
-            ...group.when,
-            answers: group.when.answers.map((answer) => names.get(answer) ?? answer),
-          },
-        }
-      : group,
-  );
+  const before = old.options?.map(({ value }) => value) ?? [];
+  const after = field.options?.map(({ value }) => value) ?? [];
+  const at = before.findIndex((value, index) => value !== after[index]);
+  if (at < 0 || before.length !== after.length) return groups;
+  const [from, to] = [before[at], after[at]] as [string, string];
+  const shared = (all: string[], value: string) => all.filter((one) => one === value).length > 1;
+  return groups.map((group) => {
+    if (group.when?.question !== old.path) return group;
+    const { following, ...when } = group.when;
+    const place = when.answers.indexOf(from);
+    const mine = !shared(before, from) || following === at || shared(when.answers, from);
+    if (place < 0 || !mine) return group;
+    return {
+      ...group,
+      when: {
+        ...when,
+        answers: when.answers.with(place, to),
+        ...(shared(after, to) ? { following: at } : {}),
+      },
+    };
+  });
 }
 export function removeQuestion(form: FormModel, key: string): FormModel {
   return numbered(
@@ -364,6 +378,14 @@ export function hasClosed(form: Pick<FormModel, "closes">, now = new Date()): bo
   return now >= new Date(year, month - 1, day + 1);
 }
 
+/** Whether that day has ended everywhere, so that nobody can be turned away too early. */
+export function hasClosedEverywhere(form: Pick<FormModel, "closes">, now = new Date()): boolean {
+  if (!isDay(form.closes)) return false;
+  const [year, month, day] = form.closes.split("-").map(Number) as [number, number, number];
+  // The last places to end a day are 12 hours behind UTC.
+  return now.getTime() >= Date.UTC(year, month - 1, day + 1, 12);
+}
+
 /** Every answer a question offers, for the kinds that have a fixed set of them. */
 export function offered(field: FieldDescriptor): { value: string; label: string }[] {
   if (field.kind === "boolean")
@@ -402,7 +424,7 @@ export function conditionFor(form: FormModel, iri: string): Condition | undefine
   const answers = offered(question)
     .filter(({ value }) => when.answers.includes(value))
     .map(({ value }) => value.trim());
-  return answers.length ? { ...when, answers } : undefined;
+  return answers.length ? { question: when.question, answers } : undefined;
 }
 
 const words = (value: string | undefined) => (value?.trim() ? value : undefined);

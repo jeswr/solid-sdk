@@ -424,7 +424,11 @@ function EditorTools({
             <TableMenu run={run} />
           ) : (
             tool("Table", <TableIcon {...size} />, () =>
-              run().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+              // After the selected words rather than in their place.
+              run()
+                .setTextSelection(editor.state.selection.to)
+                .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                .run(),
             )
           )}
           {tool("Divider", <Minus {...size} />, () => run().setHorizontalRule().run())}

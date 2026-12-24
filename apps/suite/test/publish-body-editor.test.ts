@@ -73,6 +73,24 @@ describe("the editor", () => {
     editor.commands.insertContentAt(editor.state.doc.content.size, "<p>End</p>");
     expect(markdown()).toBe("| Both **of**<br>them<br>x |  |\n| --- | --- |\n| 1 | 2 |\n\nEnd");
   });
+  it("keeps every value under its heading when a pasted cell spans rows", () => {
+    const pasted = (rows: string) => {
+      edit(`<table><thead><tr><th>Day<th>Who<th>Room</thead><tbody>${rows}</tbody></table>`);
+      editor.commands.insertContentAt(editor.state.doc.content.size, "<p>End</p>");
+      return markdown().split("\n").slice(2, -2);
+    };
+    expect(
+      pasted(
+        "<tr><td rowspan=2>Mon<td>Ann<td>R1<tr><td>Bob<td>R2<tr><td>Tue<td>Cy<td rowspan=9>R3<tr><td>Wed<td>Di",
+      ),
+    ).toEqual(["| Mon | Ann | R1 |", "|  | Bob | R2 |", "| Tue | Cy | R3 |", "| Wed | Di |  |"]);
+    // Wide and tall at once, and all the way down.
+    expect(pasted("<tr><td>1<td colspan=2 rowspan=0>x<tr><td>2<tr><td>3")).toEqual([
+      "| 1 | x |  |",
+      "| 2 |  |  |",
+      "| 3 |  |  |",
+    ]);
+  });
   it("combines bold with code", () => {
     edit("<p>x</p>");
     editor.chain().selectAll().toggleCode().toggleBold().run();

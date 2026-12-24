@@ -245,6 +245,7 @@ it("pages through many answers, and explains when there are too many to list", a
     unreadable: [],
     page,
     pages: 2,
+    newest: undefined,
     total: 501,
   }));
   show(session);
@@ -394,6 +395,21 @@ it("closes a form for good once its last day has passed, and says so", async () 
   await screen.findByRole("link", { name: "Copy of Tea" });
   const { forms } = await store.list();
   expect(forms.map(({ model }) => model.closes).sort()).toEqual(["2020-05-01", undefined]);
+  // A later day alone opens nothing, and the page says what does.
+  cleanup();
+  at.query = addressOf(form.url, store.formsFolder, "questions");
+  show(session);
+  await screen.findByText(/choose a later day and then open the form in Share/);
+  fireEvent.change(screen.getByLabelText("Last day for answers (optional)"), {
+    target: { value: "2099-05-01" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Open it for answers" }));
+  fireEvent.click(
+    await within(await screen.findByRole("dialog")).findByRole("button", {
+      name: "Open for answers",
+    }),
+  );
+  await waitFor(async () => expect((await access.read(form.model.shape)).status).toBe("open"));
 });
 it("counts the answers that are new, until they have been looked at", async () => {
   localStorage.clear();
@@ -457,3 +473,47 @@ it("puts the answers in a spreadsheet of their own", async () => {
     timeout: 10_000,
   });
 }, 20_000);
+
+it("offers the same people again after the last day closed the form", async () => {
+  const { session, access, store, form } = await setup();
+  await access.open(form.model.shape, { kind: "people", webIds: [BOB] });
+  await store.save(form, { ...form.model, closes: "2020-05-01" });
+  at.query = "";
+  show(session);
+  await screen.findByText("Closed");
+  fireEvent.keyDown(screen.getByRole("button", { name: "More for Tea" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() =>
+    expect(
+      within(dialog)
+        .getByRole("radio", { name: /^Only people I name/ })
+        .getAttribute("aria-checked"),
+    ).toBe("true"),
+  );
+  expect(dialog.textContent).toMatch(/Bob Meadow|bob\.example/);
+});
+it("counts nothing as new once it was looked at, even what can't be read", async () => {
+  localStorage.clear();
+  const { session, access, store, form, answer, as } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
+  at.query = "";
+  const first = show(session);
+  await screen.findByText("1 answer");
+  first.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await as()(answersFolder(form.model.shape), {
+    method: "POST",
+    headers: { "content-type": "text/turtle", slug: "odd.ttl" },
+    body: "<#it> <https://schema.org/name> 1 .",
+  });
+  at.query = addressOf(form.url, store.formsFolder, "answers");
+  const read = show(session);
+  await screen.findByRole("heading", { name: "1 answer" });
+  read.unmount();
+  at.query = "";
+  show(session);
+  await screen.findByText(/^\d answers?$/);
+  expect(screen.queryByText(/ new$/)).toBeNull();
+});

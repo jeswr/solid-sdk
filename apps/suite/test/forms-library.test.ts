@@ -30,9 +30,11 @@ import {
   addQuestion,
   addSection,
   asked,
+  changeType,
   type FormModel,
   type FormValues,
   newQuestion,
+  replaceQuestion,
   unfinished,
 } from "../src/apps/forms/lib/questions";
 import { buildForm, templates } from "../src/apps/forms/lib/templates";
@@ -124,7 +126,6 @@ describe("keeping forms", () => {
     await access.open(model.shape, anyone);
     const body = await (await as()(formDocument(model.shape))).text();
     expect(body).toContain("NodeShape");
-    // An own answer comes back in the author's words, also after "Other" is no longer offered.
     const [coming, name, , food] = asked(model) as [
       FormModel["fields"][number],
       FormModel["fields"][number],
@@ -149,6 +150,12 @@ describe("keeping forms", () => {
     expect(unreadable).toEqual([]);
     expect(answerTexts(food, answers[0]?.values ?? {})).toEqual(["Nuts", "Celery"]);
     expect(await store.arrivals(model)).toEqual([answers[0]?.sent]);
+    // The words stay readable when the question no longer offers "Other", or becomes another kind.
+    const { other: _other, ...closed } = food;
+    for (const now of [closed, changeType(closed, "text")]) {
+      const received = await store.answers(replaceQuestion(model, now));
+      expect(answerTexts(now, received.answers[0]?.values ?? {})).toEqual(["Nuts", "Celery"]);
+    }
   });
   it("never shows a question's own id in place of the words it still lacks", async () => {
     const { store } = await setup();

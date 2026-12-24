@@ -241,7 +241,8 @@ function Answering({
     setRestored(false);
     setProblem(undefined);
   };
-  const over = hasClosed(model);
+  // Someone who opened the form in time can finish, for as long as the storage takes answers.
+  const over = own && hasClosed(model);
   const keepCopy = async (values: FormValues, form: FormModel) => {
     if (!session) return;
     setCopyFailed(undefined);

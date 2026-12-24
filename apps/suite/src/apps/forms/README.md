@@ -27,6 +27,28 @@ shape had to change: closed admission refuses an `ldp:inbox` on a shape, and a s
 read the folder to discover one. A form whose address is not `<name>.ttl` (a storage that chooses
 its own names, say) has no answers folder and cannot be opened.
 
+## What a shape has no words for (`lib/data/extras.ts`)
+
+These are kept in the form's own document, about other subjects than the shape, so that the shape
+stays plain SHACL that any tool can use:
+
+- **When a section is shown**: `ui:Options` at `<section>-when`, with the question it depends on and
+  one `ui:case` for each answer that shows it. A condition only counts while an earlier question
+  still offers that answer (`conditionFor`); otherwise everyone sees the section, so that nothing is
+  hidden by accident. Answers in a hidden section are neither asked for nor sent (`formFor`).
+- **The thank-you message**: a `schema:ReplyAction` at `#sent`.
+- **The last day for answers**: `schema:expires` of the document.
+
+A choice that takes people's own words has "Other" as its last option and a second, optional
+property beside it (`<question>-other`) for the words. Everything here may come from a stranger's
+form, so what doesn't fit is left out, and nothing is followed as a link.
+
+A form's last day ends at midnight where each person is. The answer page turns people away from then
+on, though someone who already had it open can finish. Once the day has ended everywhere, the next
+time its author opens Forms the form is closed on the storage too (`readAccess`). Until then a
+program that ignores the day could still add an answer. A form that was closed this way has to be
+opened again in Share after a later day is chosen, and the page says so.
+
 ## Opening and closing (`lib/data/access.ts`)
 
 Letting people add without reading takes a permission of its own (Append). Web Access Control has
@@ -70,7 +92,14 @@ contacts, if any. Nothing that an answer mentions is ever fetched: reading the p
 address would tell its owner when the answer is read. The time is the storage's own. Copies of one answer count once, when both their name and their content
 match. Answers stay readable after a question's choices or limits change (`readingModel`).
 
+"New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
+sign-out), because reading never writes to the storage. "Open in Sheets" makes a copy of the answers
+as they are now (`state/answers-workbook.ts`); later answers are not added to it.
+
 ## Editing
+
+Undo and redo take back whole changes: words typed without a pause go in one step. They last until
+the tab closes or the form changes somewhere else.
 
 `state/autosave.ts` saves a moment after the last key, one save at a time, and on leaving the page.
 The draft of a form outlives its page (`openDraft`), so going back to the list and in again carries

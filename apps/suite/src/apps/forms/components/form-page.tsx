@@ -200,6 +200,12 @@ export function FormPage({
             form={model}
             latest={() => draft.getState().model}
             change={(next) => draft.change(next)}
+            closed={
+              current.access !== "unknown" &&
+              current.access?.status === "closed" &&
+              !current.access.unopened
+            }
+            share={() => setSharing(true)}
           />
         </TabsContent>
         <TabsContent value="preview" className="fm-stack fm-narrow">

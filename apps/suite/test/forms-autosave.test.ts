@@ -258,3 +258,23 @@ it("forgets earlier steps once another version was chosen", async () => {
   await draft.settle("theirs");
   expect(draft.getState()).toMatchObject({ model: latest.model, canUndo: false, canRedo: false });
 });
+
+it("takes back a reworded choice in one step, with the sections that go by it", () => {
+  const choice = (value: string) => ({ value, termType: "Literal" as const });
+  const field = {
+    ...newQuestion("1", "choice"),
+    options: [choice("Yes"), choice("P")],
+  };
+  const start = addQuestion(newForm("https://a.example/f.ttl#form"), field);
+  const when = { question: field.path, answers: ["P"] };
+  const model = { ...start, groups: [{ iri: "urn:g", label: "G", when }] };
+  const draft = new FormDraft({ save: async (stored) => stored }, { ...at("a"), model });
+  for (const word of ["Po", "Por", "Pork"]) {
+    const now = draft.getState().model;
+    const [question] = now.fields as [typeof field];
+    draft.change(replaceQuestion(now, { ...question, options: [choice("Yes"), choice(word)] }));
+  }
+  expect(draft.getState().model.groups[0]?.when?.answers).toEqual(["Pork"]);
+  draft.undo();
+  expect(draft.getState()).toMatchObject({ canUndo: false, model: { groups: [{ when }] } });
+});

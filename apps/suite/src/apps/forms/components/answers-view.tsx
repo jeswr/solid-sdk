@@ -69,12 +69,7 @@ function useAnswers(entry: FormEntry, page: number) {
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      if (next.page === 0)
-        markSeen(
-          session.webId,
-          latest.current.url,
-          next.answers.map(({ sent }) => sent),
-        );
+      if (next.page === 0) markSeen(session.webId, latest.current.url, [next.newest]);
       put({
         ...latest.current,
         answers: next.pages > 1 ? next.total : next.answers.length,

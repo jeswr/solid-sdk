@@ -3,6 +3,7 @@ import type { ValidationResult } from "@jeswr/shacl-forms";
 import { formatDay } from "@/lib/dates";
 import {
   asked,
+  conditionFor,
   type FieldDescriptor,
   type FormModel,
   type FormValue,
@@ -28,24 +29,24 @@ export const choseOther = (field: FieldDescriptor, inputs: Inputs) =>
 
 /**
  * The form as this person has to answer it: without the sections that their answers so far leave
- * out. A condition counts only when its question was itself asked, and asked earlier.
+ * out. A condition counts only while an earlier question offers its answer (`conditionFor`); an
+ * answer to a question that was itself left out decides nothing.
  */
 export function formFor(form: FormModel, inputs: Inputs): FormModel {
   if (!form.groups.some((group) => group.when)) return form;
   const earlier = new Map<string, FieldDescriptor>();
-  const everyEarlier = new Set<string>();
   const hidden = new Set<string>();
   for (const { iri, fields } of sections(form)) {
-    const when = form.groups.find((group) => group.iri === iri)?.when;
-    if (iri !== undefined && when && everyEarlier.has(when.question)) {
+    const when = iri === undefined ? undefined : conditionFor(form, iri);
+    if (iri !== undefined && when) {
       const question = earlier.get(when.question);
       const given = question ? listed(inputOf(inputs, question.key)) : [];
-      if (!given.some((answer) => when.answers.includes(answer))) hidden.add(iri);
+      if (!given.some((answer) => when.answers.includes(answer.trim()))) {
+        hidden.add(iri);
+        continue;
+      }
     }
-    for (const field of fields) {
-      everyEarlier.add(field.path);
-      if (iri === undefined || !hidden.has(iri)) earlier.set(field.path, field);
-    }
+    for (const field of fields) earlier.set(field.path, field);
   }
   return {
     ...form,
@@ -165,17 +166,19 @@ function oneText(field: FieldDescriptor, value: FormValue): string {
 }
 /** The texts of one question's answer; empty when it was skipped. */
 export function answerTexts(field: FieldDescriptor, values: FormValues): string[] {
+  const own = ownWords(field, values);
+  return given(field, values).map((item) => (own && item === OTHER ? own : oneText(field, item)));
+}
+function given(field: FieldDescriptor, values: FormValues): FormValue[] {
   const value = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
   if (value === undefined) return [];
-  const own = ownWords(field, values);
-  return (Array.isArray(value) ? value : [value])
-    .slice(0, MAX_VALUES)
-    .map((item) => (own && item === OTHER ? own : oneText(field, item)));
+  return (Array.isArray(value) ? value : [value]).slice(0, MAX_VALUES);
 }
-/** What someone wrote beside "Other". */
+/** What someone wrote beside "Other", also when the question no longer offers that. */
 function ownWords(field: FieldDescriptor, values: FormValues): string | undefined {
   const key = otherKey(field);
-  const own = field.other && Object.hasOwn(values, key) ? values[key] : undefined;
+  const chosen = given(field, values).includes(OTHER);
+  const own = chosen && Object.hasOwn(values, key) ? values[key] : undefined;
   const text = Array.isArray(own) ? own[0] : own;
   return typeof text === "string" && text.trim() ? text.slice(0, MAX_TEXT) : undefined;
 }
@@ -202,11 +205,11 @@ export const MAX_OWN = 20;
 /** What people said, question by question. `answers` are newest first. */
 export function summarise(form: FormModel, answers: readonly Answer[]): Summary[] {
   return asked(form).map((field): Summary => {
-    const given = answers
+    const answered = answers
       .map((answer) => ({ sent: answer.sent, texts: answerTexts(field, answer.values), answer }))
       .filter(({ texts }) => texts.length);
-    const base = { field, answered: given.length };
-    const numbers = given
+    const base = { field, answered: answered.length };
+    const numbers = answered
       .flatMap(({ answer }) => answer.values[field.key])
       .filter((value): value is number => typeof value === "number");
     const average = numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
@@ -222,16 +225,17 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
     if (labels) {
       const counts = new Map(labels.map((label) => [label, 0]));
       let other = 0;
-      const own = given
+      const own = answered
         .flatMap(({ sent, answer }) => {
           const text = ownWords(field, answer.values);
           return text ? [{ text, sent }] : [];
         })
         .slice(0, MAX_OWN);
       // The choices themselves, not the words written beside "Other".
-      const { other: _own, ...plain } = field;
-      for (const { answer } of given)
-        for (const text of new Set(answerTexts(plain, answer.values))) {
+      for (const { answer } of answered)
+        for (const text of new Set(
+          given(field, answer.values).map((item) => oneText(field, item)),
+        )) {
           const count = counts.get(text);
           if (count === undefined) other++;
           else counts.set(text, count + 1);
@@ -258,7 +262,7 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
     return {
       ...base,
       kind: "texts",
-      texts: given.slice(0, LATEST).map(({ sent, texts }) => ({ sent, text: texts.join(", ") })),
+      texts: answered.slice(0, LATEST).map(({ sent, texts }) => ({ sent, text: texts.join(", ") })),
     };
   });
 }

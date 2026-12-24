@@ -113,8 +113,13 @@ const RULES: Record<string, string> = { left: ":---", center: ":---:", right: "-
 function table(node: JSONContent, tags: boolean): string {
   const rows = (node.content as JSONContent[]).map((row) => row.content as JSONContent[]);
   const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+  // Code can't have a backslash straight before a "|" in a table: the cell would end there.
+  const readable = (child: JSONContent): JSONContent =>
+    child.text?.includes("\\|")
+      ? { ...child, marks: ((child.marks ?? []) as Marks).filter(({ type }) => type !== "code") }
+      : child;
   const words = (cell: JSONContent) =>
-    inline(cell.content?.[0]?.content ?? [], tags)
+    inline((cell.content?.[0]?.content ?? []).map(readable), tags)
       .replace(/\\\n/g, "<br>")
       .replace(/\|/g, "\\|");
   const [headings, ...others] = rows.map((cells) => line(cells.map(words)));

@@ -18,7 +18,8 @@ import type { Condition, FormModel } from "../questions";
 const SCHEMA = "https://schema.org/";
 const UI = "http://www.w3.org/ns/ui#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const MAX_WORDS = 2_000;
+/** The longest thank-you message that is read back. */
+export const MAX_WORDS = 2_000;
 const MAX_ANSWERS = 200;
 
 /**

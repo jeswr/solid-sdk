@@ -178,6 +178,7 @@ it("takes people through the form a page at a time, and thanks them in the autho
   fireEvent.click(screen.getByRole("radio", { name: "Other" }));
   fireEvent.click(send());
   await screen.findByText(/Write your own answer beside “Other”/);
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Your own answer/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "Your own answer to Eating?" }), {
     target: { value: "Soup" },
   });
@@ -220,4 +221,18 @@ it("says that the last day for answers has passed, and shows the author what oth
   render(<FillView />);
   await screen.findByText(/last day for answers has passed, so other people can't send any/);
   expect((send() as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("lets someone who opened the form in time finish after its last day has ended", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 4, 1, 23, 59) });
+  try {
+    opening.mockResolvedValue({ model: { ...form, closes: "2027-05-01" }, route: "visitor" });
+    await answer("Rob");
+    vi.setSystemTime(new Date(2027, 4, 2, 0, 1));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Robin" } });
+    fireEvent.click(send());
+    await sent();
+  } finally {
+    vi.useRealTimers();
+  }
 });

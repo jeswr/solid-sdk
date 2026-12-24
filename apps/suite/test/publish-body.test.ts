@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { isSafeContentLink, typedLink } from "../src/apps/publish/lib/body/links";
 import { looksLikeMarkdown, normalised, openBody } from "../src/apps/publish/lib/body/parse";
 import { closeBody } from "../src/apps/publish/lib/body/serialize";
+import { plain } from "../src/apps/publish/lib/body/tidy";
 
 const text = (value: string, ...marks: (string | object)[]): JSONContent => ({
   type: "text",
@@ -221,6 +222,27 @@ const table = (...rows: JSONContent[][]) => ({
   content: rows.map((content) => ({ type: "tableRow", content })),
 });
 describe("tables", () => {
+  it("lose no cell to code that Markdown can't hold in a table", () => {
+    const stored = closeBody(
+      [
+        table(
+          [cell("tableHeader", ["Find"]), cell("tableHeader", ["Means"])],
+          [cell("tableCell", [text("grep 'a\\|b'", "code")]), cell("tableCell", ["second"])],
+          [cell("tableCell", [text("a|b", "code")]), cell("tableCell", ["c\\|d"])],
+        ),
+      ],
+      openBody(""),
+    );
+    const [read] = openBody(stored).content;
+    const cells = read?.content?.map((row) =>
+      row.content?.map((one) => plain(one.content?.[0] ?? {})),
+    );
+    expect(cells).toEqual([
+      ["Find", "Means"],
+      ["grep 'a\\|b'", "second"],
+      ["a|b", "c\\|d"],
+    ]);
+  });
   it("are plain Markdown tables, with a heading row and columns that line up", () => {
     expect(
       roundTrip(

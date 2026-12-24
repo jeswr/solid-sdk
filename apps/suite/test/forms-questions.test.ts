@@ -40,6 +40,7 @@ import {
   type FieldDescriptor,
   type FormModel,
   hasClosed,
+  hasClosedEverywhere,
   inSection,
   moveQuestion,
   newForm,
@@ -351,6 +352,37 @@ describe("sections that depend on an answer", () => {
     expect(labels(formFor({ ...model, groups: [food, early] }, {}))).toContain("Stop");
     expect(conditionFor({ ...model, groups: [food, early] }, bus.iri)).toBeUndefined();
   });
+  it("keeps each section with its own choice while another is typed, letter by letter", () => {
+    const letters = (model: FormModel, at: number, ...steps: string[]) =>
+      steps.reduce((now, words) => {
+        const field = now.fields[0] as FieldDescriptor;
+        const options = field.options?.with(at, { value: words, termType: "Literal" });
+        return replaceQuestion(now, { ...field, options: options as typeof field.options & {} });
+      }, model);
+    const start = (answers: string[], ...options: string[]): FormModel => {
+      const model = form(["choice", "Coming?", literal(...options)], ["text", "Name"]);
+      const when = { question: model.fields[0]?.path as string, answers };
+      return { ...model, groups: [{ iri: "urn:g", label: "G", when }] };
+    };
+    const shown = (model: FormModel) => model.groups[0]?.when?.answers;
+    // A new choice that passes through "No" on its way to "Not sure".
+    const added = start(["No"], "Yes", "No", "");
+    expect(shown(letters(added, 2, "N", "No", "Not", "Not sure"))).toEqual(["No"]);
+    expect(letters(added, 2, "N", "No", "Not").groups[0]).toBe(added.groups[0]);
+    // The choice that decides, passing through another one.
+    const moved = letters(start(["No"], "Yes", "No"), 1, "Ye", "Yes", "Yes,", "Yes, later");
+    expect(moved.groups[0]?.when).toEqual({
+      question: moved.fields[0]?.path,
+      answers: ["Yes, later"],
+    });
+    const passing = letters(start(["No"], "Yes", "No"), 1, "Yes");
+    expect(storable(passing).groups[0]?.when).not.toHaveProperty("following");
+    // Both choices decide, and each keeps its place.
+    expect(shown(letters(start(["Yes", "No"], "Yes", "No"), 1, "Yes", "Yes!"))?.sort()).toEqual([
+      "Yes",
+      "Yes!",
+    ]);
+  });
   it("offers only earlier questions with a fixed set of answers to decide by", () => {
     const model = branching();
     const [food, bus] = model.groups.map(({ iri }) => iri) as [string, string];
@@ -381,6 +413,8 @@ describe("sections that depend on an answer", () => {
     expect(conditionFor(removed, bus)).toBeUndefined();
     expect(storable(removed).groups[1]).not.toHaveProperty("when");
     expect(unfinished(removed)).toEqual([{ message: "Choose when to show the section “Bus”." }]);
+    // Until that is put right, everyone is asked, as the editor says.
+    expect(labels(formFor(removed, { q_1: "true" }))).toContain("Stop");
     const nameless = removed.groups.map(({ label: _label, ...group }) => group);
     expect(unfinished({ ...removed, groups: nameless })[0]?.message).toContain("Untitled section");
     // A question the form doesn't have changes nothing, and one of an unusual kind decides nothing.
@@ -460,6 +494,12 @@ describe("the last day for answers", () => {
     expect(hasClosed({ closes: "2027-05-01" }, new Date(2027, 4, 1, 23, 59))).toBe(false);
     expect(hasClosed({ closes: "2027-05-01" }, new Date(2027, 4, 2))).toBe(true);
     expect(hasClosed({ closes: "2027-13-99" }, new Date())).toBe(false);
+  });
+  it("has ended everywhere only at noon the next day in UTC", () => {
+    const closes = { closes: "2027-05-01" };
+    expect(hasClosedEverywhere(closes, new Date("2027-05-02T11:59:59Z"))).toBe(false);
+    expect(hasClosedEverywhere(closes, new Date("2027-05-02T12:00:00Z"))).toBe(true);
+    expect(hasClosedEverywhere({}, new Date("2099-01-01T00:00:00Z"))).toBe(false);
   });
   it("has to be changed before the form is opened again", () => {
     expect(unfinished({ ...form(["text", "Name"]), closes: "2020-01-01" })[0]?.message).toContain(
