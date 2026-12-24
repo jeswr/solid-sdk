@@ -171,6 +171,16 @@ export async function openPhone(browser, options = {}) {
         canGoBack,
       );
     },
+    /** Waits until the app has sent nothing to the pod for a while. */
+    settled: async (pod, quiet = 1500) => {
+      let last = Date.now();
+      const sent = (request) => {
+        if (request.url().startsWith(new URL(pod).origin)) last = Date.now();
+      };
+      page.on("request", sent);
+      while (Date.now() - last < quiet) await page.waitForTimeout(100);
+      page.off("request", sent);
+    },
     /**
      * Connects the phone, or takes its network away. A page Playwright opens offline still says
      * it is online, and hears of no change; a phone's web view does both.

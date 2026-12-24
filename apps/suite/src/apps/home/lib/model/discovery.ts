@@ -227,11 +227,10 @@ interface Visit {
 function isOtherFile(url: string, error: unknown): boolean {
   // A server that mislabels a data file has hidden a record, which is worth reporting.
   if (/\.(ttl|nt|nq|trig|n3|jsonld)$/i.test(new URL(url).pathname)) return false;
-  if (!(error instanceof RdfFetchError)) return false;
   // Asked for linked data, a server refuses a drawing or a photo: 406, or Community Solid
   // Server's 501.
-  if (error.status === 406 || error.status === 501) return true;
-  if (error.status !== undefined || error.code) return false;
+  if (error instanceof RdfFetchError && [406, 501].includes(Number(error.status))) return true;
+  if (!(error instanceof RdfFetchError) || error.status !== undefined || error.code) return false;
   const type = error.contentType && extractMediaType(error.contentType);
   return (
     Boolean(type) && !(SUPPORTED_RDF_MEDIA_TYPES as readonly string[]).includes(type as string)

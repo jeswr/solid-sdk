@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { nativePodFetch } from "../../lib/session/native-pod-cache";
+import { useShellPodCache } from "../../lib/session/use-shell-pod-cache";
 import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
@@ -67,6 +68,7 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
   const accounts = useAccounts();
   const latest = useRef(accounts);
   latest.current = accounts;
+  useShellPodCache(accounts);
   const { active, status } = accounts;
   const key = JSON.stringify([active?.id, active?.webId, active?.storageUrl, active?.kind, status]);
   const fetch: typeof globalThis.fetch = async (input, init) => {

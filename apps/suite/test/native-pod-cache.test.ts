@@ -1,9 +1,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { createPageCache, purgeForWebId } from "@jeswr/suite-sdk/offline";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { openNativePodCache, purgeNativePodCache } from "../src/lib/session/native-pod-cache";
+import {
+  nativePodFetch,
+  openNativePodCache,
+  purgeNativePodCache,
+} from "../src/lib/session/native-pod-cache";
 import { ShellPodSessionProvider, usePodSessionState } from "../src/lib/session/shell-pod-session";
+import { useShellPodCache } from "../src/lib/session/use-shell-pod-cache";
 import {
   type AccountsContextValue,
   AccountsProvider,
@@ -390,4 +396,43 @@ it.each([
   expect(register).toHaveBeenCalledTimes(target === "web" ? 1 : 0);
   expect(postMessage).toHaveBeenCalledTimes(target === "web" ? 1 : 0);
   Reflect.deleteProperty(navigator, "serviceWorker");
+});
+
+it("lets the shell's own pages read what was saved, through the open app when there is one", async () => {
+  const Shell = ({ value, children }: { value: AccountsContextValue; children?: ReactNode }) => {
+    useShellPodCache(value);
+    return children;
+  };
+  const value = accounts();
+  const shell = (current: AccountsContextValue, app = false) =>
+    h(Shell, { value: current }, app ? tree(current) : null);
+  const mounted = await mount(shell(value));
+  const own = nativePodFetch(alice);
+  expect(await (await own?.(url))?.text()).toBe("private body");
+  expect(nativePodFetch({ ...alice, storageUrl: "https://pod.example/other/" })).toBeUndefined();
+  // Opened again without a network, with no app open: what was read before.
+  await mounted.unmount();
+  expect(nativePodFetch(alice)).toBeUndefined();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.mocked(value.fetch).mockClear();
+  const again = await mount(shell(value));
+  expect(await (await nativePodFetch(alice)?.(url, { cache: "no-store" }))?.text()).toBe(
+    "private body",
+  );
+  expect(value.fetch).not.toHaveBeenCalled();
+  // An app's cache is the one that hears of changes, so it answers while it is open.
+  const alone = nativePodFetch(alice);
+  await again.render(shell(value, true));
+  expect(nativePodFetch(alice)).not.toBe(alone);
+  await again.render(shell(value));
+  expect(nativePodFetch(alice)).toBe(alone);
+  // Another account, a sign-out and the web have nothing of this one's to read.
+  await again.render(shell(accounts(bob)));
+  expect(nativePodFetch(alice)).toBeUndefined();
+  await expect(alone?.(url)).rejects.toThrow("Sign in");
+  await again.render(shell(accounts(null)));
+  expect(nativePodFetch(bob)).toBeUndefined();
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "web");
+  await again.render(shell(accounts()));
+  expect(nativePodFetch(alice)).toBeUndefined();
 });

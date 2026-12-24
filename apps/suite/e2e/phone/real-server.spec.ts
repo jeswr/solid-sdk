@@ -37,19 +37,25 @@ test("signs in, stays signed in, and opens without a network on what was read be
       .getByRole("button", { name: "Create a note", exact: true })
       .click();
     await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Seed order");
+    // The first note also makes its folder and the folder's access rules, which are saved first.
     const saved = page.waitForResponse(
       (answer) =>
-        /\/notes\/[^/]+$/.test(answer.url()) && answer.request().method() === "PUT" && answer.ok(),
+        /\/notes\/[^./][^/]*$/.test(answer.url()) &&
+        answer.request().method() === "PUT" &&
+        answer.ok(),
     );
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await saved;
     await expect(note).toBeVisible();
+    // Search reads the storage for itself, once.
+    await phone.open("/search/?q=seed");
+    await expect(page.getByRole("main").getByText("Seed order")).toBeVisible();
     // An app opens its folder with checks and descriptions as well as reads. Those are kept too.
     await phone.open("/forms/");
     await expect(page.getByRole("heading", { name: "Your forms" })).toBeVisible();
     await phone.open("/notes/");
     await expect(note).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await phone.settled(pod.account.pod);
 
     await phone.network(false);
     await phone.launch();
@@ -60,6 +66,11 @@ test("signs in, stays signed in, and opens without a network on what was read be
     await phone.open("/notes/");
     await expect(note).toBeVisible();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    // The search page has no app of its own to read through.
+    await phone.open("/search/?q=seed");
+    await expect(page.getByRole("main").getByText("Seed order")).toBeVisible();
+    await phone.open("/notes/");
+    await expect(note).toBeVisible();
 
     await phone.network(true);
     // The storage answers again, so the account goes on with no new sign-in.

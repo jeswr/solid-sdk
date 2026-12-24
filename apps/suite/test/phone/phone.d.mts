@@ -19,6 +19,10 @@ export interface Phone {
   launch(): Promise<unknown>;
   open(path: string): Promise<unknown>;
   back(): Promise<void>;
+  /** Waits until the app has sent nothing to the pod for a while. */
+  settled(pod: string, quiet?: number): Promise<void>;
+  /** Connects the phone, or takes its network away. */
+  network(connected: boolean): Promise<void>;
   signIn(webId: string): Promise<void>;
   close(): Promise<void>;
 }

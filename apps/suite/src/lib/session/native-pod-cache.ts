@@ -2,13 +2,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createPageCache, type PageCache, purgeForWebId } from "@jeswr/suite-sdk/offline";
 
-/** Each account's open caches, with the storage each one reads. */
-const caches = new Map<string, Map<PageCache, string>>();
+interface Opened {
+  storageRoot: string;
+  /** Held by the shell for its own reads, not by an app. */
+  shell: boolean;
+}
+/** Each account's open caches. */
+const caches = new Map<string, Map<PageCache, Opened>>();
 const purges = new Map<string, Promise<void>>();
 const failedPurges = new Set<string>();
 
 /** Start only after commit; importing this module never touches native platform APIs. */
-export function openNativePodCache(options: Parameters<typeof createPageCache>[0]) {
+export function openNativePodCache(options: Parameters<typeof createPageCache>[0], shell = false) {
   const created = createPageCache(options);
   const ready = purges.get(options.webId) ?? Promise.resolve();
   const checkCleanup = () => {
@@ -27,8 +32,8 @@ export function openNativePodCache(options: Parameters<typeof createPageCache>[0
       return created.start();
     },
   };
-  const accountCaches = caches.get(options.webId) ?? new Map<PageCache, string>();
-  accountCaches.set(cache, options.storageRoot);
+  const accountCaches = caches.get(options.webId) ?? new Map<PageCache, Opened>();
+  accountCaches.set(cache, { storageRoot: options.storageRoot, shell });
   caches.set(options.webId, accountCaches);
   return {
     cache,
@@ -42,17 +47,36 @@ export function openNativePodCache(options: Parameters<typeof createPageCache>[0
 }
 
 /**
- * The open app's fetch for this account, which on the phone keeps what it reads. Search and
- * notifications live above the apps' session: through this they too answer without a network.
- * Undefined on the web, and while no app is open.
+ * Whether a session opened now has only what the device kept: there has been no network since it
+ * opened, or its sign-in has not been confirmed yet. Once that is over it stays over, so a sign-in
+ * that ends later does not bring old answers back.
+ */
+export function savedOnlyUntilConfirmed(
+  openedOffline: { current: boolean },
+  accounts: () => { isSignedInAccount?(id: string): boolean },
+  accountId: string,
+): () => boolean {
+  let signedIn = false;
+  return () => {
+    if (navigator.onLine) openedOffline.current = false;
+    signedIn ||= accounts().isSignedInAccount?.(accountId) !== false;
+    return openedOffline.current || !signedIn;
+  };
+}
+
+/**
+ * On the phone, a fetch for this account that keeps what it reads and answers without a network:
+ * the open app's, or the shell's own while no app is open. Search and notifications live above
+ * the apps' session and read through this. Undefined on the web.
  */
 export function nativePodFetch(account: {
   webId: string;
   storageUrl: string;
 }): typeof fetch | undefined {
-  for (const [cache, storageRoot] of caches.get(account.webId) ?? [])
-    if (storageRoot === account.storageUrl) return cache.fetch;
-  return undefined;
+  const open = [...(caches.get(account.webId) ?? [])].filter(
+    ([, { storageRoot }]) => storageRoot === account.storageUrl,
+  );
+  return (open.find(([, { shell }]) => !shell) ?? open[0])?.[0].fetch;
 }
 
 /** Existing account transitions call this before awaiting backend logout. */
