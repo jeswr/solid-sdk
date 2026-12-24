@@ -27,6 +27,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
+import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { privateContainerCheck } from "@/lib/private-container";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
@@ -51,42 +52,27 @@ import { YearView } from "./year-view";
 // Reads the Photos library, which nobody needs until they choose a cover.
 const CoverDialog = lazy(async () => ({ default: (await import("./cover-dialog")).CoverDialog }));
 
-const repositories = new WeakMap<typeof fetch, Map<string, Promise<MediaRepository>>>();
-function repositoryFor(session: PodSession) {
-  let account = repositories.get(session.fetch);
-  if (!account) {
-    account = new Map();
-    repositories.set(session.fetch, account);
-  }
-  const key = `${session.mode}\u0000${session.webId}\u0000${session.storageUrl}`;
-  const existing = account.get(key);
-  if (existing) return existing;
-  const pending = createMediaRepository({
+const accountOf = ({ mode, webId, storageUrl }: PodSession) =>
+  `${mode}\u0000${webId}\u0000${storageUrl}`;
+async function openRepository(session: PodSession): Promise<MediaRepository> {
+  const opened = await createMediaRepository({
     knownSolid: session.mode === "demo",
     fetch: session.fetch,
     storage: session.storageUrl,
     webId: session.webId,
-  })
-    .then(async (opened): Promise<MediaRepository> => {
-      const { store: repository, take } = lendFirstLoad(opened, "load");
-      await ensureMediaSample(repository, session.mode);
-      // The store waiting for this repository loads at once: only that load takes the listing.
-      let waiting = true;
-      setTimeout(() => {
-        waiting = false;
-      }, 0);
-      return {
-        save: opened.save,
-        remove: opened.remove,
-        load: (options) => (waiting && !options ? take() : opened.load(options)),
-      };
-    })
-    .catch((error: unknown) => {
-      account.delete(key);
-      throw error;
-    });
-  account.set(key, pending);
-  return pending;
+  });
+  const { store: repository, take } = lendFirstLoad(opened, "load");
+  await ensureMediaSample(repository, session.mode, new Date(), accountOf(session));
+  // The store waiting for this repository loads at once: only that load takes the listing.
+  let waiting = true;
+  setTimeout(() => {
+    waiting = false;
+  }, 0);
+  return {
+    save: opened.save,
+    remove: opened.remove,
+    load: (options) => (waiting && !options ? take() : opened.load(options)),
+  };
 }
 async function openFiles(session: PodSession): Promise<MediaFiles> {
   const { storage } = await createPodClient({
@@ -174,9 +160,11 @@ type OpenDialog =
 
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
-  // A fresh store and repository retry are scoped to the active session object.
+  // React may begin this render many times before it keeps one, each time with a session of its
+  // own, so nothing is asked of the pod here: the store opens its repository on its first load,
+  // which an effect starts.
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt recreates failed initialisation
-  const store = useMemo(() => new MediaStore(repositoryFor(session)), [session, attempt]);
+  const store = useMemo(() => new MediaStore(() => openRepository(session)), [session, attempt]);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connection = useConnectionState();
   const offline = connection !== "online" && session.mode !== "demo";
@@ -194,11 +182,20 @@ function Tracker({ session }: { session: PodSession }) {
   if (page === "shelf" && !importing) shelfAddress.current = shelfHref(filters);
 
   useEffect(() => {
-    const unsubscribe = session.subscribe(() => {
-      void store.load();
+    const reloads = groupReloads(() => store.load());
+    const unsubscribe = session.subscribe((url) => {
+      const { records, skipped } = store.getSnapshot();
+      const read = [
+        ...records.map((record) => record.url ?? record.id),
+        ...skipped.map((s) => s.url),
+      ];
+      // Connected services write what was watched and read to folders of their own.
+      const folders = foldersOf(session.storageUrl, ["media/", "integrations/"], read);
+      if (changeTouches(url, folders)) reloads.request();
     });
     return () => {
       unsubscribe();
+      reloads.stop();
       store.cancelImport();
     };
   }, [store, session]);
@@ -210,9 +207,7 @@ function Tracker({ session }: { session: PodSession }) {
     if (opening || (!offline && state.saving === 0)) void store.load();
   }, [offline, state.saving, store]);
   // Reviews being written stay when a page, or Media itself, is left.
-  const drafts = reviewDraftsFor(
-    `${session.mode}\u0000${session.webId}\u0000${session.storageUrl}`,
-  );
+  const drafts = reviewDraftsFor(accountOf(session));
   const nowOffline = useRef(offline);
   nowOffline.current = offline;
   useEffect(() => {

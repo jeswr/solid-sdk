@@ -94,7 +94,7 @@ function fixture() {
     remove: vi.fn(),
   };
   vi.mocked(createBookmarkRepository).mockReturnValue(repo);
-  let changed: (() => void) | undefined;
+  let changed: ((url?: string) => void) | undefined;
   const unsubscribe = vi.fn();
   const session: PodSession = {
     mode: "demo",
@@ -104,7 +104,7 @@ function fixture() {
     fetch: fetch,
     reset: vi.fn(),
     subscribe: (listener) => {
-      changed = () => listener("https://pod.example/one.ttl");
+      changed = (url = "https://pod.example/one.ttl") => listener(url);
       return unsubscribe;
     },
   };
@@ -114,7 +114,7 @@ function fixture() {
     repo,
     session,
     unsubscribe,
-    changed: () => changed?.(),
+    changed: (url?: string) => changed?.(url),
     close: async () => {
       await act(async () => root.unmount());
       host.remove();
@@ -202,8 +202,17 @@ it("loads the session, reconciles change events, reports save failures and unsub
       collectionStorage: expect.any(Object),
       verifyOwnerOnly: expect.any(Function),
     });
-    await act(async () => f.changed());
+    // Another app's change reads nothing; a burst of its own is read at once and once more.
+    await act(async () => f.changed("https://pod.example/tasks/one.ttl"));
+    expect(f.repo.list).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      for (let change = 0; change < 20; change++) f.changed();
+    });
     expect(f.repo.list).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(f.repo.list).toHaveBeenCalledTimes(3);
     await act(async () => f.host.querySelector("button")?.click());
     expect(notify).toHaveBeenCalledOnce();
   } finally {

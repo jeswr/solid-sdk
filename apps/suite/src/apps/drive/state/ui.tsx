@@ -116,6 +116,8 @@ interface DriveUiValue {
   /** Editors register their dismissal check for dialog and page navigation. */
   readonly registerPreviewGuard: (guard: () => boolean) => () => void;
   readonly mayLeavePreview: () => boolean;
+  /** For a link inside the preview: closes it, after its question. False when the person stays. */
+  readonly leavePreview: () => boolean;
   readonly detailsOpen: boolean;
   readonly setDetailsOpen: (open: boolean | ((open: boolean) => boolean)) => void;
   /** Current Details targets, chosen by selection or explicitly opened. */
@@ -236,6 +238,12 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
     },
     [mayLeavePreview],
   );
+  const leavePreview = useCallback(() => {
+    if (!mayLeavePreview()) return false;
+    activePreview.current = undefined;
+    setPreviewState(undefined);
+    return true;
+  }, [mayLeavePreview]);
   const [detailsOpen, setDetailsOpenState] = useState(false);
   const [detailsItems, setDetailsItems] = useState<readonly DriveItem[]>([]);
   const detailsFocus = useRef<HTMLElement | null>(null);
@@ -323,6 +331,7 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       setPreview,
       registerPreviewGuard,
       mayLeavePreview,
+      leavePreview,
       detailsOpen,
       setDetailsOpen,
       detailsItems,
@@ -339,6 +348,7 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       setPreview,
       registerPreviewGuard,
       mayLeavePreview,
+      leavePreview,
       detailsOpen,
       detailsItems,
       uploadRequest,
@@ -1022,7 +1032,7 @@ export function useDriveActions() {
   );
 
   const newFolder = useCallback(
-    async (parent: string, name: string) => {
+    async (parent: string, name: string, onTaken: (message: string) => void = toast.error) => {
       if (!rules.canAddTo(parent))
         return void toast.error("A folder can't be made here from Drive");
       try {
@@ -1047,7 +1057,10 @@ export function useDriveActions() {
         }
         return url;
       } catch (error) {
-        reportFailure(error, "Couldn't create the folder", client, invalidate);
+        // A create never overwrites, so the pod refuses a taken name as it does a changed item.
+        if (isNameTaken(error, childUrl(parent, name.trim(), true)))
+          onTaken(`There is already a folder named ${name.trim()} here`);
+        else reportFailure(error, "Couldn't create the folder", client, invalidate);
         return undefined;
       }
     },

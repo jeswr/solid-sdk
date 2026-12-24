@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
+import { reloadOnChange } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
@@ -107,13 +108,14 @@ export function JournalProvider({
           : undefined,
       );
       if (!live) return;
-      stop = session.subscribe((url) => {
-        if (
+      stop = reloadOnChange(
+        session,
+        // One that waited its turn may find a save under way.
+        async () => !controller.getSnapshot().saving && controller.load(),
+        (url) =>
           (url === session.storageUrl || url.startsWith(journal.container)) &&
-          !controller.getSnapshot().saving
-        )
-          void controller.load();
-      });
+          !controller.getSnapshot().saving,
+      );
     })().catch((cause) => {
       if (live) {
         setError(true);

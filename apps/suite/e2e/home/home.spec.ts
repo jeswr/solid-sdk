@@ -77,7 +77,9 @@ test("Home greets Alice, shows identity, music provenance and app sections", asy
     "/docs",
   );
   const notes = page.getByRole("list", { name: "Notes items", exact: true });
-  await expect(notes.getByText("Added by you")).toBeVisible();
+  // Only what came from elsewhere says so.
+  await expect(notes.getByRole("listitem").first()).toBeVisible();
+  await expect(notes.getByText("Added by you")).toHaveCount(0);
   const docs = page.getByRole("list", { name: "Documents items", exact: true });
   const launch = docs.getByRole("listitem", { name: "Launch plan", exact: true });
   await expect(
@@ -214,7 +216,9 @@ test("an offline cold open explains that storage needs a connection", async ({ p
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
   });
   await ready(page, "/home/media", "Media");
-  await expect(page.getByText("Reconnect to load your data.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("You're offline. This page isn't saved on this device.", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Can't reach your storage", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Music items", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add manually", exact: true })).toBeDisabled();

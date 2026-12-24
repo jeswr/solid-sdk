@@ -24,6 +24,7 @@ import {
   resourceScopeLabel,
   revokeCopy,
   sameAgent,
+  uncheckedNotice,
   visibleRows,
 } from "../src/apps/home/lib/permissions/view";
 
@@ -384,10 +385,43 @@ describe("permission copy and navigation", () => {
     ).toBe("This folder and everything in it");
   });
   it("counts unchecked items once each, with singular and plural copy", () => {
-    const item = (url: string) => ({ url, reason: "unreadable" as const });
-    expect(failureNotice([item("a")])).toBe("1 item couldn't be checked");
-    expect(failureNotice([item("a"), item("a")])).toBe("1 item couldn't be checked");
-    expect(failureNotice([item("a"), item("b"), item("a")])).toBe("2 items couldn't be checked");
+    const notice = (...paths: string[]) =>
+      failureNotice(
+        paths.map((path) => ({ url: root + path })),
+        root,
+      );
+    expect(notice("a")).toBe("1 item couldn't be checked: a");
+    expect(notice("a", "a")).toBe("1 item couldn't be checked: a");
+    expect(notice("a", "", "a")).toBe("2 items couldn't be checked: a and your whole pod");
+    expect(notice("a", "b", "c", "d", "e")).toBe(
+      "5 items couldn't be checked: a, b, c, and 2 more",
+    );
+  });
+  it("names the folders a check that stopped early left out", () => {
+    const more = "More people or apps may have access there.";
+    expect(uncheckedNotice([`${root}docs/a/b/`, `${root}docs/c`, `${root}chat/x`], root)).toBe(
+      `Not everything in docs and chat was checked. ${more}`,
+    );
+    expect(uncheckedNotice(undefined, root)).toBe(
+      `Your pod is large, so not everything in it was checked. ${more}`,
+    );
+  });
+  it("finds who can see an item by its title, which its address may not say", () => {
+    const shared = (name?: string) =>
+      row({
+        lines: [
+          {
+            ...line,
+            resources: [
+              { ...resource, url: `${root}docs/4f1a2b3c4d5e/`, ...(name ? { name } : {}) },
+            ],
+          },
+        ],
+      });
+    expect(visibleRows([shared("Launch plan")], "people", "launch", root)).toHaveLength(1);
+    expect(visibleRows([shared()], "people", "launch", root)).toHaveLength(0);
+    expect(visibleRows([bob], "people", "work", root)).toHaveLength(1);
+    expect(placesText(shared("Launch plan").lines, root)).toBe("Launch plan");
   });
   it("hides the Requests tab unless the explicit capability is true", () => {
     for (const json of [

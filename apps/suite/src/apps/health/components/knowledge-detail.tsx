@@ -20,7 +20,7 @@ import {
   SheetTitle,
 } from "@jeswr/suite-ui";
 import { hostOf, safeHref } from "@jeswr/suite-ui/sign-in";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import {
   beliefLabel,
@@ -36,6 +36,7 @@ import {
 } from "../lib/knowledge/view-model";
 import { useKnowledge } from "../state/knowledge-context";
 import { useSheetSide } from "./measurement-sheet";
+import { useUnsavedForm } from "./unsaved";
 
 const fieldLabel = (key: string) =>
   key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
@@ -130,7 +131,15 @@ function temporal(value: string): TemporalValue | undefined {
     datatype: value.length === 4 ? "gYear" : value.length === 7 ? "gYearMonth" : "date",
   };
 }
-function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) {
+function CorrectionForm({
+  fact,
+  onDone,
+  onUnsaved,
+}: {
+  fact: HealthFact;
+  onDone(): void;
+  onUnsaved(unsaved: boolean): void;
+}) {
   const { correct, busy } = useKnowledge();
   const [name, setName] = useState(fact.label);
   const [start, setStart] = useState(fact.period.start ?? "");
@@ -138,6 +147,12 @@ function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) 
   const [dose, setDose] = useState(fact.kind === "medication" ? (fact.dose?.value ?? "") : "");
   const [unit, setUnit] = useState(fact.kind === "medication" ? (fact.dose?.unit ?? "") : "");
   const [error, setError] = useState("");
+  const typed = JSON.stringify([name, start, end, dose, unit]);
+  const [asOpened] = useState(typed);
+  useEffect(() => {
+    onUnsaved(typed !== asOpened);
+    return () => onUnsaved(false);
+  }, [typed, asOpened, onUnsaved]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -291,6 +306,8 @@ export function KnowledgeDetail({
   const [error, setError] = useState("");
   const trigger = useRef<HTMLElement | null>(null);
   const side = useSheetSide();
+  const [unsaved, setUnsaved] = useState(false);
+  const { close, question } = useUnsavedForm(unsaved, "Discard this correction?", onClose);
   const readOnly = data?.source === "file" ? "Open it from your pod to make changes" : "";
   const historical =
     fact && (fact.belief === "past" || fact.validity !== "Current")
@@ -306,7 +323,7 @@ export function KnowledgeDetail({
     <Sheet
       open={!!fact}
       onOpenChange={(open) => {
-        if (!open && !busy) onClose();
+        if (!open && !busy) close();
       }}
     >
       <SheetContent
@@ -459,7 +476,9 @@ export function KnowledgeDetail({
               {[readOnly, historical, unsupported].filter(Boolean).join(" ") ||
                 "Your changes keep the original claim in history."}
             </p>
-            {editing && <CorrectionForm fact={fact} onDone={() => setEditing(false)} />}
+            {editing && (
+              <CorrectionForm fact={fact} onDone={() => setEditing(false)} onUnsaved={setUnsaved} />
+            )}
             <AlertDialog
               open={confirm}
               onOpenChange={(open) => {
@@ -497,6 +516,7 @@ export function KnowledgeDetail({
             </AlertDialog>
           </>
         )}
+        {question}
       </SheetContent>
     </Sheet>
   );

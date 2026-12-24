@@ -135,7 +135,7 @@ test("shows the Settings install row in both themes and handles dismissal", asyn
   await expect(row.getByRole("status")).toContainText("Installation dismissed");
 });
 
-const offlineHeading = /You're offline/;
+const offlineHeading = /You're offline — open something/;
 // Launch routes whose page redirects to the app's own landing page.
 const redirects: Record<string, string> = {
   "/mail": "/mail/inbox",

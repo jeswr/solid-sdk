@@ -16,22 +16,21 @@ import {
   LoadingSkeleton,
   PeoplePicker,
   type SharingPerson,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
   toast,
 } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { nameList } from "@/apps/events/lib/format";
 import { encodeRef } from "@/lib/refs";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { CreatedRoom } from "../lib/client";
 import { httpIri } from "../lib/model";
+import { personLabel } from "../lib/text";
 import { useChat, useReadPreferences, useRooms } from "../state/chat-context";
 import { contactName, matchingPeople, useContactPeople } from "../state/contacts";
 import { ChatEmpty, PersonName, useNarrow, useProfile } from "./chat-app";
 import { ConversationsPage } from "./conversation-list";
+import { emailInstead } from "./email-instead";
 import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
 import { copyRoomLink, OtherPodNote } from "./share-link";
@@ -114,10 +113,37 @@ function NewConversation({
       .filter((marker) => readable?.some((room) => room.url === marker.roomId))
       .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId ??
     readable?.[0]?.url;
-  const [tab, setTab] = useState(partner ? "dm" : "room");
+  // One person is a direct message, which stays between two; more people make a room. A room can
+  // also start with nobody or one person, for others to join later.
+  const [asRoom, setAsRoom] = useState(false);
   const [name, setName] = useState("");
   const [people, setPeople] = useState<SharingPerson[]>(partner ? [{ webId: partner }] : []);
   const [query, setQuery] = useState("");
+  const group = people.length > 1;
+  const isRoom = group || asRoom;
+  // Everybody in it reads the same name, so it includes the person who made it, and the others go
+  // by their own profiles: what the person calls them in Contacts is private.
+  const usualName = nameList(
+    [client.webId, ...people.map(({ webId }) => webId)].map(
+      (webId) => client.knownName(webId) || personLabel(webId),
+    ),
+    4,
+  ).slice(0, 200);
+  // Somebody from Contacts was shown by the name there, so their own may not have been read yet.
+  const [, setNamed] = useState(0);
+  useEffect(() => {
+    if (!group) return;
+    let live = true;
+    for (const { webId } of people)
+      if (!client.knownName(webId))
+        void client.profile(webId).then(
+          () => live && setNamed((count) => count + 1),
+          () => {},
+        );
+    return () => {
+      live = false;
+    };
+  }, [client, group, people]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState<CreatedRoom>();
@@ -174,7 +200,7 @@ function NewConversation({
                   {notified > 0 && "Everyone else has been invited."}
                 </>
               ) : (
-                "Message one person, or start a room for a group."
+                "Choose one person for a direct message, or more for a room."
               )}
             </DialogDescription>
           </DialogHeader>
@@ -200,10 +226,6 @@ function NewConversation({
                   setError("Choose “Add person” for the account you typed, or clear it.");
                   return;
                 }
-                if (tab === "dm" && people.length !== 1) {
-                  setError("Choose exactly one person for a direct message.");
-                  return;
-                }
                 setBusy(true);
                 // A creation can outlive sign-out or an account switch; its notice must not
                 // reach the next account. Standalone previews have no shell accounts.
@@ -214,12 +236,12 @@ function NewConversation({
                 // Not cancelled: a creation finishes after unmount, and busy blocks a second
                 // submit, so its invitations are never left marked "aborted" (sst-ndcw F17).
                 void (
-                  tab === "dm"
-                    ? client.createDirect(people[0]?.webId as string)
-                    : client.createRoom({
-                        name: name.trim(),
+                  isRoom
+                    ? client.createRoom({
+                        name: name.trim() || usualName,
                         members: people.map((person) => person.webId),
                       })
+                    : client.createDirect(people[0]?.webId as string)
                 )
                   .then(
                     (room) => {
@@ -255,7 +277,7 @@ function NewConversation({
                         !people ||
                         // Everyone was reached: the conversation is ready to use.
                         (delivered > 0 && !failed) ||
-                        (tab === "dm" && rooms.data?.some((joined) => joined.url === room.url))
+                        (!isRoom && rooms.data?.some((joined) => joined.url === room.url))
                       ) {
                         if (delivered)
                           toast.success(delivered === 1 ? "Invitation sent" : "Invitations sent");
@@ -274,35 +296,16 @@ function NewConversation({
                   });
               }}
             >
-              <Tabs
-                value={tab}
-                onValueChange={(value) => {
-                  setTab(value);
-                  setError("");
-                }}
-              >
-                <TabsList aria-label="Conversation type">
-                  <TabsTrigger value="room">Room</TabsTrigger>
-                  <TabsTrigger value="dm">Direct message</TabsTrigger>
-                </TabsList>
-                <TabsContent value="room">
-                  <Label htmlFor={`${id}-name`}>Room name</Label>
-                  <Input
-                    id={`${id}-name`}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={200}
-                    required={tab === "room"}
-                    placeholder="e.g. Book club"
-                  />
-                </TabsContent>
-                <TabsContent value="dm">
-                  <p className="chat-hint">A conversation between you and one other person.</p>
-                </TabsContent>
-              </Tabs>
               <div onPointerDownCapture={keepPickerFocus}>
                 <PeoplePicker
-                  contacts={{ people: matchingPeople(contacts, query), state: { kind: "ready" } }}
+                  label="To"
+                  openOnFocus={false}
+                  contacts={{
+                    people: matchingPeople(contacts.people, query),
+                    withoutAccount: contacts.withoutAccount,
+                    state: { kind: "ready" },
+                  }}
+                  instead={emailInstead}
                   value={people}
                   onChange={setPeople}
                   query={query}
@@ -310,6 +313,32 @@ function NewConversation({
                   useProfile={useKnownProfile}
                 />
               </div>
+              {isRoom && (
+                <div>
+                  <Label htmlFor={`${id}-name`}>
+                    {group ? "Room name (optional)" : "Room name"}
+                  </Label>
+                  <Input
+                    id={`${id}-name`}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    maxLength={200}
+                    required={!group}
+                    placeholder={group ? usualName : "e.g. Book club"}
+                  />
+                </div>
+              )}
+              {!group && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="chat-as-room"
+                  onClick={() => setAsRoom(!asRoom)}
+                >
+                  {asRoom ? "Make it a direct message" : "Make it a room, so others can join later"}
+                </Button>
+              )}
               <OtherPodNote people={people.map((person) => person.webId)} />
               {error && <p role="alert">{error}</p>}
               <DialogFooter>
@@ -320,11 +349,11 @@ function NewConversation({
                   type="submit"
                   disabled={
                     busy ||
-                    (tab === "room" && !name.trim()) ||
-                    (tab === "dm" && people.length !== 1)
+                    // Two people in a room without a name would be a direct message.
+                    (isRoom ? !group && !name.trim() : people.length !== 1)
                   }
                 >
-                  {busy ? "Creating…" : tab === "dm" ? "Start direct message" : "Create room"}
+                  {busy ? "Creating…" : isRoom ? "Create room" : "Start direct message"}
                 </Button>
               </DialogFooter>
             </form>

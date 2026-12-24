@@ -12,17 +12,26 @@ registrations do not shadow enabled ones. Unmounting removes registrations.
 `query`, and callbacks for opening a result and the results page. With a scope, that app's
 matches come first and the others follow in an "In other apps" group; the chip removes the
 limit. `SuiteShell` passes no scope for Home and the other apps without items of their own.
-`AppSearch` wraps an app's own search box and adds "Search all of Solid Suite for …" once
-something is typed. Exported source/result types live in `../lib/search-results.ts` (also
+`AppSearch` wraps an app's own search box: it adds the same scope chip, "Search all of Solid
+Suite for …" once something is typed, and the app's own matches when its `search` sets `suggest`
+(Notes and Bookmarks). Apps with a results page of their own keep the search there
+(`searchPageHref`); Tasks' is `/tasks/search`. Every results page takes its results from
+`useSearch`. Exported source/result types live in `../lib/search-results.ts` (also
 re-exported by `global-search.tsx`).
 
 `SearchResultsView` renders inside the `/search` page, which owns the heading, the requests and
 the address. `app` and `onAppChange` tie its app filter to the address's `scope`; Clear filters
 resets both. `accountId` and result `owner` metadata support the "You" filter; results with an
-unknown owner are excluded by it. Results preserve relevance order. The list renders an
+unknown owner are excluded by it. Results keep the source's order. The list renders an
 overscanned window of fixed-height rows and exposes native links and a keyboard-scrollable region.
 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+## The order
+
+`rankResults` orders every source's results: the exact title, a title that starts with the words,
+a title with all of them, then matches in the text by relevance. Among equal titles people come
+first, then the latest change. `groupSearchResults` puts the group of the best match first.
+
 ## The index
 
 `ShellSearchProvider` gives the shell one `createPodSearchSource` per account, for demo and real
@@ -62,5 +71,5 @@ As someone types, the palette lists up to six matching items from the account's 
 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and
-Publish do). They are kept in memory for the signed-in account only, come before other results, and
-are the whole answer to a search within that app.
+Publish do). They are kept in memory for the signed-in account only, are ranked with the other
+results, and are the whole answer to a search within that app.

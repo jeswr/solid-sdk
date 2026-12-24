@@ -5,6 +5,7 @@ import { dateLocale } from "@/lib/dates";
 import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
+import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import type { AgentRow, PermissionLine } from "./types";
 
 export type PermissionsView = "overview" | "advanced";
@@ -163,9 +164,14 @@ const MAX_PLACES = 3;
 /** A generated ID (or a file name every app uses), which says nothing to a person. */
 const ID = /^(?:[0-9a-f]{8}-[0-9a-f-]{27}|(?=\D*\d)[a-z0-9]{20,}|[0-9a-f]{12,}|index|card)$/i;
 
-/** What someone would call this file or folder, or undefined when its address is only an ID. */
-function placeName(url: string, storage: string): string | undefined {
+/**
+ * What someone would call this file or folder: its own title, then the name in its address.
+ * Undefined when there is no title and the address is only an ID.
+ */
+function placeName(url: string, storage: string, title?: string): string | undefined {
   if (url === storage) return "your whole pod";
+  const own = cleanName(title ?? "");
+  if (own) return own;
   const file = folderName(url);
   if (ID.test(file.replace(/\.[a-z0-9]{1,6}$/i, ""))) return undefined;
   // Records are named "<title>-<random>.ttl"; the title is the part to show.
@@ -177,9 +183,10 @@ function placeName(url: string, storage: string): string | undefined {
  * would be lost. Items known only by an ID are counted, and one name in two folders says which.
  */
 export function placesText(lines: readonly PermissionLine[], storage: string): string {
-  const urls = [...new Set(lines.flatMap((line) => line.resources.map((r) => r.url)))];
+  const places = new Map(lines.flatMap((line) => line.resources.map((r) => [r.url, r.name])));
+  const urls = [...places.keys()];
   const found = urls.flatMap((url) => {
-    const name = placeName(url, storage);
+    const name = placeName(url, storage, places.get(url));
     return name ? [{ url, name }] : [];
   });
   const shown = found
@@ -282,6 +289,18 @@ export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
 }
 
+/** Said wherever public access to the groups folder is left in place. */
+export const GROUPS_STAY_PUBLIC =
+  "Your groups folder stays public, because sharing with a group needs it: anyone can read your groups' names and members.";
+
+/** Said when public access to the groups folder has to go because it lets others change it. */
+export const GROUPS_STOP =
+  "Anyone can change your groups folder now, so its public access goes too. Sharing with your groups then stops until you repair it in Settings, under Groups.";
+
+/** Said once that has happened. */
+export const GROUPS_STOPPED =
+  "Anyone could change your groups folder, so its public access was removed too. To share with your groups again, repair it in Settings, under Groups.";
+
 export function revokeCopy(
   row: AgentRow,
   storage: string,
@@ -289,11 +308,14 @@ export function revokeCopy(
 ): { title: string; description: string } {
   const name = agentName(row);
   const rest = leftText(name, left);
+  const { groups } = splitGroupsFolder(row, storage);
   if (row.kind === "public" || row.kind === "authenticated")
     return {
       title: "Make private?",
       description: [
-        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : "all public and signed-in access"}. People and apps you've shared with individually will keep their access. You can share again later.`,
+        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        groups.length ? GROUPS_STAY_PUBLIC : "",
+        endsGroupSharing(row, storage) ? GROUPS_STOP : "",
         rest,
       ]
         .filter(Boolean)
@@ -311,6 +333,13 @@ export function revokeCopy(
   };
 }
 
+/** The files and folders a row can reach, by name, so search can answer who sees one. */
+function itemNames(row: AgentRow, storage: string): string[] {
+  return row.lines.flatMap((line) =>
+    line.resources.map((r) => placeName(r.url, storage, r.name) ?? ""),
+  );
+}
+
 export function visibleRows(
   rows: readonly AgentRow[],
   tab: "people" | "apps",
@@ -325,8 +354,8 @@ export function visibleRows(
       (row) =>
         (tab === "apps" ? row.kind === "app" : row.kind !== "app") &&
         (!query ||
-          [agentName(row), ...dataTypeLabels(row, storage)].some((text) =>
-            text.toLocaleLowerCase().includes(query),
+          [agentName(row), ...dataTypeLabels(row, storage), ...itemNames(row, storage)].some(
+            (text) => text.toLocaleLowerCase().includes(query),
           )),
     )
     .sort(
@@ -430,10 +459,27 @@ export function sameAgent(rowId: string, id: string | undefined): boolean {
   }
 }
 
-/** "1 item couldn't be checked", deduplicated by URL. */
-export function failureNotice(failures: readonly { url: string }[]): string {
-  const count = new Set(failures.map((failure) => failure.url)).size;
-  return `${count} ${count === 1 ? "item" : "items"} couldn't be checked`;
+/** At most `MAX_PLACES` of these names, then how many more. */
+function shortList(names: readonly string[]): string {
+  const rest = names.length - MAX_PLACES;
+  return listed(rest > 0 ? [...names.slice(0, MAX_PLACES), `${rest} more`] : names);
+}
+
+/** "1 item couldn't be checked: notes/list.ttl", deduplicated by URL. */
+export function failureNotice(failures: readonly { url: string }[], storage: string): string {
+  const urls = [...new Set(failures.map((failure) => failure.url))];
+  const names = urls
+    .map((url) => relativePath(url, storage))
+    .map((path) => (path === "/" ? "your whole pod" : path));
+  return `${urls.length} ${urls.length === 1 ? "item" : "items"} couldn't be checked: ${shortList(names)}`;
+}
+
+/** What a check that stopped early left out, by top folder: single files would say too much. */
+export function uncheckedNotice(unchecked: readonly string[] | undefined, storage: string): string {
+  const folders = [
+    ...new Set((unchecked ?? []).map((url) => relativePath(url, storage).split("/")[0] as string)),
+  ];
+  return `${folders.length ? `Not everything in ${shortList(folders)} was checked` : "Your pod is large, so not everything in it was checked"}. More people or apps may have access there.`;
 }
 
 export function accessRequestsEnabled(json?: string): boolean {

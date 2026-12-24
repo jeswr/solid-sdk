@@ -79,6 +79,8 @@ export interface PreviewRow {
   duplicate: boolean;
   include: boolean;
   category?: string | undefined;
+  /** The category is a guess from its name, not the person's own rule or choice. */
+  suggested?: boolean | undefined;
 }
 export async function previewImport(
   client: MoneyClient,
@@ -116,6 +118,7 @@ export async function previewImport(
     duplicate: duplicates.has(incoming[index] as ImportedTransaction),
     include: !duplicates.has(incoming[index] as ImportedTransaction),
     category: row.category,
+    suggested: row.suggested,
   }));
 }
 interface ImportPlan {
@@ -135,10 +138,10 @@ export class PendingImportError extends Error {
     );
   }
 }
-async function readImportPlan(client: MoneyClient, text: string) {
-  return readPlan(client, statementId(text));
+async function planOf(client: MoneyClient, text: string) {
+  return readImportPlan(client, statementId(text));
 }
-async function readPlan(client: MoneyClient, key: string) {
+export async function readImportPlan(client: MoneyClient, key: string) {
   const journal = storeOf(client).resolve(`statements/${key}.import.json`);
   const response = await client.fetch(journal, { redirect: "error" });
   if (!response.ok && response.status !== 404) throw new MoneyIoError(response.status);
@@ -150,7 +153,7 @@ async function readPlan(client: MoneyClient, key: string) {
  * names none, so the plan is read back, and counts only if it is still this attempt's.
  */
 async function savedPlanVersion(client: MoneyClient, key: string, saved: ImportPlan) {
-  const { response, previous } = await readPlan(client, key);
+  const { response, previous } = await readImportPlan(client, key);
   if (previous?.attempt !== saved.attempt) throw new MoneyIoError(412);
   return response.headers.get("etag") ?? "";
 }
@@ -160,14 +163,14 @@ export async function assertImportDeletionAllowed(client: MoneyClient, derivedFr
   if (!derivedFrom?.startsWith(prefix)) return;
   const source = derivedFrom.slice(prefix.length);
   if (!/^statement-[a-f0-9]+\.(csv|ofx)$/.test(source)) return;
-  const { previous } = await readPlan(client, source.replace(/\.(csv|ofx)$/, ""));
+  const { previous } = await readImportPlan(client, source.replace(/\.(csv|ofx)$/, ""));
   if (previous?.status === "pending")
     throw new Error(
       "This transaction belongs to an unfinished import. Resume the statement import before deleting its transactions.",
     );
 }
 export async function importStatus(client: MoneyClient, text: string) {
-  return (await readImportPlan(client, text)).previous?.status ?? "new";
+  return (await planOf(client, text)).previous?.status ?? "new";
 }
 /** Recover the reserved mapping and decisions before attempting to parse a new mapping. */
 export async function recoveryPreview(
@@ -177,7 +180,7 @@ export async function recoveryPreview(
   text: string,
   format: "csv" | "ofx",
 ): Promise<PreviewRow[] | undefined> {
-  const { previous } = await readImportPlan(client, text);
+  const { previous } = await planOf(client, text);
   if (!previous) return undefined;
   if (previous.status === "completed")
     throw new Error("This statement has already been imported. Open the ledger to review it.");
@@ -211,7 +214,7 @@ export async function commitImport(
 ) {
   const store = storeOf(client);
   const key = statementId(text);
-  const { journal, response, previous } = await readImportPlan(client, text);
+  const { journal, response, previous } = await planOf(client, text);
   const alreadyImported = () =>
     new Error("This statement has already been imported. Open the ledger to review it.");
   if (previous?.status === "completed") throw alreadyImported();

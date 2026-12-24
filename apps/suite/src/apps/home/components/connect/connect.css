@@ -277,6 +277,11 @@ a.hm-connect-card-link:focus-visible::after {
   text-align: start;
   vertical-align: top;
 }
+.hm-connect-suggested {
+  display: block;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
 .hm-connect-rows :is(th, td):last-child {
   padding-inline-end: 0;
   font-variant-numeric: tabular-nums;

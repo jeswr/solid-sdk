@@ -193,6 +193,11 @@ it("corrects all supported kinds and forgets a fact while retaining immutable hi
   await click(element("button", "Correct", dialog()));
   await fill("hlt-correction-name", "Fictional DOM correction");
   await fill("hlt-correction-start", "2025-03-03");
+  // Closing the panel would lose the correction, so it asks.
+  await click(dialog().querySelector('button[aria-label="Close"]') as Element);
+  const question = document.querySelector('[role="alertdialog"]') as Element;
+  expect(question.textContent).toContain("Discard this correction?");
+  await click(element("button", "Keep editing", question));
   await submitCorrection();
   await until(() =>
     expect(dialog().querySelector(".hlt-knowledge-badge")?.textContent).toBe("Past"),

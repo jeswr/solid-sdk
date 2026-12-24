@@ -207,6 +207,69 @@ it("makePrivate revokes both pseudo-agent grants and preserves named people", as
   expect(binding.rows).toEqual([bob]);
 });
 
+it("makePrivate leaves the groups folder public, says so, and no switch can take it away", async () => {
+  const grant = (key: string, url: string) => ({
+    ...(bob.lines[0] as (typeof bob.lines)[0]),
+    key,
+    resources: [
+      {
+        ...(bob.lines[0]?.resources[0] as (typeof bob.lines)[0]["resources"][0]),
+        url,
+        source: `${url}.acl`,
+        subject: { kind: "public" as const },
+      },
+    ],
+  });
+  const groups = grant("groups", `${ROOT}groups/`);
+  const open: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: [grant("work", `${ROOT}drive/Work/`), groups],
+  };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [open, bob] });
+  await mount(h(Probe));
+  await act(() => binding.revoke(groups));
+  expect(mocks.apply).not.toHaveBeenCalled();
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValue(pending.promise);
+  await act(() => binding.revoke("makePrivate"));
+  expect(
+    mocks.apply.mock.calls[0]?.[0].changes.map((change: { resource: string }) => change.resource),
+  ).toEqual([`${ROOT}drive/Work/`]);
+  // Still listed while the fresh check runs: it never went away.
+  expect(binding.rows).toEqual([{ ...open, lines: [groups] }, bob]);
+  expect(mocks.success).toHaveBeenCalledWith(
+    "Other public and signed-in access removed",
+    expect.objectContaining({ description: expect.stringContaining("groups folder stays public") }),
+  );
+});
+
+it("checks the rest of a large pod on request, and as far again on later checks", async () => {
+  mocks.load.mockResolvedValue({ ...snapshot, truncated: true, unchecked: [`${ROOT}docs/a`] });
+  await mount(h(Probe));
+  expect(binding.unchecked).toEqual([`${ROOT}docs/a`]);
+  const first = mocks.load.mock.calls[0]?.[0];
+  expect(first.maxRequests).toBeUndefined();
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValueOnce(pending.promise);
+  let checking!: Promise<void>;
+  await act(() => {
+    checking = binding.checkRest();
+  });
+  expect(binding.checking).toBe(true);
+  await act(async () => {
+    pending.resolve(snapshot);
+    await checking;
+  });
+  expect(binding).toMatchObject({ checking: false, truncated: false, unchecked: undefined });
+  await act(() => binding.refresh());
+  for (const [options] of mocks.load.mock.calls.slice(1)) {
+    expect(options.maxDepth).toBeGreaterThan(first.maxDepth);
+    expect(options.maxRequests).toBeGreaterThan(1024);
+  }
+});
+
 it.each([
   "https://id.test/alice#me",
   "https://pod.test/outside/card#me",

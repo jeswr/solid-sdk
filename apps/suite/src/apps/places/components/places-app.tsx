@@ -25,7 +25,9 @@ import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "rea
 import { CreateButton } from "@/components/create-button";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { askWhileSaving } from "@/lib/ask-while-saving";
+import { reloadOnChange } from "@/lib/pod-reloads";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -148,6 +150,7 @@ function useUndo(controller: PlacesController) {
   return offer;
 }
 function Connected({ controller, session }: { controller: PlacesController; session: PodSession }) {
+  useDateRefresh();
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
@@ -234,9 +237,11 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const select = (url: string) => go({ place: placeKey(url) });
   useEffect(
     () =>
-      session.subscribe((url) => {
-        if (url.startsWith(new URL("places/", session.storageUrl).href)) void controller.refresh();
-      }),
+      reloadOnChange(
+        session,
+        () => controller.refresh(),
+        (url) => url.startsWith(new URL("places/", session.storageUrl).href),
+      ),
     [session, controller],
   );
   const deleted = useUndo(controller);

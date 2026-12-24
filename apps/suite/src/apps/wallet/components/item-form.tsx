@@ -23,6 +23,8 @@ import {
 } from "@jeswr/suite-ui";
 import { Camera, ChevronLeft, FileText, Paperclip, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   CARD_TYPES,
@@ -46,10 +48,13 @@ const conflicted = (error: unknown) =>
 export function ItemForm({
   item,
   type: initialType,
+  added,
   close,
 }: {
   item?: WalletRecord | undefined;
   type?: CardType | undefined;
+  /** Told of a new card once it is saved. */
+  added?: ((item: WalletRecord) => void) | undefined;
   close: () => void;
 }) {
   const { state } = useWallet();
@@ -64,6 +69,22 @@ export function ItemForm({
     : step === "pick"
       ? "What would you like to add?"
       : `Add ${type?.label.toLowerCase()}`;
+  const [unsaved, setUnsaved] = useState(false);
+  // Closing is a step back in the history, which must not ask once there is nothing to lose.
+  const settled = useRef(false);
+  useEffect(() => {
+    if (!unsaved) return;
+    settled.current = false;
+    return warnBeforeLeaving(() => !settled.current);
+  }, [unsaved]);
+  const discard = useDiscardQuestion(
+    unsaved,
+    item ? "Discard your changes?" : "Discard this card?",
+    () => {
+      settled.current = true;
+      close();
+    },
+  );
   // The back button can take the form away while it saves. What is open then isn't ours to close.
   const shown = useRef(true);
   useEffect(() => {
@@ -78,9 +99,12 @@ export function ItemForm({
     options: { file?: Blob | undefined; credential?: string } = {},
   ) {
     setBusy(true);
+    settled.current = true;
+    let saved: WalletRecord;
     try {
-      await state.save(data, item, options.file, options.credential);
+      saved = await state.save(data, item, options.file, options.credential);
     } catch (error) {
+      settled.current = false;
       setBusy(false);
       void state.refresh();
       throw new Error(
@@ -89,10 +113,12 @@ export function ItemForm({
           : "Couldn't save. What you typed is still here, so check your connection and try again.",
       );
     }
-    if (shown.current) close();
+    if (!shown.current) return;
+    close();
+    if (!item) added?.(saved);
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && discard.close()}>
       <DialogContent className="wallet-dialog">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className={step === "import" ? "wallet-muted" : "wallet-sr"}>
@@ -128,7 +154,12 @@ export function ItemForm({
             ))}
           </ul>
         ) : step === "import" ? (
-          <CredentialForm busy={busy} save={save} back={() => setPicking(true)} />
+          <CredentialForm
+            busy={busy}
+            save={save}
+            back={() => setPicking(true)}
+            onUnsaved={setUnsaved}
+          />
         ) : null}
         {type && (item || type.id !== "credential") && (
           // Stays mounted behind the picker, so changing the kind keeps what was typed.
@@ -139,10 +170,12 @@ export function ItemForm({
               busy={busy}
               save={save}
               changeType={() => setPicking(true)}
-              close={close}
+              onUnsaved={setUnsaved}
+              close={discard.close}
             />
           </div>
         )}
+        {discard.question}
       </DialogContent>
     </Dialog>
   );
@@ -151,6 +184,14 @@ type Save = (
   data: WalletItemData,
   options?: { file?: Blob | undefined; credential?: string },
 ) => Promise<void>;
+
+/** Tells the dialog while this form holds something that closing would lose. */
+function useUnsaved(unsaved: boolean, onUnsaved: (unsaved: boolean) => void) {
+  useEffect(() => {
+    onUnsaved(unsaved);
+    return () => onUnsaved(false);
+  }, [unsaved, onUnsaved]);
+}
 
 function useOnline() {
   const { session } = useWallet();
@@ -166,6 +207,7 @@ function CardForm({
   busy,
   save,
   changeType,
+  onUnsaved,
   close,
 }: {
   item?: WalletRecord | undefined;
@@ -173,6 +215,7 @@ function CardForm({
   busy: boolean;
   save: Save;
   changeType: () => void;
+  onUnsaved: (unsaved: boolean) => void;
   close: () => void;
 }) {
   const online = useOnline();
@@ -187,6 +230,9 @@ function CardForm({
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
+  const typed = JSON.stringify([name, identifier, issuer, holder, from, expires, notes, tags]);
+  const [asOpened] = useState(typed);
+  useUnsaved(typed !== asOpened || !!file, onUnsaved);
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const picture = useBlobUrl(file?.type.startsWith("image/") ? file : undefined);
@@ -397,11 +443,22 @@ function CardForm({
   );
 }
 
-function CredentialForm({ busy, save, back }: { busy: boolean; save: Save; back: () => void }) {
+function CredentialForm({
+  busy,
+  save,
+  back,
+  onUnsaved,
+}: {
+  busy: boolean;
+  save: Save;
+  back: () => void;
+  onUnsaved: (unsaved: boolean) => void;
+}) {
   const online = useOnline();
   const prefix = useId();
   const [name, setName] = useState("");
   const [source, setSource] = useState("");
+  useUnsaved(!!(name.trim() || source.trim()), onUnsaved);
   const [error, setError] = useState("");
   async function submit() {
     if (!online) throw new Error("You're offline. Reconnect, then save.");

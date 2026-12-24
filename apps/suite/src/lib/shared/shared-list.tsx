@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type SharedItem, sharedItemName } from "@jeswr/suite-sdk/shared";
 import { AppIcon, Badge, Button } from "@jeswr/suite-ui";
@@ -121,6 +122,13 @@ export function SharedList({
                 {rowName(item)}
               </Link>
               <Story item={item} />
+              {/* Calendar reads only the account's own storage, so Drive opens the file instead. */}
+              {item.app === "calendar" ? (
+                <p className="hm-muted">
+                  Shared {item.kind === "event" ? "events" : "calendars"} can't be opened in
+                  Calendar yet. This opens the file in Drive.
+                </p>
+              ) : null}
             </div>
             {item.role ? (
               // Free text from the sender: only the roles we use look like a role.

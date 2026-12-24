@@ -38,6 +38,29 @@ export function publicReadModes(snapshot: AccessModesSnapshot, webId: string): b
       ),
   );
 }
+/**
+ * `publicReadModes` in all but the public Read: the owner manages every scope and nobody else
+ * holds anything but Read, but the public holds nothing. Adding public Read back changes who can
+ * read the folder, never who can write it. Scopes that differ need a scope-aware editor, which
+ * the roles layer is not.
+ */
+export function onlyLacksPublicRead(snapshot: AccessModesSnapshot, webId: string): boolean {
+  const described = scopes(snapshot).map((rows) =>
+    rows
+      .map((row) => JSON.stringify([row.agent, row.modes]))
+      .sort()
+      .join(),
+  );
+  return (
+    new Set(described).size === 1 &&
+    snapshot.resource.some((row) => manages(row, webId)) &&
+    snapshot.resource.every(
+      (row) =>
+        isOwner(row, webId) ||
+        (row.agent.type !== "public" && row.modes.length === 1 && row.modes[0] === "read"),
+    )
+  );
+}
 
 /** Verify private inheritance before an application creates a new Family space or index. */
 export async function ownerOnlyAccess(session: GroupSession, target: string): Promise<boolean> {

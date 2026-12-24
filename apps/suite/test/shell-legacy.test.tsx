@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import type { LegacyPlan } from "@jeswr/pod-legacy";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import { formatDay } from "../src/lib/dates";
 import { folderName, grantPreview, legacyWarning } from "../src/shell/legacy/presentation";
 import { LegacyEditor, LegacySettings, RecoveryChecklist } from "../src/shell/settings/legacy";
 import { act, h } from "./drive-ui-dom";
@@ -14,17 +16,24 @@ const shell = vi.hoisted(() => ({
 vi.mock("../src/shell/session/accounts-provider", () => ({
   useAccounts: () => ({ active: shell.active }),
 }));
-vi.mock("../src/shell/legacy/provider", () => ({ useLegacy: () => shell.legacy }));
-vi.mock("@/apps/contacts/lib/model/book", () => {
-  throw new Error("no address book in this test");
-});
+vi.mock("../src/shell/legacy/provider", () => ({
+  LEGACY_DELETED: "Legacy plan deleted.",
+  useLegacy: () => shell.legacy,
+}));
+const undo = vi.hoisted(() => ({
+  push: vi.fn<(entry: { undo(): Promise<void> }) => string>(() => ""),
+}));
+vi.mock("../src/shell/undo/provider", () => ({ useOptionalUndo: () => undo }));
 const requireUi = createRequire(
   new URL("../../../packages/suite-ui/package.json", import.meta.url),
 );
 const { render, fireEvent, screen, waitFor, cleanup } = requireUi(
   "@testing-library/react",
 ) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  undo.push.mockClear();
+});
 const root = "https://alice.example/";
 function plan(): LegacyPlan {
   return {
@@ -268,76 +277,73 @@ function settings(value: Record<string, unknown>) {
   shell.legacy = { session: null, error: "", loading: false, ...value };
   return h(LegacySettings);
 }
-it("remounts the editor with a notice when another tab changed the plan, dropping the stale draft", async () => {
-  const first = session();
-  const view = render(settings({ session: first }));
-  const enabled = () =>
-    (screen.getByLabelText("Enable legacy plan evaluation") as HTMLInputElement).checked;
-  fireEvent.click(screen.getByLabelText("Enable legacy plan evaluation"));
-  expect(enabled()).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Save legacy plan" }));
-  await waitFor(() => expect(first.save).toHaveBeenCalledOnce());
-  // The save carries the snapshot the draft was edited from.
-  expect(first.save.mock.calls[0]).toEqual([
-    expect.objectContaining({ enabled: false }),
-    first.snapshot,
-  ]);
-  // A heartbeat-only update keeps the draft (same revision).
-  fireEvent.click(screen.getByLabelText("Enable legacy plan evaluation"));
-  view.rerender(settings({ session: { ...first, snapshot: { ...first.snapshot, etag: '"hb"' } } }));
-  expect(enabled()).toBe(true);
-  // Another tab's content change bumps the revision: the latest version replaces the draft.
-  const winner = { ...plan(), enabled: false, contacts: [] };
+it("offers the checklist alone when no plan is saved, without reading folders or contacts", async () => {
+  const listAll = vi.fn();
+  const current = session({ snapshot: null, storage: { listAll } });
+  render(settings({ session: current }));
+  await waitFor(() => expect(current.fetch).toHaveBeenCalled());
+  expect(screen.getByRole("heading", { name: "Your recovery checklist" })).toBeTruthy();
+  expect(document.body.textContent).toContain("Account ID");
+  expect(document.body.textContent).not.toMatch(/WebID|legacy plan/);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(listAll).not.toHaveBeenCalled();
+  expect(current.fetch).toHaveBeenCalledOnce();
+});
+it("keeps a saved plan readable, says it does nothing, and deletes it with Undo", async () => {
+  const current = session();
+  render(settings({ session: current }));
+  const wishes = screen.getByRole("region", { name: "Your saved wishes" });
+  expect(wishes.textContent).toContain("Nobody has been given access, and nobody will be");
+  expect(wishes.textContent).toContain("After 6 months without activity");
+  expect(wishes.textContent).toContain("Alex: Photos");
+  expect(wishes.textContent).toContain(`Written on ${formatDay(new Date("2025-01-01"))}`);
+  expect(screen.queryByRole("button", { name: "Save legacy plan" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Delete my legacy plan" }));
+  await waitFor(() => expect(undo.push).toHaveBeenCalledOnce());
+  expect(current.delete).toHaveBeenCalledExactlyOnceWith(current.snapshot);
+  await undo.push.mock.calls[0]?.[0].undo();
+  expect(current.save).toHaveBeenCalledExactlyOnceWith(current.snapshot.plan, null);
+});
+it("describes a plan for the whole pod, and one that names nobody", () => {
+  const saved = plan();
+  const whole = {
+    ...saved,
+    contacts: saved.contacts.map((contact) => ({ ...contact, scope: "whole-pod" })),
+  };
+  const view = render(settings({ session: session({ snapshot: { plan: whole, etag: '"a"' } }) }));
+  expect(document.body.textContent).toContain("Alex: everything except your settings");
+  const empty = { ...plan(), contacts: [] };
+  view.rerender(settings({ session: session({ snapshot: { plan: empty, etag: '"b"' } }) }));
+  expect(document.body.textContent).toContain("Your plan names nobody.");
+});
+it("shows what another tab saved, with a notice, and keeps the plan when deleting fails", async () => {
+  const view = render(settings({ session: session() }));
   const second = session({
-    snapshot: { plan: winner, etag: '"two"' },
+    snapshot: { plan: { ...plan(), inactivityMonths: 12 }, etag: '"two"' },
     revision: 1,
     notice: "Your legacy plan was changed in another tab or device.",
+    delete: vi.fn(async () => {
+      throw new Error("Review the latest version.");
+    }),
   });
   view.rerender(settings({ session: second }));
-  expect(enabled()).toBe(false);
-  expect(screen.queryByRole("button", { name: "Remove Alex" })).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("changed in another tab or device");
+  expect(document.body.textContent).toContain("After 12 months");
   fireEvent.click(screen.getByRole("button", { name: "Delete my legacy plan" }));
-  await waitFor(() => expect(second.delete).toHaveBeenCalledExactlyOnceWith(second.snapshot));
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("Review the latest version."),
+  );
+  expect(undo.push).not.toHaveBeenCalled();
+  // A plan brought back by Undo is not described as deleted.
+  view.rerender(settings({ session: { ...second, revision: 2, notice: "Legacy plan deleted." } }));
+  expect(screen.getByRole("status").textContent).toBe("");
 });
-it("offers replacement or deletion of an unreadable saved plan", async () => {
+it("offers deletion of an unreadable saved plan", async () => {
   const current = session({ snapshot: { plan: null, etag: '"broken"', invalid: true } });
   render(settings({ session: current }));
   expect(screen.getByText(/could not be read, so nothing is evaluated or shared/)).toBeTruthy();
-  // The editor starts from a fresh disabled plan dated by the session clock.
-  fireEvent.click(screen.getByRole("button", { name: "Save legacy plan" }));
-  await waitFor(() => expect(current.save).toHaveBeenCalledOnce());
-  expect(current.save.mock.calls[0]).toEqual([
-    expect.objectContaining({
-      enabled: false,
-      contacts: [],
-      created: new Date("2026-06-01T12:00:00Z"),
-    }),
-    current.snapshot,
-  ]);
   fireEvent.click(screen.getByRole("button", { name: "Delete my legacy plan" }));
-  await waitFor(() => expect(current.delete).toHaveBeenCalledOnce());
-});
-it("starts a new plan from the device clock when the session clock is invalid", async () => {
-  const current = session({ snapshot: null, now: () => new Date(Number.NaN) });
-  render(settings({ session: current }));
-  fireEvent.change(screen.getByLabelText("Legacy contact WebID"), {
-    target: { value: "https://alex.example/#me" },
-  });
-  fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Alex" } });
-  fireEvent.change(screen.getByLabelText("Another folder IRI"), {
-    target: { value: `${root}Photos/` },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Include folder IRI" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add legacy contact" }));
-  expect(screen.getByRole("status").textContent).toContain("Contact added");
-  expect(screen.queryByRole("button", { name: "Delete my legacy plan" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Save legacy plan" }));
-  await waitFor(() => expect(current.save).toHaveBeenCalledOnce());
-  const saved = current.save.mock.calls[0]![0];
-  for (const time of [saved.created, saved.modified, saved.lastActivity])
-    expect(Number.isFinite(time.getTime())).toBe(true);
-  expect(current.save.mock.calls[0]?.[1]).toBeNull();
+  await waitFor(() => expect(current.delete).toHaveBeenCalledExactlyOnceWith(current.snapshot));
 });
 it("offers deletion when privacy cannot be verified and reports its failure", async () => {
   const withdraw = vi.fn(async (): Promise<void> => {

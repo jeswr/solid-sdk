@@ -20,16 +20,17 @@ import {
 } from "../lib/data/ledger";
 import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
+import { useAlwaysFile } from "./always-file";
 import { CategoryIcon, categoryLook } from "./category-look";
 import {
-  amountProblem,
+  amountField,
   amountText,
   CategorySelect,
   date,
   FormErrors,
   Modal,
   MoneySelect,
-  positiveDecimal,
+  typedAmount,
 } from "./money-forms";
 import { TransferDialog } from "./transfer-dialog";
 import { useUndoable } from "./undoable";
@@ -40,29 +41,39 @@ const KINDS: readonly { id: EntryKind; label: string }[] = [
   { id: "in", label: "Received" },
   { id: "transfer", label: "Transfer" },
 ];
-const schema = z
-  .object({
-    kind: z.enum(["out", "in", "transfer"]),
-    amount: positiveDecimal,
-    description: z.string().trim(),
-    category: z.string(),
-    account: z.string().min(1, "Choose an account"),
-    to: z.string(),
-    date,
-    note: z.string(),
-  })
-  .superRefine((input, context) => {
-    if (input.kind === "transfer") {
-      if (!input.to)
-        context.addIssue({ code: "custom", path: ["to"], message: "Choose where it went" });
-    } else if (!input.description)
-      context.addIssue({
-        code: "custom",
-        path: ["description"],
-        message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
-      });
-  });
-type Entry = z.infer<typeof schema>;
+/** `readAmount` reads an amount in the chosen account's currency, when that is known. */
+const entrySchema = (
+  readAmount: (typed: string, account: string) => { message?: string | undefined },
+) =>
+  z
+    .object({
+      kind: z.enum(["out", "in", "transfer"]),
+      amount: amountField,
+      description: z.string().trim(),
+      category: z.string(),
+      account: z.string().min(1, "Choose an account"),
+      to: z.string(),
+      date,
+      note: z.string(),
+    })
+    .superRefine((input, context) => {
+      const { message } = readAmount(input.amount, input.account);
+      if (message !== undefined) context.addIssue({ code: "custom", path: ["amount"], message });
+      if (input.kind === "transfer") {
+        if (!input.to)
+          context.addIssue({ code: "custom", path: ["to"], message: "Choose where it went" });
+      } else if (!input.description)
+        context.addIssue({
+          code: "custom",
+          path: ["description"],
+          message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
+        });
+    });
+type Entry = z.infer<ReturnType<typeof entrySchema>>;
+
+/** An edit starts with the amount as it is stored, which is not in doubt however it looks. */
+const readAmount = (currency: string, typed: string, transaction: Transaction | undefined) =>
+  typedAmount(currency, typed, { known: transaction?.amount.replace("-", "") });
 
 /** The account last added to while the app is open, kept for each session and stored nowhere. */
 const lastAccount = new WeakMap<PodSession, string>();
@@ -99,6 +110,9 @@ export function TransactionDialog({
   const generation = useRef(0);
   const chosenCategory = useRef(false);
   const another = useRef(false);
+  const asOpened = useRef<Entry | null>(null);
+  const latest = useRef(money);
+  latest.current = money;
   const known = useMemo(
     () => (open ? merchants(money.transactions, money.categories) : []),
     [open, money.transactions, money.categories],
@@ -112,10 +126,22 @@ export function TransactionDialog({
     setError,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<Entry>({ resolver: zodResolver(schema) });
+  } = useForm<Entry>({
+    resolver: useMemo(
+      () =>
+        zodResolver(
+          entrySchema((typed, id) => {
+            const currency =
+              transaction?.currency ??
+              latest.current.accounts.find((row) => row.id === id)?.currency;
+            return currency ? readAmount(currency, typed, transaction) : {};
+          }),
+        ),
+      [transaction],
+    ),
+  });
   const undoable = useUndoable();
-  const latest = useRef(money);
-  latest.current = money;
+  const alwaysFile = useAlwaysFile();
   const accountId = account?.id;
   useEffect(() => {
     ++generation.current;
@@ -123,7 +149,7 @@ export function TransactionDialog({
       operation.current = null;
       chosenCategory.current = Boolean(transaction?.category);
       another.current = false;
-      reset({
+      const start: Entry = {
         kind: transaction ? (transaction.amount.startsWith("-") ? "out" : "in") : startKind,
         date: transaction?.postingTime.slice(0, 10) ?? latest.current.today,
         description: transaction ? titleOf(transaction) : "",
@@ -132,7 +158,9 @@ export function TransactionDialog({
         category: transaction?.category ?? "",
         account: transaction?.account ?? accountId ?? usualAccount(latest.current),
         to: "",
-      });
+      };
+      asOpened.current = start;
+      reset(start);
     }
     return () => {
       ++generation.current;
@@ -174,8 +202,8 @@ export function TransactionDialog({
       return setError("account", {
         message: "Money can't read that account right now. Choose another one, or try again later.",
       });
-    const problem = amountProblem(own.currency, input.amount);
-    if (problem) return setError("amount", problem, { shouldFocus: true });
+    const { value: amount, message } = readAmount(own.currency, input.amount, transaction);
+    if (message !== undefined) return setError("amount", { message }, { shouldFocus: true });
     const request = generation.current;
     operation.current ??= crypto.randomUUID();
     const key = operation.current;
@@ -185,7 +213,7 @@ export function TransactionDialog({
       const to = others.find((row) => row.id === input.to);
       if (!chosen || !to) return setError("to", { message: "Choose where it went" });
       saved = await money.mutate(() =>
-        createTransfer(money.session, key, chosen, to, input.date, input.amount, input.note),
+        createTransfer(money.session, key, chosen, to, input.date, amount, input.note),
       );
     } else {
       const value = {
@@ -197,13 +225,13 @@ export function TransactionDialog({
         description: input.note.trim()
           ? `${input.description}\n${input.note.trim()}`
           : input.description,
-        amount: input.kind === "out" ? `-${input.amount}` : input.amount,
+        amount: input.kind === "out" ? `-${amount}` : amount,
         currency: own.currency,
         ...(input.category ? { category: input.category } : {}),
       };
       saved = await money.mutate(
         () => {
-          parseMoney(own.currency, input.amount);
+          parseMoney(own.currency, amount);
           return transaction
             ? updateTransaction(
                 money.session,
@@ -225,12 +253,14 @@ export function TransactionDialog({
       );
     }
     if (!saved || request !== generation.current) return;
-    if (!transaction) {
+    if (transaction) {
+      if (input.category) alwaysFile(transaction, input.category);
+    } else {
       lastAccount.set(money.session, own.id);
       toast(
         input.kind === "transfer"
-          ? `Moved ${amountText(input.amount, own.currency)}`
-          : `Added ${amountText(input.amount, own.currency)} · ${input.description}`,
+          ? `Moved ${amountText(amount, own.currency)}`
+          : `Added ${amountText(amount, own.currency)} · ${input.description}`,
       );
     }
     if (!again) return onOpenChange(false);
@@ -241,10 +271,19 @@ export function TransactionDialog({
     setFocus("amount");
   };
   const errorId = `${id}-errors`;
+  const typed = watch();
+  // A new one has nothing to lose until something is typed: the rest is chosen again in a moment.
+  const unsaved = transaction
+    ? Object.entries(asOpened.current ?? {}).some(
+        ([key, value]) => typed[key as keyof Entry] !== value,
+      )
+    : Boolean(typed.amount || typed.description || typed.note);
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      unsaved={unsaved}
+      discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
         transaction ? `In ${from?.label ?? "your account"}.` : "Money you spent, received or moved."

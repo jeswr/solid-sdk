@@ -21,12 +21,14 @@ import { ArrowDown, MoreHorizontal, SmilePlus } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { dateLocale, formatTime } from "@/lib/dates";
 import type { Message, Room } from "../lib/client";
 import { messagePlainText, personLabel } from "../lib/text";
 import {
@@ -52,9 +54,6 @@ type TimelineMessage = Message & {
   stale?: true | undefined;
   queueId?: string | undefined;
 };
-function formatTime(at: string) {
-  return new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
 function dayLabel(day: string) {
   const now = new Date();
   const key = (date: Date) =>
@@ -63,7 +62,7 @@ function dayLabel(day: string) {
   now.setDate(now.getDate() - 1);
   return day === key(now)
     ? "Yesterday"
-    : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "long" });
+    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), { dateStyle: "long" });
 }
 /** The article of a message, wherever a refresh has put it. */
 const messageElement = (id: string) =>
@@ -489,6 +488,17 @@ export function Timeline({
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const known = useRef<Set<string> | null>(null);
   const nearBottom = useRef(true);
+  const lastTop = useRef(0);
+  /** Keeps the latest message in view, unless a scroll up is still on its way to `onScroll`. */
+  const stayAtBottom = useCallback((node: HTMLElement) => {
+    if (
+      node.scrollTop < lastTop.current &&
+      node.scrollHeight - node.scrollTop - node.clientHeight >= 60
+    )
+      return;
+    node.scrollTop = node.scrollHeight;
+    lastTop.current = node.scrollTop;
+  }, []);
   // How the "Jump to latest" button reads: shown while scrolled up, counting what has arrived.
   const [away, setAway] = useState(false);
   const [missed, setMissed] = useState(0);
@@ -616,6 +626,7 @@ export function Timeline({
     );
     if (sent.current && [...ids].some((id) => !sent.current?.has(id))) {
       nearBottom.current = true;
+      lastTop.current = 0;
       anchor.current = null;
     }
     sent.current = ids;
@@ -651,9 +662,9 @@ export function Timeline({
       }
     } else if (nearBottom.current && !anchor.current) {
       if (virtual && start !== rows.length - 200) setWindowStart(rows.length - 200);
-      else node.scrollTop = node.scrollHeight;
+      else stayAtBottom(node);
     }
-  }, [messageId, rows, start, virtual, loading]);
+  }, [messageId, rows, start, virtual, loading, stayAtBottom]);
   useLayoutEffect(() => {
     if (!messageId) {
       jumpedTo.current = undefined;
@@ -697,11 +708,11 @@ export function Timeline({
     const node = scroll.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (nearBottom.current && !anchor.current) node.scrollTop = node.scrollHeight;
+      if (nearBottom.current && !anchor.current) stayAtBottom(node);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [stayAtBottom]);
   const settle = () => {
     setAway(!nearBottom.current);
     if (nearBottom.current) setMissed(0);
@@ -713,6 +724,7 @@ export function Timeline({
     anchor.current = null;
     if (virtual) setWindowStart(rows.length - 200);
     node.scrollTop = node.scrollHeight;
+    lastTop.current = node.scrollTop;
     settle();
     // The button is about to go: keep the keyboard in the messages.
     node.focus({ preventScroll: true });
@@ -807,6 +819,7 @@ export function Timeline({
         const node = scroll.current;
         if (!node) return;
         nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
+        lastTop.current = node.scrollTop;
         settle();
         if (virtual && !anchor.current) {
           let cumulative = 0;

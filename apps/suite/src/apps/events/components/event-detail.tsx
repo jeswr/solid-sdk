@@ -31,6 +31,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Label,
   toast,
 } from "@jeswr/suite-ui";
 import {
@@ -55,14 +56,14 @@ import { count, moment } from "../lib/format";
 import { guestPage, invitationEmail } from "../lib/links";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
-import { useReplies } from "../state/replies";
+import { allRead, useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
 import { EventForm, type GuestChanges } from "./event-form";
 import { EventHeader } from "./event-view";
 import { GuestsDialog, guestName } from "./guests-dialog";
 import { RepliesPanel } from "./replies-panel";
 import { RsvpPanel } from "./rsvp-panel";
-import { copyInviteLink, sendInvitations } from "./send-invitations";
+import { afterCancelling, copyInviteLink, sendInvitations } from "./send-invitations";
 
 /** A phone or tablet that can hand the link to another app. */
 function useShareSheet(): boolean {
@@ -199,6 +200,33 @@ export function OrganiserDetail({
     toast.success("Event published");
     if (send) await sendInvitations(controller, saved, await latest(saved, guests));
   }
+  /** Guests hear of it only when the person ticked that, and only once it is saved. */
+  async function cancel(tell: boolean) {
+    const told = guests.filter(({ webId }) => webId !== session.webId);
+    const answers = replies.state;
+    const unlisted =
+      !allRead(answers) ||
+      answers.replies.some(
+        ({ agent }) => agent !== session.webId && !guests.some(({ webId }) => webId === agent),
+      );
+    controller.save(
+      { ...event, eventStatus: EVENT_STATUS.cancelled, modified: new Date() },
+      [],
+      event,
+    );
+    await controller.settled();
+    const saved = controller.saved(event.url);
+    if (saved?.eventStatus !== EVENT_STATUS.cancelled) return;
+    await afterCancelling(session, saved, {
+      guests: told,
+      tell,
+      rest: !invitees
+        ? "Your guest list couldn't be loaded, so nobody has been told."
+        : event.visibility === "link" && unlisted
+          ? "Anyone else who replied through the link hasn't been told."
+          : undefined,
+    });
+  }
   /** A draft nobody has replied to can be put back exactly, so it goes at once. Replies can't be:
    * their authors wrote them. Then, or when that isn't certain, the person is asked first. */
   async function removeEvent() {
@@ -246,19 +274,13 @@ export function OrganiserDetail({
     toast.success(`Deleted '${event.name}'`, undo);
     onDeleted();
   }
-  const act: Record<Confirm, () => void> = {
+  const act: Record<Confirm, (tell: boolean) => void> = {
     publish: () => void publish(event.visibility === "invitees"),
     unshare: () =>
       void controller.unshare(event).then((done) => {
         if (done) toast.success("The event is a private draft again");
       }),
-    cancel: () => {
-      controller.save(
-        { ...event, eventStatus: EVENT_STATUS.cancelled, modified: new Date() },
-        [],
-        event,
-      );
-    },
+    cancel: (tell) => void cancel(tell),
     delete: () =>
       void controller.remove(event, guests).then((done) => {
         if (!done) return;
@@ -596,11 +618,12 @@ export function OrganiserDetail({
       <ConfirmDialog
         event={event}
         guests={guests.length}
+        reachable={reachable.filter(({ webId }) => webId !== session.webId).length}
         action={confirm}
         onClose={() => setConfirm(undefined)}
-        onConfirm={(action) => {
+        onConfirm={(action, tell) => {
           setConfirm(undefined);
-          act[action]();
+          act[action](tell);
         }}
       />
     </div>
@@ -610,15 +633,18 @@ export function OrganiserDetail({
 function ConfirmDialog({
   event,
   guests,
+  reachable,
   action,
   onClose,
   onConfirm,
 }: {
   event: Invitation;
   guests: number;
+  /** How many of them have an account, whose inbox can be written to. */
+  reachable: number;
   action: Confirm | undefined;
   onClose(): void;
-  onConfirm(action: Confirm): void;
+  onConfirm(action: Confirm, tell: boolean): void;
 }) {
   const link = event.visibility === "link";
   const text: Record<Confirm, { title: string; body: string; keep: string; go: string }> = {
@@ -640,7 +666,7 @@ function ConfirmDialog({
     },
     cancel: {
       title: `Cancel ${event.name}?`,
-      body: "Guests who open it will see that it's cancelled, and nobody can reply any more. This can't be undone. Guests aren't told automatically.",
+      body: `Guests who open it will see that it's cancelled, and nobody can reply any more. This can't be undone.${reachable ? "" : " Guests aren't told automatically."}`,
       keep: "Keep event",
       go: "Cancel event",
     },
@@ -654,8 +680,12 @@ function ConfirmDialog({
   // Keeps its words while it closes.
   const [last, setLast] = useState<Confirm>("publish");
   useEffect(() => {
-    if (action) setLast(action);
+    if (!action) return;
+    setLast(action);
+    // Never ticked for the person: a message goes to somebody only when they asked for it.
+    setTell(false);
   }, [action]);
+  const [tell, setTell] = useState(false);
   const { title, body, keep, go } = text[action ?? last];
   return (
     <AlertDialog open={!!action} onOpenChange={(open) => !open && onClose()}>
@@ -664,11 +694,21 @@ function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{body}</AlertDialogDescription>
         </AlertDialogHeader>
+        {(action ?? last) === "cancel" && reachable > 0 && (
+          <Label className="ev-check">
+            <input
+              type="checkbox"
+              checked={tell}
+              onChange={(change) => setTell(change.target.checked)}
+            />
+            {`Tell ${count(reachable, "guest")} in their Solid ${reachable === 1 ? "inbox" : "inboxes"}`}
+          </Label>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel>{keep}</AlertDialogCancel>
           <AlertDialogAction
             variant={action === "publish" ? "default" : "destructive"}
-            onClick={() => action && onConfirm(action)}
+            onClick={() => action && onConfirm(action, tell)}
           >
             {go}
           </AlertDialogAction>

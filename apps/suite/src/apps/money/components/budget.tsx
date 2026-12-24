@@ -28,7 +28,7 @@ import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
-import { Amount, amountText } from "./money-forms";
+import { Amount, amountText, typedAmount } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
 
 const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
@@ -94,7 +94,12 @@ function AssignmentInput({
     focused.current = false;
     let amount: Allocation["amount"];
     try {
-      amount = parseMoney(currency, draft.trim() || "0");
+      const read = typedAmount(currency, draft.trim() || "0", {
+        known: decimal(currency, assigned),
+        anySign: true,
+      });
+      if (read.message !== undefined) return setError(read.message);
+      amount = parseMoney(currency, read.value);
     } catch {
       setError(`Enter an exact amount in ${currency}.`);
       return;

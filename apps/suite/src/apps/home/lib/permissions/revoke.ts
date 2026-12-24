@@ -13,6 +13,7 @@ import { AclResource } from "@solid/object";
 import { DataFactory, Store, Writer } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { httpUrl, parseResource, readResource, serializeTurtle } from "../model/rdf";
+import { isGroupsFolderGrant } from "./groups-folder";
 import type { AgentRow, ModeId, PermissionLine, PermissionsSnapshot } from "./types";
 import {
   ACL,
@@ -86,9 +87,23 @@ export interface RevokePlan {
   /** Rule-level inverse; refuses (RestoreConflictError) only when a rule was changed elsewhere. */
   restore?: RestoreDelta[];
 }
+/**
+ * `make-private` takes every public and signed-in grant found, except the public Read of the
+ * account's own groups folder in `storage`: without it no share made with a group works.
+ */
+export function planRevoke(
+  target: AgentRow | PermissionLine | PermissionsSnapshot,
+  scope: "line" | "all",
+): RevokePlan;
+export function planRevoke(
+  target: AgentRow | PermissionLine | PermissionsSnapshot,
+  scope: "make-private",
+  storage: string,
+): RevokePlan;
 export function planRevoke(
   target: AgentRow | PermissionLine | PermissionsSnapshot,
   scope: "line" | "all" | "make-private",
+  storage?: string,
 ): RevokePlan {
   const rows = "rows" in target ? target.rows : "lines" in target ? [target] : [];
   const lines =
@@ -102,6 +117,7 @@ export function planRevoke(
   const changes = new Map<string, RevokeChange>();
   for (const line of lines)
     for (const r of line.resources) {
+      if (scope === "make-private" && isGroupsFolderGrant(r, storage as string)) continue;
       const row = rows.find((row) => row.lines.includes(line));
       const subject =
         r.subject ??

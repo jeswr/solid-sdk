@@ -80,6 +80,42 @@ function fixture(entries: Record<string, Doc> = {}) {
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("bounded Home permission discovery", () => {
+  it("lists what a check that stopped early did not reach, and names items by their titles", async () => {
+    const sub = `${ROOT}docs/`;
+    const file = `${sub}4f1a.ttl`;
+    const parts = `${sub}4f1a/`;
+    const book = `${sub}77aa/`;
+    const pub = (url: string) => ({
+      body: acl(
+        url,
+        `<#public> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>; acl:accessTo <${url}>; acl:mode acl:Read.`,
+      ),
+    });
+    const titled = (name: string) => ({ body: `<#it> <https://schema.org/name> "${name}".` });
+    const pod = fixture({
+      [ROOT]: { body: listing(ROOT, [sub]) },
+      [sub]: { body: listing(sub, [file, parts, book]) },
+      [file]: titled("Launch plan"),
+      [parts]: { body: listing(parts) },
+      [book]: { body: listing(book, [`${book}index.ttl`]) },
+      [`${book}index.ttl`]: titled("Budget"),
+      ...Object.fromEntries([file, parts, book].map((url) => [`${url}.acl`, pub(url)])),
+    });
+    const full = await pod.load();
+    expect(full.unchecked).toBeUndefined();
+    const names = new Map(
+      full.rows.flatMap((r) => r.lines.flatMap((l) => l.resources.map((x) => [x.url, x.name]))),
+    );
+    expect(Object.fromEntries(names)).toEqual({
+      [file]: "Launch plan",
+      [parts]: "Launch plan",
+      [book]: "Budget",
+    });
+    expect((await pod.load({ maxDepth: 1 })).unchecked).toEqual([file, parts, book]);
+    const budget = await pod.load({ maxRequests: 5 });
+    expect(budget.truncated).toBe(true);
+    expect(budget.unchecked).toContain(book);
+  });
   it("resolves a detail resource at its nearest ACL without ancestor public bleed", async () => {
     const folder = `${ROOT}contacts/`;
     const secret = `${folder}secret.ttl`;

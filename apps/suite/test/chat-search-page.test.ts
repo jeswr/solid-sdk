@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ChatClient, type ChatSearchResult, type Message } from "../src/apps/chat/lib/client";
 import { SearchError } from "../src/apps/chat/lib/search";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
+import { formatDateTime } from "../src/lib/dates";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { AccountsContext } from "../src/shell/session/accounts-context";
@@ -103,7 +104,9 @@ it.each([
   const view = await mount(
     h(AccountsContext, { value: inShell ? shellTestAccounts() : null }, tree("garden")),
   );
-  expect([...view.host.querySelectorAll("h1")].map((el) => el.textContent)).toEqual(["Search"]);
+  expect([...view.host.querySelectorAll("h1")].map((el) => el.textContent)).toEqual([
+    "Messages with “garden”",
+  ]);
   expect(view.host.querySelector("mark")?.textContent).toBe("garden");
   expect(view.host.querySelector("img")).toBeNull();
   expect(view.host.querySelector(".chat-search-snippet")?.textContent).toBe(message.content);
@@ -112,39 +115,15 @@ it.each([
   );
   expect(view.host.querySelector("time")?.getAttribute("datetime")).toBe(message.published);
   expect(view.host.querySelector("time")?.textContent).toBe(
-    new Date(message.published as string).toLocaleString(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }),
+    formatDateTime(message.published as string),
   );
   expect(view.host.querySelector("li a")?.getAttribute("href")).toBe(
     `/chat/r/${encodeRef(ROOM)}?message=${encodeRef(message.id)}`,
   );
-  expect(document.activeElement).toBe(view.host.querySelector("input"));
-  expect(view.host.textContent).toContain("from:name in:room on:YYYY-MM-DD has:link");
+  // The header has the box to search in.
+  expect(view.host.querySelector("input")).toBeNull();
+  expect(view.host.textContent).toContain("from:name, in:room, on:YYYY-MM-DD or has:link");
   await accessible(view.host);
-});
-it("provides an editable query and URL-encodes searches submitted with the form", async () => {
-  vi.spyOn(ChatClient.prototype, "search").mockResolvedValue(response);
-  const view = await mount(tree("garden"));
-  const field = view.host.querySelector("input") as HTMLInputElement;
-  await act(() => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
-      field,
-      'garden in:"Book club" & café',
-    );
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(() =>
-    view.host
-      .querySelector("form")
-      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-  );
-  expect(routing.push).toHaveBeenCalledWith(
-    `/chat/search?q=${encodeURIComponent('garden in:"Book club" & café')}`,
-  );
-  await view.render(tree("new query"));
-  expect(field.value).toBe("new query");
 });
 it("shows initial, loading, empty and skipped-room states with retry", async () => {
   const pending = deferred<ChatSearchResult>();
@@ -152,7 +131,7 @@ it("shows initial, loading, empty and skipped-room states with retry", async () 
   const view = await mount(tree(""));
   const status = view.host.querySelector('[role="status"]');
   expect(search).not.toHaveBeenCalled();
-  expect(view.host.textContent).toContain("Search messages across your conversations.");
+  expect(view.host.textContent).toContain("Search messages across your conversations");
   await accessible(view.host);
   await view.render(tree("missing"));
   expect(view.host.querySelector('[aria-label="Searching messages"]')).not.toBeNull();
@@ -218,7 +197,7 @@ it("ignores stale responses after the query changes or becomes empty", async () 
   expect(view.host.querySelectorAll(".chat-search-results li")).toHaveLength(0);
   await view.render(tree(""));
   expect(secondSignal?.aborted).toBe(true);
-  expect(view.host.textContent).toContain("Search messages across your conversations.");
+  expect(view.host.textContent).toContain("Search messages across your conversations");
   expect(search).toHaveBeenCalledTimes(2);
 });
 
@@ -229,7 +208,7 @@ it("reads q in the client route and retries a rejected browser time zone with UT
     .mockRejectedValueOnce(new SearchError("INVALID_TIME_ZONE"))
     .mockResolvedValue(response);
   const view = await mount(h(ChatProvider, { session, children: h(ChatSearchRoute) }));
-  expect(view.host.querySelector("input")?.value).toBe("garden");
+  expect(view.host.querySelector("h1")?.textContent).toBe("Messages with “garden”");
   expect(search).toHaveBeenCalledTimes(2);
   expect(search).toHaveBeenLastCalledWith("garden", expect.objectContaining({ timeZone: "UTC" }));
   expect(search.mock.calls[0]?.[1].signal).toBe(search.mock.calls[1]?.[1].signal);

@@ -303,13 +303,20 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     addEventListener("storage", storage);
     return () => removeEventListener("storage", storage);
   }, [outbox, accountId]);
+  const hint = useRef<string | number | undefined>(undefined);
+  // What the hint says stops being true with the connection back.
+  useEffect(() => {
+    if (state !== "online" || hint.current === undefined) return;
+    toast.dismiss(hint.current);
+    hint.current = undefined;
+  }, [state]);
   // The first time each account goes offline, explain what still works.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `update` is a fresh closure each render.
   useEffect(() => {
     if (state !== "offline" || !ready || !accountId || preferences.offlineHintSeen) return;
     if (hinted.current === accountId) return;
     hinted.current = accountId;
-    toast(OFFLINE_HINT, { duration: 8000 });
+    hint.current = toast(OFFLINE_HINT, { duration: 8000 });
     update("offlineHintSeen", true);
   }, [state, ready, accountId, preferences.offlineHintSeen]);
   // Titles and paths only: the index behind /offline.

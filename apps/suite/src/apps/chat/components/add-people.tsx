@@ -19,6 +19,7 @@ import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-context";
 import { matchingPeople, useContactPeople } from "../state/contacts";
+import { emailInstead } from "./email-instead";
 import { useKnownProfile } from "./new-room";
 import { keepPickerFocus } from "./picker-focus";
 import { copyRoomLink, OtherPodNote } from "./share-link";
@@ -33,7 +34,7 @@ const UNVERIFIED =
  */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
   const { client } = useChat();
-  const known = useContactPeople();
+  const { people: known, withoutAccount } = useContactPeople();
   const contacts = known.filter((person) => !room.members.includes(person.webId));
   const actions = useChatActions();
   const [people, setPeople] = useState<SharingPerson[]>([]);
@@ -125,7 +126,12 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
-              contacts={{ people: matchingPeople(contacts, query), state: { kind: "ready" } }}
+              contacts={{
+                people: matchingPeople(contacts, query),
+                withoutAccount,
+                state: { kind: "ready" },
+              }}
+              instead={emailInstead}
               value={people}
               onChange={setPeople}
               query={query}

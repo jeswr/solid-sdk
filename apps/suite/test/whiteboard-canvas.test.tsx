@@ -71,6 +71,18 @@ const key = (name: string, more: object = {}) =>
   fireEvent.keyDown(canvas(), { key: name, ...more });
 const box = () => screen.getByLabelText(/^(Text|Label)$/) as HTMLTextAreaElement;
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
+it("takes the focus when a board opens, so the tool keys work at once", async () => {
+  open();
+  await vi.waitFor(() => expect(document.activeElement).toBe(canvas()));
+});
+it("leaves the focus where the person has put it", async () => {
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  open();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(document.activeElement).toBe(field);
+  field.remove();
+});
 const names = () =>
   screen.queryAllByRole("button", { name: /^\d+\. / }).map((b) => b.textContent ?? "");
 const one = (style = {}) =>

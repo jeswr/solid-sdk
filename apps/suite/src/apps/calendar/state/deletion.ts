@@ -64,3 +64,6 @@ export async function deleteEvent(
   await mutations.delete(url, etag);
   return () => (copy ? putBack(account, url, copy) : mutations.create(url, data));
 }
+/** What the message with Undo says. */
+export const deletedText = ({ name, recurrence }: CalendarEvent, mode: SeriesMode) =>
+  `Deleted '${name}'${recurrence && mode !== "this" ? " and its repeats" : ""}`;

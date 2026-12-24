@@ -12,6 +12,8 @@ import {
 import { EmptyState, ErrorState, Progress } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import type { UndoneImport } from "@/apps/money/lib/data/undo-import";
+import type { PodSession } from "@/lib/session/pod-session";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useOnline } from "@/shell/lib/use-online";
@@ -64,11 +66,8 @@ function outcomeHeading(entry: ConnectorEntry, outcome: ImportOutcome): string {
   return addedCopy(outcome.added, placeOf(entry, outcome));
 }
 /** Everything else worth saying about a finished run. */
-function outcomeDetails(entry: ConnectorEntry, outcome: ImportOutcome): string[] {
+function outcomeDetails(outcome: ImportOutcome): string[] {
   return [
-    entry.id === BANK_STATEMENTS_ID && outcome.added
-      ? "Each account in Money opens on this month. Choose a longer date range to see older transactions"
-      : "",
     outcome.added && outcome.already
       ? `${outcome.already} ${outcome.already === 1 ? "was" : "were"} already there`
       : "",
@@ -190,7 +189,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                 ? stepCopy(progress.done, total)
                 : progressCopy(written, undefined, "collections")
         : phase === "done" && outcome
-          ? `${[outcomeHeading(entry, outcome), ...outcomeDetails(entry, outcome)].join(". ")}.`
+          ? `${[outcomeHeading(entry, outcome), ...outcomeDetails(outcome)].join(". ")}.`
           : phase === "cancelled"
             ? "Last sync incomplete. Items already added are kept."
             : phase === "error"
@@ -239,6 +238,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
             <section className="hm-connect-flow" aria-label={`Add data from ${entry.name}`}>
               {phase === "done" && outcome ? (
                 <Finished
+                  session={session}
                   entry={entry}
                   outcome={outcome}
                   headingRef={panelHeading}
@@ -425,24 +425,69 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
   );
 }
 
+const transactionsCopy = (count: number) =>
+  `${count.toLocaleString()} ${count === 1 ? "transaction" : "transactions"}`;
+
 function Finished({
+  session,
   entry,
   outcome,
   headingRef,
   onAgain,
 }: {
+  session: PodSession;
   entry: ConnectorEntry;
   outcome: ImportOutcome;
   headingRef: Ref<HTMLHeadingElement>;
   onAgain: () => void;
 }) {
   const links = resultLinks(entry.id, outcome.domains);
+  const [undo, setUndo] = useState<"offered" | "busy" | "failed" | UndoneImport>("offered");
+  const undoneHeading = useRef<HTMLHeadingElement>(null);
+  const undone = typeof undo === "object" ? undo : undefined;
+  // The button that was pressed has gone.
+  useEffect(() => {
+    if (undone) undoneHeading.current?.focus();
+  }, [undone]);
+  const { imports } = outcome;
+  async function takeBack(made: NonNullable<ImportOutcome["imports"]>) {
+    setUndo("busy");
+    try {
+      const { undoStatements } = await import("../../lib/connect/statement");
+      setUndo(await undoStatements(session, made));
+    } catch {
+      setUndo("failed");
+    }
+  }
+  if (undone)
+    return (
+      <div className="hm-connect-result">
+        <h2 ref={undoneHeading} tabIndex={-1}>
+          {undone.kept ? "Import partly undone" : "Import undone"}
+        </h2>
+        <p>
+          {transactionsCopy(undone.removed)} removed from Money. If you made an account for them, it
+          is still there.
+        </p>
+        {undone.kept > 0 && (
+          <p>
+            {transactionsCopy(undone.kept)} changed since then, so{" "}
+            {undone.kept === 1 ? "it is" : "they are"} still there.
+          </p>
+        )}
+        <div className="hm-connect-actions">
+          <button type="button" className="hm-connect-button" onClick={onAgain}>
+            Add another file
+          </button>
+        </div>
+      </div>
+    );
   return (
     <div className="hm-connect-result">
       <h2 ref={headingRef} tabIndex={-1}>
         {outcomeHeading(entry, outcome)}
       </h2>
-      {outcomeDetails(entry, outcome).map((detail) => (
+      {outcomeDetails(outcome).map((detail) => (
         <p key={detail}>{detail}.</p>
       ))}
       <div className="hm-connect-actions">
@@ -458,7 +503,23 @@ function Finished({
         <button type="button" className="hm-connect-button hm-connect-secondary" onClick={onAgain}>
           {entry.status === "import" ? "Add another file" : "Sync again"}
         </button>
+        {!!imports?.length && (
+          <button
+            type="button"
+            className="hm-connect-button hm-connect-quiet"
+            disabled={undo === "busy"}
+            onClick={() => void takeBack(imports)}
+          >
+            {undo === "busy" ? "Undoing…" : "Undo this import"}
+          </button>
+        )}
       </div>
+      {undo === "failed" && (
+        <p role="alert">
+          Couldn't undo all of this import. Check your connection, then choose Undo this import
+          again.
+        </p>
+      )}
     </div>
   );
 }

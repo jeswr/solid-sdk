@@ -106,6 +106,11 @@ export const de = {
     noContacts: "Noch keine Kontakte. Füge jemanden über die Konto-ID hinzu.",
     noMore: "Keine weiteren Kontakte. Gib eine Konto-ID ein, um jemanden hinzuzufügen.",
     enter: "Name, E-Mail-Adresse oder Konto-ID eingeben",
+    noAccount: "Noch kein Solid-Konto",
+    noAccountNote: "{name} hat noch kein Solid-Konto und kann hier nicht hinzugefügt werden.",
+    noContact:
+      "Kein Kontakt hat diesen Namen. Gib eine Konto-ID ein, um jemand anderen hinzuzufügen",
+    choosePerson: "Wähle die gemeinte Person aus der Liste",
     noEmail: "Kein Konto für diese E-Mail-Adresse gefunden. Füge die Konto-ID ein",
     chooseContact:
       "Mehrere Kontakte haben diese E-Mail-Adresse. Wähle die gemeinte Person aus der Liste",

@@ -42,6 +42,7 @@ export function RulesScreen() {
   const money = useMoney();
   const valueId = useId();
   const [draft, setDraft] = useState<Draft>();
+  const [asOpened, setAsOpened] = useState("");
   const [error, setError] = useState<{ field: "value" | "category"; text: string }>();
   const [announcement, setAnnouncement] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -122,7 +123,9 @@ export function RulesScreen() {
     setError(undefined);
     // A rule whose category was deleted must pick a new one before saving.
     const known = money.categories.some((category) => category.id === value.category);
-    setDraft({ ...value, category: known ? value.category : undefined });
+    const next = { ...value, category: known ? value.category : undefined };
+    setAsOpened(JSON.stringify(next));
+    setDraft(next);
   };
   const newDraft = () =>
     openDraft({ id: crypto.randomUUID(), isNew: true, match: "contains", value: "" });
@@ -272,6 +275,8 @@ export function RulesScreen() {
         onOpenChange={(open) => {
           if (!open) setDraft(undefined);
         }}
+        unsaved={Boolean(draft) && JSON.stringify(draft) !== asOpened}
+        discard={draft?.isNew ? "Discard this rule?" : "Discard your changes?"}
         title={draft?.isNew === false ? "Edit rule" : "Add rule"}
         description="Rules apply to new imports. Existing transactions can be categorised from this page."
       >

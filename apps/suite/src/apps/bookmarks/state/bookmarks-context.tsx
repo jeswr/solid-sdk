@@ -17,6 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { UNSAVED_BOOKMARK } from "@/lib/session/app-draft-cleanup";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
@@ -160,9 +161,21 @@ export function BookmarksProvider({
         );
         setStore(opened);
         void opened.load();
-        off = session.subscribe(() => {
-          if (!opened?.getSnapshot().saving) void opened?.load();
+        const library = opened;
+        const reloads = groupReloads(() => library.load());
+        const stop = session.subscribe((url) => {
+          const { items, saving } = library.getSnapshot();
+          const folders = foldersOf(
+            session.storageUrl,
+            ["bookmarks/"],
+            items.map(({ id }) => id),
+          );
+          if (!saving && changeTouches(url, folders)) reloads.request();
         });
+        off = () => {
+          stop();
+          reloads.stop();
+        };
       })
       .catch(() => {
         clearTimeout(timeout);

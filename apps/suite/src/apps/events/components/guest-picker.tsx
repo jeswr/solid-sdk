@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { PeoplePicker, type PersonWithoutAccount, type SharingPerson } from "@jeswr/suite-ui";
+import { type ReactNode, useState } from "react";
 import { keepPickerFocus } from "@/apps/chat/components/picker-focus";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useContacts } from "../state/contacts";
@@ -16,6 +16,7 @@ export function GuestPicker({
   onChange,
   exclude = [],
   label = "Guests",
+  instead,
 }: {
   session: PodSession;
   value: readonly SharingPerson[];
@@ -23,6 +24,8 @@ export function GuestPicker({
   /** People already invited, left out of the suggestions. */
   exclude?: readonly (string | undefined)[];
   label?: string;
+  /** How to invite somebody who has no account, and so can't be a guest here. */
+  instead(person: PersonWithoutAccount): ReactNode;
 }) {
   const contacts = useContacts(session, true);
   const [query, setQuery] = useState("");
@@ -33,8 +36,10 @@ export function GuestPicker({
         addLabel="Add"
         contacts={{
           people: contacts.people.filter(({ webId }) => !exclude.includes(webId)),
+          withoutAccount: contacts.withoutAccount,
           state: { kind: "ready" },
         }}
+        instead={instead}
         value={value}
         onChange={onChange}
         query={query}

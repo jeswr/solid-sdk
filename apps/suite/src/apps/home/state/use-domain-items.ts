@@ -8,9 +8,11 @@ import type { TypedViewData } from "@jeswr/suite-ui";
 import type { DatasetCore } from "@rdfjs/types";
 import { Store } from "n3";
 import { useEffect, useSyncExternalStore } from "react";
+import { dateLocale } from "@/lib/dates";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { typedViewData } from "../../../components/typed-view-data";
 import type { PodSession } from "../../../lib/session/pod-session";
+import { type AppSummary, readAppSummaries } from "../lib/model/app-summaries";
 import {
   capRecords,
   type DiscoveryOptions,
@@ -40,6 +42,8 @@ interface Snapshot {
   views: ReadonlyMap<DomainItem, TypedViewData>;
   failures: readonly DiscoveryFailure[];
   counts: ReadonlyMap<string, number>;
+  /** What the apps hold that Home does not list record by record, such as Money's months. */
+  apps: readonly AppSummary[];
   truncated: boolean;
   /** Documents shown in part because of the record caps; Retry cannot change this. */
   limited: ReadonlyMap<string, RecordLimit>;
@@ -57,6 +61,7 @@ const initial: Snapshot = {
   views: new Map(),
   failures: [],
   counts: new Map(),
+  apps: [],
   truncated: false,
   limited: new Map(),
   refreshing: false,
@@ -239,17 +244,26 @@ function createDomainStore(session: HomeSession) {
         // Independent budgets keep a large domain from starving every other domain.
         const scanned = [...DOMAINS, UNCATEGORISED];
         const documentCache: NonNullable<DiscoveryOptions["documentCache"]> = new Map();
-        const domains = await Promise.all(
-          scanned.map((domain) =>
-            discoverDomainItems(domain, {
-              fetch,
-              storage: session.storageUrl,
-              webId: session.webId,
-              profile,
-              typeIndex: indexes.locations,
-              documentCache,
-            }),
+        const [domains, summaries] = await Promise.all([
+          Promise.all(
+            scanned.map((domain) =>
+              discoverDomainItems(domain, {
+                fetch,
+                storage: session.storageUrl,
+                webId: session.webId,
+                profile,
+                typeIndex: indexes.locations,
+                documentCache,
+              }),
+            ),
           ),
+          readAppSummaries(fetch, session.storageUrl),
+        ]);
+        // A folder that could not be read this time keeps what it was last known to hold.
+        const apps = summaries.map((summary) =>
+          summary.text
+            ? summary
+            : (snapshot.apps.find(({ app }) => app === summary.app) ?? summary),
         );
         const result: DomainItems = {
           items: [
@@ -314,6 +328,7 @@ function createDomainStore(session: HomeSession) {
           ]),
         );
         const items = sortItems(capped.items);
+        const locale = dateLocale();
         const views = new Map(
           await Promise.all(
             items.map(
@@ -325,6 +340,8 @@ function createDomainStore(session: HomeSession) {
                     await typedViewData(item.dataset, item.subject, {
                       storage: session.storageUrl,
                       includeRawData: false,
+                      ...(locale ? { locale } : {}),
+                      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                     }),
                   ),
                 ] as const,
@@ -333,11 +350,13 @@ function createDomainStore(session: HomeSession) {
         );
         knownIndexes = freshIndexes;
         publish({
-          status: failures.length && !items.length ? "error" : "ready",
+          status:
+            failures.length && !items.length && !apps.some(({ text }) => text) ? "error" : "ready",
           items,
           views,
           failures,
           counts: countItems(items),
+          apps,
           truncated: indexes.truncated || result.truncated,
           limited: capped.limited,
           refreshing: false,

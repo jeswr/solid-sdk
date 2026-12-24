@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
+  filedPart,
   importStatementParts,
   joinTargets,
   MAX_STATEMENT_BYTES,
@@ -10,13 +11,21 @@ import {
   type StatementPart,
   type StatementTarget,
   statementAccounts,
+  statementFiling,
   statementHolder,
+  undoStatements,
 } from "../src/apps/home/lib/connect/statement";
 import { alreadyStored } from "../src/apps/home/lib/connect/statement-matching";
 import { createAccount, listAccounts } from "../src/apps/money/lib/data/accounts";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { commitImport, previewImport } from "../src/apps/money/lib/data/import";
-import { addTransaction, allTransactions } from "../src/apps/money/lib/data/ledger";
+import {
+  addTransaction,
+  allTransactions,
+  updateTransaction,
+} from "../src/apps/money/lib/data/ledger";
+import { saveRules } from "../src/apps/money/lib/data/rules";
+import type { Transaction } from "../src/apps/money/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 // Synthetic statements in the banks' own layouts.
@@ -202,7 +211,7 @@ describe("adding a statement to Money", () => {
     const targets = parts.map((part, index) => newAccount(part, { key: `account-${index}` }));
     expect(
       await importStatementParts(money, targets, never, (...step) => progress.push(step)),
-    ).toEqual({ added: 2, already: 0 });
+    ).toMatchObject({ added: 2, already: 0 });
     expect(progress).toEqual([
       [0, 2],
       [1, 2],
@@ -232,7 +241,7 @@ describe("adding a statement to Money", () => {
       account: { kind: "existing", id: existing.id },
     });
     // The very same statement, then one that overlaps it.
-    expect(await importStatementParts(money, [target(first)], never, () => {})).toEqual({
+    expect(await importStatementParts(money, [target(first)], never, () => {})).toMatchObject({
       added: 0,
       already: 2,
     });
@@ -245,7 +254,7 @@ describe("adding a statement to Money", () => {
         )
       ).parts,
     );
-    expect(await importStatementParts(money, [target(later)], never, () => {})).toEqual({
+    expect(await importStatementParts(money, [target(later)], never, () => {})).toMatchObject({
       added: 1,
       already: 2,
     });
@@ -267,6 +276,29 @@ describe("adding a statement to Money", () => {
     await importStatementParts(money, [newAccount(part)], never, () => {});
     const rows = await allTransactions(money);
     expect(rows.find(({ description }) => description === "Synthetic shop")?.category).toBe(shop);
+  });
+
+  it("tells the categories beforehand, and which of them are only guesses", async () => {
+    const money = client();
+    const shop = `${money.storageUrl}money/categories.ttl#shop`;
+    const income = `${money.storageUrl}money/categories.ttl#income`;
+    await saveCategories(money, () => [
+      { id: shop, label: "Shop" },
+      { id: income, label: "Income" },
+    ]);
+    await saveRules(money, () => [{ id: "r", match: "equals", value: "Pay", category: income }]);
+    const filing = await statementFiling(money);
+    expect(filedPart(only((await readStatement(file(MONZO))).parts), filing)).toEqual({
+      sample: [
+        { category: "Shop", suggested: true },
+        { category: "Income", suggested: false },
+      ],
+      suggested: 1,
+    });
+    expect(filedPart(only((await readStatement(file(OFX))).parts), filing)).toEqual({
+      sample: [{ category: "", suggested: false }],
+      suggested: 0,
+    });
   });
 
   it("still adds the transactions when the filing rules cannot be read", async () => {
@@ -347,7 +379,7 @@ describe("adding a statement to Money", () => {
         never,
         () => {},
       ),
-    ).toEqual({ added: 2, already: 0 });
+    ).toMatchObject({ added: 2, already: 0 });
     expect(await allTransactions(money)).toHaveLength(2);
   });
 
@@ -674,7 +706,7 @@ describe("a statement that is already in another account", () => {
     expect(await statementHolder(money, part.text)).toBeUndefined();
     const wrong = newAccount(part, { key: "wrong", currency: "GBP" });
     const right = newAccount(part, { key: "right", currency: "GBP" });
-    expect(await importStatementParts(money, [wrong], never, () => {})).toEqual({
+    expect(await importStatementParts(money, [wrong], never, () => {})).toMatchObject({
       added: count,
       already: 0,
     });
@@ -684,13 +716,13 @@ describe("a statement that is already in another account", () => {
       currency: "GBP",
       status: "completed",
     });
-    expect(await importStatementParts(money, [right], never, () => {})).toEqual({
+    expect(await importStatementParts(money, [right], never, () => {})).toMatchObject({
       added: count,
       already: 0,
     });
     // Both have it now, and neither takes it twice.
     for (const target of [wrong, right])
-      expect(await importStatementParts(money, [target], never, () => {})).toEqual({
+      expect(await importStatementParts(money, [target], never, () => {})).toMatchObject({
         added: 0,
         already: count,
       });
@@ -699,6 +731,29 @@ describe("a statement that is already in another account", () => {
       count,
     );
     expect(rows).toHaveLength(2 * count);
+  });
+});
+
+describe("taking back what was added", () => {
+  it("removes every part's transactions, keeps the changed ones, and lets the file in again", async () => {
+    const money = client();
+    const { parts } = await readStatement(file(REVOLUT));
+    const targets = parts.map((part, index) => newAccount(part, { key: `account-${index}` }));
+    const { added, imports } = await importStatementParts(money, targets, never, () => {});
+    expect([added, imports.length]).toEqual([2, 2]);
+    const cafe = (await allTransactions(money)).find(({ description }) => description === "Café");
+    await updateTransaction(money, cafe as Transaction, {
+      ...(cafe as Transaction),
+      description: "Café with Ana",
+    });
+    expect(await undoStatements(money, imports)).toEqual({ removed: 1, kept: 1 });
+    expect((await allTransactions(money)).map(({ description }) => description)).toEqual([
+      "Café with Ana",
+    ]);
+    // The other part is as if it had never been added; a file with nothing new makes nothing.
+    const again = await importStatementParts(money, targets, never, () => {});
+    expect(again).toMatchObject({ added: 1, already: 1 });
+    expect(again.imports).toHaveLength(1);
   });
 });
 
@@ -738,11 +793,11 @@ describe("parts of one file that go to the same account", () => {
     expect(rest).toEqual([]);
     expect(target?.part).toMatchObject({ rows: 4, from: "2026-01-31", to: "2026-02-05" });
     const targets = [target as StatementTarget];
-    expect(await importStatementParts(money, targets, never, () => {})).toEqual({
+    expect(await importStatementParts(money, targets, never, () => {})).toMatchObject({
       added: 4,
       already: 0,
     });
-    expect(await importStatementParts(money, targets, never, () => {})).toEqual({
+    expect(await importStatementParts(money, targets, never, () => {})).toMatchObject({
       added: 0,
       already: 4,
     });

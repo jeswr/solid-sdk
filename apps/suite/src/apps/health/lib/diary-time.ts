@@ -13,6 +13,8 @@ export function diaryDay(at: Date): string {
 export function localZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+/** Whether a time is still to come. The minute that has just begun counts as now. */
+export const isToCome = (at: Date, now = new Date()) => at.getTime() - now.getTime() > 60_000;
 /** Local midnight, `days` after the day of `day`. */
 export function shift(day: Date, days: number) {
   const result = new Date(day);

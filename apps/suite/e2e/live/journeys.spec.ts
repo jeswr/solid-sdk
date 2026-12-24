@@ -250,6 +250,7 @@ test.describe("two people", () => {
     const page = await alice.context.newPage();
     await page.goto("/chat/new");
     const form = page.getByRole("dialog");
+    await form.getByRole("button", { name: /^Make it a room/ }).click();
     await form.getByLabel("Room name").fill("Allotment");
     const people = form.getByRole("combobox");
     await people.fill(bob.person.webId);

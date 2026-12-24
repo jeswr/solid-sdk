@@ -206,6 +206,28 @@ describe("AppLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getAllByRole("gridcell")).toHaveLength(5);
   });
+  it("opens the marked first match on Enter in the filter, names that start with it first", async () => {
+    render(<Harness />);
+    const user = await open();
+    const marked = () => document.querySelectorAll("a[data-marked]");
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(marked()).toHaveLength(0);
+    await user.keyboard("d");
+    expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(1);
+    expect([...marked()].map((link) => link.textContent)).toEqual(["Drive"]);
+    const navigate = vi.fn((event: Event) => event.preventDefault());
+    marked()[0]?.addEventListener("click", navigate);
+    await user.keyboard("{Enter}");
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("does nothing on Enter when no app matches", async () => {
+    render(<Harness />);
+    const user = await open();
+    await user.keyboard("missing{Enter}");
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+  });
   it("uses native links for Enter navigation, closes and invokes registered Create actions", async () => {
     render(<Harness />);
     const user = await open();

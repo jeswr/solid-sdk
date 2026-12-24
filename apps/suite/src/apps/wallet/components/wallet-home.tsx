@@ -13,10 +13,10 @@ import {
   EmptyState,
   ErrorState,
   IconButton,
-  Input,
   LoadingSkeleton,
+  toast,
 } from "@jeswr/suite-ui";
-import { ChevronRight, Plus, ScanBarcode, Search, Star, TriangleAlert } from "lucide-react";
+import { ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -55,10 +55,10 @@ export function WalletHome() {
   const { state, session, snapshot } = useWallet();
   const connection = useConnectionState();
   const selection = useOpenCard();
-  const [query, setQuery] = useState("");
+  const query = selection.words;
   const [group, setGroup] = useState<CardGroup | "all">("all");
   const [checks, setChecks] = useState<Record<string, CredentialCheck["state"]>>({});
-  const [undo, setUndo] = useState<{ run: () => void; token: number }>();
+  const [undo, setUndo] = useState<{ run: () => void; token: number; name: string }>();
   const now = new Date();
   const { items } = snapshot;
   const groups = groupCounts(items);
@@ -81,8 +81,31 @@ export function WalletHome() {
       ?.focus();
   function remove(item: WalletRecord) {
     const run = state.remove(item);
-    setUndo({ run, token: state.getSnapshot().undo?.token ?? 0 });
+    const token = state.getSnapshot().undo?.token ?? 0;
+    const restore = () => {
+      run();
+      setUndo((current) => (current?.token === token ? undefined : current));
+    };
+    setUndo({ run: restore, token, name: item.name });
     selection.close();
+  }
+  const undoToken = snapshot.undo?.token;
+  // Stays exactly as long as the delete can still be undone, also while it is being pointed at.
+  useEffect(() => {
+    if (!undo || undo.token !== undoToken) return;
+    const shown = toast.success(`Deleted “${undo.name}”`, {
+      duration: Number.POSITIVE_INFINITY,
+      action: { label: "Undo", onClick: undo.run },
+    });
+    return () => {
+      toast.dismiss(shown);
+    };
+  }, [undo, undoToken]);
+  function added(item: WalletRecord) {
+    toast.success(`Added “${item.name}”`, {
+      duration: 8000,
+      action: { label: "Open", onClick: () => selection.open({ view: "card", card: item }) },
+    });
   }
   useEffect(() => {
     if (!undo || undo.token !== snapshot.undo?.token) return;
@@ -104,7 +127,6 @@ export function WalletHome() {
       // Marking the event handled makes the shell's own Ctrl/Cmd+Z skip it: one press, one undo.
       event.preventDefault();
       undo.run();
-      setUndo(undefined);
     };
     // Capture phase runs before the shell's bubble listener, so the wallet's pending delete wins.
     document.addEventListener("keydown", handleUndo, true);
@@ -115,18 +137,6 @@ export function WalletHome() {
     <>
       <header className="wallet-header">
         <AppHeading>Wallet</AppHeading>
-        {items.length > 0 && (
-          <div className="wallet-search">
-            <Search size={18} aria-hidden="true" />
-            <Input
-              type="search"
-              aria-label="Search your cards"
-              placeholder="Search your cards"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-        )}
         <Button onClick={() => selection.open({ view: "new" })} disabled={!online}>
           <Plus aria-hidden="true" /> Add
         </Button>
@@ -169,6 +179,14 @@ export function WalletHome() {
             ))}
           </ul>
         </section>
+      )}
+      {query && matches.length > 0 && (
+        <p className="wallet-results">
+          Results for “{query}”
+          <Button variant="ghost" size="sm" onClick={selection.clearSearch}>
+            Clear search
+          </Button>
+        </p>
       )}
       {groups.length > 1 && (
         <fieldset className="wallet-chips">
@@ -241,7 +259,7 @@ export function WalletHome() {
           title="No cards match"
           body="Try a name, a number or who issued it."
           onClearFilters={() => {
-            setQuery("");
+            selection.clearSearch();
             setGroup("all");
           }}
         />
@@ -334,27 +352,12 @@ export function WalletHome() {
       <div role="status" aria-live="polite" className="wallet-sr">
         {snapshot.busy.length ? "Saving changes to your pod…" : ""}
       </div>
-      {snapshot.undo && undo?.token === snapshot.undo.token && (
-        <div role="status" className="wallet-undo">
-          <span>{snapshot.undo.item.name} deleted</span>
-          <Button
-            size="sm"
-            aria-keyshortcuts="Control+Z Meta+Z"
-            variant="outline"
-            onClick={() => {
-              undo.run();
-              setUndo(undefined);
-            }}
-          >
-            Undo
-          </Button>
-        </div>
-      )}
       {view === "new" || editing.current ? (
         <ItemForm
           key={editing.current?.url ?? adding?.id ?? "new"}
           item={editing.current}
           type={adding}
+          added={added}
           close={selection.close}
         />
       ) : view === "show" && detail ? (

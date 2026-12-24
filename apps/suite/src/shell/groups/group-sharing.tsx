@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
-import type { SharedGroup } from "@jeswr/suite-groups";
+import { GROUP_UNSAFE, type SharedGroup } from "@jeswr/suite-groups";
 import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -145,7 +145,14 @@ export function GroupSharing({
         setReady(true);
       }
     })().catch((error) => {
-      if (live) setMessage(error instanceof Error ? error.message : "Groups couldn't be loaded");
+      if (!live) return;
+      setMessage(
+        error instanceof Error
+          ? error.message === GROUP_UNSAFE
+            ? "Group sharing has stopped working. Open Groups & family below to see why."
+            : error.message
+          : "Groups couldn't be loaded",
+      );
     });
     return () => {
       live = false;

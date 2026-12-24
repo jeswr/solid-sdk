@@ -47,7 +47,7 @@ describe("syncStatus", () => {
               : reconnecting
                 ? { kind: "reconnecting", label: "Reconnecting…" }
                 : !online
-                  ? { kind: "offline", label: "Offline — showing saved copies" }
+                  ? { kind: "offline", label: "Offline" }
                   : pending
                     ? {
                         kind: "waiting",

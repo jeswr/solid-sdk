@@ -109,6 +109,10 @@ refused, and nothing it holds is trusted until the owner decides.
   each open a confirmation that takes focus, and Remove's says that removing groups ends every
   share made through them. Cancel returns focus to its button; the outcome is announced in a
   focused `role="status"` (or the error in a focused alert).
+- A sealed groups folder that only lost its public Read (another tool, or an earlier build's "Make
+  private", removed it) can be repaired: `repairable()` says so, and `repairAccess()` puts public
+  Read back in one conditional write and keeps the seal. It is refused when anyone but the owner
+  holds more than Read, or the folder is not sealed. Settings → Groups & family offers it.
 - Securing an unsafe folder marks it as being secured in the same ACL rewrite (pod-access
   `setGrants` `securing`, read with `isSecuring`), and the seal removes the mark. A folder that is
   safe, unsealed and still marked was left by a pass that stopped part-way (a failed delete, a

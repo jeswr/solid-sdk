@@ -63,6 +63,38 @@ it("loads rooms, pages backwards while retaining the current snapshot, and merge
   });
   expect(view.host.textContent).toBe("History,Recent,Live edited");
 });
+it("passes the weeks nobody wrote in, so the first press shows earlier messages", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Quiet", members: [] });
+  const ago = (days: number) => ({ at: new Date(Date.now() - days * 86400000) });
+  await client.send(room.url, "Recent", ago(10));
+  await client.send(room.url, "Middle", ago(40));
+  await client.send(room.url, "First", ago(80));
+  let state!: ReturnType<typeof useMessages>;
+  function Probe() {
+    state = useMessages(room.url);
+    return h("p", null, state.data?.messages.map((m) => m.content).join(","));
+  }
+  const view = await mount(h(ChatProvider, { session: session(pod), children: h(Probe) }));
+  await vi.waitFor(() => expect(view.host.textContent).toBe("Recent"));
+  const settled = async (text: string) =>
+    vi.waitFor(async () => {
+      await act(() => {});
+      expect(view.host.textContent).toBe(text);
+    });
+  await act(() => state.loadOlder());
+  await settled("Middle,Recent");
+  await act(() => state.loadOlder());
+  await settled("First,Middle,Recent");
+  // Nothing is left: the button goes, rather than doing nothing when pressed.
+  await act(() => state.loadOlder());
+  await vi.waitFor(async () => {
+    await act(() => {});
+    expect([state.status, state.data?.next]).toEqual(["ready", null]);
+  });
+  await view.unmount();
+});
 it("uses the filtered change channel and polls every 30 seconds when subscribe is missing", async () => {
   const pod = createDemoPod({ root: ROOT });
   let listener: (url: string) => void = () => {};

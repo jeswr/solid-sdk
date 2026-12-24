@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it } from "vitest";
 import {
+  AmountFormatError,
   BankImportError,
   type CategoryRule,
   type CsvOptions,
@@ -213,6 +214,31 @@ describe("CSV parsing, sniffing and mapping", () => {
         ?.amount,
     ).toBe("-1");
   });
+  it("reads the decimals from the amounts, and asks when they fit a point and a comma", () => {
+    const read = (amounts: string[], more: Partial<CsvOptions> = {}) =>
+      importCsv(["d;n;a", ...amounts.map((a) => `2026-10-24;Market;${a}`)].join("\n"), {
+        columns: { date: 0, description: 1, amount: 2 },
+        ...more,
+      }).map(({ amount }) => amount);
+    expect(read(["1.250", "3.50"])).toEqual(["1.25", "3.5"]);
+    expect(read(["1.250", "3,50"])).toEqual(["1250", "3.5"]);
+    expect(read(["12", "7"])).toEqual(["12", "7"]);
+    let asked: unknown;
+    try {
+      read(["12", "1.250"]);
+    } catch (error) {
+      asked = error;
+    }
+    expect(asked).toBeInstanceOf(AmountFormatError);
+    expect((asked as AmountFormatError).unclear).toEqual({
+      written: "1.250",
+      point: "1.25",
+      comma: "1250",
+    });
+    expect(read(["1.250"], { decimalSeparator: "," })).toEqual(["1250"]);
+    expect(read(["1.250"], { decimalSeparator: "." })).toEqual(["1.25"]);
+    expect(() => read(["1.250", "3,50", "2.75"])).toThrow("Invalid statement amount");
+  });
   it("returns empty data with an explicit delimiter or header-only file", () => {
     expect(importCsv("", { ...csvOptions, delimiter: "," })).toEqual([]);
     expect(importCsv("Date,Payee,Amount,Currency", csvOptions)).toEqual([]);
@@ -248,6 +274,19 @@ describe("CSV parsing, sniffing and mapping", () => {
     expect(() => importCsv("Date,Payee,Amount,Currency\n,,,", csvOptions)).toThrow(
       "Choose a CSV date format",
     );
+  });
+  it("asks about a date only when it could be two different days", () => {
+    const read = (...dates: string[]) =>
+      importCsv(`Date,Payee,Amount\n${dates.map((date) => `${date},Market,1`).join("\n")}`, {
+        columns: { date: 0, description: 1, amount: 2 },
+      }).map(({ date }) => date);
+    expect(read("02/02/2026", "03/03/2026")).toEqual(["2026-02-02", "2026-03-03"]);
+    expect(() => read("02/02/2026", "01/12/2026")).toThrow(
+      expect.objectContaining({
+        unclear: { written: "01/12/2026", dayFirst: "2026-12-01", monthFirst: "2026-01-12" },
+      }),
+    );
+    expect(() => read("soon")).toThrow(expect.objectContaining({ unclear: undefined }));
   });
   it.each([
     "01/02/2026,Market,1",

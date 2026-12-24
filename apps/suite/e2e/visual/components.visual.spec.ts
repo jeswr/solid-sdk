@@ -322,7 +322,7 @@ const interactions: Shot[] = [
         const opened = (page.viewportSize()?.width ?? 1280) < 768;
         if (opened) await page.getByRole("button", { name: "Search", exact: true }).click();
         const scope = opened ? page.getByRole("dialog") : main(page);
-        await scope.getByPlaceholder("Search your storage").fill("project");
+        await scope.getByPlaceholder("Search in Drive").fill("project");
         await expect(scope.getByRole("listbox").or(scope.getByText(/No results/))).toBeVisible();
         return scope;
       },

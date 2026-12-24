@@ -28,6 +28,7 @@ import { HomeCard } from "../src/apps/home/components/home-card";
 import { HomePage } from "../src/apps/home/components/home-page";
 import { HomeSidebar } from "../src/apps/home/components/home-sidebar";
 import { useDomainShortcuts } from "../src/apps/home/components/use-domain-shortcuts";
+import { OFFLINE_PAGE } from "../src/shell/sync/offline-words";
 
 const storage = "https://pod.example/alice/";
 beforeEach(() => {
@@ -278,6 +279,7 @@ it("renders an offline empty state for a network cold open instead of indefinite
   const view = await mount(h(HomePage, { domain: "personal" }));
   expect(current.session.fetch).not.toHaveBeenCalled();
   expect(view.host.textContent).toContain("Not available offline");
+  expect(view.host.textContent).toContain(OFFLINE_PAGE);
   expect(view.host.textContent).not.toContain("Showing saved copies");
   expect(view.host.querySelector(".suite-loading")).toBeNull();
   await view.unmount();

@@ -77,7 +77,10 @@ describe("dates and times in words", () => {
       start: "2027-01-08T22:30:00Z",
       end: "2027-01-09T01:15:00+01:00",
     });
-    expect(clock(flight.start)).toBe("22:30");
+    expect(clock(flight.start, "en-GB")).toBe("22:30");
+    // The place's own time, on the reader's clock.
+    expect(clock("2027-01-09T01:15:00+09:00", "en-US")).toMatch(/^1:15\sAM$/);
+    expect(clock("2027-01-09T13:15", "en-US-u-hc-h23")).toBe("13:15");
     expect(clock("2027-01-08")).toBeUndefined();
     expect(clock(undefined)).toBeUndefined();
     expect(duration(flight)).toBe("1 h 45 min");

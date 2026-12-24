@@ -25,8 +25,7 @@ test.beforeAll(async ({ request }) => {
 test.setTimeout(120_000);
 
 const syncSheet = (page: Page) => page.getByRole("dialog", { name: "Sync status", exact: true });
-const offlinePill = (page: Page) =>
-  page.getByRole("button", { name: /^Offline — showing saved copies/ });
+const offlinePill = (page: Page) => page.getByRole("button", { name: /^Offline/ });
 const waitingRows = (page: Page) =>
   syncSheet(page).getByRole("region", { name: "Waiting to sync" }).getByRole("listitem");
 
@@ -86,9 +85,7 @@ test("9A: a folder created offline waits on this device, then syncs to the pod",
 
     await newFolder(page, name);
     await expect(page.getByText(QUEUED, { exact: true })).toBeVisible();
-    await expect(offlinePill(page)).toHaveAccessibleName(
-      "Offline — showing saved copies, 1 change waiting",
-    );
+    await expect(offlinePill(page)).toHaveAccessibleName("Offline, 1 change waiting");
     await offlinePill(page).click();
     const sheet = syncSheet(page);
     const row = waitingRows(page);

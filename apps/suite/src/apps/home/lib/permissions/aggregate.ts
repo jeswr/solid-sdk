@@ -73,6 +73,7 @@ export function aggregateHoldings(
     webId: string;
     classify(url: string): Classification | undefined;
     records?: GrantRecordIndex;
+    nameOf?(url: string): string | undefined;
   },
 ): Omit<PermissionsSnapshot, "failures" | "truncated" | "warnings"> {
   nodes = nodes.map((node) => ({
@@ -217,9 +218,11 @@ export function aggregateHoldings(
           if (existing) {
             existing.modes = unionModes([...existing.modes, ...grant.modes]);
             existing.signature = grantSignature({ ...grant, modes: new Set(existing.modes) });
-          } else
+          } else {
+            const name = ctx.nameOf?.(node.url);
             line.resources.push({
               url: node.url,
+              ...(name ? { name } : {}),
               isContainer: node.isContainer,
               modes: unionModes(grant.modes),
               inherited,
@@ -243,6 +246,7 @@ export function aggregateHoldings(
               ...(node.implementation ? { implementation: node.implementation } : {}),
               scope,
             });
+          }
           line.modes = unionModes([...line.modes, ...grant.modes]);
           line.role = roleForModes(line.modes);
           line.inherited = line.resources.every((r) => r.inherited);

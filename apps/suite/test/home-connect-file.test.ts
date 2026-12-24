@@ -12,6 +12,7 @@ import {
 import { demoResources } from "../src/apps/home/lib/connect/connection-state";
 import { takePendingFile } from "../src/apps/home/lib/connect/pending-file";
 import { createConnectorPreferences } from "../src/apps/home/state/connectors";
+import { saveCategories } from "../src/apps/money/lib/data/categories";
 import { allTransactions } from "../src/apps/money/lib/data/ledger";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -219,6 +220,34 @@ describe("adding a bank statement", () => {
     await click(button(host, "Add 2 transactions"));
     await headingBecomes(host, "Added 2 items to Money");
     expect((await allTransactions(session)).length).toBe(before + 2);
+    expect(host.textContent).not.toContain("opens on this month");
+    // Chosen by mistake: one press takes it all back, and the file can be added again.
+    await click(button(host, "Undo this import"));
+    await headingBecomes(host, "Import undone");
+    expect(host.textContent).toContain("2 transactions removed from Money.");
+    expect(document.activeElement?.textContent).toBe("Import undone");
+    expect((await allTransactions(session)).length).toBe(before);
+  });
+  it("shows which category each transaction gets, and which are guesses", async () => {
+    await saveCategories(session, (current) => [
+      ...current,
+      { id: `${session.storageUrl}money/categories.ttl#rent-test`, label: "Tea shops" },
+    ]);
+    const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
+    await choose(
+      host,
+      file("s.csv", "Date,Description,Amount\n2026-01-02,Tea shops,-3\n2026-01-03,Trent,1\n"),
+    );
+    await vi.waitFor(async () => {
+      await act(() => {});
+      expect(host.querySelector(".hm-connect-rows")).not.toBeNull();
+    });
+    expect(
+      [...host.querySelectorAll(".hm-connect-rows td:nth-child(3)")].map(
+        (cell) => cell.textContent,
+      ),
+    ).toEqual(["Tea shopsSuggested", "None"]);
+    expect(host.textContent).toContain("1 transaction gets a category guessed from its text.");
   });
   it("explains one that cannot be read, and lets the person say which bank", async () => {
     const { host } = await mount(h(ConnectFlow, { service: "bank-statements" }));
@@ -842,19 +871,19 @@ describe("a statement from a bank we don't know", () => {
     );
     await click(monthFirst as Element);
     await settles(host, [
-      ["4 March 2026", "Tea", "−£3.20"],
-      ["4 May 2026", "No", "+£1.00"],
+      ["4 March 2026", "Tea", "None", "−£3.20"],
+      ["4 May 2026", "No", "None", "+£1.00"],
     ]);
     // The answer can be changed, and the signs turned round.
     await click(host.querySelectorAll('input[type="radio"]')[0] as Element);
     await settles(host, [
-      ["3 April 2026", "Tea", "−£3.20"],
-      ["5 April 2026", "No", "+£1.00"],
+      ["3 April 2026", "Tea", "None", "−£3.20"],
+      ["5 April 2026", "No", "None", "+£1.00"],
     ]);
     await click(host.querySelector("details .hm-connect-check input") as Element);
     await settles(host, [
-      ["3 April 2026", "Tea", "+£3.20"],
-      ["5 April 2026", "No", "−£1.00"],
+      ["3 April 2026", "Tea", "None", "+£3.20"],
+      ["5 April 2026", "No", "None", "−£1.00"],
     ]);
     await click(button(host, "Add 2 transactions"));
     await headingBecomes(host, "Added 2 items to Money");
@@ -875,7 +904,7 @@ describe("a statement from a bank we don't know", () => {
       "“1.234” is 1,234.00",
     ]);
     await click(radios[1] as Element);
-    await settles(host, [["13 April 2026", "Transaction", "+1,234.00"]]);
+    await settles(host, [["13 April 2026", "Transaction", "None", "+1,234.00"]]);
     expect(host.textContent).toContain("1 row without a readable date and amount");
   });
   it("says which account already has a statement, and adds it to another when told to", async () => {

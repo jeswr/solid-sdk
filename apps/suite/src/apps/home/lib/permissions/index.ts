@@ -3,6 +3,7 @@
 export { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 export { aggregateHoldings, classifyAgent, modeLabel, roleForModes, roleLabel } from "./aggregate";
 export { type ClientMetadata, isClientIdDocument, resolveClientName } from "./client";
+export { endsGroupSharing, isGroupsFolderGrant, splitGroupsFolder } from "./groups-folder";
 export { readGrantRecords } from "./records";
 export {
   AclConflictError,

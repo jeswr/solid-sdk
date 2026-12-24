@@ -97,11 +97,17 @@ html[data-music-bar] .suite-shell .suite-rail {
 /* Buttons and panels that float at the bottom of an app float above the bar instead. */
 html[data-music-bar]
 :is(
+  .bkm-fab,
+  .create-button-phone,
   .docs-fab,
   .drv-fab-slot,
   .drv-docks,
   .hlt-save-status,
+  .jn-fab,
+  .mail-compose-button,
   .media-add,
+  .mon-fab,
+  .notes-fab,
   .pho-dock,
   .pho-save-status,
   .pho-upload-mobile,
@@ -109,7 +115,9 @@ html[data-music-bar]
   .sht-fab-slot,
   .su-upload-dock,
   .tsk-bulk,
-  .walkthrough-dock
+  .tsk-fab,
+  .walkthrough-dock,
+  .wb-fab
 ) {
   margin-block-end: var(--music-bar-h);
 }
@@ -138,8 +146,8 @@ html[data-music-bar] [data-sonner-toaster][data-y-position="bottom"] {
     min-width: 44px;
     min-height: 44px;
   }
-  html[data-music-bar] [data-sonner-toaster][data-y-position="bottom"] {
-    margin-block-end: calc(56px + var(--music-bar-h));
+  html[data-music-bar] .con-new-contact {
+    margin-block-end: var(--music-bar-h);
   }
 }
 @media print {

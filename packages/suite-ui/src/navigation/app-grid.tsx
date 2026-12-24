@@ -12,12 +12,15 @@ export function AppGrid({
   apps,
   currentApp,
   label,
+  marked,
   close,
   typeFilter,
 }: {
   apps: readonly NavigationApp[];
   currentApp: AppSlug;
   label: string;
+  /** The app that Enter opens from the filter. */
+  marked?: AppSlug | undefined;
   close: () => void;
   typeFilter: (key: string) => void;
 }) {
@@ -96,6 +99,7 @@ export function AppGrid({
             <div role="gridcell" key={app.slug}>
               <NavigationLink
                 href={app.basePath}
+                data-marked={app.slug === marked ? "" : undefined}
                 aria-current={app.slug === currentApp ? "page" : undefined}
                 tabIndex={app.slug === selected ? 0 : -1}
                 onFocus={() => setActive(app.slug)}

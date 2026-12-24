@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import {
@@ -12,12 +13,14 @@ import { Alert, AlertDescription, Button, Input } from "@jeswr/suite-ui";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 import { useEffect, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { useSuiteEnvironment } from "../environment";
 import { folderName, grantPreview } from "../legacy/presentation";
-import { useLegacy } from "../legacy/provider";
+import { LEGACY_DELETED, useLegacy } from "../legacy/provider";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { RequiresOnline } from "../sync/requires-online";
+import { useOptionalUndo } from "../undo/provider";
 
 type Person = { name: string; webId: string };
 /** The device clock when a supplied time is not a valid Date; never an Invalid Date. */
@@ -37,7 +40,7 @@ export function RecoveryChecklist({
     <section aria-labelledby="recovery-heading">
       <h2 id="recovery-heading">Your recovery checklist</h2>
       <p>
-        Keep a copy of your WebID:{" "}
+        Keep a copy of your Account ID:{" "}
         <a href={account.webId} rel="noopener noreferrer">
           {account.webId}
         </a>
@@ -62,9 +65,9 @@ export function RecoveryChecklist({
           : issuers.length > 1
             ? `Your profile lists ${issuers.length} sign-in providers.`
             : "Your profile does not list a backup sign-in provider."}{" "}
-        A backup provider is another identity provider authorised by your WebID profile. It can help
-        you sign in if your usual provider is unavailable. Your provider must support this; this
-        page does not change your profile.
+        A backup provider is another identity provider authorised by your profile. It can help you
+        sign in if your usual provider is unavailable. Your provider must support this; this page
+        does not change your profile.
       </p>
       <p>
         Last data export: no export history is available yet.{" "}
@@ -358,140 +361,185 @@ export function LegacyEditor({
     </section>
   );
 }
+/** The folder names a saved plan covers, for one person. */
+function coverage(contact: LegacyContact): string {
+  if (contact.scope === "whole-pod") return "everything except your settings";
+  return new Intl.ListFormat("en-GB").format(contact.targets.map(folderName));
+}
+/**
+ * A plan saved before the editor was hidden: what it says, that it does nothing, and Delete.
+ * The plan can come back in full, so deleting offers Undo rather than asking first.
+ */
+function SavedPlan({
+  plan,
+  notice,
+  onDelete,
+}: {
+  plan: LegacyPlan;
+  notice: string;
+  onDelete(): Promise<void>;
+}) {
+  const [message, setMessage] = useState(notice);
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <section aria-labelledby="legacy-heading">
+      <h2 id="legacy-heading">Your saved wishes</h2>
+      <Alert>
+        <AlertDescription>
+          Nobody has been given access, and nobody will be: Solid Suite can't act on this plan. Tell
+          the people you trust what you want, and keep instructions somewhere they can find them.
+        </AlertDescription>
+      </Alert>
+      {plan.contacts.length ? (
+        <>
+          <p>
+            After {plan.inactivityMonths} months without activity, you wanted these people to see:
+          </p>
+          <ul>
+            {plan.contacts.map((contact) => (
+              <li key={contact.webId}>
+                <strong>{contact.displayName}</strong>: {coverage(contact)}
+                <br />
+                <span className="legacy-folder-path">{contact.webId}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p>Your plan names nobody.</p>
+      )}
+      <p>Written on {formatDay(plan.created)}.</p>
+      <DeletePlan
+        disabled={deleting}
+        onClick={() => {
+          setDeleting(true);
+          setMessage("Deleting…");
+          void onDelete()
+            .then(
+              () => setMessage(""),
+              (error: unknown) => setMessage(failureText(error)),
+            )
+            .finally(() => setDeleting(false));
+        }}
+      />
+      <p role="status" aria-live="polite">
+        {message}
+      </p>
+    </section>
+  );
+}
+const failureText = (error: unknown) =>
+  error instanceof Error ? error.message : "Could not delete the plan.";
+function DeletePlan({ disabled, onClick }: { disabled: boolean; onClick(): void }) {
+  return (
+    <RequiresOnline>
+      <Button variant="outline" disabled={disabled} onClick={onClick}>
+        Delete my legacy plan
+      </Button>
+    </RequiresOnline>
+  );
+}
+/** A plan that can't be read or checked: all that is left to do is delete it. */
+function UnreadablePlan({
+  label,
+  children,
+  onDelete,
+}: {
+  label: string;
+  children: string;
+  onDelete(): Promise<void>;
+}) {
+  const [message, setMessage] = useState("");
+  return (
+    <section aria-label={label}>
+      <p>{children}</p>
+      <DeletePlan
+        disabled={message === "Deleting…"}
+        onClick={() => {
+          setMessage("Deleting…");
+          void onDelete().then(
+            () => setMessage(""),
+            (error: unknown) => setMessage(failureText(error)),
+          );
+        }}
+      />
+      <p role="status" aria-live="polite">
+        {message}
+      </p>
+    </section>
+  );
+}
+/**
+ * The recovery checklist, and any plan saved earlier. New plans are not offered (LegacyEditor):
+ * nothing carries a plan out yet, so filling one in would promise a family something untrue.
+ */
 export function LegacySettings() {
   const { active } = useAccounts();
-  const { session, loading, error, withdraw } = useLegacy();
-  const [withdrawing, setWithdrawing] = useState("");
+  const { session, error, withdraw } = useLegacy();
+  const undo = useOptionalUndo();
   const env = useSuiteEnvironment();
-  const [extra, setExtra] = useState<{
+  const [profile, setProfile] = useState<{
     account: SuiteAccount;
     issuers: string[] | null;
-    folders: string[];
-    people: Person[];
   } | null>(null);
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
-    const { account, storage } = session;
+    const { account } = session;
     void (async () => {
-      const profile = await fetchRdf(account.webId, {
-        fetch: session.fetch,
-        maxBytes: 1024 * 1024,
-      }).catch(() => null);
       let issuers: string[] | null = null;
-      if (profile) {
-        try {
-          issuers = [...new Agent(account.webId, profile.dataset, DataFactory).oidcIssuer].filter(
-            isWebId,
-          );
-        } catch {
-          /* Unknown, never claim a backup. */
-        }
-      }
-      const folders: string[] = [];
       try {
-        for await (const entry of storage.listAll(account.storageUrl))
-          if (entry.kind === "container" && !entry.url.endsWith("/settings/"))
-            folders.push(entry.url);
-        for (const folder of [...folders].slice(0, 50))
-          for await (const entry of storage.listAll(folder))
-            if (entry.kind === "container" && folders.length < 200) folders.push(entry.url);
+        const { dataset } = await fetchRdf(account.webId, {
+          fetch: session.fetch,
+          maxBytes: 1024 * 1024,
+        });
+        issuers = [...new Agent(account.webId, dataset, DataFactory).oidcIssuer].filter(isWebId);
       } catch {
-        /* The explicit folder IRI field remains available. */
+        /* Unknown, never claim a backup. */
       }
-      const people: Person[] = [];
-      try {
-        const { ContactsModel } = await import("@/apps/contacts/lib/model/book");
-        const contacts = new ContactsModel(session.fetch, account.storageUrl);
-        const book = await contacts.loadAddressBook();
-        const index = await contacts.loadPeople(book);
-        for (const item of index.data.slice(0, 100)) {
-          const person = await contacts.loadContact(item.id);
-          if (person.data.webId && isWebId(person.data.webId))
-            people.push({ name: person.data.name, webId: person.data.webId });
-        }
-      } catch {
-        /* WebID entry always works even with no address book. */
-      }
-      if (!cancelled) setExtra({ account, issuers, folders, people });
+      if (!cancelled) setProfile({ account, issuers });
     })();
     return () => {
       cancelled = true;
     };
   }, [session]);
   if (!active) return null;
-  const data = extra?.account === active ? extra : null;
-  const now = validNow(session?.now());
-  const initial: LegacyPlan = session?.snapshot?.plan ?? {
-    owner: active.webId,
-    storage: active.storageUrl,
-    contacts: [],
-    inactivityMonths: 6,
-    warningDays: [30, 7],
-    notifyMeBy: ["settings", "tray"],
-    lastActivity: now,
-    enabled: false,
-    created: now,
-    modified: now,
-  };
+  const snapshot = session?.snapshot;
+  const plan = snapshot?.plan;
   return (
     <div className="legacy-settings">
       <RecoveryChecklist
         account={active}
-        issuers={data?.issuers ?? null}
+        issuers={profile?.account === active ? profile.issuers : null}
         provider={env.NEXT_PUBLIC_SUITE_IDP_ACCOUNT_URL}
       />
       {error && <p role="alert">{error}</p>}
       {withdraw && (
-        <section aria-label="Delete the unverified legacy plan">
-          <p>
-            You can still delete the saved plan. Deleting does not share anything or change who can
-            access your settings.
-          </p>
-          <RequiresOnline>
-            <Button
-              variant="outline"
-              disabled={withdrawing === "Deleting…"}
-              onClick={() => {
-                setWithdrawing("Deleting…");
-                void withdraw().then(
-                  () => setWithdrawing(""),
-                  (failure: unknown) =>
-                    setWithdrawing(
-                      failure instanceof Error ? failure.message : "Could not delete the plan.",
-                    ),
-                );
-              }}
-            >
-              Delete my legacy plan
-            </Button>
-          </RequiresOnline>
-          <p role="status" aria-live="polite">
-            {withdrawing}
-          </p>
-        </section>
+        <UnreadablePlan label="Delete the unverified legacy plan" onDelete={withdraw}>
+          You can still delete the saved plan. Deleting does not share anything or change who can
+          access your settings.
+        </UnreadablePlan>
       )}
-      {loading && <p role="status">Loading your private plan…</p>}
-      {session?.snapshot?.invalid && (
-        <Alert>
-          <AlertDescription>
-            Your saved legacy plan could not be read, so nothing is evaluated or shared. Save a new
-            plan below to replace it, or delete it.
-          </AlertDescription>
-        </Alert>
+      {session && snapshot?.invalid && (
+        <UnreadablePlan
+          label="Delete the unreadable legacy plan"
+          onDelete={() => session.delete(snapshot)}
+        >
+          Your saved legacy plan could not be read, so nothing is evaluated or shared. You can
+          delete it.
+        </UnreadablePlan>
       )}
-      {session && (
-        <LegacyEditor
-          // Remount only when another tab or device changed the content. The draft's base is the
-          // snapshot rendered with it, so a save from a stale draft is refused by the session.
+      {session && snapshot && plan && (
+        <SavedPlan
+          // A change made in another tab replaces the plan and says so.
           key={`${active.id}:${session.revision}`}
-          initial={initial}
-          folders={data?.folders ?? []}
-          people={data?.people ?? []}
-          onSave={(plan) => session.save(plan, session.snapshot)}
-          onDelete={session.snapshot ? () => session.delete(session.snapshot) : undefined}
-          now={session.now}
-          notice={session.notice}
+          plan={plan}
+          // Undo brings a plan back after the session last said it was deleted.
+          notice={session.notice === LEGACY_DELETED ? "" : session.notice}
+          onDelete={async () => {
+            await session.delete(snapshot);
+            undo?.push({ label: "Legacy plan deleted", undo: () => session.save(plan, null) });
+          }}
         />
       )}
     </div>

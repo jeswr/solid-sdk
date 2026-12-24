@@ -25,22 +25,6 @@
   padding: var(--space-4) var(--space-3);
   min-width: 0;
 }
-.chat-search-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.chat-search-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.chat-search-controls input {
-  flex: 1;
-  min-width: 0;
-}
 .chat-search-page {
   display: flex;
   flex-direction: column;
@@ -810,17 +794,8 @@
 .chat-dialog [data-slot="dialog-footer"] {
   margin-top: var(--space-4);
 }
-.chat-dialog [data-slot="tabs-list"] {
-  width: 100%;
-}
-.chat-dialog [data-slot="tabs-content"] {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-.chat-dialog [data-slot="tabs-content"][hidden] {
-  display: none;
+.chat-as-room {
+  align-self: flex-start;
 }
 .chat-invite p {
   font-size: var(--text-sm);

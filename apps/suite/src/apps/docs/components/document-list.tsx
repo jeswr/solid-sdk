@@ -31,6 +31,8 @@ import { TemplateLauncher } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { useOnline } from "@/shell/lib/use-online";
+import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
@@ -66,6 +68,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   useEffect(() => {
     setDocumentTitle("Documents · Docs · Solid Suite");
   }, []);
+  const online = useOnline();
   const router = useRouter();
   const params = useSearchParams();
   const filter = params.get("filter") ?? "all";
@@ -349,7 +352,7 @@ export function DocumentList({ session }: { session: PodSession }) {
           </div>
         )}
         {error ? (
-          <DocsError title="We couldn't load your documents">
+          <DocsError title={online ? "We couldn't load your documents" : OFFLINE_PAGE}>
             <Button onClick={() => void reload()}>Retry</Button>
           </DocsError>
         ) : entries === null ? (

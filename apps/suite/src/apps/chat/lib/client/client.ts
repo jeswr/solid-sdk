@@ -34,6 +34,7 @@ import {
   isStrongEtag,
   loadBlocked,
   loadChat,
+  loadDayBefore,
   loadLatestMessage,
   loadMessages,
   loadRoom,
@@ -1327,6 +1328,14 @@ export class ChatClient {
     return withBlocked || !(message?.author !== undefined && this.blocked.has(message.author))
       ? message
       : undefined;
+  }
+  /** The newest day up to `before` that anything was written on; see `loadDayBefore`. */
+  dayBefore(url: string, before: Date, signal?: AbortSignal): Promise<Date | null | undefined> {
+    const at = this.at(url, { requests: 1 + 8 * MAX_LATEST_FOLDERS });
+    return loadDayBefore(abortableFetch(at.fetch, signal), url, before, {
+      reader: this.webId,
+      map: at.urgent,
+    });
   }
   private latest(url: string): Promise<Message | undefined> {
     let found = this.quiet.get(url);

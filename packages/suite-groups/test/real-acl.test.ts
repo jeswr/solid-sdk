@@ -8,7 +8,7 @@ import { addGrant, readGrants, sealDataset } from "@jeswr/pod-access/roles";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
-import { DataFactory, Writer } from "n3";
+import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
   GROUP_TARGET,
@@ -482,6 +482,75 @@ describe("a groups folder whose seal an external editor dropped (review round 5,
   });
 });
 
+describe("a groups folder that lost its public Read (Permissions, Make private)", () => {
+  const groups = `${root}groups/`;
+  /** The same sealed document with other rules, as an editor that keeps the seal leaves it. */
+  async function narrowed(value: EffectivePolicy, sealed = true) {
+    const fixture = await pod();
+    const team = await fixture.directory.create("Team", [bob]);
+    await fixture.putAcl(groups, value);
+    const url = `${groups}.acl`;
+    const dataset = new Store([
+      ...(await parseRdf(fixture.acls.get(url)?.body ?? "", "text/turtle", { baseIRI: url })),
+    ]);
+    if (sealed) sealDataset(dataset, url, owner);
+    fixture.acls.set(url, { body: new Writer().quadsToString([...dataset]), etag: '"narrowed"' });
+    return { ...fixture, team, before: fixture.puts.length };
+  }
+  it.each([
+    ["the owner only", policy(ownerRule())],
+    ["one other reader", policy(ownerRule(), rule(agent(bob), ["read"]))],
+  ])("makes it readable again and trusts the groups: %s", async (_name, value) => {
+    const { directory, team, acls } = await narrowed(value);
+    await expect(directory.list()).rejects.toThrow(GROUP_UNSAFE);
+    expect(await directory.repairable()).toBe(true);
+    await directory.repairAccess();
+    expect(await directory.repairable()).toBe(false);
+    expect(await directory.list()).toEqual([team]);
+    const url = `${groups}.acl`;
+    const body = acls.get(url)?.body ?? "";
+    expect(body).toContain("sealedBy");
+    const grants = readWac(
+      await parseRdf(body, "text/turtle", { baseIRI: url }),
+      groups,
+      url,
+    ).grants;
+    // Nobody but the owner gained anything beyond Read.
+    for (const grant of grants)
+      if (!grant.who.flat().some((who) => who.kind === "agent" && who.webId === owner))
+        expect([...grant.modes]).toEqual(["read"]);
+    await directory.addMember(team.id, mallory);
+    expect((await directory.list())[0]?.members).toHaveLength(2);
+  });
+  it.each([
+    ["someone else can change it", policy(ownerRule(), rule(agent(mallory), ["write"])), true],
+    [
+      "anyone signed in can add to its contents",
+      policy(ownerRule(), rule({ kind: "authenticated" }, ["append"], "members")),
+      true,
+    ],
+    [
+      "it is public on the folder but not its contents",
+      policy(ownerRule(), rule({ kind: "public" }, ["read"], "resource")),
+      true,
+    ],
+    ["it is not sealed", policy(ownerRule()), false],
+  ])("refuses, and writes nothing, when %s", async (_name, value, sealed) => {
+    const { directory, puts, before } = await narrowed(value, sealed);
+    expect(await directory.repairable()).toBe(false);
+    await expect(directory.repairAccess()).rejects.toThrow(GROUP_UNSAFE);
+    expect(puts.slice(before)).toEqual([]);
+  });
+  it("leaves a public folder as it is, and has nothing to repair without one", async () => {
+    const { directory, puts } = await pod();
+    expect(await directory.repairable()).toBe(false);
+    await directory.create("Team", [bob]);
+    const before = puts.length;
+    expect(await directory.repairable()).toBe(false);
+    await directory.repairAccess();
+    expect(puts.slice(before)).toEqual([]);
+  });
+});
 describe("collection contents follow the collection's groups (review round 2)", () => {
   it("grants every listed group holding the source Viewer access to added contents", async () => {
     const { directory, storage, fetch, putAcl, puts, acls } = await pod();
