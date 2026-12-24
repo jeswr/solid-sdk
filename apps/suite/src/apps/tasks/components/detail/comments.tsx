@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Textarea, toast } from "@jeswr/suite-ui";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -14,28 +15,58 @@ import {
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { useMemberNames } from "../../lib/views/use-member-names";
+import {
+  draftKey,
+  dropSentDraft,
+  readDraft,
+  useSentDraft,
+  writeDraft,
+} from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import "./comments.css";
 
 function CommentForm({
   label,
+  draft,
   initial = "",
   submit,
   cancel,
 }: {
   label: string;
+  /** Where unsent text is kept for a reload. */
+  draft?: string;
   initial?: string;
   submit: (text: string) => Promise<boolean>;
   cancel?: () => void;
 }) {
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(initial);
+  const [text, setValue] = useState(() => (draft && readDraft(draft).text) || initial);
+  const setText = (next: string) => {
+    setValue(next);
+    if (draft) writeDraft(draft, { text: next });
+  };
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const key = draft ?? "";
+  useSentDraft(key, () => setText(""));
   useEffect(() => {
     if (cancel) input.current?.focus();
   }, [cancel]);
+  // The box is disabled while saving, and a disabled box cannot take focus.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    if (busy || !returning) return;
+    setReturning(false);
+    input.current?.focus();
+  }, [busy, returning]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (pending.current || !text.trim()) return;
@@ -43,9 +74,11 @@ function CommentForm({
     setBusy(true);
     try {
       if (await submit(text)) {
+        // A form opened here meanwhile holds the same words: it must not send them again.
+        if (!mounted.current) return dropSentDraft(key, { text });
         setText("");
         if (cancel) cancel();
-        else requestAnimationFrame(() => input.current?.focus());
+        else setReturning(true);
       }
     } finally {
       pending.current = false;
@@ -75,11 +108,14 @@ function CommentForm({
         }
       }}
     >
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={cancel ? undefined : "tsk-sr-only"}>
+        {label}
+      </label>
       <Textarea
         id={id}
         ref={input}
-        rows={3}
+        rows={cancel ? 3 : 2}
+        placeholder={cancel ? undefined : "Write a comment"}
         value={text}
         disabled={busy}
         onChange={(event) => setText(event.target.value)}
@@ -114,9 +150,9 @@ export function TaskComments({ stored, project }: { stored: StoredTask; project:
         <p role="status">Comments aren't available for this task.</p>
       </section>
     );
-  return <TaskCommentsPane store={store} />;
+  return <TaskCommentsPane store={store} taskUrl={stored.url} />;
 }
-function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
+function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl: string }) {
   const tasks = useTasks();
   const id = useId();
   const [threads, setThreads] = useState<TaskCommentThread[]>([]);
@@ -177,6 +213,8 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
       window.removeEventListener("focus", focus);
     };
   }, [refresh]);
+  const newComment = draftKey(tasks.webId, `${taskUrl} comment`);
+  useSentDraft(newComment, () => void refresh());
   const act = async (operation: () => Promise<unknown>) => {
     if (pending.current) return false;
     pending.current = true;
@@ -209,8 +247,15 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
   const cancel = useCallback(() => {
     setEditing(undefined);
     setReplying(undefined);
-    requestAnimationFrame(() => origin.current?.focus());
+    setReturning(true);
   }, []);
+  // The button that opened the form is disabled while saving, so wait for it to be usable.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    if (busy || !returning) return;
+    setReturning(false);
+    origin.current?.focus();
+  }, [busy, returning]);
   const nameOf = useMemberNames(
     threads.flatMap(({ root, replies }) => [root, ...replies].map((comment) => comment.creator)),
   );
@@ -297,7 +342,9 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
           </Button>
         </div>
       )}
-      {!loading && !error && visibleThreads.length === 0 && <p>No comments yet</p>}
+      {!loading && !error && visibleThreads.length === 0 && (
+        <p className="tsk-detail-muted">No comments yet</p>
+      )}
       <ol>
         {visibleThreads.map(({ root, replies, orphaned }) => (
           <li key={root.url}>
@@ -339,7 +386,11 @@ function TaskCommentsPane({ store }: { store: TaskCommentStore }) {
         ))}
       </ol>
       {!loading && writable !== false && (
-        <CommentForm label="Comment" submit={(text) => act(() => store.create(text))} />
+        <CommentForm
+          label="Comment"
+          draft={newComment}
+          submit={(text) => act(() => store.create(text))}
+        />
       )}
     </section>
   );

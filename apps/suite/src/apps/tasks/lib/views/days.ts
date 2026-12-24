@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { readerLocale } from "../format/locale";
 import { requireDate } from "../model/rdf";
 
 export type WeekStart = "monday" | "sunday" | "locale";
@@ -44,10 +45,11 @@ export function startOfWeek(date: Date, weekStart: WeekStart): Date {
   return addDays(start, -((start.getDay() - firstDay + 7) % 7));
 }
 
-/** Exact English agenda/toast copy, without locale-dependent commas or padding. */
+/** "Sat 7 Nov", or "7 Nov 2027" with its year, in the reader's own order. */
 export function shortDayLabel(date: Date, includeYear = false): string {
-  const month = date.toLocaleDateString("en-GB", { month: "short" });
-  return includeYear
-    ? `${date.getDate()} ${month} ${date.getFullYear()}`
-    : `${date.toLocaleDateString("en-GB", { weekday: "short" })} ${date.getDate()} ${month}`;
+  return date.toLocaleDateString(readerLocale(), {
+    day: "numeric",
+    month: "short",
+    ...(includeYear ? { year: "numeric" } : { weekday: "short" }),
+  });
 }

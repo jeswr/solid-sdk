@@ -74,13 +74,22 @@ export interface NewTask extends Omit<TaskDetails, "state"> {
   labelIds?: string[] | undefined;
 }
 type Patch = (state: TasksSnapshot) => TasksSnapshot;
+/** A stored task never changes in place, so its view is read from RDF once per task and project. */
+const projected = new WeakMap<StoredTask, { project: StoredProject; view: TaskView }>();
+function viewOf(item: StoredTask, project: StoredProject): TaskView {
+  const known = projected.get(item);
+  if (known?.project === project) return known.view;
+  const view = toTaskView(item, project);
+  projected.set(item, { project, view });
+  return view;
+}
 function projectTasks(project: StoredProject, items: StoredTask[]) {
   const valid: StoredTask[] = [];
   const views: TaskView[] = [];
   let warningCount = 0;
   for (const item of items) {
     try {
-      views.push(toTaskView(item, project));
+      views.push(viewOf(item, project));
       valid.push(item);
     } catch {
       warningCount++;

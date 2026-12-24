@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 // sst-j25j: Publish's site notes and Events reply receipts are removed on sign-out.
+import { toast } from "@jeswr/suite-ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -32,6 +33,7 @@ const others = [
   `publish:outdated:1:${JSON.stringify([account.webId, "demo:https://alice.example/"])}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
+  `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
   "unrelated",
 ];
 afterEach(() => localStorage.clear());
@@ -65,4 +67,25 @@ it("runs on sign-out once mounted, and not after unmounting", async () => {
   await act(async () => root.unmount());
   expect(beforeSignOut(account)).toBeUndefined();
   expect(localStorage.getItem(mine[0] as string)).toBe("{}");
+});
+
+it("closes messages holding the account's unsaved text", async () => {
+  // They never time out, and "Copy it" still copied the text after signing out.
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () => root.render(<AppDraftCleanup />));
+  const bob = "https://bob.example/#me";
+  const kept = [`bookmarks.unsaved:${bob}:1`, `suite.tasks.draft.v1:${bob}:t title Hi`, 7];
+  for (const id of kept) toast.info("Theirs", { id });
+  toast.error("Mine", { id: `bookmarks.unsaved:${account.webId}:1` });
+  toast.info("Mine", { id: `suite.tasks.draft.v1:${account.webId}:t title Hi` });
+  await beforeSignOut(account);
+  expect(
+    toast
+      .getToasts()
+      .map(({ id }) => id)
+      .sort(),
+  ).toEqual([...kept].sort());
+  toast.dismiss();
+  await act(async () => root.unmount());
 });

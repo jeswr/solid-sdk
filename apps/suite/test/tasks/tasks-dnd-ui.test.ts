@@ -122,7 +122,7 @@ describe("keyboard drag and drop", () => {
     // Pass the origin card to enter the next lane's empty body, then its card.
     await code("ArrowDown");
     await code("ArrowDown");
-    const destination = group === "priority" ? "P2" : bob;
+    const destination = group === "priority" ? "P2" : "bob.test";
     expect(liveRegion()).toBe(`'Moving' is over No section in ${destination}.`);
     if (target === "card") {
       await code("ArrowDown");
@@ -170,7 +170,7 @@ describe("keyboard drag and drop", () => {
     );
     layout();
     const { host } = await mount(h(TasksDnd, null, h(BoardView, { projectUrl: current.url })));
-    const name = group === "priority" ? "P1" : group === "assignee" ? bob : "Red";
+    const name = group === "priority" ? "P1" : group === "assignee" ? "bob.test" : "Red";
     const target = host.querySelector<HTMLElement>(
       `.tsk-swimlane[aria-label="${name}"] .tsk-board-column[aria-label="Doing"] .tsk-board-body`,
     );

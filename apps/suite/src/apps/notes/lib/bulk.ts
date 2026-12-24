@@ -11,7 +11,7 @@ export type NotesBulkAction =
 export const bulkActionLabels = {
   archive: "Archive",
   unarchive: "Unarchive",
-  trash: "Move to trash",
+  trash: "Delete",
   restore: "Restore",
   deleteForever: "Delete forever",
   pin: "Pin",
@@ -130,7 +130,7 @@ export function bulkFailureMessage(failed: number, total: number, action: NotesB
   const outcome = {
     archive: "archived",
     unarchive: "unarchived",
-    trash: "moved to trash",
+    trash: "deleted",
     restore: "restored",
     deleteForever: "deleted forever",
     pin: "pinned",

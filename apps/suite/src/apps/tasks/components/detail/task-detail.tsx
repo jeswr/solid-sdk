@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -18,10 +19,9 @@ import { ArrowLeft, Ellipsis, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
-import { ChipText, ChipTextarea } from "@/components/chips";
-import { plainTextLinks } from "@/lib/plain-text-links";
 import { encodeRef } from "@/lib/refs";
 import { duplicateTaskData } from "../../lib/detail/task-data";
+import { readerLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { IssuesTaskStore } from "../../lib/issues/store";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
@@ -29,35 +29,16 @@ import { compareTasks, treeRows } from "../../lib/views/project-groups";
 import { expandedRows, taskLevel, taskProgress } from "../../lib/views/tree";
 import { toTaskView } from "../../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../../state/actions";
+import { draftKey } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { useSavedDraft } from "../../state/use-saved-draft";
 import { IssuesDetail } from "../issues/issues-detail";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
 import { TaskComments } from "./comments";
 import { ConvertProjectDialog } from "./convert-project-dialog";
+import { DescriptionField, DescriptionText } from "./description";
 import { ProjectFields, TaskProperties } from "./fields";
-
-/** Saved-value changes may reconcile a submitted edit, but never a newer local draft. */
-function useDetailDraft(saved: string) {
-  const [value, setValue] = useState(saved);
-  const dirty = useRef(false);
-  useEffect(() => {
-    if (!dirty.current) setValue(saved);
-  }, [saved]);
-  return {
-    value,
-    change: (text: string) => {
-      dirty.current = true;
-      setValue(text);
-    },
-    blur: (normalise: (text: string) => string = (text) => text) => {
-      const next = dirty.current ? normalise(value) : saved;
-      dirty.current = false;
-      setValue(next);
-      return next;
-    },
-  };
-}
 
 export function TaskDetail({
   stored,
@@ -73,19 +54,42 @@ export function TaskDetail({
   const params = useSearchParams();
   const view = toTaskView(stored, project);
   const id = useId();
+  const pane = useRef<HTMLElement>(null);
   const titleField = useRef<HTMLTextAreaElement>(null);
-  const titleDraft = useDetailDraft(view.title);
-  const descriptionDraft = useDetailDraft(view.description ?? "");
+  const saving = tasks.saving.includes(stored.url);
+  const saveText = async (change: (task: StoredTask["task"]) => void, retry: () => void) =>
+    Boolean(await tasks.updateTask(stored, change, retry));
+  const titleDraft = useSavedDraft({
+    key: draftKey(tasks.webId, `${stored.url} title`),
+    saved: view.title,
+    saving,
+    tidy: (text) => text.trim() || view.title,
+    save: (text, retry) =>
+      saveText((task) => {
+        task.title = text;
+      }, retry),
+    changedElsewhere: `The title of '${view.title}' changed somewhere else while you were editing it.`,
+  });
+  const descriptionDraft = useSavedDraft({
+    key: draftKey(tasks.webId, `${stored.url} description`),
+    saved: view.description ?? "",
+    saving,
+    save: (text, retry) =>
+      saveText((task) => {
+        task.description = text || undefined;
+      }, retry),
+    changedElsewhere: `The description of '${view.title}' changed somewhere else while you were editing it.`,
+  });
   const title = titleDraft.value;
-  const description = descriptionDraft.value;
-  const [editingDescription, setEditingDescription] = useState(false);
   const [childTitle, setChildTitle] = useState("");
   const [addingChild, setAddingChild] = useState(false);
   const childField = useRef<HTMLInputElement>(null);
   const childTrigger = useRef<HTMLButtonElement>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   useEffect(() => {
-    titleField.current?.focus();
+    // On a phone the keyboard would cover the task that was just opened, so focus the pane.
+    if (window.matchMedia("(pointer: coarse)").matches) pane.current?.focus();
+    else titleField.current?.focus();
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Resize after each draft title change.
   useEffect(() => {
@@ -125,13 +129,6 @@ export function TaskDetail({
   const [activeChild, setActiveChild] = useState<string>();
   const parent = tasks.views.find((task) => task.id === view.parentId);
   const section = project.tracker.sections.find((section) => section.id === view.sectionId);
-  const commitTitle = () => {
-    const value = titleDraft.blur((text) => text.trim() || view.title);
-    if (value !== view.title)
-      void tasks.updateTask(stored, (task) => {
-        task.title = value;
-      });
-  };
   const toggle = async (item: StoredTask, closed: boolean) => {
     const owner = tasks.projects.find((project) =>
       tasks.tasks[project.url]?.items.some((task) => task.url === item.url),
@@ -146,7 +143,7 @@ export function TaskDetail({
       toast.success("Reopened");
   };
   const formatDate = (date: Date) =>
-    new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(date);
+    new Intl.DateTimeFormat(readerLocale(), { day: "numeric", month: "short" }).format(date);
   const creator = stored.task.creator;
   const creatorName =
     !creator || creator === tasks.webId
@@ -165,8 +162,8 @@ export function TaskDetail({
         </Button>
         <h2>{view.title}</h2>
         <p>You can view this tracker but not edit it</p>
-        <p>{description}</p>
-        <p>Due: {view.due?.toLocaleString("en-GB") ?? "None"}</p>
+        <DescriptionText text={view.description ?? ""} />
+        <p>Due: {view.due?.toLocaleString(readerLocale()) ?? "None"}</p>
         <p>Assignee: {view.assignee ?? "Unassigned"}</p>
         <p>
           Labels:{" "}
@@ -179,7 +176,7 @@ export function TaskDetail({
       </section>
     );
   return (
-    <section className="tsk-detail" aria-labelledby={`${id}-heading`}>
+    <section ref={pane} tabIndex={-1} className="tsk-detail" aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`} className="sr-only">
         Task details: {view.title}
       </h2>
@@ -303,7 +300,7 @@ export function TaskDetail({
           rows={1}
           value={title}
           onChange={(event) => titleDraft.change(event.target.value)}
-          onBlur={commitTitle}
+          onBlur={titleDraft.commit}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -311,49 +308,6 @@ export function TaskDetail({
             }
           }}
         />
-      </div>
-      <div className="tsk-detail-description">
-        <ChipTextarea
-          className={!editingDescription && description ? "sr-only" : undefined}
-          aria-label="Description"
-          placeholder="Description"
-          value={description}
-          onFocus={() => {
-            setEditingDescription(true);
-          }}
-          onChange={(event) => descriptionDraft.change(event.target.value)}
-          onBlur={() => {
-            setEditingDescription(false);
-            const value = descriptionDraft.blur();
-            if (value !== (view.description ?? ""))
-              void tasks.updateTask(stored, (task) => {
-                task.description = value || undefined;
-              });
-          }}
-        />
-        {!editingDescription && description && (
-          <>
-            <p className="tsk-detail-description-text">
-              <ChipText text={description} plain={plainTextLinks} />
-            </p>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEditingDescription(true);
-                requestAnimationFrame(() =>
-                  document
-                    .querySelector<HTMLTextAreaElement>(
-                      ".tsk-detail textarea[aria-label='Description']",
-                    )
-                    ?.focus(),
-                );
-              }}
-            >
-              Edit description
-            </Button>
-          </>
-        )}
       </div>
       {view.parentId && (
         <p className="tsk-detail-muted">
@@ -363,6 +317,19 @@ export function TaskDetail({
           </Link>
         </p>
       )}
+      <TaskProperties
+        stored={stored}
+        project={project}
+        view={view}
+        onMove={(target) => {
+          void move(target);
+        }}
+      />
+      <DescriptionField
+        value={descriptionDraft.value}
+        onChange={descriptionDraft.change}
+        onCommit={descriptionDraft.commit}
+      />
       <section className="tsk-detail-subtasks" aria-labelledby={`${id}-subtasks`}>
         <h3 id={`${id}-subtasks`}>
           Sub-tasks <TaskProgress tasks={tasks.views} id={view.id} />
@@ -492,19 +459,11 @@ export function TaskDetail({
         )}
       </section>
       <TaskAttachments key={stored.url} stored={stored} />
+      {issue && <IssuesDetail stored={stored} />}
       {/* Issues carry their own comments section; the Tasks comment store rejects `#this` subjects. */}
       {!issue && (
         <TaskComments key={`${tasks.webId} ${stored.url}`} stored={stored} project={project} />
       )}
-      <TaskProperties
-        stored={stored}
-        project={project}
-        view={view}
-        onMove={(target) => {
-          void move(target);
-        }}
-      />
-      {issue && <IssuesDetail stored={stored} />}
       <footer className="tsk-detail-footer">
         {view.created && (
           <p>

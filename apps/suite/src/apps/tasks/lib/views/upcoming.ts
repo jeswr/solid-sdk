@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { readerLocale } from "../format/locale";
 import { addDays, dateFromDayKey, localDayKey, shortDayLabel } from "./days";
 import { compareDue, taskDayKey, todayGroups } from "./today";
 import type { TaskView } from "./types";
@@ -15,7 +16,7 @@ export function weekStrip(start: Date, tasks: readonly TaskView[], now: Date) {
     return {
       dayKey,
       date,
-      weekdayLetter: date.toLocaleDateString("en-GB", { weekday: "narrow" }),
+      weekdayLetter: date.toLocaleDateString(readerLocale(), { weekday: "narrow" }),
       dayOfMonth: date.getDate(),
       count: tasks.filter((task) => task.state === "open" && taskDayKey(task) === dayKey).length,
       isToday: dayKey === today,

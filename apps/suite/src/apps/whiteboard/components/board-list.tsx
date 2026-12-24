@@ -1,22 +1,23 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { emptyScene, LIMITS, parseScene, type Scene, sceneToSvg } from "@jeswr/excalidraw-scene";
+import { LIMITS, parseScene, type Scene, sceneToSvg } from "@jeswr/excalidraw-scene";
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   IconButton,
-  Input,
   toast,
 } from "@jeswr/suite-ui";
-import { Copy, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Copy, Ellipsis, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
+import { boardUpdated, recentBoards, searchBoards, shapeCount, updatedLabel } from "../lib/boards";
 import type { Board } from "../lib/repository";
+import { NameDialog } from "./name-dialog";
 
 const BoardThumbnail = memo(function BoardThumbnail({ scene }: { scene: Scene }) {
   const src = useMemo(
@@ -27,32 +28,43 @@ const BoardThumbnail = memo(function BoardThumbnail({ scene }: { scene: Scene })
   // biome-ignore lint/performance/noImgElement: a local generated SVG thumbnail needs no image optimiser or network request.
   return <img alt="" src={src} draggable={false} />;
 });
+function summary(board: Board): string {
+  const count = shapeCount(board.scene);
+  const updated = boardUpdated(board);
+  return [
+    ...(updated === null ? [] : [`Changed ${updatedLabel(updated)}`]),
+    count ? `${count} ${count === 1 ? "shape" : "shapes"}` : "Empty",
+  ].join(" · ");
+}
 export function BoardList({
   boards,
   ready,
+  query,
+  onSearch,
   onOpen,
+  onNew,
   onCreate,
   onRename,
   onDelete,
 }: {
   boards: Board[];
   ready: boolean;
+  /** What the header's search box asked for. */
+  query: string;
+  onSearch: (query: string) => void;
   onOpen: (board: Board) => void;
+  onNew: () => void;
   onCreate: (title: string, scene: Scene, open?: boolean) => void;
   onRename: (board: Board, title: string) => void;
   onDelete: (board: Board) => void;
 }) {
-  const [naming, setNaming] = useState<Board | "new" | null>(null),
-    [name, setName] = useState("");
+  const [naming, setNaming] = useState<Board | null>(null);
+  const shown = searchBoards(recentBoards(boards), query);
   const upload = useRef<HTMLInputElement>(null);
-  const start = () => {
-    setName("");
-    setNaming("new");
-  };
   return (
     <>
       <div className="wb-list-actions">
-        <Button onClick={start}>
+        <Button className="wb-desktop-new suite-in-sidebar" onClick={onNew}>
           <Plus size={18} aria-hidden="true" />
           New board
         </Button>
@@ -60,6 +72,17 @@ export function BoardList({
           <Upload size={18} aria-hidden="true" />
           Import .excalidraw
         </Button>
+        {query.trim() && (
+          <Button
+            variant="secondary"
+            className="wb-chip"
+            aria-label={`Clear search: ${query}`}
+            onClick={() => onSearch("")}
+          >
+            <span>Search: {query}</span>
+            <X size={16} aria-hidden="true" />
+          </Button>
+        )}
         <input
           ref={upload}
           hidden
@@ -91,13 +114,23 @@ export function BoardList({
       </div>
       {!boards.length ? (
         <EmptyState
-          title="Give your ideas some space"
-          body="Sketch a plan, map a thought or make something together. Start with a blank board."
-          primaryAction={<Button onClick={start}>Create your first board</Button>}
+          title="No boards yet"
+          body="Draw diagrams, sketch plans and add sticky notes. Boards are saved in your pod."
+          primaryAction={<Button onClick={onNew}>New board</Button>}
+        />
+      ) : !shown.length ? (
+        <EmptyState
+          title="No boards match"
+          body={`Nothing here is called, or says, “${query.trim()}”.`}
+          primaryAction={
+            <Button variant="outline" onClick={() => onSearch("")}>
+              Clear search
+            </Button>
+          }
         />
       ) : (
         <div className="wb-grid">
-          {boards.map((board) => (
+          {shown.map((board) => (
             <article className="wb-card" aria-label={board.title} key={board.id}>
               <button
                 type="button"
@@ -111,78 +144,57 @@ export function BoardList({
                 <div>
                   <h2>{board.title}</h2>
                   <span className="wb-muted">
-                    {board.descriptor
-                      ? `${board.scene.elements.filter((e) => !e.isDeleted).length} shapes`
-                      : "Saving new board…"}
+                    {board.descriptor ? summary(board) : "Saving new board…"}
                   </span>
                 </div>
-                <div className="wb-card-actions">
-                  <IconButton
-                    label={`Rename ${board.title}`}
-                    variant="ghost"
-                    disabled={!ready || !board.descriptor}
-                    onClick={() => {
-                      setNaming(board);
-                      setName(board.title);
-                    }}
-                  >
-                    <Pencil size={16} />
-                  </IconButton>
-                  <IconButton
-                    label={`Duplicate ${board.title}`}
-                    variant="ghost"
-                    onClick={() => onCreate(`${board.title} — copy`, board.scene)}
-                  >
-                    <Copy size={16} />
-                  </IconButton>
-                  <IconButton
-                    label={`Delete ${board.title}`}
-                    variant="ghost"
-                    disabled={!ready || !board.descriptor}
-                    onClick={() => onDelete(board)}
-                  >
-                    <Trash2 size={16} />
-                  </IconButton>
-                </div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton label={`Actions for ${board.title}`} variant="ghost">
+                      <Ellipsis size={18} aria-hidden="true" />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      disabled={!ready || !board.descriptor}
+                      onSelect={() => setNaming(board)}
+                    >
+                      <Pencil size={16} aria-hidden="true" />
+                      Rename
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      // Its pictures are still in the pod, so a copy made now would lack them.
+                      disabled={!!board.awaiting?.length}
+                      onSelect={() => onCreate(`${board.title} — copy`, board.scene)}
+                    >
+                      <Copy size={16} aria-hidden="true" />
+                      Duplicate
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={!ready || !board.descriptor}
+                      onSelect={() => onDelete(board)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                      Delete
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </article>
           ))}
         </div>
       )}
-      <Dialog open={naming !== null} onOpenChange={(open) => !open && setNaming(null)}>
-        <DialogContent>
-          <DialogTitle>{naming === "new" ? "New whiteboard" : "Rename whiteboard"}</DialogTitle>
-          <DialogDescription>A name to help you find your ideas.</DialogDescription>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!name.trim() || !naming) return;
-              if (naming === "new") {
-                const scene = emptyScene();
-                scene.appState.viewBackgroundColor =
-                  getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() ||
-                  "white";
-                onCreate(name.trim(), scene, true);
-              } else onRename(naming, name.trim());
-              setNaming(null);
-            }}
-          >
-            <label htmlFor="wb-name">Board name</label>
-            <Input
-              id="wb-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={200}
-              placeholder="A bright idea"
-              autoFocus
-              required
-            />
-            <DialogFooter>
-              <Button type="submit">{naming === "new" ? "Create board" : "Save name"}</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <button type="button" className="wb-fab" aria-label="New board" onClick={onNew}>
+        <Plus size={26} aria-hidden="true" />
+      </button>
+      {naming && (
+        <NameDialog
+          heading="Rename board"
+          action="Save name"
+          initial={naming.title}
+          onSave={(name) => onRename(naming, name)}
+          onClose={() => setNaming(null)}
+        />
+      )}
     </>
   );
 }

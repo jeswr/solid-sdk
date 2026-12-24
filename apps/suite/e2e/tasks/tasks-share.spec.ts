@@ -36,7 +36,7 @@ async function data(page: Page, url: string) {
 }
 async function sidebar(page: Page) {
   if (!(await page.getByRole("navigation", { name: "Tasks", exact: true }).isVisible()))
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   return page.getByRole("navigation", { name: "Tasks", exact: true });
 }
 
@@ -65,7 +65,12 @@ test("shares from both entry points, assigns without notification, and unassigns
   await expect(row).toBeVisible();
   const taskUrl = await row.getAttribute("data-task-url");
   if (!taskUrl) throw new Error("Missing task URL");
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  if ((page.viewportSize()?.width ?? 0) >= 768) {
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: "More options", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  }
   let dialog = page.getByRole("dialog", { name: "Share Home", exact: true });
   await expect(dialog).toContainText("Only you");
   const people = dialog.getByRole("combobox").first();

@@ -32,6 +32,7 @@ import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskList } from "../task-list";
 import { NoTaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
+import { ViewToolsSlot } from "../view-tools";
 import { GroupedTasks } from "./grouped-tasks";
 import { ProjectError } from "./project-error";
 import { ProjectForbidden } from "./project-forbidden";
@@ -151,21 +152,24 @@ export function ProjectView({
     <TaskListFocus className="tsk-content">
       <header className="tsk-view-header">
         {!inbox && project && <ProjectBreadcrumb project={project} />}
-        <h1>
-          {!inbox && project && <ProjectDot colour={project.tracker.color} />}
-          {!inbox && project ? (
-            <EditableText
-              label="Project name"
-              value={title}
-              validate={(value) => (value.trim() ? undefined : "A name is required")}
-              onCommit={(value) => {
-                void tasks.renameProject(project, value);
-              }}
-            />
-          ) : (
-            title
-          )}
-        </h1>
+        <div className="tsk-heading-line">
+          <h1>
+            {!inbox && project && <ProjectDot colour={project.tracker.color} />}
+            {!inbox && project ? (
+              <EditableText
+                label="Project name"
+                value={title}
+                validate={(value) => (value.trim() ? undefined : "A name is required")}
+                onCommit={(value) => {
+                  void tasks.renameProject(project, value);
+                }}
+              />
+            ) : (
+              title
+            )}
+          </h1>
+          <ViewToolsSlot />
+        </div>
       </header>
       <LabelFilterBar projectUrl={url} />
       <BulkToolbar />

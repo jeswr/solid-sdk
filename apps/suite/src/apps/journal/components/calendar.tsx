@@ -1,84 +1,93 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { dayKey, daysWritten, type EntryData } from "@jeswr/solid-journal";
+import { dayKey, type EntryData } from "@jeswr/solid-journal";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { entryHeading } from "../lib/entries";
 
+/** A month of writing. `mini` fits the sidebar; the full size names each day's entry. */
 export function JournalCalendar({
   entries,
   timeZone,
   select,
+  selected,
+  mini = false,
 }: {
-  entries: EntryData[];
+  entries: readonly EntryData[];
   timeZone: string;
   select: (day: string) => void;
+  selected?: string | undefined;
+  mini?: boolean;
 }) {
+  const today = dayKey(new Date(), timeZone);
   const [month, setMonth] = useState(
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   );
-  const counts = daysWritten(entries, timeZone);
-  const monthKey = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
-  const hasEntries = [...counts.keys()].some((day) => day.startsWith(monthKey));
+  const written = Map.groupBy(entries, (entry) => dayKey(entry.created, timeZone));
   const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
   const offset = (month.getDay() + 6) % 7;
-  const label = month.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  const step = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1));
+  // 1 January 2024 was a Monday.
+  const weekdays = Array.from({ length: 7 }, (_, index) =>
+    new Date(2024, 0, index + 1).toLocaleDateString(undefined, { weekday: "short" }),
+  );
+  const prefix = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`;
   return (
-    <section className="jn-card" aria-label="Writing calendar">
+    <section
+      className={mini ? "jn-mini" : "jn-card"}
+      aria-label={mini ? "Month" : "Writing calendar"}
+    >
       <div className="jn-row">
-        <h2>{label}</h2>
-        <div className="jn-row">
-          <IconButton
-            label="Previous month"
-            variant="ghost"
-            onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
-          >
-            <ChevronLeft aria-hidden="true" size={20} />
+        <h2>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>
+        <div className="jn-step">
+          <IconButton label="Previous month" variant="ghost" onClick={() => step(-1)}>
+            <ChevronLeft aria-hidden="true" size={18} />
           </IconButton>
           <IconButton
             label="Next month"
             variant="ghost"
-            onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
+            disabled={prefix >= today.slice(0, 7)}
+            onClick={() => step(1)}
           >
-            <ChevronRight aria-hidden="true" size={20} />
+            <ChevronRight aria-hidden="true" size={18} />
           </IconButton>
         </div>
       </div>
-      <p className="jn-muted">Every little square is a day. Choose one to revisit your words.</p>
-      {!hasEntries && (
-        <p className="jn-muted">No entries this month. A few words can make your first square.</p>
-      )}
       <div className="jn-calendar">
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
+        {weekdays.map((day) => (
           <span className="jn-weekday" key={day}>
-            {day}
+            {mini ? day.charAt(0) : day}
           </span>
         ))}
-        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].slice(0, offset).map((name) => (
+        {weekdays.slice(0, offset).map((name) => (
           <span key={name} />
         ))}
         {Array.from({ length: days }, (_, index) => {
-          const date = new Date(month.getFullYear(), month.getMonth(), index + 1, 12);
-          const key = dayKey(date, Intl.DateTimeFormat().resolvedOptions().timeZone);
-          const count = counts.get(key) ?? 0;
+          const key = `${prefix}-${String(index + 1).padStart(2, "0")}`;
+          const own = written.get(key) ?? [];
+          const count = own.length;
           return (
             <Button
               key={key}
               variant="ghost"
               className="jn-calendar-day"
-              data-level={Math.min(count, 3)}
-              aria-label={`${date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}: ${count} ${count === 1 ? "entry" : "entries"}`}
+              data-written={count > 0 || undefined}
+              disabled={key > today && !count}
+              aria-current={key === today ? "date" : undefined}
+              aria-pressed={selected === undefined ? undefined : selected === key}
+              aria-label={`${new Date(month.getFullYear(), month.getMonth(), index + 1).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}: ${count} ${count === 1 ? "entry" : "entries"}`}
               onClick={() => select(key)}
             >
               <span>{index + 1}</span>
-              <small>{count ? `${count} ${count === 1 ? "entry" : "entries"}` : "—"}</small>
+              {!mini && own[0] && (
+                <small>{count > 1 ? `${count} entries` : entryHeading(own[0])}</small>
+              )}
             </Button>
           );
         })}
       </div>
-      <p className="jn-muted jn-legend">
-        <span className="jn-dot" /> A deeper shade means more entries.
-      </p>
     </section>
   );
 }

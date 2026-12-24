@@ -53,6 +53,7 @@ export function taskSubmission(
   });
   return {
     title: result.title,
+    ...(result.description ? { description: result.description } : {}),
     due: result.due?.date,
     allDay: result.due?.allDay,
     recurrence: result.recurrence,

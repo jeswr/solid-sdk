@@ -8,6 +8,7 @@ import { buildDocument, parseDocument } from "../src/apps/docs/lib/model/documen
 import type { StoredDocument } from "../src/apps/docs/lib/model/store";
 import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { formatDay } from "../src/lib/dates";
 import { encodeRef } from "../src/lib/refs";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -158,12 +159,14 @@ beforeEach(() => {
     create: vi.fn(async () => note()),
     store: { save, read: vi.fn(), assertMovable: vi.fn(async () => {}) },
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     session: {
       fetch: vi.fn(),
       storageUrl: "https://pod.example/",
       webId: "https://pod.example/#me",
     },
-    prefs: { pinned: [], colours: {} },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     pin: vi.fn(),
     colour: vi.fn(),
     closeNote: vi.fn(),
@@ -182,7 +185,7 @@ it("opens the capture bar from the first-run primary action", async () => {
     active: resource,
     archived: resource,
     trashed: resource,
-    prefs: { pinned: [], colours: {}, view: "grid" },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   });
   await mount(h(NotesGrid));
   await click(button("Create a note"));
@@ -203,7 +206,7 @@ it("retries a failed Notes list instead of presenting it as an empty list", asyn
     active: resource,
     archived: resource,
     trashed: resource,
-    prefs: { pinned: [], colours: {}, view: "grid" },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   });
   await mount(h(NotesGrid));
   expect(document.querySelector('[data-category="unreachable"]')).toBeTruthy();
@@ -220,7 +223,7 @@ it("submits a nonempty capture on keyboard navigation unmount, once", async () =
   expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
     {
       title: "Captured by keyboard",
-      body: "<p>Captured by keyboard</p><p>Full text</p>",
+      body: "<p>Full text</p>",
       labels: [],
     },
     false,
@@ -236,7 +239,7 @@ it("captures unsupported checklist markers literally when keyboard navigation re
   expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
     {
       title: "[X] Done",
-      body: "<p>[X] Done</p><p>Keep &lt;this&gt; &amp; that</p>",
+      body: "<p>Keep &lt;this&gt; &amp; that</p>",
       labels: [],
     },
     false,
@@ -310,7 +313,7 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
   await fill("Note text", line);
   await click(button("Close"));
   expect(create).toHaveBeenCalledWith(
-    { title: `${"a".repeat(199)}…`, body: `<p>${line}</p>`, labels: [] },
+    { title: "", body: `<p>${line}</p>`, labels: [] },
     false,
     "default",
   );
@@ -344,7 +347,7 @@ it("never duplicates a capture when navigation unmounts it during creation", asy
 
 it.each([
   "Archive note",
-  "Move to trash",
+  "Delete",
   "Close",
 ])("locks both editors before the initial %s flush and restores them on failure", async (action) => {
   const saving = deferred<StoredNote>();
@@ -448,6 +451,44 @@ it("confirms an existing destination before merging labels", async () => {
   expect(store.renameLabelEverywhere).not.toHaveBeenCalled();
   await click(button("Merge “A” into “B”?"));
   expect(store.renameLabelEverywhere).toHaveBeenCalledExactlyOnceWith("A", "B");
+});
+
+it("asks before a label is deleted everywhere, since that can't be undone", async () => {
+  const store = mocks.context.store as Record<string, unknown>;
+  store.deleteLabelEverywhere = vi.fn(async () => []);
+  await mount(h(NotesSidebar));
+  await click(button("Edit labels"));
+  await click(button("Delete label A"));
+  await click(button("Cancel"));
+  expect(store.deleteLabelEverywhere).not.toHaveBeenCalled();
+  await click(button("Delete label A"));
+  await click(button("Delete label"));
+  expect(store.deleteLabelEverywhere).toHaveBeenCalledExactlyOnceWith("A");
+});
+
+it("starts a note from the sidebar, here or on the notes page", async () => {
+  mocks.push.mockClear();
+  await mount(h(NotesSidebar));
+  await click(button("New note"));
+  expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/notes?create=note");
+  await mount(h(CaptureBar));
+  await click(button("New note"));
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Note title"]')).toBeTruthy());
+  expect(mocks.push).toHaveBeenCalledOnce();
+});
+
+it("gives the age of a note up to a week, then its date", async () => {
+  const edited = async (modified: Date) => {
+    const ui = await mount(
+      h(NoteDialog, { note: { ...note(), modified: modified.toISOString() } }),
+    );
+    const text = document.querySelector(".notes-dialog-edited")?.textContent;
+    await ui.unmount();
+    return text;
+  };
+  const day = 86_400_000;
+  expect(await edited(new Date(Date.now() - 6 * day - 60_000))).toBe("Edited 6 days ago");
+  expect(await edited(new Date(2024, 1, 3, 12))).toBe(`Edited ${formatDay("2024-02-03")}`);
 });
 
 it.each([
@@ -590,7 +631,7 @@ it.each([
   mocks.context.mutations = { deleteForever: deletion };
   (mocks.context.store as Record<string, unknown>).deleteForever = deletion;
   mocks.context.notes = [confirmed];
-  mocks.context.prefs = { pinned: [], colours: {}, view: "grid", manualOrder: [] };
+  mocks.context.prefs = { pinned: [], colours: {}, view: "grid", order: [], showTicked: false };
   const resource = { data: [confirmed], loading: false };
   Object.assign(mocks.context, { active: resource, archived: resource, trashed: resource });
   const render = (n: StoredNote) =>
@@ -615,6 +656,7 @@ it("offers Add to Tasks only for notes with unchecked checklist items", async ()
   const checklist =
     '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>Buy milk</p></div></li></ul>';
   const ui = await mount(h(NoteDialog, { note: { ...note(), body: checklist } }));
+  await click(button("More note actions"));
   await click(button("Add to Tasks"));
   expect(document.body.textContent).toContain("Each unchecked item becomes a task");
   expect(document.body.textContent).toContain("Buy milk");
@@ -622,6 +664,8 @@ it("offers Add to Tasks only for notes with unchecked checklist items", async ()
   expect(document.body.textContent).not.toContain("Each unchecked item becomes a task");
   await ui.unmount();
   await mount(h(NoteDialog, { note: note() }));
+  await click(button("More note actions"));
+  expect(button("Make a copy")).toBeTruthy();
   expect(
     [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Add to Tasks"),
   ).toBe(false);
@@ -723,7 +767,7 @@ it("shows the shared card indicator only for known grants", async () => {
 it.each([
   ["active", "Archive note"],
   ["archived", "Unarchive note"],
-  ["active", "Move to trash"],
+  ["active", "Delete"],
   ["trashed", "Restore note"],
 ] as const)("shows the sharing refusal for %s / %s in the editor", async (location, label) => {
   const original = { ...note(), location };
@@ -781,7 +825,7 @@ it("empty trash reports refused notes and continues deleting the rest", async ()
     active: {},
     archived: {},
     trashed: { data: [shared, unknown, unshared], loading: false },
-    prefs: { pinned: [], colours: {}, view: "grid", manualOrder: [] },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     store: { deleteForever: deletion },
   });
   await mount(h(NotesGrid, { view: "trashed" }));
@@ -999,6 +1043,6 @@ it("moves an archived note back from the editor offline, and trashes one", async
   await ui.unmount();
   const active = note();
   await mount(h(NoteDialog, { note: active }));
-  await click(button("Move to trash"));
+  await click(button("Delete"));
   expect(queue).toHaveBeenLastCalledWith([active], { type: "trash" });
 });
