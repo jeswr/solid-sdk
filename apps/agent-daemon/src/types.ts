@@ -6,12 +6,7 @@
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
-import type {
-  createExecutor,
-  OutboxEntry,
-  ProposalRelease,
-  SendBinding,
-} from "@jeswr/agent-executor";
+import type { createExecutor, OutboxEntry, ProposalRelease } from "@jeswr/agent-executor";
 import type { AgentMemory } from "@jeswr/agent-memory";
 import type { ActionProposal } from "@jeswr/agent-model";
 import type { Gateway, ModelCall, ProposerContext } from "@jeswr/agent-model-gateway";
@@ -102,10 +97,10 @@ export interface DaemonOptions {
   /** Read trusted owner selections, never flags supplied by channel content. */
   readonly isFlagged: (account: string, thread: string) => Promise<boolean>;
   /**
-   * Render and idempotently project the audited release before pod publication.
+   * Render and idempotently project the audited release. The daemon can still refuse the
+   * entry, so don't store it where the executor reads it: `enqueue` does that.
    * Use the supplied signer or the configured inbound gate factory's release.
    * Use createDaemonOutboxProjector to bind the gate summary and wire preview to the terms digest.
-   * Persist and return the exact executor entry.
    * The daemon durably caches that finalized proposal before publishing it or its audit evidence.
    */
   readonly project: (
@@ -113,11 +108,10 @@ export interface DaemonOptions {
     sign: () => Promise<ProposalRelease>,
   ) => Promise<OutboxEntry>;
   /**
-   * The executor's send bindings, keyed by binding ID. Before publishing a projection, the
-   * daemon re-renders the released envelope and rebuilds the complete approval preview with
-   * the selected binding, exactly as the executor checks it before a send (CORE-OUT-7).
+   * Store a checked entry in the outbox the executor reads. Called once the proposal and its
+   * audit record are published. Idempotent: a retried pass repeats it with the same entry.
    */
-  readonly bindings: Readonly<Record<string, SendBinding>>;
+  readonly enqueue: (entry: OutboxEntry) => Promise<void>;
   readonly audit: {
     append(record: AuditRecord, at: string): Promise<unknown>;
     /** Read the same durable ledger used by append, including failed mirror writes. */

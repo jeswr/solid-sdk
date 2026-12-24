@@ -504,8 +504,8 @@ without granting approval.
 Free-text replies are **off by default**. The operation exists only when the host
 composition supplies `outbound.reply`; no shipped composition does. Leave it off until
 the reference engine can treat an answer to the peer's own request as clear
-(sst-ans.293) and the suite message schema and send bindings carry content parts
-(sst-ans.294): until both land, no prose reply completes end to end (see Limits).
+(sst-ans.293) and the gate checks a draft against its binding's own limits before it
+signs (see Limits).
 
 `outbound.reply(proposal)` is the explicit free-text reply operation (UNS-13a). It
 returns `{ inReplyTo, text, action, recipient? }` for a draft that answers one peer
@@ -527,7 +527,7 @@ deliver body or the intent. The gate builds them:
   must set `proseReply`; its `maxBytes` is enforced by the runtime.
 - the approval preview carries the text up to three times (gate summary, signed
   payload, human text). Before anything is signed, the gate refuses as `malformed` any
-  raw text, checked before JSON escaping, that the strictest human-text carriage would
+  raw text, checked before JSON escaping, that the preview would
   reject (control characters such as NUL or CR, line separators, invisible or layout
   characters, any preview heading such as `What the recipient sees:`; executor
   `assertPreviewableText`), and text whose worst-case preview would exceed the proposal record's
@@ -555,8 +555,15 @@ action-level approval (`approval-required`). It stops or asks (`context-not-clea
 whenever a task-context item lacks terms that permit distributing it to the
 recipient; the peer's own request always enters the context with default terms, so
 in practice every prose reply stops until the engine treats an answer to that request
-as clear. The shipped send bindings validate payloads with the suite message
-schema, which has no content parts, so they refuse a prose payload. See
+as clear. The suite message schema and the shipped send bindings carry a prose payload,
+except the bindings with a 256-byte human-text limit (Bluesky, iMessage, Mastodon, SMS
+and Telegram), which refuse every one. The checks before signing don't know the binding's
+own limits. What only the binding refuses is refused after the release is signed, and the
+request can then no longer be answered: any reply on those five bindings, tabs and
+invisible joiners on Discord and Teams, and text that makes the whole rendered message
+longer than 2,000 characters on Discord or a section longer than 3,000 on Slack. The
+rendered message also holds the summary, the attribution, a prefix on each line (Discord)
+and JSON escapes (Slack), so the draft itself must be well below that. See
 `BRIEF-60-80f-REPORT.md`.
 
 Pass `gate.verifyOwn` as the `verify` option of **every** send half. It checks the
@@ -577,23 +584,19 @@ const gate = createInboundGate({
 });
 // Configure every send half used by bindings with verify: gate.verifyOwn.
 // Configure createExecutor with summarize: summarizeGateDecision.
-const project: DaemonOptions["project"] = async (proposal, sign) => {
-  const prepareEntry = createDaemonOutboxProjector({
-    bindings,
-    accounts: outboundAccountsByBinding,
-    sign,
-  });
-  const entry = await prepareEntry(proposal);
-  await persistOutboxEntry(entry); // Host's idempotent executor store write.
-  return entry;
-};
-// Supply gate and project to createDaemon or composeDaemon.
+const project: DaemonOptions["project"] = (proposal, sign) =>
+  createDaemonOutboxProjector({ bindings, accounts: outboundAccountsByBinding, sign })(proposal);
+// Host's idempotent write to the store behind the executor's `proposals`.
+const enqueue: DaemonOptions["enqueue"] = (entry) => persistOutboxEntry(entry);
+// Supply gate, project and enqueue to createDaemon or composeDaemon.
 ```
 
 The projector can use the daemon's `sign` callback or be configured with
 `sign: gate.release`. Both pass through the leased gate and write the linked
-decision before returning the release for rendering. Persist and return the exact
-entry the executor reads. `createDaemonOutboxProjector` uses the executor's projector
+decision before returning the release for rendering. Never store the entry in `project`: the
+daemon can still refuse it. It passes the checked entry to `enqueue` after the proposal and
+its audit record are published, so the executor never sends what the ledger records as
+refused. `createDaemonOutboxProjector` uses the executor's projector
 with `summarizeGateDecision`. The approval text starts with the gate's one-line
 summary under `What the gate decided:`, followed by the channel's exact wire preview,
 which starts with the provider-side destination the wire names (Matrix room, Teams chat,
@@ -607,12 +610,15 @@ records a `malformed` refusal and nothing is offered for approval. `approvalRule
 when present, is unsigned host metadata bound by the
 approval digest. Full terms appear in the signed-message portion of channels that
 carry it. Footer-only channels such as Mastodon still show the gate's summary.
-The daemon refuses with `preview-mismatch` any projection, including one from a
-host's own projector, whose preview is not exactly the text the executor will
-require: it re-renders the released envelope with `DaemonOptions.bindings[intent.binding]`,
-checks that the entry's wire matches, and compares the preview byte for byte with
-`approvalPreview(release.preview, binding, wire, renderable)`. Pass the same `bindings`
-to `createDaemon` (or return them from `prepare`) as to the projector and executor.
+The daemon refuses any projection, including one from a host's own projector, whose content the
+executor would not send. It asks the executor instance (`executor.checkEntry(entry, release)`),
+so the check uses the bindings, summary and account records that executor sends with, not a
+copy. The mandate, limits, validity and account settings are left to each send. A preview that
+is not exactly the text the executor will require is refused with `preview-mismatch`; an entry for another envelope, wire or binding with `wire-mismatch`; an
+account whose owner record is for another kind with `account-record-unavailable`. A record that
+is missing or can't be read refuses nothing here; the executor holds the send until it fits. An
+entry for another account of the same kind passes unless the binding's `validate` compares the
+account; the shipped send halves compare it when they transmit.
 The approval digest binds the entire preview, account, wire and
 intent. The daemon verifies that digest before publishing the pending proposal. A
 typed refusal is cached and audited with the

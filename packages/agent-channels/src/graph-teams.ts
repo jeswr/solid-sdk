@@ -111,7 +111,8 @@ function saved(cursor: string, account: string): State {
     const row = record(item);
     if (typeof row.id === "string") {
       if (typeof row.raw === "string") {
-        json(row.raw, PAGE_LIMITS);
+        // The bounds of the page it came from: `parse` refuses a stricter excess, one row at a time.
+        json(row.raw, MESSAGE_PAGE_LIMITS);
         return pendingMessage(row.id, row.raw);
       }
       if (
@@ -434,7 +435,7 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
             const chat = isChat(url.pathname);
             const floor = mark === undefined ? undefined : Date.parse(mark);
             const ceiling = now();
-            const progress = state.scan.get(key) ?? { pages: 0 };
+            const progress: Progress = { pages: 0, ...state.scan.get(key) };
             progress.pages++;
             let caughtUp = false;
             const rows: State["pending"] = [];
@@ -466,16 +467,27 @@ export function createGraphTeamsReader(options: GraphTeamsReaderOptions): Channe
               }
               rows.push(pendingMessage(`${key}:${rowKey}`, raw));
             }
-            state.scan.set(key, progress);
-            state.pending.push(...rows);
+            const read: State = {
+              ...state,
+              jobs: [...state.jobs],
+              pending: rows,
+              scan: new Map(state.scan).set(key, progress),
+            };
             // No watermark: a one-page baseline (historyWindow PT0S); its continuation is never
             // followed, so it is not validated. Caught up: stop.
             if (page["@odata.nextLink"] !== undefined && floor !== undefined && !caughtUp) {
               const next = nextLink(page["@odata.nextLink"], url);
-              if (progress.pages < CONVERSATION_PAGES) state.jobs.unshift(next);
+              if (progress.pages < CONVERSATION_PAGES) read.jobs.unshift(next);
               // Never skip silently: refuse the unread remainder as one bounds-exceeded gap.
-              else gap(state, key, mark, next);
+              else gap(read, key, mark, next);
             }
+            // Rows are JSON inside the cursor's JSON, so escaping can grow a page that fitted its
+            // own bound past the cursor's. Read it again with fewer rows rather than fail.
+            if (Buffer.byteLength(serialize(read)) > CURSOR_LIMITS.maxEnvelopeBytes) {
+              oversize();
+              continue;
+            }
+            state = read;
           } else {
             const next =
               page["@odata.nextLink"] === undefined

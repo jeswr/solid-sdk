@@ -348,6 +348,61 @@ export function createExecutor(options: ExecutorOptions) {
     return disposition(id, { status: "refused", reason });
   }
 
+  /** The content checks every preflight repeats: exact wire, account binding, preview and terms. */
+  async function checkContent(
+    id: string,
+    entry: OutboxEntry,
+  ): Promise<
+    | { binding: SendBinding; expected: ProposalContext }
+    | { failure: "wire-mismatch" | "preview-mismatch" }
+  > {
+    let binding: SendBinding;
+    let expected: ProposalContext;
+    let termsMatch: boolean;
+    try {
+      const candidate = o.bindings[entry.proposal.intent.binding];
+      if (!candidate || candidate.id !== entry.proposal.intent.binding)
+        throw new Error("Invalid binding");
+      binding = candidate;
+      expected = { proposalId: id, conversation: entry.proposal.intent.conversation };
+      const rendered = await binding.send.render(entry.renderable, binding.carriage, expected);
+      if (
+        !podRecordSchema.safeParse(entry.proposal).success ||
+        entry.proposal.id !== id ||
+        rendered.bytes !== entry.wire.bytes ||
+        rendered.mediaType !== entry.wire.mediaType ||
+        digestBytes(rendered.bytes) !== entry.wireDigest ||
+        entry.wire.digest !== entry.wireDigest ||
+        rendered.digest !== entry.wireDigest ||
+        (
+          await binding.send.validate(entry.wire, {
+            renderable: entry.renderable,
+            intent: entry.proposal.intent,
+            account: entry.account,
+            expected,
+          })
+        ).ok !== true
+      )
+        throw new Error("Invalid wire");
+      termsMatch = proposalTermsDigest(entry) === entry.proposal.intent.termsDigest;
+    } catch {
+      return { failure: "wire-mismatch" };
+    }
+    try {
+      const preview = await approvalPreview(
+        o.summarize(entry.renderable),
+        binding,
+        entry.wire,
+        entry.renderable,
+      );
+      if (preview !== entry.proposal.renderedPreview) throw new Error("Invalid preview");
+    } catch {
+      return { failure: "preview-mismatch" };
+    }
+    // A preview edit also invalidates the digest. Report the more specific preview failure first.
+    return termsMatch ? { binding, expected } : { failure: "wire-mismatch" };
+  }
+
   async function persist(record: TransmissionRecord): Promise<TransmissionRecord> {
     const current = await o.transmissions.get(record.proposal);
     const sequence = Math.max(record.sequence ?? 0, current?.sequence ?? 0) + 1;
@@ -433,52 +488,14 @@ export function createExecutor(options: ExecutorOptions) {
     if (!loaded) return disposition(id, { status: "refused", reason: "unknown-proposal" });
     // Canonical data snapshot rejects getters, hidden fields and cyclic hostile proposals.
     let entry: OutboxEntry;
-    let binding: SendBinding;
-    let expected: ProposalContext;
-    let termsMatch: boolean;
     try {
       entry = JSON.parse(canonicalJson(loaded)) as OutboxEntry;
-      const candidate = o.bindings[entry.proposal.intent.binding];
-      if (!candidate || candidate.id !== entry.proposal.intent.binding)
-        throw new Error("Invalid binding");
-      binding = candidate;
-      expected = { proposalId: id, conversation: entry.proposal.intent.conversation };
-      const rendered = await binding.send.render(entry.renderable, binding.carriage, expected);
-      if (
-        !podRecordSchema.safeParse(entry.proposal).success ||
-        entry.proposal.id !== id ||
-        rendered.bytes !== entry.wire.bytes ||
-        rendered.mediaType !== entry.wire.mediaType ||
-        digestBytes(rendered.bytes) !== entry.wireDigest ||
-        entry.wire.digest !== entry.wireDigest ||
-        rendered.digest !== entry.wireDigest ||
-        (
-          await binding.send.validate(entry.wire, {
-            renderable: entry.renderable,
-            intent: entry.proposal.intent,
-            account: entry.account,
-            expected,
-          })
-        ).ok !== true
-      )
-        throw new Error("Invalid wire");
-      termsMatch = proposalTermsDigest(entry) === entry.proposal.intent.termsDigest;
     } catch {
       return tamper(id);
     }
-    try {
-      const preview = await approvalPreview(
-        o.summarize(entry.renderable),
-        binding,
-        entry.wire,
-        entry.renderable,
-      );
-      if (preview !== entry.proposal.renderedPreview) throw new Error("Invalid preview");
-    } catch {
-      return tamper(id, "preview-mismatch");
-    }
-    // A preview edit also invalidates the digest. Report the more specific preview failure first.
-    if (!termsMatch) return tamper(id);
+    const checked = await checkContent(id, entry);
+    if ("failure" in checked) return tamper(id, checked.failure);
+    const { binding, expected } = checked;
     const now = o.clock.now();
     if (!(Date.parse(entry.proposal.validUntil) >= now.getTime()))
       return disposition(id, { status: "refused", reason: "expired" });
@@ -883,6 +900,37 @@ export function createExecutor(options: ExecutorOptions) {
       const record = await ownerRecord(account, binding);
       const settings = ownerSettings(await o.controls.listVerified(o.ownerWebId));
       return accountAccess(record, settings, o.clock.now().getTime());
+    },
+    /**
+     * Check a projected entry against its gate release before the owner is asked to approve it,
+     * with the bindings, summary and account records this executor sends with. An owner record
+     * for another kind of account refuses it. A record that is missing or can't be read now
+     * doesn't: every send needs a fitting one. Reads and writes no proposal, approval or
+     * transmission.
+     */
+    async checkEntry(
+      projected: OutboxEntry,
+      release: { readonly renderable: RenderableProposal; readonly preview: string },
+    ): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+      let entry: OutboxEntry;
+      try {
+        entry = JSON.parse(canonicalJson(projected)) as OutboxEntry;
+        if (canonicalJson(entry.renderable) !== canonicalJson(release.renderable))
+          return { ok: false, reason: "wire-mismatch" };
+        if (o.summarize(entry.renderable) !== release.preview)
+          return { ok: false, reason: "preview-mismatch" };
+      } catch {
+        return { ok: false, reason: "wire-mismatch" };
+      }
+      const checked = await checkContent(entry.proposal.id, entry);
+      if ("failure" in checked) return { ok: false, reason: checked.failure };
+      const { binding } = entry.proposal.intent;
+      const record = await o
+        .accountRecord({ id: entry.account.id }, binding)
+        .catch(() => undefined);
+      return record?.type === "account" && accountBinding(record) !== binding
+        ? { ok: false, reason: "account-record-unavailable" }
+        : { ok: true };
     },
     /**
      * The newest control read for each account that this executor applies controls to, for the

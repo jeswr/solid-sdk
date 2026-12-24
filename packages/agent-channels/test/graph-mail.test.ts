@@ -385,6 +385,35 @@ it("resolves each account's inbox separately and retries failed resolution witho
   }
 });
 
+it("records a listed message that no longer exists, and only that", async () => {
+  const saved = cursor({ pending: ["gone", "kept"], resume: link("resumed") });
+  const error = (status: number, code: string) =>
+    Response.json({ error: { code, message: "private" } }, { status });
+  for (const reply of [error(404, "ErrorItemNotFound"), new Response(null, { status: 410 })]) {
+    const page = await reader([reply, mime()]).binding.ingest.list(account, saved, bounds);
+    expect(page.items.map(({ id }) => id)).toEqual(["kept"]);
+    expect(page.refusals).toEqual([
+      { id: "gone", digest: digestOf(["graph-mail", account.id, "gone"]), reason: "malformed" },
+    ]);
+    expect(JSON.parse(page.next)).toMatchObject({ pending: [], url: link("resumed") });
+  }
+  // Each one counts towards the item limit, so many of them can't hold up a poll.
+  const one = reader([error(404, "ErrorItemNotFound")]);
+  const page = await one.binding.ingest.list(account, saved, { ...bounds, maxItems: 1 });
+  expect(page.items).toEqual([]);
+  expect(JSON.parse(page.next)).toMatchObject({ pending: ["kept"] });
+  // A mailbox Graph cannot serve, or the item code on another status, says nothing about it.
+  for (const reply of [
+    error(404, "MailboxNotEnabledForRESTAPI"),
+    error(403, "ErrorItemNotFound"),
+    error(503, "ErrorItemNotFound"),
+    new Response("{", { status: 404 }),
+  ])
+    await expect(
+      reader([reply, mime()]).binding.ingest.list(account, saved, bounds),
+    ).rejects.toThrow("Graph MIME read failed");
+});
+
 it("resets only expired delta state and leaves failed cursors retryable", async () => {
   const r = reader([new Response(null, { status: 410 }), fixtures.empty]);
   expect((await r.binding.ingest.list(account, cursor(), bounds)).items).toEqual([]);

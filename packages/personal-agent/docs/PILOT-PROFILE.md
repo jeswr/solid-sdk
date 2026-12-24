@@ -366,7 +366,9 @@ Current run: **20/20 checks across 49 OS processes**:
 - **P.3** — every authorisation decision in the CLI agents' ledgers names `sparq-policy@0.1.0`;
 - **C.1/C.2** — the M/E/H/I workflows each run in their own process under SPARQ:
   - every verdict comes from SPARQ;
-  - M, H and I produce verdicts; E, being anonymous and public, produces none.
+  - M, H and I include permits. E is anonymous and public, so it needs no permission. The
+    outbound gate still asks whether the mandate prohibits each public read, and every one of
+    those verdicts is `not-applicable`.
 
 `--policy-engine=solid-odrl` runs the same workflow with the alternative module, explicitly.
 This is the same implementation on one host: not live-provider or interoperability evidence.

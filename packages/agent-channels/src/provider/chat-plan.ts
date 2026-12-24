@@ -2,6 +2,7 @@
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { CarriageProfile, ChannelBinding } from "../binding.js";
 import { accountId } from "../direct/shared.js";
+import { bodyText } from "../email/bodies.js";
 import { decodeEmailProposal } from "../email-mime.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import {
@@ -139,7 +140,7 @@ export function createChatSend(
         canonicalJson(message) === proposed,
     );
     check(message.to);
-    const text = `Agent ${message.kind}: ${canonicalJson(message.body)}\n${AGENT_FOOTER}`;
+    const text = `${bodyText(message)}\n${AGENT_FOOTER}`;
     const bytes = canonicalJson({
       account: account.id,
       compactJws,

@@ -55,13 +55,16 @@ export interface MatrixReaderOptions {
    */
   readonly acceptGap?: (roomId: string) => boolean;
 }
+/** An event whose bridge hints conflict or name no supported bridge: `parse` refuses it. */
+const UNRESOLVED_BRIDGE = "unresolved";
+type BridgeHint = MatrixBridgeChannel | typeof UNRESOLVED_BRIDGE;
 interface State {
   account: string;
   homeserver: string;
   userId: string;
   since: string;
   pending: Record<string, unknown>[];
-  bridges?: Record<string, MatrixBridgeChannel>;
+  bridges?: Record<string, BridgeHint>;
 }
 /** Failed room/decryption never advances the caller's checkpoint or hides a gap. */
 export class MatrixRoomError extends ChannelParseError {
@@ -114,7 +117,7 @@ function cursorState(cursor: string, account: string, homeserver: string, userId
     const bridges = record(state.bridges);
     for (const [id, channel] of Object.entries(bridges)) {
       identifier(id, "$");
-      bridgeChannel(channel);
+      if (channel !== UNRESOLVED_BRIDGE) bridgeChannel(channel);
       if (!state.pending.some((event) => record(event).event_id === id))
         throw new ChannelParseError("orphaned Matrix bridge hint");
     }
@@ -340,7 +343,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           await crypto.receiveSync(sync);
           await flushOutgoing(crypto, upkeep);
           const pending: Record<string, unknown>[] = [];
-          const bridges: Record<string, MatrixBridgeChannel> = Object.create(null);
+          const bridges: Record<string, BridgeHint> = Object.create(null);
           const roomUpdates = record(sync.rooms ?? {});
           for (const membership of ["join", "leave"]) {
             for (const [roomId, data] of Object.entries(record(roomUpdates[membership] ?? {}))) {
@@ -404,10 +407,17 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                   if (event.room_id !== undefined && event.room_id !== roomId) throw new Error();
                   if (seen.has(id)) return;
                   seen.add(id);
-                  const bridge = hasCleartextCarrier(event)
-                    ? undefined
-                    : detectMatrixBridge(event.sender, [...bridgeState.values()]);
-                  if (bridge !== undefined) bridges[id] = bridge;
+                  if (!hasCleartextCarrier(event)) {
+                    let bridge: BridgeHint | undefined;
+                    try {
+                      bridge = detectMatrixBridge(event.sender, [...bridgeState.values()]);
+                    } catch {
+                      // Refuse this event alone, and only in `parse`: an encrypted event may
+                      // still turn out to have a carrier, which needs no bridge hint.
+                      bridge = UNRESOLVED_BRIDGE;
+                    }
+                    if (bridge !== undefined) bridges[id] = bridge;
+                  }
                   pending.push({ ...event, room_id: roomId });
                 }
                 // Backfilled events precede the sync timeline; both apply bridge state in order.
@@ -481,11 +491,18 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           }
           const bridge = state.bridges?.[event.event_id as string];
           if (bridge !== undefined) {
-            native = JSON.stringify({
-              bridge,
-              event: typeof native === "string" ? json(native, MATRIX_CONTENT.maxBytes) : native,
-            });
-            json(native as string);
+            try {
+              const wrapped = JSON.stringify({
+                bridge,
+                event: typeof native === "string" ? json(native, MATRIX_CONTENT.maxBytes) : native,
+              });
+              json(wrapped);
+              native = wrapped;
+            } catch {
+              // Too large or deep to carry its hint: `parse` refuses this event alone. Without
+              // the hint it could pass for a native Matrix message.
+              native = JSON.stringify({ bridge: UNRESOLVED_BRIDGE });
+            }
             delete state.bridges?.[event.event_id as string];
           }
           items.push({ id: event.event_id as string, raw, native });

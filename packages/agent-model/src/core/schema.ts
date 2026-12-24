@@ -6,6 +6,7 @@
  * `input` and `output` are validated by the operation's own schema.
  */
 import { z } from "zod";
+import { digestBytes } from "./canonical.js";
 import { jsonObject } from "./json.js";
 import {
   type AnyMessage,
@@ -16,6 +17,8 @@ import {
 } from "./types.js";
 
 const MAX_ID = 512;
+/** UTF-8 bound on the text of one prose reply. */
+export const MAX_PROSE_REPLY_BYTES = 32_768;
 
 /** An ISO-8601 instant with an explicit offset (`Z` or `±hh:mm`). */
 export function isIsoInstant(value: string): boolean {
@@ -111,11 +114,49 @@ const envelope = z.strictObject({
   inReplyTo: id.optional(),
   body: jsonObject,
   evidence: z.array(evidenceItem).max(64).optional(),
+  content: z
+    .tuple([
+      z.strictObject({
+        id,
+        mediaType: z.literal("text/plain"),
+        digest: z.string().max(128),
+        bytes: z.string().min(1).max(MAX_PROSE_REPLY_BYTES),
+      }),
+    ])
+    .optional(),
+  authorship: z.strictObject({ method: z.literal("model-output"), onBehalfOf: id }).optional(),
 });
 
 export type SchemaResult =
   | { readonly ok: true; readonly message: AnyMessage }
   | { readonly ok: false; readonly reason: ReasonCode; readonly detail: string };
+
+/**
+ * The one form of content the suite carries (UNS-13a): a `deliver` answering `inReplyTo` with a
+ * single text part, bound by its digest, named by the output and marked as written by a model
+ * for the sender's own party.
+ */
+function isProseReply(message: AnyMessage): boolean {
+  const { content: [part] = [], authorship } = message;
+  if (!authorship || message.kind !== "deliver" || !message.inReplyTo) return false;
+  if (typeof part?.bytes !== "string") return false;
+  const { output } = message.body;
+  return (
+    // A lone surrogate has no UTF-8 form, so the digest would name different text.
+    !/[\uD800-\uDFFF]/u.test(part.bytes) &&
+    new TextEncoder().encode(part.bytes).byteLength <= MAX_PROSE_REPLY_BYTES &&
+    digestBytes(part.bytes) === part.digest &&
+    Object.keys(output).join() === "reply" &&
+    output.reply === part.id &&
+    authorship.onBehalfOf === message.from.onBehalfOf
+  );
+}
+
+/** The free text of a validated prose reply, or undefined for a structured message. */
+export function proseText(message: AnyMessage): string | undefined {
+  const bytes = message.content?.[0]?.bytes;
+  return typeof bytes === "string" ? bytes : undefined;
+}
 
 /** Validate a decoded payload as a {@link AnyMessage}. */
 export function validateMessage(value: unknown): SchemaResult {
@@ -138,7 +179,14 @@ export function validateMessage(value: unknown): SchemaResult {
       detail: `${kind} body: ${summarise(inner.error)}`,
     };
   }
-  return { ok: true, message: { ...outer.data, body: inner.data } as unknown as AnyMessage };
+  const message = { ...outer.data, body: inner.data } as unknown as AnyMessage;
+  if ((message.content || message.authorship) && !isProseReply(message))
+    return {
+      ok: false,
+      reason: "unsupported-term",
+      detail: "content is accepted only as one attributed prose reply",
+    };
+  return { ok: true, message };
 }
 
 function summarise(error: z.ZodError): string {

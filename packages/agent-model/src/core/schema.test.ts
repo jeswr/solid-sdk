@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it } from "vitest";
-import { canonicalJson, digestOf } from "./canonical.js";
-import { validateMessage } from "./schema.js";
+import { canonicalJson, digestBytes, digestOf } from "./canonical.js";
+import { MAX_PROSE_REPLY_BYTES, proseText, validateMessage } from "./schema.js";
 
 const operation = { id: "urn:example:operation", version: "1" };
 const bodies = {
@@ -86,5 +86,63 @@ describe("opaque message JSON", () => {
         });
       }
     }
+  });
+});
+
+describe("prose reply", () => {
+  const party = "https://owner.example/#id";
+  const part = (bytes: string) => ({
+    id: "urn:example:part",
+    mediaType: "text/plain",
+    digest: digestBytes(bytes),
+    bytes,
+  });
+  const prose = (patch: Record<string, unknown> = {}, text = "Tuesday works.") => ({
+    ...message("deliver", { reply: "urn:example:part" }),
+    from: { actor: "https://agent.example/#id", onBehalfOf: party },
+    inReplyTo: "urn:example:invocation",
+    content: [part(text)],
+    authorship: { method: "model-output", onBehalfOf: party },
+    ...patch,
+  });
+
+  it("keeps the exact text and attribution, up to the byte bound", () => {
+    const longest = "é".repeat(MAX_PROSE_REPLY_BYTES / 2);
+    for (const input of [prose(), prose({}, longest)]) {
+      const result = validateMessage(input);
+      if (!result.ok) throw new Error(result.detail);
+      expect(result.message).toEqual(input);
+      expect(proseText(result.message)).toBe(input.content[0]?.bytes);
+    }
+    const structured = validateMessage(message("deliver", {}));
+    expect(structured.ok && proseText(structured.message)).toBeUndefined();
+  });
+
+  it("refuses every other form of content or attribution", () => {
+    const text = part("Tuesday works.");
+    for (const patch of [
+      { content: undefined },
+      { authorship: undefined },
+      { inReplyTo: undefined },
+      { from: { actor: "https://agent.example/#id" } },
+      { authorship: { method: "model-output", onBehalfOf: "https://other.example/#id" } },
+      { authorship: { method: "human", onBehalfOf: party } },
+      { authorship: { method: "model-output", onBehalfOf: party, extra: true } },
+      { content: [] },
+      { content: [text, text] },
+      { content: [{ ...text, digest: digestBytes("Other") }] },
+      { content: [{ ...text, mediaType: "text/html" }] },
+      { content: [{ ...text, id: "urn:example:other" }] },
+      { content: [{ ...text, extra: true }] },
+      { content: [part("")] },
+      { content: [part("\ud800")] },
+      { content: [part("é".repeat(MAX_PROSE_REPLY_BYTES / 2 + 1))] },
+      { body: { ...prose().body, output: { reply: "urn:example:part", slot: "10:00" } } },
+      { kind: "receipt", body: bodies.receipt },
+    ])
+      expect(validateMessage(prose(patch))).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/^(malformed|unsupported-term)$/),
+      });
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "@jeswr/agent-model";
 import type { ChannelBinding } from "../binding.js";
 import { accountId } from "../direct/shared.js";
+import { bodyText } from "../email/bodies.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import type { OriginFetchOptions } from "../origins.js";
 import { AGENT_FOOTER, MASTODON_FOOTER } from "../profiles.js";
@@ -111,7 +112,7 @@ export function createMastodonSend(
     const recipient = message.to && recipients.get(message.to.actor);
     if (!recipient) throw new ChannelParseError("no pinned Mastodon recipient");
     // Only the pinned recipient is a mention. Arbitrary body strings cannot add recipients.
-    const summary = `Agent ${message.kind}: ${canonicalJson(message.body).replaceAll("@", "＠")}`;
+    const summary = bodyText(message).replaceAll("@", "＠");
     const status = `@${recipient}\n${summary}\n${AGENT_FOOTER}`;
     if (Buffer.byteLength(status) > MASTODON_FOOTER.maxBytes)
       throw new ChannelParseError("Mastodon status exceeds byte cap");

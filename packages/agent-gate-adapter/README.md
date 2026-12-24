@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80a) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Gate adapter
 
@@ -13,6 +14,31 @@ shell, filesystem tools and access to this process's state or environment. Apply
 restrictions to any code the assistant can run. The adapter controls its own channel only.
 Launch the stdio server under a dedicated gate OS account through a trusted launcher that
 provides only the stdio streams to the assistant.
+
+## Trust boundary
+
+After provisioning, each party holds keys or access that the others do not have.
+
+| Party | Holds | Can do | Cannot do through the adapter |
+| --- | --- | --- | --- |
+| Assistant | the stdio pipe | read admitted facts, propose an installed operation, read its status | approve, choose a peer or endpoint, change the mandate, read a key |
+| Gate account | the gate key, runtime state and record | release what the mandate permits, present requests, submit answers | sign as the principal |
+| Principal | the owner key, a pinned copy of the gate's public key | sign mandates and answers | edit the record |
+| Peer | its own keys | answer a request the gate sent | reach the assistant without passing the inbound gate |
+
+The approvals folder is shared by the gate and the principal, and neither side trusts its
+contents. Someone who can write to it can delay an approval by removing or withholding
+entries. They cannot forge a request or an answer, because each is signed and names the
+exact action.
+
+The adapter does not protect against:
+
+- an assistant that has another way out, such as a shell, a browser or a second MCP
+  server, or that can reach the gate account's files;
+- whoever controls the gate account or root on that machine;
+- a principal who approves without reading the request;
+- a harmful claim in an admitted fact. Peer text is labelled with its source, and the
+  assistant must still treat it as data.
 
 ## Compile
 
@@ -114,8 +140,9 @@ The assistant sees four tools.
   Refusal messages the engine sends are still handed on. `unknown` carries `interrupted`
   (the adapter stopped while running the proposal and nothing it held could be
   attributed) or `approval-outcome-unknown`: the committed record cannot decide yet,
-  because no saved checkpoint verifies or rows past it exist. Such a status stays linked
-  and is settled once the record is saved.
+  because no saved checkpoint verifies or rows past it exist, or the operation failed after
+  the engine held its action. Such a status stays linked to its hold and is settled once the
+  record is saved. An operation that fails with nothing held stops with `adapter-error`.
   The committed record is the ledger's physical prefix through the checkpoint the runtime
   last saved with its state, verified to end there. Rows past it are never evidence.
 - `recall` returns labelled facts held in gate memory.

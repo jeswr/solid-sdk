@@ -14,8 +14,6 @@ import {
 } from "@jeswr/agent-channels";
 import {
   AccountRecordError,
-  approvalPreview,
-  type OutboxEntry,
   ProposalRefusedError,
   type ProposalRelease,
   proposalApprovalTerms,
@@ -149,10 +147,10 @@ export async function composeDaemon(options: {
   }
 }
 
-/** The approval terms the gate released, without the terms digest the projector fills in. */
-function projectedTerms({ id, intent, validUntil }: ActionProposal) {
+/** The proposal the gate released, without the preview and terms digest the projector fills in. */
+function projectedTerms({ renderedPreview: _preview, intent, ...proposal }: ActionProposal) {
   const { termsDigest: _digest, ...terms } = intent;
-  return { id, intent: terms, validUntil };
+  return { ...proposal, intent: terms };
 }
 
 /** Serial account passes keep shared bindings and durable cursors ordered. */
@@ -169,29 +167,9 @@ export function createDaemon(o: DaemonOptions): Daemon {
       "proposerImplementation requires a gate the daemon opens; pass core to openGate instead",
     );
   const proposerImplementation = o.proposerImplementation && { ...o.proposerImplementation };
-  if (typeof o.bindings !== "object" || o.bindings === null)
-    throw new Error("Missing send bindings for approval previews");
-  const bindings = new Map(Object.entries(o.bindings));
-  /** Rebuild the approval text the executor will require, from the release itself. */
-  async function expectedPreview(
-    entry: OutboxEntry,
-    release: Extract<ProposalRelease, { ok: true }>,
-  ): Promise<string | undefined> {
-    const { intent } = entry.proposal;
-    const binding = bindings.get(intent.binding);
-    if (binding?.id !== intent.binding) return undefined;
-    if (canonicalJson(entry.renderable) !== canonicalJson(release.renderable)) return undefined;
-    const expected = { proposalId: entry.proposal.id, conversation: intent.conversation };
-    const wire = await binding.send.render(release.renderable, binding.carriage, expected);
-    if (
-      wire.bytes !== entry.wire.bytes ||
-      wire.mediaType !== entry.wire.mediaType ||
-      wire.digest !== entry.wireDigest ||
-      entry.wire.digest !== entry.wireDigest
-    )
-      return undefined;
-    return approvalPreview(release.preview, binding, wire, release.renderable);
-  }
+  if (typeof o.executor?.checkEntry !== "function")
+    throw new Error("Missing executor projection check");
+  if (typeof o.enqueue !== "function") throw new Error("Missing executor outbox queue");
   const now = o.now ?? Date.now;
   const timers = o.timers ?? systemTimers;
   const accounts = o.accounts.map((account) => ({ ...account }));
@@ -408,7 +386,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
       let entry: Awaited<ReturnType<DaemonOptions["project"]>>;
       let signed: ReturnType<Gate["release"]> | undefined;
       let audited: ReturnType<Gate["release"]> | undefined;
-      let gateRelease: Extract<ProposalRelease, { ok: true }> | undefined;
+      let gateRelease: Extract<ProposalRelease, { ok: true }>;
       // Private copies: the projector can mutate every object it is handed.
       const draft = structuredClone(proposal);
       let released: ProposalRelease | undefined;
@@ -470,12 +448,12 @@ export function createDaemon(o: DaemonOptions): Daemon {
         throw fatal(new Error("Outbox proposal mismatch"));
       if (entry.proposal.intent.termsDigest !== digestOf(proposalApprovalTerms(entry)))
         throw fatal(new Error("Outbox terms digest mismatch"));
-      // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview
-      // on every channel, including plain channels that carry no signed envelope.
-      const preview =
-        gateRelease && (await expectedPreview(entry, gateRelease).catch(() => undefined));
-      if (preview === undefined || preview !== entry.proposal.renderedPreview) {
-        refused.push({ id: proposal.id, reason: "preview-mismatch" });
+      // CORE-OUT-7: the owner approves the gate's own summary and the exact channel preview on
+      // every channel. The executor checks this with what it sends with. It gets the entry only
+      // after publication below, so it can't send one that was refused here.
+      const checked = await o.executor.checkEntry(entry, gateRelease);
+      if (!checked.ok) {
+        refused.push({ id: proposal.id, reason: checked.reason });
         continue;
       }
       entries.push(entry);
@@ -516,6 +494,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
         termsDigest: digestOf(terms),
         ...task,
       });
+      await o.enqueue(entry);
     }
     return result;
   }

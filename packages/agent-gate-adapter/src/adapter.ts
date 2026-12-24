@@ -831,7 +831,7 @@ export class Adapter {
           return status?.outcome === "go" ? status.receipt.conversation : undefined;
         });
       } catch {
-        return this.saveStatus(id, { id, outcome: "stop", reason: "adapter-error" });
+        return this.failed(id, id, before);
       }
       const conversation = step.conversation ?? id;
       // Persist the proposal-to-action association before any request is published.
@@ -858,18 +858,37 @@ export class Adapter {
         );
       } catch {
         // Messages the gate released and handed on are never reported as stopped.
-        return this.saveStatus(
-          conversation,
-          messages.length > 0
-            ? {
-                id,
-                outcome: "go",
-                receipt: this.receipt(conversation, { messages, delivery: "unresolved" }),
-              }
-            : { id, outcome: "stop", reason: "adapter-error" },
-        );
+        if (messages.length === 0) return this.failed(id, conversation, before, step);
+        return this.saveStatus(conversation, {
+          id,
+          outcome: "go",
+          receipt: this.receipt(conversation, { messages, delivery: "unresolved" }),
+        });
       }
     });
+  }
+
+  /**
+   * A proposal that failed inside the adapter. When the engine still holds an action this step
+   * made, the principal can approve it later, so the status is unknown and follows that hold.
+   */
+  private failed(
+    id: string,
+    conversation: string,
+    before: ReadonlySet<string>,
+    step?: StepResult,
+  ): Outcome {
+    const digest = this.held(before, step)[0];
+    const hold = this.options.runtime
+      .pendingApprovals()
+      .find(({ actionDigest }) => actionDigest === digest);
+    return hold
+      ? this.saveStatus(
+          hold.conversation,
+          { id, outcome: "unknown", reason: "approval-outcome-unknown" },
+          this.linkTo(hold.actionDigest),
+        )
+      : this.saveStatus(conversation, { id, outcome: "stop", reason: "adapter-error" });
   }
 
   status(id: string): Promise<Outcome> {
