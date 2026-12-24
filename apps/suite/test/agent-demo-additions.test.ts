@@ -27,6 +27,17 @@ describe("a task", () => {
     ["Please put eggs and flour on the shopping list", { title: "Buy eggs and flour" }],
     ["Can you add bread to our grocery list?", { title: "Buy bread" }],
     ["Add buy stamps to my shopping list", { title: "Buy stamps" }],
+    ["Add some milk to my shopping list", { title: "Buy some milk" }],
+    ["Add get well card to my shopping list", { title: "Get well card" }],
+    ["Add dates and photo frames to my shopping list", { title: "Buy dates and photo frames" }],
+    ["Add a label maker to my shopping list", { title: "Buy a label maker" }],
+    // These name the task themselves.
+    ["Add a task to add milk to my shopping list", { title: "Add milk to my shopping list" }],
+    [
+      "Add an urgent task to add milk to my shopping list",
+      { title: "Add milk to my shopping list", priority: "high" },
+    ],
+    ["Add a reminder to put milk on the shopping list", { title: "Put milk on the shopping list" }],
     ["Add candles to my shopping list for tomorrow", { title: "Buy candles", start: "2026-12-25" }],
     ["Add a task to calendar the visits", { title: "Calendar the visits" }],
     ["Add buy stamps to my to-do list for tomorrow", { title: "Buy stamps", start: "2026-12-25" }],
@@ -167,7 +178,7 @@ describe("an event", () => {
     ...[
       "Book lunch with Bob on Monday at 1pm",
       "Can you arrange a lunch with Bob on Monday at 1pm?",
-      "Add lunch with Bob on Monday at 1pm",
+      "Book a one hour lunch with Bob on Monday at 1pm",
     ].map((text): [string, Omit<Addition, "kind">] => [
       text,
       {
@@ -752,6 +763,11 @@ it.each([
   "Remind me of the plan",
   "Remind me again tomorrow",
   "Add a note to my shopping list",
+  "Add it to my shopping list",
+  "Add milk to my shopping list and bread to my shopping list",
+  "Add milk to my shopping list for tomorrow or Friday",
+  "Add tea with lemon to the packing list",
+  "Add a coffee with milk to my order for tomorrow",
   "Add sun cream to the packing list",
   "What is on my shopping list?",
   "Book a table for two on Monday at 1pm",

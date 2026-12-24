@@ -116,6 +116,10 @@ describe("what is being written in a conversation", () => {
     expect(withoutChange("Change: make it shorter")).toBe("make it shorter");
     expect(backInBox("First", " ")).toBe("First");
     expect(backInBox("First", "Second")).toBe("First\n\nSecond");
+    // Asked for twice, it is there once.
+    expect(backInBox("First", "First")).toBe("First");
+    expect(backInBox("First", "First\n\nSecond")).toBe("First\n\nSecond");
+    expect(backInBox("First", "First thing")).toBe("First\n\nFirst thing");
   });
 });
 

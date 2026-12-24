@@ -119,6 +119,8 @@ const CHANGE = /^Change:\s*/;
 /** Ask for a change in front of whatever has been typed already. */
 export const asChange = (text: string) => `Change: ${text.replace(CHANGE, "")}`;
 export const withoutChange = (text: string) => text.replace(CHANGE, "");
-/** Put a message that wasn't sent back in the box, above anything written since. */
-export const backInBox = (words: string, text: string) =>
-  text.trim() ? `${words}\n\n${text}` : words;
+/** Put a message back in the box, once, above anything written since. */
+export const backInBox = (words: string, text: string) => {
+  if (!text.trim()) return words;
+  return text === words || text.startsWith(`${words}\n\n`) ? text : `${words}\n\n${text}`;
+};

@@ -432,9 +432,27 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     };
   }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
-  const again = (turn: ConversationTurn) => {
-    work.set((current) => ({ text: backInBox(turn.text, current.text) }));
+  const takeBack = ({ text: words, about: request }: Pick<PendingTurn, "text" | "about">) => {
+    work.set((current) => ({
+      text: backInBox(words, current.text),
+      about: current.about ?? request,
+    }));
     composer.current?.focus();
+  };
+  // "Change: make it shorter" stays about the draft that it was about.
+  const again = ({ text: words, refersToProposal: [ref] }: ConversationTurn) =>
+    takeBack({ text: words, about: ref ? requests.find(ref)?.proposal : undefined });
+  const discard = (turn: PendingTurn) => {
+    work.set((current) => ({
+      pending: current.pending.filter(({ key }) => key !== turn.key),
+    }));
+    takeBack(turn);
+  };
+  const recall = () => {
+    const last = unsent.at(-1);
+    if (last) return last.failed ? discard(last) : takeBack(last);
+    const sent = turns.findLast(({ role }) => role === "owner");
+    if (sent) again(sent);
   };
   const waiting = latest?.role === "owner" && unsent.length === 0;
   const stopped = status.state === "stopped";
@@ -587,14 +605,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
               }));
               void save(turn);
             }}
-            discard={(turn) => {
-              work.set((current) => ({
-                pending: current.pending.filter(({ key }) => key !== turn.key),
-                text: backInBox(turn.text, current.text),
-                about: current.about ?? turn.about,
-              }));
-              composer.current?.focus();
-            }}
+            discard={discard}
             again={again}
           />
         ) : (
@@ -627,10 +638,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
               composer.current?.focus();
             }}
             send={() => send()}
-            recall={() => {
-              const last = turns.findLast(({ role }) => role === "owner");
-              if (last) again(last);
-            }}
+            recall={recall}
             stop={() => setStopRequest((count) => count + 1)}
           />
         )}
