@@ -1439,6 +1439,9 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-card-meta {
     padding-block: 8px 12px;
   }
+  .notes-find .docs-checkbox {
+    min-height: 44px;
+  }
   .notes-chip:is(a) {
     min-height: 28px;
   }
