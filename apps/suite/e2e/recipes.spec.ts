@@ -143,12 +143,13 @@ const dishes = (page: Page, name: string) => day(page, name).locator(".recipes-d
 async function plan(page: Page, on: string, recipe: string, meal?: string) {
   await page.getByRole("button", { name: new RegExp(`^Add a meal on ${on}`) }).click();
   const picker = page.getByRole("dialog", { name: new RegExp(`^${on}`) });
-  if (meal) await picker.getByRole("radio", { name: meal }).click();
+  if (meal) await picker.getByText(meal, { exact: true }).click();
   await picker.getByRole("button", { name: recipe }).click();
   await expect(picker).toBeHidden();
   await saved(page);
 }
-const undo = (page: Page) => page.getByRole("button", { name: "Undo", exact: true }).last().click();
+/** The newest message comes first. */
+const undo = (page: Page) => page.getByRole("button", { name: "Undo", exact: true }).first().click();
 
 test("plans a week, moves a meal beside another and undoes it", async ({ page }) => {
   await open(page, "/recipes?view=plan");
@@ -396,7 +397,7 @@ test("shops without a connection, and saves it once there is one", async ({ page
   await expect(page.getByText(/waiting to be saved/)).toHaveCount(0);
   await page.reload();
   await expect(item(page, "2 pints milk")).toBeChecked();
-  await expect(item(page, "Ice")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Ice", exact: true })).toBeVisible();
 });
 
 test("adds a recipe that isn't planned to the shopping list, for as many as wanted", async ({
@@ -405,14 +406,14 @@ test("adds a recipe that isn't planned to the shopping list, for as many as want
   await open(page);
   await addRecipe(page, "Carrot soup", "200 g carrots");
   await page.getByRole("button", { name: "Make more", exact: true }).click();
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Shopping list" }).click();
+  await page.locator(".recipes-app").getByRole("button", { name: "Shopping list" }).click();
   await expect(item(page, "300 g carrots")).toBeVisible();
   await checkPage(page);
   await page.getByRole("button", { name: "Add to shopping list" }).click();
   await expect(page.getByText("Added Carrot soup to your shopping list")).toBeVisible();
   await page.getByRole("button", { name: "Open this week's list" }).click();
-  await expect(item(page, /g carrots/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Add an item" })).toBeVisible();
+  await expect(item(page, "300 g carrots")).toBeVisible();
   const meals = page.getByRole("button", { name: /^Meals: / });
   if (await meals.isVisible()) await meals.click();
   await expect(page.getByText("Not in the meal plan")).toBeVisible();
@@ -449,11 +450,13 @@ test("keeps notes with a recipe: on its page, in the form, at the end of cooking
   await expect(page.getByRole("button", { name: "Edit notes" })).toBeFocused();
   await page.getByRole("button", { name: "Start cooking" }).click();
   await page.getByRole("button", { name: "Next step" }).click();
+  await page.keyboard.press("ArrowRight");
   const last = page.getByRole("textbox", { name: "Anything to remember for next time?" });
   await expect(last).toHaveValue("Less salt");
   await last.fill("Less salt\nMore dill");
+  // The arrow keys belong to the text here, not to the steps.
   await last.press("ArrowLeft");
-  await expect(page.getByText(/^Step 2 of 2/)).toBeVisible();
+  await expect(last).toBeFocused();
   await checkPage(page);
   await page.getByRole("button", { name: "Finish" }).click();
   await expect(region.getByText(/Less salt\s+More dill/)).toBeVisible();
@@ -473,6 +476,7 @@ test("keeps notes with a recipe: on its page, in the form, at the end of cooking
   await page.getByRole("button", { name: "Edit notes" }).click();
   await notes.fill("Halve it");
   await page.getByRole("link", { name: "All recipes" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Recipes" })).toBeVisible();
   await page.goBack();
   await expect(region.getByText("Halve it")).toBeVisible();
 });
@@ -597,6 +601,7 @@ test("shares a recipe with its picture, says so on its page, and Undo keeps it s
       .locator("input[type=file]:not([capture])")
       .setInputFiles({ name: "soup.png", mimeType: "image/png", buffer: PHOTO });
   await form.getByLabel("Name", { exact: true }).fill("Leek soup");
+  await form.getByLabel("Notes", { exact: true }).fill("Sam prefers it thick");
   await photo();
   await form.getByRole("button", { name: "Save recipe" }).click();
   await expect(form).toBeHidden();

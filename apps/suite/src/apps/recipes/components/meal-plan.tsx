@@ -1,12 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  DAYS,
-  type Day,
-  MEALS,
-  type MealPlanOperation,
-  type MealSlot,
-} from "@jeswr/solid-recipe";
+import { DAYS, type Day, MEALS, type MealPlanOperation, type MealSlot } from "@jeswr/solid-recipe";
 import {
   Button,
   DropdownMenu,

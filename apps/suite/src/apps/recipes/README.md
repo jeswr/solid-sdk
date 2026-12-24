@@ -16,8 +16,12 @@ pod uses.
 - `state/recipe-state.ts`: paints changes at once and saves them one at a time. A failed change
   is dropped and the rest are recomputed from what the pod confirmed.
 - `state/device.ts`: what belongs to this device and not the pod, kept per account in
-  localStorage and removed on signing out: shopping ticks and choices, cooking progress, timers,
-  units, and whether to load web pictures.
+  localStorage and removed on signing out: a copy of the shopping list, ticks for a single recipe,
+  cooking progress, timers, units, and whether to load web pictures.
+- `state/shopping-state.ts`: the one shopping list, kept in the pod. A change shows at once, waits
+  in localStorage under `recipes:list-changes:`, and goes to the pod with the others made in the
+  same moment. It is tried again when the connection comes back, also after a reload or after
+  signing out and in. On storage that can't hold a list it stays on the device, and says so.
 - `state/pictures.ts`: pictures in the pod show by themselves. Pictures on other websites are
   fetched, without credentials or a referrer, only after the person chooses "Load pictures" or
   "Save a copy of the picture to my pod".
@@ -28,12 +32,26 @@ pod uses.
 - `lib/shared-recipe.ts` and `components/shared-recipe.tsx`: a recipe in someone else's pod, to cook
   from and copy. `/recipes/view` shows it without an account; with one, it opens in Recipes, which
   keeps a list of them on this device.
-- `lib/shopping.ts`: which meals to shop for, and "Send to Tasks", which adds tasks to a project
+- `lib/meals.ts`: a week's dishes in the order they are eaten, today's, and how to undo a change.
+- `components/recipe-notes.tsx`: a person's notes on a recipe, on its page and after cooking.
+- `lib/shopping.ts`: which meals to shop for, the lines of a week's list, and "Send to Tasks", which adds tasks to a project
   called Shopping through the Tasks store and skips items already open there.
 
 ## Behaviour to keep
 
-- One recipe per day: that is the stored meal plan. Moving a meal onto a planned day swaps them.
+- A day has breakfast, lunch and dinner, each with up to ten recipes. Dinner is the usual one: other
+  meals show only once they are planned, so a plain week stays short. A moved dish keeps its meal
+  and joins what is there. Nothing is ever swapped or replaced unless the person asks.
+- Changes to a plan are merged with what another device planned meanwhile.
+- "Copy last week" is offered only for an empty week.
+- Something typed into the shopping list is there in every week until it is ticked and cleared. A
+  tick on something the meals need belongs to that week and amount, so needing more shows it
+  again. When the same thing is typed and needed, both lines stay and the typed one says so.
+- A recipe can be put on this week's list without being planned. It is counted with the meals.
+- Ticking never waits for the pod and is never refused offline. What isn't saved yet is said.
+- Opening the list writes nothing. Ticks of weeks older than twelve go along with the next change.
+- Notes are part of the recipe, so anyone it is shared with can read them, and the Share dialog
+  and the notes say so. A copy of someone else's recipe leaves their notes out.
 - Deleting a recipe happens at once and offers Undo. It names the days it was planned for, clears
   them, and removes its picture once no other recipe uses it. A duplicate shares the picture.
 - Importing from a link happens on a click and tells the person plainly when the site refuses;
@@ -50,7 +68,9 @@ pod uses.
   and the message says so.
 - A recipe in another pod is read without the reader's account until they agree, and is untrusted:
   its size is bounded, and links and pictures must be `http(s)`.
-- Recipes that are open stay usable offline. Saving waits for a connection.
+- Recipes that are open stay usable offline. Saving waits for a connection, except for the
+  shopping list.
 
 `test/recipes*` covers `lib`, `state` and the main journeys; `e2e/recipes.spec.ts` drives them
 in a browser on a phone and a desktop, with axe checks.
+`e2e/live/recipes-shopping.spec.ts` fills one list from two devices on a real server.

@@ -176,6 +176,9 @@ function Workspace() {
   const openedCooking = useRef(false);
   /** The recipe that was just deleted here, until the address has caught up. */
   const [deleted, setDeleted] = useState<string>();
+  useEffect(() => {
+    if (!route.recipe) setDeleted(undefined);
+  }, [route.recipe]);
   const { remove, copy } = useUndo(actions, go);
   useAlarms();
   usePagePosition(route, status === "ready");
