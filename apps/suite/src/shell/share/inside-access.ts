@@ -29,6 +29,8 @@ export interface InsideOptions {
   signal?: AbortSignal;
   /** Items checked per call. */
   limit?: number;
+  /** Change these items only, opening just the folders on the way to them. */
+  places?: readonly string[];
   from?: InsideAccess["next"];
 }
 /** Items looked at before the walk stops and offers to go on (each costs a few requests). */
@@ -39,7 +41,7 @@ export async function clearInside(
   folders: readonly string[],
   agent: AgentRef,
   session: InsideSession,
-  { signal, limit = INSIDE_LIMIT, from }: InsideOptions = {},
+  { signal, limit = INSIDE_LIMIT, places, from }: InsideOptions = {},
 ): Promise<InsideAccess> {
   const changed = new Set<string>();
   const remaining = new Set<string>();
@@ -54,6 +56,7 @@ export async function clearInside(
       root: session.storageUrl,
       maxResources: limit,
       ...(signal ? { signal } : {}),
+      ...(places ? { places } : {}),
       ...(from?.folder === folder ? { resumeFrom: from.cursor } : {}),
     });
     for (const url of result.removed) changed.add(url);

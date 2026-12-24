@@ -274,11 +274,13 @@ export async function loadPermissions(
     }
     let current: string | undefined = visit.url;
     let endpoint = visit.url;
+    let own: string | undefined;
     try {
       let found = false;
       while (current) {
         if (current !== visit.url) headers = (await inspect(current)).headers;
         endpoint = aclLink(headers, current) ?? `${current}.acl`;
+        own ??= endpoint;
         if (acpHeaders(headers) && !aclLink(headers, current)) throw new UnsupportedAccessError();
         let document: Awaited<ReturnType<typeof readResource>>;
         try {
@@ -362,6 +364,7 @@ export async function loadPermissions(
           policy,
           system,
           ...(options.implementation ? { implementation: options.implementation } : {}),
+          document: own as string,
           inherited,
           ...(inherited ? { inheritedFrom: current } : {}),
           records: recordsFrom(document.dataset),
