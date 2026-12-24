@@ -46,6 +46,9 @@ const newCard = (page: Page) =>
     .getByRole("link", { name: "New card", exact: true })
     .or(page.getByRole("button", { name: "New card", exact: true }))
     .filter({ visible: true });
+/** A kind of card: in the sidebar of a wide screen, a chip on a smaller one. */
+const kind = (page: Page, name: string | RegExp) =>
+  page.getByRole("link", { name }).or(page.getByRole("button", { name })).filter({ visible: true });
 /** Adds a card as a person would, and waits for it in the list. */
 async function addCard(page: Page, kind: string, fields: Record<string, string>) {
   await newCard(page).click();
@@ -291,9 +294,9 @@ test("draws a card's code without a connection once the card has been opened", a
   await context.setOffline(false);
 });
 test("filters by kind and puts a renewal in Tasks", async ({ page }) => {
-  await page.getByRole("link", { name: "Memberships 3" }).click();
+  await kind(page, "Memberships 3").click();
   await expect(page.locator("article")).toHaveCount(3);
-  await page.getByRole("link", { name: "All cards 9" }).click();
+  await kind(page, /^All( cards)? 9$/).click();
   await page.getByRole("button", { name: /^Travel insurance expires in/ }).click();
   const detail = page.getByRole("dialog", { name: "Travel insurance", exact: true });
   await detail.getByRole("button", { name: "Remind me to renew" }).click();
@@ -507,11 +510,15 @@ test("finds one card among forty by its kind and by a word, on a phone and besid
 }) => {
   test.slow();
   await page.setViewportSize({ width: 375, height: 812 });
-  for (let at = 1; at <= 31; at++)
+  for (let at = 1; at <= 31; at++) {
     await addCard(page, "Loyalty card", {
       Shop: `Shop ${String(at).padStart(2, "0")}`,
       "Card number": `55500010${String(at).padStart(2, "0")}`,
     });
+    // The message lies over the round button, so it is put away as a person would.
+    await page.getByRole("button", { name: "Close toast" }).first().click();
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  }
   await expect(page.locator("[data-card]")).toHaveCount(40);
   // The kinds are chips on a phone, and Back takes the choice back.
   await page.getByRole("button", { name: "Travel 1" }).click();

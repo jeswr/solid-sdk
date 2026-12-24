@@ -376,19 +376,17 @@ export function CategoriesScreen() {
               ]}
             />
           ) : (
-            <>
-              <MoneySelect
-                label="Move them to"
-                value={replacement}
-                onChange={setReplacement}
-                options={[
-                  { value: "none", label: "Choose a category" },
-                  ...money.categories
-                    .filter((c) => c.id !== dialog.id)
-                    .map((c) => ({ value: c.id, label: c.label })),
-                ]}
-              />
-            </>
+            <MoneySelect
+              label="Move them to"
+              value={replacement}
+              onChange={setReplacement}
+              options={[
+                { value: "none", label: "Choose a category" },
+                ...money.categories
+                  .filter((c) => c.id !== dialog.id)
+                  .map((c) => ({ value: c.id, label: c.label })),
+              ]}
+            />
           )}
           {error && <p role="alert">{error}</p>}
           <Button

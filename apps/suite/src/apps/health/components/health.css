@@ -1836,7 +1836,7 @@ section > .hlt-records {
 
 /* The page's main action: in the heading on a wide screen, a round button on a small one. */
 @media (max-width: 1023px) {
-  .hlt-main-action {
+  .hlt-main-action.hlt-main-action {
     position: fixed;
     right: var(--space-4);
     bottom: var(--space-4);
@@ -1868,7 +1868,7 @@ section > .hlt-records {
   }
 }
 @media (max-width: 767px) {
-  .hlt-main-action {
+  .hlt-main-action.hlt-main-action {
     bottom: calc(64px + var(--space-4) + env(safe-area-inset-bottom));
   }
   /* The day above its month: six dates don't fit side by side. */

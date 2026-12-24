@@ -543,7 +543,9 @@ export function BudgetScreen() {
             const retained = budget.envelopes.filter(
               (row) =>
                 incomeIds.has(row.categoryId) ||
-                !state.categories.some((category) => category.id === row.categoryId),
+                // One that is gone is listed only while there is still money to see under it.
+                ((row.assigned || row.activity || row.rollover || row.available) &&
+                  !state.categories.some((category) => category.id === row.categoryId)),
             );
             const single = roots.filter((root) => !root.children.length);
             const groups: Group[] = [

@@ -152,7 +152,8 @@ test("a dose logged late is noted at its own time, skipped and undone on the med
   await expect(today).toContainText("Taken at 8:00");
   const undo = today.getByRole("button", { name: "Undo Sun 1 Nov", exact: true });
   await expect(undo).toBeFocused();
-  await undo.click();
+  // By keyboard: a second tap within 0.4 s counts as half of a double tap and is dropped.
+  await undo.press("Enter");
   await today.getByRole("button", { name: "Skip, Sun 1 Nov", exact: true }).click();
   await expect(today).toContainText("Skipped");
   await accessible(page);
@@ -207,7 +208,9 @@ test("a meal and a symptom start where typing starts", async ({ page }) => {
   await symptom.getByLabel("Symptom", { exact: true }).selectOption({ label: "Headache" });
   await symptom.getByRole("button", { name: "Save symptom", exact: true }).click();
   await expect(symptom).toBeHidden();
-  await expect(page.getByRole("heading", { level: 3, name: "Lentil soup" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 3, name: "Lentil soup", exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { level: 3, name: /^Headache$/i }).first()).toBeVisible();
 });
 

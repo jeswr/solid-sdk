@@ -1431,6 +1431,24 @@ it("gives removed categories unique assignment names", async () => {
   expect(removed).toHaveLength(2);
   expect(new Set(removed.map((input) => input.getAttribute("aria-label"))).size).toBe(2);
 });
+it("doesn't list a removed category with no money left under it", async () => {
+  const f = await setup();
+  await saveBudgetAssignments(
+    f.session,
+    money.today.slice(0, 7),
+    [
+      {
+        categoryId: `${f.session.storageUrl}money/categories.ttl#merged`,
+        amount: budgetAmount("GBP", "0"),
+      },
+    ],
+    [],
+  );
+  await act(() => money.refresh());
+  await screen(f, h(BudgetScreen));
+  expect(f.app.host.textContent).not.toContain("Removed category");
+  expect(f.app.host.textContent).not.toContain("Other and removed categories");
+});
 it("shows retained income-category assignments so they can be cleared", async () => {
   const f = await setup();
   const month = money.today.slice(0, 7);
