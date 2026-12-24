@@ -19,6 +19,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { LayoutGrid, Plus, Presentation } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   useCallback,
@@ -105,6 +106,14 @@ function Boards({ session }: { session: PodSession }) {
     showInAddress(id, how);
     setQuery(searchInAddress());
   }, []);
+  // A link followed on this page, such as a search result, changes only the address.
+  const linked = useSearchParams()?.get("board") ?? null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read the address again when it changes
+  useEffect(() => {
+    if (typeof location === "undefined") return;
+    setSelected(boardInAddress());
+    setQuery(searchInAddress());
+  }, [linked]);
   useEffect(() => {
     if (typeof addEventListener === "undefined") return;
     const back = () => {

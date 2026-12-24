@@ -84,6 +84,7 @@ vi.mock("@jeswr/suite-ui", () =>
     ["toast", notices],
   ]),
 );
+vi.mock("next/navigation", () => ({ useSearchParams: () => null }));
 vi.mock("@/shell/app-frame", () => ({
   AppFrame: "app-frame",
   AppHeading: "h1",

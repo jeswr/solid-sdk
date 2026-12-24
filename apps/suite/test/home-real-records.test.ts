@@ -232,6 +232,7 @@ it("opens a board and a recipe themselves, not the front page of their app", asy
   const types = {
     "whiteboards/plan.ttl": "<https://jeswr.org/ns/drawing#Scene>",
     "recipes/soup.ttl": "schema:Recipe",
+    "recipes/week.ttl": "<https://jeswr.org/ns/recipe#MealPlan>",
   };
   const pod = createDemoPod({
     root: DEMO_ROOT,
@@ -253,6 +254,7 @@ it("opens a board and a recipe themselves, not the front page of their app", asy
     new Set([
       `/whiteboard?${new URLSearchParams({ board: `${DEMO_ROOT}whiteboards/plan.ttl` })}`,
       `/recipes?recipe=${encodeRef(`${DEMO_ROOT}recipes/soup.ttl`)}`,
+      "/recipes?view=plan",
     ]),
   );
 });

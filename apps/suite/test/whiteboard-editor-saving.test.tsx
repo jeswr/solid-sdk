@@ -33,6 +33,8 @@ vi.mock("../src/apps/whiteboard/lib/repository", async (original) => ({
   ...(await original<typeof import("../src/apps/whiteboard/lib/repository")>()),
   openWhiteboards: async () => pod,
 }));
+const route = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.search) }));
 vi.mock("@/shell/app-frame", async () => {
   const { createElement } = await import("react");
   type Children = { children?: import("react").ReactNode };
@@ -63,6 +65,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   connection.state = "online";
+  route.search = "";
   window.history.replaceState(null, "", "/");
 });
 
@@ -289,6 +292,27 @@ it("opens the board in the address, follows Back, and says when a board is gone"
   expect(location.search).toBe("");
   expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
   expect(pod.read).not.toHaveBeenCalled();
+});
+
+it("opens another board, or the list, when a link is followed while a board is open", async () => {
+  const plan = stored("Plan", emptyScene());
+  const sketch = stored("Sketch", addElement(emptyScene(), rectangle(0, 0, 10, 10)));
+  pod.list.mockResolvedValue([plan, sketch]);
+  const { rerender } = render(<WhiteboardApp />);
+  await act(async () => {});
+  // The router changes the address without a popstate, then reports it.
+  const follow = async (search: string) => {
+    history.pushState(null, "", `/${search}`);
+    route.search = search;
+    await act(async () => rerender(<WhiteboardApp />));
+  };
+  await follow(`?board=${encodeURIComponent(plan.id)}`);
+  expect(canvas()).toBeTruthy();
+  expect(shapes()).toBe(0);
+  await follow(`?board=${encodeURIComponent(sketch.id)}`);
+  expect(shapes()).toBe(1);
+  await follow("");
+  expect(screen.getByRole("heading", { name: "Whiteboards" })).toBeTruthy();
 });
 
 it("opens a linked board the list leaves out, and tells a missing one from one it can't read", async () => {

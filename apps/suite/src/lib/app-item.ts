@@ -24,7 +24,7 @@ const fileName = (url: string) => url.slice(url.lastIndexOf("/") + 1);
 
 /**
  * The page for an item, by its place in the pod. Links, search and Home all use this, so an item
- * opens the same way from each. Every app opens at its own list when it can't find the item.
+ * opens the same way from each. An app that can't find the item says so, or opens at its list.
  * Undefined for Drive's files, an app's own folder and anything outside the apps' folders.
  */
 export function appItemPage(iri: string, storageUrl: string): AppItemPage | undefined {
@@ -50,7 +50,10 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "media":
       return direct ? page(query("/media/item", "ref", url)) : page();
     case "money":
-      return section === "accounts" && item ? page(`/money/a/${encodeRef(iri)}`) : page();
+      // An account is known by its whole address, so a link to only its file opens Money.
+      return section === "accounts" && iri.includes("#")
+        ? page(`/money/a/${encodeRef(iri)}`)
+        : page();
     case "photos":
       return section === "albums"
         ? page(`/photos/a/${encodeRef(url)}`)

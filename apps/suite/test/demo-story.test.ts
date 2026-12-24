@@ -7,6 +7,7 @@ import { buildDemoStory } from "../src/lib/demo-pod/story";
 import { LINKS, PEOPLE, storyDates } from "../src/lib/demo-pod/story/facts";
 import { peopleProfile } from "../src/lib/demo-pod/story/people";
 import { suitePageFor } from "../src/lib/pod-links";
+import { encodeRef } from "../src/lib/refs";
 
 const text = ({ body }: DemoPodSnapshot["resources"][number][1]) => new TextDecoder().decode(body);
 /** The targets of every chip in a stored item: message text, task descriptions, document HTML. */
@@ -117,6 +118,9 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
     ["trips/reservations/r1", "/trips?booking=r1"],
     ["journal/e1.ttl#it", "/journal?entry=e1.ttl"],
     ["whiteboards/", "/whiteboard"],
+    // Money knows an account by its whole address.
+    ["money/accounts/a.ttl#it", `/money/a/${encodeRef(`${DEMO_ROOT}money/accounts/a.ttl#it`)}`],
+    ["money/accounts/a.ttl", "/money"],
     ["recipes/", "/recipes"],
   ] as const)
     expect(inPod(path)).toBe(href);

@@ -115,7 +115,7 @@ export function nameFromUrl(value: string): string {
 }
 
 const CIVIL_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const MEAL_PLAN = "https://jeswr.org/ns/recipe#MealPlan";
+export const MEAL_PLAN = "https://jeswr.org/ns/recipe#MealPlan";
 
 /** A record's own name, or what it is and its day, so a card never shows a generated file name. */
 export function recordTitle(

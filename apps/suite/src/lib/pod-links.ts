@@ -43,7 +43,7 @@ export function suitePageFor(ref: ChipRef, storageUrl: string): string | undefin
     if (!section) return app === "whiteboards" ? "/whiteboard" : `/${app}`;
     // The app's own records; anything else kept there is an ordinary file.
     if (url.endsWith(".ttl") || (NAMED_BY_POD.has(app) && /\/[^/.]+$/u.test(url)))
-      return appItemPage(url, storageUrl)?.href;
+      return appItemPage(ref.iri, storageUrl)?.href;
   }
   // A published page is for the web, and its own address shows it. The demo has no web address.
   if (app === "public" && section === "sites" && item && !isDemoAddress(url)) return undefined;

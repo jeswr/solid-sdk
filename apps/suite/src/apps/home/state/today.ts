@@ -11,7 +11,7 @@ import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { localDayKey } from "@/apps/tasks/lib/views/days";
 import { appItemPage } from "@/lib/app-item";
 import { encodeRef } from "@/lib/refs";
-import { type DomainItem, isWorkbookIndex } from "../lib/model/discovery";
+import { type DomainItem, isWorkbookIndex, MEAL_PLAN } from "../lib/model/discovery";
 import { subjectOf } from "../lib/model/rdf";
 import { itemHref } from "./presentation";
 
@@ -204,6 +204,9 @@ export function openIn(item: DomainItem, storageUrl: string) {
  * app lists what is in its own folder, so a record kept elsewhere stays on Home's page.
  */
 function resumeIn(item: DomainItem, storageUrl: string) {
+  // A week's plan is not a recipe: Recipes shows it on its own page, wherever it is kept.
+  if (subjectOf(item.dataset, item.subject).types.includes(MEAL_PLAN))
+    return { app: "recipes" as const, href: "/recipes?view=plan" };
   const found = openIn(item, storageUrl);
   const app = found.app === "home" ? item.dataType?.app : undefined;
   const page = app && appItemPage(item.url, storageUrl);
