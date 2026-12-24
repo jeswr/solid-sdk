@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { Deck } from "@jeswr/solid-slides";
+import { type Deck, slidePictures } from "@jeswr/solid-slides";
 import { toast } from "@jeswr/suite-ui";
 import { useRef, useState } from "react";
 import { copyPictures, picturesToCopy } from "../lib/copy";
@@ -21,11 +21,7 @@ export function useCopyDeck() {
     try {
       const name = deck.name.trim() || UNTITLED;
       const now = new Date();
-      const pictures = picturesToCopy(
-        slides.session,
-        url,
-        deck.slides.map((slide) => slide.image),
-      );
+      const pictures = picturesToCopy(slides.session, url, deck.slides.flatMap(slidePictures));
       const to = slides.store.add({ ...deck, name: `${name} (copy)`, created: now, modified: now });
       if (pictures.length) toast.info("Copying the pictures too. This can take a moment.");
       const left = pictures.length ? await copyPictures(slides, url, to, pictures) : 0;

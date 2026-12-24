@@ -39,9 +39,11 @@ import {
   Redo2,
   Strikethrough,
   Table2,
+  Type,
   Undo2,
 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { Shape } from "../lib/objects";
 import {
   insertTable,
   linkAddress,
@@ -53,8 +55,10 @@ import {
   textStyle,
 } from "../lib/text/formatting";
 import type { SlideActions } from "./filmstrip";
+import { ObjectTools, ShapeTool } from "./object-tools";
 import { shortcutKeys } from "./shortcut-keys";
 import { LayoutChoices, ThemeChoices } from "./slide-choices";
+import type { ObjectEditing } from "./use-objects";
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
 const keepCursor = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -383,6 +387,12 @@ export function EditorToolbar({
   onLinkPicture,
   onMarkdown,
   actions,
+  onTextBox,
+  onShape,
+  editing,
+  describing,
+  setDescribing,
+  onReplacePicture,
 }: {
   deck: Deck;
   slide: Slide | undefined;
@@ -400,7 +410,20 @@ export function EditorToolbar({
   onLinkPicture: () => void;
   onMarkdown: () => void;
   actions: SlideActions;
+  onTextBox: () => void;
+  onShape: (shape: Shape) => void;
+  /** What is chosen on the slide; the toolbar's tools are for that. */
+  editing: ObjectEditing;
+  describing: boolean;
+  setDescribing: (open: boolean) => void;
+  onReplacePicture: () => void;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const some = editing.chosen.length > 0;
+  // On a phone the tools for what is chosen come first in a row that may have been scrolled on.
+  useEffect(() => {
+    if (some && bar.current) bar.current.scrollLeft = 0;
+  }, [some]);
   const [open, setOpen] = useState<"new" | "layout" | "theme">();
   const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
     setOpen(next ? name : undefined);
@@ -413,7 +436,7 @@ export function EditorToolbar({
     run?.();
   };
   return (
-    <div className="sld-toolbar" role="toolbar" aria-label="Editing">
+    <div ref={bar} className="sld-toolbar" role="toolbar" aria-label="Editing">
       <Tool
         label="Undo"
         keys="Ctrl Z"
@@ -515,9 +538,36 @@ export function EditorToolbar({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <TableTool editor={editor} />
+      <Button
+        variant="ghost"
+        size="sm"
+        className="sld-tool"
+        disabled={!slide}
+        onMouseDown={keepCursor}
+        onClick={onTextBox}
+      >
+        <Type aria-hidden="true" size={18} />
+        <span className="sld-tool-label">Text box</span>
+      </Button>
+      <ShapeTool disabled={!slide} onChoose={onShape} />
+      {!some && <TableTool editor={editor} />}
       <Separator orientation="vertical" className="sld-divide" />
-      <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      {some ? (
+        <div className="sld-object-tools">
+          <ObjectTools
+            editing={editing}
+            theme={deck.theme}
+            describing={describing}
+            setDescribing={setDescribing}
+            onReplace={onReplacePicture}
+          />
+          {editing.writing && (
+            <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+          )}
+        </div>
+      ) : (
+        <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      )}
       <Separator orientation="vertical" className="sld-divide" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

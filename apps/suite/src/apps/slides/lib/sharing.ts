@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
-import { type Deck, isUploadedTo } from "@jeswr/solid-slides";
+import { type Deck, isUploadedTo, slidePictures } from "@jeswr/solid-slides";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
 import type { SharingAdapter, SharingState } from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
@@ -98,25 +98,21 @@ export class DeckSharingAdapter extends DependentSharingAdapter {
     this.unsettled.set(key, left);
   }
 }
-/** The files in the signed-in pod that a deck's slides link to, each listed once, in slide order. */
-function linkedFiles(deck: Deck, storageUrl: string, field: "image" | "drawing"): string[] {
-  return [
-    ...new Set(
-      deck.slides.flatMap((slide) => {
-        const url = slide[field];
-        return url && isWithinPodScope(storageUrl, url) ? [url] : [];
-      }),
-    ),
-  ];
-}
+/** Those of these files that are in the signed-in pod, each listed once. */
+const linkedFiles = (storageUrl: string, urls: readonly string[]): string[] => [
+  ...new Set(urls.filter((url) => isWithinPodScope(storageUrl, url))),
+];
 /** The images in the signed-in pod that a deck's slides show, each listed once, in slide order. */
 export function deckImages(deck: Deck, storageUrl: string): string[] {
-  return linkedFiles(deck, storageUrl, "image");
+  return linkedFiles(storageUrl, deck.slides.flatMap(slidePictures));
 }
 /**
  * The drawings in the signed-in pod that a deck's slides link to, each listed once. Sharing the
  * deck does not share them, so the share dialog names them.
  */
 export function deckDrawings(deck: Deck, storageUrl: string): string[] {
-  return linkedFiles(deck, storageUrl, "drawing");
+  return linkedFiles(
+    storageUrl,
+    deck.slides.flatMap(({ drawing }) => drawing || []),
+  );
 }

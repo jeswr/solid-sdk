@@ -11,6 +11,7 @@ import {
   type DeckRepository,
   DeckVersionError,
   decodeDeck,
+  movePictures,
   renumber,
   type StoredDeck,
   serializeDeck,
@@ -339,10 +340,7 @@ export class SlidesStore {
     if (!deck || !copies.size) return;
     this.apply(url, {
       ...deck,
-      slides: deck.slides.map((slide) => ({
-        ...slide,
-        ...(slide.image ? { image: copies.get(slide.image) ?? slide.image } : {}),
-      })),
+      slides: deck.slides.map((slide) => movePictures(slide, copies)),
     });
   }
   canUndoEdit(url: string): boolean {
