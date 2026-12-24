@@ -182,7 +182,6 @@ it("renews the copy by itself, shows it on a visit offline, and reads again once
     displayName: "Reader",
     fetch: (input, init) => (connected ? pod.fetch(input, init) : lost(input, init)),
     subscribe: pod.subscribe,
-    reset: async () => {},
   });
   let threads: ReturnType<typeof useThreads>;
   let context: ReturnType<typeof useMail>;
