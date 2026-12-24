@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FormChangedError, type StoredForm } from "../src/apps/forms/lib/data/store";
 import { newForm } from "../src/apps/forms/lib/questions";
 import { AUTOSAVE_MS, FormDraft } from "../src/apps/forms/state/autosave";
+import type { Unsaved } from "../src/shell/lib/unsaved";
 
 const URL_ = "https://pod.example/forms/a.ttl";
 const at = (label: string, etag = label): StoredForm => ({
@@ -128,4 +129,40 @@ it("needs nobody to be told about a save", async () => {
   draft.change(at("b").model);
   await draft.flush();
   expect(draft.getState().status).toBe("saved");
+});
+it("says so when the last words can't be saved after the page has closed", async () => {
+  const fails: (Error | undefined)[] = [new Error("offline"), new Error("offline"), undefined];
+  const { draft, change, saved } = setup(async (_stored, model) => {
+    const failure = fails.shift();
+    if (failure) throw failure;
+    return at(model.label as string);
+  });
+  const lost: Unsaved[] = [];
+  const tell = (unsaved: Unsaved) => lost.push(unsaved);
+  change("  Tea ");
+  await draft.leave(tell);
+  expect(lost).toEqual([{ app: "Forms", what: "form Tea", retry: expect.any(Function) }]);
+  expect(await lost[0]?.retry?.()).toMatchObject({ what: "form Tea" });
+  expect(await lost[0]?.retry?.()).toBeUndefined();
+  expect(saved).toHaveBeenCalledOnce();
+  await draft.leave(tell);
+  expect(lost).toHaveLength(1);
+});
+it("doesn't replace another version from a closed page, and leaves an open page to say so", async () => {
+  const { draft, change, spy } = setup(async () => {
+    throw new FormChangedError(at("theirs", "v2"));
+  });
+  const tell = vi.fn();
+  change("");
+  await draft.leave(tell);
+  expect(tell).toHaveBeenCalledExactlyOnceWith({
+    app: "Forms",
+    what: "form without a name",
+    changed: true,
+  });
+  // Opened again by the time the answer came: the page asks which version to keep.
+  draft.subscribe(() => {});
+  await draft.leave(tell);
+  expect(tell).toHaveBeenCalledOnce();
+  expect(spy).toHaveBeenCalledOnce();
 });

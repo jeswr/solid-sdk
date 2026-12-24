@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import type { Unsaved } from "@/shell/lib/unsaved";
 import { FormChangedError, type FormsStore, type StoredForm } from "../lib/data/store";
 import type { FormModel } from "../lib/questions";
 
@@ -64,6 +65,28 @@ export class FormDraft {
       this.closing = false;
     });
     return this.running;
+  }
+  /**
+   * The page that shows this draft has closed: save the last words, and `tell` of them if they
+   * can't be saved and the form isn't on screen again by then.
+   */
+  async leave(tell: (unsaved: Unsaved) => void): Promise<void> {
+    await this.flush(true);
+    const lost = this.lost();
+    if (lost && !this.listeners.size) tell(lost);
+  }
+  private lost(): Unsaved | undefined {
+    const { model, status } = this.state;
+    const unsaved = { app: "Forms", what: `form ${model.label?.trim() || "without a name"}` };
+    if (status === "changed") return { ...unsaved, changed: true };
+    if (status !== "failed") return undefined;
+    return {
+      ...unsaved,
+      retry: async () => {
+        await this.flush();
+        return this.lost();
+      },
+    };
   }
   private async saveAll() {
     while (this.dirty && this.state.status !== "changed") {

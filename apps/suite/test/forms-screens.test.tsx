@@ -24,7 +24,9 @@ import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import { ownUnsaved } from "../src/shell/lib/unsaved";
 import { BOB, createWacPod } from "./forms-pod";
+import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
 
 const at = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/navigation", () => ({
@@ -58,6 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  clearMessages();
   vi.restoreAllMocks();
 });
 
@@ -324,4 +327,32 @@ it("asks before leaving Forms with changes it couldn't save", async () => {
   await screen.findByText("Saved");
   expect(leavingNeedsWarning()).toBe(false);
   page.unmount();
+});
+
+it("says that a form wasn't saved after leaving Forms, until it is or the account ends", async () => {
+  const { session, form, store } = await setup();
+  let offline = false;
+  const send: typeof fetch = async (...request) => {
+    if (offline) throw new Error("offline");
+    return session.fetch(...request);
+  };
+  at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}`;
+  const loseOne = async (from: string, to: string) => {
+    offline = false;
+    const page = show({ ...session, fetch: send });
+    fireEvent.change(await screen.findByDisplayValue(from), { target: { value: to } });
+    offline = true;
+    page.unmount();
+    await waitFor(() => expect(messages()).toEqual([`We couldn't save your form ${to}.`]));
+  };
+  ownUnsaved(() => session);
+  await loseOne("Tea", "Cake");
+  offline = false;
+  tryAgain("form Cake");
+  await waitFor(() => expect(messages()).toEqual(["Saved your form Cake"]));
+  clearMessages();
+  const signOut = ownUnsaved(() => session);
+  await loseOne("Cake", "Scones");
+  signOut();
+  expect(messages()).toEqual([]);
 });
