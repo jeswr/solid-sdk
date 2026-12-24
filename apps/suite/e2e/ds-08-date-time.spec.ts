@@ -193,9 +193,12 @@ test("DatePickerPopover: touch targets and narrow calendar", async ({ browser },
     await capture(page, info, "date-picker-touch-open");
     await reflow(page);
     for (const control of await page.getByRole("dialog").locator("button, input").all()) {
-      const bounds = await control.boundingBox();
-      expect(bounds?.width).toBeGreaterThanOrEqual(44);
-      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      // The sizes for touch follow a media query, which a resized page applies a moment later.
+      await expect(async () => {
+        const bounds = await control.boundingBox();
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      }).toPass({ timeout: 10_000 });
     }
     const bounds = await page.getByRole("dialog").boundingBox();
     expect(bounds?.x).toBeGreaterThanOrEqual(0);

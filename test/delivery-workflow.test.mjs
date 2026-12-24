@@ -175,7 +175,14 @@ describe("delivery plan", () => {
     expect(new Set(rows.map(({ name }) => name)).size).toBe(rows.length);
     for (const config of ["playwright.config.ts", "playwright.css.config.ts"]) {
       const projects = rows.filter((row) => row.config === config && !row.specs);
-      expect(projects.map(({ project }) => project).sort()).toEqual([
+      const whole = projects.filter(({ shard }) => !shard || shard === "1/2");
+      for (const { shard, ...row } of whole.filter(({ shard }) => shard))
+        expect(projects).toContainEqual({
+          ...row,
+          name: row.name.replace(/1$/, "2"),
+          shard: "2/2",
+        });
+      expect(whole.map(({ project }) => project).sort()).toEqual([
         "1280-dark",
         "1280-light",
         "375-dark",

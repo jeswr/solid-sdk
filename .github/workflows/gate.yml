@@ -373,9 +373,9 @@ jobs:
               sleep 1
             done
             export SUITE_E2E_REUSE_SERVER=1
-            # The runner has four cores and nothing else to do; each scenario takes as long
-            # as it does with two workers.
-            export SUITE_E2E_WORKERS=4
+            # The runner has four cores, and the server and the browsers share them. With four
+            # workers a page sometimes waited longer than a scenario allows.
+            export SUITE_E2E_WORKERS=3
           fi
           pnpm exec playwright test --config="$CONFIG" --reporter=list,json \
             --retries=0 --forbid-only --fail-on-flaky-tests --update-snapshots=none \

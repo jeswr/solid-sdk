@@ -149,13 +149,15 @@ async function leaveUnsaved(app: App, me: SignedIn, words: string) {
   const address = open.url();
   const other = await me.context.newPage();
   await other.goto("/home");
-  await open.route(`${me.person.storage}**`, (route) =>
-    ["GET", "HEAD", "OPTIONS"].includes(route.request().method())
-      ? route.continue()
-      : route.abort(),
-  );
+  let refused = 0;
+  await open.route(`${me.person.storage}**`, (route) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(route.request().method())) return route.continue();
+    refused++;
+    return route.abort();
+  });
   await app.add(open, words);
   await open.waitForTimeout(3000);
+  expect(refused, "a save was tried and stopped").toBeGreaterThan(0);
   await signOut(other, me.person);
   return { open, other, address };
 }

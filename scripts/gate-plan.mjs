@@ -131,10 +131,10 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
     for (const width of [375, 768, 1280]) {
       for (const theme of ["light", "dark"]) {
         const project = `${width}-${theme}`;
-        rows.push(
-          { name: `suite-${project}`, config, project },
-          { name: `shell-css-${project}`, config: css, project },
-        );
+        // Over a thousand scenarios each: one runner takes more than an hour.
+        for (const half of [1, 2])
+          rows.push({ name: `suite-${project}-${half}`, config, project, shard: `${half}/2` });
+        rows.push({ name: `shell-css-${project}`, config: css, project });
       }
     }
     // The same journeys on the other servers people keep pods on (e2e/live/known-gaps.ts lists

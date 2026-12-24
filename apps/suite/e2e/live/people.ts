@@ -32,7 +32,13 @@ const onServer = (url: string) =>
     : `.${new URL(url).host}`.endsWith(`.${new URL(POD_ORIGIN).host}`);
 /** Count each page's unfinished pod requests, for `settled`. */
 const track = (page: Page) => {
-  page.on("pageerror", (error) => pageErrors.push(`${page.url()} ${error.stack ?? error.message}`));
+  page.on("pageerror", (error) => {
+    // WebKit also reports each request that leaving a page cuts off, in these words, though the
+    // page handles the refusal. A request the server does refuse still fails its journey's steps.
+    if (LIVE_BROWSER === "webkit" && / due to access control checks\.?$/.test(error.message))
+      return;
+    pageErrors.push(`${page.url()} ${error.stack ?? error.message}`);
+  });
   const active = new Set<Request>();
   pending.set(page, active);
   page.on("request", (request) => {

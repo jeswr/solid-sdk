@@ -40,6 +40,7 @@ import {
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
+import { revalidated } from "@/lib/session/revalidate";
 import { CLIENT_ID_URL } from "@/lib/urls";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
@@ -1336,7 +1337,7 @@ export class SolidBackend implements SessionBackend {
       }
       let response: Response;
       try {
-        response = await transport(input, init);
+        response = await transport(input, revalidated(input, init));
       } catch (error) {
         // A scoped handle is bound to its core's session epoch; make a fresh one next time.
         if (transport === scoped) scoped = undefined;

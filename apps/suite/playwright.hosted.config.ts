@@ -19,6 +19,8 @@ const rehearsal = HOST.suite === SUITE_ORIGIN;
 // The servers are not ours to start.
 const { webServer: _, ...journeys } = live;
 
+// The local stack's proxy leads to its own servers only.
+const { proxy: _proxy, ...launch } = live.use?.launchOptions ?? {};
 export default defineConfig({
   ...journeys,
   testMatch: ["apps.spec.ts", "journeys.spec.ts"],
@@ -32,7 +34,7 @@ export default defineConfig({
     baseURL: HOST.suite,
     ignoreHTTPSErrors: rehearsal,
     ...(!rehearsal && {
-      launchOptions: { ...live.use?.launchOptions, args: [], proxy: undefined },
+      launchOptions: { ...launch, args: [] },
     }),
     // Real accounts: keep no picture or trace of them.
     screenshot: "off",

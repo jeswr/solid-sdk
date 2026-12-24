@@ -1407,7 +1407,11 @@ describe("Solid shell over the account manager", () => {
     ).toBe("private content");
     // The request names its account and never prompts; the active-account fetch is unused.
     expect(h.manager.fetchFor).toHaveBeenCalledWith(alice.webId, { interactive: false });
-    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, init);
+    // A stored answer is checked with the pod before it is used.
+    expect(h.resourceFetch).toHaveBeenCalledWith(`${account.storageUrl}private`, {
+      ...init,
+      cache: "no-cache",
+    });
     expect(h.manager.fetch).not.toHaveBeenCalled();
     expect(h.manager.nonInteractiveFetch).not.toHaveBeenCalled();
   });

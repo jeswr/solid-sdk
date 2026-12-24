@@ -21,9 +21,9 @@ export default defineConfig({
   workers: Number(process.env.SUITE_E2E_WORKERS ?? 2),
   forbidOnly: Boolean(process.env.CI),
   reporter: "list",
-  timeout: 60000,
+  timeout: process.env.CI ? 90_000 : 60_000,
   // A page of a busy machine can take longer than Playwright's five seconds.
-  expect: { timeout: 10_000 },
+  expect: { timeout: process.env.CI ? 20_000 : 10_000 },
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     // Specs of single apps count what a list holds, so they open the demo without its story.

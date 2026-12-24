@@ -58,6 +58,9 @@ for (const [route, states] of Object.entries(fixtures)) {
       const dark = info.project.use.colorScheme === "dark";
       await expect(page.locator("html")).toHaveClass(dark ? /dark/ : /light/);
       await capture(page, info, `${route}-${state}`);
+      // On a phone it once stood as high as the top bar and hid it.
+      if (state === "refreshing")
+        await expect(page.locator(".suite-refresh-progress")).toHaveCSS("height", "2px");
       if (route === "details-pane") {
         const toggle = page.getByRole("button", { name: "Toggle details pane" });
         if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
