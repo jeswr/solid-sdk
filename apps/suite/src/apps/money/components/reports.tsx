@@ -303,7 +303,7 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
                         setOpen(next);
                       }}
                     >
-                      {shown ? "Hide" : `${parts.length} categories`}
+                      {shown ? "Hide" : parts.length === 1 ? "1 category" : `${parts.length} categories`}
                       <ChevronDown size={14} aria-hidden="true" />
                     </button>
                   )}
