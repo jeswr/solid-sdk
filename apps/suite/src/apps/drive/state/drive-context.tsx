@@ -152,10 +152,11 @@ async function resolveDriveRootAttempt(
   if (!created.has(root)) {
     try {
       await client.createFolder(root, { kind: "inherit-verified" });
+      // A conflict means another tab is creating it and may yet withdraw it: check again.
+      created.add(root);
     } catch (error) {
       if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
     }
-    created.add(root);
   }
   // Register the root so other apps (and Drive on another device) find it.
   await ensureTypeRegistrations({

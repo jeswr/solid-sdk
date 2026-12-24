@@ -581,7 +581,7 @@ export async function discoverContentTargets(
   try {
     const root = await head(storageUrl);
     // Every item is still visited, but a level at a time: one request in a row per item made
-    // each write wait longer the more the pod held.
+    // each write wait longer the more the pod held. Eight at once, so at most sixteen requests.
     if (root.get("x-solid-demo-access-control") !== "none")
       for (let urls = await visit(storageUrl, root); urls.length; )
         urls = (await mapConcurrent(urls, (url) => visit(url))).flat();

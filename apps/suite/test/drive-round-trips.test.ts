@@ -8,7 +8,7 @@ import {
   discoverContentTargets,
 } from "../src/apps/drive/lib/client/client";
 import { rdfPod } from "./drive-rdf-pod";
-import { DRIVE, OWNER, PUBLIC, ROOT } from "./drive-wac-pod";
+import { DRIVE, OWNER, PRIVATE, PUBLIC, ROOT } from "./drive-wac-pod";
 
 /** Answer requests only once the caller has asked for everything it can, and count how often. */
 function inRounds(fetchImpl: typeof fetch) {
@@ -45,7 +45,7 @@ function inRounds(fetchImpl: typeof fetch) {
   return { fetch: counted, state };
 }
 
-it("looks at a whole pod in one round for each level of folders, however many items it holds", async () => {
+it("looks at a whole pod in one round for each level of folders, not one for each item", async () => {
   const f = await rdfPod();
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
   const files = ["a", "b", "c", "d", "e"].map((name) => `${PUBLIC}${name}.txt`);
@@ -71,6 +71,39 @@ it("looks at a whole pod in one round for each level of folders, however many it
       discoverContentTargets(fetch, ROOT, accessControl(fetch, ROOT), [`${DRIVE}new/`]),
     ).rejects.toThrow("could not discover the storage's access-control resources");
   }
+});
+
+it("refuses a folder whose listing names a different access document than its discovery", async () => {
+  const f = await rdfPod();
+  f.after(async (url, method, response) => {
+    if (url === PUBLIC && method === "GET")
+      response.headers.set("link", `<${PUBLIC}other.policy>; rel="acl"`);
+    return response;
+  });
+  await expect(
+    discoverContentTargets(f.fetch, ROOT, accessControl(f.fetch, ROOT), [`${DRIVE}new/`]),
+  ).rejects.toMatchObject({ cause: { kind: "private-access-unavailable" } });
+});
+
+it("leaves no access read behind when one end of a transfer fails", async () => {
+  const f = await rdfPod();
+  const from = `${PUBLIC}placeholder`;
+  let checking = false;
+  let running = 0;
+  const http: typeof fetch = async (input, init) => {
+    if (checking && String(input) === from) return new Response(null, { status: 403 });
+    running++;
+    if (checking) await new Promise((resolve) => setTimeout(resolve, 10));
+    try {
+      return await f.fetch(input, init);
+    } finally {
+      running--;
+    }
+  };
+  const binding = await bindAccess(accessControl(http, ROOT), from, PRIVATE);
+  checking = true;
+  await expect(binding.recheck()).rejects.toThrow();
+  expect(running).toBe(0);
 });
 
 it("checks one resource's access once per recheck, and both ends of a transfer together", async () => {
