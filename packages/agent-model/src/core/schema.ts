@@ -137,9 +137,9 @@ export type SchemaResult =
  * for the sender's own party.
  */
 function isProseReply(message: AnyMessage): boolean {
-  const { content, authorship } = message;
-  if (!content || !authorship || message.kind !== "deliver" || !message.inReplyTo) return false;
-  const [part] = content;
+  const { content: [part] = [], authorship } = message;
+  if (!authorship || message.kind !== "deliver" || !message.inReplyTo) return false;
+  if (typeof part?.bytes !== "string") return false;
   const { output } = message.body;
   return (
     // A lone surrogate has no UTF-8 form, so the digest would name different text.
@@ -154,7 +154,8 @@ function isProseReply(message: AnyMessage): boolean {
 
 /** The free text of a validated prose reply, or undefined for a structured message. */
 export function proseText(message: AnyMessage): string | undefined {
-  return message.content?.[0].bytes;
+  const bytes = message.content?.[0]?.bytes;
+  return typeof bytes === "string" ? bytes : undefined;
 }
 
 /** Validate a decoded payload as a {@link AnyMessage}. */

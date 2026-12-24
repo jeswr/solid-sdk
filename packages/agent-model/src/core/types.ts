@@ -224,12 +224,15 @@ export interface BodyByKind {
   indeterminate: IndeterminateBody;
 }
 
-/** One part of unstructured content, bound by the digest of its bytes. */
+/**
+ * One part of unstructured content, bound by the digest of its bytes. The type is as wide as the
+ * protocol's, so its messages fit this one; `validateMessage` accepts only a `text/plain` string.
+ */
 export interface ContentPart {
   readonly id: Iri;
-  readonly mediaType: "text/plain";
+  readonly mediaType: string;
   readonly digest: string;
-  readonly bytes: string;
+  readonly bytes: string | readonly number[];
 }
 /** Who wrote a message's free text, and for whom. */
 export interface Authorship {
@@ -255,8 +258,8 @@ export interface Message<K extends MessageKind = MessageKind> {
   readonly inReplyTo?: Iri;
   readonly body: BodyByKind[K];
   readonly evidence?: readonly EvidenceItem[];
-  /** Only on a prose reply; see `proseReply` for the one form accepted. */
-  readonly content?: readonly [ContentPart];
+  /** Only on a prose reply: `validateMessage` accepts one attributed text part and no other. */
+  readonly content?: readonly ContentPart[];
   readonly authorship?: Authorship;
 }
 

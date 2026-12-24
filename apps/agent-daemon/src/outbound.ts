@@ -18,6 +18,8 @@ import {
   canonicalJson,
   digestBytes,
   digestOf,
+  MAX_PROSE_REPLY_BYTES,
+  proseText,
   validateMessage,
 } from "@jeswr/agent-model";
 import type { AgentRuntime, OperationHandler, OutboundMessage } from "@jeswr/agent-reference";
@@ -60,8 +62,6 @@ export interface OutboundMapping {
   reply?(proposal: ActionProposal): ProseReply | undefined;
 }
 
-/** The protocol bound on prose (the reference runtime's own limit). */
-export const MAX_PROSE_REPLY_BYTES = 32_768;
 /** The proposal record's approval preview limit (agent-channels MAX_PREVIEW_LENGTH). */
 export const APPROVAL_PREVIEW_LIMIT = 16_384;
 /**
@@ -161,10 +161,10 @@ export async function createOutboundGate(
     const retained = findMessage(receipt);
     if (retained.wire.format !== "awp-jws-compact/0.1" || retained.wire.jws !== compactJws)
       throw new Error("Envelope does not match gate release");
-    const checked = releasedMessage(retained.message);
+    const checked = validateMessage(retained.message);
     if (!checked.ok || checked.message.conversation !== receipt.conversation)
       throw new Error("Unsupported suite message or mismatched conversation");
-    if (checked.reply) {
+    if (proseText(checked.message) !== undefined) {
       // A sealed prose reply goes only to the peer the operator pins now, not at signing.
       const peer = rt.conversation?.(receipt.conversation)?.peer;
       const to = checked.message.to;
@@ -247,7 +247,11 @@ export async function createOutboundGate(
       return { reason: "malformed" };
     }
     if (
-      GATE_DECISION_HEADING.length + summary.length + 2 * canonicalJson(text).length >
+      GATE_DECISION_HEADING.length +
+        summary.length +
+        2 * canonicalJson(text).length +
+        // The human copy quotes each line, one character more than JSON's escaped line break.
+        text.split("\n").length >
       APPROVAL_PREVIEW_LIMIT - PREVIEW_RESERVE
     )
       return { reason: "bounds-exceeded" };
@@ -379,7 +383,7 @@ export async function createOutboundGate(
 
 function render(out: OutboundMessage, approvalRule: string | undefined): ProposalRelease {
   if (out.wire.format !== "awp-jws-compact/0.1") return refused("unsupported-configuration");
-  const checked = releasedMessage(out.message);
+  const checked = validateMessage(out.message);
   if (!checked.ok) return refused(checked.reason);
   const renderable: RenderableProposal = {
     message: checked.message,
@@ -403,55 +407,6 @@ const signedContent = z.object({
     .optional(),
 });
 
-const proseFields = z.strictObject({
-  content: z.tuple([
-    z.strictObject({
-      id: z.string().min(1).max(2048),
-      mediaType: z.literal("text/plain"),
-      digest,
-      bytes: z.string().min(1).max(MAX_PROSE_REPLY_BYTES),
-    }),
-  ]),
-  authorship: z.strictObject({ method: z.literal("model-output"), onBehalfOf: z.string() }),
-});
-
-type CheckedRelease =
-  | { ok: true; message: AnyMessage; reply?: { inReplyTo: string; text: string } }
-  | { ok: false; reason: string };
-
-/**
- * Validate a released reference message as a suite message. The suite schema has no content
- * parts, so a prose delivery (UNS-13a) is checked here: one text/plain part bound by digest,
- * named by the deliver output, authored by the agent for its own party, answering `inReplyTo`.
- * Any other content or authorship is refused.
- */
-function releasedMessage(value: unknown): CheckedRelease {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return { ok: false, reason: "malformed" };
-  const { content, authorship, ...fields } = value as Record<string, unknown>;
-  if (content === undefined && authorship === undefined) return validateMessage(value);
-  const checked = validateMessage(fields);
-  if (!checked.ok) return checked;
-  const prose = proseFields.safeParse({ content, authorship });
-  const message = checked.message;
-  if (!prose.success || message.kind !== "deliver" || !message.inReplyTo)
-    return { ok: false, reason: "unsupported-term" };
-  const [part] = prose.data.content;
-  if (
-    digestContent(part.bytes) !== part.digest ||
-    Buffer.byteLength(part.bytes) > MAX_PROSE_REPLY_BYTES ||
-    canonicalJson(message.body.output) !== canonicalJson({ reply: part.id }) ||
-    prose.data.authorship.onBehalfOf !== message.from.onBehalfOf
-  )
-    return { ok: false, reason: "unsupported-term" };
-  return {
-    ok: true,
-    // The exact signed payload: a content-capable binding renders and compares all of it.
-    message: { ...message, content, authorship } as AnyMessage,
-    reply: { inReplyTo: message.inReplyTo, text: part.bytes },
-  };
-}
-
 /**
  * Summarize the signed release and the gate's approval rule for the owner.
  * Every message field comes from the compact JWS payload, never from the unsigned copy.
@@ -462,15 +417,12 @@ export function summarizeGateDecision({ compactJws, approvalRule }: RenderablePr
   const payload = decodeJws(compactJws).payload;
   // The reference payload can contain content parts outside the suite message type.
   const { content } = signedContent.parse(payload);
-  let signed: CheckedRelease;
-  if (payload && "authorship" in payload) {
-    signed = releasedMessage(payload);
-  } else {
-    const { content: _content, ...fields } = payload ?? {};
-    signed = validateMessage(fields);
-  }
+  const { content: _content, ...fields } = payload ?? {};
+  // Only a prose reply names an author, and only its content is part of a suite message.
+  const signed = validateMessage("authorship" in fields ? payload : fields);
   if (!signed.ok) throw new Error("Signed release is not a suite message");
   const { body, to } = signed.message;
+  const text = proseText(signed.message);
   return canonicalJson({
     kind: signed.message.kind,
     ...("operation" in body && { operation: body.operation.id }),
@@ -478,7 +430,7 @@ export function summarizeGateDecision({ compactJws, approvalRule }: RenderablePr
     ...(to?.party !== undefined && to.party !== to.actor && { onBehalfOf: to.party }),
     ...("purpose" in body && body.purpose !== undefined && { purpose: body.purpose }),
     ...(content !== undefined && { contentDigests: content.map(({ digest }) => digest) }),
-    ...(signed.reply && { inReplyTo: signed.reply.inReplyTo, text: signed.reply.text }),
+    ...(text !== undefined && { inReplyTo: signed.message.inReplyTo, text }),
     ...(approvalRule === undefined ? {} : { approvalRule }),
   });
 }
