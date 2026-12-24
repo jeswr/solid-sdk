@@ -30,6 +30,9 @@ const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn(), dismiss: vi.
 vi.mock("@jeswr/suite-ui", () => ({
   toast: Object.assign(notices.toast, { error: notices.error, dismiss: notices.dismiss }),
 }));
+/** The suite's undo history; standalone Mail has none. */
+const history = vi.hoisted(() => ({ current: null as { push: ReturnType<typeof vi.fn> } | null }));
+vi.mock("../src/shell/undo/provider", () => ({ useOptionalUndo: () => history.current }));
 let context: ReturnType<typeof useMail>;
 let threads: ReturnType<typeof useThreads>;
 let actions: ReturnType<typeof useMailActions>;
@@ -228,6 +231,27 @@ it("keeps a newer star intention visible when an earlier conditional write fails
   expect(notices.error).toHaveBeenCalledTimes(1);
   await view.unmount();
   vi.restoreAllMocks();
+});
+it("puts a move in the suite's undo history, which Ctrl+Z runs", async () => {
+  const push = vi.fn((_entry: { label: string; undo: () => Promise<void> }) => "entry");
+  history.current = { push };
+  try {
+    const { view } = await setup();
+    const row = threads.data!.items[0]!;
+    await act(async () => {
+      await actions.move([row], "archive");
+    });
+    expect(push).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ label: "Archived" }));
+    // The history shows its own message.
+    expect(notices.toast).not.toHaveBeenCalled();
+    await act(async () => {
+      await push.mock.calls[0]![0].undo();
+    });
+    await settle(() => threads.status === "ready" && threads.data?.items.length === 1);
+    await view.unmount();
+  } finally {
+    history.current = null;
+  }
 });
 it("archives optimistically and Undo restores real Inbox membership", async () => {
   const { view, writer } = await setup();

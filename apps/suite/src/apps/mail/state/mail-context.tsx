@@ -28,6 +28,7 @@ import {
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { useOptionalUndo } from "@/shell/undo/provider";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import {
   type FiledMessage,
@@ -467,6 +468,7 @@ const count = (conversations: number) =>
 
 export function useMailActions() {
   const { client, run, rows, invalidate } = useMail();
+  const history = useOptionalUndo();
   const change = (thread: string, fields: PatchFields) =>
     changeOf(thread, rows.get(thread), fields);
   /** What is changed in each conversation, saved together. Unsent drafts are left alone. */
@@ -525,9 +527,10 @@ export function useMailActions() {
     const id = `mail-move-${crypto.randomUUID()}`;
     let offered = false;
     let taken = false;
-    const undo = () => {
+    let inHistory = false;
+    const undo = async () => {
       taken = true;
-      void run(
+      const back = await run(
         changes.map((change) => undone(change, shown.get(change.thread))),
         () =>
           save(before.keys(), (thread) =>
@@ -535,11 +538,19 @@ export function useMailActions() {
           ),
         "put back",
       );
+      if (back.size) throw new Error("Some mail couldn't be moved back");
     };
-    const offer = (text: string) => {
-      if (taken) return;
+    const offer = (label: string) => {
+      // The suite's own history, so that Ctrl+Z undoes it as well as the button.
+      if (taken || (offered && inHistory)) return;
       offered = true;
-      toast(text, { id, duration: 8000, action: { label: "Undo", onClick: undo } });
+      inHistory = !!history?.push({ label, undo });
+      if (!inHistory)
+        toast(label, {
+          id,
+          duration: 8000,
+          action: { label: "Undo", onClick: () => void undo().catch(() => undefined) },
+        });
     };
     const soon = setTimeout(() => offer(`${MOVED[place]}${count(threads.length)}`), OFFER_MS);
     const failed = await run(
