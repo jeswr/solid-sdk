@@ -53,6 +53,7 @@ describe("recipe addresses", () => {
       cuisine: "Thai",
       tag: "quick",
       favourites: true,
+      within: 30,
       sort: "rating",
     };
     const href = routeHref(route);
@@ -62,7 +63,9 @@ describe("recipe addresses", () => {
   });
   it("ignores what it can't understand", () => {
     expect(
-      parse("view=oven&recipe=%25&cook=1&x=-2&week=2026-13-45&sort=toString&favourites=yes"),
+      parse(
+        "view=oven&recipe=%25&cook=1&x=-2&week=2026-13-45&sort=toString&favourites=yes&time=31",
+      ),
     ).toEqual({ ...HOME, recipe: undefined, week: undefined });
     expect(parse("x=1000").factor).toBe(1);
     expect(parse("week=tomorrow").week).toBeUndefined();
@@ -156,6 +159,10 @@ describe("cooking progress and timers", () => {
 });
 
 it("turns headings in a method into parts, and never into steps", () => {
+  // The notes are the cook's own, not something to do.
+  expect(methodSteps(["Boil the rice.", "Notes:", "Less salt"])).toEqual([
+    { part: undefined, heading: undefined, text: "Boil the rice." },
+  ]);
   expect(methodSteps(["Boil the rice.", "For the sauce:", "Fry the onion.", "Add cream."])).toEqual(
     [
       { part: undefined, heading: undefined, text: "Boil the rice." },

@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { durationMinutes, type RecipeData, validateRecipe } from "@jeswr/solid-recipe";
+import { durationMinutes, type RecipeData, splitNotes, validateRecipe } from "@jeswr/solid-recipe";
 import {
   Button,
   Input,
@@ -42,6 +42,7 @@ const minutes = (value: string | undefined) => durationMinutes(value ?? "");
 export function RecipeForm({
   title,
   initial,
+  picture,
   unsaved = false,
   offline,
   saving,
@@ -51,6 +52,8 @@ export function RecipeForm({
 }: {
   title: string;
   initial?: RecipeData | undefined;
+  /** A photo that came with an import. */
+  picture?: Blob | undefined;
   /** The recipe came from an import, so closing would lose it even without a change. */
   unsaved?: boolean;
   offline: boolean;
@@ -64,6 +67,7 @@ export function RecipeForm({
   const [error, setError] = useState("");
   const [openedAt] = useState(() => new Date());
   const [dirty, setDirty] = useState(unsaved);
+  const [written] = useState(() => splitNotes(initial?.instructions ?? []));
   const [rating, setRating] = useState(initial?.rating);
   const [photo, setPhoto] = useState<{ blob: Blob; src: string }>();
   /** The photo being made ready: until it is, saving would leave it out. */
@@ -75,6 +79,9 @@ export function RecipeForm({
   const latest = useRef<File>(undefined);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => URL.revokeObjectURL(photo?.src ?? ""), [photo]);
+  useEffect(() => {
+    if (picture) setPhoto({ blob: picture, src: rasterBlobUrl(picture) });
+  }, [picture]);
   useEffect(() => {
     if (error) alert.current?.focus();
   }, [error]);
@@ -250,11 +257,20 @@ export function RecipeForm({
                 name="instructions"
                 rows={9}
                 aria-describedby="recipe-instructions-hint"
-                defaultValue={initial?.instructions.join("\n")}
+                defaultValue={written.method.join("\n")}
               />
               <p className="recipes-muted" id="recipe-instructions-hint">
                 One step to a line. Times such as “simmer for 20 minutes” become timers.
               </p>
+            </div>
+            <div>
+              <Label htmlFor="recipe-notes">Notes</Label>
+              <Textarea
+                id="recipe-notes"
+                name="notes"
+                rows={3}
+                defaultValue={written.notes.join("\n")}
+              />
             </div>
             <details className="recipes-more">
               <summary>

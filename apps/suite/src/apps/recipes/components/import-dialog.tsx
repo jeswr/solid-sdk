@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
-import { importRecipe, type RecipeData } from "@jeswr/solid-recipe";
+import { importRecipe, type RecipeData, type RecipeRecord } from "@jeswr/solid-recipe";
 import {
   Button,
   Dialog,
@@ -17,6 +17,9 @@ import { ExternalLink, FileUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { type ImportedFile, readImportFile } from "../lib/import-file";
+import { ImportList, type SaveImported } from "./import-list";
+import { shrinkPicture } from "./shrink-picture";
 
 const MAX_PAGE = 5_000_000;
 /** Read one page the person asked for. No cookies, no referrer, no redirects to follow. */
@@ -56,23 +59,38 @@ function pageAddress(text: string): string | undefined {
 
 export function ImportDialog({
   offline,
+  box,
   onClose,
   onImport,
+  onSave,
+  onAdded,
 }: {
   offline: boolean;
+  /** The recipes that are there already. */
+  box: readonly RecipeRecord[];
   onClose: () => void;
-  onImport: (data: RecipeData) => void;
+  /** One recipe, to check before it is saved. */
+  onImport: (data: RecipeData, picture?: Blob) => void;
+  onSave: SaveImported;
+  /** Several recipes from one file were added, out of the number chosen. */
+  onAdded: (added: RecipeRecord[], chosen: number) => void;
 }) {
   const [link, setLink] = useState("");
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [several, setSeveral] = useState<ImportedFile>();
+  const [adding, setAdding] = useState(false);
   const pasted = !!source.trim();
-  const unsaved = pasted || !!link.trim();
+  const unsaved = several ? adding : pasted || !!link.trim();
   useEffect(() => {
     if (unsaved) return warnBeforeLeaving();
   }, [unsaved]);
-  const discard = useDiscardQuestion(unsaved, "Discard this import?", onClose);
+  const discard = useDiscardQuestion(
+    unsaved,
+    several ? "Stop adding recipes?" : "Discard this import?",
+    onClose,
+  );
   /** A site that would not let us read it: the link is kept as the recipe's source. */
   const [refused, setRefused] = useState<string>();
   const read = (text: string, page?: string) => {
@@ -106,6 +124,50 @@ export function ImportDialog({
     }
     read(text, page);
   };
+  const readFile = async (file: File) => {
+    setError("");
+    setBusy(true);
+    try {
+      const found = await readImportFile(file);
+      const [first] = found.recipes;
+      if (found.recipes.length > 1 || !first) setSeveral(found);
+      else
+        onImport(
+          first.data,
+          first.photo && (await shrinkPicture(first.photo).catch(() => undefined)),
+        );
+    } catch (reason) {
+      setError(
+        reason instanceof TypeError
+          ? reason.message
+          : reason instanceof SyntaxError
+            ? "Part of that file is missing. Export or save it again, then choose the new file."
+            : "That file couldn't be opened. Try choosing it again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (several)
+    return (
+      <Dialog open onOpenChange={(open) => !open && discard.close()}>
+        <DialogContent className="recipes-dialog">
+          <DialogHeader>
+            <DialogTitle>Import recipes</DialogTitle>
+            <DialogDescription>Choose which ones to add. Only you can see them.</DialogDescription>
+          </DialogHeader>
+          <ImportList
+            file={several}
+            box={box}
+            offline={offline}
+            save={onSave}
+            onBusy={setAdding}
+            onDone={onAdded}
+          />
+          {discard.question}
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Dialog open onOpenChange={(open) => !open && discard.close()}>
       <DialogContent className="recipes-dialog">
@@ -168,8 +230,8 @@ export function ImportDialog({
             aria-describedby="recipe-import-hint"
           />
           <p className="recipes-muted" id="recipe-import-hint">
-            Plain text with “Ingredients” and “Method” headings works, and so does a page's source
-            or its recipe data (JSON-LD).
+            Plain text with “Ingredients” and “Method” headings works. Open a file for a Paprika
+            export, a saved page, or recipe data (JSON-LD).
           </p>
           {error && (
             <p role="alert" className="recipes-form-error">
@@ -180,21 +242,12 @@ export function ImportDialog({
             <label className="recipes-file">
               <input
                 type="file"
-                accept=".html,.htm,.json,.jsonld,.txt,text/html,application/json,text/plain"
                 className="sr-only"
                 onChange={(event) => {
                   const [file] = event.target.files ?? [];
                   // The same file can be chosen again after it was corrected.
                   event.target.value = "";
-                  if (!file) return;
-                  setError("");
-                  if (file.size > MAX_PAGE) setError("Choose a file smaller than 5 MB.");
-                  else
-                    file
-                      .text()
-                      .then(read, () =>
-                        setError("That file couldn't be opened. Try choosing it again."),
-                      );
+                  if (file) void readFile(file);
                 }}
               />
               <FileUp aria-hidden="true" />

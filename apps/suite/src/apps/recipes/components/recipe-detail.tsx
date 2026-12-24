@@ -205,7 +205,15 @@ export function RecipeDetail({
                 <RouteLink
                   key={tag}
                   route={route}
-                  to={{ recipe: undefined, factor: 1, tag, query: "", category: "", cuisine: "" }}
+                  to={{
+                    recipe: undefined,
+                    factor: 1,
+                    tag,
+                    query: "",
+                    category: "",
+                    cuisine: "",
+                    within: 0,
+                  }}
                   go={go}
                 >
                   {tag}
@@ -227,6 +235,7 @@ export function RecipeDetail({
           )
         }
         onRate={(rating) => actions.rate(url, rating)}
+        onNotes={(notes) => actions.annotate(url, notes)}
         onLeaveCooking={onLeaveCooking}
       />
       {planning && <PlanDialog record={record} onClose={() => setPlanning(false)} />}

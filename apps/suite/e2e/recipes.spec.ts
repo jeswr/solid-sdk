@@ -3,6 +3,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { serializeRecipe } from "@jeswr/solid-recipe";
 import { expect, type Page, test } from "@playwright/test";
+import { gzipSync, strToU8, zipSync } from "fflate";
 import { encodeRef } from "../src/lib/refs";
 import { seedDemoSession } from "./demo-session";
 
@@ -309,6 +310,205 @@ test("imports pasted text and recipe data, and says why a link can't be read", a
   await expect(form).toBeHidden();
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Flatbread" })).toBeVisible();
+});
+
+test("finds something quick to cook", async ({ page }) => {
+  await open(page);
+  const all = await page.locator(".recipes-card").count();
+  await page.getByLabel("Time", { exact: true }).selectOption({ label: "30 min or less" });
+  await expect(page).toHaveURL(/time=30/);
+  await expect(page.getByRole("status").filter({ hasText: "2 recipes" })).toBeVisible();
+  await expect(page.locator(".recipes-card")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator(".recipes-card")).toHaveCount(2);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.locator(".recipes-card")).toHaveCount(all);
+});
+
+/** A Paprika export: a ZIP of compressed recipes. */
+const paprika = (...recipes: { name: string; [field: string]: unknown }[]) => ({
+  name: "My recipes.paprikarecipes",
+  mimeType: "application/octet-stream",
+  buffer: Buffer.from(
+    zipSync(
+      Object.fromEntries(
+        recipes.map((recipe) => [
+          `${recipe.name}.paprikarecipe`,
+          gzipSync(strToU8(JSON.stringify(recipe))),
+        ]),
+      ),
+    ),
+  ),
+});
+const PIE = {
+  name: "Leek pie",
+  ingredients: "3 leeks\n200 g pastry",
+  directions: "Fry the leeks.\nBake for 25 minutes.",
+  notes: "Good cold too",
+  servings: "6",
+  rating: 4,
+  categories: ["Picnic"],
+  photo_data: PHOTO.toString("base64"),
+};
+
+test("brings recipes over from Paprika, once, and can take them out again", async ({ page }) => {
+  await open(page);
+  const cards = page.locator(".recipes-card");
+  const before = await cards.count();
+  const choose = async (file: ReturnType<typeof paprika>) => {
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await page.getByRole("dialog").locator("input[type=file]").setInputFiles(file);
+  };
+  const three = paprika(PIE, { ...PIE, name: "Scones" }, { ...PIE, name: "Oat bars" });
+  await choose(three);
+  const list = page.getByRole("dialog", { name: "Import recipes" });
+  await expect(list.getByText("3 recipes in this file.")).toBeVisible();
+  await list.getByRole("checkbox", { name: /Oat bars/ }).uncheck();
+  await checkPage(page);
+  await list.getByRole("button", { name: "Add 2 recipes" }).click();
+  await expect(page.getByText("Added 2 recipes")).toBeVisible();
+  await expect(cards).toHaveCount(before + 2);
+  // The ones that are there already stay as they are.
+  await choose(three);
+  await expect(list.getByText("2 are already in your recipes.")).toBeVisible();
+  await list.getByRole("button", { name: "Add 1 recipe" }).click();
+  await expect(page.getByText("Added 1 recipe", { exact: true })).toBeVisible();
+  await expect(cards).toHaveCount(before + 3);
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(page.getByText(/^Took out/)).toBeVisible();
+  await page.getByRole("link", { name: "Leek pie", exact: true }).click();
+  await expect(page.locator(".recipes-hero img")).toBeVisible();
+  await expect(page.getByText("6 servings", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Notes" })).toContainText("Good cold too");
+  // One recipe opens in the form, like any other import.
+  await choose(paprika({ ...PIE, name: "Flapjack" }));
+  const form = page.getByRole("dialog", { name: "Check your recipe" });
+  await expect(form.getByAltText("The chosen dish")).toBeVisible();
+  await expect(form.getByLabel("Notes", { exact: true })).toHaveValue("Good cold too");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await choose({ ...paprika(), buffer: Buffer.from("PK, but nothing else") });
+  await expect(page.getByRole("alert").filter({ hasText: "couldn't be read" })).toBeVisible();
+});
+
+test("rates and notes a recipe after cooking, and shows the note the next time", async ({
+  page,
+}) => {
+  await open(page);
+  await addRecipe(page, "Rice", "200 g rice", "Boil the rice.");
+  await page.getByRole("button", { name: "Start cooking" }).click();
+  const cook = page.getByRole("dialog", { name: "Rice" });
+  await cook.getByRole("button", { name: "Last step done" }).click();
+  await cook.getByText("4 stars", { exact: true }).locator("..").click();
+  await cook.getByRole("button", { name: "Add a note" }).click();
+  const notes = page.getByRole("dialog", { name: "Notes" });
+  const box = notes.getByRole("textbox", { name: "Notes" });
+  await box.fill("Less water");
+  // The arrow keys move in the text, not between steps, and Escape asks before losing it.
+  await box.press("ArrowLeft");
+  await box.press("Escape");
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(box).toHaveValue("Less water");
+  await checkPage(page);
+  await box.press("Control+Enter");
+  await expect(notes).toBeHidden();
+  await cook.getByRole("button", { name: "Finish" }).click();
+  const section = page.getByRole("region", { name: "Notes" });
+  await expect(section).toContainText("Less water");
+  await expect(page.getByRole("img", { name: "Rated 4 out of 5" })).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(section).toContainText("Less water");
+  await checkPage(page);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Edit recipe" });
+  await expect(form.getByLabel("Method", { exact: true })).toHaveValue("Boil the rice.");
+  await expect(form.getByLabel("Notes", { exact: true })).toHaveValue("Less water");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  // Still one step, with the note beside the ingredients.
+  await page.getByRole("button", { name: "Start cooking" }).click();
+  await expect(cook.getByText("Step 1 of 1", { exact: true })).toBeVisible();
+  const list = cook.getByRole("button", { name: "Ingredients" });
+  if (await list.isVisible()) await list.click();
+  await expect(cook.getByText("Less water")).toBeVisible();
+});
+
+test("keeps the screen on while cooking, and says so", async ({ page }) => {
+  await page.addInitScript(() => {
+    const held = { count: 0 };
+    Object.assign(window, { held });
+    Object.defineProperty(navigator, "wakeLock", {
+      value: {
+        request: async () => {
+          held.count++;
+          return { released: false, release: async () => void held.count-- };
+        },
+      },
+    });
+  });
+  const held = () =>
+    page.evaluate(() => (window as unknown as { held: { count: number } }).held.count);
+  await open(page);
+  await page.getByRole("link", { name: STEW }).last().click();
+  expect(await held()).toBe(0);
+  await page.getByRole("button", { name: "Start cooking" }).click();
+  await expect.poll(held).toBe(1);
+  await page.getByRole("button", { name: "Let the screen turn off" }).click();
+  await expect.poll(held).toBe(0);
+  await page.getByRole("button", { name: "Keep the screen on" }).click();
+  await expect.poll(held).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect.poll(held).toBe(0);
+});
+
+test("shops from the list without a connection, with things no recipe needs", async ({ page }) => {
+  await open(page, "/recipes?view=shopping");
+  const add = page.getByLabel("Add an item");
+  await add.fill("Bin bags");
+  await add.press("Enter");
+  await add.fill("2 litres milk");
+  await add.press("Enter");
+  await expect(add).toHaveValue("");
+  await expect(add).toBeFocused();
+  await checkPage(page);
+  await page.context().setOffline(true);
+  const bags = page.getByRole("checkbox", { name: "Bin bags" });
+  await bags.check();
+  const first = page.locator(".recipes-aisle").first().getByRole("checkbox").first();
+  await first.check();
+  await add.fill("Candles");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Send to Tasks" })).toBeDisabled();
+  await page.getByRole("button", { name: "Remove 2 litres milk" }).click();
+  const milk = page.getByRole("checkbox", { name: "2 litres milk" });
+  await expect(milk).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(milk).toBeVisible();
+  await page.context().setOffline(false);
+  await page.reload();
+  await expect(bags).toBeChecked();
+  await expect(first).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Candles" })).not.toBeChecked();
+  // They are for the next shop, whichever week that is, planned or not.
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect(milk).toBeVisible();
+  await page.getByRole("button", { name: "Untick all" }).click();
+  await expect(bags).not.toBeChecked();
+});
+
+test("switches units, and a double press on Save adds one recipe", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New recipe", exact: true }).first().click();
+  const form = page.getByRole("dialog", { name: "New recipe" });
+  await form.getByLabel("Name", { exact: true }).fill("Shortbread");
+  await form.getByLabel("Ingredients", { exact: true }).fill("8 oz flour");
+  await form.getByRole("button", { name: "Save recipe" }).dblclick();
+  await expect(form).toBeHidden();
+  await page.getByLabel("Units").selectOption({ label: "Metric units" });
+  await expect(page.getByText(/^2\d\d g flour$/)).toBeVisible();
+  await saved(page);
+  await page.getByRole("link", { name: "All recipes" }).click();
+  await expect(page.getByRole("link", { name: "Shortbread", exact: true })).toHaveCount(1);
 });
 
 test("prints a recipe without the buttons", async ({ page }) => {
