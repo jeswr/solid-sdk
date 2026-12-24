@@ -33,7 +33,8 @@
 }
 .suite-shell :is(a, button, input, [tabindex]),
 .suite-sheet :is(a, button, input, [tabindex]) {
-  scroll-margin-block: calc(var(--suite-topbar-size, 56px) + var(--space-4)) var(--space-16);
+  /* Not --suite-topbar-size: it is `auto` on phones, which would void the whole margin. */
+  scroll-margin-block: calc(var(--topbar-h, 56px) + var(--space-4)) var(--space-16);
 }
 .suite-shell[data-sidebar-open="true"] {
   --suite-sidebar-size: var(--sidebar-w);
@@ -255,6 +256,8 @@
   bottom: 0;
   inset-inline: 0;
   background: var(--primary);
+  /* On a phone the header's buttons reach its lower edge: the line must not take their taps. */
+  pointer-events: none;
 }
 /* The regions that scroll are positioned, so a visually hidden (absolute) label inside one scrolls
    with it. Otherwise the label sits far down the page itself, which then scrolls into nothing. */
@@ -406,6 +409,8 @@
   gap: var(--space-2);
 }
 .suite-sheet-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--text-lg);
   line-height: var(--lh-lg);

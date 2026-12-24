@@ -333,7 +333,7 @@
 .docs-writing-area {
   display: flex;
   align-items: stretch;
-  min-height: calc(100dvh - 132px);
+  min-height: calc(100dvh - var(--music-bar-h, 0px) - 132px);
   background: var(--surface-2);
 }
 .docs-outline-pane {
@@ -342,7 +342,7 @@
   position: sticky;
   top: 80px;
   align-self: flex-start;
-  max-height: calc(100dvh - 150px);
+  max-height: calc(100dvh - var(--music-bar-h, 0px) - 150px);
   overflow-y: auto;
 }
 .docs-account {

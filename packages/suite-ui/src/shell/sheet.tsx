@@ -14,6 +14,7 @@ export function ShellSheet({
   onOpenChange,
   side,
   title,
+  closeLabel = `Close ${title.toLowerCase()}`,
   children,
   restoreFocus,
   bare = false,
@@ -23,6 +24,7 @@ export function ShellSheet({
   onOpenChange: (open: boolean) => void;
   side: "left" | "right";
   title: string;
+  closeLabel?: string;
   children: ReactNode;
   restoreFocus: () => void;
   /** The content brings its own heading and close button; the title is announced only. */
@@ -51,7 +53,7 @@ export function ShellSheet({
                   variant="ghost"
                   data-slot="shell-sheet-close"
                   className="suite-shell-icon-button"
-                  label={`Close ${title.toLowerCase()}`}
+                  label={closeLabel}
                 >
                   <X size={20} strokeWidth={1.75} aria-hidden="true" />
                 </IconButton>

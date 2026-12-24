@@ -109,10 +109,6 @@ public class SecureStoreOperationsTest {
         assertTrue(prompts.isEmpty()); assertEquals(0, crypto.prepares); assertEquals(1, crypto.opens);
     }
 
-    /**
-     * Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
-     * key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
-     */
     @Test public void aReadWithoutAPromptSurvivesThePauseThatDeliversALink() throws Exception {
         operations.foreground(true); store.set("a", "ungated", false, 1);
         Result before = admitRead("before", "a"); dispatch.run();
@@ -127,6 +123,10 @@ public class SecureStoreOperationsTest {
         assertEquals(List.of("cancelled"), gated.events); assertTrue(prompts.isEmpty());
     }
 
+    /**
+     * Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
+     * key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
+     */
     @Test public void emptyKeysBesideGatedRecordsResolveWithoutPrompts() throws Exception {
         operations.foreground(true);
         store.set("grant-old", "superseded", true, 0); store.remove("grant-old");

@@ -630,6 +630,17 @@ function SharingContent({
           </Description>
         </div>
       </div>
+      {/* The dialog's own region, inside the modal: the page's region is inert while it is
+          open, so an Undo there could not be reached. Its own label keeps the two
+          regions distinguishable. On phones it hangs below the title and stays at the top of the
+          sheet as that scrolls, clear of the title, Close and Done. */}
+      <div className={styles.toasts}>
+        <Toaster
+          id={SHARE_TOASTER}
+          containerAriaLabel="Sharing notifications"
+          position={mobile ? "top-center" : "bottom-right"}
+        />
+      </div>
       {(error || warning) && <p role="alert">{error || warning}</p>}
       {state?.pendingAccess && (
         <p className="text-sm text-muted-foreground" role="status">
@@ -1078,10 +1089,6 @@ function SharingContent({
           Done
         </Button>
       </div>
-      {/* The dialog's own region, inside the modal: the page's region is inert while it is
-          open, so an Undo there could not be reached. Its own label keeps the two
-          regions distinguishable. */}
-      <Toaster id={SHARE_TOASTER} containerAriaLabel="Sharing notifications" />
     </>
   );
 }

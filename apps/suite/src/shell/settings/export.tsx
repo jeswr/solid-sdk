@@ -2,6 +2,8 @@
 "use client";
 import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { sampleUrls } from "../../lib/demo-pod/assets";
+import { getDemoPod } from "../../lib/demo-pod/browser";
 import { warnBeforeLeaving } from "../lib/leave-warning";
 import { useAccounts } from "../session/accounts-provider";
 import { exportApps, exportRootFolders } from "./export-apps";
@@ -27,6 +29,7 @@ function AccountExportSettings() {
   const activeId = accounts.active?.id;
   const storageUrl = accounts.active?.storageUrl;
   const webId = accounts.active?.webId;
+  const demo = accounts.active?.kind === "demo";
   const waiting = useRef(new Set<() => void>());
   useEffect(() => {
     if (accounts.status === "ready") for (const resume of waiting.current) resume();
@@ -69,7 +72,13 @@ function AccountExportSettings() {
       }
       return response;
     };
-    const next = createTakeoutJob(fetch, storageUrl);
+    const next = createTakeoutJob(
+      fetch,
+      storageUrl,
+      undefined,
+      undefined,
+      demo ? async () => sampleUrls((await getDemoPod()).snapshot().resources) : undefined,
+    );
     setJob(next);
     setChoices([]);
     setEverything(true);
@@ -99,7 +108,7 @@ function AccountExportSettings() {
       controller.abort();
       next.dispose();
     };
-  }, [activeId, storageUrl, webId]);
+  }, [activeId, storageUrl, webId, demo]);
   const state = useSyncExternalStore(
     job?.subscribe ?? (() => () => {}),
     job?.snapshot ?? (() => empty),
@@ -132,6 +141,12 @@ function AccountExportSettings() {
         Save a ZIP of your readable pod files, including linked access and metadata documents. Your
         pod stays as it is.
       </p>
+      {demo && (
+        <p>
+          The demo's own sample photos, songs and files are left out. Everything you add or change
+          is included.
+        </p>
+      )}
       <fieldset disabled={state.phase === "exporting"}>
         <legend>What to export</legend>
         <label className="settings-toggle">

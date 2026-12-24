@@ -219,6 +219,31 @@ it("keeps its Undo toast inside the modal while the page has its own region", as
     expect(screen.getByRole("listitem", { name: "https://example.org/ash#me" })).toBeTruthy(),
   );
 });
+it("shows its message under the title on phones, clear of Done", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query === "(max-width: 767px)",
+      addEventListener() {},
+      removeEventListener() {},
+    })),
+  );
+  render(h(ShareDialog, defaults()));
+  const dialog = await loaded();
+  const row = screen.getByRole("listitem", { name: "Ash Reed" });
+  fireEvent.keyDown(within(row).getByRole("combobox"), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Remove access" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  const region = undo.closest<HTMLElement>("[data-sonner-toaster]");
+  expect(region?.dataset.yPosition).toBe("top");
+  // In the page's order too: after the title, before everything it describes.
+  const before = (a: Element, b: Element) =>
+    !!(a.compareDocumentPosition(b) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(within(dialog).getByRole("heading", { name: /Share Project notes/ }), undo)).toBe(
+    true,
+  );
+  expect(before(undo, within(dialog).getByRole("region", { name: "Add people" }))).toBe(true);
+});
 it("keeps owner and inherited rows read-only and gates roles, expiry and general access", async () => {
   render(
     h(ShareDialog, {

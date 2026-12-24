@@ -66,6 +66,10 @@
   height: 24px;
   accent-color: var(--primary);
 }
+.toasts {
+  /* Out of the dialog's rows, so an empty region adds no gap. */
+  position: absolute;
+}
 .footer {
   display: flex;
   align-items: center;
@@ -79,5 +83,24 @@
     max-height: calc(100dvh - 16px);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     padding: 16px;
+  }
+  /* No height of its own, and the row gap it would add taken back. */
+  .toasts {
+    position: sticky;
+    top: 8px;
+    z-index: 1;
+    flex: none;
+    height: 0;
+    margin-block-end: -16px;
+  }
+  .toasts [data-sonner-toaster][data-y-position="top"] {
+    position: absolute;
+    inset: 0 0 auto;
+    width: 100%;
+    transform: none;
+  }
+  .toasts [data-sonner-toaster][data-y-position="top"] > [data-sonner-toast] {
+    inset-inline: 0;
+    width: 100%;
   }
 }

@@ -63,6 +63,12 @@ function sampleOf(body: Uint8Array): DemoAsset | undefined {
   }
 }
 
+type Stored = readonly (readonly [url: string, resource: { readonly body: Uint8Array }])[];
+/** The demo's own sample photos, songs and files. A file the person has replaced isn't one. */
+export function sampleUrls(resources: Stored): Set<string> {
+  return new Set(resources.filter(([, { body }]) => assetOf(body)).map(([url]) => url));
+}
+
 /** The size that a stored body reports. */
 export function storedSize(body: Uint8Array): number {
   return assetOf(body)?.size ?? body.byteLength;

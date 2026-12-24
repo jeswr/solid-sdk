@@ -59,6 +59,12 @@ let stayOn: HistoryEntry | undefined;
 /** A Back that the person has already agreed to. */
 const agreed = expectMove();
 
+let givenUp = false;
+function close(event: Event) {
+  if (givenUp) event.stopImmediatePropagation();
+  givenUp = false;
+}
+
 function returnTo(entry: HistoryEntry, entries: HistoryEntries) {
   restoring.start();
   // Not `history.go`: Chrome drops that one when a second Back meanwhile tries to leave the site.
@@ -107,6 +113,7 @@ function back(event: Event) {
  */
 export function watchHistory(): void {
   window.addEventListener("popstate", back, true);
+  window.addEventListener("beforeunload", close, true);
 }
 
 /**
@@ -121,7 +128,7 @@ export function warnBeforeLeaving(
   { within }: { within?: string } = {},
 ): () => void {
   const warn = (event: BeforeUnloadEvent) => {
-    if (!unsaved()) return;
+    if (!holders.has(warn) || !unsaved()) return;
     event.preventDefault();
     event.returnValue = "";
   };
@@ -142,6 +149,15 @@ export function warnBeforeLeaving(
 }
 
 export const leavingNeedsWarning = () => [...holders.values()].some(({ unsaved }) => unsaved());
+
+/**
+ * Everything unsaved has been given up, so the next close of the page asks nothing. Some apps
+ * listen for it themselves; `close` was added first, so it hears of it before they do.
+ */
+export function leaveWithoutAsking(): void {
+  holders.clear();
+  givenUp = true;
+}
 
 let ask: ((go: () => void) => void) | undefined;
 

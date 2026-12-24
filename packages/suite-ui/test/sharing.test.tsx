@@ -252,6 +252,19 @@ describe("people validation", () => {
       "Bram from profile",
     );
   });
+  it("matches the account ID, which is shown, and an email only from its start", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    const found = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      return screen.queryAllByRole("option").length;
+    };
+    expect(found("bram")).toBe(1);
+    expect(found("bram@ex")).toBe(1);
+    expect(found("bram.example/")).toBe(1);
+    expect(found("example.com")).toBe(0);
+  });
   it("updates search results when a filtered contact's profile resolves or changes", () => {
     const updates = new Map<string, (profile: SharingProfile) => void>();
     function useLiveProfile(webId: string) {
@@ -410,6 +423,55 @@ describe("people validation", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("floats suggestions in the top layer, inside the modal dialog they belong to", async () => {
+    // jsdom has no popovers: record what a browser would be asked to do.
+    const shown = new Set<HTMLElement>();
+    const prototype = HTMLElement.prototype;
+    prototype.showPopover = vi.fn(function (this: HTMLElement) {
+      shown.add(this);
+    });
+    prototype.hidePopover = vi.fn(function (this: HTMLElement) {
+      shown.delete(this);
+    });
+    try {
+      const onOpenChange = vi.fn();
+      render(
+        <Dialog.Root defaultOpen onOpenChange={onOpenChange}>
+          <Dialog.Portal>
+            <Dialog.Content onOpenAutoFocus={(event) => event.preventDefault()}>
+              <Dialog.Title>Share a file</Dialog.Title>
+              <Dialog.Description>Choose who can access this file.</Dialog.Description>
+              <Picker />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>,
+      );
+      const input = screen.getByRole("combobox", { name: "Add people" });
+      act(() => input.focus());
+      const list = screen.getByRole("listbox");
+      expect(shown.has(list)).toBe(true);
+      expect((list as HTMLElement & { popover: string }).popover).toBe("manual");
+      expect(list.style.top).not.toBe("");
+      // Still the dialog's own content, so neither aria-hidden nor inert, and not "outside" it.
+      expect(screen.getByRole("dialog").contains(list)).toBe(true);
+      expect(list.closest("[aria-hidden='true'], [inert]")).toBeNull();
+      // A press on the list or its scrollbar does not take focus from the field.
+      expect(fireEvent.mouseDown(list)).toBe(false);
+
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(shown.size).toBe(0);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(shown.has(list)).toBe(true);
+      fireEvent.click(screen.getByRole("option", { name: /Bram/ }));
+      expect(shown.size).toBe(0);
+      expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain("Bram");
+    } finally {
+      Reflect.deleteProperty(prototype, "showPopover");
+      Reflect.deleteProperty(prototype, "hidePopover");
+    }
   });
   it("lets Tab leave empty suggestions without the dialog stealing focus on blur", async () => {
     const user = userEvent.setup();

@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 
 vi.mock("next/navigation", () => ({
@@ -18,8 +19,17 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-import { AccountMenuFixture } from "../../src/app/dev/components/account-menu/fixtures";
+const reset = vi.hoisted(() => vi.fn(async (_href: string) => {}));
+vi.mock("../../src/shell/session/reset-demo", () => ({ resetDemo: reset }));
+
+import {
+  AccountMenuFixture,
+  fixtureAccountsValue,
+} from "../../src/app/dev/components/account-menu/fixtures";
+import { AccountMenu } from "../../src/shell/account/account-menu";
 import { warnBeforeLeaving } from "../../src/shell/lib/leave-warning";
+import { AccountsContext } from "../../src/shell/session/accounts-context";
+import { demoAccount } from "../../src/shell/session/demo-backend";
 
 const confirm = vi.fn(() => false);
 afterEach(() => {
@@ -56,4 +66,93 @@ it.each([
   await screen.findByText(after, { exact: false });
   expect(confirm).toHaveBeenCalledTimes(2);
   release();
+});
+
+it("offers Reset demo only in the demo", () => {
+  open();
+  expect(screen.queryByRole("button", { name: "Reset demo" })).toBeNull();
+});
+
+it("resets the demo only once confirmed, and once at a time", async () => {
+  const value = fixtureAccountsValue({ activeId: "demo", accounts: [demoAccount] }, () => {});
+  render(
+    <AccountsContext.Provider value={value}>
+      <AccountMenu />
+    </AccountsContext.Provider>,
+  );
+  const ask = async () => {
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(demoAccount.name) }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+    return screen.findByRole("alertdialog", { name: "Reset the demo?" });
+  };
+  await ask();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(reset).not.toHaveBeenCalled();
+  reset.mockRejectedValueOnce(new Error("blocked"));
+  await ask();
+  fireEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(reset.mock.calls).toEqual([["/notes"]]);
+  // While it runs the question stays, and can't be answered twice.
+  reset.mockReturnValueOnce(new Promise(() => {}));
+  await ask();
+  fireEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+  expect(screen.getByRole("button", { name: "Reset demo" })).toHaveProperty("disabled", true);
+  fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+  expect(screen.getByRole("alertdialog")).toBeDefined();
+});
+
+it("asks before a sign-out that would delete work only this device has", async () => {
+  const webId = fixtureAccountsValue({ activeId: "demo", accounts: [demoAccount] }, () => {}).active
+    ?.webId as string;
+  const signOut = vi.fn(async () => {});
+  const value = {
+    ...fixtureAccountsValue({ activeId: "demo", accounts: [demoAccount] }, () => {}),
+    signOut,
+  };
+  localStorage.setItem(
+    `journal:draft:1:${JSON.stringify([webId, demoAccount.storageUrl, "1"])}`,
+    "{}",
+  );
+  localStorage.setItem(
+    `journal:draft:1:${JSON.stringify(["https://bob.example/#me", "/", "2"])}`,
+    "{}",
+  );
+  localStorage.setItem(
+    `whiteboard.drafts.v1:${encodeURIComponent(webId)}:${encodeURIComponent(demoAccount.storageUrl)}:a`,
+    "{}",
+  );
+  localStorage.setItem(`solid-slides:drafts:demo:${webId}:${demoAccount.storageUrl}`, "{}");
+  // Not work: a reply that was sent, and a note about a public site.
+  localStorage.setItem(`events:reply:${webId}:party`, "{}");
+  localStorage.setItem(
+    `publish:outdated:1:${JSON.stringify([webId, `demo:${demoAccount.storageUrl}`])}`,
+    "[]",
+  );
+  sessionStorage.setItem(`suite.tasks.draft.v1:${webId}:inbox`, "{}");
+  render(
+    <AccountsContext.Provider value={value}>
+      <AccountMenu />
+    </AccountsContext.Provider>,
+  );
+  const menu = () => fireEvent.click(screen.getByRole("button", { name: /^Account: / }));
+  const leave = () => fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  menu();
+  leave();
+  const question = await screen.findByRole("alertdialog");
+  expect(question.textContent).toContain(
+    "Work in Journal, Slides, Tasks and Whiteboard hasn't been saved",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Account: / }));
+  expect(signOut).not.toHaveBeenCalled();
+  menu();
+  leave();
+  await screen.findByRole("alertdialog");
+  leave();
+  await waitFor(() => expect(signOut).toHaveBeenCalledExactlyOnceWith(demoAccount.id));
+  localStorage.clear();
+  sessionStorage.clear();
 });

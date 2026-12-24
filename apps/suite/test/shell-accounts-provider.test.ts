@@ -2225,6 +2225,44 @@ describe("a recorded sign-out", () => {
     expect(accounts.accounts.map(({ id }) => id).sort()).toEqual([one.id, three.id].sort());
   });
 
+  it("does not end a newer sign-in after another tab finished the sign-out this one could not", async () => {
+    const { solid } = recorded(one, three);
+    markSignedOut([one], true);
+    solid.signOut.mockRejectedValue(new Error("storage unavailable"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const landing: ((account: SuiteAccount) => void)[] = [];
+    solid.restoreAll.mockImplementation(async (onRestored) => {
+      if (onRestored) landing.push(onRestored);
+      return [];
+    });
+    const discard = vi.fn();
+    await start({ ...solid, unverified: ({ id }: SuiteAccount) => id === three.id, discard });
+    expect(marked()).toEqual([one.id]);
+    const heard = () =>
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), {
+          key: SIGNED_OUT_KEY,
+          newValue: localStorage.getItem(SIGNED_OUT_KEY),
+        }),
+      );
+    // While the record stands, nothing has finished.
+    await act(async () => void heard());
+    markSignedOut([one], false);
+    await act(async () => void heard());
+    // What a check begun before then still finds is the session that ended.
+    await act(async () => landing[0]?.(one));
+    expect(discard).toHaveBeenCalledExactlyOnceWith(one);
+    // The person signed in again in the other tab. This tab's next check finds that session, also
+    // when the record changes once more while the check runs.
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(landing).toHaveLength(2);
+    await act(async () => void heard());
+    await act(async () => landing[1]?.(one));
+    expect(discard).toHaveBeenCalledOnce();
+    expect(accounts.accounts.map(({ id }) => id).sort()).toEqual([one.id, three.id].sort());
+    warn.mockRestore();
+  });
+
   it("is heard while the shell is still opening", async () => {
     const { solid } = recorded(one, three);
     const answer = Promise.withResolvers<void>();

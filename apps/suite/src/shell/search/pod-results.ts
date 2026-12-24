@@ -40,6 +40,16 @@ function appItem(iri: string, storageUrl: string): Partial<SearchResult> | undef
       return section === "albums"
         ? { ...page, href: `/photos/a/${encodeRef(url)}` }
         : { ...page, type: "file", href: `/photos/p/${encodeRef(iri)}` };
+    // Both apps open at their own list when they can't read the item's address.
+    case "places":
+      return section === "places" && item
+        ? {
+            ...page,
+            href: `/places?${new URLSearchParams({ place: item.replace(/\.ttl$/u, "") })}`,
+          }
+        : page;
+    case "recipes":
+      return item ? page : { ...page, href: `/recipes?recipe=${encodeRef(url)}` };
     case "sheets": {
       // A workbook is its folder; links and mentions use the folder's address.
       const workbook = new URL(`${folder}/${section}/`, storageUrl).href;

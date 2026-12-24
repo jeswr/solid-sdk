@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // Adapted from shadcn/ui (MIT), new-york-v4 registry. See THIRD_PARTY_NOTICES.md.
 "use client";
 
@@ -28,8 +29,36 @@ function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root
   );
 }
 
-function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+/** Whether the last thing the person used was a pointer rather than the keyboard. */
+let pointerLast = false;
+if (typeof window !== "undefined") {
+  const note = (event: Event) => {
+    pointerLast = event.type === "pointerdown";
+  };
+  window.addEventListener("pointerdown", note, true);
+  window.addEventListener("keydown", note, true);
+}
+
+/**
+ * Focus opens the tooltip only for people using a keyboard. A dialog
+ * that focuses its Close button after a click or tap would otherwise open one that covers what
+ * is beneath and takes the first Escape.
+ */
+function TooltipTrigger({
+  onFocus,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      onFocus={(event) => {
+        onFocus?.(event);
+        // Radix leaves the tooltip closed when the event's default is prevented; focus stays.
+        if (pointerLast) event.preventDefault();
+      }}
+      {...props}
+    />
+  );
 }
 
 function TooltipContent({
