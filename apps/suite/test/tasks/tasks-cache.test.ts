@@ -142,9 +142,49 @@ describe("Tasks cache and pure optimistic helpers", () => {
     const cache = new TasksCache(store, vi.fn(), webId);
     await cache.start();
     expect(cache.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+    // Reading the projects again, as after a change on the pod, does not wave it through.
+    await cache.refreshProjects();
+    expect(cache.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
     const again = new TasksCache(store, vi.fn(), webId);
     await again.start();
     expect(again.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+    pod.intercept = undefined;
+    again.retry();
+    await vi.waitFor(() =>
+      expect(again.getSnapshot()).toMatchObject({ status: "ready", error: undefined }),
+    );
+  });
+  it.each([
+    "a lost connection",
+    "a busy server",
+  ])("keeps a new Inbox in use when %s stops its registration, and registers it next time", async (why) => {
+    // The whole app used to be replaced by an error page under the person's hands.
+    const pod = new Pod();
+    const index = `${storage}settings/privateTypeIndex.ttl`;
+    pod.intercept = (request) => {
+      if (request.url !== index || request.method !== "PUT") return undefined;
+      if (why === "a busy server") return new Response(null, { status: 503 });
+      throw new TypeError("Failed to fetch");
+    };
+    const store = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      now: () => now,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const cache = new TasksCache(store, vi.fn(), webId);
+    await cache.start();
+    expect(cache.getSnapshot()).toMatchObject({ status: "ready", error: undefined });
+    const inbox = cache.getSnapshot().projects[0];
+    if (!inbox) throw new Error("Expected Inbox");
+    expect(await cache.createTask(inbox, { title: "Kept" })).toBeDefined();
+    pod.intercept = undefined;
+    const next = new TasksCache(store, vi.fn(), webId);
+    await next.start();
+    expect(next.getSnapshot().status).toBe("ready");
+    expect(pod.files.has(index)).toBe(true);
   });
   it("adds a task to a project the pod has not finished creating", async () => {
     // It used to be written under the project's temporary address, which failed with a 404.

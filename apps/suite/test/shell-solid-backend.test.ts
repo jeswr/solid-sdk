@@ -2354,6 +2354,26 @@ describe("Solid shell over the account manager", () => {
     expect(h.publicFetch).toHaveBeenCalledTimes(2);
   });
 
+  it("does not wait a second time for a profile that took too long", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    Object.assign(h.manager, {
+      remembered: vi.fn(async () => [{ webId: alice.webId, live: false, active: true }]),
+    });
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    try {
+      h.publicFetch.mockImplementation(async () => {
+        limit.abort(new DOMException("Too slow", "TimeoutError"));
+        throw limit.signal.reason;
+      });
+      expect((await h.backend.restoreAll())[0]?.name).toBe(alice.webId);
+      expect(h.publicFetch).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("restores accounts when the remembered list cannot be read ahead", async () => {
     const h = harness();
     h.remembered.set(alice.webId, alice);

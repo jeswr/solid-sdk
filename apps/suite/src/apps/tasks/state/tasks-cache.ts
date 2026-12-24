@@ -154,6 +154,7 @@ export class TasksCache {
   private listeners = new Set<() => void>();
   private moveListeners = new Set<(mapping: TaskMoveMapping) => void>();
   private tail: Promise<unknown> = Promise.resolve();
+  private refused = false;
   private started: { opening: Promise<void>; all: Promise<void> } | undefined;
   private epoch = 0;
   private reads = new Map<string, Promise<void>>();
@@ -399,12 +400,18 @@ export class TasksCache {
   }
   /**
    * A new Inbox is used while it is still being registered, which gives its tracker a new
-   * revision. When that fails Tasks refuses, as it would on every later open.
+   * revision. Registering only helps other apps find it, so a lost connection or a busy server
+   * takes nothing away: the Inbox is not marked finished, and the next open registers it. When
+   * the pod's private index is refused, Tasks refuses, as it would on every later open.
    */
   private async finishFirstUse(finishing: Promise<unknown>) {
+    const { started } = this;
     try {
       await finishing;
     } catch (error) {
+      if (started !== this.started || !(error instanceof ModelError && error.status === 403))
+        return;
+      this.refused = true;
       this.refuse(error);
       return;
     }
@@ -426,6 +433,7 @@ export class TasksCache {
   }
   readonly retry = () => {
     this.started = undefined;
+    this.refused = false;
     this.baseline = { ...this.baseline, status: "loading" };
     this.emit();
     void this.start();
@@ -509,7 +517,13 @@ export class TasksCache {
     }
     for (const url of Object.keys(tasks))
       if (!projects.some((project) => project.url === url) && !failures.has(url)) delete tasks[url];
-    this.baseline = { ...this.baseline, projects, tasks, status: "ready", error: undefined };
+    this.baseline = {
+      ...this.baseline,
+      projects,
+      tasks,
+      // A refused index stays refused until Tasks is opened again, whatever is read meanwhile.
+      ...(this.refused ? {} : { status: "ready", error: undefined }),
+    };
     this.emit();
   }
   async retryProject(url: string): Promise<void> {

@@ -1066,7 +1066,7 @@ describe("project discovery and first use", () => {
     expect(pod.files.has(indexUrl)).toBe(false);
     expect(await stateOf()).not.toBe("ready");
     // It already takes tasks.
-    expect((await tasks.createTask(inbox, { title: "First" })).task.title).toBe("First");
+    expect((await tasks.createTask(inbox, { title: "First", state: "open" })).task.title).toBe("First");
     // Someone else changes the tracker while the first claim on it is on its way.
     let raced = false;
     pod.intercept = (request) => {
