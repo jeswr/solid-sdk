@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Ranked excerpts, for questions that none of the structured answers understand. */
+import { clockText, longDay } from "../calendar.js";
 import type { Entry } from "../corpus.js";
 import { quote, result, titleOf } from "../phrases.js";
 import { stem, stemmed, stems } from "../words.js";
@@ -92,6 +93,18 @@ export const guide: Answerer = ({ corpus, reading }) => {
     `What is written about ${quote(typed(reading, terms), 80)}`,
   );
 };
+/** Whether a text has the sort of thing that is asked for: a number for "how many", a time for "when". */
+function answersKind(full: string, text: string): boolean {
+  if (/^(?:and )?how (?:many|much|long|often|old)\b/u.test(full))
+    return /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|hundred|half|no|none|nobody|once|twice|every|each)\b/iu.test(
+      text,
+    );
+  if (/^(?:and )?(?:when|what (?:time|day|date))\b/u.test(full))
+    return /\d|\b(?:\p{L}+day|today|tomorrow|tonight|noon|midnight|morning|afternoon|evening|spring|summer|autumn|winter)s?\b/iu.test(
+      text,
+    );
+  return true;
+}
 const same = (line: string, title: string) => stems(line).join(" ") === stems(title).join(" ");
 
 export const excerpt: Answerer = ({ corpus, reading }) => {
@@ -160,11 +173,33 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
   const indirect =
     /^(?:is|are|am|was|were|do|does|did|have|has|had|will|can|should)\b/u.test(reading.full) &&
     !together;
+  // "When did I see the seal?" is the day of the photo of it.
+  if (
+    /^(?:when|what (?:day|date))\b/u.test(reading.full) &&
+    reading.past &&
+    !period &&
+    first.entry.date &&
+    ["journal", "media", "note"].includes(first.entry.item.kind) &&
+    terms.every((term) => first.entry.title.has(term))
+  ) {
+    const { day, time } = first.entry.date;
+    return result(
+      "fact",
+      `${quote(titleOf(first.entry.item))} is from ${longDay(day, corpus.calendar.today)}${time ? ` at ${clockText(time)}` : ""}.`,
+      [first.entry],
+      `The day of ${quote(typed(reading, terms), 80)}`,
+    );
+  }
+  const names = new Set(mentions.flatMap(({ stems }) => stems));
+  const lacks =
+    !answersKind(reading.full, text) ||
+    // Everything that Bram wrote has his name, and is not "what Bram needs".
+    (/^(?:what|which|why|how)\b/u.test(reading.full) && terms.every((term) => names.has(term)));
   // Nor is a text without a name in it the answer to "who".
   const nobody = /^who\b/u.test(reading.full) && !corpus.mentions(text).length;
   return result(
     "excerpt",
-    indirect || nobody
+    (indirect || nobody || lacks) && !text.endsWith("is the closest match.")
       ? `Nothing in your pod says so directly. The closest I found: ${text}`
       : text,
     sources.slice(0, 6),

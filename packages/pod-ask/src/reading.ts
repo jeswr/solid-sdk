@@ -5,7 +5,7 @@ import { MONTHS } from "./calendar.js";
 import type { Corpus, Mention } from "./corpus.js";
 import type { PodItemKind } from "./items.js";
 import { type Period, readPeriod } from "./period.js";
-import { fold, isStop, normalise, stem, type Token, tokensOf, words } from "./words.js";
+import { fold, isStop, normalise, stem, stemmed, type Token, tokensOf, words } from "./words.js";
 
 export interface KindWord {
   readonly kinds: readonly PodItemKind[];
@@ -79,7 +79,7 @@ export interface Reading {
 }
 
 const PAST =
-  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|last time)\b|\bhow (?:long|many \w+)\b.*\bsince\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
+  /\b(?:did|was|were|had|went|ago|yesterday|spent|bought|paid|said|wrote|finished|completed|flew|happened|stayed|visited|took|last time)\b|\bhow (?:long|many \w+)\b.*\bsince\b|\b(?:when|where) (?:have|has) (?:i|we)\b|\b(?:have|has) (?:i|we) (?:ever |already |just |not )*(?:been|gone|seen|met|stayed|visited|flown|taken|travelled|eaten)\b/u;
 const SPENDING =
   /\b(?:spend|spending|spent|payments?|purchases?|expenses|outgoings|income|earn|earned|received|mood|feeling|salary|wages|average|weight|weigh|steps|sleep|slept|blood pressure|heart rate|pulse|workouts?)\b|\bhow much do i\b.*\b(?:each|every|a|per) (?:week|month)\b|\bhow much (?:\w+ )?have i (?:saved|put|moved|transferred)\b/u;
 const COMING = /\b(?:next|will|going to|plan(?:ned|ning)?|coming|due|can|should|budget)\b/u;
@@ -104,9 +104,13 @@ function withoutNames(text: string, mentions: readonly Mention[]): string {
   return result;
 }
 
+/** Words that some answer reads, whether or not the pod has them. */
+const UNDERSTOOD = stemmed(
+  "spend spending spent money price cost costs total average expensive cheap cheapest dearest highest lowest biggest largest smallest longest shortest earliest latest usual usually normal normally walking walked steps sleep sleeping slept weight earning earned salary income saved owing bought paying payment payments balance budget working ticked packed finished printed",
+);
 /** Words that steer how a question is read, so that a slip in one is put right before that. */
 const STEERING =
-  "today tomorrow yesterday tonight weekend monday tuesday wednesday thursday friday saturday sunday january february september october november december morning afternoon evening flight flights meeting meetings overdue".split(
+  "today tomorrow yesterday tonight weekend monday tuesday wednesday thursday friday saturday sunday january february september october november december morning afternoon evening flight flights meeting meetings overdue account balance".split(
     " ",
   );
 function steered(full: string, question: string, corpus: Corpus): [string, [string, string][]] {
@@ -135,7 +139,8 @@ export function read(question: string, corpus: Corpus): Reading {
   const masked = withoutNames(full, all);
   const spokenPast = PAST.test(full) && !/\bhad better\b/u.test(full);
   // "My spending in October" is about the one that is over, though no verb says so.
-  const looksBack = spokenPast || (SPENDING.test(full) && !COMING.test(full));
+  const looksBack =
+    spokenPast || ((SPENDING.test(full) || /\bsince\b/u.test(full)) && !COMING.test(full));
   const { period, rest: left, taken, impossible } = readPeriod(masked, corpus.calendar, looksBack);
   // "In April" is the month, whoever else has that name.
   const mentions = all.filter(
@@ -191,7 +196,14 @@ export function read(question: string, corpus: Corpus): Reading {
     if (kindStems.has(term)) continue;
     const capital = new RegExp(`\\S\\s+${word}\\b`, "iu").exec(question)?.[0];
     const name = capital !== undefined && /\s\p{Lu}\S*$/u.test(capital);
-    if (!corpus.knows(term) && word.length > 4) {
+    if (
+      !corpus.knows(term) &&
+      word.length > 4 &&
+      term.length > 4 &&
+      // "Spend" is no slip for "send", nor is one part number for another.
+      !UNDERSTOOD.has(term) &&
+      !/\d/u.test(word)
+    ) {
       const near = nearest(term, corpus);
       // Someone else with a similar name is not a slip of the keyboard.
       if (

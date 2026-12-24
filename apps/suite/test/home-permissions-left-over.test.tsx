@@ -62,7 +62,7 @@ async function setup() {
   });
   const share = async (url: string, agent: Who, role: "viewer" | "editor" = "viewer") => {
     const grant = { agent, role, inherited: false, source: "" };
-    expect((await addGrant([url], grant, options(url))).failed).toEqual([]);
+    expect((await addGrant([url], grant, { ...options(url), ownRule: true })).failed).toEqual([]);
   };
   // As before copies were cleaned up: only the folder's own rule goes.
   const unshare = async (url: string, agent: Who) =>
@@ -121,6 +121,22 @@ describe("finding left-over access", () => {
       unchanged: [file],
     });
     expect(await holders(file)).toContain(`${BOB} viewer`);
+  });
+
+  // Sharing the item too changed nothing in its rules, so the clean-up closed it to Bob.
+  it("keeps access given on the item as well, before or after the folder stopped giving it", async () => {
+    for (const first of [true, false]) {
+      const { session, share, unshare, row, holders } = await setup();
+      await share(folder, bob);
+      await share(file, { type: "webid", id: CAROL });
+      if (first) await share(file, bob);
+      await unshare(folder, bob);
+      if (!first) await share(file, bob);
+      const found = await row();
+      await removeLeftOver(found, new Map([[folder, [file]]]), session);
+      expect(await holders(file)).toContain(`${BOB} viewer`);
+      expect(left(await row())).toEqual({});
+    }
   });
 
   it("says nothing when the folder's rules can't be read", async () => {
@@ -372,7 +388,9 @@ describe("on the Permissions page", () => {
     mocks.session = { ...session, subscribe: () => () => {}, displayName: "Alice" };
     render(<Page />);
     expect(
-      await screen.findByText("Left over from sharing Plans: access to budget.txt"),
+      await screen.findByText(
+        "Left over from sharing Plans: access to budget.txt. Keep it if you still want to share this.",
+      ),
     ).toBeTruthy();
     // One notice, for Bob: Carol's access was given on the file itself.
     const button = screen.getByRole("button", { name: /^Remove left-over access for/ });

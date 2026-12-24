@@ -111,6 +111,20 @@ function Offline({ lastSeen, address }: { lastSeen: string | undefined; address:
   );
 }
 
+const onHash = (changed: () => void) => {
+  addEventListener("hashchange", changed);
+  return () => removeEventListener("hashchange", changed);
+};
+/** The question that a link brings. After the `#`, it is never a part of a request. */
+function questionInHash(): string {
+  const [, question = ""] = /^#q=(.+)$/u.exec(location.hash) ?? [];
+  try {
+    return decodeURIComponent(question);
+  } catch {
+    return "";
+  }
+}
+
 /**
  * `move` gives a new conversation its own address once its first message has made one. The screen
  * stays as it is meanwhile, so nothing typed in between is lost.
@@ -123,7 +137,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const status = useDaemonStatus();
   const invalidate = useAgentInvalidate();
   // A link can start a message, but only the owner sends it.
-  const question = params.get("q");
+  const question = useSyncExternalStore(onHash, questionInHash, () => "");
   const message = params.get("about");
   const link = message ? `about ${message}` : question ? `q ${question}` : undefined;
   // What is typed or not saved yet outlives this screen, so it is held outside it.
@@ -170,7 +184,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     };
     composer.current?.focus();
     if (!message) {
-      fill(question?.slice(0, TURN_TEXT_LIMIT) ?? "");
+      fill(question.slice(0, TURN_TEXT_LIMIT));
       return;
     }
     // The link holds only the message's id, which means nothing to a person.

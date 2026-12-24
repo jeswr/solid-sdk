@@ -131,7 +131,8 @@ export function insideNotice(
   }
   if (unchecked.length)
     parts.push(
-      `${items(unchecked.length)} inside couldn't be checked, so ${name} may still have access there. Check Permissions.`,
+      // A folder that couldn't be read stands for everything in it, so there is no count to give.
+      `${unchecked.some((url) => url.endsWith("/")) ? "Some items" : items(unchecked.length)} inside couldn't be checked, so ${name} may still have access there. Check Permissions.`,
     );
   if (next) parts.push(`There are more items inside to check for ${name}.`);
   if (!parts.length) return undefined;
