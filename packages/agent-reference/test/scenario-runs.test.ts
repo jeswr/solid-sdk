@@ -58,6 +58,7 @@ it("compares the selected alternative to its committed outline without rewriting
     "run-scenarios.mjs",
     "publish-scenario-runs.mjs",
     "recorded-joint.mjs",
+    "scenario-progress.mjs",
     "write-scenario-traces.mjs",
     "blocked-adapter-paths.json",
   ])
@@ -115,6 +116,7 @@ it.skipIf(existsSync(join(import.meta.dirname, "../.sparq/sparq-zk-result")))(
       "run-scenarios.mjs",
       "publish-scenario-runs.mjs",
       "recorded-joint.mjs",
+      "scenario-progress.mjs",
       "write-scenario-traces.mjs",
       "blocked-adapter-paths.json",
     ])

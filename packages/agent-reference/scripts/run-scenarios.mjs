@@ -27,6 +27,7 @@ import { runScenario } from "../dist/engine/run.js";
 import { outlineOf } from "../dist/trace/types.js";
 import { publishScenarioRuns, readScenarioRuns } from "./publish-scenario-runs.mjs";
 import { jointPaths, recordedJoint, shouldRecordJoint, traceHash } from "./recorded-joint.mjs";
+import { scenarioTimeout, startRun, within } from "./scenario-progress.mjs";
 import { ScenarioTraceWriter } from "./write-scenario-traces.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -113,6 +114,11 @@ const queue = files.flatMap((file) => {
 // Recording rewrites expectations on the scenario object between configurations, so it
 // keeps the single-process run.
 const workers = !record && jobCount > 1 && queue.length > 1 ? Math.min(jobCount, queue.length) : 0;
+// AUTHORED-BY Claude Opus 5.6: one line per finished configuration, and a time limit for each
+// (`--scenario-timeout=<seconds>`, 0 for none), so that a stuck scenario is named instead of
+// holding the run. Recording has no limit unless one is given: a joint proof takes long.
+const limitMs = scenarioTimeout(process.argv, { recording: record });
+const progress = startRun(queue.length);
 const results = [];
 const idle = [];
 let submitted = 0;
@@ -124,6 +130,13 @@ function submit() {
     if (child.dead || !child.connected) continue;
     const job = submitted++;
     child.job = job;
+    child.run = progress.begin(queue[job]);
+    if (limitMs)
+      child.limit = setTimeout(() => {
+        results[job]?.settle({ error: child.run.overran(limitMs) });
+        // A proof can hold the worker's thread, so only a signal it cannot handle ends it.
+        child.kill("SIGKILL");
+      }, limitMs);
     try {
       child.send({
         job,
@@ -133,6 +146,7 @@ function submit() {
       });
     } catch (error) {
       child.job = undefined;
+      clearTimeout(child.limit);
       results[job].settle({ error: `could not reach a scenario worker: ${error.message}` });
     }
   }
@@ -154,6 +168,8 @@ for (let i = 0; i < workers; i++) {
   children.push(child);
   child.on("message", (message) => {
     if (!message.ready) {
+      clearTimeout(child.limit);
+      child.run.finished(message.error);
       child.job = undefined;
       results[message.job]?.settle(message);
     }
@@ -168,6 +184,7 @@ for (let i = 0; i < workers; i++) {
   // the run never waits forever.
   child.on("exit", (code, signal) => {
     child.dead = true;
+    clearTimeout(child.limit);
     if (finished) return;
     const reason = `scenario worker exited (${signal ?? `code ${code}`})`;
     if (child.job !== undefined) results[child.job]?.settle({ error: reason });
@@ -180,13 +197,20 @@ const proofCache = new ProofCache(join(root, "proofs"));
 async function pathsOf(job, profile, scenario) {
   const { id, configuration } = queue[job];
   if (!workers) {
-    return runScenario(profile, scenario, {
-      ...runOptions,
-      configuration,
-      registry,
-      proofCache,
-      expectedOutline,
-    });
+    const run = progress.begin(queue[job]);
+    const paths = await within(
+      runScenario(profile, scenario, {
+        ...runOptions,
+        configuration,
+        registry,
+        proofCache,
+        expectedOutline,
+      }),
+      limitMs,
+      () => `${id} (${configuration ?? "baseline"}): ${run.overran(limitMs)}`,
+    );
+    run.finished();
+    return paths;
   }
   submit();
   const message = await results[job].promise;
@@ -356,7 +380,10 @@ try {
   }
 } finally {
   finished = true;
-  for (const child of children) child.kill();
+  for (const child of children) {
+    clearTimeout(child.limit);
+    child.kill();
+  }
 }
 // The opt-in covers exactly the committed list (PR 885 review M1): a reviewed path blocked
 // for any other reason, or blocked but not listed, fails; so does a listed path that the
