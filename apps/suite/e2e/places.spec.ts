@@ -345,7 +345,8 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await expect(details.getByRole("heading", { name: /^\d+ visits?$/ })).toBeVisible();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(names).toHaveCount(all - 1);
-  await expect(page.getByRole("main")).toBeFocused();
+  // The keyboard goes on from the next place in the list.
+  await expect(placeRows(page).locator(":focus")).toHaveCount(1);
   await show(page, "Stats");
   await expect(page.getByRole("heading", { name: "Most visited" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Time by category" })).toBeVisible();
