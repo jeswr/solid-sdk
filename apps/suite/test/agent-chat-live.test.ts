@@ -25,6 +25,7 @@ import { act, h, mount } from "./drive-ui-dom";
 const router = vi.hoisted(() => ({ path: "/agent/chat", params: "" }));
 vi.mock("next/navigation", () => ({
   usePathname: () => router.path,
+  useRouter: () => ({ replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(router.params),
 }));
 vi.mock("next/link", () => ({ default: "a" }));

@@ -324,7 +324,9 @@ export const spending: Answerer = (context) => {
     )
   )
     return undefined;
-  const most = /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
+  const least =
+    /\b(?:smallest|lowest|cheapest) (?:payments?|purchases?|bills?|transactions?)\b/u.test(full);
+  const most = least || /\b(?:most|biggest|largest|highest|top)\b/u.test(full);
   const amounts =
     /\bhow much\b|\bhow many\b|\bwhat (?:did|have|do|is|was|were|are)\b|\btotal\b|\bmy (?:spending|income|expenses)\b|\bshow\b|\blist\b|\bwhich\b/u.test(
       full,
@@ -475,7 +477,9 @@ export const spending: Answerer = (context) => {
     );
   }
   if (most && !income) {
-    claims.says(/\b(?:most|biggest|largest|highest|top|expensive|each|category)\b/gu);
+    claims.says(
+      /\b(?:most|biggest|largest|highest|top|expensive|each|category|smallest|lowest|cheapest)\b/gu,
+    );
     if (/\bon\b/u.test(full) && /\bmost\b/u.test(full) && !/\bmost expensive\b/u.test(full)) {
       const groups = new Map<string, Entry[]>();
       for (const entry of chosen) {
@@ -511,13 +515,13 @@ export const spending: Answerer = (context) => {
       (currency) =>
         chosen
           .filter(({ item }) => item.amount?.currency === currency)
-          .sort((a, b) => value(a) - value(b))[0] as Entry,
+          .sort((a, b) => (least ? value(b) - value(a) : value(a) - value(b)))[0] as Entry,
     );
     return result(
       "fact",
-      `Your biggest payment${on}${say(period)} was ${join(largest.map((entry) => `${money(Math.abs(value(entry)), entry.item.amount?.currency ?? "")} for ${quote(titleOf(entry.item))}${entry.date ? ` on ${longDay(entry.date.day, today)}` : ""}`))}.`,
+      `Your ${least ? "smallest" : "biggest"} payment${on}${say(period)} was ${join(largest.map((entry) => `${money(Math.abs(value(entry)), entry.item.amount?.currency ?? "")} for ${quote(titleOf(entry.item))}${entry.date ? ` on ${longDay(entry.date.day, today)}` : ""}`))}.`,
       largest,
-      `Biggest payment${on}${during(period)}`,
+      `${least ? "Smallest" : "Biggest"} payment${on}${during(period)}`,
     );
   }
   const first = byDate.at(-1)?.date?.day;
