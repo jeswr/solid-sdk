@@ -494,7 +494,7 @@ it("keeps the edits of a session with no account apart from an account's", async
 it("says that a closed spreadsheet couldn't be saved, once, and saves it on another try", async () => {
   const { h, book, registry, entry, setOnline } = await setup();
   const lost: Unsaved[] = [];
-  h.service.onUnsaved = (unsaved) => lost.push(unsaved);
+  h.service.onUnsaved = (unsaved) => void lost.push(unsaved);
   const detach = entry.subscribe(() => {});
   const changed = snapshot("Mine\nedit");
   let offline = true;
@@ -526,7 +526,7 @@ it("says that a closed spreadsheet couldn't be saved, once, and saves it on anot
 it("leaves a closed spreadsheet's clash to the person, and says when it is view only", async () => {
   const { h, book, entry } = await setup();
   const lost: Unsaved[] = [];
-  h.service.onUnsaved = (unsaved) => lost.push(unsaved);
+  h.service.onUnsaved = (unsaved) => void lost.push(unsaved);
   const save = vi
     .spyOn(h.service, "save")
     .mockRejectedValueOnce(new WorkbookConflictError(book.container));
@@ -562,4 +562,28 @@ it("says nothing of edits that were thrown away or can't be reported", async () 
   await entry.flush();
   entry.drop();
   expect(told).not.toHaveBeenCalled();
+});
+
+it("takes the message back once a closed spreadsheet is saved by itself", async () => {
+  const { h, entry, setOnline } = await setup();
+  const withdraw = vi.fn();
+  h.service.onUnsaved = () => withdraw;
+  let failing = true;
+  h.setHook((call) =>
+    failing && call.method === "PUT" ? new Response(null, { status: 503 }) : undefined,
+  );
+  const detach = entry.subscribe(() => {});
+  entry.schedule(() => snapshot("Mine\nedit"));
+  detach();
+  await vi.waitFor(() => expect(entry.status).toBe("error"));
+  // Trying again by itself is not a save.
+  setOnline(false);
+  setOnline(true);
+  await vi.waitFor(() => expect(entry.status).toBe("error"));
+  expect(withdraw).not.toHaveBeenCalled();
+  failing = false;
+  setOnline(false);
+  setOnline(true);
+  await vi.waitFor(() => expect(entry.status).toBe("saved"));
+  expect(withdraw).toHaveBeenCalledOnce();
 });

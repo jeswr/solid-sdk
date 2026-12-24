@@ -475,9 +475,10 @@ export function placesController(
     };
     const again = async () => {
       if (!stillThere(confirmed.places, seen.place, "Place")) return;
-      // A visit that came since would go too, and the person hasn't seen it.
-      if (visits().some((visit) => !seen.visits.some((old) => old.url === visit.url)))
-        throw new PlacesChangedError("Place");
+      // A visit that came or changed since would go too, and the person hasn't seen it.
+      const known = ({ url, etag }: RecordValue<VisitData>) =>
+        seen.visits.some((old) => old.url === url && old.etag === etag);
+      if (!visits().every(known)) throw new PlacesChangedError("Place");
       await work();
     };
     const all = await write(

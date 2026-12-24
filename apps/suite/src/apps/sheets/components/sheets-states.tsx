@@ -146,7 +146,10 @@ export function SheetsAccessNotice({
           {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
           {from && (
             <p>
-              From <strong>{from.owner ?? from.host}</strong>
+              From{" "}
+              <strong>
+                <bdi>{from.owner ?? from.host}</bdi>
+              </strong>
               {from.owner && ` (${from.host})`}.{!readOnly && " Your changes go to their copy."}
             </p>
           )}

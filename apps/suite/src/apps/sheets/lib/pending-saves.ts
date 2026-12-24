@@ -96,14 +96,25 @@ export function createPendingSaves() {
       };
     };
     let told = false;
+    let withdraw: (() => void) | undefined;
+    /** Nothing is waiting any more: saved after a reconnection, on a new visit, or thrown away. */
+    function settle() {
+      // The queue reports "saving" just before, and "saved" just after, its save counts as running.
+      if (queue.status === "saving" || (queue.status !== "saved" && queue.dirty)) return;
+      withdraw?.();
+      withdraw = undefined;
+    }
     function tell() {
+      settle();
       if (told || dropped || listeners.size) return;
       if (queue.status !== "error" && queue.status !== "conflict") return;
       told = true;
       // What couldn't be saved stays queued, so there is something to tell.
-      service.onUnsaved?.(lost() as Unsaved);
+      withdraw?.();
+      withdraw = service.onUnsaved?.(lost() as Unsaved);
     }
     const releaseIdle = () => {
+      settle();
       if (!dropped && listeners.size === 0 && !queue.dirty) {
         entries.delete(keyOf(initial.container, initialService.webId));
         prune();
@@ -351,6 +362,7 @@ export function createPendingSaves() {
       drop() {
         dropped = true;
         queue.reset();
+        settle();
         listeners.clear();
         savedListeners.clear();
       },

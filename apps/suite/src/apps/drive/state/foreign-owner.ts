@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useEffect, useState } from "react";
+import { cleanName } from "@/lib/profile/display-name";
 import type { PodSession } from "@/lib/session/pod-session";
 import { resolveItemOwner } from "../lib/client/ownership";
 import { foreignSecondaryFetch } from "../lib/preview/foreign";
@@ -31,7 +32,11 @@ export function useForeignOwner(
         return read(input, init);
       },
     }).then(
-      (found) => live && found && setOwner({ url, label: found.label }),
+      (found) => {
+        // Plain, bounded text: a name must not hide or reorder the host shown after it.
+        const label = found && cleanName(found.label);
+        if (live && label) setOwner({ url, label });
+      },
       () => {},
     );
     return () => {

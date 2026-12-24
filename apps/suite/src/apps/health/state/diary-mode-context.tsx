@@ -130,6 +130,9 @@ export function DiaryModeProvider({ children }: { children: ReactNode }) {
       leftUnsaved({
         app: "Health",
         what: "diary settings",
+        ...(error instanceof HealthPrivacyError &&
+          !error.removed &&
+          !error.unwritten && { act: "check who can see" }),
         detail: error instanceof HealthPrivacyError ? error.message : undefined,
       });
     } finally {

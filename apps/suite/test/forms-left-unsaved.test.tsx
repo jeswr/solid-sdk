@@ -313,4 +313,35 @@ describe("Health diary settings", () => {
     signOut();
     expect(messages()).toEqual([]);
   });
+
+  it("says that they were saved when only their privacy couldn't be confirmed", async () => {
+    const root = "https://diary-saved.test/";
+    const pod = createDemoPod({ root });
+    // Nothing can be checked, or taken back, once the settings are written.
+    let written = false;
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (written) return new Response(null, { status: 503 });
+      written = init?.method === "PUT" && String(input).endsWith("diary-settings.ttl");
+      return pod.fetch(input, init);
+    };
+    mocks.health = {
+      session: { webId: `${root}profile#me`, storageUrl: root, fetch },
+      boot: { status: "ready" },
+    };
+    const hook = renderHook(() => useDiaryMode(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DiaryModeProvider>{children}</DiaryModeProvider>
+      ),
+    });
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    const { save, preferences } = hook.result.current;
+    let saving!: Promise<void>;
+    act(() => {
+      saving = save(preferences);
+    });
+    hook.unmount();
+    await saving;
+    expect(messages()).toEqual(["We couldn't check who can see your diary settings."]);
+    expect(shown("diary settings")?.description).toMatch(/^Saved, but /);
+  });
 });

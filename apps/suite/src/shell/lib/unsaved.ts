@@ -3,7 +3,13 @@ import { toast } from "@jeswr/suite-ui";
 import type { PodSession } from "@/lib/session/types";
 
 /** What was being done, and how a retry that worked says so. */
-const DONE = { save: "Saved", delete: "Deleted", move: "Moved", "put back": "Put back" } as const;
+const DONE = {
+  save: "Saved",
+  delete: "Deleted",
+  move: "Moved",
+  "put back": "Put back",
+  "check who can see": "Checked who can see",
+} as const;
 
 /** A change that was lost after the person had left the app that made it. */
 export interface Unsaved {
@@ -25,13 +31,19 @@ export interface Unsaved {
 }
 type Owner = Pick<PodSession, "webId" | "storageUrl">;
 type Session = Owner & Pick<PodSession, "resume">;
-/** One message on screen. Several lost changes to one thing share it, and are retried in order. */
-interface Notice {
+/** A lost change, with the visit to the app that made it. */
+interface Entry {
   session: Session;
-  entries: Unsaved[];
+  unsaved: Unsaved;
+  /** It has been saved some other way, so there is nothing left to say. */
+  settled: boolean;
 }
+/** One message on screen. Several lost changes to one thing share it, and are retried in order. */
+type Notice = Entry[];
 
 const notices = new Map<string, Notice>();
+/** Messages that say a change is being tried again. They name it too, so they close like the rest. */
+const retrying = new Set<string>();
 let owner: (() => Owner | undefined) | undefined;
 
 /**
@@ -42,11 +54,12 @@ export function ownUnsaved(current: () => Owner | undefined): () => void {
   owner = current;
   return () => {
     if (owner === current) owner = undefined;
-    for (const id of [...notices.keys()]) close(id);
+    for (const id of [...notices.keys(), ...retrying]) close(id);
   };
 }
 function close(id: string): void {
   notices.delete(id);
+  retrying.delete(id);
   toast.dismiss(id);
 }
 /** Whether this session's account is the one in use now, by live state rather than a render. */
@@ -63,14 +76,29 @@ const sentence = ({ act = "save", what, changed }: Unsaved) =>
  * after it has closed; while it is open it shows its own errors. The message stays until the
  * change is saved, or the person closes it, or the account is switched or signed out. Nothing is
  * shown for an account that is no longer in use.
+ *
+ * Returns what takes this change off the message, for an app that saves it by itself later.
  */
-export function reportUnsaved(session: Session, unsaved: Unsaved): void {
-  if (!inUse(session)) return;
+export function reportUnsaved(session: Session, unsaved: Unsaved): () => void {
+  const entry: Entry = { session, unsaved, settled: false };
+  show(entry);
+  return () => {
+    entry.settled = true;
+    for (const [id, notice] of notices) {
+      if (!notice.includes(entry)) continue;
+      notice.splice(notice.indexOf(entry), 1);
+      if (!notice.length) close(id);
+    }
+  };
+}
+function show(entry: Entry): void {
+  const { session, unsaved } = entry;
+  if (entry.settled || !inUse(session)) return;
   const { app, act, what, changed, detail, retry } = unsaved;
   // Without a retry, the detail may be all there is of it: a second loss must not cover the first.
   const id = `suite.unsaved:${JSON.stringify([session.webId, app, act, what, !!changed, retry ? true : detail])}`;
-  const notice = notices.get(id) ?? { session, entries: [] };
-  notice.entries.push(unsaved);
+  const notice = notices.get(id) ?? [];
+  notice.push(entry);
   notices.set(id, notice);
   toast.error(sentence(unsaved), {
     id,
@@ -97,30 +125,36 @@ async function again(id: string, notice: Notice): Promise<void> {
   // A second click, or one that lost the race with the account's end.
   if (notices.get(id) !== notice) return;
   notices.delete(id);
-  const { entries } = notice;
-  const [first] = entries as [Unsaved];
-  const { act = "save", what } = first;
+  retrying.add(id);
+  // One account's: the id holds its WebID.
+  const [{ session, unsaved }] = notice as [Entry];
+  const { act = "save", what } = unsaved;
   toast.loading(`Trying again to ${act} your ${what}`, {
     id,
     action: undefined,
     description: undefined,
     duration: Number.POSITIVE_INFINITY,
   });
-  const left: Unsaved[] = [];
+  const left: Entry[] = [];
   // In the order they were made: a later change may build on an earlier one.
-  for (const entry of entries) {
-    // A retry goes out as the session that made the change, or not at all.
-    if (notice.session.resume?.() === false) {
-      const { retry: _retry, detail: _detail, ...rest } = entry;
-      left.push(rest);
+  for (const entry of notice) {
+    // A retry goes out as the session that made the change, or not at all. Each visit to an app
+    // has a session of its own.
+    if (entry.session.resume?.() === false) {
+      const { retry: _retry, detail: _detail, ...rest } = entry.unsaved;
+      entry.unsaved = rest;
+      left.push(entry);
       continue;
     }
-    const now = await entry.retry?.().catch(() => entry);
-    if (now) left.push(now);
+    const now = await entry.unsaved.retry?.().catch(() => entry.unsaved);
+    if (!now) continue;
+    entry.unsaved = now;
+    left.push(entry);
   }
+  retrying.delete(id);
   // Something else about it may have been lost meanwhile, which has the message now.
   if (!notices.has(id)) toast.dismiss(id);
-  if (!inUse(notice.session)) return;
+  if (!inUse(session)) return;
   if (!left.length) toast.success(`${DONE[act]} your ${what}`);
-  for (const entry of left) reportUnsaved(notice.session, entry);
+  for (const entry of left) show(entry);
 }

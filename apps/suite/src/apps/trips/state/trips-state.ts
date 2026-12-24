@@ -142,6 +142,14 @@ export function createTripsState(
   /** How many times a reload has brought a version of a record that this page did not write. */
   const versions = new Map<string, number>();
   const versionOf = (id: string) => versions.get(actual(id)) ?? 0;
+  /** Remembers records as they are now. The check it returns refuses once one of them changed. */
+  const asSeen = (records: readonly { id: string }[]) => {
+    const seen = records.map(({ id }) => [id, versionOf(id)] as const);
+    return () => {
+      if (seen.some(([id, version]) => version !== versionOf(id)))
+        throw new ChangedSinceOpenedError();
+    };
+  };
   /**
    * Read the pod again. A record that can't be read now stays as it was, so that a failed
    * request never takes away what someone is reading or editing.
@@ -553,7 +561,8 @@ export function createTripsState(
       return { ...entry, reservations: entry.reservations.filter((id) => !drop.has(id)) };
     };
     const deletion: Deletion = { before: view, unsure: false };
-    enqueue({
+    const unchanged = asSeen(same);
+    const operation: Pending = {
       of: { what: selected ? bookingName(selected) : "booking", act: "delete" },
       failed: (cause) => {
         deletion.unsure = cause instanceof UnconfirmedWriteError;
@@ -562,6 +571,10 @@ export function createTripsState(
         ...snapshot,
         trips: snapshot.trips.map((entry) => (is(entry, tripId) ? without(entry) : entry)),
       }),
+      again: async (snapshot) => {
+        unchanged();
+        return operation.persist(snapshot);
+      },
       persist: async (snapshot) => {
         const before = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!before) throw missing(tripId, "Trip no longer exists");
@@ -604,7 +617,8 @@ export function createTripsState(
           reservations: snapshot.reservations.filter((item) => !removed.includes(item)),
         };
       },
-    });
+    };
+    enqueue(operation);
     return undoFor(tripId, same, false, deletion);
   }
   return {
@@ -688,7 +702,7 @@ export function createTripsState(
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
-      const seen = versionOf(id);
+      const unchanged = asSeen([{ id }, ...bookings]);
       const operation: Pending = {
         of: { what: tripName(id), act: "delete" },
         failed: (cause) => {
@@ -700,7 +714,7 @@ export function createTripsState(
         }),
         again: async (snapshot) => {
           if (!snapshot.trips.some((trip) => trip.id === actual(id))) return snapshot;
-          if (seen !== versionOf(id)) throw new ChangedSinceOpenedError();
+          unchanged();
           return operation.persist(snapshot);
         },
         persist: async (snapshot) => {

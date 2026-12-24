@@ -231,3 +231,23 @@ it("tells of moves in a playlist that an earlier failure cancelled", async () =>
   const { playlists } = await now();
   expect(playlists.find((entry) => entry.id === id)?.tracks).toEqual([track("One")]);
 });
+
+it("saves both a like and new details of one song on another try", async () => {
+  const { leave, now } = await setup();
+  await leave(
+    (music) => {
+      music.like(track("One"), true);
+      void music.editTrack(track("One"), {
+        title: "Uno",
+        artist: "Artist One",
+        album: "Album One",
+        genre: "",
+      });
+    },
+    ["We couldn't save your song One."],
+  );
+  tryAgain("song One");
+  await settled("Saved your song One");
+  const song = (await now()).library.tracks.find(({ id }) => id === track("One"));
+  expect(song).toMatchObject({ title: "Uno", loved: true });
+});

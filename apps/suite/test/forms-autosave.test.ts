@@ -138,12 +138,19 @@ it("says so when the last words can't be saved after the page has closed", async
     return at(model.label as string);
   });
   const lost: Unsaved[] = [];
-  const tell = (unsaved: Unsaved) => lost.push(unsaved);
+  const withdraw = vi.fn();
+  const tell = (unsaved: Unsaved) => {
+    lost.push(unsaved);
+    return withdraw;
+  };
   change("  Tea ");
   await draft.leave(tell);
   expect(lost).toEqual([{ app: "Forms", what: "form Tea", retry: expect.any(Function) }]);
   expect(await lost[0]?.retry?.()).toMatchObject({ what: "form Tea" });
+  expect(withdraw).not.toHaveBeenCalled();
+  // Saved on request or by the form itself, opened again: the message goes either way.
   expect(await lost[0]?.retry?.()).toBeUndefined();
+  expect(withdraw).toHaveBeenCalledOnce();
   expect(saved).toHaveBeenCalledOnce();
   await draft.leave(tell);
   expect(lost).toHaveLength(1);

@@ -302,3 +302,15 @@ it("says that leaving stopped an import, but not one that the person had cancell
     );
   }
 });
+
+it("never deletes a visit that has changed since its place was deleted", async () => {
+  const { controller, at, leave, lost, elsewhere, records } = await setup();
+  at.mode = "offline";
+  void controller.removePlace(park);
+  await leave();
+  at.mode = "online";
+  elsewhere(walk, { notes: "Theirs" });
+  expect(await again(lost[0])).toMatchObject({ act: "delete", changed: true });
+  expect(records.has(park.url)).toBe(true);
+  expect(records.get(walk.url)?.data).toMatchObject({ notes: "Theirs" });
+});

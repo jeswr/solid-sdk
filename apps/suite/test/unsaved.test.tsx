@@ -186,3 +186,50 @@ it("follows the rendered account of a provider that has no live one", () => {
   page.rerender(as(null));
   expect(messages()).toEqual([]);
 });
+
+it("tries each change again as the visit that made it", async () => {
+  const over = { ...alice, resume: vi.fn(() => false) };
+  const now = { ...alice, resume: vi.fn(() => true) };
+  const lost = vi.fn(async () => undefined);
+  const saved = vi.fn(async () => undefined);
+  reportUnsaved(over, lisbon(lost));
+  reportUnsaved(now, lisbon(saved));
+  tryAgain("couldn't save");
+  await vi.waitFor(() =>
+    expect(shown("couldn't save")?.description).toBe("Open Trips and make the change again."),
+  );
+  expect(lost).not.toHaveBeenCalled();
+  expect(saved).toHaveBeenCalledOnce();
+});
+
+it("closes the message of a try that is still going when the account ends", async () => {
+  release = ownUnsaved(() => alice);
+  reportUnsaved(
+    alice,
+    lisbon(() => new Promise(() => {})),
+  );
+  tryAgain("couldn't save");
+  expect(messages()).toEqual(["Trying again to save your trip Lisbon"]);
+  release();
+  expect(messages()).toEqual([]);
+});
+
+it("takes a change back once the app has saved it by itself", async () => {
+  const first = reportUnsaved(alice, lisbon());
+  const second = reportUnsaved(alice, lisbon());
+  first();
+  first();
+  expect(messages()).toHaveLength(1);
+  second();
+  expect(messages()).toEqual([]);
+  // Saved while it was being tried again: its failure is no news.
+  const answer = Promise.withResolvers<Unsaved>();
+  const third = reportUnsaved(
+    alice,
+    lisbon(() => answer.promise),
+  );
+  tryAgain("couldn't save");
+  third();
+  answer.resolve(lisbon());
+  await vi.waitFor(() => expect(messages()).toEqual([]));
+});

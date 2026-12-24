@@ -74,6 +74,8 @@ type ConfirmedWrite = { apply: Patch; document?: Pick<MusicDocument, "url" | "et
 /** What a change is about, for someone who has left Music when it fails. */
 interface Subject extends Pick<Unsaved, "what" | "act"> {
   id: string;
+  /** Which part of it `seen` reads, where a song's changes read different ones. */
+  part?: "liked" | "details";
   /** Its content, compared before another try so that a newer change is never replaced. */
   seen: (snapshot: MusicSnapshot) => unknown;
   /** Whether an earlier try got there after all. Default: `seen` is what the change makes it. */
@@ -356,7 +358,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     change: { at: number; base: MusicSnapshot; apply: Patch; work: Work },
     error: unknown,
   ): Unsaved {
-    const { id, what, act, seen, there } = subject;
+    const { id, part = "all", what, act, seen, there } = subject;
+    const key = `${part} ${id}`;
     const unsaved: Unsaved = { app: "Music", what, ...(act && { act }) };
     if (error instanceof MusicWriteError && error.status === 412)
       return { ...unsaved, changed: true };
@@ -379,7 +382,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           const before = content(base);
           const wanted = content(apply(base));
           if (there ? there(snapshot) : wanted !== before && now === wanted) return;
-          const last = retried.current.get(id);
+          const last = retried.current.get(key);
           if (now !== (last && last.at < at ? last.content : before))
             throw new MusicWriteError(412, null);
           try {
@@ -388,7 +391,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             if (!(cause instanceof LikedSyncPendingError)) throw cause;
           }
           await load().then(
-            (saved) => retried.current.set(id, { at, content: content(saved) }),
+            (saved) => retried.current.set(key, { at, content: content(saved) }),
             () => {},
           );
         });
@@ -495,6 +498,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       void mutate(
         {
           id,
+          part: "liked",
           what: named("song", track(baseline.current)?.title),
           seen: (snapshot) => track(snapshot)?.loved ?? false,
         },
@@ -709,7 +713,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         return now && [now.title, now.artist, now.albumTitle, now.genre];
       };
       return mutate(
-        { id, what: named("song", track(baseline.current)?.title), seen },
+        { id, part: "details", what: named("song", track(baseline.current)?.title), seen },
         (snapshot) => snapshot,
         (snapshot) => editTrack(session.fetch, session.storageUrl, snapshot.library, id, details),
         "Song details saved",

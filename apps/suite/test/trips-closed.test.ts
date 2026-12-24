@@ -352,3 +352,17 @@ it("says when sharing is what stopped it", async () => {
     retry: expect.any(Function),
   });
 });
+
+it("never deletes a booking that has changed since it was seen", async () => {
+  for (const remove of ["removeBooking", "removeTrip"] as const) {
+    const { state, leave, lost, at, trips, bookings } = setup();
+    if (remove === "removeBooking") state.removeBooking(hotel.id, lisbon.id);
+    else state.removeTrip(lisbon.id);
+    await leave();
+    at.mode = "online";
+    bookings.set(hotel.id, { ...hotel, location: "Their street" });
+    expect(await again(lost[0])).toMatchObject({ act: "delete", changed: true });
+    expect(trips.get(lisbon.id)?.reservations).toEqual([hotel.id]);
+    expect(bookings.get(hotel.id)?.location).toBe("Their street");
+  }
+});
