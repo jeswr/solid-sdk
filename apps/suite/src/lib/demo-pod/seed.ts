@@ -12,7 +12,8 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { TEMPLATE_CLASS } from "@jeswr/suite-templates";
 import { NS } from "@jeswr/suite-vocab";
 import type { Quad } from "@rdfjs/types";
-import { DataFactory, Writer } from "n3";
+import { LiteralFrom, NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory, Store, Writer } from "n3";
 import { withDemoAgentKey } from "../../apps/agent/lib/demo-mandate";
 import { buildAgentSeed, demoApprovalVerificationMethod } from "../../apps/agent/lib/seed";
 import { serializeTurtle } from "../../apps/docs/lib/model/rdf-io";
@@ -56,6 +57,27 @@ function turtle(quads: Quad[], prefixes: Record<string, string>): Promise<string
 
 const DAY = 86_400_000;
 
+class OwnerCard extends TermWrapper {
+  set email(value: string) {
+    OptionalAs.object(this, `${VCARD}hasEmail`, `mailto:${value}`, NamedNodeFrom.string);
+  }
+  set role(value: string) {
+    OptionalAs.object(this, `${VCARD}role`, value, LiteralFrom.string);
+  }
+  set organization(value: string) {
+    OptionalAs.object(this, `${VCARD}organization-name`, value, LiteralFrom.string);
+  }
+}
+/** What Alice's own card says about her work and how to reach her. */
+function ownerDetails(): Quad[] {
+  const store = new Store();
+  const card = new OwnerCard(DEMO_WEBID, store, DataFactory);
+  card.email = ALICE.email;
+  card.role = "Designer";
+  card.organization = "Northbank Studio";
+  return [...store];
+}
+
 /** Build the seed relative to `now` so "Modified" columns look recent. */
 export interface DemoSeedOptions {
   /**
@@ -77,9 +99,7 @@ export async function buildDemoSeed(
       ...(await demoApprovalVerificationMethod()).quads,
       quad(me, RDF_TYPE, namedNode(`${FOAF}Person`)),
       quad(me, namedNode(`${FOAF}name`), literal(DEMO_NAME)),
-      quad(me, namedNode(`${VCARD}hasEmail`), namedNode(`mailto:${ALICE.email}`)),
-      quad(me, namedNode(`${VCARD}role`), literal("Designer")),
-      quad(me, namedNode(`${VCARD}organization-name`), literal("Northbank Studio")),
+      ...ownerDetails(),
       quad(me, namedNode(`${PIM}storage`), root),
       quad(me, namedNode(`${LDP}inbox`), namedNode(`${DEMO_ROOT}${DEMO_INBOX}`)),
       quad(
