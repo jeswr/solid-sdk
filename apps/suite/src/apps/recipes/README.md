@@ -23,18 +23,33 @@ pod uses.
   "Save a copy of the picture to my pod".
 - `lib/kitchen.ts`: where each recipe has got to, and the running timers. `components/alarm.ts`
   sounds them while Recipes is open.
+- `lib/sharing.ts`: who can open a recipe and its picture, from each file's own access rules.
+  `components/share-recipe.tsx` holds the dialog and what the recipe's page says about sharing.
+- `lib/shared-recipe.ts` and `components/shared-recipe.tsx`: a recipe in someone else's pod, to cook
+  from and copy. `/recipes/view` shows it without an account; with one, it opens in Recipes, which
+  keeps a list of them on this device.
 - `lib/shopping.ts`: which meals to shop for, and "Send to Tasks", which adds tasks to a project
   called Shopping through the Tasks store and skips items already open there.
 
 ## Behaviour to keep
 
 - One recipe per day: that is the stored meal plan. Moving a meal onto a planned day swaps them.
-- Deleting a recipe asks first, names the days it is planned for, clears them, and removes its
-  picture once no other recipe uses it. A duplicate shares the picture.
+- Deleting a recipe happens at once and offers Undo. It names the days it was planned for, clears
+  them, and removes its picture once no other recipe uses it. A duplicate shares the picture.
 - Importing from a link happens on a click and tells the person plainly when the site refuses;
   most recipe sites do, because browsers need their permission. The alternatives are the page's
   text, its source, or a saved file. Every import opens in the form before it is saved.
-- Recipe, plan and picture writes need verified owner-only access.
+- The box, plans, new recipes and new pictures need verified owner-only access. A single recipe or
+  picture may also be open to people, groups or the link that its owner chose in the Share dialog.
+  Anything else, and access that can't be read, refuses the save.
+- Opening or saving never changes who can open something. The one exception is a new photo on a
+  shared recipe: the form says that it is shared too, before it is saved.
+- A picture stays shared while a shared recipe shows it. When a recipe and its picture have come
+  apart, the recipe's page says so and puts it right with one press.
+- Undo gives a deleted recipe the access it had. When that couldn't be read, it comes back private
+  and the message says so.
+- A recipe in another pod is read without the reader's account until they agree, and is untrusted:
+  its size is bounded, and links and pictures must be `http(s)`.
 - Recipes that are open stay usable offline. Saving waits for a connection.
 
 `test/recipes*` covers `lib`, `state` and the main journeys; `e2e/recipes.spec.ts` drives them

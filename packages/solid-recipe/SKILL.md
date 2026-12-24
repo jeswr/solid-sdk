@@ -61,7 +61,9 @@ registration on Solid. `deferRegistration: true` opens without waiting for that;
 `store.registration` settles, never rejects, once `registrationError` is final. On LWS it discovers server-assigned collection identifiers
 by their type markers. `recipeStore(storage, container, planContainer?, ownerWebId?)`
 defaults to co-location. Pass the owner WebID and authenticated storage transport
-to enable owner-only verification before writes. Listing uses bounded reads,
+to enable owner-only verification before writes. Only `update` accepts a recipe that its owner
+shared (named people or groups without control, or public reading), and only while its folder is
+owner-only. Use `readSharedRecipe` and `readSharedPicture` for another person's pod. Listing uses bounded reads,
 includes legacy co-located plans, and reports unreadable files in `skipped`.
 Nullable or weak ETags permit reading. Follow-up writes require a strong ETag.
 Solid weekly plans conditionally reserve one resource per week and reconcile

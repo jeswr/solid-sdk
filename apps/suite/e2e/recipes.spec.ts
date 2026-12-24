@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
+import { serializeRecipe } from "@jeswr/solid-recipe";
 import { expect, type Page, test } from "@playwright/test";
+import { encodeRef } from "../src/lib/refs";
 import { seedDemoSession } from "./demo-session";
 
 const STEW = "Roasted tomato & butter bean stew";
@@ -318,4 +320,158 @@ test("prints a recipe without the buttons", async ({ page }) => {
   for (const name of ["Start cooking", "Edit", "Make more", "More actions"])
     await expect(page.getByRole("button", { name, exact: true })).toBeHidden();
   await expect(page.getByRole("checkbox").first()).toBeHidden();
+});
+
+test("shares a recipe with its picture, says so on its page, and Undo keeps it shared", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole("button", { name: "New recipe", exact: true }).first().click();
+  const form = page.getByRole("dialog", { name: /^(New|Edit) recipe$/ });
+  const photo = () =>
+    form
+      .locator("input[type=file]:not([capture])")
+      .setInputFiles({ name: "soup.png", mimeType: "image/png", buffer: PHOTO });
+  await form.getByLabel("Name", { exact: true }).fill("Leek soup");
+  await photo();
+  await form.getByRole("button", { name: "Save recipe" }).click();
+  await expect(form).toBeHidden();
+  await saved(page);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /Leek soup/ });
+  await expect(dialog.getByText("Its picture is shared with it.")).toBeVisible();
+  await expect(dialog.getByText(/People see everything saved in the recipe/)).toBeVisible();
+  await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
+  await page.getByRole("option", { name: /^Anyone with the link/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "General access", exact: true })).toContainText(
+    "Anyone with the link",
+  );
+  await checkPage(page);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  const note = page.getByText("Anyone with the link can open this recipe.", { exact: true });
+  await expect(note).toBeVisible();
+  // Nothing is left to press: the picture went with it.
+  await expect(page.getByRole("button", { name: "Share the picture" })).toHaveCount(0);
+  // It is still its owner's to change, and a new photo goes to the same people.
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await photo();
+  await expect(
+    form.getByText("You've shared this recipe, so the new photo is shared with it."),
+  ).toBeVisible();
+  await form.getByLabel("Ingredients", { exact: true }).fill("3 leeks");
+  await form.getByRole("button", { name: "Save recipe" }).click();
+  await expect(form).toBeHidden();
+  await saved(page);
+  await page.reload();
+  await expect(page.getByText("3 leeks", { exact: true })).toBeVisible();
+  await expect(note).toBeVisible();
+  await expect(page.getByRole("button", { name: "Share the picture" })).toHaveCount(0);
+  await checkPage(page);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText(/Undo shares it with them again/)).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByText("'Leek soup' is back", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Leek soup", exact: true }).click();
+  await expect(note).toBeVisible();
+});
+
+/** A recipe in Bea's pod, on a server that knows nothing of the reader. */
+async function theirs(page: Page) {
+  const url = "https://bea.example/recipes/bean-soup.ttl";
+  const image = "https://bea.example/recipes/pictures/bean-soup.png";
+  const body = await serializeRecipe(url, {
+    name: "Bean soup",
+    ingredients: ["400 g beans", "2 onions"],
+    instructions: ["Simmer for 20 minutes", "Serve"],
+    recipeYield: "2 servings",
+    rating: 4,
+    image,
+  });
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, HEAD, OPTIONS",
+    "access-control-allow-headers": "accept, content-type",
+    "access-control-expose-headers": "etag, wac-allow, link",
+  };
+  const requests: { method: string; headers: Record<string, string> }[] = [];
+  await page.context().route("https://bea.example/**", async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    requests.push({ method: request.method(), headers: await request.allHeaders() });
+    if (request.url() === url)
+      return route.fulfill({ body, headers: { ...cors, "content-type": "text/turtle" } });
+    if (request.url() === image)
+      return route.fulfill({ body: PHOTO, headers: { ...cors, "content-type": "image/png" } });
+    return route.fulfill({ status: 404, headers: cors });
+  });
+  return {
+    url,
+    /** Only Bea's pod was asked, only to read, and without saying who asked. */
+    check() {
+      expect(elsewhere.filter((address) => !address.startsWith("https://bea.example/"))).toEqual(
+        [],
+      );
+      elsewhere = [];
+      for (const { method, headers } of requests) {
+        expect(["GET", "HEAD"]).toContain(method);
+        for (const name of ["authorization", "dpop", "cookie", "referer"])
+          expect(headers).not.toHaveProperty(name);
+      }
+    },
+  };
+}
+
+test("someone else's recipe opens to cook from and to copy, and can be found again", async ({
+  page,
+}) => {
+  const pod = await theirs(page);
+  await open(page, `/recipes?recipe=${encodeRef(pod.url)}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Bean soup" })).toBeVisible();
+  await expect(page.getByText(/shared this recipe\. You can cook from it/)).toContainText(
+    "bea.example",
+  );
+  await expect(page.locator(".recipes-hero img")).toBeVisible();
+  for (const name of ["Edit", "Share", "More actions"])
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Make more" }).click();
+  await expect(page.getByText("600 g beans", { exact: true })).toBeVisible();
+  await checkPage(page);
+  await page.getByRole("button", { name: "Start cooking" }).click();
+  await expect(page.getByRole("button", { name: "Start 20 min timer" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "All recipes", exact: true }).click();
+  const others = page.getByRole("list", { name: "Opened from other people" });
+  await expect(others.getByRole("link", { name: "Bean soup", exact: true })).toBeVisible();
+  await checkPage(page);
+  await others.getByRole("link", { name: "Bean soup", exact: true }).click();
+  // A copy is the reader's own, with its picture, and says where it came from.
+  await page.getByRole("button", { name: "Save to my recipes" }).click();
+  await expect(page.getByText("Saved to your recipes. This is your copy.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect(page.locator(".recipes-hero img")).toBeVisible();
+  await expect(page.getByRole("link", { name: "a recipe at bea.example" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByText(/shared this recipe\. You can cook from it/)).toBeVisible();
+  await page.getByRole("link", { name: "All recipes", exact: true }).click();
+  await expect(page.locator("[data-recipe]").filter({ hasText: "Bean soup" })).toHaveCount(0);
+  pod.check();
+});
+
+test("a shared link opens without an account", async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem("suite.accounts.v1"));
+  const pod = await theirs(page);
+  await page.goto(`/recipes/view?recipe=${encodeRef(pod.url)}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Bean soup" })).toBeVisible();
+  await expect(page.locator(".recipes-hero img")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in to save it" })).toBeVisible();
+  await checkPage(page);
+  await page.getByRole("button", { name: "Start cooking" }).click();
+  await page.getByRole("button", { name: "Start 20 min timer" }).click();
+  await checkPage(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Timers" })).toBeVisible();
+  await page.goto("/recipes/view");
+  await expect(page.getByText("This link is incomplete")).toBeVisible();
+  pod.check();
 });

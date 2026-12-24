@@ -144,6 +144,8 @@ These helpers are pure text functions. Nothing they work out is stored.
 `recipes/pictures/` and returns its address for `image`. An empty file is created and proved to
 be owner-only before any of the picture is written. `store.readPicture(url)` and
 `store.removePicture(url)` accept only addresses for which `store.ownsPicture(url)` is true.
+`readSharedRecipe(fetch, url)` and `readSharedPicture(fetch, url)` read one recipe or picture from
+any pod with the transport given, within the same size limits. They need no store.
 Several recipes may share a picture, so the caller removes one once nothing uses it.
 `store.remove(record)` deletes a recipe conditionally, and returns its document so that
 `store.create(data, name, deleted)` can put it back as it was. It leaves the picture and any meal plans
@@ -161,7 +163,10 @@ reading `registrationError`.
 
 `recipeStore(storage, container, planContainer?, ownerWebId?)` accepts an existing
 client and defaults to co-location. The owner WebID enables write attempts.
-Writes require verified owner-only access to the collection and actual document.
+Writes require verified owner-only access to the collection and actual document, with one
+exception: `update` also accepts a recipe that its owner shared, while its folder stays
+owner-only. Accepted are named people and groups without control, and reading by anyone.
+Every other access, and access that can't be read, refuses the write.
 Listing accepts nullable ETags and bounds each document and listing page.
 Conditional recipe edits retain unrelated RDF. A recipe create returns the
 write acknowledgement, with a nullable ETag if the server supplies no safe one.
