@@ -504,8 +504,7 @@ without granting approval.
 Free-text replies are **off by default**. The operation exists only when the host
 composition supplies `outbound.reply`; no shipped composition does. Leave it off until
 the reference engine can treat an answer to the peer's own request as clear
-(sst-ans.293) and the suite message schema and send bindings carry content parts
-(sst-ans.294): until both land, no prose reply completes end to end (see Limits).
+(sst-ans.293): until then, no prose reply completes end to end (see Limits).
 
 `outbound.reply(proposal)` is the explicit free-text reply operation (UNS-13a). It
 returns `{ inReplyTo, text, action, recipient? }` for a draft that answers one peer
@@ -555,8 +554,13 @@ action-level approval (`approval-required`). It stops or asks (`context-not-clea
 whenever a task-context item lacks terms that permit distributing it to the
 recipient; the peer's own request always enters the context with default terms, so
 in practice every prose reply stops until the engine treats an answer to that request
-as clear. The shipped send bindings validate payloads with the suite message
-schema, which has no content parts, so they refuse a prose payload. See
+as clear. The suite message schema and the shipped send bindings carry a prose payload,
+except the bindings with a 256-byte human-text limit (Bluesky, iMessage, Mastodon, SMS
+and Telegram), which refuse it. The checks before signing don't know the binding's own
+limits. Text that only the binding refuses (Discord and Teams refuse tabs and invisible
+joiners, Discord holds 2,000 characters and a Slack section 3,000) is refused after the
+release is signed, and the request can then no longer be answered. A host that turns
+prose replies on must keep drafts within its binding's limits. See
 `BRIEF-60-80f-REPORT.md`.
 
 Pass `gate.verifyOwn` as the `verify` option of **every** send half. It checks the
