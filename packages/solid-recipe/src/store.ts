@@ -600,10 +600,18 @@ export function recipeStore(
       const parsed = await parseRecipe(url, body);
       if (!parsed) throw new Error("Couldn't prepare the recipe");
       reservation.attemptedBody = body;
-      const written = await storage.write(url, body, {
-        contentType: "text/turtle",
-        ifMatch,
-      });
+      let written: Awaited<ReturnType<typeof storage.write>>;
+      try {
+        written = await storage.write(url, body, { contentType: "text/turtle", ifMatch });
+      } catch (error) {
+        // Leave no empty file behind. The condition keeps one that was written after all, which
+        // the next try finds.
+        await storage.delete(url, { ifMatch }).then(
+          () => reservations.delete(key),
+          () => undefined,
+        );
+        throw error;
+      }
       reservations.delete(key);
       rememberRecipe(url);
       return { url, etag: await savedVersion(url, written, body), data: parsed };

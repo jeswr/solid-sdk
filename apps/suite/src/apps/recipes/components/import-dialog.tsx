@@ -80,6 +80,8 @@ export function ImportDialog({
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** What was wrong with the file, said beside the button that opens one. */
+  const [fileError, setFileError] = useState("");
   /** The files being read, and how far that is. */
   const [reading, setReading] = useState<{ what: string; share: number }>();
   const [found, setFound] = useState<Collection>();
@@ -112,6 +114,7 @@ export function ImportDialog({
     reader.current = controller;
     const what = files.length > 1 ? count(files.length, "file") : first.name;
     setError("");
+    setFileError("");
     setFound(undefined);
     setReading({ what, share: 0 });
     try {
@@ -122,7 +125,7 @@ export function ImportDialog({
       const [only, ...more] = collection.items;
       if (!only) {
         const [broken, ...others] = collection.unread;
-        setError(
+        setFileError(
           !broken
             ? `No recipes were found in ${what}.`
             : others.length
@@ -145,6 +148,7 @@ export function ImportDialog({
   const readLink = async (address: string) => {
     const page = pageAddress(address);
     setError("");
+    setFileError("");
     setRefused(undefined);
     if (!page) {
       setError("Paste the whole address of the recipe, starting with https://");
@@ -244,22 +248,30 @@ export function ImportDialog({
                   Export your recipes from Paprika, Mela, Recipe Keeper, Nextcloud Cookbook, Tandoor
                   or Mealie, then open that file here. Photos come too.
                 </p>
-                <label className="recipes-file">
-                  <input
-                    type="file"
-                    multiple
-                    accept={FILES}
-                    className="sr-only"
-                    onChange={(event) => {
-                      const files = [...(event.target.files ?? [])];
-                      // The same file can be chosen again after it was corrected.
-                      event.target.value = "";
-                      void readFiles(files);
-                    }}
-                  />
-                  <FileUp aria-hidden="true" />
-                  Open a file
-                </label>
+                <div>
+                  <label className="recipes-file">
+                    <input
+                      type="file"
+                      multiple
+                      accept={FILES}
+                      className="sr-only"
+                      onChange={(event) => {
+                        const files = [...(event.target.files ?? [])];
+                        // The same file can be chosen again after it was corrected.
+                        event.target.value = "";
+                        void readFiles(files);
+                      }}
+                    />
+                    <FileUp aria-hidden="true" />
+                    Open a file
+                  </label>
+                  <span className="recipes-muted recipes-drop-hint">or drop it on this page</span>
+                </div>
+                {fileError && (
+                  <p role="alert" className="recipes-form-error">
+                    {fileError}
+                  </p>
+                )}
               </section>
             )}
             <form

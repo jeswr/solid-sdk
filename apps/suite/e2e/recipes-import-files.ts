@@ -17,7 +17,7 @@ export interface PaprikaRecipe {
 }
 export const paprikaRecipe = (recipe: PaprikaRecipe) => ({
   uid: "0A1B",
-  ingredients: "100 g flour\n1 egg",
+  ingredients: `100 g flour\n1 egg\n${recipe.name}`,
   directions: "Mix.\n\nBake for 20 minutes.",
   description: "",
   notes: "",
@@ -63,7 +63,7 @@ export const melaRecipe = (title: string, more: object = {}) => ({
   cookTime: "20 min",
   totalTime: "",
   ingredients: "# Rice\n200 g rice\n1 lemon",
-  instructions: "Boil the rice.\nAdd the lemon.",
+  instructions: `Boil the rice.\nAdd the lemon.\nServe the ${title}.`,
   notes: "",
   nutrition: "",
   categories: ["Dinner", "Weeknight"],

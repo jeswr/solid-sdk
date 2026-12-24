@@ -211,6 +211,16 @@ it("refuses personal writes when the collection or allocated resource is public"
   }
 });
 
+it("leaves no empty file behind when a new recipe can't be written", async () => {
+  const { store, storage, container } = await setup();
+  const write = vi.spyOn(storage, "write");
+  write.mockRejectedValueOnce(new Error("busy"));
+  await expect(store.create(recipe)).rejects.toThrow("busy");
+  expect((await storage.list(container)).items).toEqual([]);
+  // Trying again starts with a new file.
+  const saved = await store.create(recipe);
+  expect((await store.list()).recipes.map(({ url }) => url)).toEqual([saved.url]);
+});
 // Many servers send no version with a save. An edited recipe then couldn't be changed again.
 it("changes and deletes a recipe again after a save whose response has no version", async () => {
   const { store, storage } = await setup();

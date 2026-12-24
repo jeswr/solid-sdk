@@ -10,15 +10,18 @@ const source = (url: string | undefined) =>
     .replace(/^https?:\/\/(?:www\.)?/, "")
     .replace(/[?#].*$/, "")
     .replace(/\/$/, "");
-const keys = ({ name, url, ingredients }: RecipeData) => [
+const keys = ({ name, url, ingredients, instructions }: RecipeData) => [
   JSON.stringify(["name", plain(name), source(url)]),
-  ...(ingredients.length ? [JSON.stringify(["ingredients", ...ingredients.map(plain)])] : []),
+  // Pancakes and batter puddings share their ingredients, so the method has to be the same too.
+  ...(ingredients.length
+    ? [JSON.stringify([ingredients.map(plain), instructions.map(plain)])]
+    : []),
 ];
 
 export type Known = "box" | "file";
 /**
  * For each recipe: "box" when the box holds it (the same name and source, or the same
- * ingredients), "file" when an earlier one in the collection is the same, or undefined.
+ * ingredients and method), "file" when an earlier one in the collection is the same, or undefined.
  */
 export function knownAlready(
   found: readonly RecipeData[],

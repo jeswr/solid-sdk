@@ -266,7 +266,7 @@ describe("recipes that are there already", () => {
     url,
     instructions: [],
   });
-  it("matches a name with its source, or the ingredients", () => {
+  it("matches a name with its source, or the ingredients and method", () => {
     const box = [
       recipe("Leek  Soup", ["2 leeks"], "https://www.soup.example/leek/?from=mail"),
       recipe("Toast", []),
@@ -277,6 +277,7 @@ describe("recipes that are there already", () => {
           recipe("leek soup", ["3 leeks"], "http://soup.example/leek"),
           recipe("Leek soup", ["3 leeks and a potato"], "https://other.example/leek"),
           recipe("Soupe", ["2 LEEKS"]),
+          { ...recipe("Leek pie", ["2 leeks"]), instructions: ["Bake in pastry."] },
           recipe("Toast", ["1 slice of bread"]),
           recipe("Pancakes", ["1 egg"]),
           recipe("Pancakes", ["2 eggs"]),
@@ -291,6 +292,7 @@ describe("recipes that are there already", () => {
       "box",
       undefined,
       "box",
+      undefined,
       "box",
       undefined,
       undefined,

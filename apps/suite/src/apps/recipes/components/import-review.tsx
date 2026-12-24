@@ -60,7 +60,8 @@ export function ImportReview({
   const [chosen, setChosen] = useState(
     () => new Set(items.keys().filter((index) => !known[index])),
   );
-  const repeated = known.filter(Boolean).length;
+  const inBox = known.filter((where) => where === "box").length;
+  const twice = known.filter((where) => where === "file").length;
   const all = chosen.size === items.length;
   const over = taken + chosen.size - IMPORT_LIMITS.recipes;
   const toggle = (index: number) =>
@@ -71,11 +72,17 @@ export function ImportReview({
     });
   return (
     <div className="recipes-review">
-      {repeated > 0 && (
+      {inBox + twice > 0 && (
         <p>
-          {repeated === items.length
-            ? "All of them are in your box already or repeated, so none is ticked."
-            : `${count(repeated, "recipe")} ${repeated === 1 ? "is" : "are"} in your box already or repeated, so not ticked.`}
+          Not ticked:{" "}
+          {[
+            inBox && `${inBox.toLocaleString()} already in your box`,
+            twice &&
+              `${twice.toLocaleString()} that ${twice === 1 ? "is" : "are"} in the file twice`,
+          ]
+            .filter(Boolean)
+            .join(", and ")}
+          .
         </p>
       )}
       <Unread unread={unread} />

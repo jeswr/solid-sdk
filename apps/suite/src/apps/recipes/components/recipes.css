@@ -1465,10 +1465,25 @@
 .recipes-review-list small[data-notice="true"] {
   color: var(--foreground);
 }
+.recipes-review-all [data-state="indeterminate"] svg {
+  display: none;
+}
+.recipes-review-all [data-slot="checkbox-indicator"][data-state="indeterminate"]::before {
+  width: 12px;
+  height: 2px;
+  background: currentColor;
+  content: "";
+}
+.recipes-drop-hint {
+  margin-inline-start: var(--space-2);
+}
+@media (pointer: coarse) {
+  .recipes-drop-hint {
+    display: none;
+  }
+}
 .recipes-unread summary {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
+  line-height: 32px;
   font-weight: 500;
   cursor: pointer;
 }

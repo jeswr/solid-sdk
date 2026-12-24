@@ -30,6 +30,12 @@ pod uses.
   keeps a list of them on this device.
 - `lib/shopping.ts`: which meals to shop for, and "Send to Tasks", which adds tasks to a project
   called Shopping through the Tasks store and skips items already open there.
+- `lib/import-file.ts` and `lib/import-zip.ts`: every recipe in the files of Paprika, Mela, Recipe
+  Keeper, Nextcloud Cookbook, Tandoor and Mealie, or in JSON and pages, with size limits throughout.
+  `lib/export.ts` writes "Download all recipes", a zip of schema.org JSON and photos that reads back.
+- `state/import-run.ts` runs one import over `addAll` and `removeAll` of `state/import-recipes.ts`,
+  eight recipes at a time, and `components/import-*.tsx` show it. It carries on while its dialog is
+  closed, and stops when Recipes is left.
 
 ## Behaviour to keep
 
@@ -38,7 +44,11 @@ pod uses.
   them, and removes its picture once no other recipe uses it. A duplicate shares the picture.
 - Importing from a link happens on a click and tells the person plainly when the site refuses;
   most recipe sites do, because browsers need their permission. The alternatives are the page's
-  text, its source, or a saved file. Every import opens in the form before it is saved.
+  text, its source, or a saved file. One recipe opens in the form before it is saved.
+- Several recipes open in a list to choose from. Those already in the box start unticked, and those
+  that can't be read are named. Every recipe added passes the same access checks as one saved by hand.
+- One failure doesn't stop the rest of an import. What failed is named, and "Try again" adds only
+  that. One Undo removes everything the import added, and leaves what was changed or planned since.
 - The box, plans, new recipes and new pictures need verified owner-only access. A single recipe or
   picture may also be open to people, groups or the link that its owner chose in the Share dialog.
   Anything else, and access that can't be read, refuses the save.
@@ -53,4 +63,5 @@ pod uses.
 - Recipes that are open stay usable offline. Saving waits for a connection.
 
 `test/recipes*` covers `lib`, `state` and the main journeys; `e2e/recipes.spec.ts` drives them
-in a browser on a phone and a desktop, with axe checks.
+in a browser on a phone and a desktop, with axe checks. `e2e/recipes-import.spec.ts` does the same for
+importing and downloading a collection, with made-up files in `e2e/recipes-import-files.ts`.
