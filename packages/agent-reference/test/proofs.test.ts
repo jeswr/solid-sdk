@@ -17,9 +17,10 @@ import { type GateContext, GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
-import { signClaim } from "../src/scenarios/common.js";
+import { craftSigned, signClaim } from "../src/scenarios/common.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { ToyProofSystem } from "./doubles/proof.js";
+import { controlsFixture, principal } from "./helpers/runtime-controls.js";
 
 async function proofFixture() {
   const system = new ToyProofSystem(),
@@ -225,7 +226,7 @@ it.each([
   expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
   expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe(reason);
   expect(f.memory.facts.size).toBe(0);
-  if (!["nonce", "fitness"].includes(attack)) expect(f.request.consumed).toBe(false);
+  if (attack !== "nonce") expect(f.request.consumed).toBe(false);
 });
 it("a failed proof leaves the nonce available for a corrected proof", async () => {
   const f = await proofFixture(),
@@ -235,6 +236,146 @@ it("a failed proof leaves the nonce available for a corrected proof", async () =
   expect(f.request.consumed).toBe(false);
   p.presentation = f.proof.presentation;
   expect((await f.admit()).admitted).toBe(1);
+});
+it.each([
+  "fitness",
+  "terms",
+] as const)("a verified proof refused for %s leaves its nonce for a corrected statement, then blocks replay", async (check) => {
+  const f = await proofFixture();
+  const { reliance } = f.gate;
+  if (check === "fitness") (f.gate as { reliance: unknown }).reliance = { ...reliance, rules: [] };
+  else
+    f.statement.terms = {
+      policy: {
+        id: "urn:terms:other",
+        permissions: [
+          {
+            id: "urn:terms:other#use",
+            type: "permission",
+            action: "use",
+            target: String(f.statement.id),
+            constraints: [
+              { leftOperand: "purpose", operator: "eq", rightOperand: "urn:purpose:other" },
+            ],
+          },
+        ],
+      },
+    } as unknown as JsonObject;
+  expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
+  // The proof itself verified; only a later check refused the statement.
+  expect(f.events.filter((e) => e.rule?.id === "DER-18").at(-1)?.verdict).toBe("pass");
+  expect(f.events.some((e) => e.check === check && e.verdict !== "pass")).toBe(true);
+  expect(f.memory.facts.size).toBe(0);
+  expect(f.request.consumed).toBe(false);
+  expect(f.saves()).toBe(2);
+
+  (f.gate as { reliance: unknown }).reliance = reliance;
+  delete f.statement.terms;
+  expect(await f.admit()).toEqual({ admitted: 1, refused: 0 });
+  expect(f.request.consumed).toBe(true);
+  expect(await f.admit()).toEqual({ admitted: 0, refused: 1 });
+  expect(f.events.findLast((e) => e.kind === "decision")?.reason).toBe("replay-conflict");
+});
+it("a message refused for another statement's terms leaves its proof's nonce for the next message", async () => {
+  const f = await proofFixture();
+  const c = await controlsFixture();
+  const key = await testKey("proof-fixture/holder");
+  const publisherKey = await testKey("proof-fixture/publisher");
+  c.cast.pinIssuer(principal.name, f.holder, key);
+  c.cast.pinIssuer(principal.name, "urn:publisher", publisherKey);
+  c.cast.rule(principal.name, {
+    id: "urn:source-rule",
+    version: "1",
+    source: f.issuer,
+    claimTypes: ["funds"],
+    subjects: "any",
+  });
+  c.cast.rule(principal.name, {
+    id: "urn:publisher-rule",
+    version: "1",
+    source: "urn:publisher",
+    claimTypes: ["funds"],
+    subjects: "any",
+  });
+  const runtime = await c.make({
+    gates: {
+      ...f.gate,
+      taskId: undefined,
+      derivedRequests: undefined,
+      saveDerivationState: undefined,
+      sink: { agent: "receiver", emit: (e: TraceEventInput) => f.events.push(e) },
+    } as never,
+  });
+  const issued = runtime.issueDerivationRequest({
+    rule: f.rule.id,
+    subject: f.subject,
+    purpose: f.purpose,
+    assurances: ["attested"],
+  });
+  const consumed = () =>
+    (c.store.load().domain.derivedRequests as unknown as Record<string, DerivedRequest>)[
+      issued.nonce
+    ]?.consumed;
+  const { presentation } = await f.system.prove({
+    ...f.args,
+    nonce: issued.nonce,
+    policy: issued.policy,
+  });
+  (f.statement.derivation as JsonObject).proof = {
+    method: f.system.method,
+    presentation,
+    nonce: issued.nonce,
+  };
+  const other = {
+    id: "urn:statement:other",
+    issuer: "urn:publisher",
+    subject: f.subject,
+    claimType: "funds",
+    value: 1,
+    method: "recorded-by-authority",
+    asOf: f.at,
+    terms: {
+      policy: {
+        id: "urn:terms:unsupported",
+        permissions: [
+          {
+            id: "urn:terms:unsupported#use",
+            type: "permission",
+            action: "use",
+            target: "urn:statement:other",
+            constraints: [{ leftOperand: "urn:unknown", operator: "eq", rightOperand: "x" }],
+          },
+        ],
+      },
+    },
+  };
+  const proof = {
+    role: "credential",
+    format: "jws-compact",
+    value: await signClaim(key, f.statement),
+  };
+  const send = async (i: number, evidence: unknown[]) => {
+    const message = c.message(i);
+    return runtime.receive(
+      await craftSigned(c.peer, {
+        ...message,
+        body: { ...message.body, purpose: f.purpose },
+        evidence,
+      } as never),
+    );
+  };
+  const refusedMessage = await send(1, [
+    proof,
+    {
+      role: "credential",
+      format: "jws-compact",
+      value: await signClaim(publisherKey, other as never),
+    },
+  ]);
+  expect(refusedMessage).toMatchObject({ reason: "unsupported-term" });
+  expect(consumed()).toBe(false);
+  expect((await send(2, [proof])).reason).toBeUndefined();
+  expect(consumed()).toBe(true);
 });
 it("falls back to an explicitly accepted attested holder when proof bindings are insufficient", async () => {
   const f = await proofFixture();

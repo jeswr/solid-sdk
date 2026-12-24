@@ -380,6 +380,8 @@ export class InboundGate {
   }
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
   private readonly mappingVersions = new Map<string, string>();
+  /** Requests answered by proofs that passed the source check and are not yet admitted. */
+  private readonly openProofs = new Map<string, () => void>();
   private claimFailure: { outcome: "refuse" | "ask-more"; reason: string } | undefined;
   private getClaimFailure() {
     return this.claimFailure;
@@ -2305,7 +2307,30 @@ export class InboundGate {
     };
   }
 
+  /**
+   * Runs one phase of a statement's checks. A proof uses up its request while the checks run,
+   * so it cannot be presented twice. If the terms or fitness check then refuses the statement,
+   * nothing relied on the proof, and its request can be answered again.
+   */
   async claimChecks(
+    ...args: Parameters<InboundGate["checkClaim"]>
+  ): ReturnType<InboundGate["checkClaim"]> {
+    const [item, , , phase] = args;
+    const passed = await this.checkClaim(...args);
+    if (phase !== "source") {
+      if (!passed) this.releaseProofRequest(item.value);
+      else if (phase === "fitness") this.openProofs.delete(item.value);
+    }
+    return passed;
+  }
+
+  /** Gives back the request of a proof that this gate verified but did not admit. */
+  releaseProofRequest(value: string): void {
+    this.openProofs.get(value)?.();
+    this.openProofs.delete(value);
+  }
+
+  private async checkClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
     need: {
@@ -2573,6 +2598,7 @@ export class InboundGate {
         this.claimFailure = { outcome: "refuse", reason };
         return false;
       }
+      this.openProofs.set(item.value, result.release);
       cache.set(item.value, {
         ...r,
         claim: c,
@@ -3198,6 +3224,7 @@ export class InboundGate {
       return await this.admitStatementBatch(items, opts);
     } finally {
       this.recordSubject = previous;
+      for (const { jws } of items) this.releaseProofRequest(jws);
     }
   }
 
@@ -4640,6 +4667,7 @@ export class Admission {
   refuse(reason: string, detail?: string): void {
     if (this.decided) return;
     this.outcome = "refuse";
+    for (const value of this.claimCache.keys()) this.gate.releaseProofRequest(value);
     this.gate.decisionEvent(
       "refuse",
       `The message is refused (${reason}${detail ? `: ${detail}` : ""}); the core never sees it.`,
