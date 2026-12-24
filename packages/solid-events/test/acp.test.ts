@@ -540,21 +540,14 @@ it("supports anonymous HEAD on a WAC link without a dialect, and refuses mixed o
   }
 });
 it.each([
-  "draft",
   "guest list",
   "parent",
   "write",
   "control",
-  "extra reader",
-  "public replies",
   "guest on closed replies",
 ])("blocks unsafe sharing changes for %s", async (problem) => {
   const pod = await acpPod();
-  const event = await pod.repo.create(
-    { ...named(), publication: problem === "draft" ? "draft" : "published" },
-    guests,
-    "supper",
-  );
+  const event = await pod.repo.create(named(), guests, "supper");
   const { access, storage, repo } = pod;
   if (problem === "parent") {
     const acr = `${location}.acr`;
@@ -574,22 +567,9 @@ it.each([
     const closed = await repo.update(event, { ...event, eventStatus: EVENT_STATUS.cancelled });
     await access.share(replies, { agent: CLEO, modes: ["append"] }, {});
     Object.assign(event, closed);
-  } else {
-    await access.share(
-      problem === "public replies" ? replies : document,
-      {
-        agent: problem === "extra reader" ? "https://other.example/" : { public: true },
-        modes: ["read"],
-      },
-      {},
-    );
   }
   vi.clearAllMocks();
-  if (problem === "draft")
-    await expect(repo.update(event, { ...event, publication: "published" })).rejects.toThrow(
-      "owner-only",
-    );
-  else if (problem === "write" || problem === "control")
+  if (problem === "write" || problem === "control")
     await expect(
       repo.update(event, { ...event, eventStatus: EVENT_STATUS.cancelled }),
     ).rejects.toThrow("safely edit");
@@ -597,6 +577,40 @@ it.each([
     await expect(repo.reshare(event)).rejects.toThrow(
       /owner-only|audience|inherited organiser control/,
     );
+  pod.noWrites();
+});
+// These used to be refused, which left the extra access in place with nothing in the app to remove it.
+it.each([
+  ["draft", document, { public: true }],
+  ["published", document, "https://other.example/"],
+  ["published", replies, { public: true }],
+] as const)("withdraws access that a %s invitation should not have given on %s", async (publication, target, agent) => {
+  const { repo, access } = await acpPod();
+  const event = await repo.create({ ...named(), publication }, guests, "supper");
+  await access.share(target, { agent, modes: ["read"] }, {});
+  const sharing =
+    publication === "draft"
+      ? repo.update(event, { ...event, publication: "published" })
+      : repo.reshare(event);
+  // The scope reader refuses reply policies after a revocation, so sharing again stops there.
+  if (target === replies) await expect(sharing).rejects.toThrow("Detached ACP semantic node");
+  else expect((await sharing).publication).toBe("published");
+  for (const url of [document, replies])
+    expect(new Set((await access.grants(url)).map((g) => g.agent))).toEqual(
+      new Set([OWNER, CLEO, TAVI]),
+    );
+});
+it.each([
+  [document, "https://other.example/"],
+  [replies, { public: true }],
+] as const)("invites nobody while somebody off the guest list has access to %s", async (target, agent) => {
+  const pod = await acpPod();
+  const event = await pod.repo.create(named(), guests, "supper");
+  await pod.access.share(target, { agent, modes: ["read"] }, {});
+  vi.clearAllMocks();
+  await expect(
+    pod.repo.addInvitees(event, [{ ...required(guests[0]), webId: "https://new.example/me" }]),
+  ).rejects.toThrow("audience");
   pod.noWrites();
 });
 it("reports a failed close when a server acknowledges a revocation it did not apply", async () => {

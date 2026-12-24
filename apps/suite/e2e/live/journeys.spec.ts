@@ -272,6 +272,46 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("an invited guest answers an event, and is shut out once taken off the list", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/events");
+    await page.getByRole("button", { name: "New event", exact: true }).first().click();
+    const form = page.getByRole("dialog", { name: "New event" });
+    await form.getByLabel("Name", { exact: true }).fill("Harvest supper");
+    await form.getByLabel("Start date", { exact: true }).fill("2027-09-18");
+    await form.getByRole("radio", { name: /^Only people I invite/ }).check();
+    await form.getByRole("combobox", { name: /Guests/ }).fill(bob.person.webId);
+    await form.getByRole("combobox", { name: /Guests/ }).press("Enter");
+    await form.getByRole("button", { name: "Publish", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "1 person invited" })).toBeVisible();
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Copy invite link", exact: true }).click();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+
+    const theirs = await openShared(link);
+    await expect(theirs.getByRole("heading", { name: "Harvest supper" })).toBeVisible();
+    await theirs.getByLabel("Note for the host (optional)").fill("Bringing plums");
+    await theirs.getByRole("button", { name: "Send reply", exact: true }).click();
+    await expect(theirs.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Replies" })).toContainText("Bringing plums");
+
+    await page.getByRole("button", { name: "Invite people", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Invite people" })
+      .getByRole("button", { name: /^Remove / })
+      .click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await settled(page);
+    await theirs.goto(link);
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(theirs.getByText("The host hasn't invited this account.")).toBeVisible();
+    await expect(theirs.getByRole("heading", { name: "Harvest supper" })).toHaveCount(0);
+    await theirs.close();
+    await page.close();
+  });
+
   test("a shared note opens for the other person", async () => {
     const page = await alice.context.newPage();
     await page.goto("/notes");

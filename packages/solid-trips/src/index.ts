@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
+export * from "./import.js";
 export {
   bookingTime,
   buildReservation,
@@ -13,6 +14,7 @@ export {
   serializeReservation,
   serializeTrip,
 } from "./model.js";
+export * from "./places.js";
 export * from "./planning.js";
 export * from "./store.js";
 export { TypeIndexSetupError } from "./type-index.js";

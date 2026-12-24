@@ -1,9 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { savedSnapshot } from "../demo-storage";
-import { accessible, chooseView, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, openOptions, prepareCalendar, saved } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -16,7 +14,7 @@ async function quick(page: Page, day = "2027-01-04") {
   const cell = page.locator(`.cal-month [data-day="${day}"]`);
   await cell.focus();
   await cell.press("Enter");
-  return page.getByRole("dialog", { name: "Create event", exact: true });
+  return page.getByRole("dialog", { name: "New event", exact: true });
 }
 async function editor(page: Page) {
   return (page.viewportSize()?.width ?? 0) >= 1024
@@ -37,11 +35,11 @@ async function editOccurrence(page: Page, day: string, name: string) {
 }
 async function menu(page: Page, title = "Work") {
   const narrow = (page.viewportSize()?.width ?? 0) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  if (narrow) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("button", { name: `${title} calendar menu`, exact: true }).click();
 }
 async function closeNavigation(page: Page) {
-  const navigation = page.getByRole("dialog", { name: "Navigation", exact: true });
+  const navigation = page.getByRole("dialog", { name: "Calendar navigation", exact: true });
   if (!(await navigation.isVisible())) return;
   // A just-closed calendar menu can still be the top dismissable layer and swallow the first Escape.
   await expect(async () => {
@@ -50,13 +48,15 @@ async function closeNavigation(page: Page) {
   }).toPass({ timeout: 5000 });
 }
 // The demo seed has a Mon/Wed/Fri stand-up, so match the planning series by title.
-function planning(page: Page, day: string) {
-  if ((page.viewportSize()?.width ?? 0) < 640)
-    return page.locator(`.cal-month [data-day="${day}"]`).getByRole("img", { name: /planning/ });
-  return page
-    .locator(`.cal-month [data-day="${day}"] button.cal-event`)
-    .filter({ hasText: /planning/ });
+async function onDay(page: Page, day: string, name: RegExp) {
+  const cell = page.locator(`.cal-month [data-day="${day}"]`);
+  if ((page.viewportSize()?.width ?? 0) >= 640) return cell.getByRole("button", { name });
+  // A phone's month shows dots; the chosen day's events are listed below it.
+  await cell.locator(".cal-month-open").click();
+  await expect(cell).toHaveAttribute("aria-selected", "true");
+  return page.locator(".cal-month-agenda").getByRole("button", { name });
 }
+const planning = (page: Page, day: string) => onDay(page, day, /^\S+ planning,/);
 test("quick-create, edit one occurrence and delete following with accessible forms", async ({
   page,
 }) => {
@@ -67,6 +67,7 @@ test("quick-create, edit one occurrence and delete following with accessible for
   await popover.getByRole("button", { name: "More options", exact: true }).click();
   const form = await editor(page);
   await expect(form.getByLabel("Title", { exact: true })).toHaveValue("Weekly planning");
+  await openOptions(form);
   await form.getByRole("combobox", { name: "Frequency", exact: true }).selectOption("WEEKLY");
   await form.getByRole("combobox", { name: "Ends", exact: true }).selectOption("after");
   await form.getByLabel("Occurrences", { exact: true }).fill("6");
@@ -75,7 +76,7 @@ test("quick-create, edit one occurrence and delete following with accessible for
   await accessible(page);
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/calendar\/month\?d=2027-01-01$/);
-  await expect(planning(page, "2027-01-04")).toHaveCount(1);
+  await expect(await planning(page, "2027-01-04")).toHaveCount(1);
   const occurrence = await editOccurrence(page, "2027-01-11", "Weekly planning");
   await occurrence.getByLabel("Title", { exact: true }).fill("Personal planning");
   await occurrence.getByRole("button", { name: "Save", exact: true }).click();
@@ -83,18 +84,18 @@ test("quick-create, edit one occurrence and delete following with accessible for
     .getByRole("alertdialog")
     .getByRole("button", { name: "This event", exact: true })
     .click();
-  await expect(planning(page, "2027-01-11")).toHaveAccessibleName(/^Personal planning,/);
-  await expect(planning(page, "2027-01-04")).toHaveAccessibleName(/^Weekly planning,/);
+  await expect(await planning(page, "2027-01-11")).toHaveAccessibleName(/^Personal planning,/);
+  await expect(await planning(page, "2027-01-04")).toHaveAccessibleName(/^Weekly planning,/);
   const later = await editOccurrence(page, "2027-01-18", "Weekly planning");
   await later.getByRole("button", { name: "Delete", exact: true }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "This and following events", exact: true })
     .click();
-  await expect(planning(page, "2027-01-18")).toHaveCount(0);
-  await expect(planning(page, "2027-01-25")).toHaveCount(0);
-  await expect(planning(page, "2027-01-04")).toHaveCount(1);
-  await expect(planning(page, "2027-01-11")).toHaveCount(1);
+  await expect(await planning(page, "2027-01-18")).toHaveCount(0);
+  await expect(await planning(page, "2027-01-25")).toHaveCount(0);
+  await expect(await planning(page, "2027-01-04")).toHaveCount(1);
+  await expect(await planning(page, "2027-01-11")).toHaveCount(1);
 });
 test("announces invalid dates and confirms discarding a dirty draft", async ({ page }) => {
   await open(page);
@@ -102,9 +103,9 @@ test("announces invalid dates and confirms discarding a dirty draft", async ({ p
   await popover.getByRole("button", { name: "More options", exact: true }).click();
   const form = await editor(page);
   await form.getByLabel("Title", { exact: true }).fill("Invalid dates");
-  await form.getByLabel("End (exclusive)", { exact: true }).fill("3 Jan 2027");
+  await form.getByLabel("End date", { exact: true }).fill("2027-01-03");
   await form.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(form.getByRole("alert")).toHaveText("End must be after start.");
+  await expect(form.getByRole("alert")).toHaveText("The last day can't be before the first.");
   await form.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Discard", exact: true }).click();
   await expect(page).toHaveURL(/\/calendar\/month\?d=2027-01-01$/);
@@ -114,7 +115,7 @@ test("quick-add parses the time and Escape returns focus to the empty slot", asy
   const slot = page.locator('[data-slot="2026-11-02:26"]');
   await slot.focus();
   await slot.press("Enter");
-  const popover = page.getByRole("dialog", { name: "Create event", exact: true });
+  const popover = page.getByRole("dialog", { name: "New event", exact: true });
   await popover.getByLabel("Title", { exact: true }).fill("Lunch with Sam tomorrow 1pm");
   await popover.getByLabel("Title", { exact: true }).press("Tab");
   await expect(popover.getByRole("status")).toContainText("13:00");
@@ -129,10 +130,10 @@ test("imports five fixture events and exports all calendar masters as parseable 
   await page.getByRole("menuitem", { name: "Import…", exact: true }).click();
   await page.getByLabel("Import ICS file", { exact: true }).setInputFiles(fixture.pathname);
   const dialog = page.getByRole("dialog", { name: "Import calendar events", exact: true });
-  await expect(dialog.getByText("5 events · 0 skipped", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("5 events", { exact: true })).toBeVisible();
   await accessible(page);
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(dialog.getByRole("status")).toHaveText("5 imported, 0 failed");
+  await expect(dialog.getByRole("status")).toHaveText("5 events imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await closeNavigation(page);
   await chooseView(page, "agenda");
@@ -143,32 +144,34 @@ test("imports five fixture events and exports all calendar masters as parseable 
   // Give the download both a timed UNTIL edit and a timed split to validate.
   await page.goto("/calendar/month?d=2026-11-01");
   const series = await editOccurrence(page, "2026-11-02", "Imported breakfast");
+  await openOptions(series);
   await series.getByRole("combobox", { name: "Frequency", exact: true }).selectOption("WEEKLY");
   await series.getByRole("combobox", { name: "Ends", exact: true }).selectOption("on");
-  await series.getByLabel("End date", { exact: true }).fill("2026-11-30");
+  await series.locator(".cal-options").getByLabel("End date", { exact: true }).fill("2026-11-30");
   await series.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-01$/);
+  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-\d\d$/);
   const changed = await editOccurrence(page, "2026-11-09", "Imported breakfast");
   await changed.getByLabel("Title", { exact: true }).fill("Imported breakfast edited");
-  await changed.getByLabel("Start", { exact: true }).fill("9 Nov 2026 9am");
-  await changed.getByLabel("End", { exact: true }).fill("9 Nov 2026 10am");
+  // The end follows the start: 08:00–09:00 becomes 09:00–10:00.
+  await changed.getByLabel("Start time", { exact: true }).fill("09:00");
+  await expect(changed.getByLabel("End time", { exact: true })).toHaveValue("10:00");
   await changed.getByRole("button", { name: "Save", exact: true }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "This and following events", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-01$/);
-  await expect(
-    page
-      .locator('.cal-month [data-day="2026-11-09"]')
-      .getByRole((page.viewportSize()?.width ?? 0) < 640 ? "img" : "button", {
-        name: /^Imported breakfast edited,/,
-      }),
-  ).toHaveCount(1);
-  const { resources } = await savedSnapshot(page);
-  const count = resources.filter(
-    ([url]) => url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
-  ).length;
+  await expect(page).toHaveURL(/\/calendar\/month\?d=2026-11-\d\d$/);
+  await expect(await onDay(page, "2026-11-09", /^Imported breakfast edited,/)).toHaveCount(1);
+  const count = await page.evaluate(
+    () =>
+      window.__suiteDemoPod
+        ?.snapshot()
+        .resources.filter(
+          ([url]) =>
+            url.startsWith("https://alice.demo.pod/calendar/work/") && url.endsWith(".ttl"),
+        ).length,
+  );
+  if (count === undefined) throw new Error("Demo pod fixture is unavailable");
   await menu(page);
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Export (.ics)", exact: true }).click();
@@ -185,7 +188,7 @@ test("imports five fixture events and exports all calendar masters as parseable 
   expect(lines.some((line) => /^RRULE:.*UNTIL=20261130T235959Z/.test(line))).toBe(true);
   await closeNavigation(page);
   if ((page.viewportSize()?.width ?? 0) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("button", { name: "Create calendar", exact: true }).click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await create.getByLabel("Name", { exact: true }).fill("Roundtrip");
@@ -199,21 +202,21 @@ test("imports five fixture events and exports all calendar masters as parseable 
     mimeType: "text/calendar",
     buffer: Buffer.from(ics),
   });
-  await expect(dialog.getByText(`${count} events · 0 skipped`, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(`${count} events`, { exact: true })).toBeVisible();
   await expect(dialog.getByRole("list", { name: "Import warnings" })).toHaveCount(0);
   await expect(dialog.getByLabel("Target calendar", { exact: true })).toHaveValue(
     "https://alice.demo.pod/calendar/roundtrip.ttl#it",
   );
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(dialog.getByRole("status")).toHaveText(`${count} imported, 0 failed`);
+  await expect(dialog.getByRole("status")).toHaveText(`${count} events imported`);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await closeNavigation(page);
   if ((page.viewportSize()?.width ?? 0) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("checkbox", { name: "Show Work calendar", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Show Personal calendar", exact: true }).uncheck();
   await closeNavigation(page);
-  await chooseView(page, "agenda");
+  await page.goto("/calendar/agenda?d=2026-11-01");
   await expect(page.getByRole("button", { name: /^Imported breakfast,/ })).toHaveCount(1);
   const edited = page.getByRole("button", { name: /^Imported breakfast edited,/ });
   await expect(edited).toHaveCount(4);
@@ -240,7 +243,7 @@ test("drops ICS into the default visible calendar", async ({ page }) => {
     .locator(".cal-drop-area .su-drop-zone")
     .dispatchEvent("drop", { dataTransfer: transfer });
   await expect(
-    page.getByRole("dialog", { name: "Import calendar events" }).getByText("5 events · 0 skipped"),
+    page.getByRole("dialog", { name: "Import calendar events" }).getByText("5 events"),
   ).toBeVisible();
   await transfer.dispose();
 });
@@ -263,14 +266,7 @@ test("keeps offline saves across reload and syncs after reconnecting", async ({
     await page.locator('.cal-month [data-day="2027-01-04"] .cal-month-open').click();
   }
   await expect(page.getByRole("button", { name: /^Offline event,/ })).toHaveCount(1);
-  const queued = await page.evaluate(
-    () =>
-      JSON.parse(
-        localStorage.getItem("suite:calendar:outbox:https://alice.demo.pod/profile/card#me") ??
-          '{"writes":[]}',
-      ).writes.length,
-  );
-  expect(queued).toBe(0);
+  await saved(page);
 });
 
 test("imports a New York recurring series at the same New York wall time across both DST changes", async ({
@@ -288,9 +284,9 @@ test("imports a New York recurring series at the same New York wall time across 
     ),
   });
   const dialog = page.getByRole("dialog", { name: "Import calendar events", exact: true });
-  await expect(dialog.getByText("1 events · 0 skipped", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("1 event", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(dialog.getByRole("status")).toHaveText("1 imported, 0 failed");
+  await expect(dialog.getByRole("status")).toHaveText("1 event imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   // London leaves BST on 25 Oct but New York keeps EDT until 1 Nov, so 09:00 New York is
   // 13:00 London that week and 14:00 London once both are on standard time.

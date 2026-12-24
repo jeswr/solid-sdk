@@ -12,7 +12,7 @@ import {
   detectAccessControl,
 } from "@jeswr/pod-access";
 import { type PrivateAccessSession, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
-import type { StorageClient } from "@jeswr/storage-client";
+import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { EVENT_STATUS, type EventData, guestListAvailable, type InviteeData } from "./model.js";
 
 /** The HTTP client lowercases Link relations. Preserve conflicting targets
@@ -178,8 +178,6 @@ export async function preflightAccess(
     const grants = await access.grants(target);
     requireOrganizer(grants, session.webId);
     const others = grants.filter((g) => g.agent !== session.webId);
-    if (event.publication === "draft" && others.length)
-      throw new Error("The draft is not owner-only");
     if (
       others.some(
         (g) => g.id === session.webId || g.modes.includes("write") || g.modes.includes("control"),
@@ -214,10 +212,14 @@ function checkAudience(
   audience: readonly Agent[],
   replies: boolean,
   phase: "before" | "after",
+  /** Whose grants must be there afterwards; all of the audience unless only some were added. */
+  granted: readonly Agent[] = audience,
 ) {
   const read = !replies || guestListAvailable(event);
   const append = replies && event.eventStatus === EVENT_STATUS.scheduled;
-  const invited = new Set(audience.map((agent) => (typeof agent === "string" ? agent : null)));
+  const keys = (agents: readonly Agent[]) =>
+    new Set(agents.map((agent) => (typeof agent === "string" ? agent : null)));
+  const invited = keys(audience);
   const readers = new Set<string | null>();
   const appenders = new Set<string | null>();
   for (const { agent, modes, id } of grants) {
@@ -232,7 +234,7 @@ function checkAudience(
   }
   if (
     phase === "after" &&
-    ((read && readers.size !== invited.size) || (append && appenders.size !== invited.size))
+    [...keys(granted)].some((key) => (read && !readers.has(key)) || (append && !appenders.has(key)))
   )
     throw new Error("Cannot confirm all invitation grants");
 }
@@ -245,6 +247,7 @@ async function assertReplyAccess(
   replies: string,
   event: EventData,
   audience: readonly Agent[],
+  granted: readonly Agent[],
 ): Promise<void> {
   const grants = await access.grants(replies);
   if (access.model() === "acp") {
@@ -255,6 +258,7 @@ async function assertReplyAccess(
       audience,
       true,
       "after",
+      granted,
     );
   }
   const readers = new Set(
@@ -278,18 +282,22 @@ async function assertReplyAccess(
  * The public (a link invitation) never gets Read on the reply container or its replies, and a
  * guest list is never served from raw replies to link holders. Named invitees get inherited
  * Read for a visible guest list; Append is never inherited by replies.
- * Callers must have committed the published state first and revoke on failure. */
+ * Callers must have committed the published state first and revoke on failure.
+ * `added`: grant only these invitees, who must be among `invitees`; nobody else's access is
+ * renewed, and the rest of the list only says whose existing access is expected. */
 export async function publishAccess(
   storage: StorageClient,
   eventUrl: string,
   event: EventData,
   invitees: readonly InviteeData[],
   acpDialect?: AcpDialect,
+  added: readonly InviteeData[] = invitees,
 ): Promise<void> {
   const access = sharing(storage, acpDialect);
   const audience = audienceOf(event, invitees);
+  const granted = audienceOf(event, added);
   const replies = new URL("rsvps/", eventUrl).href;
-  for (const agent of audience) {
+  for (const agent of granted) {
     // Configure reply access before exposing the invitation.
     if (event.eventStatus === EVENT_STATUS.scheduled)
       await access.share(replies, { agent, modes: ["append"] }, {});
@@ -297,7 +305,7 @@ export async function publishAccess(
       await access.share(replies, { agent, modes: ["read"] }, { inherit: true });
     await access.share(eventUrl, { agent, modes: ["read"] }, {});
   }
-  await assertReplyAccess(access, replies, event, audience);
+  await assertReplyAccess(access, replies, event, audience, granted);
   if (access.model() === "acp") {
     const grants = await access.grants(eventUrl);
     requireOrganizer(grants, event.organizer);
@@ -307,45 +315,140 @@ export async function publishAccess(
       audience,
       false,
       "after",
+      granted,
     );
     await confirmParent(storage, eventUrl, event.organizer, acpDialect);
   }
 }
 
-/** Undo `publishAccess`, then re-read both documents to confirm nothing remains for the audience.
- * Throws when it cannot confirm; the caller then reports that sharing must be checked. */
-export async function revokeAccess(
+const documentsOf = (eventUrl: string) => [eventUrl, new URL("rsvps/", eventUrl).href];
+/** Whether there is nothing at an address; fails when that can't be told. */
+export const isGone = (storage: StorageClient, url: string): Promise<boolean> =>
+  storage.head(url).then(
+    () => false,
+    (error: unknown) => {
+      if (error instanceof StorageError && error.code === "not-found") return true;
+      throw error;
+    },
+  );
+const agentKey = (agent: AccessGrant["agent"]) => JSON.stringify(agent);
+
+/** Everyone but the organiser who has access of their own to the invitation or its replies. A
+ * draft should have none, but a publication that failed part way can leave some behind. */
+export async function othersWithAccess(
   storage: StorageClient,
   eventUrl: string,
-  event: EventData,
-  invitees: readonly InviteeData[],
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<AccessGrant["agent"][]> {
+  const access = sharing(storage, acpDialect);
+  const read = async (url: string) => {
+    try {
+      return await access.grants(url);
+    } catch (error) {
+      // A deletion that stopped half way takes the replies first: nobody has access to nothing.
+      if (url.endsWith("/") && (await isGone(storage, url))) return [];
+      throw error;
+    }
+  };
+  const grants = await Promise.all(documentsOf(eventUrl).map(read));
+  return grants.flat().flatMap(({ agent }) => (agent === owner ? [] : [agent]));
+}
+
+/** Another tab changing the same access document makes a revocation fail; look again and retry. */
+const WITHDRAWAL_PASSES = 3;
+
+/** Take away every grant that `leaving` picks on both documents, then re-read them to confirm
+ * that none is left. The organiser's own access is never picked or touched: a rule that also
+ * holds anyone who stays is left alone, so the confirmation fails instead. */
+async function withdraw(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  leaving: (agent: AccessGrant["agent"]) => boolean,
   acpDialect?: AcpDialect,
 ): Promise<void> {
   const access = sharing(storage, acpDialect);
-  const replies = new URL("rsvps/", eventUrl).href;
-  const audience = audienceOf(event, invitees);
-  const remaining = (agent: unknown) =>
-    audience.some((a) => (typeof a === "string" ? a === agent : isPublic(agent)));
-  for (const url of [eventUrl, replies]) {
-    // ACP string selectors match policy IDs before WebIDs. Revoke the
-    // audience's own named policies so an ID collision cannot remove Control.
-    if (access.model() === "acp") {
+  const acp = access.model() === "acp";
+  const left = ({ agent }: AccessGrant) => agent !== owner && leaving(agent);
+  const targets = documentsOf(eventUrl);
+  for (let pass = 0; pass < WITHDRAWAL_PASSES; pass++) {
+    for (const url of targets) {
       // If one document is unavailable, still withdraw access on the other.
       const grants = await access.grants(url).catch(() => []);
-      const ids = new Set(grants.filter((g) => remaining(g.agent)).map((g) => g.id));
-      for (const id of ids) {
-        if (id && id !== event.organizer) await access.revoke(url, id).catch(() => undefined);
-      }
-    } else for (const agent of audience) await access.revoke(url, agent).catch(() => undefined);
+      const going = grants.filter(left);
+      const ids = new Set(grants.map(({ id }) => id));
+      const kept = new Set(grants.filter((grant) => !left(grant)).map(({ id }) => id));
+      // A string selects a rule by its id before an agent by its IRI, so an agent named like a
+      // rule could remove the organiser's. ACP policies name one agent and are revoked by id; a
+      // WAC rule can name several, and revoking by agent keeps the others in it.
+      const keys = acp
+        ? going.flatMap(({ id }) => (id && id !== owner && !kept.has(id) ? [id] : []))
+        : going.flatMap(({ agent }) => {
+            const key = typeof agent === "object" && "group" in agent ? agent.group : agent;
+            return typeof key === "string" && ids.has(key) ? [] : [key];
+          });
+      for (const key of new Map(keys.map((key) => [JSON.stringify(key), key])).values())
+        await access.revoke(url, key).catch(() => undefined);
+    }
+    let remaining = false;
+    for (const url of targets) {
+      const grants = await access.grants(url);
+      if (acp) requireOrganizer(grants, owner);
+      if (grants.some(left)) remaining = true;
+    }
+    if (!remaining) return;
   }
-  for (const url of [eventUrl, replies]) {
-    const grants = await access.grants(url);
-    const acp = access.model() === "acp";
-    if (acp) requireOrganizer(grants, event.organizer);
-    if (grants.some((grant) => (acp ? grant.agent !== event.organizer : remaining(grant.agent))))
-      throw new Error("Couldn't confirm that sharing was withdrawn");
-  }
-  if (access.model() === "acp") await confirmParent(storage, eventUrl, event.organizer, acpDialect);
+  throw new Error("Couldn't confirm that access was withdrawn");
+}
+
+/** Leave both documents to the organiser alone: whoever an invitation was shared with, on the
+ * guest list or not, in public, or as a group. Throws when it cannot confirm that; the caller
+ * then reports that sharing must be checked. */
+export async function revokeAccess(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  await withdraw(storage, eventUrl, owner, () => true, acpDialect);
+  if (sharing(storage, acpDialect).model() === "acp")
+    await confirmParent(storage, eventUrl, owner, acpDialect);
+}
+
+/** Withdraw some named guests from an invitation that stays shared with everyone else. */
+export async function revokeGuests(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  webIds: readonly string[],
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  await withdraw(
+    storage,
+    eventUrl,
+    owner,
+    (agent) => typeof agent === "string" && webIds.includes(agent),
+    acpDialect,
+  );
+}
+
+/** Withdraw those of `seen` who are not on the guest list of an invitation for named guests. Read
+ * who has access first and the list afterwards: someone being added is listed before being let in. */
+export async function revokeUnlisted(
+  storage: StorageClient,
+  eventUrl: string,
+  owner: string,
+  seen: readonly AccessGrant["agent"][],
+  list: readonly InviteeData[],
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  const listed = new Set(list.map((guest) => guest.webId));
+  const unlisted = new Set(
+    seen.filter((agent) => typeof agent !== "string" || !listed.has(agent)).map(agentKey),
+  );
+  if (unlisted.size)
+    await withdraw(storage, eventUrl, owner, (agent) => unlisted.has(agentKey(agent)), acpDialect);
 }
 
 async function confirmParent(

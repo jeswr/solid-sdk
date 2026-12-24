@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+import "./helpers/british-dates";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CalendarEvent } from "../src/apps/calendar/lib/model";
 import {

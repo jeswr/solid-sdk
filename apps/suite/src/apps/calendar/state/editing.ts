@@ -4,6 +4,7 @@ import { decodeRef, encodeRef } from "../../../lib/refs";
 import {
   type CalendarDate,
   type CalendarEvent,
+  calendarIO,
   expandEvent,
   fromWallClock,
   importICal,
@@ -13,8 +14,9 @@ import {
 } from "../lib/model";
 import { asDate, validateEvent } from "../lib/model/validation";
 import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
-import type { EventWrite } from "./repository";
-import type { CalendarInfo } from "./view";
+import { isEntryDocument } from "./add-to-calendar";
+import type { CalendarAccount, EventWrite } from "./repository";
+import type { CalendarInfo, Occurrence } from "./view";
 
 export function eventDocument(
   url: string,
@@ -41,6 +43,19 @@ export function decodeEventRef(
 }
 export function editorHref(url: string, start: CalendarDate, returnTo: string): string {
   return `/calendar/e/${encodeRef(url)}?${new URLSearchParams({ occurrence: typeof start === "string" ? start : start.toISOString(), return: returnTo })}`;
+}
+/** The editor on a new event; a reload still has its time and calendar. */
+export function newEventHref(
+  { start, end, inCalendar }: Pick<CalendarEvent, "start" | "end" | "inCalendar">,
+  returnTo: string,
+): string {
+  const text = (date: CalendarDate) => (typeof date === "string" ? date : date.toISOString());
+  return `/calendar/e/new?${new URLSearchParams({
+    start: text(start),
+    ...(end === undefined ? {} : { end: text(end) }),
+    ...(inCalendar ? { cal: inCalendar } : {}),
+    return: returnTo,
+  })}`;
 }
 export function quickDraft(
   title: string,
@@ -251,19 +266,26 @@ export async function applySeriesPlan({
   await removeReplacement(mutations, replacement);
   // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
   const retained = source.url ? { retainFrom: source.url } : {};
-  const create = async (event: CalendarEvent, compound: boolean) => {
-    const url = new URL(`${newId()}.ttl`, target.container).href;
-    await mutations.create(url, { ...event, uid: newId(), ...retained }, compound);
-    if (compound) {
-      replacement.current = { url, etag: null };
-      replacement.current.etag = await mutations.resolve(url, null);
-    }
-  };
   const moving =
     source.url &&
     plan.original &&
     plan.original.inCalendar !== source.data.inCalendar &&
     mode === "all";
+  // An event added from another app keeps its name and source when it moves to another calendar,
+  // so that adding it again there finds it instead of making a second.
+  const added = moving && isEntryDocument(source.url);
+  const createUrl = () =>
+    new URL(added ? (source.url.split("/").at(-1) as string) : `${newId()}.ttl`, target.container)
+      .href;
+  const newUid = () => (added ? source.data.uid : newId());
+  const create = async (event: CalendarEvent, compound: boolean) => {
+    const url = createUrl();
+    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound);
+    if (compound) {
+      replacement.current = { url, etag: null };
+      replacement.current.etag = await mutations.resolve(url, null);
+    }
+  };
   const compound = Boolean(plan.created || moving);
   // Compound operations require confirmed prerequisites; ordinary edits can stay queued offline.
   const etag = source.url ? await mutations.resolve(source.url, source.etag, compound) : "";
@@ -283,8 +305,8 @@ export async function applySeriesPlan({
       const handled = await mutations.compound(
         {
           kind: "create",
-          url: new URL(`${newId()}.ttl`, target.container).href,
-          data: { ...createdData, uid: newId(), ...retained },
+          url: createUrl(),
+          data: { ...createdData, uid: newUid(), ...retained },
         },
         plan.original && !moving
           ? { kind: "update", url: source.url, data: plan.original, etag }
@@ -346,4 +368,30 @@ export function withSourceCalendar(
       inCalendar: item.data.inCalendar ?? (source ? `${source.url}#it` : undefined),
     },
   };
+}
+/** The stored event, or undefined when there is none there any more. */
+export async function storedEvent(
+  account: CalendarAccount,
+  url: string,
+): Promise<StoredItem<CalendarEvent> | undefined> {
+  try {
+    return await calendarIO(account.fetch, account.storageUrl).loadEvent(url);
+  } catch (error) {
+    const { status } = error as { status?: number };
+    if (status === 404 || status === 410) return undefined;
+    throw error;
+  }
+}
+/** What a change to an occurrence is planned against: the event itself, or its series' master. */
+export async function occurrenceSource(
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  writes: readonly EventWrite[],
+  { url, etag, data }: Pick<Occurrence, "url" | "etag" | "data">,
+): Promise<StoredItem<CalendarEvent>> {
+  if (!data.recurrence) return withSourceCalendar({ url, etag, data }, calendars);
+  const local = localEventItem(url, writes);
+  const item = local === undefined ? await storedEvent(account, url) : local;
+  if (!item) throw new Error("This event is no longer here.");
+  return withSourceCalendar(item, calendars);
 }

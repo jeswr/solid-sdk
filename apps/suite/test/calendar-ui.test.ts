@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+import "./helpers/british-dates";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -82,6 +83,10 @@ beforeEach(async () => {
   mocks.router.push.mockReset();
   localStorage.clear();
   Object.defineProperty(window.navigator, "language", { value: "en-GB", configurable: true });
+  Object.defineProperty(window.navigator, "languages", {
+    value: ["en-GB"],
+    configurable: true,
+  });
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(NOW), now: () => NOW });
   const listeners = new Set<(url: string) => void>();
   unsubscribe = pod.subscribe((url) => {
@@ -291,7 +296,7 @@ it("leaves Shift+Tab to the browser when no predecessor can take focus", async (
   });
   expect(event.defaultPrevented).toBe(false);
 });
-it("shows two phone indicators, opens the tapped day's agenda and preserves grid keys", async () => {
+it("shows up to three phone dots, opens the tapped day's agenda and preserves grid keys", async () => {
   const width = window.innerWidth;
   Object.defineProperty(window, "innerWidth", { value: 375, configurable: true });
   onTestFinished(() => {
@@ -304,10 +309,9 @@ it("shows two phone indicators, opens the tapped day's agenda and preserves grid
   const sunday = mounted.host.querySelector<HTMLElement>(
     '.cal-month [data-day="2026-11-01"]',
   ) as HTMLElement;
-  expect(sunday.querySelectorAll(".cal-month-mark")).toHaveLength(2);
+  expect(sunday.querySelectorAll(".cal-month-dot")).toHaveLength(3);
   const open = sunday.querySelector<HTMLElement>(".cal-month-open") as HTMLElement;
-  expect(open.textContent).toContain("+9");
-  expect(open.textContent).toContain("9 more events");
+  expect(open.textContent).toMatch(/^Show events on Sunday, 1 November 2026.*11 events$/);
   expect(open.getAttribute("aria-label")).toBeNull();
   await click(open);
   const agenda = mounted.host.querySelector<HTMLElement>("#cal-month-agenda") as HTMLElement;
@@ -329,7 +333,9 @@ it("shows two phone indicators, opens the tapped day's agenda and preserves grid
   expect(monday.getAttribute("aria-label")).toBeNull();
   expect(buttons(agenda, "Three-day trip,")).toHaveLength(1);
   expect(buttons(agenda, "Team stand-up,")).toHaveLength(1);
-  expect(monday.querySelectorAll(".cal-month-dot")).toHaveLength(1);
+  expect(monday.querySelectorAll(".cal-month-dot")).toHaveLength(2);
+  // The address follows the chosen day, so New event and a reload use it.
+  expect(mocks.router.replace).toHaveBeenLastCalledWith("/calendar/month?d=2026-11-02");
   await act(() => monday.focus());
   await key(monday, "ArrowRight");
   expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-03");
@@ -344,7 +350,7 @@ it("shows two phone indicators, opens the tapped day's agenda and preserves grid
     '.cal-month [data-day="2026-11-05"] .cal-month-open',
   ) as HTMLElement;
   await click(empty);
-  expect(agenda.textContent).toContain("No events");
+  expect(agenda.textContent).toContain("Nothing planned");
   await act(() => {
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
     window.dispatchEvent(new Event("resize"));
@@ -404,6 +410,15 @@ it("shows month overflow and searches loaded event fields", async () => {
   await settle();
   expect(search.host.textContent).toContain("Searching events from");
   expect(buttons(search.host, "Dinner with friends,")).toHaveLength(1);
+  // A series is listed once, with how it repeats; no words ask for some.
+  mocks.query = "stand-up";
+  await search.render(h(CalendarApp, { children: h(CalendarSearch) }));
+  expect(buttons(search.host, "Team stand-up,").map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Team stand-up, 09:30–09:45, Work, Weekly on Mon, Wed, Fri",
+  ]);
+  mocks.query = " ";
+  await search.render(h(CalendarApp, { children: h(CalendarSearch) }));
+  expect(search.host.textContent).toContain("Search for an event by its name");
 });
 
 it("renders an untrusted calendar colour with a safe swatch in navigation, events and Details", async () => {
@@ -542,8 +557,9 @@ it("renders first-run explanation with New event and Import .ics actions", async
   const action = mounted.host.querySelector<HTMLAnchorElement>(".cal-screen a");
   expect(action?.textContent).toBe("New event");
   const query = new URL(action?.href as string).searchParams;
-  expect(query.get("start")).toBe("2026-11-01");
-  expect(query.get("end")).toBe("2026-11-02");
+  // The day only: the editor picks the usual time, as New event does everywhere.
+  expect(query.get("d")).toBe("2026-11-01");
+  expect(query.get("start")).toBeNull();
   expect(query.get("return")).toBe("/calendar/week?d=2026-11-01");
   const input = document.querySelector('[aria-label="Import ICS file"]') as HTMLInputElement;
   const choose = vi.spyOn(input, "click").mockImplementation(() => undefined);
@@ -690,7 +706,7 @@ it("imports into the first calendar created from the import dialog", async () =>
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   await settle();
   const dialog = document.querySelector(".cal-import-dialog") as HTMLElement;
-  expect(dialog.textContent).toContain("1 events · 0 skipped");
+  expect(dialog.textContent).toContain("1 event");
   await click(
     [...dialog.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Create calendar"),
@@ -704,7 +720,7 @@ it("imports into the first calendar created from the import dialog", async () =>
     [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Import") as HTMLElement,
   );
   await settle();
-  expect(dialog.querySelector('[role="status"]')?.textContent).toBe("1 imported, 0 failed");
+  expect(dialog.querySelector('[role="status"]')?.textContent).toBe("1 event imported");
 });
 it("renders Nothing scheduled for the visible agenda range and updates it on pagination", async () => {
   const session = mocks.session as PodSession;
@@ -928,6 +944,7 @@ it.each([
   "settings/privateTypeIndex.ttl",
 ])("shows discovery failures and Retry in search for %s", async (path) => {
   mocks.path = "/calendar/search";
+  mocks.query = "stand";
   const session = mocks.session as PodSession;
   let broken = true;
   mocks.session = {
@@ -1126,11 +1143,7 @@ it("shows the privacy refusal and keeps the calendar name available to retry", a
         : account.fetch(input, init),
   };
   const mounted = await mount(screen());
-  await click(
-    [...mounted.host.querySelectorAll("button")].find(
-      (button) => button.textContent === "Create calendar",
-    ) as HTMLElement,
-  );
+  await click(mounted.host.querySelector('button[aria-label="Create calendar"]') as HTMLElement);
   await nameFirstCalendar("Private");
   expect(mounted.host.textContent).toContain(
     "Your pod could not confirm that this calendar would stay private, so it was not created.",
@@ -1545,22 +1558,20 @@ it("creates a weekly series from the full editor and announces invalid end dates
     "Weekly planning",
   );
   await changeField(
-    [...editor.querySelectorAll("input")].find((i) =>
-      i.closest(".suite-date-field")?.textContent?.startsWith("End"),
-    ) as HTMLInputElement,
-    "3 Jan 2027",
+    editor.querySelector('[aria-label="End date"]') as HTMLInputElement,
+    "2027-01-03",
   );
   await act(() =>
     editor
       .querySelector("form")
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
-  expect(editor.querySelector('[role="alert"]')?.textContent).toBe("End must be after start.");
+  expect(editor.querySelector('[role="alert"]')?.textContent).toBe(
+    "The last day can't be before the first.",
+  );
   await changeField(
-    [...editor.querySelectorAll("input")].find((i) =>
-      i.closest(".suite-date-field")?.textContent?.startsWith("End"),
-    ) as HTMLInputElement,
-    "5 Jan 2027",
+    editor.querySelector('[aria-label="End date"]') as HTMLInputElement,
+    "2027-01-04",
   );
   expect((editor.querySelector('[aria-label="Title"]') as HTMLInputElement).value).toBe(
     "Weekly planning",
@@ -1685,13 +1696,11 @@ it("shows and saves a zoned time inside the browser's own skipped hour (N2)", as
   await settle();
   const editor = document.querySelector(".cal-editor-page") as HTMLElement;
   const field = (label: string) =>
-    [...editor.querySelectorAll("label")]
-      .find((item) => item.textContent === label)
-      ?.parentElement?.querySelector("input") as HTMLInputElement;
-  expect(field("Start").value).toBe("Sunday, 28 March 2027 at 01:30");
-  expect(field("End").value).toBe("Sunday, 28 March 2027 at 02:30");
-  // A time in the same skipped hour is a real change, saved on New York's clock.
-  await changeField(field("Start"), "28 March 2027 1:45am");
+    editor.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
+  expect([field("Start date").value, field("Start time").value]).toEqual(["2027-03-28", "01:30"]);
+  expect([field("End date").value, field("End time").value]).toEqual(["2027-03-28", "02:30"]);
+  // A time in the same skipped hour is a real change, saved on New York's clock. The end moves too.
+  await changeField(field("Start time"), "01:45");
   await act(() =>
     editor
       .querySelector("form")
@@ -1701,7 +1710,7 @@ it("shows and saves a zoned time inside the browser's own skipped hour (N2)", as
   const saved = (await io.loadEvent(url))?.data;
   if (!saved) throw new Error("Missing saved event");
   expect((saved.start as Date).toISOString()).toBe("2027-03-28T05:45:00.000Z");
-  expect((saved.end as Date).toISOString()).toBe("2027-03-28T06:30:00.000Z");
+  expect((saved.end as Date).toISOString()).toBe("2027-03-28T06:45:00.000Z");
 });
 it("loads the series master for editing an occurrence and detaches just that occurrence", async () => {
   const url = `${DEMO_ROOT}calendar/work/stand-up.ttl`;
@@ -1929,6 +1938,9 @@ it("retains offline intents and replays them on online, while rejecting invalid 
   expect((await calendarIO(account.fetch, account.storageUrl).loadEvent(url))?.data.name).toBe(
     "Offline",
   );
+  // "Saved" is news for a moment, not a label that stays.
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 3100)));
+  expect(status).toBe("");
   for (const etag of ["", "*", 'W/"1"'])
     await act(async () => {
       await expect(api?.update(url, data, etag)).rejects.toThrow("Reload");
@@ -2321,7 +2333,10 @@ it("exports and re-imports a timed series saved through the editor's Ends on dat
     ) as HTMLSelectElement;
   await changeField(labelled("Frequency"), "WEEKLY");
   await changeField(labelled("Ends"), "on");
-  await changeField(form.querySelector('input[type="date"]') as HTMLInputElement, "2026-10-25");
+  await changeField(
+    form.querySelector('.cal-options input[type="date"]') as HTMLInputElement,
+    "2026-10-25",
+  );
   await act(() =>
     form
       .querySelector("form")
@@ -2424,7 +2439,7 @@ it.each([
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   await settle();
   const dialog = document.querySelector(".cal-import-dialog") as HTMLElement;
-  expect(dialog.textContent).toContain(skipped ? "0 events · 1 skipped" : "1 events · 0 skipped");
+  expect(dialog.textContent).toContain(skipped ? "0 events · 1 left out" : "1 event");
   const button = [...dialog.querySelectorAll("button")].find(
     (button) => button.textContent === "Import",
   ) as HTMLButtonElement;
@@ -2441,7 +2456,7 @@ it.each([
     );
     await click(button);
     await settle();
-    expect(dialog.textContent).toContain("1 imported, 0 failed");
+    expect(dialog.textContent).toContain("1 event imported");
     const account = mocks.session as PodSession;
     const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
       `${DEMO_ROOT}calendar/work/`,

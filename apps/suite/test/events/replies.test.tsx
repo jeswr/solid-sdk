@@ -1,0 +1,183 @@
+// AUTHORED-BY Claude Opus 5.6
+import { type Reply, type ReplyList, RSVP_RESPONSE, readReplies } from "@jeswr/solid-events";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ContactsModel } from "../../src/apps/contacts/lib/model/book";
+import { type Contacts, useContacts } from "../../src/apps/events/state/contacts";
+import { allRead, useReplies } from "../../src/apps/events/state/replies";
+import type { PodSession } from "../../src/lib/session/pod-session";
+import { act, deferred, h, mount } from "../drive-ui-dom";
+import { countedPod } from "../open-round-trips";
+
+vi.mock("@jeswr/solid-events", async (original) => ({
+  ...(await original<typeof import("@jeswr/solid-events")>()),
+  readReplies: vi.fn(),
+}));
+const read = vi.mocked(readReplies);
+beforeEach(() => read.mockReset());
+const reply = (id: string) =>
+  ({
+    url: `https://h.example/${id}`,
+    event: "https://h.example/e#it",
+    displayName: id,
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: new Date(),
+  }) as Reply;
+const page = (patch: Partial<ReplyList> = {}): ReplyList => ({
+  replies: [],
+  invalid: 0,
+  total: 0,
+  nextOffset: null,
+  listingLimited: false,
+  members: [],
+  ...patch,
+});
+const seen = new Map<string, ReturnType<typeof useReplies>>();
+function Probe({ fetch, url, on }: { fetch: typeof globalThis.fetch; url: string; on?: boolean }) {
+  seen.set(url, useReplies(fetch, url, on));
+  return null;
+}
+const at = (url: string) => {
+  const value = seen.get(url);
+  if (!value) throw new Error("Not mounted");
+  return value;
+};
+
+it("reads three events at a time, and none for a guest who may not", async () => {
+  const pending = Array.from({ length: 5 }, () => deferred<ReplyList>());
+  for (const { promise } of pending) read.mockReturnValueOnce(promise);
+  const fetch = vi.fn();
+  const urls = ["a", "b", "c", "d", "e"];
+  await mount(h("div", null, ...urls.map((url) => h(Probe, { key: url, fetch, url }))));
+  await mount(h(Probe, { fetch, url: "private", on: false }));
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => pending[0]?.resolve(page({ replies: [reply("one")] })));
+  expect(at("a").state).toMatchObject({ status: "ready", replies: [{ displayName: "one" }] });
+  expect(read).toHaveBeenCalledTimes(4);
+  await act(async () => {
+    for (const { resolve } of pending) resolve(page());
+  });
+  expect(urls.every((url) => allRead(at(url).state))).toBe(true);
+  expect(read).toHaveBeenCalledTimes(5);
+});
+it("pages, keeps what is loaded when a page fails, and shows a sent reply at once", async () => {
+  const fetch = vi.fn();
+  read.mockResolvedValueOnce(page({ replies: [reply("one")], nextOffset: 200, members: ["m"] }));
+  await mount(h(Probe, { fetch, url: "p" }));
+  expect(allRead(at("p").state)).toBe(false);
+  const slow = deferred<ReplyList>();
+  read.mockReturnValueOnce(slow.promise);
+  await act(() => at("p").loadMore());
+  await act(() => at("p").loadMore());
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => slow.reject(new Error("offline")));
+  expect(at("p").state).toMatchObject({ more: "error", replies: [{ displayName: "one" }] });
+  read.mockResolvedValueOnce(page({ replies: [reply("two")], invalid: 1 }));
+  await act(() => at("p").loadMore());
+  expect(read).toHaveBeenLastCalledWith(fetch, "p", { offset: 200, members: ["m"] });
+  expect(at("p").state.replies.map((row) => row.displayName)).toEqual(["one", "two"]);
+  expect(allRead(at("p").state)).toBe(false);
+  await act(() => at("p").loadMore());
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(() => at("p").add(reply("three")));
+  await act(() => at("p").add(reply("three")));
+  expect(at("p").state.replies).toHaveLength(3);
+});
+it("shows a failed reading, reads again, and drops answers that a newer reading overtook", async () => {
+  const fetch = vi.fn();
+  read.mockRejectedValueOnce(new Error("offline"));
+  await mount(h(Probe, { fetch, url: "f" }));
+  expect(at("f").state.status).toBe("error");
+  const first = deferred<ReplyList>();
+  const second = deferred<ReplyList>();
+  const third = deferred<ReplyList>();
+  read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await act(() => at("f").reload());
+  expect(at("f").state.status).toBe("loading");
+  await act(() => at("f").reload());
+  read.mockReturnValueOnce(third.promise);
+  await act(() => at("f").reload());
+  await act(async () => {
+    first.resolve(page({ replies: [reply("old")] }));
+    second.reject(new Error("old failure"));
+  });
+  expect(at("f").state.status).toBe("loading");
+  await act(async () =>
+    third.resolve(page({ replies: [reply("new")], nextOffset: 1, members: ["m"] })),
+  );
+  expect(at("f").state.replies).toMatchObject([{ displayName: "new" }]);
+  for (const settle of ["resolve", "reject"] as const) {
+    const more = deferred<ReplyList>();
+    read.mockReturnValueOnce(more.promise);
+    await act(() => at("f").loadMore());
+    read.mockResolvedValueOnce(page({ nextOffset: 1, members: ["m"] }));
+    await act(async () => at("f").reload());
+    await act(async () =>
+      settle === "resolve" ? more.resolve(page()) : more.reject(new Error("late")),
+    );
+    expect(at("f").state).toMatchObject({ more: "idle", replies: [] });
+  }
+});
+
+let contacts: Contacts;
+function People({ session, on }: { session: PodSession; on: boolean }) {
+  contacts = useContacts(session, on);
+  return null;
+}
+it("offers contacts who have a WebID by name, read once per session from this pod alone", async () => {
+  const { session, counted } = await countedPod();
+  const mine = session();
+  const model = new ContactsModel(mine.fetch, mine.storageUrl);
+  for (const name of ["Zed Last", "Ann First"])
+    await model.createContact(await model.loadAddressBook(model.bookUrl), {
+      name,
+      webId: `https://${name.slice(0, 3).toLowerCase()}.example/me`,
+    });
+  counted.reset();
+  const view = await mount(h(People, { session: mine, on: false }));
+  expect(counted.trips).toHaveLength(0);
+  await view.render(h(People, { session: mine, on: true }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(contacts.status).toBe("ready");
+  });
+  const names = contacts.people.map(({ displayName }) => displayName as string);
+  expect(names).toEqual(expect.arrayContaining(["Ann First", "Zed Last"]));
+  expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+  expect(contacts.people.some(({ webId }) => webId === mine.webId)).toBe(false);
+  await view.unmount();
+  const trips = counted.trips.length;
+  await mount(h(People, { session: mine, on: true }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(contacts.status).toBe("ready");
+  });
+  expect(counted.trips).toHaveLength(trips);
+});
+it("says when contacts cannot be read, tries again next time, and ignores a late answer", async () => {
+  const { session } = await countedPod();
+  const mine = session();
+  let failing = true;
+  const flaky = {
+    ...mine,
+    fetch: (async (input, init) =>
+      failing ? new Response(null, { status: 500 }) : mine.fetch(input, init)) as typeof fetch,
+  } as PodSession;
+  const view = await mount(h(People, { session: flaky, on: true }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(contacts.status).toBe("error");
+  });
+  await view.unmount();
+  failing = false;
+  for (const _ of [1, 2]) await (await mount(h(People, { session: flaky, on: true }))).unmount();
+  await mount(h(People, { session: flaky, on: true }));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(contacts.status).toBe("ready");
+  });
+  failing = true;
+  const other = { ...flaky, fetch: ((...args) => flaky.fetch(...args)) as typeof fetch };
+  await (await mount(h(People, { session: other as PodSession, on: true }))).unmount();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+});
