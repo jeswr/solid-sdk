@@ -40,6 +40,7 @@ import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf
 import { DriveOperationInProgressError } from "../client/source-operations";
 import { mayChange } from "../documents/rules";
 import { guessContentType } from "../files";
+import { matchesWords, queryWords } from "../find/match";
 import { folderGuard } from "../offline/guards";
 import { isNetworkFailure } from "../offline/network";
 import { keepBothName, normalizeUploadName } from "../upload";
@@ -1839,15 +1840,23 @@ export async function recentFiles(
     .slice(0, options.limit ?? 50);
 }
 
+interface NameSearchOptions extends ScanOptions {
+  readonly limit?: number;
+  /** Hears of every file and folder the scan meets, whatever its name. */
+  readonly onItem?: (item: DriveItem & { folder: string }) => void;
+  /** Told when there are more folders, or more matches, than one search takes. */
+  readonly onPartial?: () => void;
+}
+
 /** Name search within the Drive tree (local scan; 04-drive §4.10). */
 export async function searchByName(
   client: DriveClient,
   root: string,
   query: string,
-  options: ScanOptions & { limit?: number } = {},
+  options: NameSearchOptions = {},
 ): Promise<(DriveItem & { folder: string })[]> {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return [];
+  const words = queryWords(query);
+  if (words.length === 0) return [];
   const out: (DriveItem & { folder: string })[] = [];
   const missing = new Set<string>();
   const frontier = [root];
@@ -1866,11 +1875,15 @@ export async function searchByName(
       for (const item of items) {
         if (isHidden(item)) continue;
         if (item.kind === "folder" && !item.workbook) frontier.push(item.url);
-        if (item.name.toLocaleLowerCase().includes(needle)) out.push({ ...item, folder: url });
+        options.onItem?.({ ...item, folder: url });
+        if (matchesWords(item.name, words)) out.push({ ...item, folder: url });
       }
     }
   }
-  return out.filter((item) => !missing.has(item.url)).slice(0, options.limit ?? 100);
+  const limit = options.limit ?? 100;
+  const found = out.filter((item) => !missing.has(item.url));
+  if (frontier.length > 0 || found.length > limit) options.onPartial?.();
+  return found.slice(0, limit);
 }
 
 export interface TreeSurvey {

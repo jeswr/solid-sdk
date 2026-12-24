@@ -12,7 +12,9 @@
 
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Info } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
 import { useCreateIntent } from "@/shell/create-intent";
@@ -186,6 +188,9 @@ function DriveChrome({ children }: { children: ReactNode }) {
     },
   });
 
+  const searching = useRoutePathname() === "/drive/search";
+  const query = useSearchParams().get("q");
+
   return (
     <AppFrame
       app="drive"
@@ -199,7 +204,14 @@ function DriveChrome({ children }: { children: ReactNode }) {
           onNewMenuOpenChange={setNewOpen}
         />
       }
-      search={{ placeholder: "Search in Drive", action: "/drive/search", scopeLabel: "in Drive" }}
+      search={{
+        placeholder: "Search in Drive",
+        action: "/drive/search",
+        scopeLabel: "in Drive",
+        suggest: true,
+        // The box keeps what was searched for, so it can be changed.
+        ...(searching ? { query: query ?? "" } : {}),
+      }}
       actions={
         // A phone's app bar would give this a row of its own; there it sits beside the heading.
         phone ? undefined : (

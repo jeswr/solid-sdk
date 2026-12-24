@@ -1,0 +1,154 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Search inside the files of a Drive: text, Markdown, CSV and JSON, PDFs and Office files. A Solid
+ * server has no search of its own, so the files are read here, newest first and a few at a time.
+ * What they say stays in this page's memory, for one client, so the next search reads only what
+ * changed.
+ */
+import type { DriveClient, DriveItem } from "../client/client";
+import { previewKind } from "../view/view";
+import { type Excerpt, excerptOf, matchesWords } from "./match";
+
+const MB = 1024 * 1024;
+/** Characters kept of each file. */
+export const TEXT_KEPT = 200_000;
+const CONCURRENCY = 4;
+/** What one search may read, so that a large Drive on a slow connection still gives an answer. */
+export const MAX_READS = 300;
+export const MAX_READ_BYTES = 60 * MB;
+/** Characters kept of all files together. */
+const MAX_KEPT = 20_000_000;
+
+/** The largest file that is read, by the kind of text in it. */
+const LIMITS: Partial<Record<ReturnType<typeof previewKind>, number>> = {
+  text: MB,
+  markdown: MB,
+  csv: MB,
+  docx: 8 * MB,
+  xlsx: 8 * MB,
+  pptx: 8 * MB,
+  pdf: 10 * MB,
+};
+
+/** The largest size at which this item's words are searched; `undefined` when it has none. */
+export const readableLimit = (item: DriveItem): number | undefined =>
+  item.kind === "file" ? LIMITS[previewKind(item.contentType, item.name)] : undefined;
+
+async function textOf(item: DriveItem, blob: Blob): Promise<string> {
+  const kind = previewKind(item.contentType, item.name);
+  if (kind === "pdf") {
+    const { pdfText } = await import("./pdf-text");
+    return pdfText(new Uint8Array(await blob.arrayBuffer()), TEXT_KEPT);
+  }
+  if (kind === "docx" || kind === "xlsx" || kind === "pptx") {
+    const { officePreview } = await import("../preview/office");
+    return officePreview(kind, new Uint8Array(await blob.arrayBuffer()), {
+      sheets: 50,
+      rows: 20_000,
+      slides: 500,
+    });
+  }
+  return (await blob.text()).slice(0, TEXT_KEPT);
+}
+
+interface Kept {
+  /** The words of the file; `undefined` when they can't be read from it. */
+  readonly text: string | undefined;
+}
+// Another account, or another person's scoped client, never shares what was read.
+const caches = new WeakMap<DriveClient, Map<string, Kept>>();
+const versionOf = (item: DriveItem) =>
+  JSON.stringify([item.url, item.etag ?? null, item.size, item.modified?.getTime()]);
+
+function keep(cache: Map<string, Kept>, key: string, kept: Kept): void {
+  cache.set(key, kept);
+  let total = 0;
+  for (const { text } of cache.values()) total += text?.length ?? 0;
+  for (const [oldest, { text }] of cache) {
+    if (total <= MAX_KEPT || oldest === key) return;
+    total -= text?.length ?? 0;
+    cache.delete(oldest);
+  }
+}
+
+export interface ContentHit<T extends DriveItem> {
+  readonly item: T;
+  readonly excerpt: Excerpt;
+}
+
+export interface ContentSearch<T extends DriveItem> {
+  readonly hits: readonly ContentHit<T>[];
+  /** Files with words in them that this search did not look in. */
+  readonly unsearched: number;
+}
+
+/**
+ * The files that have every word of a search in them. `onHits` hears of them as they are found.
+ * A file that can't be read is counted, and never fails the search.
+ */
+export async function searchInside<T extends DriveItem>(
+  client: DriveClient,
+  files: readonly T[],
+  words: readonly string[],
+  options: { signal: AbortSignal; onHits?: (hits: readonly ContentHit<T>[]) => void },
+): Promise<ContentSearch<T>> {
+  const { signal } = options;
+  const cache = caches.get(client) ?? new Map<string, Kept>();
+  caches.set(client, cache);
+  const queue = files
+    .filter((item) => readableLimit(item) !== undefined)
+    .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0));
+  const found = new Map<T, Excerpt>();
+  // In the order of the queue, whichever file was read first.
+  const hits = () =>
+    queue.flatMap((item) => {
+      const excerpt = found.get(item);
+      return excerpt ? [{ item, excerpt }] : [];
+    });
+  let unsearched = 0;
+  let reads = 0;
+  let bytes = 0;
+  const look = async (item: T): Promise<void> => {
+    const key = versionOf(item);
+    let kept = cache.get(key);
+    if (!kept) {
+      const limit = readableLimit(item) as number;
+      const size = item.size ?? 0;
+      if (size > limit || reads >= MAX_READS || bytes + size > MAX_READ_BYTES) {
+        unsearched += 1;
+        return;
+      }
+      reads += 1;
+      bytes += size;
+      const blob = await client.readLimited(item.url, limit, { signal }).catch(() => undefined);
+      signal.throwIfAborted();
+      if (!blob) {
+        unsearched += 1;
+        return;
+      }
+      kept = {
+        text: await textOf(item, blob).then(
+          (text) => text.replace(/\s+/gu, " "),
+          () => undefined,
+        ),
+      };
+      signal.throwIfAborted();
+      keep(cache, key, kept);
+    }
+    if (kept.text === undefined) unsearched += 1;
+    else if (matchesWords(kept.text, words)) {
+      found.set(item, excerptOf(kept.text, words));
+      options.onHits?.(hits());
+    }
+  };
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (next < queue.length) {
+        signal.throwIfAborted();
+        await look(queue[next++] as T);
+      }
+    }),
+  );
+  return { hits: hits(), unsearched };
+}

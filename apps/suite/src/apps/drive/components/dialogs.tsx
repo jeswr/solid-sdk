@@ -52,10 +52,12 @@ import type { TrashEntry } from "../lib/operations/trash-index";
 import { formatModified, formatSize, friendlyType } from "../lib/view/view";
 import { useAccessLabel } from "../state/access";
 import { useDrive } from "../state/drive-context";
+import { useFolderFinder } from "../state/folder-finder";
 import { useDriveRules } from "../state/rules";
 import { captureDriveFocusRemoval, hrefFor, useDriveActions, useDriveUi } from "../state/ui";
 
 import { DriveShareDialog } from "./drive-share";
+import { FolderResults, folderOptionId } from "./folder-results";
 
 export function DriveDialogs() {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
@@ -264,6 +266,13 @@ function NameDialog({
   );
 }
 
+/** `url` and the folders above it, up to `root`, which must hold it. */
+function foldersDownTo(root: string, url: string): string[] {
+  const folders = [url];
+  for (let at = url; at !== root; folders.unshift(at)) at = parentOf(at) ?? root;
+  return folders;
+}
+
 interface TreeNode {
   url: string;
   name: string;
@@ -281,6 +290,16 @@ function MoveDialog({
   const { client, driveRoot } = useDrive();
   const actions = useDriveActions();
   const items = dialog?.kind === "move" ? dialog.items : [];
+  // Where they are now, which is where looking for another place starts.
+  const parents = new Set(items.map((item) => parentOf(item.url)));
+  const [parent] = parents;
+  const start =
+    driveRoot && parent?.startsWith(driveRoot) && parents.size === 1 ? parent : driveRoot;
+  const startAt = useRef(start);
+  startAt.current = start;
+  const [query, setQuery] = useState("");
+  const finder = useFolderFinder(client, open ? driveRoot : undefined, query);
+  const finding = query.trim() !== "";
   const [nodes, setNodes] = useState<Record<string, TreeNode[] | "loading" | "error">>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState(driveRoot);
@@ -323,12 +342,15 @@ function MoveDialog({
   useEffect(() => {
     if (!open || !driveRoot) return;
     const request = ++generation.current;
+    const first = startAt.current ?? driveRoot;
+    const above = foldersDownTo(driveRoot, first);
     setNodes({});
-    setExpanded(new Set([driveRoot]));
-    setTarget(driveRoot);
+    setExpanded(new Set(above));
+    setTarget(first);
+    setQuery("");
     setNewName(undefined);
     setNameError(undefined);
-    void readNodes(driveRoot, request);
+    for (const url of above) void readNodes(url, request);
     return () => {
       ++generation.current;
     };
@@ -368,6 +390,31 @@ function MoveDialog({
       else next.add(url);
       return next;
     });
+  };
+
+  /** Back to the tree, opened at the folder that was found. */
+  const showInTree = (url: string | undefined) => {
+    setQuery("");
+    if (!driveRoot || !url) return;
+    const above = foldersDownTo(driveRoot, url).slice(0, -1);
+    for (const folder of above) load(folder);
+    setExpanded((current) => new Set([...current, ...above]));
+  };
+  const onFindKey = (event: KeyboardEvent) => {
+    if (!finding) return;
+    const at = finder.found.findIndex((folder) => folder.url === target);
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (step) {
+      event.preventDefault();
+      const next = finder.found[Math.min(Math.max(at + step, 0), finder.found.length - 1)];
+      if (next) setTarget(next.url);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      // The first press chooses what was found; the next one moves there.
+      if (at < 0)
+        setTarget(finder.found.find((folder) => validity(folder.url).valid)?.url ?? target);
+      else if (canMove && !busy) void submit();
+    }
   };
 
   const visibleOrder = (): string[] => {
@@ -487,6 +534,7 @@ function MoveDialog({
   };
 
   const startNaming = () => {
+    if (finding) showInTree(target);
     setNewName("");
     setNameError(undefined);
     requestAnimationFrame(() => nameInput.current?.focus());
@@ -528,10 +576,11 @@ function MoveDialog({
         className="drv-dialog-md"
         onCloseAutoFocus={restoreDialogFocus}
         onEscapeKeyDown={(event) => {
-          if (newName === undefined) return;
-          // Closes the name's field, not the whole dialog.
+          if (newName === undefined && !finding) return;
+          // Closes the name's field or the search, not the whole dialog.
           event.preventDefault();
-          stopNaming();
+          if (newName === undefined) showInTree(target);
+          else stopNaming();
         }}
       >
         <DialogHeader>
@@ -544,7 +593,41 @@ function MoveDialog({
               : "Choose a folder"}
           </DialogDescription>
         </DialogHeader>
-        {driveRoot ? (
+        {driveRoot && newName === undefined ? (
+          <Input
+            type="search"
+            role="combobox"
+            value={query}
+            placeholder="Find a folder"
+            aria-label="Find a folder"
+            autoComplete="off"
+            aria-expanded={finding}
+            aria-controls={finding ? `${treeId}-found` : undefined}
+            aria-activedescendant={
+              finding && finder.found.some((folder) => folder.url === target)
+                ? folderOptionId(
+                    `${treeId}-found`,
+                    finder.found.findIndex((folder) => folder.url === target),
+                  )
+                : undefined
+            }
+            onChange={(event) => {
+              if (event.target.value.trim()) setQuery(event.target.value);
+              else showInTree(target);
+            }}
+            onKeyDown={onFindKey}
+          />
+        ) : null}
+        {driveRoot && finding ? (
+          <FolderResults
+            id={`${treeId}-found`}
+            query={query}
+            finder={finder}
+            target={target}
+            isValid={(url) => validity(url).valid}
+            onChoose={setTarget}
+          />
+        ) : driveRoot ? (
           <div
             ref={tree}
             role="tree"

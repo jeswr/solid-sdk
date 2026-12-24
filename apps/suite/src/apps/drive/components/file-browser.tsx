@@ -69,6 +69,7 @@ import { type DocumentApp, type DriveItem, nameOf, parentOf } from "../lib/clien
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
 import { appHref, appName, documentNoun } from "../lib/documents/documents";
+import type { Excerpt } from "../lib/find/match";
 import {
   createSelection,
   type SelectionState,
@@ -125,6 +126,25 @@ import { RenameField } from "./rename-field";
 import { isTyping } from "./shortcut-targets";
 import { Thumbnail } from "./thumbnail";
 
+/** The line that a search found inside a file, with the words that matched. */
+function MatchLine({ match }: { match: Excerpt }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of match.marks) {
+    parts.push(
+      match.text.slice(at, start),
+      <mark key={start}>{match.text.slice(start, end)}</mark>,
+    );
+    at = end;
+  }
+  return (
+    <span className="drv-match">
+      {parts}
+      {match.text.slice(at)}
+    </span>
+  );
+}
+
 /** DRV-12: a share notification the user has not opened since it arrived. */
 function UnreadMark({ item }: { item: BrowserItem }) {
   return item.unread ? (
@@ -135,7 +155,12 @@ function UnreadMark({ item }: { item: BrowserItem }) {
 }
 
 export type BrowserItem = DriveItem &
-  InboxShareFields & { readonly folder?: string; readonly openedAt?: Date };
+  InboxShareFields & {
+    readonly folder?: string;
+    readonly openedAt?: Date;
+    /** The line inside the file that a search found. */
+    readonly match?: Excerpt;
+  };
 export type BrowserColumn =
   | "owner"
   | "modified"
@@ -1232,6 +1257,7 @@ export function FileBrowser(props: FileBrowserProps) {
                             ? "Folder"
                             : `Modified ${formatModified(item.modified)}`}
                   </span>
+                  {item.match ? <MatchLine match={item.match} /> : null}
                 </button>
               )}
               {menuButton}
@@ -1333,6 +1359,7 @@ export function FileBrowser(props: FileBrowserProps) {
                             ? formatModified(item.modified)
                             : `${formatModified(item.modified)} · ${formatSize(item)}`}
                     </span>
+                    {item.match ? <MatchLine match={item.match} /> : null}
                   </span>
                   <button
                     type="button"

@@ -43,6 +43,7 @@ import {
 import { isOwnStorage } from "../lib/client/ownership";
 import { documentApp, listDocuments } from "../lib/documents/documents";
 import { keeperOf } from "../lib/documents/rules";
+import { matchesWords, queryWords } from "../lib/find/match";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
@@ -54,6 +55,7 @@ import {
   useFolder,
   useForeignConsent,
 } from "../state/drive-context";
+import { useInsideSearch } from "../state/find-inside";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
 import { useReconnect } from "../state/reconnect";
@@ -198,6 +200,7 @@ export function FolderRefView() {
 }
 
 const RECENT_SHOWN = 50;
+const SEARCH_SHOWN = 500;
 const latest = (items: readonly BrowserItem[]) =>
   [...items]
     .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0))
@@ -218,6 +221,11 @@ function useTreeFiles(query?: string) {
     unread?: number;
     /** Folders left out of the scan. */
     left?: readonly LeftOut[];
+    /** Everything the walk met, for searching inside; documents may still be joining. */
+    files?: readonly BrowserItem[];
+    documents?: readonly BrowserItem[];
+    /** Drive has more folders or matches than one search takes. */
+    partial?: boolean;
     /** When the oldest listing that came from this device was read, without a connection. */
     saved?: Date | undefined;
   }>();
@@ -272,13 +280,16 @@ function useTreeFiles(query?: string) {
       },
     };
     const isLive = () => !controller.signal.aborted && request === generation.current;
-    const needle = query?.trim().toLocaleLowerCase();
+    const words = query === undefined ? undefined : queryWords(query);
+    const noWords = words?.length === 0;
     // Documents from the other apps are part of what someone has been working on or looks for.
     // They are read beside the walk of Drive, join its rows as they arrive and never hold them
     // back. Until they have, the ones found last time stay.
     let own: BrowserItem[] | undefined;
     let documents = found.current?.client === client ? found.current.items : [];
-    let settled = needle === "";
+    let settled = noWords;
+    const files: BrowserItem[] = [];
+    let partial = false;
     let failure: unknown;
     let unread = 0;
     const left: LeftOut[] = [];
@@ -292,11 +303,9 @@ function useTreeFiles(query?: string) {
       const more = documents.filter(
         (item) =>
           !urls.has(item.url) &&
-          (needle === undefined
-            ? item.modified !== undefined
-            : needle !== "" && item.name.toLocaleLowerCase().includes(needle)),
+          (words ? matchesWords(item.name, words) : item.modified !== undefined),
       );
-      const items = needle === undefined ? latest([...own, ...more]) : [...own, ...more];
+      const items = words ? [...own, ...more] : latest([...own, ...more]);
       // Nothing yet is not the same as nothing found.
       if (items.length === 0 && !settled) return;
       setSnapshot({
@@ -307,6 +316,7 @@ function useTreeFiles(query?: string) {
         checking: !settled,
         unread,
         left,
+        ...(words ? { files, documents, partial } : {}),
         saved,
         // Without a connection the notice says it all.
         ...(failure && !saved ? { error: failure } : {}),
@@ -329,10 +339,10 @@ function useTreeFiles(query?: string) {
       };
       fill();
       // Recent has room for the newest; a search has to know every title.
-      const wanted = needle === undefined ? latest(listed) : listed;
+      const wanted = words ? listed : latest(listed);
       unread = await loadTitles(client, wanted, isLive, fill);
     };
-    if (needle !== "")
+    if (!noWords)
       void readDocuments()
         .catch((error: unknown) => {
           failure = error;
@@ -343,7 +353,14 @@ function useTreeFiles(query?: string) {
         });
     (query === undefined
       ? recentFiles(scoped, [driveRoot], { onUnread })
-      : searchByName(scoped, driveRoot, query, { onUnread })
+      : searchByName(scoped, driveRoot, query, {
+          onUnread,
+          limit: SEARCH_SHOWN,
+          onItem: (item) => files.push(item),
+          onPartial: () => {
+            partial = true;
+          },
+        })
     ).then(
       (items) => {
         own = items;
@@ -371,6 +388,9 @@ function useTreeFiles(query?: string) {
     unread: current?.unread ?? 0,
     left: current?.left ?? [],
     saved: current?.saved,
+    files: current?.files,
+    documents: current?.documents,
+    partial: current?.partial === true,
     load,
   };
 }
@@ -661,9 +681,43 @@ export function SharedView() {
   );
 }
 
+const byNameThenInside = (items: readonly BrowserItem[]) =>
+  [
+    { label: "Names", items: items.filter((item) => !item.match) },
+    { label: "Inside files", items: items.filter((item) => item.match) },
+  ].filter((section) => section.items.length > 0);
+
 export function SearchView() {
-  const query = useSearchParams().get("q") ?? "";
-  const { items, error, checking, unread, left, saved, load } = useTreeFiles(query);
+  const query = (useSearchParams().get("q") ?? "").trim();
+  const { client } = useDrive();
+  const found = useTreeFiles(query);
+  const { items, error, checking, unread, left, saved, load, partial } = found;
+  // Without a connection there is only what the saved listings say.
+  const inside = useInsideSearch(
+    client,
+    query,
+    saved ? undefined : found.files,
+    saved ? undefined : found.documents,
+  );
+  const looking = !saved && inside.searching && Boolean(items) && !error;
+  const all = useMemo(() => {
+    if (!items) return undefined;
+    const named = new Set(items.map((item) => item.url));
+    const more = inside.items.filter((item) => !named.has(item.url));
+    // Nothing yet is not the same as nothing found.
+    return items.length + more.length === 0 && looking ? undefined : [...items, ...more];
+  }, [items, inside.items, looking]);
+  const missed = [
+    ...(partial ? ["Your Drive has more folders or matches than one search shows."] : []),
+    ...(!checking && unread > 0
+      ? [
+          `${unread === 1 ? "1 document's title" : `${unread} documents' titles`} couldn't be checked.`,
+        ]
+      : []),
+    ...(!looking && inside.unsearched > 0
+      ? ["Some files are too large to search inside, or hold no text that can be read."]
+      : []),
+  ];
   return (
     <FileBrowser
       title={query ? `Results for "${query}"` : "Search"}
@@ -673,30 +727,35 @@ export function SearchView() {
           <LeftOutFolders folders={left} onRetry={load} />
         </>
       }
-      items={items}
+      items={all}
       error={error}
       onRetry={load}
       columns={["location", "modified", "size"]}
+      showModifiedFilter
+      {...(all?.some((item) => item.match) ? { groupBy: byNameThenInside } : {})}
       empty={{
         title: !query
           ? "Search your Drive"
           : left.length > 0
             ? "Nothing found in the folders that could be read"
             : "No results",
-        body: query ? "Try another name" : "Type a name in the search box",
+        body: query
+          ? "Try other words, or fewer of them"
+          : "Type a name, or words from inside a file, in the search box",
         icon: <Search size={32} />,
       }}
       footer={
         query ? (
           <p className="drv-footnote">
-            {items && checking ? <span role="status">Still checking your documents. </span> : null}
-            {!checking && unread > 0
-              ? `${unread === 1 ? "1 document's title" : `${unread} documents' titles`} couldn't be checked. `
-              : null}
-            These are matches by name.{" "}
-            <Link href={`/search?${new URLSearchParams({ q: query })}`}>
-              Search inside files and other apps
-            </Link>
+            <span role="status">
+              {checking
+                ? "Still checking your documents. "
+                : looking
+                  ? "Still looking inside your files. "
+                  : null}
+            </span>
+            {missed.map((note) => `${note} `)}
+            <Link href={`/search?${new URLSearchParams({ q: query })}`}>Search all your apps</Link>
           </p>
         ) : null
       }

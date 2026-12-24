@@ -15,17 +15,29 @@ function xml(bytes: Uint8Array | undefined) {
   return doc;
 }
 
+/** A preview shows the start of a file; a search looks at all that its text limit allows. */
+export interface OfficeBounds {
+  readonly sheets: number;
+  readonly rows: number;
+  readonly slides: number;
+}
+const PREVIEW: OfficeBounds = { sheets: 5, rows: 100, slides: 30 };
+
 /** No downloaded HTML, embedded media, formula evaluation, editing or external relationships. */
-export async function officePreview(kind: OfficeKind, data: Uint8Array): Promise<string> {
+export async function officePreview(
+  kind: OfficeKind,
+  data: Uint8Array,
+  bounds: OfficeBounds = PREVIEW,
+): Promise<string> {
   if (data.byteLength > OFFICE_LIMIT) throw new Error("Too large");
   let result = "";
   if (kind === "xlsx") {
     const book = readXlsx(data, { title: "Preview" }) as unknown as IWorkbookData;
-    for (const id of book.sheetOrder.slice(0, 5)) {
+    for (const id of book.sheetOrder.slice(0, bounds.sheets)) {
       const sheet = book.sheets[id];
       if (!sheet) continue;
       result += `${sheet.name}\n`;
-      for (let r = 0; r < 100 && result.length < maxText; r++) {
+      for (let r = 0; r < bounds.rows && result.length < maxText; r++) {
         const row = sheet.cellData?.[r];
         if (!row) continue;
         const cells = Array.from({ length: 26 }, (_, column) => {
@@ -62,7 +74,7 @@ export async function officePreview(kind: OfficeKind, data: Uint8Array): Promise
       const names = [...parts.files.keys()]
         .filter((name) => slide.test(name))
         .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-      for (const name of names.slice(0, 30)) {
+      for (const name of names.slice(0, bounds.slides)) {
         const doc = xml(parts.files.get(name));
         if (doc.documentElement.localName !== "sld") throw new Error("Invalid slide");
         result += `Slide ${name.match(/\d+/)?.[0]}\n`;
