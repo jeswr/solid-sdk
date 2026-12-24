@@ -1726,8 +1726,8 @@ section > .hlt-records {
   .hlt-visit {
     /* Dark ink on paper, whichever theme the screen has. */
     --foreground: black;
-    --foreground-muted: #444;
-    --border: #999;
+    --foreground-muted: color-mix(in srgb, black 73%, white);
+    --border: color-mix(in srgb, black 40%, white);
     display: block;
     max-width: none;
     padding: 0;

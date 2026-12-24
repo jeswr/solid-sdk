@@ -44,7 +44,10 @@ test("a summary for an appointment is read on screen, narrowed and printed alone
   // On paper there is only the summary: no shell, no form and no file section.
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
   await expect(sheet).toBeVisible();
-  await expect(sheet).toHaveCSS("color", "rgb(0, 0, 0)");
+  // Black ink, also when the screen is dark.
+  expect(
+    await sheet.evaluate((element) => getComputedStyle(element).color.match(/\d+/g)?.slice(0, 3)),
+  ).toEqual(["0", "0", "0"]);
   await expect(page.getByRole("heading", { level: 1 })).toBeHidden();
   await expect(page.getByRole("navigation", { name: "Health", exact: true })).toBeHidden();
   await expect(page.getByLabel("Things I want to ask (optional)")).toBeHidden();
