@@ -2104,6 +2104,13 @@ describe("Solid shell over the account manager", () => {
     [new IssuerNotAuthorizedError(alice.webId, alice.issuer), "issuer-not-authorized"],
     [new AmbiguousIssuerError(), "ambiguous-issuer"],
     [new DOMException("cancel", "AbortError"), "cancelled"],
+    // Pressing Cancel on the provider's own page used to read as "We couldn't sign you in".
+    [Object.assign(new Error("refused"), { error: "access_denied" }), "cancelled"],
+    [
+      new Error("sign-in", { cause: Object.assign(new Error("no"), { error: "access_denied" }) }),
+      "cancelled",
+    ],
+    [Object.assign(new Error("broken"), { error: "server_error" }), "failed"],
     [new Error("secret access_token=must-not-be-shown"), "failed"],
   ] as const)("maps protocol failures safely: %s", async (error, code) => {
     const h = harness();

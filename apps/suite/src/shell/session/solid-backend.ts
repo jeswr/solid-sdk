@@ -168,6 +168,19 @@ function recordSignInDiagnostic(error: unknown): void {
   document.documentElement.dataset.signInFailure = signInDiagnostic(error);
 }
 
+/**
+ * The person pressed Cancel (or refused) on their provider's own page: OAuth's `access_denied`
+ * (RFC 6749 section 4.1.2.1), which the sign-in library throws as is or as another error's cause.
+ */
+function refusedAtProvider(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    if ("error" in current && current.error === "access_denied") return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 function signInFailure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   if (error instanceof IssuerNotAuthorizedError) return new SignInError("issuer-not-authorized");
@@ -186,6 +199,7 @@ function signInFailure(error: unknown): SignInError {
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
   )
     return new SignInError("cancelled");
+  if (refusedAtProvider(error)) return new SignInError("cancelled");
   recordSignInDiagnostic(error);
   return new SignInError("failed");
 }
