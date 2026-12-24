@@ -11,7 +11,7 @@ vi.mock("../../src/lib/demo-pod/browser", () => ({
 }));
 
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
-import { warnBeforeLeaving } from "../../src/shell/lib/leave-warning";
+import { warnBeforeLeaving, watchHistory } from "../../src/shell/lib/leave-warning";
 import { resetDemo } from "../../src/shell/session/reset-demo";
 
 const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
@@ -31,6 +31,12 @@ const kept = [
   "suite.tasks.prefs",
   `suite.docs.draft:https://alice.example/docs/a.ttl`,
   `suite.recent.v1.${alice}`,
+  // Real accounts whose addresses resemble the demo's.
+  "suite.docs.draft:https://alice.demo.pod.example.org/docs/a.ttl",
+  `whiteboard.drafts.v1:${encodeURIComponent("https://alice.demo.pod.example.org/#me")}:board`,
+  "suite.recent.v1.https://jo.example/people/jo.demo",
+  "suite.recent.v1.https%3A%2F%2Fjo.example%2Fjo.demo",
+  "suite.odd%",
 ];
 const keys = (storage: Storage) => Object.keys(storage).sort();
 const create = (name: string) =>
@@ -42,6 +48,8 @@ const create = (name: string) =>
 const names = async () => (await indexedDB.databases()).map(({ name }) => name).sort();
 
 beforeEach(() => {
+  // As instrumentation-client.ts does, before any app listens.
+  watchHistory();
   pod.reset.mockReset().mockResolvedValue();
   vi.stubGlobal("indexedDB", new IDBFactory());
   for (const storage of [localStorage, sessionStorage]) {
@@ -49,7 +57,11 @@ beforeEach(() => {
     for (const key of [...demoKeys, ...kept]) storage.setItem(key, "{}");
   }
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  // The page a reset leaves closes, which uses up its one silent close.
+  window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  vi.unstubAllGlobals();
+});
 
 it("clears the demo pod and what the browser kept for it, and nothing of anyone else's", async () => {
   const databases = [
@@ -57,6 +69,7 @@ it("clears the demo pod and what the browser kept for it, and nothing of anyone 
     "suite-notifications-demo",
     "solid-suite-demo",
     `solid-offline:5678:${encodeURIComponent(alice)}`,
+    "solid-offline:https://alice.demo.pod.example.org/",
     "suite-notifications-alice",
   ];
   // The first is still open, as an app's own connection would be.
@@ -87,6 +100,35 @@ it("doesn't ask about unsaved work that the reset has deleted", async () => {
   await resetDemo("/notes", vi.fn());
   expect(leaving()).toBe(false);
   release();
+});
+
+it("clears records that name the demo account only inside, and no one else's", async () => {
+  const draft = (webId: string) => JSON.stringify({ webId, body: "Typed" });
+  localStorage.setItem("notes-capture-draft:1", draft(DEMO_WEBID));
+  localStorage.setItem("notes-capture-draft:2", draft(alice));
+  localStorage.setItem("suite.note", JSON.stringify({ webId: alice, body: DEMO_WEBID }));
+  localStorage.setItem("suite.text", `See ${DEMO_WEBID}`);
+  await resetDemo("/notes", vi.fn());
+  expect(localStorage.getItem("notes-capture-draft:1")).toBeNull();
+  expect(keys(localStorage)).toEqual(
+    [...kept, "notes-capture-draft:2", "suite.note", "suite.text"].sort(),
+  );
+});
+
+it("an app's own question about closing is not asked either, once", async () => {
+  watchHistory();
+  const own = vi.fn((event: Event) => event.preventDefault());
+  window.addEventListener("beforeunload", own);
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await resetDemo("/sheets", vi.fn());
+  expect(leaving()).toBe(false);
+  expect(own).not.toHaveBeenCalled();
+  expect(leaving()).toBe(true);
+  window.removeEventListener("beforeunload", own);
 });
 
 it("works where the browser can't list its databases", async () => {

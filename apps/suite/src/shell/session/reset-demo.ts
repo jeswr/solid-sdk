@@ -6,21 +6,45 @@ import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/constants";
 import { leaveWithoutAsking } from "../lib/leave-warning";
 import { demoAccount } from "./demo-backend";
 
-const HOST = new URL(DEMO_ROOT).host;
+/** `text` with every percent-encoding undone, however often it was applied. */
+function plain(text: string): string {
+  try {
+    const decoded = decodeURIComponent(text);
+    return decoded === text ? text : plain(decoded);
+  } catch {
+    return text;
+  }
+}
+/** The whole root, up to its slash: another host may begin with the demo's. */
+const namesDemoPod = (key: string) => plain(key).includes(DEMO_ROOT);
+/** The demo's own identifier at the end of a key; a real account's is an address. */
+const namesDemoAccount = (key: string) => /[.:]demo$/u.test(key) && !plain(key).includes("://");
+
+/** A record whose key names no account, such as a draft of one tab, says whose it is. */
+function belongsToDemo(value: string | null): boolean {
+  if (!value?.includes(DEMO_WEBID)) return false;
+  try {
+    return (JSON.parse(value) as { webId?: unknown } | null)?.webId === DEMO_WEBID;
+  } catch {
+    return false;
+  }
+}
 /**
  * Apps keep drafts, copies and settings under the account's identifier or an address in its pod,
- * and encoding an address leaves its host readable. Everything else belongs to the browser or to
- * another account, and stays.
+ * or name the account in the record. Everything else belongs to the browser or to another
+ * account, and stays.
  */
-const isDemoKey = (key: string) => key.includes(HOST) || /[.:]demo$/u.test(key);
+const isDemoEntry = (storage: Storage, key: string) =>
+  namesDemoPod(key) || namesDemoAccount(key) || belongsToDemo(storage.getItem(key));
 const isDemoDatabase = (name: string) =>
-  name.includes(HOST) || name === `suite-notifications-${demoAccount.id}`;
+  namesDemoPod(name) || name === `suite-notifications-${demoAccount.id}`;
 
 function clearKeys() {
   for (const area of ["localStorage", "sessionStorage"] as const)
     try {
       const storage = window[area];
-      for (const key of Object.keys(storage)) if (isDemoKey(key)) storage.removeItem(key);
+      for (const key of Object.keys(storage))
+        if (isDemoEntry(storage, key)) storage.removeItem(key);
     } catch {
       /* Browser storage may be blocked. */
     }

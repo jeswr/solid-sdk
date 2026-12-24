@@ -656,6 +656,21 @@ it("replays a deleted folder and starts again after another tab resets the pod",
   expect((await (await tab()).getDemoPod()).has(`${DEMO_ROOT}drive/new`)).toBe(true);
 });
 
+it("keeps the demo working when the saved pod can't be cleared", async () => {
+  storage();
+  const module = await tab();
+  const pod = await module.getDemoPod();
+  const refuse = vi.spyOn(IDBObjectStore.prototype, "clear").mockImplementation(() => {
+    throw new DOMException("Blocked", "UnknownError");
+  });
+  await expect(module.resetDemoPod()).rejects.toThrow();
+  refuse.mockRestore();
+  const saved = await pod.fetch(`${DEMO_ROOT}drive/still`, { method: "PUT", body: "here" });
+  expect(saved.status).toBe(201);
+  await module.resetDemoPod();
+  expect((await records()).size).toBe(0);
+});
+
 it("gives every open tab the same new pod after one of them resets the demo", async () => {
   storage(true);
   const [first, second] = [await tab(), await tab()];
