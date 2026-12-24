@@ -604,24 +604,25 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, run, access, markUnrestored, counting],
   );
+  /** `left` settles once nothing shows the photos any more, and they stay in the library until then. */
   const moveToTrash = useCallback(
-    (photos: LibraryPhoto[]) => {
+    (photos: LibraryPhoto[], left?: Promise<void>) => {
       let complete = true;
+      const urls: string[] = [];
+      const moved = new Set<string>();
       const refs = new Set(photos.map((photo) => photo.ref));
       const patch: Patch = (s) => ({
         ...s,
         photos: s.photos.filter((photo) => !refs.has(photo.ref)),
       });
-      return run(patch, async () => {
-        const urls: string[] = [];
-        const moved = new Set<string>();
+      const move = async (): Promise<Patch> => {
         const failures: unknown[] = [];
         const sealing = access.prepare({
           op: "seal",
           refs: photos.filter(({ readOnly }) => !readOnly).map(({ ref }) => ref),
         });
         const tick = counting("Deleting", photos.length);
-        const move = async (photo: LibraryPhoto) => {
+        const moveOne = async (photo: LibraryPhoto) => {
           if (photo.readOnly) {
             failures.push(new Error("Imported photos are read-only"));
             return;
@@ -660,7 +661,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         await collect(
           [...byRef.keys()],
           async (ref) => {
-            await move(byRef.get(ref) as LibraryPhoto);
+            await moveOne(byRef.get(ref) as LibraryPhoto);
             tick();
             return [];
           },
@@ -679,17 +680,24 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
                 : "Please try again."
             }`,
           );
-        if (urls.length)
-          offerUndo(
-            complete ? deletedMessage(photos) : `Deleted ${urls.length} of ${photos.length} photos`,
-            () =>
-              restore(
-                urls,
-                photos.filter(({ ref }) => moved.has(ref)),
-              ),
-          );
         return (s) => ({ ...s, photos: s.photos.filter((photo) => !moved.has(photo.ref)) });
-      }).then((ok) => ok && complete);
+      };
+      const start = () => run(patch, move);
+      const moving = left ? left.then(start) : start();
+      // Offered as soon as the photos are gone from the screen, so that Ctrl+Z means this deletion
+      // and not the change before it. The undo waits until they were moved.
+      const own = photos.filter(({ readOnly }) => !readOnly);
+      if (own.length)
+        offerUndo(deletedMessage(own), async () => {
+          await moving;
+          // Whatever couldn't be deleted is in the library still.
+          if (!urls.length) return true;
+          return restore(
+            urls,
+            photos.filter(({ ref }) => moved.has(ref)),
+          );
+        });
+      return moving.then((ok) => ok && complete);
     },
     [io, run, access, session.webId, restore, counting, offerUndo],
   );

@@ -136,12 +136,12 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   expect(s.state.trash).toHaveLength(2);
   expect(messages.error).toHaveBeenCalledWith("1 photo couldn't be deleted. Please try again.");
   expect(toast).toHaveBeenCalledWith(
-    "Deleted 2 of 3 photos",
+    "Deleted 3 photos",
     expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
   );
   const options = vi
     .mocked(toast)
-    .mock.calls.find(([message]) => message === "Deleted 2 of 3 photos")?.[1];
+    .mock.calls.find(([message]) => message === "Deleted 3 photos")?.[1];
   const undo = options?.action;
   if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing Undo");
   await act(async () => {
@@ -151,6 +151,50 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   expect(s.state.trash).toHaveLength(0);
   await s.remount();
   expect(s.state.photos).toHaveLength(3);
+});
+// Ctrl+Z used to bring back the photo that was deleted before it.
+it("offers to undo a deletion while it is on its way, and puts back only what was moved", async () => {
+  const s = await setup();
+  const [photo] = s.state.photos;
+  if (!photo) throw new Error("Missing fixture");
+  const undoLast = async () => {
+    const action = vi.mocked(toast).mock.lastCall?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action))
+      throw new Error("Missing Undo");
+    return action.onClick(new MouseEvent("click") as never) as unknown;
+  };
+  const left = deferred<void>();
+  let deleting: Promise<boolean> | undefined;
+  await act(async () => {
+    deleting = s.state.moveToTrash([photo], left.promise);
+  });
+  // The viewer still shows it, and it can be undone already.
+  expect(s.state.photos).toHaveLength(1);
+  expect(toast).toHaveBeenCalledExactlyOnceWith("Deleted “1.png”", expect.anything());
+  await act(async () => {
+    const undoing = undoLast();
+    left.resolve();
+    expect(await deleting).toBe(true);
+    expect(await undoing).toBe(true);
+  });
+  expect(s.state.photos).toHaveLength(1);
+  expect(s.state.trash).toHaveLength(0);
+
+  s.intercept(async (_url, method) =>
+    method === "PUT" ? new Response(null, { status: 500 }) : undefined,
+  );
+  const [again] = s.state.photos;
+  if (!again) throw new Error("Missing photo");
+  await act(async () => {
+    expect(await s.state.moveToTrash([again])).toBe(false);
+  });
+  messages.error.mockClear();
+  // Nothing was moved, so there is nothing to put back and nothing went wrong.
+  await act(async () => {
+    expect(await undoLast()).toBe(true);
+  });
+  expect(messages.error).not.toHaveBeenCalled();
+  expect(s.state.photos).toHaveLength(1);
 });
 it("persists two keyword changes queued before the first save settles", async () => {
   const s = await setup();
