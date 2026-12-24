@@ -317,9 +317,8 @@ export class GateMemory {
         item.statement &&
         (item.supersededBy || item.disputedWith?.length);
       if (!statement && !held && !(kind === "reading" && accepted === true)) continue;
-      const priorOrder = revisions.get(id)?.admissionOrder;
-      if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
-        continue;
+      // A revision saved before admissions were numbered is older than any numbered one.
+      if ((revisions.get(id)?.admissionOrder ?? 0) > (admissionOrder ?? 0)) continue;
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }

@@ -195,6 +195,29 @@ it.each([
   });
 });
 
+it("restores the numbered revision over an unnumbered one in a later task", () => {
+  const memory = new GateMemory();
+  const saved = (value: string, admissionOrder?: number): ContextItem => {
+    const statement = { id: "urn:test:revised", value };
+    return {
+      id: statement.id,
+      label: statement.id,
+      claimType: "assessment",
+      subject: "urn:test:subject",
+      ...factProvenance(ISSUER, []),
+      kind: "statement",
+      accepted: true,
+      statement,
+      digest: digestOf(statement),
+      ...(admissionOrder !== undefined && { admissionOrder }),
+    };
+  };
+  memory.contexts["urn:test:first-task"] = [saved("numbered", 2)];
+  memory.contexts["urn:test:second-task"] = [saved("unnumbered")];
+  memory.restoreFacts();
+  expect(memory.facts.get("urn:test:revised")?.statement?.value).toBe("numbered");
+});
+
 async function messageAdmission(
   f: Awaited<ReturnType<typeof fixture>>,
   evidence: string[],
