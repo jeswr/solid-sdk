@@ -14,7 +14,7 @@ import { DataFactory } from "n3";
 import { canonicalNQuads } from "./canonicalize.js";
 import { credentialDocumentLoader } from "./context-loader.js";
 import { digestRdfContent } from "./digest.js";
-import { isAbsoluteIri, requireObjectIri, safeObjectIri } from "./iri.js";
+import { escapeIri, isAbsoluteIri, requireObjectIri, safeObjectIri } from "./iri.js";
 import { serialize } from "./serialize.js";
 import { assertTypedLiterals, readTypedLiteral } from "./typed-literal.js";
 import type {
@@ -41,6 +41,7 @@ import {
   STATUS_PURPOSE,
   SVC,
   SVC_AGENT_AUTHORIZATION,
+  VC,
   VC_CREDENTIAL,
   VC_CREDENTIAL_STATUS,
   VC_CREDENTIAL_SUBJECT,
@@ -105,6 +106,23 @@ function normalizeSubjectId(id: string | undefined): string | undefined {
     );
   }
   return id;
+}
+
+/**
+ * Refuse a subject that IS the credential when it makes a claim in the VC namespace. In the signed
+ * graph such a claim is the credential's own expiry, status or issuer, so anybody could move
+ * `validUntil` or `credentialStatus` there without breaking the signature, and a verifier that
+ * reads the credential's members would no longer see it. Ids are compared as they are signed.
+ */
+function assertNoCredentialClaims(credentialId: string, subject: CredentialSubject): void {
+  if (typeof subject.id !== "string" || escapeIri(subject.id) !== escapeIri(credentialId)) return;
+  const claim = Object.keys(subject).find((key) => key.startsWith(VC));
+  if (claim !== undefined) {
+    throw new Error(
+      `@jeswr/solid-vc: a credentialSubject with the credential's own id must not claim <${claim}>: ` +
+        "it would hide that member of the credential",
+    );
+  }
 }
 
 /**
@@ -202,7 +220,7 @@ const STATUS_CLAIM_TERMS: Readonly<Record<string, string>> = {
 };
 
 /** The predicate IRI for a subject claim key (absolute IRI kept; bare name homed). */
-function claimPredicate(claim: string): string {
+export function claimPredicate(claim: string): string {
   if (looksLikeIri(claim)) return claim;
   const status = STATUS_CLAIM_TERMS[claim];
   if (status !== undefined) return status;
@@ -211,7 +229,12 @@ function claimPredicate(claim: string): string {
 }
 
 /** Write one claim value (string IRI / typed literal / nested object / array). */
-function writeClaim(b: GraphBuilder, subject: NodeRef, claim: string, value: JsonValue): void {
+export function writeClaim(
+  b: GraphBuilder,
+  subject: NodeRef,
+  claim: string,
+  value: JsonValue,
+): void {
   const predicate = claimPredicate(claim);
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -407,6 +430,7 @@ export function credentialToRdf(credential: Credential): Quad[] {
     ? credential.credentialSubject
     : [credential.credentialSubject];
   for (const s of subjects) {
+    assertNoCredentialClaims(id, s);
     writeSubject(b, subject, s);
   }
   return b.quads();
@@ -510,7 +534,10 @@ export function credentialToJsonLd(credential: Credential): Record<string, unkno
   // whitespace / absent) is OMITTED so the subject is anonymous — NOT copied through
   // as an empty-string `@id` (which is a present RELATIVE reference resolving against
   // the base, the parity gap this closes). A valid absolute id is byte-unchanged.
-  const normalized = subjects.map((subject) => jsonLdSubject(subjectWithNormalizedId(subject)));
+  const normalized = subjects.map((subject) => {
+    assertNoCredentialClaims(id, subject);
+    return jsonLdSubject(subjectWithNormalizedId(subject));
+  });
   doc.credentialSubject = normalized.length === 1 ? normalized[0] : normalized;
   return doc;
 }

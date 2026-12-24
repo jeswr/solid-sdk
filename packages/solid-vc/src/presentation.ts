@@ -19,8 +19,8 @@
 // or of a proof. `verifyCredential` on its own ignores such members of a credential.
 
 import type { Quad } from "@rdfjs/types";
-import { credentialToRdf, typeIri } from "./credential.js";
-import { requireObjectIri } from "./iri.js";
+import { claimPredicate, credentialToRdf, typeIri, writeClaim } from "./credential.js";
+import { escapeIri, requireObjectIri } from "./iri.js";
 import {
   DataIntegritySuite,
   defaultSuiteRegistry,
@@ -30,6 +30,7 @@ import {
 import { proofsOf, unsigned } from "./proof-set.js";
 import type {
   DataIntegrityProof,
+  JsonValue,
   KeyPair,
   Presentation,
   VerifiableCredential,
@@ -44,7 +45,14 @@ import {
   verifyCredential,
   verifyOneProof,
 } from "./verify.js";
-import { SEC, SEC_PROOF, VC_HOLDER, VC_PRESENTATION, VC_VERIFIABLE_CREDENTIAL } from "./vocab.js";
+import {
+  RDF_TYPE,
+  SEC,
+  SEC_PROOF,
+  VC_HOLDER,
+  VC_PRESENTATION,
+  VC_VERIFIABLE_CREDENTIAL,
+} from "./vocab.js";
 import { GraphBuilder, iriRef } from "./wrappers.js";
 
 const PURPOSE = "authentication";
@@ -132,19 +140,47 @@ function assertMembers(
   }
 }
 
-/** Throw on a claim that the lowering to RDF leaves out: a null, or a list with nothing in it. */
-function assertClaimSigned(value: unknown, path: string): void {
-  if (value === null) fail(`${path} is null: it is not signed`);
-  if (typeof value !== "object" || value === null) return;
-  const entries = Object.entries(value);
-  if (Array.isArray(value) && entries.length === 0) fail(`${path} is empty: it is not signed`);
-  for (const [key, item] of entries) assertClaimSigned(item, `${path}.${key}`);
+/** Throw when two of these IRIs are one in the signed graph, which then says it only once. */
+function assertDistinct(iris: readonly string[], path: string): void {
+  if (new Set(iris.map(escapeIri)).size < iris.length) {
+    fail(`${path} repeats something: the repeat is not signed`);
+  }
 }
 
 /**
- * Throw when a credential holds something that {@link credentialToRdf} leaves out or reads as
- * something else: a signature over that graph says nothing about it, so anybody who passed the
- * credential on could have added it.
+ * Throw on a claim that the lowering to RDF leaves out or flattens: a null, a list with nothing in
+ * it, a list inside a list, or a value or claim that is given twice, in one spelling or in two.
+ */
+function assertClaimSigned(value: unknown, path: string, claim = "type"): void {
+  if (value === null) fail(`${path} is null: it is not signed`);
+  if (typeof value !== "object" || value === null) return;
+  if (!Array.isArray(value)) {
+    const claims = Object.entries(value).filter(([, item]) => item !== undefined);
+    assertDistinct(
+      claims.map(([name]) => claimPredicate(name)),
+      path,
+    );
+    for (const [name, item] of claims) assertClaimSigned(item, `${path}.${name}`, name);
+    return;
+  }
+  if (value.length === 0) fail(`${path} is empty: it is not signed`);
+  if (value.some(Array.isArray)) fail(`${path} has a list in a list: that is not signed`);
+  for (const [index, item] of value.entries()) assertClaimSigned(item, `${path}.${index}`);
+  // A graph holds each value once. Nested objects stay apart: each is its own blank node.
+  const plain = value.filter((item) => !isObject(item) || Object.hasOwn(item, "@value"));
+  const signed = new GraphBuilder();
+  const node = signed.blankNode();
+  for (const item of plain) writeClaim(signed, node, claim, item as JsonValue);
+  if (signed.quads().length < plain.length) {
+    fail(`${path} repeats a value: the repeat is not signed`);
+  }
+}
+
+/**
+ * Throw when a credential holds something that {@link credentialToRdf} leaves out or says only once:
+ * a signature over that graph says nothing about it, so anybody who passed the credential on could
+ * have added it. The order of a list, and which of its spellings a claim or value arrives in, are
+ * not signed either and are not refused: no spelling is the wrong one. The README tells callers.
  */
 function assertFullySigned(credential: Record<string, unknown>): void {
   const what = "credential";
@@ -176,8 +212,17 @@ function assertFullySigned(credential: Record<string, unknown>): void {
     if (subject.id !== undefined && typeof subject.id !== "string") {
       fail("credentialSubject.id must be a string");
     }
-    assertClaimSigned(subject, "credentialSubject");
+    const { id: _id, type: types, ...claims } = subject;
+    assertClaimSigned(claims, "credentialSubject");
+    if (types === undefined) continue;
+    assertClaimSigned(types, "credentialSubject.type");
+    const names = Array.isArray(types) ? types : [types];
+    assertDistinct(names.filter(isText).map(typeIri), "credentialSubject.type");
+    if (claims[RDF_TYPE] !== undefined) fail("credentialSubject has two lists of types");
   }
+  // Two entries for one subject are one in the graph, so its claims could be split or repeated.
+  const ids = subjects.map((subject) => (subject as { id?: unknown }).id).filter(isText);
+  assertDistinct(ids, "credentialSubject");
 }
 
 /**

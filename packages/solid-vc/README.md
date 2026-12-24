@@ -147,6 +147,23 @@ have added. `presentationToRdf` therefore refuses a credential that holds one, w
 verifying. `verifyCredential` on its own does not: it ignores what the signature leaves out, so a caller
 must read only the members of `Credential` from its input, and no null or empty claim.
 
+The signed graph is a set of statements, so it says each one once and in no order. A presented
+credential is refused when a list repeats a value or holds another list, when one claim is given under
+two names, or when two entries of `credentialSubject` have the same id. What remains is for the caller:
+
+- **The order of a list is not signed.** Do not give the first item a meaning.
+- **A claim may arrive under another name or form.** The bare claim `limit` and
+  `https://w3id.org/jeswr/solid-vc#limit` are one claim, and `5` is the same value as
+  `{ "@value": "5", "@type": "http://www.w3.org/2001/XMLSchema#integer" }`. A missing `limit` therefore
+  does not show that the issuer set none: look under both names, and refuse a form you do not read.
+
+`verifyCredential` on its own does not refuse repeats either.
+
+A subject whose `id` is the credential's own `id` may not make a claim in the VC namespace
+(`https://www.w3.org/2018/credentials#`). In the signed graph that claim would be the credential's own
+expiry or status, moved to where a verifier does not look. `issue` throws, and both verifiers report
+`MALFORMED`.
+
 Two checks stay with the verifier:
 
 - **Replay.** The package keeps no store, so a presentation verifies for as long as its challenge is

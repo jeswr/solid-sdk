@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { canonicalNQuads } from "../src/canonicalize.js";
 import { countersign } from "../src/countersign.js";
-import { credentialToRdf } from "../src/credential.js";
+import { credentialToJsonLd, credentialToRdf } from "../src/credential.js";
 import { issue } from "../src/issue.js";
 import { generateKeyPairForSuite } from "../src/keys.js";
 import {
@@ -22,7 +22,15 @@ import type {
   VerifiablePresentation,
 } from "../src/types.js";
 import { verifyCredential } from "../src/verify.js";
-import { VC_V2_CONTEXT } from "../src/vocab.js";
+import {
+  LEGACY_SVC_NS,
+  RDF_TYPE,
+  SEC,
+  STATUS_BITSTRING_ENTRY,
+  VC,
+  VC_V2_CONTEXT,
+  XSD,
+} from "../src/vocab.js";
 import { ISSUER, issuerKey, keyResolver } from "./helpers.js";
 
 const HOLDER = "https://bob.example/profile#me";
@@ -31,6 +39,7 @@ const CHALLENGE = "c-7f3a91";
 const DOMAIN = "https://shop.example";
 const NOW = new Date("2026-06-01T00:00:00Z");
 const NAME = "https://schema.org/name";
+const PERSON = "https://types.example/Person";
 
 let issuer: KeyPair;
 let holder: KeyPair;
@@ -441,7 +450,7 @@ describe("a presented credential with something that is not signed", () => {
   const related = { id: "https://issuer.example/policy", digestMultibase: "zQm", mediaType: "x/y" };
   const claims = {
     id: HOLDER,
-    type: "https://types.example/Person",
+    type: PERSON,
     [NAME]: ["Bob", "Rob"],
     "https://schema.org/address": {
       "https://schema.org/postalCode": "N1",
@@ -519,6 +528,38 @@ describe("a presented credential with something that is not signed", () => {
       }),
     ],
     ["a subject by reference", (vc) => ({ ...vc, credentialSubject: [claims, "x"] })],
+    ...(
+      [
+        ["a repeated value", { [NAME]: ["Bob", "Rob", "Bob"] }],
+        [
+          "a value repeated in another spelling",
+          { [NAME]: ["Bob", "Rob", { "@value": "Bob", "@type": `${XSD}string` }] },
+        ],
+        ["a list in a list", { [NAME]: [["Bob"], ["Rob"]] }],
+        ["a claim under its full address too", { limit: 5, [`${LEGACY_SVC_NS}limit`]: 5 }],
+        ["a repeated type", { type: [PERSON, PERSON] }],
+        ["a type under its full address too", { [RDF_TYPE]: PERSON }],
+        [
+          "a status list repeated with its datatype",
+          { encodedList: ["uH4", { "@value": "uH4", "@type": `${SEC}multibase` }] },
+        ],
+        [
+          "a repeat in a nested object",
+          { "https://schema.org/address": { floors: [1, 2.5, false, 1] } },
+        ],
+      ] as const
+    ).map(([name, change]): [string, (vc: VerifiableCredential) => unknown] => [
+      name,
+      (vc) => ({ ...vc, credentialSubject: { ...claims, ...change } }),
+    ]),
+    ["the same subject twice", (vc) => ({ ...vc, credentialSubject: [claims, claims] })],
+    [
+      "one subject split in two",
+      (vc) => {
+        const { [NAME]: name, ...rest } = claims;
+        return { ...vc, credentialSubject: [rest, { id: HOLDER, [NAME]: name }] };
+      },
+    ],
   ])("refuses %s, added on the way or by the holder", async (_name, change) => {
     const vp = await present(full);
     expect(await codes(swap(vp, change(full)), good)).toEqual(["MALFORMED"]);
@@ -537,10 +578,100 @@ describe("a presented credential with something that is not signed", () => {
     }
   });
 
+  // None of these can be told apart from what was signed, and none is the wrong spelling.
+  it("may be reordered or respelled, as the README says, and keeps equal nested objects", async () => {
+    const line = { price: 5 };
+    const vc = await issued("urn:uuid:vc-order", "Bob", {
+      credentialSubject: {
+        id: HOLDER,
+        type: ["A", "B"],
+        limit: 5,
+        [NAME]: ["a", "b"],
+        lines: [line, line],
+      },
+    });
+    const vp = await present(vc);
+    expect(await codes(wire(vp))).toEqual([]);
+    const { limit, ...rest } = vc.credentialSubject as Record<string, unknown>;
+    const typed = { "@value": "5", "@type": `${XSD}integer` };
+    for (const credentialSubject of [
+      { ...rest, limit, [NAME]: ["b", "a"] },
+      { ...rest, [`${LEGACY_SVC_NS}limit`]: limit },
+      { ...rest, limit: typed },
+    ])
+      expect(await codes(swap(vp, { ...vc, credentialSubject }))).toEqual([]);
+    const three = { ...rest, limit, lines: [line, line, line] };
+    expect(await codes(swap(vp, { ...vc, credentialSubject: three }))).toContain(
+      "INVALID_SIGNATURE",
+    );
+  });
+
   it("is not noticed by verifyCredential on its own, as the README says", async () => {
     const added = { ...credential, evidence: "none" };
     const check = { resolveKey: options.resolveKey, now: NOW };
     expect((await verifyCredential(added, check)).verified).toBe(true);
+  });
+});
+
+// The credential's own members are claims about its id, so a subject with that id could carry them.
+describe("a credential about itself", () => {
+  const id = "urn:uuid:vc 1";
+  const check = { now: NOW };
+  const past = { "@value": "2026-02-01T00:00:00Z", "@type": `${XSD}dateTime` };
+  const status = {
+    type: "BitstringStatusListEntry",
+    statusPurpose: "revocation",
+    statusListIndex: "7",
+    statusListCredential: "https://issuer.example/status/1",
+  };
+  const { type: _type, ...statusClaims } = status;
+  const moved = { ...statusClaims, [RDF_TYPE]: STATUS_BITSTRING_ENTRY };
+  const resolveStatus: VerifyPresentationOptions["resolveStatus"] = (vc) =>
+    vc.credentialStatus ? { status: "revoked", reason: "x" } : { status: "absent" };
+  const about = (extra: object, subject: object = {}) =>
+    issued(id, "x", { credentialSubject: { id, [NAME]: "Itself", ...subject }, ...extra });
+
+  it.each<[string, object, string, (vc: VerifiableCredential) => object[]]>([
+    [
+      "expiry",
+      { validUntil: past["@value"] },
+      "EXPIRED",
+      (vc) => [{ ...vc.credentialSubject, [`${VC}validUntil`]: past }],
+    ],
+    [
+      "status",
+      { credentialStatus: status },
+      "STATUS_REVOKED",
+      (vc) => [{ ...vc.credentialSubject, [`${VC}credentialStatus`]: moved }],
+    ],
+  ])("cannot hide its %s in its subject", async (_name, extra, code, move) => {
+    const vc = await about(extra);
+    const opts = { ...options, ...check, resolveStatus };
+    expect((await verifyCredential(vc, opts)).errors.map((e) => e.code)).toEqual([code]);
+    const { validUntil: _until, credentialStatus: _status, ...rest } = vc;
+    for (const self of [id, "urn:uuid:vc%201"]) {
+      const [subject] = move(vc);
+      const hidden = { ...rest, credentialSubject: { ...subject, id: self } };
+      const result = await verifyCredential(hidden as VerifiableCredential, opts);
+      expect(result.errors.map((e) => e.code)).toEqual(["MALFORMED"]);
+      expect(result.errors[0]?.message).toContain("credential's own id");
+      const vp = await sign({ presentation: { holder: HOLDER, verifiableCredential: [vc] } });
+      expect(await codes({ ...vp, verifiableCredential: [hidden] }, { resolveStatus })).toEqual([
+        "MALFORMED",
+      ]);
+      expect(() => credentialToJsonLd(hidden as VerifiableCredential)).toThrow(/own id/);
+      await expect(
+        issue({ credential: hidden as VerifiableCredential, key: issuer }),
+      ).rejects.toThrow(/own id/);
+    }
+  });
+
+  it("is otherwise accepted, and another subject may use the same claims", async () => {
+    const vc = await about({});
+    expect((await verifyCredential(vc, { ...options, ...check })).verified).toBe(true);
+    const other = await about({}, { id: "urn:uuid:other", [`${VC}validUntil`]: past });
+    expect((await verifyCredential(other, { ...options, ...check })).verified).toBe(true);
+    expect(credentialToJsonLd(vc)).toHaveProperty("credentialSubject.id", id);
   });
 });
 
