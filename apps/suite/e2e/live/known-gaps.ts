@@ -10,25 +10,7 @@ const server = {
   subdomain: SUITE_CSS_PODS === "subdomain",
 };
 
-const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
-  {
-    on: ({ acp }) => acp,
-    reason: "Forms can take answers without showing them to others with WAC only, and says so",
-    titles: [
-      "a form open to anyone takes answers that only its author can read, until it closes",
-      "a form for one person asks before using their account, and refuses everyone else",
-    ],
-  },
-  {
-    on: ({ acp }) => acp,
-    reason:
-      "The server does not say who may write, so a viewer sees the editor until a save is refused",
-    titles: [
-      "a spreadsheet shared to view cannot be changed by that person",
-      "a presentation shared to view opens and presents for that person",
-    ],
-  },
-];
+const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [];
 
 /** Marks the running test as expected to fail when it is a known gap on this server. */
 export function markKnownGap(info: TestInfo) {

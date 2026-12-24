@@ -11,6 +11,7 @@ import {
   type StorageClient,
   StorageError,
   wacUserAllow,
+  withWriteAccess,
 } from "@jeswr/storage-client";
 import { type Deck, renumber } from "./deck.js";
 import { isUploadedTo, uploadName } from "./image.js";
@@ -446,7 +447,8 @@ export async function openDeckRepository(options: {
     const { createSolidBackend } = await import("@jeswr/storage-client/solid");
     storage = createSolidBackend({ fetch: options.fetch, root: options.storageUrl });
   }
-  const { sharedFetch } = options;
+  // Asks servers that don't say it whether the reader may change someone else's presentation.
+  const sharedFetch = options.sharedFetch && withWriteAccess(options.sharedFetch);
   const answers = new Map<string, boolean | undefined>();
   return createDeckRepository(storage, {
     profile: options.profile,
