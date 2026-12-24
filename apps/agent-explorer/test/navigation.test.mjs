@@ -179,103 +179,160 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     }
   });
 
-  await t.test("property documents and configuration layers follow the paper's identifiers-first order", async () => {
-    const properties = [
-      ["identifiers", "12-identity", "identity", "Identity"],
-      ["semantic interoperability", "13-shared-meaning", "meaning", "Shared meaning"],
-      ["mandate", "14-delegated-authority", "authority", "Delegated authority"],
-      ["provenance", "03-derived-data", null, "Provenance"],
-      ["integrity", "15-authenticity", "authenticity", "Authenticity"],
-      ["trust framework", "16-trust-framework", "trust", "Trust framework"],
-      ["reliance", "16b-reliance", "reliance", "Reliance"],
-      ["conditions of use", "17-usage-control", "usage-control", "Usage control"],
-      ["commitment", "18-commitments", "commitments", "Commitments"],
-      ["accountability", "19-accountability", "accountability", "Accountability"],
-    ];
-    const docs = properties.map(([, doc]) => doc);
-    const bindings = ["10-transport", "11-data-access"];
-    const layers = properties.flatMap(([, , layer]) => layer ? [layer] : []);
-    const configuration = [...layers, "transport", "data-access"];
-    const readMatches = (html, pattern) => Array.from(html.matchAll(pattern), ([, match]) => match);
-    const root = { querySelectorAll: () => [] };
+  await t.test(
+    "property documents and configuration layers follow the paper's identifiers-first order",
+    async () => {
+      const properties = [
+        ["identifiers", "12-identity", "identity", "Identity"],
+        ["semantic interoperability", "13-shared-meaning", "meaning", "Shared meaning"],
+        ["mandate", "14-delegated-authority", "authority", "Delegated authority"],
+        ["provenance", "03-derived-data", null, "Provenance"],
+        ["integrity", "15-authenticity", "authenticity", "Authenticity"],
+        ["trust framework", "16-trust-framework", "trust", "Trust framework"],
+        ["reliance", "16b-reliance", "reliance", "Reliance"],
+        ["conditions of use", "17-usage-control", "usage-control", "Usage control"],
+        ["commitment", "18-commitments", "commitments", "Commitments"],
+        ["accountability", "19-accountability", "accountability", "Accountability"],
+      ];
+      const docs = properties.map(([, doc]) => doc);
+      const bindings = ["10-transport", "11-data-access"];
+      const layers = properties.flatMap(([, , layer]) => (layer ? [layer] : []));
+      const configuration = [...layers, "transport", "data-access"];
+      const readMatches = (html, pattern) =>
+        Array.from(html.matchAll(pattern), ([, match]) => match);
+      const root = { querySelectorAll: () => [] };
 
-    ax.render.specs(root, { doc: "00-overview" });
-    const [nav, overview] = root.innerHTML.split("</nav>");
-    const documentLinks = /href="#\/specs\?doc=([\w-]+)"/g;
-    for (const [section, html] of [["Specs navigation", nav], ["overview document map", overview]]) {
-      const relevant = readMatches(html, documentLinks).filter((id) => docs.includes(id) || bindings.includes(id));
-      assert.deepEqual(relevant, [...docs, ...bindings], section);
-    }
-    const names = /paper’s order for ([^.]+)\./.exec(overview)?.[1].replace(/\s+/g, " ");
-    assert.equal(names, properties.slice(0, -1).map(([name]) => name).join(", ") + ", and accountability");
-
-    ax.render.specs(root, { doc: "50-requirements" });
-    const standards = root.innerHTML.split("What each layer reuses")[1].split("</table>")[0];
-    assert.deepEqual(readMatches(standards, /<tr><td>([^<]+)<\/td>/g), [
-      ...properties.map(([, , , label]) => label), "Transport", "Data access",
-    ]);
-
-    ax.render.conformance(root);
-    const groups = readMatches(root.innerHTML, /<h3>[^<]*\(([\w-]+)\)<\/h3>/g);
-    assert.deepEqual(groups.filter((id) => docs.includes(id) || bindings.includes(id)), [
-      ...docs.filter((id) => id !== "03-derived-data"), ...bindings,
-    ]);
-
-    ax.render.layers(root, {});
-    assert.deepEqual(readMatches(root.innerHTML, /<tr id="layer-([\w-]+)"/g), [
-      ...layers.slice(0, -1), "settlement", "accountability", "transport", "data-access",
-    ]);
-    assert.deepEqual(readMatches(root.innerHTML, /<span class="layer-n">([^<]+)<\/span>/g), [
-      "1", "2", "3", "5", "6", "7", "8", "9", "10", "·", "·",
-    ]);
-
-    const explorer = browser(bundle, dataDir);
-    await explorer.ax.go("#/explore?scenario=mortgage-main&config=baseline");
-    assert.deepEqual(readMatches(explorer.html(), /data-anchor="config\.([\w-]+)"/g), configuration);
-
-    ax.render.requirements(root, {});
-    const terms = ["Mandate", "Provenance", "Trust framework, register", "Reliance", "Terms of use"];
-    assert.deepEqual(readMatches(root.innerHTML, /<tr><td><strong>([^<]+)<\/strong>/g)
-      .filter((name) => terms.includes(name)), terms);
-
-    ax.render.usecases(root, {});
-    const useCase = root.innerHTML.split('id="uc-no-agent-on-the-other-side"')[1].split("</details>")[0];
-    const chips = useCase.split("Beyond the baseline")[1].split("</dd>")[0];
-    assert.deepEqual(readMatches(chips, /href="#\/layers\?select=([\w-]+)"/g), [
-      "identity", "meaning", "trust", "usage-control", "transport",
-    ]);
-  });
-
-  await t.test("the specs navigation lists every bundled document and leaves no dead file link", () => {
-    const root = {};
-    const listed = new Set();
-    for (const { id } of ax.data.specs) {
-      ax.render.specs(root, { doc: id });
-      const [nav, article] = root.innerHTML.split("</nav>");
-      for (const [, doc] of nav.matchAll(/href="#\/specs\?doc=([\w-]+)"/g)) listed.add(doc);
-      assert.doesNotMatch(nav, /<h3>Other<\/h3>/, "every document has a named group");
-      for (const [, href] of article.matchAll(/<a href="([^"]+)"/g)) {
-        assert.match(href, /^(?:#\/|https?:|mailto:)/, `${id}: ${href}`);
+      ax.render.specs(root, { doc: "00-overview" });
+      const [nav, overview] = root.innerHTML.split("</nav>");
+      const documentLinks = /href="#\/specs\?doc=([\w-]+)"/g;
+      for (const [section, html] of [
+        ["Specs navigation", nav],
+        ["overview document map", overview],
+      ]) {
+        const relevant = readMatches(html, documentLinks).filter(
+          (id) => docs.includes(id) || bindings.includes(id),
+        );
+        assert.deepEqual(relevant, [...docs, ...bindings], section);
       }
-    }
-    assert.deepEqual([...listed].sort(), Array.from(ax.data.specs, ({ id }) => id).sort());
-    assert.ok(listed.has("formal"), "the formal model's description is bundled");
-    ax.render.specs(root, { doc: "formal" });
-    assert.match(root.innerHTML, /href="#\/specs\?doc=01-core"/);
-    assert.match(root.innerHTML, /\/docs\/specs\/agent\/formal\/answerable-clauses\.ttl"/);
-  });
+      const names = /paper’s order for ([^.]+)\./.exec(overview)?.[1].replace(/\s+/g, " ");
+      assert.equal(
+        names,
+        properties
+          .slice(0, -1)
+          .map(([name]) => name)
+          .join(", ") + ", and accountability",
+      );
 
-  await t.test("each view names itself in the title, and a link cut short still opens", async () => {
-    const rendered = browser(bundle, dataDir);
-    const titles = new Set();
-    for (const { id } of rendered.ax.views) {
-      await rendered.ax.go(`#/${id}`);
-      titles.add(rendered.title());
-    }
-    assert.equal(titles.size, rendered.ax.views.length);
-    await rendered.ax.go("#/specs?doc=60-evaluation&at=%E2%80");
-    assert.match(rendered.title(), /^Evaluation.* · Answerable Agent Explorer$/);
-  });
+      ax.render.specs(root, { doc: "50-requirements" });
+      const standards = root.innerHTML.split("What each layer reuses")[1].split("</table>")[0];
+      assert.deepEqual(readMatches(standards, /<tr><td>([^<]+)<\/td>/g), [
+        ...properties.map(([, , , label]) => label),
+        "Transport",
+        "Data access",
+      ]);
+
+      ax.render.conformance(root);
+      const groups = readMatches(root.innerHTML, /<h3>[^<]*\(([\w-]+)\)<\/h3>/g);
+      assert.deepEqual(
+        groups.filter((id) => docs.includes(id) || bindings.includes(id)),
+        [...docs.filter((id) => id !== "03-derived-data"), ...bindings],
+      );
+
+      ax.render.layers(root, {});
+      assert.deepEqual(readMatches(root.innerHTML, /<tr id="layer-([\w-]+)"/g), [
+        ...layers.slice(0, -1),
+        "settlement",
+        "accountability",
+        "transport",
+        "data-access",
+      ]);
+      assert.deepEqual(readMatches(root.innerHTML, /<span class="layer-n">([^<]+)<\/span>/g), [
+        "1",
+        "2",
+        "3",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "·",
+        "·",
+      ]);
+
+      const explorer = browser(bundle, dataDir);
+      await explorer.ax.go("#/explore?scenario=mortgage-main&config=baseline");
+      assert.deepEqual(
+        readMatches(explorer.html(), /data-anchor="config\.([\w-]+)"/g),
+        configuration,
+      );
+
+      ax.render.requirements(root, {});
+      const terms = [
+        "Mandate",
+        "Provenance",
+        "Trust framework, register",
+        "Reliance",
+        "Terms of use",
+      ];
+      assert.deepEqual(
+        readMatches(root.innerHTML, /<tr><td><strong>([^<]+)<\/strong>/g).filter((name) =>
+          terms.includes(name),
+        ),
+        terms,
+      );
+
+      ax.render.usecases(root, {});
+      const useCase = root.innerHTML
+        .split('id="uc-no-agent-on-the-other-side"')[1]
+        .split("</details>")[0];
+      const chips = useCase.split("Beyond the baseline")[1].split("</dd>")[0];
+      assert.deepEqual(readMatches(chips, /href="#\/layers\?select=([\w-]+)"/g), [
+        "identity",
+        "meaning",
+        "trust",
+        "usage-control",
+        "transport",
+      ]);
+    },
+  );
+
+  await t.test(
+    "the specs navigation lists every bundled document and leaves no dead file link",
+    () => {
+      const root = {};
+      const listed = new Set();
+      for (const { id } of ax.data.specs) {
+        ax.render.specs(root, { doc: id });
+        const [nav, article] = root.innerHTML.split("</nav>");
+        for (const [, doc] of nav.matchAll(/href="#\/specs\?doc=([\w-]+)"/g)) listed.add(doc);
+        assert.doesNotMatch(nav, /<h3>Other<\/h3>/, "every document has a named group");
+        for (const [, href] of article.matchAll(/<a href="([^"]+)"/g)) {
+          assert.match(href, /^(?:#\/|https?:|mailto:)/, `${id}: ${href}`);
+        }
+      }
+      assert.deepEqual([...listed].sort(), Array.from(ax.data.specs, ({ id }) => id).sort());
+      assert.ok(listed.has("formal"), "the formal model's description is bundled");
+      ax.render.specs(root, { doc: "formal" });
+      assert.match(root.innerHTML, /href="#\/specs\?doc=01-core"/);
+      assert.match(root.innerHTML, /\/docs\/specs\/agent\/formal\/answerable-clauses\.ttl"/);
+    },
+  );
+
+  await t.test(
+    "each view names itself in the title, and a link cut short still opens",
+    async () => {
+      const rendered = browser(bundle, dataDir);
+      const titles = new Set();
+      for (const { id } of rendered.ax.views) {
+        await rendered.ax.go(`#/${id}`);
+        titles.add(rendered.title());
+      }
+      assert.equal(titles.size, rendered.ax.views.length);
+      await rendered.ax.go("#/specs?doc=60-evaluation&at=%E2%80");
+      assert.match(rendered.title(), /^Evaluation.* · Answerable Agent Explorer$/);
+    },
+  );
 
   await t.test("every tour stop renders its anchor for its selected event", async () => {
     assert.ok(ax.data.tours.length);
@@ -317,40 +374,49 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     assert.ok(anchored > 0);
   });
 
-  await t.test("with every group open, the page stays put and headings skip no level", async (st) => {
-    const site = await openSite(dataDir);
-    if (site.skip) return st.skip(site.skip);
-    try {
-      const hashes = [...ax.views.map(({ id }) => id), "usecases?tab=struggles", "usecases?tab=coverage"];
-      for (const width of [1440, 390]) {
-        const page = await site.page("home", width);
-        for (const hash of hashes) {
-          await page.evaluate((h) => window.AX.go(`#/${h}`), hash);
-          const size = await page.evaluate(() => {
-            for (const group of document.querySelectorAll("details")) group.open = true;
-            const { scrollHeight, scrollWidth } = document.documentElement;
-            let level = 0;
-            const skips = [];
-            for (const heading of document.querySelectorAll("#view :is(h1, h2, h3, h4, h5, h6)")) {
-              if (!heading.checkVisibility() || heading.closest("nav")) continue;
-              const next = Number(heading.tagName[1]);
-              if (next > level + 1) skips.push(`h${level} to h${next}: ${heading.textContent}`);
-              level = next;
-            }
-            return { scrollHeight, scrollWidth, skips };
-          });
-          assert.deepEqual(
-            size,
-            { scrollHeight: 900, scrollWidth: width, skips: [] },
-            `${hash} at ${width}px`,
-          );
+  await t.test(
+    "with every group open, the page stays put and headings skip no level",
+    async (st) => {
+      const site = await openSite(dataDir);
+      if (site.skip) return st.skip(site.skip);
+      try {
+        const hashes = [
+          ...ax.views.map(({ id }) => id),
+          "usecases?tab=struggles",
+          "usecases?tab=coverage",
+        ];
+        for (const width of [1440, 390]) {
+          const page = await site.page("home", width);
+          for (const hash of hashes) {
+            await page.evaluate((h) => window.AX.go(`#/${h}`), hash);
+            const size = await page.evaluate(() => {
+              for (const group of document.querySelectorAll("details")) group.open = true;
+              const { scrollHeight, scrollWidth } = document.documentElement;
+              let level = 0;
+              const skips = [];
+              for (const heading of document.querySelectorAll(
+                "#view :is(h1, h2, h3, h4, h5, h6)",
+              )) {
+                if (!heading.checkVisibility() || heading.closest("nav")) continue;
+                const next = Number(heading.tagName[1]);
+                if (next > level + 1) skips.push(`h${level} to h${next}: ${heading.textContent}`);
+                level = next;
+              }
+              return { scrollHeight, scrollWidth, skips };
+            });
+            assert.deepEqual(
+              size,
+              { scrollHeight: 900, scrollWidth: width, skips: [] },
+              `${hash} at ${width}px`,
+            );
+          }
+          await page.close();
         }
-        await page.close();
+      } finally {
+        await site.close();
       }
-    } finally {
-      await site.close();
-    }
-  });
+    },
+  );
 
   await t.test("letter-suffixed clause IDs render lowercase anchors", () => {
     const { html } = ax.markdown(
