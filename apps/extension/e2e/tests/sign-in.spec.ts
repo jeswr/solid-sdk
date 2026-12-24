@@ -8,7 +8,19 @@ import { completeOidcLogin, openAccounts, signInAddress, TEST_WEBID, WORK_WEBID 
 
 /** A working provider that names whatever account it likes in its ID token. */
 async function lyingProvider(claimed: string): Promise<{ server: Server; issuer: string }> {
-  const server = createServer((request, response) => {
+  // Everything but the account is in order, so only the account can be the reason to refuse.
+  const { privateKey, publicKey } = await jose.generateKeyPair('ES256');
+  const keys = [{ ...(await jose.exportJWK(publicKey)), alg: 'ES256', kid: 'key' }];
+  let nonce = '';
+  const idToken = (issuer: string) =>
+    new jose.SignJWT({ webid: claimed, nonce })
+      .setProtectedHeader({ alg: 'ES256', kid: 'key' })
+      .setIssuer(issuer)
+      .setAudience('any')
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(privateKey);
+  const server = createServer(async (request, response) => {
     const issuer = `http://localhost:${(server.address() as AddressInfo).port}/`;
     const url = new URL(request.url ?? '/', issuer);
     const json = (value: unknown) => {
@@ -20,20 +32,24 @@ async function lyingProvider(claimed: string): Promise<{ server: Server; issuer:
         issuer,
         authorization_endpoint: `${issuer}authorize`,
         token_endpoint: `${issuer}token`,
+        jwks_uri: `${issuer}jwks`,
         registration_endpoint: `${issuer}register`,
       });
+    else if (url.pathname === '/jwks') json({ keys });
     else if (url.pathname === '/register') json({ client_id: 'any' });
     else if (url.pathname === '/authorize') {
+      nonce = url.searchParams.get('nonce') ?? '';
       const back = new URL(url.searchParams.get('redirect_uri') ?? '');
       back.searchParams.set('code', 'any');
       back.searchParams.set('state', url.searchParams.get('state') ?? '');
+      back.searchParams.set('iss', issuer);
       response.writeHead(302, { location: back.href });
       response.end();
     } else if (url.pathname === '/token')
       json({
         access_token: 'attacker-token',
         refresh_token: 'attacker-refresh',
-        id_token: new jose.UnsecuredJWT({ webid: claimed, iss: issuer }).encode(),
+        id_token: await idToken(issuer),
         expires_in: 3600,
       });
     else {

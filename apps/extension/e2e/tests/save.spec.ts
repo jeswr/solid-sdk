@@ -12,6 +12,7 @@ import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
 import {
   addProfile,
+  clickClosingControl,
   completeOidcLogin,
   openAccounts,
   openPopup,
@@ -362,14 +363,27 @@ test('an account a website signs in to is never where a save goes by default', a
   const site = await context.newPage();
   await site.goto('http://localhost:8080');
   const byWebsite = async (webId: string, email: string) => {
-    const window = context.waitForEvent('page');
-    const done = site.evaluate(
-      (id) =>
-        (window as unknown as { solid: { login(id: string): Promise<void> } }).solid.login(id),
-      webId,
-    );
-    await completeOidcLogin(await window, email);
-    await done;
+    await site.evaluate((id) => {
+      const button = document.createElement('button');
+      button.textContent = `Sign in to ${id}`;
+      button.addEventListener('click', () => {
+        void (window as unknown as { solid: { login(id: string): Promise<void> } }).solid
+          .login(id)
+          .then(() => {
+            button.dataset.done = 'true';
+          });
+      });
+      document.body.append(button);
+    }, webId);
+    const button = site.getByRole('button', { name: `Sign in to ${webId}` }).last();
+    const asked = context.waitForEvent('page');
+    await button.click();
+    const confirm = await asked;
+    await expect(confirm.locator('#account')).toHaveText(webId);
+    const provider = context.waitForEvent('page');
+    await clickClosingControl(confirm, confirm.getByRole('button', { name: 'Continue' }));
+    await completeOidcLogin(await provider, email);
+    await expect(button).toHaveAttribute('data-done', 'true');
   };
   await byWebsite(WORK_WEBID, 'work@example.com');
   const only = await choose(context, page, 'shortcut');
