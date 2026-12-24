@@ -574,7 +574,7 @@ test("writes a recipe with a photo, warns before losing changes, copies and dele
 test("imports pasted text and recipe data, and says why a link can't be read", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Import a recipe" });
+  const dialog = page.getByRole("dialog", { name: "Import recipes" });
   await page.route("https://recipes.example/**", (route) => route.abort());
   await dialog.getByLabel("From a link").fill("https://recipes.example/soup");
   expect(elsewhere).toEqual([]);

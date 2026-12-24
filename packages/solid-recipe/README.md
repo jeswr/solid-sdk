@@ -133,6 +133,13 @@ several HowToSections become "Name:" heading lines. Text without markup is read 
 Paste input is capped at 5 MB, graph traversal at 10,000 nodes and instruction section nesting
 at 30 levels.
 
+`recipesFromJson(json)` finds every recipe in parsed JSON: schema.org lists and graphs, and the
+export files of Paprika, Mela, Tandoor and Mealie. It returns `{ recipes, unread }`, where each
+recipe has its data and the pictures that came with it (base64, or a path beside the file), and
+`unread` names what could not be read. `fromRecipeKeeper(fields)` does the same for the fields of
+one Recipe Keeper entry. The caller unpacks archives and bounds their size.
+`toSchemaOrgJsonLd(data, pictures)` writes a recipe that `recipesFromJson` reads back whole.
+
 ## Amounts, timers and shopping
 
 These helpers are pure text functions. Nothing they work out is stored.

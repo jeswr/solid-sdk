@@ -4,8 +4,8 @@ import { normalizeDuration } from "./format.js";
 import { type RecipeData, validateRecipe } from "./model.js";
 import { htmlToText, recipeFromText } from "./plain-text.js";
 
-type JsonObject = Record<string, unknown>;
-function object(value: unknown): JsonObject | undefined {
+export type JsonObject = Record<string, unknown>;
+export function object(value: unknown): JsonObject | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as JsonObject)
     : undefined;
@@ -18,22 +18,22 @@ function raw(value: unknown): string | undefined {
       : undefined;
 }
 /** Many sites put markup and entities inside their structured data. Lines stay separate. */
-function prose(value: unknown): string | undefined {
+export function prose(value: unknown): string | undefined {
   const found = raw(value);
   return (found && /[<&]/.test(found) ? htmlToText(found) : found) || undefined;
 }
-function text(value: unknown): string | undefined {
+export function text(value: unknown): string | undefined {
   return prose(value)?.replace(/\s+/g, " ");
 }
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : value == null ? [] : [value];
 }
-function strings(value: unknown): string[] {
+export function strings(value: unknown): string[] {
   return list(value)
     .map(text)
     .filter((entry): entry is string => entry !== undefined);
 }
-function http(value: unknown, base?: string): string | undefined {
+export function http(value: unknown, base?: string): string | undefined {
   for (const entry of list(value)) {
     const row = object(entry);
     const address = raw(entry) ?? raw(row?.url) ?? raw(row?.contentUrl) ?? raw(row?.["@id"]);
@@ -48,7 +48,7 @@ function http(value: unknown, base?: string): string | undefined {
   }
   return undefined;
 }
-function* recipes(json: unknown): Generator<JsonObject> {
+export function* recipes(json: unknown): Generator<JsonObject> {
   // Iterative, bounded traversal prevents pathological @graph nesting from exhausting the stack.
   const pending = [json];
   const seen = new Set<unknown>();
@@ -98,7 +98,7 @@ function steps(value: unknown, depth = 0): string[] {
       : [];
   });
 }
-function duration(value: unknown): string | undefined {
+export function duration(value: unknown): string | undefined {
   const found = raw(value);
   if (!found) return undefined;
   const weeks = /^P(\d+)W$/.exec(found);
@@ -123,7 +123,7 @@ export function fromSchemaOrgJsonLd(json: unknown, base?: string): RecipeData {
   }
   throw firstError ?? new TypeError("No schema.org Recipe found");
 }
-function readRecipe(row: JsonObject, base?: string): RecipeData {
+export function readRecipe(row: JsonObject, base?: string): RecipeData {
   const name = text(row.name);
   if (!name) throw new TypeError("The recipe needs a name");
   const recipe: RecipeData = {

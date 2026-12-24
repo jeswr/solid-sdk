@@ -3,7 +3,8 @@
 // AUTHORED-BY Claude Opus 5.6
 
 export * from "./format.js";
-export * from "./import.js";
+export { extractRecipeJsonLd, fromSchemaOrgJsonLd, importRecipe } from "./import.js";
+export * from "./import-collection.js";
 export {
   applyMealPlanOperations,
   MAX_DISHES,

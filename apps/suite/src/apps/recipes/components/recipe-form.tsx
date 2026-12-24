@@ -47,6 +47,7 @@ const minutes = (value: string | undefined) => durationMinutes(value ?? "");
 export function RecipeForm({
   title,
   initial,
+  found,
   unsaved = false,
   offline,
   saving,
@@ -56,6 +57,8 @@ export function RecipeForm({
 }: {
   title: string;
   initial?: RecipeData | undefined;
+  /** The photo that came with an imported recipe. */
+  found?: File | undefined;
   /** The recipe came from an import, so closing would lose it even without a change. */
   unsaved?: boolean;
   offline: boolean;
@@ -109,6 +112,8 @@ export function RecipeForm({
       setPreparing((current) => (current === file ? undefined : current));
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the photo it opens with, once
+  useEffect(() => void choose(found), []);
   const image = kept ? initial?.image : address.trim() || undefined;
   const field = (name: string, label: string, props: React.ComponentProps<typeof Input> = {}) => (
     <div>

@@ -39,6 +39,8 @@ Repeated composite children and RDF lists are not admitted by the generator.
 Do not rewrite RDF strings to change namespaces. Keywords trim, drop blanks and
 sort on read.
 
+`recipesFromJson` reads whole collections, including the exports of other recipe apps, and
+`toSchemaOrgJsonLd` writes a recipe that it reads back. Unpack and bound files before calling it.
 `fromSchemaOrgJsonLd`, `extractRecipeJsonLd` and `importRecipe` are inert and
 network-free. Keep the input and traversal bounds. `durationMinutes` accepts
 nonnegative fixed cooking durations in XSD lexical form; only seconds may be
