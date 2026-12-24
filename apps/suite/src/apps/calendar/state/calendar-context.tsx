@@ -894,10 +894,14 @@ export function useEventsInRange(
       live = false;
     };
   }, [session, key, revision, calendars.status, cache, zone]);
+  // After a reload another window of the same calendars may be the one to load. What is on screen
+  // stays until it has: a moment of "loading" would take the grid away, and the focus in it.
+  const held = loadWindow(snapshot.key ? [snapshot.key] : [], session.webId, identities, from, to);
+  const holds = snapshot.key === rangeKey(session.webId, identities, held.from, held.to);
   // biome-ignore lint/correctness/useExhaustiveDependencies: key includes visible calendar metadata
   const state: EventsState = useMemo(() => {
     if (calendars.status === "error") return calendars;
-    if (calendars.status !== "ready" || snapshot.key !== key) return { status: "loading" };
+    if (calendars.status !== "ready" || !holds) return { status: "loading" };
     const state = snapshot.state;
     if (state.status !== "ready") return state;
     const shown = [
@@ -932,7 +936,7 @@ export function useEventsInRange(
     }
     events = [...events].sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
     return { ...state, events, warnings: [...calendars.warnings, ...state.warnings] };
-  }, [snapshot, key, writes, calendars, beside, from, to, zone]);
+  }, [snapshot, key, holds, writes, calendars, beside, from, to, zone]);
   useEffect(() => {
     if (reconcileSelection && state.status === "ready")
       reconcile(state.events, from, to, [

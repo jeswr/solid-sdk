@@ -508,6 +508,27 @@ it.each([
     );
   else expect(context.eventTrigger.current).toBeNull();
 });
+it("keeps events on screen while they are read again, whichever window that takes", async () => {
+  let context!: ReturnType<typeof useCalendarState>;
+  const seen: string[] = [];
+  // Its longer range is loaded first, and its window covers the other's too.
+  function Wide() {
+    useEventsInRange("2026-10-31", "2026-12-02");
+    return null;
+  }
+  function Narrow() {
+    context = useCalendarState();
+    seen.push(useEventsInRange("2026-11-10", "2026-11-12").status);
+    return null;
+  }
+  await mount(h(CalendarProvider, { children: [h(Wide, { key: 1 }), h(Narrow, { key: 2 })] }));
+  await settle();
+  expect(seen.at(-1)).toBe("ready");
+  seen.length = 0;
+  await act(() => context.reload());
+  await settle();
+  expect(new Set(seen)).toEqual(new Set(["ready"]));
+});
 it("hides an event that is being taken away, though it was only just saved", async () => {
   let context!: ReturnType<typeof useCalendarState>;
   let events!: ReturnType<typeof useEventsInRange>;
