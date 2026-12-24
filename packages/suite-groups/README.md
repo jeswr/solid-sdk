@@ -18,6 +18,11 @@ edits are surfaced for reload. Removing a member changes every symbolic WAC grou
 the server next resolves membership (server caching may delay this). Individual grants and
 previously downloaded copies remain unaffected.
 
+`listing()` returns `{ groups, unreadable }`: a document that isn't a usable group, or whose access
+isn't the folder's, is named in `unreadable` and never listed, shared with or notified, while the
+others keep working. A wrong folder, wrong settings, an ended session or a lost connection still
+fail the whole listing. `list()` is the strict form, which fails when any document is unusable.
+
 `grants(id)` scans the owner's pod, with a 2,000-resource budget, and returns a deletion review.
 Unreadable/unsupported resources or incomplete listings block deletion. `delete(review)` rescans,
 refuses a changed resource set, removes grants via pod-access, then conditionally deletes the

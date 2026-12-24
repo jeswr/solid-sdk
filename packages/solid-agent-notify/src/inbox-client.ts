@@ -31,10 +31,15 @@ export interface InboxReaderOptions extends ClientTransportOptions {
    */
   webId?: string;
   /**
-   * Maximum direct children to read (default 50): newest first by the date the server gives each
-   * child in the listing, then the undated ones in listing order.
+   * Maximum direct children to read (default 50), in the order the server lists them unless
+   * `newestFirst` is set.
    */
   maxItems?: number;
+  /**
+   * Spend `maxItems` on the latest arrivals, by the date the server gives each child in the listing,
+   * then on the undated ones in listing order. The result is sorted the same way without this.
+   */
+  newestFirst?: boolean;
   /**
    * Called when a listing was truncated, so some children were not read: it holds more eligible
    * children than `maxItems` (`cut` is `"items"`), or the listing exceeded its byte budget (`cut`
@@ -149,15 +154,15 @@ export function createInboxReader(options: InboxReaderOptions): InboxReader {
     checkAbort(signal);
     const allMembers = containerMembers(inboxUrl, container.dataset);
     const dates = memberDates(allMembers, container.dataset);
-    // Newest first, so a page always holds the latest arrivals. The sort is stable: children that
-    // the server does not date keep their listing order, after the dated ones.
-    const eligible = allMembers
-      .filter((member) => !isReadMarker(member) && options.select?.(member) !== false)
-      .sort((a, b) => {
-        const da = dates.get(a) ?? "";
-        const db = dates.get(b) ?? "";
-        return da === db ? 0 : da < db ? 1 : -1;
-      });
+    const eligible = allMembers.filter(
+      (member) => !isReadMarker(member) && options.select?.(member) !== false,
+    );
+    // So a page always holds the latest arrivals. The sort is stable: children that the server does
+    // not date keep their listing order, after the dated ones.
+    if (options.newestFirst) {
+      const date = (member: string) => dates.get(member) ?? "";
+      eligible.sort((a, b) => (date(a) === date(b) ? 0 : date(a) < date(b) ? 1 : -1));
+    }
     const items: InboxNotification[] = [];
     let members = eligible.slice(0, maxItems);
     let unread = eligible.length - members.length;

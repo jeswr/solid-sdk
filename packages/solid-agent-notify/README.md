@@ -110,8 +110,8 @@ ordering. `published` is the sender's claim; `received` is when the inbox's own 
 child (`dcterms:modified` in the listing, else the child's `Last-Modified`). The order uses
 `inboxNotificationDate(item, now?)`: `received`, else `published`, and never later than now, so a
 sender cannot hold the top of the list with a future date. It reads
-at most `maxItems` direct children, the newest by the listing's dates first and undated ones in
-listing order (default 50, a non-negative safe integer up to exported `MAX_INBOX_ITEMS` = 500),
+at most `maxItems` direct children in listing order, or with `newestFirst: true` the newest by the
+listing's dates first and undated ones after them (default 50, a non-negative safe integer up to exported `MAX_INBOX_ITEMS` = 500),
 with at most six member requests active. Cross-origin, outside-container, nested, query,
 fragment, credentialed and encoded-delimiter members are skipped. Unreadable members are skipped.
 A notification requires an ActivityStreams property (such as actor, object, summary, content,
@@ -146,8 +146,8 @@ neither listed nor unread.
 
 `remember: true` keeps, per inbox and for the reader's lifetime, what each child read: its
 notification, "not a notification" or "unreadable". A later `list`/`listPage` returns remembered
-children without a request and spends `maxItems` on children it has not read yet, newest first
-(listing order where the server gives no dates), so an inbox with more children than `maxItems` is read one page per listing and a poster
+children without a request and spends `maxItems` on children it has not read yet, in the same
+order, so an inbox with more children than `maxItems` is read one page per listing and a poster
 cannot hide later children permanently by flooding the first ones, up to the listing's byte
 budget: children past a `"bytes"` cut are never listed, so no number of listings reaches them
 (`truncated` and `onTruncated` then count children never read, and unreadable children not yet

@@ -30,6 +30,7 @@ readable documents go on the next pass (other leftovers stay: the owner may have
 Re-check the seal before deleting (another tab may have sealed it).
 unverified() previews contents with the readers' parsers and no side effects; offer Keep only when
 keepable, after a confirmation showing the contents, and move focus with each step.
+Show listing() ({ groups, unreadable }) and name the unreadable ones; list() throws if any is odd.
 Collections share references only; use extend(source, resources, { within }) for contents the
 owner adds later, passing only that action's own additions, never members others could write.
 When contents leave, the collection is deleted or a group is taken off it, call retract(source, …): it

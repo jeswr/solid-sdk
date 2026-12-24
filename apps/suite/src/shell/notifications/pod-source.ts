@@ -166,6 +166,7 @@ export function createPodNotificationSource({
   const inbox = createInboxReader({
     fetch,
     remember: true,
+    newestFirst: true,
     onTruncated: (_listed, _read, by) => {
       cut = by;
     },
@@ -192,7 +193,10 @@ export function createPodNotificationSource({
                 truncated: false,
               },
             clear: async (urls, signal) =>
-              (await manager(storageUrl))?.clear(urls, { signal }) ?? { cleared: [], kept: [...urls] },
+              (await manager(storageUrl))?.clear(urls, { signal }) ?? {
+                cleared: [],
+                kept: [...urls],
+              },
           } satisfies NotificationCleaner,
         }
       : {}),

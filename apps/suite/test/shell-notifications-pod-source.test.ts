@@ -202,6 +202,8 @@ it("passes the authenticated fetch and clock to one reader, and the listing sign
   expect(options?.clock).toBe(clock);
   // Refreshes read only new inbox children.
   expect(options?.remember).toBe(true);
+  // More than it shows at first: the latest arrivals are the ones to read.
+  expect(options?.newestFirst).toBe(true);
   expect(inbox).toHaveBeenCalledWith(webId);
   const combined = list.mock.calls[0]?.[1]?.signal;
   expect(combined).toBeInstanceOf(AbortSignal);

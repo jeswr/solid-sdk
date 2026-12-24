@@ -776,10 +776,14 @@ test("without a server date, a date in the future counts as now", async () => {
   expect(items.map((item) => item.url)).toEqual([`${inbox}a`, `${inbox}b`]);
 });
 
-test("reads the newest children first when the inbox holds more than maxItems", async () => {
+test.each([
+  [true, ["newest", "new", "old", "same", "undated"]],
+  [undefined, ["newest", "undated", "old", "same", "new"]],
+])("spends maxItems on the newest children first when asked (%s), else in listing order", async (newestFirst, order) => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url) =>
     url === inbox
       ? dated({
+          newest: '"2026-02-01T00:00:00Z"',
           undated: "",
           old: '"2025-01-01T00:00:00Z"',
           same: '"2025-01-01T00:00:00Z"',
@@ -787,8 +791,13 @@ test("reads the newest children first when the inbox holds more than maxItems", 
         })
       : note(),
   );
-  const reader = createInboxReader({ fetch, maxItems: 1, remember: true });
-  for (const expected of ["new", "old", "same", "undated"]) {
+  const reader = createInboxReader({
+    fetch,
+    maxItems: 1,
+    remember: true,
+    ...(newestFirst ? { newestFirst } : {}),
+  });
+  for (const expected of order) {
     fetch.mockClear();
     await reader.list(inbox);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([inbox, `${inbox}${expected}`]);

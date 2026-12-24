@@ -220,6 +220,7 @@ export async function shareNotificationUrls(
     fetch: only(options.fetch),
     ...(options.pinningFetch ? { pinningFetch: only(options.pinningFetch) } : {}),
     maxItems: options.maxItems ?? SHARED_INBOX_LIMIT,
+    newestFirst: true,
   });
   options.signal?.throwIfAborted();
   const discovered = options.inbox ?? (await reader.inbox(options.webId));
