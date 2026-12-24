@@ -700,10 +700,11 @@ describe("money", () => {
     );
     const payments = items.filter(({ kind }) => kind === "transaction");
     expect(payments.map(({ title, amount, group }) => [title, amount?.value, group])).toEqual([
-      ["Shop (£40.00 of £55.00)", -40, "Food"],
-      ["Shop (£10.00 of £55.00)", -10, "Household"],
-      ["Shop (£5.00 of £55.00)", -5, undefined],
+      ["Shop", -40, "Food"],
+      ["Shop", -10, "Household"],
+      ["Shop", -5, undefined],
     ]);
+    for (const { part } of payments) expect(part).toEqual({ payment: payments[0]?.url });
     expect(facts(payments[0])).toMatchObject({ "part of": "Bills", account: "Current" });
     // Each is an item of its own; the first keeps the address of the payment.
     expect(new Set(payments.map(({ url }) => url)).size).toBe(3);

@@ -75,22 +75,18 @@ export function money(source: PodSource): PodItem[] {
       creditAccount !== undefined &&
       accounts.has(debitAccount) &&
       accounts.has(creditAccount);
-    // A question is about one category, so each category of a split payment has an item, whose
-    // title says how much of the payment it is.
+    // Each category of a split payment has an item, for a question about that category.
     const portions = portionsByCategory(payment);
-    const size = (amount: string) => pounds(amount.replace("-", ""), currency);
     return portions.map(([category, amount], index) =>
       item({
         url: index ? `${payment.id}~${index}` : payment.id,
         kind: "transaction",
         app: "money",
         href: `/money/a/${encodeRef(account)}`,
-        title:
-          portions.length > 1
-            ? `${payment.description} (${size(amount)} of ${size(payment.amount)})`
-            : payment.description,
+        title: payment.description,
         date: payment.postingTime,
         amount: { value: Number(amount), currency },
+        ...(portions.length > 1 ? { part: { payment: payment.id } } : {}),
         group: transfer ? "Transfers" : labelOf(category),
         facts: [
           ...fact("account", accounts.get(account)?.label),

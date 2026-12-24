@@ -6,11 +6,11 @@ import Link from "next/link";
 import { useCallback } from "react";
 import { encodeRef } from "@/lib/refs";
 import { diaryLabel } from "../lib/data/diary";
-import { CATALOGUE } from "../lib/data/metrics";
 import { loadRecords } from "../lib/data/records";
 import { workoutKind, workoutName } from "../lib/data/workout-stats";
 import { diaryDay } from "../lib/diary-time";
 import { shortDay } from "../lib/format";
+import { MEASURE_PAGES } from "../lib/measure-pages";
 import { useDiary } from "../state/diary-context";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { DiaryReadNote } from "./diary-read-note";
@@ -41,11 +41,7 @@ export function SearchView({ query }: { query: string }) {
     return {
       failedSources: results.filter((result) => result.status === "rejected").length,
       items: [
-        ...CATALOGUE.map((metric) => ({
-          name: metric.label,
-          key: metric.id,
-          href: `/health/m/${metric.id}`,
-        })),
+        ...MEASURE_PAGES.map(({ id, ...page }) => ({ ...page, key: id })),
         ...records.map((record) => ({
           name: record.name,
           text: `${record.dose} ${record.note} ${SINGULAR[record.kind]} ${ALSO[record.kind]}`,

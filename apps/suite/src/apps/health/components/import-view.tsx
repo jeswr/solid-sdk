@@ -10,7 +10,7 @@ import { fileChunks, fingerprint } from "../lib/browser/chunks";
 import { type ImportProgress, importHealth, PartialImportError } from "../lib/data/import";
 import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
-import { dateText } from "../lib/format";
+import { climbText, dateText, distanceText } from "../lib/format";
 import { useHealth } from "../state/health-context";
 import { CsvImport } from "./csv-import";
 import { ImportOutcome } from "./import-outcome";
@@ -315,8 +315,8 @@ function GpxImport() {
               <li key={item.id}>
                 <strong>{item.file.name}</strong>
                 <p className="hlt-muted">
-                  {item.route.points.length} points · {(item.route.distance / 1000).toFixed(2)} km ·{" "}
-                  {item.route.elevationGain.toFixed(0)} m elevation gain
+                  {item.route.points.length} points · {distanceText(item.route.distance, 2)} ·{" "}
+                  {climbText(item.route.elevationGain)} elevation gain
                 </p>
               </li>
             ))}

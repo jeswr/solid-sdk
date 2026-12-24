@@ -306,7 +306,7 @@ export function useDiary(range?: Range) {
 }
 /**
  * The entry that an address asks for, as search and links give it; null when it asks for none.
- * While it is looked for, `state` is "loading".
+ * While it is looked for, it is "loading". `retry` looks again after an error.
  */
 export function useAskedEntry(ref: string | null) {
   const context = useContext(Context);
@@ -314,6 +314,12 @@ export function useAskedEntry(ref: string | null) {
   const { find } = context;
   const { boot } = useHealth();
   const [found, setFound] = useState<{ ref: string; state: AsyncState<DiaryEntry | null> }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setFound(undefined);
+    setAttempt((value) => value + 1);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt looks for the same entry again
   useEffect(() => {
     if (!ref || boot.status !== "ready") return;
     let live = true;
@@ -333,9 +339,13 @@ export function useAskedEntry(ref: string | null) {
     return () => {
       live = false;
     };
-  }, [ref, boot.status, find]);
-  if (!ref) return null;
-  return found?.ref === ref ? found.state : { status: "loading" as const };
+  }, [ref, boot.status, find, attempt]);
+  const answer: AsyncState<DiaryEntry | null> | null = !ref
+    ? null
+    : found?.ref === ref
+      ? found.state
+      : { status: "loading" };
+  return { answer, retry };
 }
 /** Sheets need mutation actions without requesting another (unbounded) listing. */
 export function useDiaryActions() {

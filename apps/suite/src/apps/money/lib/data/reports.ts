@@ -192,7 +192,10 @@ export interface ReportChange {
   amount: string;
   previous: string;
   change: string;
-  /** Whole-percent change, rounded half away from zero; null when the baseline is zero. */
+  /**
+   * Whole-percent change, rounded half away from zero; null when the baseline is zero, and when
+   * money left over became money short or the other way round: "down 115%" says nothing.
+   */
   percent: number | null;
 }
 /**
@@ -262,7 +265,7 @@ function changeOf(value: PeriodChange): ReportChange {
     amount: formatMoney(value.current),
     previous: formatMoney(value.previous),
     change: formatMoney(value.change),
-    percent: percent(value.percentage),
+    percent: sizeOf(value.current) * sizeOf(value.previous) < 0 ? null : percent(value.percentage),
   };
 }
 function monthsBetween(period: Period): string[] {

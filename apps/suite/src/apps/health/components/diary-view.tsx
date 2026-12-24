@@ -126,7 +126,7 @@ export function DiaryView() {
   const { clock } = useHealth();
   const query = useSearchParams();
   const asked = query.get("open");
-  const answer = useAskedEntry(asked);
+  const { answer, retry: lookAgain } = useAskedEntry(asked);
   const found = answer?.status === "ready" ? answer.data : null;
   const router = useRouter();
   // An entry that was asked for is shown in its own week.
@@ -286,7 +286,12 @@ export function DiaryView() {
         </p>
       )}
       {answer?.status === "error" && (
-        <p role="alert">Couldn't open that entry. Check your connection and try again.</p>
+        <div role="alert">
+          <p>Couldn't open that entry. Check your connection and try again.</p>
+          <Button size="sm" variant="outline" onClick={lookAgain}>
+            Try again
+          </Button>
+        </div>
       )}
       <DiaryReadNote count={failures.length} />
       {state.status === "loading" || answer?.status === "loading" ? (

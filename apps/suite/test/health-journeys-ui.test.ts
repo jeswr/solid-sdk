@@ -302,6 +302,18 @@ it("finds a record by everyday words, and opens it from the result", async () =>
   await eventually(() => expect(document.activeElement).toBe(button("Example pill", page.host)));
 });
 
+it("finds a measure's page by the name people use for it", async () => {
+  const { session } = await setup();
+  const search = await mount(
+    h(HealthProvider, { session, children: h(SearchView, { query: "Blood sugar" }) }),
+  );
+  await eventually(() =>
+    expect(search.host.querySelector(".hlt-search-results a")?.getAttribute("href")).toBe(
+      "/health/m/glucose",
+    ),
+  );
+});
+
 const span = (from: number, to: number) =>
   spanLabel(shift(new Date(), -from), shift(new Date(), -to), new Date());
 it("says in words how a measure went over a month and a year", async () => {

@@ -259,12 +259,13 @@ function Total({
           <Icon size={16} aria-hidden="true" />
           {direction === "same" ? (
             "No change"
-          ) : size === null ? (
+          ) : /^-?0(\.0+)?$/.test(value.previous) ? (
             "No previous figure"
           ) : (
             <span>
-              {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}%, by{" "}
-              {amountText(value.change.replace("-", ""), currency)}
+              {direction === "up" ? "Up" : "Down"}{" "}
+              {size !== null && `${size === 0 ? "<1" : size}%, `}
+              by {amountText(value.change.replace("-", ""), currency)}
             </span>
           )}
         </p>

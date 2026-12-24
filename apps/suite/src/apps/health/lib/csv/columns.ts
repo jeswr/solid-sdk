@@ -82,7 +82,8 @@ const MEASURES: [Exclude<ColumnRole, "skip" | "date" | "time" | "offset">, RegEx
     "temperature",
     /^(?:(?:body|oral|ear|forehead|core) )?temp(?:erature)?(?: ?°?[cf]| celsius| fahrenheit)?$|^(?:korpertemperatur|fieber|temperature corporelle|temperatura corporal)$/,
   ],
-  ["height", /^(?:body )?height\b|^(?:korper)?gro(?:ss|ß)e$|^(?:taille|altura|estatura|statura)$/],
+  // "Taille" is left to the person: it is height in French, and the waist in French and German.
+  ["height", /^(?:body )?height\b|^(?:korper)?gro(?:ss|ß)e$|^(?:altura|estatura|statura)$/],
   ["sleep", /\basleep\b|\bslept\b|^(?:total )?sleep(?: duration| time)?$|^hours of sleep$|^schlaf/],
 ];
 const dateRank = (header: string) => DATES.findIndex((pattern) => pattern.test(nameOf(header)));

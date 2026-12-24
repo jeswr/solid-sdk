@@ -137,13 +137,14 @@ function readValue(kind: MetricKind, cell: string, unit: CsvUnit | undefined): C
   if (!said) return "needs-unit";
   return {
     value: inUnit(kind, value, said),
-    ...(said === "st" && poundsAfter(digits) ? { doubt: `“${cell}” read as a decimal` } : {}),
+    ...(looksLikeTwoParts(digits, said) ? { doubt: `“${cell}” read as a decimal` } : {}),
   };
 }
-/** "11.10" stones is 11 st 10 lb to many people, and never to a calculator. */
-const poundsAfter = (digits: string) => {
-  const pounds = /^\d+[.,](\d{1,2})$/.exec(digits)?.[1];
-  return pounds !== undefined && Number(pounds) > 0 && Number(pounds) < POUNDS_IN_A_STONE;
+/** "11.10" stones is 11 st 10 lb to many people, and "5.11" feet is 5 ft 11 in; never to a calculator. */
+const looksLikeTwoParts = (digits: string, unit: CsvUnit) => {
+  const per = unit === "st" ? POUNDS_IN_A_STONE : unit === "ft" ? INCHES_IN_A_FOOT : 0;
+  const rest = Number(/^\d+[.,](\d{1,2})$/.exec(digits)?.[1] ?? 0);
+  return rest > 0 && rest < per;
 };
 /**
  * The cells that each row has room for, by the columns that have a name or a role, and how many
@@ -224,7 +225,7 @@ export async function readReadings(
       wrong(TOO_WIDE);
       continue;
     }
-    let doubt: string | undefined;
+    const doubts = new Map<ColumnRole, string>();
     const found: { name: ColumnRole; values: { kind: MetricKind; value: number }[] }[] = [];
     /** Undefined for a cell that says nothing, or something that was dealt with here. */
     const value = (kind: MetricKind, text: string, unit?: CsvUnit, column?: number) => {
@@ -233,7 +234,7 @@ export async function readReadings(
       else if (read && "problem" in read) wrong(read.problem);
       // A day with none is how many exports write a day that wasn't measured.
       else if (read?.value) {
-        if (kind === "weight") doubt = read.doubt;
+        if (read.doubt) doubts.set(kind, read.doubt);
         return read.value;
       }
       return undefined;
@@ -287,7 +288,7 @@ export async function readReadings(
       seen.set(key, times + 1);
       const [upper, lower] = values;
       const swapped = !!upper && !!lower && upper.value <= lower.value;
-      const unclear = name === "weight" ? doubt : undefined;
+      const unclear = doubts.get(name);
       readings.push({
         line,
         at: when.at,

@@ -765,14 +765,14 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   await sheet.getByLabel("Value", { exact: true }).fill("71");
   await sheet.getByRole("button", { name: "Save measurement" }).click();
   await expect(sheet).toBeHidden();
-  await button(page, /^Actions for 71 kg/).click();
+  await button(page, /^Actions for 71 (?:kg|lb)/).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
   await sheet.getByLabel("Value", { exact: true }).fill("72.5");
   await sheet.getByRole("button", { name: "Save measurement" }).click();
   await expect(sheet).toBeHidden();
   await reload(page);
-  await expect(button(page, /^Actions for 72.5 kg/)).toBeVisible();
-  await expect(button(page, /^Actions for 71 kg/)).toHaveCount(0);
+  await expect(button(page, /^Actions for 72.5 (?:kg|lb)/)).toBeVisible();
+  await expect(button(page, /^Actions for 71 (?:kg|lb)/)).toHaveCount(0);
 
   const writes: string[] = [];
   page.on("request", (request) => {

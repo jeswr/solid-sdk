@@ -166,7 +166,37 @@ describe("the choice", () => {
       ]),
     );
     expect(triples.some((triple) => triple.startsWith("temperature"))).toBe(false);
-    await saveUnits(store, { temperature: "[degF]" });
+    const languages = { weight: undefined, distance: undefined, glucose: undefined };
+    expect(await saveUnits(store, { ...languages, temperature: "[degF]" })).toEqual({
+      temperature: "[degF]",
+    });
     expect(await loadUnits(store)).toEqual({ temperature: "[degF]" });
+  });
+  // Saving wrote all four settings as they were when the form opened, and undid the other tab's.
+  it("changes only the settings it is given, also when another tab saves at that moment", async () => {
+    const pod = createDemoPod({ root: Root });
+    const other = createHealthDataStore(pod.fetch, Root, `${Root}profile#me`);
+    let race = false;
+    const store = createHealthDataStore(
+      async (input, init) => {
+        if (race && init?.method === "PUT" && String(input).endsWith("units.ttl")) {
+          race = false;
+          await saveUnits(other, { distance: "mi" });
+        }
+        return pod.fetch(input, init);
+      },
+      Root,
+      `${Root}profile#me`,
+    );
+    await saveUnits(other, { weight: "st" });
+    race = true;
+    const all = { weight: "st", distance: "mi", glucose: "mg/dL" };
+    expect(await saveUnits(store, { glucose: "mg/dL" })).toEqual(all);
+    expect(race).toBe(false);
+    expect(await loadUnits(store)).toEqual(all);
+    // Nothing changed, so nothing is written.
+    const before = (await readShard(store, "units.ttl"))?.etag;
+    expect(await saveUnits(store, {})).toEqual(all);
+    expect((await readShard(store, "units.ttl"))?.etag).toBe(before);
   });
 });

@@ -146,6 +146,12 @@ describe("buildReport", () => {
     expect(report.net.percent).toBe(43);
     expect(report.months).toEqual([{ month: "2026-11", amount: "125.50", minor: 12550, days: 14 }]);
   });
+  // £756 left over became £113 short, and the report said "Down 115%".
+  it("gives no percentage when what was left over becomes a shortfall", () => {
+    const short = [...rows, tx("2026-11-07", "-2000")];
+    const { net } = buildReport(short, categories, "GBP", "month", "2026-11-14");
+    expect(net).toMatchObject({ amount: "-625.50", previous: "960.00", percent: null });
+  });
   it("orders categories by spend with shares of spending", () => {
     const report = buildReport(rows, categories, "GBP", "month", "2026-11-14");
     expect(report.categories.map((row) => [row.label, row.amount])).toEqual([

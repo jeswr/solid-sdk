@@ -168,6 +168,29 @@ describe("spreadsheets", () => {
       expect(readings[0]?.values[0]?.value).toBeCloseTo(expected, 4);
     }
   });
+  // "5.11" feet was saved as 155.8 cm without a word.
+  it.each([
+    ["5.11", true],
+    ["5,5", true],
+    ["5.75", false],
+    ["6.0", false],
+    ["6", false],
+  ])("asks whether %s feet is a decimal: %s", async (cell, asks) => {
+    const { readings } = await read(`Date;Height (ft);Pulse\n2026-11-10;${cell};60`);
+    const doubt = asks ? `“${cell}” read as a decimal` : undefined;
+    expect(readings.find(({ values }) => values[0]?.kind === "height")).toMatchObject({
+      unusual: asks,
+      ...(asks ? { doubt } : {}),
+    });
+    // The rest of the row is in no doubt.
+    expect(readings.find(({ values }) => values[0]?.kind === "heartRate")?.unusual).toBe(false);
+  });
+  // It is height in French, and the waist in French and German: 85 cm of waist became a height.
+  it("leaves it to the person what a “Taille” column is", async () => {
+    expect((await read("Date;Taille (cm);Poids (kg)\n2026-11-10;85;72")).columns[1]?.role).toBe(
+      "skip",
+    );
+  });
   it("asks for the unit when nothing says it", async () => {
     expect((await read("Date,Glucose\n2026-11-10,110")).needsUnit).toEqual([1]);
     expect(unitIn("oxygen", "%")).toBeUndefined();
@@ -271,7 +294,7 @@ it("saves them, reads them back and gives them to another health app", async () 
 it("opens the page of each from search", () => {
   const folder = `${ROOT}health/`;
   for (const id of ["glucose", "temperature", "oxygen", "height"])
-    expect(healthHref(`${folder}observations/2026-11.ttl#abc-${id}`, folder)).toBe(
+    expect(healthHref(`${folder}observations/2026-11.ttl#reading-${id}`, folder)).toBe(
       `/health/m/${id}`,
     );
 });
