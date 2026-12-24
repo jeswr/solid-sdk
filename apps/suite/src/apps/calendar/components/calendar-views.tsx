@@ -1135,13 +1135,17 @@ export function CalendarScreen({
   const state = useEventsInRange(range.from, range.to);
   const root = useRef<HTMLDivElement>(null);
   // Back from the editor: on to the event, or to its day and time, unless the person has moved on.
+  // A frame later, because the month first measures itself and then may show less.
   useEffect(() => {
-    const place = returnPlace.current;
-    if (background || !place || state.status !== "ready" || !root.current) return;
-    returnPlace.current = undefined;
-    const { activeElement, body } = document;
-    if (activeElement && activeElement !== body && activeElement.id !== "main-content") return;
-    findReturnPlace(root.current, place)?.focus();
+    if (background || !returnPlace.current || state.status !== "ready") return;
+    const frame = requestAnimationFrame(() => {
+      const place = returnPlace.current;
+      returnPlace.current = undefined;
+      const { activeElement, body } = document;
+      if (activeElement && activeElement !== body && activeElement.id !== "main-content") return;
+      if (place && root.current) findReturnPlace(root.current, place)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [background, returnPlace, state.status]);
   const due = useDueTasks(range.from, range.to);
   const tasks = due.status === "ready" ? due.tasks : NO_TASKS;

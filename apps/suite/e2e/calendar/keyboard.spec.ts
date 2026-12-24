@@ -35,7 +35,7 @@ test("letters stay with an open menu or question instead of moving the calendar 
   await expect(page).toHaveURL(address);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
-  if (!wide(page)) await page.keyboard.press("Escape");
+  await open(page);
   await standUp(page).press("Enter");
   await details(page).getByRole("button", { name: "Delete", exact: true }).press("Enter");
   const question = page.getByRole("alertdialog", { name: "Delete recurring event" });
