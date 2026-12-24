@@ -664,6 +664,15 @@ type TransmitStep =
   | { readonly send: number; readonly resend: boolean };
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
+/** Whether a message may start a conversation the receiver does not have yet. */
+function opensConversation(msg: AnyMessage): boolean {
+  return (
+    msg.kind === "describe" ||
+    msg.kind === "invoke" ||
+    (msg.kind === "propose" && msg.body.round === 1)
+  );
+}
+
 export class ReentrantCallError extends Error {
   constructor() {
     super("re-entrant runtime call from inside a handler or adapter is not allowed");
@@ -4106,7 +4115,7 @@ export class AgentRuntime {
       const meta = { binding: hold.binding };
       this.trustRetry = { requestId, approvalId: approval.approval.id, pin };
       try {
-        return await this.receiveGuarded(hold.wire, meta, () =>
+        const result = await this.receiveGuarded(hold.wire, meta, () =>
           this.inbound.verifyIntegrity(
             hold.wire,
             meta,
@@ -4115,6 +4124,13 @@ export class AgentRuntime {
             instantBefore(this.now(), pin.expiresAt) ? key : undefined,
           ),
         );
+        // A message with a replay entry has had its answer: another decision could only
+        // return a duplicate, so the question is closed.
+        if (this.state.trustHolds[requestId] && this.state.seen[hold.message.id]) {
+          delete this.state.trustHolds[requestId];
+          this.persist();
+        }
+        return result;
       } finally {
         this.trustRetry = undefined;
       }
@@ -7253,6 +7269,14 @@ export class AgentRuntime {
         return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
       }
     }
+    // An approved retry that arrives before its conversation leaves no replay entry, so the
+    // hold and its approval still work once the opening message has been processed.
+    if (
+      (this.trustRetry || configurationDecision?.approve) &&
+      !this.state.conversations[msg.conversation] &&
+      !opensConversation(msg)
+    )
+      this.reject("protocol-violation", `no conversation for ${msg.kind}`);
     const blocked = await this.checkInboundConfiguration(
       msg,
       msgDigest,
@@ -7261,7 +7285,15 @@ export class AgentRuntime {
       { gate: this.inbound, admission, meta },
       configurationDecision,
     );
-    if (blocked) return blocked;
+    if (blocked) {
+      // The sender decision stands while the message waits for the configuration decision.
+      // Without its pin, that second approval would meet the sender hold again.
+      if (this.trustRetry && blocked.disposition === "pending-approval") {
+        this.commitTrustRetry(at);
+        this.persist();
+      }
+      return blocked;
+    }
     this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
@@ -7357,23 +7389,9 @@ export class AgentRuntime {
       disposition: outbound.disposition,
       responses: [...new Set([...recorded, ...outbound.outbound.map((o) => o.id)])],
     };
-    const retry = this.trustRetry;
     // Checkpoint the trust decision with the accepted replay result.
-    if (retry && admission.admitted && (admitted || outbound.disposition === "pending-approval")) {
-      const { kid, party, purpose, expiresAt } = retry.pin;
-      this.state.usedApprovals[retry.approvalId] = true;
-      delete this.state.trustHolds[retry.requestId];
-      this.state.trustPins.push(retry.pin);
-      this.record({
-        type: "trust-pinned",
-        requestId: retry.requestId,
-        kid,
-        party,
-        purpose,
-        expiresAt,
-        at,
-      });
-    }
+    if (admission.admitted && (admitted || outbound.disposition === "pending-approval"))
+      this.commitTrustRetry(at);
     this.persist();
     if (admitted) rememberCredentials?.();
     return this.result(outbound.disposition, {
@@ -7386,6 +7404,25 @@ export class AgentRuntime {
       ...(outbound.reason ? { reason: outbound.reason } : {}),
       ...(outbound.detail ? { detail: outbound.detail } : {}),
       ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
+    });
+  }
+
+  /** Keep the pin of the sender approval being retried, and use up that approval. */
+  private commitTrustRetry(at: string): void {
+    const retry = this.trustRetry;
+    if (!retry) return;
+    const { kid, party, purpose, expiresAt } = retry.pin;
+    this.state.usedApprovals[retry.approvalId] = true;
+    delete this.state.trustHolds[retry.requestId];
+    this.state.trustPins.push(retry.pin);
+    this.record({
+      type: "trust-pinned",
+      requestId: retry.requestId,
+      kid,
+      party,
+      purpose,
+      expiresAt,
+      at,
     });
   }
 
@@ -7821,10 +7858,7 @@ export class AgentRuntime {
     const outbound: OutboundMessage[] = [];
     const actor = msg.from.actor;
     const conv = this.state.conversations[msg.conversation];
-    const opening =
-      msg.kind === "describe" ||
-      msg.kind === "invoke" ||
-      (msg.kind === "propose" && msg.body.round === 1);
+    const opening = opensConversation(msg);
     if (
       !this.stopped &&
       configuration &&
@@ -7920,10 +7954,7 @@ export class AgentRuntime {
       this.receiveNamedApproval(msg, sender?.subject);
       return { disposition: "accepted", outbound: [] };
     }
-    const opening =
-      msg.kind === "describe" ||
-      msg.kind === "invoke" ||
-      (msg.kind === "propose" && msg.body.round === 1);
+    const opening = opensConversation(msg);
     const peerNotice =
       msg.kind === "refuse" ||
       msg.kind === "challenge" ||
