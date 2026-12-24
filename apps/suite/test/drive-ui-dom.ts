@@ -150,12 +150,13 @@ export async function click(element: Element) {
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
 }
-export async function key(element: Element, value: string, shiftKey = false) {
+export async function key(element: Element, value: string, shiftKey = false, ctrlKey = false) {
   await act(async () => {
     element.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: value,
         shiftKey,
+        ctrlKey,
         bubbles: true,
         cancelable: true,
       }),

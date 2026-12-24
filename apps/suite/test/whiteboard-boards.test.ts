@@ -704,6 +704,8 @@ describe("a board in someone else's pod", () => {
     // A lost answer to the question must not make a finished save look failed.
     served[`GET ${canvas}`] = () => new Response(null, { status: 500 });
     expect((await shared.save(board, mine)).etag).toBeNull();
+    served[`PUT ${canvas}`] = () => new Response(null, { status: 204, headers: { etag: 'W/"7"' } });
+    expect((await shared.save(board, mine)).etag).toBeNull();
     served[`PUT ${canvas}`] = () => new Response(null, { status: 412 });
     await expect(shared.save(board, emptyScene())).rejects.toMatchObject({
       code: "precondition-failed",

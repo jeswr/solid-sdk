@@ -19,7 +19,7 @@ export const TASKS_SHORTCUTS = [
   ["a", "Add a task to the same section"],
   ["v", "Move to a project"],
   ["s", "Move to a section"],
-  ["Tab", "Make a sub-task (Shift+Tab moves it back out)"],
+  ["Ctrl+]", "Make a sub-task (Ctrl+[ moves it back out)"],
   ["Alt+ArrowUp", "Move up (Alt+ArrowDown moves down)"],
   ["x", "Select the task"],
   ["Shift+ArrowDown", "Select more tasks"],

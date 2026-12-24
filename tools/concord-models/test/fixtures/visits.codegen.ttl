@@ -1,0 +1,48 @@
+# Made by @jeswr/concord-models from https://example.org/visits 0.1.0 and concord.json. Do not edit.
+# Advice beside a must about the same property is not here: https://example.org/visits#location on https://example.org/visits#Walk.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://example.org/visits/shapes#EventShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/visits#Event>;
+    sh:property [
+  sh:name "location";
+  sh:maxCount 1;
+  sh:or ([
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+] [ sh:datatype xsd:string ]);
+  sh:path <https://example.org/visits#location>
+].
+<https://example.org/visits/shapes#PlaceShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/visits#Place>.
+<https://example.org/visits/shapes#PosterShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/visits#Poster>;
+    sh:property [
+  sh:name "location";
+  sh:datatype xsd:string;
+  sh:path <https://example.org/visits#location>
+].
+<https://example.org/visits/shapes#TripShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/visits#Trip>;
+    sh:property [
+  sh:name "location";
+  sh:or ([ sh:nodeKind sh:IRI ] [ sh:datatype xsd:string ]);
+  sh:path <https://example.org/visits#location>
+].
+<https://example.org/visits/shapes#VisitShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/visits#Visit>;
+    sh:property [
+  sh:name "location";
+  sh:path <https://example.org/visits#location>;
+  sh:nodeKind sh:IRI
+].
+<https://example.org/visits/shapes#WalkShape> a sh:NodeShape;
+    sh:targetClass <https://example.org/visits#Walk>;
+    sh:property [
+  sh:name "location";
+  sh:or ([ sh:nodeKind sh:IRI ] [ sh:datatype xsd:string ]);
+  sh:path <https://example.org/visits#location>;
+  sh:minCount 1
+].

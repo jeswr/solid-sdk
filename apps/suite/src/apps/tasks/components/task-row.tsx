@@ -40,7 +40,7 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { DropContainer } from "../lib/dnd/types";
-import { formatDue, isOverdue } from "../lib/format/due";
+import { formatDue, isOverdue, rowName } from "../lib/format/due";
 import { formatTime } from "../lib/format/locale";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
@@ -293,6 +293,7 @@ export function TaskRow({
   return (
     <tr
       className="tsk-row"
+      aria-label={rowName(task, now)}
       data-tsk-row={task.url}
       data-task-url={task.url}
       data-depth={depth}
@@ -312,6 +313,21 @@ export function TaskRow({
       aria-selected={selected}
       ref={rowRef}
       onKeyDown={(event) => {
+        // Tab only ever moves on: it used to nest the task, for anyone passing through the list.
+        const outdent = event.key === "[";
+        if (
+          tree &&
+          (outdent || event.key === "]") &&
+          event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          event.target === event.currentTarget &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          if (depthPlan(outdent)) changeDepth(outdent);
+          return;
+        }
         if (
           tree &&
           event.target === event.currentTarget &&
@@ -320,11 +336,6 @@ export function TaskRow({
           !event.metaKey &&
           !event.altKey
         ) {
-          if (event.key === "Tab" && depthPlan(event.shiftKey)) {
-            event.preventDefault();
-            changeDepth(event.shiftKey);
-            return;
-          }
           if (event.key === "ArrowRight" && tree.hasChildren) {
             event.preventDefault();
             if (tree.expanded) onMove(1);

@@ -118,6 +118,8 @@ interface DraftSave {
   draft: ComposeResult;
   /** The form was closed during this save: its words are not a draft unless it fails. */
   closed?: "sent" | "returned";
+  /** The words were given back once: failing again must not offer them again. */
+  returned?: true;
   save?: TaskSave | undefined;
 }
 const parseFailure = "Couldn't interpret this task. Edit the text and try again.";
@@ -206,6 +208,8 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const preparedSave = useRef<DraftSave | undefined>(undefined);
+  /** The save on its way, which may be an earlier task's, tried again from its message. */
+  const sending = useRef<DraftSave | undefined>(undefined);
   /** The revision Enter was pressed on, while something it needs is still on its way. */
   const enteredAhead = useRef<number | undefined>(undefined);
   const requestCloseRef = useRef<() => void>(() => {});
@@ -268,14 +272,14 @@ export function Composer({
   };
   const editText = (next: string) => {
     revision.current++;
-    const sending = busyRef.current && !batch ? preparedSave.current : undefined;
-    if (sending?.typed.title === text) {
+    const sent = sending.current === preparedSave.current ? sending.current : undefined;
+    if (sent?.typed.title === text) {
       // The words on their way are replaced by the next task, which starts with nothing of theirs.
       const fresh = { ...ctx, keepText: new Set<ChipId>() };
       delete fresh.projectUrl;
       setKeepText(fresh.keepText);
-      if (description === sending.typed.description) setDescription("");
-      if (controls === sending.controls)
+      if (description === sent.typed.description) setDescription("");
+      if (controls === sent.controls)
         try {
           setControls(preferTyped(initial, parseQuickAdd("", fresh), parseQuickAdd(next, fresh)));
         } catch {
@@ -313,9 +317,14 @@ export function Composer({
   /** After a save: never away from where the next task is being written or its date chosen. */
   const returnFocus = () =>
     requestAnimationFrame(() => {
+      const title = input.current;
       const active = document.activeElement;
-      if (!active || active === document.body || active.matches('[type="submit"]'))
-        input.current?.focus();
+      if (
+        !active ||
+        active.contains(title) ||
+        (title?.form?.contains(active) && !active.matches("input, textarea"))
+      )
+        title?.focus();
     });
   const dictation = useDictation((transcript) => {
     editText([text.trimEnd(), transcript].filter(Boolean).join(" "));
@@ -344,8 +353,8 @@ export function Composer({
       setWaiting(false);
     }
     // What is on its way to the pod needs no question; if it fails, the words come back as a draft.
-    if (busyRef.current && !batch && preparedSave.current?.revision === revision.current) {
-      preparedSave.current.closed = "sent";
+    if (sending.current?.revision === revision.current) {
+      sending.current.closed = "sent";
       writeDraft(storageKey, {});
       onClose();
     } else if (text.trim() || description.trim() || batch || heldPaste) setDiscard(true);
@@ -459,8 +468,7 @@ export function Composer({
     setWaiting(false);
     if (busyRef.current) {
       // The next task, typed and entered while this one is still being saved.
-      if (preparedSave.current?.revision !== revision.current)
-        enteredAhead.current = revision.current;
+      if (sending.current?.revision !== revision.current) enteredAhead.current = revision.current;
       return;
     }
     if (preparedSave.current?.revision !== revision.current) {
@@ -519,13 +527,15 @@ export function Composer({
     // After signing out nothing more is written for the account.
     if (tasks.groupSession?.active?.() === false) return;
     if (!prepared.closed && revision.current === prepared.revision) return;
-    addReturned(unsavedKey, prepared.kept);
+    if (!prepared.returned) addReturned(unsavedKey, prepared.kept);
+    prepared.returned = true;
     if (prepared.closed) prepared.closed = "returned";
   }
   async function saveDraft(prepared: DraftSave) {
     if (busyRef.current) return;
     dictation.cancel();
     busyRef.current = true;
+    sending.current = prepared;
     setBusy(true);
     try {
       prepared.save ??= prepareSave(
@@ -549,6 +559,7 @@ export function Composer({
       returnWords(prepared);
       toast.error(error instanceof Error ? error.message : "Couldn't add task");
     } finally {
+      sending.current = undefined;
       busyRef.current = false;
       setBusy(false);
       returnFocus();
