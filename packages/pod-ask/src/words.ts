@@ -83,7 +83,6 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bmusic by\b/gu, "songs by"],
   [/^who (?:sings|sang|is singing) (?!the (?:most|best)\b)(.+?)(?=\W*$)/gu, "who is $1 by"],
   [/\bjobs(?= .*\bpriority\b)/gu, "tasks"],
-  [/^am i overdrawn\b/gu, "what is my balance"],
   [
     /\bwhere (?:are|am) (?:we|i) (?:eating|having dinner) (?=tonight|this evening)/gu,
     "where is dinner ",

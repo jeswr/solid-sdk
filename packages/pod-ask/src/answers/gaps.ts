@@ -10,6 +10,7 @@ import {
   clean,
   happening,
   isOver,
+  isOvernight,
   join,
   listed,
   placeOf,
@@ -62,6 +63,19 @@ const time = ({ start, end }: Span) =>
     ? `${clockText(start.time ?? "00:00")} to ${clockText(end.time)}`
     : clockText(start.time ?? "00:00");
 
+/** The part of a span that is on a day: a party until 01:30 takes little of the next one. */
+function clipped(span: Span, on: string): { from: string; to: string } | undefined {
+  const { start, end, lastDay } = span;
+  if (!start.time || (lastDay !== start.day && !isOvernight(span))) return undefined;
+  const from = start.day < on ? "00:00" : start.time;
+  return { from, to: !end?.time ? from : end.day > on ? "23:59" : end.time };
+}
+const timeOn = (span: Span, on: string) => {
+  const { start, end } = span;
+  if (start.day < on && end?.time) return `until ${clockText(end.time)}`;
+  return end && end.day > on ? `from ${clockText(start.time ?? "00:00")}` : time(span);
+};
+
 const FREE =
   /^(?:when(?:abouts)?|(?:what|which) (?:times?|days?|evenings?|nights?|afternoons?|mornings?)) (?:am|are|will) (?:i|we) (?:be )?(?:next |all )?(?:free|available|not busy|not doing anything)(?: (?:at|on|in|for)(?: the)?)?(?: (?:day|evenings?|nights?|afternoons?|mornings?|weekend))?$|^when (?:do|will) (?:i|we) (?:next )?have (?:any |some |a )?(?:free |spare )(?:time|moment|day|evening|afternoon|morning|hour)$|^when is my next free (?:day|evening|night|afternoon|morning|time|slot)$|^(?:do (?:i|we) have|have (?:i|we) got|is there|are there) (?:any |a |some )?(?:(?:free|spare) (?:time|days?|evenings?|nights?|slots?|hours?)|gaps?(?: in my (?:calendar|day|diary|schedule))?)$|^how much free time do (?:i|we) have$/u;
 
@@ -105,11 +119,12 @@ export const gaps: Answerer = (context) => {
         [],
         understood,
       );
-    const whole = busy.find(({ span }) => !span.start.time || span.lastDay !== span.start.day);
-    if (whole)
+    const whole = busy.filter(({ span }) => !clipped(span, from));
+    const timed = busy.filter(({ span }) => clipped(span, from));
+    if (whole[0] && !timed.length)
       return result(
         "fact",
-        `You have ${quote(titleOf(whole.entry.item), 100)} all day ${when}.`,
+        `You have ${quote(titleOf(whole[0].entry.item), 100)} all day ${when}.`,
         busy.map(({ entry }) => entry),
         understood,
       );
@@ -117,9 +132,8 @@ export const gaps: Answerer = (context) => {
     // The end of what came before, as a time of the day.
     let until = from === today && (now.time ?? "") > (start as string) ? now.time : start;
     let first = true;
-    for (const { span } of busy) {
-      const begins = span.start.time as string;
-      const ends = span.end?.time ?? begins;
+    for (const { span } of timed) {
+      const { from: begins, to: ends } = clipped(span, from) as { from: string; to: string };
       if (begins > (until as string))
         open.push(
           first
@@ -132,10 +146,10 @@ export const gaps: Answerer = (context) => {
     if ((until as string) < (end as string)) open.push(`after ${clockText(until as string)}`);
     return result(
       "list",
-      `${capital(when)}, you're free ${join(open)}. Your calendar has ${listed(
-        busy.map(({ entry, span }) => `${quote(titleOf(entry.item), 80)}, ${time(span)}`),
+      `${capital(when)}, ${open.length ? `you're free ${join(open)}` : `you have no free time${part === "day" && !period?.fromTime ? "" : " in that part of the day"}`}. Your calendar has ${listed(
+        timed.map(({ entry, span }) => `${quote(titleOf(entry.item), 80)}, ${timeOn(span, from)}`),
         6,
-      )}.`,
+      )}.${whole.length ? ` ${listed(whole.map(({ entry }) => quote(titleOf(entry.item), 80)))} ${whole.length === 1 ? "is" : "are"} there for the whole day.` : ""}`,
       busy.map(({ entry }) => entry),
       understood,
     );
@@ -161,9 +175,7 @@ export const gaps: Answerer = (context) => {
   const taking = ({ on, busy }: (typeof each)[number]) =>
     `${name(on)}, ${join(
       busy.map(({ entry, span }) =>
-        span.start.time && span.lastDay === span.start.day
-          ? time(span)
-          : `all day for ${quote(titleOf(entry.item), 60)}`,
+        clipped(span, on) ? timeOn(span, on) : `all day for ${quote(titleOf(entry.item), 60)}`,
       ),
     )}`;
   const rest = taken.length

@@ -41,7 +41,11 @@ export const expiring: Answerer = (context) => {
   const ahead = all.filter((entry) => expiry(entry) >= today);
   const limit = period?.to ?? addMonths(today, 3);
   const found = expired
-    ? gone.filter((entry) => !period?.from || expiry(entry) >= period.from)
+    ? gone.filter(
+        (entry) =>
+          (!period?.from || expiry(entry) >= period.from) &&
+          (!period?.to || expiry(entry) <= period.to),
+      )
     : ahead.filter(
         (entry) => expiry(entry) <= limit && (!period?.from || expiry(entry) >= period.from),
       );

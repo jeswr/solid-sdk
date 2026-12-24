@@ -269,18 +269,32 @@ export const refund: Answerer = (context) => {
     )
   )
     return undefined;
-  const paid = new Set(payments(corpus, false).map(({ item }) => titleOf(item).toLowerCase()));
+  const out = payments(corpus, false);
+  const paid = new Set(out.map(({ item }) => titleOf(item).toLowerCase()));
+  // Money from somebody who was paid is only a refund when it is no more than that, and later.
+  const isBack = (entry: Entry) =>
+    out.some(
+      (one) =>
+        titleOf(one.item).toLowerCase() === titleOf(entry.item).toLowerCase() &&
+        dayOf(one) <= dayOf(entry) &&
+        Math.abs(one.item.amount?.value ?? 0) >= (entry.item.amount?.value ?? 0),
+    );
   const drop = new Set(
     ["refund", "get", "receiv", "receive", "arrive", "arriv", "come", "yet", "money"].map(stem),
   );
   const terms = reading.subject.filter((term) => !drop.has(term));
   const { period } = reading;
+  // "For the shoes": what was bought says that, and the refund only names the shop.
+  const shops = !terms.length
+    ? []
+    : out.filter((one) => corpus.relevance(one, terms).all).map(({ title }) => [...title]);
+  const isFor = ({ title }: Entry) =>
+    shops.some((name) => name.length > 0 && name.every((term) => title.has(term)));
   const back = payments(corpus, true)
     .filter(
       (entry) =>
-        (paid.has(titleOf(entry.item).toLowerCase()) ||
-          /\brefund/iu.test(`${entry.item.title} ${entry.item.group ?? ""}`)) &&
-        corpus.relevance(entry, terms).all &&
+        (isBack(entry) || /\brefund/iu.test(`${entry.item.title} ${entry.item.group ?? ""}`)) &&
+        (corpus.relevance(entry, terms).all || isFor(entry)) &&
         (!period || inPeriod(entry.date, period)),
     )
     .sort(newest);
@@ -300,7 +314,7 @@ export const refund: Answerer = (context) => {
       )
     : result(
         "not-found",
-        `I found no refund${terms.length ? " for that" : ""}${period ? ` ${period.label}` : ""}: no money came in from anybody you had paid.`,
+        `I found no refund${terms.length ? " for that" : ""}${period ? ` ${period.label}` : ""}.`,
         [],
         `Money back from those you paid${during(period)}`,
       );

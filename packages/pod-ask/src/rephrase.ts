@@ -110,7 +110,7 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
       "How much did I last pay for $1?",
     ],
     [
-      "how much (?:is|are|does) (?!(?:it|that|this|they|there|left|on|in)\\b)(?:my |the |our )?(.{2,40}?)(?: cost(?: me| us)?)?",
+      "how much (?:is|are|does) (?!(?:it|that|this|they|there|left|on|in)\\b)(?!.*\\b(?:going|now|next|worth|left|due|up|down)\\b)(?:my |the |our )?(.{2,40}?)(?: cost(?: me| us)?)?",
       "How much did I last pay for $1?",
     ],
     [
@@ -201,7 +201,7 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
     ["is (.{2,60}?) (?:ok|okay|good|fine|all right|alright) for (.{2,60})", "Is $1 valid for $2?"],
     [
       "(?:is|are) (.{2,60}?) (?:training|course|certificate) (still valid|in date|up to date)",
-      "Is $1 still valid?",
+      "Is $1 certificate still valid?",
     ],
     ["who do i know (?:at|from|in) (.{2,60})", "Who works at $1?"],
     [
@@ -233,10 +233,6 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
       "Is $1 valid for $2?",
     ],
     ["is (.{2,40}?) (?:getting|gonna get|going to get) married(?: soon)?", "When is $1 wedding?"],
-    [
-      "(?:am i|are we) (?:travelling|going|flying) (?:to (.{2,30}) with .{2,40}|with .{2,40} to (.{2,30}))",
-      "Who is coming to $1$2?",
-    ],
     [
       `has ${PERSON} (?:been in touch|written|been in contact|messaged|been in touch with me)`,
       "What did $1 say last?",

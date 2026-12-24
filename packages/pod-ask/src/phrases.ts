@@ -96,12 +96,15 @@ export function whenOf(span: Span, corpus: Corpus): string {
     : `${day} at ${clockText(start.time)}`;
 }
 /** "14:00 to 15:00 “Design review”", for a list whose day is already said. */
-export function briefly(entry: Entry, span: Span, singleDay: boolean, today: string): string {
+export function briefly(entry: Entry, span: Span, singleDay: boolean, today: string, on?: string): string {
   const { start, lastDay } = span;
   const title = quote(titleOf(entry.item), 80);
   if (lastDay !== start.day && !isOvernight(span))
     return `${title} (${daySpan(start.day, lastDay, today)})`;
   if (!start.time) return title;
+  // A night shift is in the day that it ends too, but doesn't begin on it.
+  if (singleDay && on && start.day < on && span.end?.time)
+    return `${title} until ${clockText(span.end.time)}`;
   // Tickets show the time where it leaves from.
   const elsewhere = start.elsewhere && entry.item.kind === "booking";
   const zone = elsewhere ? " (your time)" : "";

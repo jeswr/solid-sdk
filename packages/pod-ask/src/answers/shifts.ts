@@ -29,7 +29,8 @@ const LONG = 4 * 60 * 60_000;
  */
 function shiftsOf(corpus: Corpus): Shift[] {
   const events = corpus.entries.filter(
-    ({ item }) => item.kind === "event" && !CANCELLED.test(item.title),
+    ({ item }) =>
+      item.kind === "event" && !CANCELLED.test(item.title) && !isOfOthers(item.title, corpus),
   );
   const groups = new Set(
     events.flatMap(({ item }) => (SHIFT.test(item.title) && item.group ? [item.group] : [])),
@@ -45,7 +46,13 @@ function shiftsOf(corpus: Corpus): Shift[] {
     )
     .sort((a, b) => a.span.start.at - b.span.start.at);
 }
-export const CANCELLED = /^\W*cancell?ed\b/iu;
+/** "Bob's late shift" is not the owner's. */
+function isOfOthers(title: string, corpus: Corpus): boolean {
+  const [, name = ""] = /^(\p{L}+)['’]s?\s/u.exec(title) ?? [];
+  return !!name && !/^(?:today|tomorrow|mother|father)$/iu.test(name) && !corpus.isOwner(name);
+}
+export const CANCELLED =
+  /^\W*(?:cancell?ed|postponed)\b|[([]\s*(?:cancell?ed|postponed)\s*[)\]]|[-–:]\s*(?:cancell?ed|postponed)\W*$/iu;
 
 const YES =
   /^(?:am|are) (?:i|we) (?:working|(?:back )?(?:at|in) work|on (?:shift|duty|call|nights|days|earlies|lates|a shift))$|^(?:do|will) (?:i|we) (?:have to |need to |have |got )?(?:work|(?:a |any )?shifts?)$|^have (?:i|we) got (?:a |any )?shifts?$/u;
@@ -62,7 +69,13 @@ export const shifts: Answerer = (context) => {
   const { corpus, reading } = context;
   if (reading.mentions.length || reading.past) return undefined;
   const { today, now } = corpus.calendar;
-  const { period, full } = reading;
+  const { full } = reading;
+  // "Am I working?" is about now.
+  const period =
+    reading.period ??
+    (/^(?:am|are) (?:i|we) (?:working|at work|in work|on shift|on duty)$/u.test(reading.text.trim())
+      ? { from: today, to: today, label: "today" }
+      : undefined);
   const which = [YES, OFF, WHICH, EDGE, REST].find((pattern) => asks(context, pattern));
   if (!which) return undefined;
   const all = shiftsOf(corpus);

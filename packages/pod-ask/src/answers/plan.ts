@@ -48,6 +48,18 @@ export const priorities: Answerer = (context) => {
       !soon.includes(entry) &&
       (!until || (entry.due && entry.due.day <= until)),
   );
+  // "Next week" is more than what is urgent now.
+  const later = until
+    ? own.filter(
+        (entry) =>
+          entry.due &&
+          entry.due.day >= (period?.from ?? today) &&
+          entry.due.day <= until &&
+          !late.includes(entry) &&
+          !soon.includes(entry) &&
+          !high.includes(entry),
+      )
+    : [];
   const undated = forgot ? own.filter(({ due }) => !due) : [];
   const understood = `Your open tasks by date and priority${during(period)}`;
   const say = (entry: Entry) =>
@@ -62,6 +74,7 @@ export const priorities: Answerer = (context) => {
     todays.length ? `Due today: ${listed(ranked(todays).map(say), 5)}.` : "",
     tomorrows.length ? `Due tomorrow: ${listed(ranked(tomorrows).map(say), 5)}.` : "",
     high.length ? `High priority after that: ${listed(high.map(dated), 4)}.` : "",
+    later.length ? `Also due ${period?.label}: ${listed(later.map(dated), 5)}.` : "",
     undated.length
       ? `With no date: ${listed(
           undated.map((entry) => quote(titleOf(entry.item), 80)),
@@ -69,7 +82,7 @@ export const priorities: Answerer = (context) => {
         )}.`
       : "",
   ].filter(Boolean);
-  const found = [...late, ...ranked(todays), ...ranked(tomorrows), ...high, ...undated];
+  const found = [...late, ...ranked(todays), ...ranked(tomorrows), ...high, ...later, ...undated];
   if (!found.length) {
     const [next] = own.filter(({ due }) => due);
     return result(
@@ -294,6 +307,18 @@ export const gifts: Answerer = (context) => {
   const { mentions } = reading;
   const isGift = /\b(?:present|gift|christmas|birthday|anniversary)\b/u.test(reading.full);
   if (!isGift && !mentions.length) return undefined;
+  // Somebody whom the pod doesn't know gets no idea that is for somebody else.
+  const [, stranger] =
+    /\b(?:get|buy|give) (?:my )?(?!(?:for|people|everyone|everybody|them|her|him|the|a|an)\b)(\p{L}+)(?: \p{L}+)?(?: (?:for|as)\b|$)|\bideas (?:do i have )?for (?:my )?(\p{L}+)$/u
+      .exec(reading.text.trim())
+      ?.filter(Boolean) ?? [];
+  if (stranger && !mentions.length && !/^(?:christmas|birthdays?|presents?)$/u.test(stranger))
+    return result(
+      "not-found",
+      `Your pod has no present ideas for ${quote(stranger, 40)}.`,
+      [],
+      `Present ideas for ${quote(stranger, 40)}`,
+    );
   const names = mentions.flatMap(({ stems }) => stems);
   const found = corpus.entries.filter(
     (entry) => isAboutGifts(entry) && (!names.length || corpus.relevance(entry, names).all),

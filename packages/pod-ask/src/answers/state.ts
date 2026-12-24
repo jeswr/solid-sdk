@@ -87,6 +87,23 @@ const DID =
 const LAST_DID =
   /^when (?:did|have) (?:i|we) (?:last )?(?:sort|order|send|sign|fix|cancel|finish|arrange|clean|water|do|change|replace) (?:out )?(?:the |my |our |a |an |some )?(.+?)(?: last)?$/u;
 
+/** What a task has to say to answer for the verb: "Book flights" says nothing of cancelling them. */
+const VERBS: readonly (readonly [RegExp, readonly string[]])[] = [
+  [/\b(?:book\w*|reserv\w*)\b/u, stemmedList("book reserve")],
+  [/\bcancel\w*\b/u, stemmedList("cancel end stop")],
+  [/\b(?:sen[dt]|gone out|go out|went out|post\w*)\b/u, stemmedList("send post mail email")],
+  [/\b(?:fix\w*|repair\w*)\b/u, stemmedList("fix repair mend")],
+  [/\b(?:order\w*|bought)\b/u, stemmedList("order buy get")],
+  [/\bsign\w*\b/u, stemmedList("sign")],
+  [/\bclean\w*\b/u, stemmedList("clean wash tidy")],
+  [/\bwater\w*\b/u, stemmedList("water")],
+  [/\bchange\w*\b/u, stemmedList("change replace swap")],
+  [/\breplace\w*\b/u, stemmedList("replace change swap")],
+];
+function stemmedList(words: string): readonly string[] {
+  return [...stemmed(words)];
+}
+
 /** "Have we booked the campsite?" and "Is the MOT done?" */
 export const state: Answerer = (context) => {
   const { corpus, reading } = context;
@@ -100,11 +117,16 @@ export const state: Answerer = (context) => {
   const match = pattern?.exec(text);
   const terms = corpus.stemsOf(match?.[1] ?? match?.[2] ?? "").filter((term) => !SMALL.has(term));
   if (!match || !terms.length) return undefined;
+  // "Has Bob finished?" is about him, and not about the task to call him.
+  const people = new Set(reading.mentions.flatMap(({ stems }) => stems));
+  if (terms.every((term) => people.has(term))) return undefined;
+  const does = VERBS.find(([verb]) => verb.test(text))?.[1];
   const { now, today } = corpus.calendar;
   const understood = `Whether ${quote(clean(match[1] ?? match[2] ?? "", 60))} is ${pattern === BOOKED ? "booked" : "done"}`;
   const tasks = having(corpus, terms, ["task"])
     .map(({ entry }) => entry)
     .filter(({ title }) => terms.every((term) => title.has(term)))
+    .filter(({ title }) => !does || does.some((verb) => title.has(verb)))
     .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   const [task, ...others] = tasks;
   if (pattern === LAST_DID) {
@@ -162,7 +184,7 @@ export const state: Answerer = (context) => {
       understood,
     );
   }
-  if (pattern === DID && thing && terms.every((term) => thing.entry.title.has(term))) {
+  if (pattern === DID && !does && thing && terms.every((term) => thing.entry.title.has(term))) {
     context.claims.all();
     return thing.span.start.at > now.at
       ? result(
@@ -242,6 +264,7 @@ const AGE =
 export const ages: Answerer = (context) => {
   const { corpus, reading } = context;
   const { full, mentions, period } = reading;
+  const { today } = corpus.calendar;
   const text = full
     .trim()
     .replace(/[\s?.!,]+$/u, "")
@@ -252,10 +275,27 @@ export const ages: Answerer = (context) => {
   const [mention, more] = mentions;
   if (more) return undefined;
   const relation = relationIn(text);
+  // "How old is Maya's car?" is not about her, and "in 2030" is another age.
+  const own = new Set([
+    ...(mention?.stems ?? []),
+    ...corpus.stemsOf(relation ?? ""),
+    ...(isDue ? corpus.stemsOf("birthday") : []),
+  ]);
+  const about = isAge
+    ? (isAge[1] ?? isAge[2] ?? isAge[3] ?? "")
+    : text.replace(/^(?:is|was) /u, "");
+  if (
+    corpus
+      .stemsOf(about.replace(/ birthday\b.*$/u, " birthday"))
+      .some((term) => !own.has(term) && !/^(?:my|our|the|s)$/u.test(term)) ||
+    (isAge && /['’]s? \S/u.test(about))
+  )
+    return undefined;
+  if (isAge && period && ((period.from ?? today) > today || (period.to ?? today) < today))
+    return undefined;
   const names = mention
     ? new Set(mention.people.map(({ name }) => corpus.person(name)?.name ?? name))
     : new Set([relation && relative(relation, corpus)].flatMap((name) => name || []));
-  const { today } = corpus.calendar;
   const people = corpus.entries.flatMap(({ item }) => {
     const born = names.has(corpus.person(item.title)?.name ?? "")
       ? corpus.calendar.read(fact(item, "birthday")?.value)?.day
@@ -269,7 +309,9 @@ export const ages: Answerer = (context) => {
   const name = clean(one.item.title, 80);
   const year = Number(today.slice(0, 4));
   const had = today.slice(5) >= born.slice(5);
-  const next = `${year + Number(had && today.slice(5) !== born.slice(5))}${born.slice(4)}`;
+  const following = year + Number(had && today.slice(5) !== born.slice(5));
+  const isLeap = following % 4 === 0 && (following % 100 !== 0 || following % 400 === 0);
+  const next = `${following}${!isLeap && born.endsWith("-02-29") ? "-03-01" : born.slice(4)}`;
   const age = year - Number(born.slice(0, 4)) - Number(!had);
   const turns = Number(next.slice(0, 4)) - Number(born.slice(0, 4));
   const entry = corpus.entryOf(one.item) as Entry;
@@ -315,7 +357,11 @@ const RELATIONS: Record<string, string> = {
   grandad: "grandad|grandpa|grandfather",
   boss: "boss|line manager",
 };
-const RELATION = new RegExp(`\\b(${Object.values(RELATIONS).join("|")})\\b`, "u");
+/** Not "Theo's mum" or "her mum", who is somebody else's. */
+const RELATION = new RegExp(
+  `(?<!['’]s? |\\b(?:her|his|their) )\\b(${Object.values(RELATIONS).join("|")})\\b`,
+  "u",
+);
 /** "mum", in a question that names nobody. */
 export const relationIn = (text: string): string | undefined => RELATION.exec(text)?.[1];
 /** The one contact whose note begins with this: "Mum. Type 2 diabetes." or "My sister." */
@@ -323,7 +369,7 @@ export function relative(relation: string, corpus: Corpus): string | undefined {
   const words = Object.values(RELATIONS).find((one) => one.split("|").includes(relation));
   if (!words) return undefined;
   const says = new RegExp(
-    `^(?:my )?(?:(?:big|little|older|younger|twin|step|half) )?(?:${words})\\b(?!['’])`,
+    `^(?:my )?(?:(?:big|little|older|younger|twin|step|half) )?(?:${words})(?=$|\\s*[.,;:!(\\n–-]| and )`,
     "iu",
   );
   const found = corpus.entries.filter(

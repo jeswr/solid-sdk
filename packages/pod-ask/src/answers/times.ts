@@ -1266,7 +1266,7 @@ export const agenda: Answerer = (context) => {
   const week = !!period.from && !!period.to && daysBetween(period.from, period.to) < 7;
   const dayName = (text: string) =>
     week ? text.replace(/\((\w+day) \d{1,2} \p{L}+(, [\d:]{5})?\)$/u, "($1$2)") : text;
-  const parts = shown.map(({ entry, span }) => dayName(briefly(entry, span, single, today)));
+  const parts = shown.map(({ entry, span }) => dayName(briefly(entry, span, single, today, period.from)));
   if (shown.length) {
     const was = past || (period.to !== undefined && period.to < today);
     const lead = free ? "Not completely free: you have " : was ? "You had " : "You have ";
@@ -1284,9 +1284,9 @@ export const agenda: Answerer = (context) => {
     /^(?:am|are) (?:i|we)\b/u.test(full)
   ) {
     const names = attending(only.entry, corpus);
-    if (names.length) text.push(`It is down for ${listed(names)}.`);
-    else if (only.entry.item.people?.some((name) => corpus.isOwner(name)))
-      text.push("It is down for you.");
+    const mine = only.entry.item.people?.some((name) => corpus.isOwner(name));
+    if (names.length || mine)
+      text.push(`It is down for ${listed([...(mine ? ["you"] : []), ...names])}.`);
   }
   if (tasks.length)
     text.push(

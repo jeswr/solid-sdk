@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The music that was played: what, by whom, how often and when. */
-import { type Moment, onDay } from "../calendar.js";
+import { clockText, type Moment, onDay } from "../calendar.js";
 import { type Corpus, type Entry, fact } from "../corpus.js";
 import type { Period } from "../period.js";
 import { amountOf, capital, clean, listed, quote, result, timesText, titleOf } from "../phrases.js";
@@ -41,7 +41,7 @@ function ranked(plays: readonly Heard[], key: (entry: Entry) => string) {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 const when = ({ day, time }: Moment, today: string) =>
-  `${onDay(day, today)}${time ? ` at ${time}` : ""}`;
+  `${onDay(day, today)}${time ? ` at ${clockText(time)}` : ""}`;
 
 const RECENT =
   /^what (?:music |songs? )?(?:have i been|was i|am i|did i|have i) (?:listening to|playing|listen to|listened to|play|played|hear|heard)(?: (?:recently|lately))?$|^what (?:music|songs?) (?:have i|did i) (?:listen(?:ed)? to|play(?:ed)?)(?: (?:recently|lately))?$|^(?:my )?(?:listening|play) history$/u;
@@ -68,6 +68,8 @@ export const songs: Answerer = (context) => {
       text,
     );
   if (!match) return undefined;
+  // "Who is Carol?" is about her, and not about a song of that name.
+  if (/^who is /u.test(text) && !/ by$/u.test(text) && reading.mentions.length) return undefined;
   const isPlaylist = text.endsWith("playlist");
   const terms = corpus.stemsOf(match[1] ?? "");
   const found = corpus.entries.filter(
@@ -181,6 +183,12 @@ export const listening: Answerer = (context) => {
   const songs = new Set(
     having(corpus, terms, ["media"])
       .filter(({ entry }) => entry.item.plays)
+      // "Tennis" is not the song "Tennis Court".
+      .filter(
+        ({ entry }) =>
+          entry.title.size <= terms.length ||
+          corpus.stemsOf(by(entry) ?? "").every((term) => terms.includes(term)),
+      )
       .map(({ entry }) => entry),
   );
   if (!songs.size || !asks(context, WHEN)) return undefined;

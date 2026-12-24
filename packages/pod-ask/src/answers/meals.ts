@@ -139,7 +139,7 @@ export const ingredients: Answerer = (context) => {
   context.claims.all();
   return result(
     "list",
-    `The recipe ${quote(titleOf(recipe.item), 80)} needs ${clean(list, 700).replaceAll(":; ", ": ")}. I can't tell what you already have.`,
+    `The recipe ${quote(titleOf(recipe.item), 80)} needs ${quote(clean(list, 700).replaceAll(":; ", ": "), 700)}. I can't tell what you already have.`,
     [recipe],
     "The ingredients of a recipe",
   );
@@ -288,14 +288,18 @@ export const cooking: Answerer = (context) => {
     const wanted = corpus.stemsOf(what);
     if (!list || !wanted.length) return undefined;
     context.claims.all();
-    const line = list
+    const lines = list
       .split("; ")
-      .find((one) => wanted.every((term) => corpus.stemsOf(one).includes(term)));
+      .filter((one) => wanted.every((term) => corpus.stemsOf(one).includes(term)));
+    // "Gluten-free flour" has the word and not the thing.
+    const line = lines.find((one) => !/\bfree\b|\bno\b|\bwithout\b/iu.test(one));
     return result(
       "fact",
-      line
-        ? `Yes: ${quote(line, 100)} is in the ingredients of ${name}.`
-        : `The ingredients of ${name} don't mention ${quote(what, 40)}. I only compare words, so check the list if it matters.`,
+      !line && lines[0]
+        ? `The ingredients of ${name} have ${quote(lines[0], 100)}, and nothing else with ${quote(what, 40)}. I only compare words, so check the list if it matters.`
+        : line
+          ? `Yes: ${quote(line, 100)} is in the ingredients of ${name}.`
+          : `The ingredients of ${name} don't mention ${quote(what, 40)}. I only compare words, so check the list if it matters.`,
       [recipe],
       "The ingredients of a recipe",
     );

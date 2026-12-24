@@ -40,7 +40,7 @@ import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./
 import { newestOne, whereIs, worked } from "./answers/recent.js";
 import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
-import { shifts } from "./answers/shifts.js";
+import { CANCELLED, shifts } from "./answers/shifts.js";
 import { ages, isOn, state, toRing, whoDoes } from "./answers/state.js";
 import { symptoms } from "./answers/symptoms.js";
 import { contents, excerpt, guide, pointer } from "./answers/text.js";
@@ -62,7 +62,7 @@ import {
 } from "./answers/times.js";
 import { trends } from "./answers/trends.js";
 import { expiring, inWallet } from "./answers/wallet.js";
-import { Calendar, daysBetween, writingIn } from "./calendar.js";
+import { Calendar, daysBetween, onDay, writingIn } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
 import { DOES, followingShape, swapped, written } from "./following.js";
@@ -201,6 +201,40 @@ function corpusOf(items: readonly PodItem[], options: AnswerOptions): Corpus {
   return corpus;
 }
 
+/** What is cancelled is not on, whatever is asked about it. */
+function standing(
+  question: string,
+  corpus: Corpus,
+  answerFrom: (corpus: Corpus) => PodAnswer,
+): PodAnswer {
+  const all = answerFrom(corpus);
+  const isOff = (item: PodItem) =>
+    ["event", "booking", "trip"].includes(item.kind) && CANCELLED.test(item.title);
+  const off = all.sources.filter(isOff);
+  if (!off.length || /\bcancel|\bcalled off\b|\bpostpone|\bmoved\b/iu.test(question)) return all;
+  const others = corpus.entries.flatMap(({ item }) => (isOff(item) ? [] : [item]));
+  const rest = answerFrom(new Corpus(others, corpus.calendar, corpus.owner));
+  const { today } = corpus.calendar;
+  const notes = off.slice(0, 3).map((item) => {
+    const spans = corpus.entryOf(item)?.spans ?? [];
+    const span = spans.find((one) => !isOver(one, corpus)) ?? spans.at(-1);
+    const word = /postponed/iu.test(item.title) ? "postponed" : "cancelled";
+    const name = clean(item.title, 160)
+      .replace(CANCELLED, "")
+      .replace(/^[\s:–-]+|[\s:–-]+$/gu, "");
+    return `${quote(name || item.title, 80)}${span ? ` ${onDay(span.start.day, today)}` : ""} is ${word}.`;
+  });
+  const says = isClear(rest) && !CLUELESS.test(rest.text) && !UNKNOWN.test(rest.text);
+  return says
+    ? { ...rest, text: `${rest.text} ${notes.join(" ")}`, sources: [...rest.sources, ...off] }
+    : {
+        kind: "fact",
+        text: notes.join(" "),
+        sources: off,
+        ...(all.understood ? { understood: all.understood } : {}),
+      };
+}
+
 /** An answer that says nothing about the pod, so what comes nearest is worth showing instead. */
 const CLUELESS = /^(?:I couldn't find an answer|I didn't understand)/u;
 
@@ -213,13 +247,15 @@ export function answerQuestion(
   return writingIn(options.locale, () => {
     const after =
       options.after && (plainly(tidied(options.after), corpus)?.question ?? options.after);
-    const found =
-      following(question, after, corpus) ??
-      unnamed(question, corpus) ??
-      pointed(question, after, solve(question, corpus), corpus);
-    const answer = CLUELESS.test(found.text)
-      ? (pointer(corpus, read(tidied(question), corpus)) ?? found)
-      : found;
+    const answer = standing(question, corpus, (from) => {
+      const found =
+        following(question, after, from) ??
+        unnamed(question, from) ??
+        pointed(question, after, solve(question, from), from);
+      return CLUELESS.test(found.text)
+        ? (pointer(from, read(tidied(question), from)) ?? found)
+        : found;
+    });
     const followUps = follow(answer, answer.asked ?? question, corpus);
     return followUps.length ? { ...answer, followUps } : answer;
   });
@@ -397,6 +433,24 @@ function settle(asked: string, corpus: Corpus): PodAnswer {
 
 /** "Where did me and Carol stay?" is what "we" did, with somebody that has to be there. */
 function together(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const going =
+    /^(?:am i|are we) (?:travelling|going|flying) (?:to (?<to>.{2,30}) with (?<who>\p{L}+)|with (?<whom>\p{L}+) to (?<place>.{2,30}))\W*$/iu.exec(
+      asked,
+    )?.groups;
+  if (going) {
+    const name = going.who ?? going.whom ?? "";
+    const answer = solveOne(`Who is coming to ${going.to ?? going.place}?`, corpus);
+    if (!isFound(answer)) return undefined;
+    const coming = answer.sources.some(({ people }) =>
+      people?.some((one) => stems(one).includes(stem(fold(name)))),
+    );
+    return {
+      ...answer,
+      text: coming
+        ? `Yes. ${answer.text}`
+        : `${answer.text} It doesn't name ${clean(corpus.person(name)?.name.split(" ")[0] ?? name, 40)}.`,
+    };
+  }
   const [pair, after, before] =
     /\b(?:(?:me|i) and (\p{L}+)|(\p{L}+) and (?:me|i))\b/iu.exec(asked) ?? [];
   const name = after ?? before;

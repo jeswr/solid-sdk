@@ -16,7 +16,7 @@ const cannot = (text: string): PodAnswer => plain(`I can't tell: ${text}`, "not-
 
 const ABOUT: readonly (readonly [RegExp, string])[] = [
   [
-    /^(?:what|which)(?: kinds? of| sorts? of)?(?: things| questions)? (?:can|could|do|should) (?:you|i|this)(?: (?:do|answer|ask|help(?: me)?(?: with)?|know))+(?: (?:you|here|about))?$|^how (?:does this|do you|does ask|do i use this|does it) ?(?:work)?$|^help(?: me)?$|^what (?:is|does) (?:this|ask)(?: (?:for|do))?$|^how can you help(?: me)?$/u,
+    /^(?:what|which)(?: kinds? of| sorts? of)?(?: things| questions)? (?:can|could|do (?!i do\b)|should (?!i\b))(?: ?)(?:you|i|this)(?: (?:do|answer|ask|help(?: me)?(?: with)?|know))+(?: (?:you|here|about))?$|^how (?:does this|do you|does ask|do i use this|does it) ?(?:work)?$|^help(?: me)?$|^what (?:is|does) (?:this|ask)(?: (?:for|do))?$|^how can you help(?: me)?$/u,
     "I answer questions from what is in your pod: your calendar, tasks, messages, notes, files, trips, money, health and more. Try “What is on this week?”, “Who do I need to reply to?” or “How much did I spend on groceries last month?” I only read. To change something, open the app it is in.",
   ],
   [
@@ -41,6 +41,9 @@ const ONLINE =
 export const aboutAsk: Answerer = (context) => {
   const { corpus, reading } = context;
   const { now, today } = corpus.calendar;
+  // Something in the pod that has every word of the question may well answer it.
+  const saysIt = (entry: Entry) =>
+    reading.terms.length > 1 && corpus.relevance(entry, reading.terms).all;
   for (const [pattern, text] of ABOUT)
     if (!reading.mentions.length && !reading.period && asks(context, pattern)) return plain(text);
   // "Now" and "today" are the time words of these.
@@ -53,6 +56,8 @@ export const aboutAsk: Answerer = (context) => {
     )
   )
     return plain(`It is ${clockText(now.time ?? "00:00")}, ${longDay(today, today)}.`);
+  if (bare && asks(context, /^what year is it$|^what is the year$/u))
+    return { ...plain(`It is ${today.slice(0, 4)}.`), understood: "The year" };
   if (
     bare &&
     asks(
@@ -62,8 +67,15 @@ export const aboutAsk: Answerer = (context) => {
   )
     return { ...plain(`Today is ${longDay(today, today)}.`), understood: "The date" };
   if (!reading.mentions.length && asks(context, WEATHER))
-    return cannot("I only read your pod, and it doesn't have the weather.");
-  if (!reading.mentions.length && asks(context, ONLINE))
+    // A journal keeps the weather of the days that it is about, and a boiler has a temperature too.
+    return reading.past || corpus.entries.some((entry) => saysIt(entry))
+      ? undefined
+      : cannot("I only read your pod, and it doesn't have the weather.");
+  if (
+    !reading.mentions.length &&
+    !corpus.entries.some((entry) => saysIt(entry)) &&
+    asks(context, ONLINE)
+  )
     return cannot("I only answer from what is in your pod, and I don't look things up online.");
   return undefined;
 };
@@ -100,6 +112,12 @@ export const command: Answerer = (context) => {
   if (!COMMAND.test(full) || /^(?:can|could|will|would) (?:you )?.*\bwhat\b/u.test(full))
     return undefined;
   // "Open tasks" and "open day" are things, and so is "email to Bram".
+  if (
+    /^(?:phone|text|email|invite|call|cancel|print|share|message|book|play) (?:bills?|messages?|calls?|notes?|lists?|dates?|polic(?:y|ies)|shops?|contracts?|history|of|fees?|addresses|club|centre)\b/u.test(
+      full,
+    )
+  )
+    return undefined;
   if (/^open (?:tasks?|todos?|day|questions?|issues?|items?|chores?)\b/u.test(full))
     return undefined;
   claims.all();
