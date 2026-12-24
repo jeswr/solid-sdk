@@ -4,6 +4,7 @@ import { NS } from "@jeswr/suite-vocab";
 import { Store as N3Store, Parser } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { health } from "../src/apps/ask/lib/items/health";
+import { PodSource } from "../src/apps/ask/lib/items/source";
 import {
   type ImportProgress,
   importHealth,
@@ -123,11 +124,14 @@ describe("importing the same Apple Health file again", () => {
     await deleteReadings(store, [await one()]);
     const { document } = await store.read("observations/2026-11.ttl");
     expect([...document.observations]).toHaveLength(2);
-    const asked = health({
-      documents: [{ url: NOVEMBER, dataset: document }],
-      now: new Date("2026-11-05T12:00:00Z"),
-      timeZone: "Europe/London",
-    } as unknown as Parameters<typeof health>[0]);
+    const asked = health(
+      new PodSource(
+        [{ url: NOVEMBER, dataset: document }],
+        { name: "Alice", webId: OWNER, storageUrl: ROOT },
+        new Date("2026-11-05T12:00:00Z"),
+        "Europe/London",
+      ),
+    );
     expect(asked.map(({ title }) => title)).toEqual(["Blood pressure"]);
     const session = { fetch: pod.fetch, storageUrl: ROOT, webId: OWNER };
     const compared = await readHealthMeasurements(session as never, YEAR);
