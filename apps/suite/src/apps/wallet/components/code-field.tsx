@@ -110,6 +110,36 @@ export function CodeField({
     setSaid("Code removed.");
     refocus();
   }
+  const kindPicker = (
+    <div>
+      <Label htmlFor={`${prefix}-kind`}>Kind of code</Label>
+      <select
+        id={`${prefix}-kind`}
+        value={parsed?.kind ?? ""}
+        onChange={(event) => {
+          const kind = event.target.value as CodeKind;
+          setProblem("");
+          setSaid("");
+          setCode(
+            parsed ? formatCode({ kind, content: parsed.content }) : codeOfNumber(kind, number),
+          );
+          // The list moves out of its fold, so the keyboard carries on from here.
+          if (!parsed) refocus();
+        }}
+      >
+        {!parsed && (
+          <option value="" disabled>
+            {code ? "Not known" : "Choose it yourself"}
+          </option>
+        )}
+        {CODE_KINDS.map((kind) => (
+          <option key={kind} value={kind}>
+            {CODE_RULES[kind].label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
   const photoButton = (icon: ReactNode, text: string, capture?: "environment") => (
     <label className="wallet-file" data-busy={busy || undefined}>
       {icon} {text}
@@ -126,11 +156,6 @@ export function CodeField({
       />
     </label>
   );
-  const kinds = CODE_KINDS.map((kind) => (
-    <option key={kind} value={kind}>
-      {CODE_RULES[kind].label}
-    </option>
-  ));
   // A text box would drop the line breaks some codes hold.
   const editable = parsed && !/\p{Cc}/u.test(parsed.content);
   return (
@@ -208,30 +233,14 @@ export function CodeField({
               </Button>
             )}
           </div>
-          <div>
-            <Label htmlFor={`${prefix}-kind`}>Kind of code</Label>
-            <select
-              id={`${prefix}-kind`}
-              value={parsed?.kind ?? ""}
-              onChange={(event) => {
-                const kind = event.target.value as CodeKind;
-                setProblem("");
-                setSaid("");
-                setCode(
-                  parsed
-                    ? formatCode({ kind, content: parsed.content })
-                    : codeOfNumber(kind, number),
-                );
-              }}
-            >
-              {!parsed && (
-                <option value="" disabled>
-                  {code ? "Not known" : "Choose it yourself"}
-                </option>
-              )}
-              {kinds}
-            </select>
-          </div>
+          {parsed ? (
+            kindPicker
+          ) : (
+            <details>
+              <summary>Set the code by hand</summary>
+              {kindPicker}
+            </details>
+          )}
         </>
       )}
       <p role="status" className={busy ? "wallet-muted" : "wallet-sr"}>

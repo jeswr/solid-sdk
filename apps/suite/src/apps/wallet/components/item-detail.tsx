@@ -11,13 +11,23 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
-import { Copy, Eye, EyeOff, Pencil, ScanBarcode, Trash2, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import {
+  Copy,
+  Eye,
+  EyeOff,
+  Maximize2,
+  Pencil,
+  ScanBarcode,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
 import { useWallet } from "../state/wallet-context";
 import { AttachedFile } from "./attached-file";
+import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
 import { CardFace } from "./card-face";
 import { useCodesOffline } from "./code-symbol";
 import { CredentialSection } from "./credential-check";
@@ -29,23 +39,33 @@ export function ItemDetail({
   item,
   close,
   edit,
+  renew,
   remove,
   show,
   onChecked,
   focusCard,
+  edited,
 }: {
   item: WalletRecord & CodedItem;
   close: () => void;
   edit: () => void;
+  /** Opens the form for the card that takes this one's place. */
+  renew: () => void;
   remove: () => void;
   show: () => void;
   onChecked: (state: CredentialCheck["state"]) => void;
   focusCard: () => void;
+  /** Back from the form, so the keyboard carries on from Edit. */
+  edited?: boolean;
 }) {
   const { snapshot } = useWallet();
   const { online, reason } = usePodAccess();
   const type = cardType(item);
   useCodesOffline(!!item.code);
+  const { own, made } = useCardCode(item);
+  const scans = showsCode(item) && (!!own || !!made?.ok);
+  useWakeLock(scans);
+  const editButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
   const locked = snapshot.busy.includes(item.url);
   const now = new Date();
@@ -63,6 +83,11 @@ export function ItemDetail({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
         className="wallet-dialog"
+        onOpenAutoFocus={(event) => {
+          if (!edited || !editButton.current) return;
+          event.preventDefault();
+          editButton.current.focus();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           focusCard();
@@ -71,6 +96,11 @@ export function ItemDetail({
         <DialogTitle>{item.name}</DialogTitle>
         <DialogDescription className="wallet-sr">{type.label}</DialogDescription>
         <div className="wallet-detail">
+          {scans && (
+            <div className="wallet-detail-code">
+              <CardCodeView item={item} own={own} made={made} />
+            </div>
+          )}
           <CardFace type={type} size="large">
             {item.identifier && (
               <div className="wallet-face-number">
@@ -92,7 +122,11 @@ export function ItemDetail({
           <div className="wallet-row wallet-card-actions">
             {(item.identifier || item.file || item.code) && (
               <Button onClick={show}>
-                <ScanBarcode aria-hidden="true" />
+                {showsCode(item) ? (
+                  <ScanBarcode aria-hidden="true" />
+                ) : (
+                  <Maximize2 aria-hidden="true" />
+                )}
                 {item.code && showsCode(item)
                   ? "Show code"
                   : showsCode(item)
@@ -134,6 +168,11 @@ export function ItemDetail({
                   alert === "soon" &&
                   " Some countries ask for six months left on a passport."}
               </span>
+              <OnlineGate online={online} reason={reason}>
+                <Button variant="outline" size="sm" onClick={renew} disabled={locked}>
+                  Enter the new one
+                </Button>
+              </OnlineGate>
             </p>
           )}
           {item.credential && (
@@ -155,7 +194,7 @@ export function ItemDetail({
           {item.file && <AttachedFile item={item} />}
           <OnlineGate online={online} reason={reason}>
             <fieldset className="wallet-row wallet-detail-foot">
-              <Button variant="outline" onClick={edit} disabled={locked}>
+              <Button ref={editButton} variant="outline" onClick={edit} disabled={locked}>
                 <Pencil aria-hidden="true" /> Edit
               </Button>
               {item.expires && !type.dated && (

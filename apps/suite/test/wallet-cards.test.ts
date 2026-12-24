@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { ITEM_KINDS, type WalletItemData } from "@jeswr/solid-wallet";
 import { expect, it, vi } from "vitest";
+import { arrangeCards } from "@/apps/wallet/lib/arrange";
 import {
   CARD_TYPES,
   type CardType,
@@ -70,6 +71,8 @@ it("names an unnamed card from who issued it, without repeating a word", () => {
   expect(defaultName(type("library"), "Merewick library")).toBe("Merewick library card");
   expect(defaultName(type("insurance"), "Fern Insurance")).toBe("Fern Insurance");
   expect(defaultName(type("passport"), "")).toBe("Passport");
+  expect(defaultName(type("ticket"), "Old Hall")).toBe("Old Hall ticket");
+  expect(defaultName(type("ticket"), "")).toBe("Ticket");
   expect(defaultName(type("other"), "Bike shed")).toBe("Bike shed");
   expect(defaultName(type("other"), "")).toBe("Card");
 });
@@ -90,6 +93,38 @@ it("puts favourites first, then keeps like with like", () => {
     { group: "id", count: 1 },
     { group: "memberships", count: 3 },
   ]);
+});
+it("puts today's ticket first, the next ones soonest first, and those that are over apart", () => {
+  const now = new Date("2026-12-24T12:00:00Z");
+  const ticket = (name: string, on?: string, favourite = false) =>
+    card({ name, kind: "ticket", favourite, ...(on && { expires: day(on) }) });
+  const { cards, past } = arrangeCards(
+    [
+      ticket("A play in spring", "2027-04-01"),
+      ticket("Undated B"),
+      ticket("Undated A"),
+      ticket("Long ago", "2025-03-03", true),
+      ticket("Night train", "2026-12-23"),
+      ticket("Tuesday", "2026-12-22"),
+      ticket("Concert", "2026-12-24"),
+      ticket("Ferry", "2026-12-30"),
+      card({ name: "Gym", kind: "membership", favourite: true }),
+      // A card that ran out is not a ticket: it still needs renewing.
+      card({ name: "Old passport", kind: "passport", expires: day("2020-01-01") }),
+    ],
+    now,
+  );
+  expect(cards.map(({ name }) => name)).toEqual([
+    "Concert",
+    "Gym",
+    "Old passport",
+    "Night train",
+    "Ferry",
+    "A play in spring",
+    "Undated A",
+    "Undated B",
+  ]);
+  expect(past.map(({ name }) => name)).toEqual(["Tuesday", "Long ago"]);
 });
 it("finds cards by any word in their details or by what they are", () => {
   const items = [

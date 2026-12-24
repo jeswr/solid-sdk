@@ -5,7 +5,7 @@
 // @vitest-environment jsdom
 import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { Toaster } from "@jeswr/suite-ui";
-import { act, useSyncExternalStore } from "react";
+import { act, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CodeSymbol } from "@/apps/wallet/components/code-symbol";
@@ -13,6 +13,7 @@ import { ItemDetail } from "@/apps/wallet/components/item-detail";
 import { ItemForm } from "@/apps/wallet/components/item-form";
 import { ShowMode } from "@/apps/wallet/components/show-mode";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
+import { type SidebarCards, WalletSidebar } from "@/apps/wallet/components/wallet-sidebar";
 import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
 import { drawCode, type Found, readCode } from "@/apps/wallet/lib/code-engine";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
@@ -479,6 +480,7 @@ it("offers no renewal reminder for a ticket", async () => {
   const props = {
     close: vi.fn(),
     edit: vi.fn(),
+    renew: vi.fn(),
     remove: vi.fn(),
     show: vi.fn(),
     onChecked: vi.fn(),
@@ -861,6 +863,7 @@ it("names the open card's button after what it shows", async () => {
   const props = {
     close: vi.fn(),
     edit: vi.fn(),
+    renew: vi.fn(),
     remove: vi.fn(),
     show: vi.fn(),
     onChecked: vi.fn(),
@@ -875,4 +878,256 @@ it("names the open card's button after what it shows", async () => {
   expect(button("Show code")).toBeTruthy();
   await detail({ kind: "membership" });
   expect(button("Show barcode")).toBeTruthy();
+});
+
+/** Everything a person walks through in Wallet. */
+const cardOf = (file: string, extra: Partial<WalletRecord> & { code?: string }): WalletRecord => ({
+  ...passport,
+  url: `https://pod.example/wallet/${file}.ttl`,
+  ...extra,
+});
+async function holding(...items: WalletRecord[]) {
+  vi.mocked(state.repository.list).mockResolvedValue(items);
+  await state.refresh();
+  await act(async () => root.render(<Page />));
+}
+const day = (days: number) => new Date(Date.now() + days * 86_400_000);
+const listed = () =>
+  [...container.querySelectorAll("article h2")].map((element) => element.textContent);
+const focused = () => document.activeElement?.textContent;
+
+// It used to stay among the cards, with a Show button, for ever.
+it("folds away a ticket that is over, and shows it when it is searched for", async () => {
+  await holding(
+    cardOf("old", { name: "Old play", kind: "ticket", expires: day(-30) }),
+    cardOf("gym", { name: "Gym", kind: "membership", expires: day(400) }),
+  );
+  const past = () => document.querySelector<HTMLDetailsElement>(".wallet-past");
+  expect(listed()).toEqual(["Gym", "Old play"]);
+  expect(past()?.querySelector("summary")?.textContent).toBe("Past tickets (1)");
+  expect(past()?.open).toBe(false);
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=play"));
+  expect(listed()).toEqual(["Old play"]);
+  expect(past()?.open).toBe(true);
+});
+// Focus used to fall to the page's body.
+it("moves the keyboard to the next card after a delete, to the card after Undo, and at last to New card", async () => {
+  await holding(
+    cardOf("a", { name: "Aquarium", kind: "membership" }),
+    cardOf("b", { name: "Books", kind: "membership" }),
+    cardOf("c", { name: "Cinema", kind: "membership" }),
+  );
+  await press("Books");
+  await press("Delete");
+  await vi.waitFor(() => expect(focused()).toBe("Cinema"));
+  await says("Deleted “Books”");
+  await press("Undo");
+  await vi.waitFor(() => expect(focused()).toBe("Books"));
+  for (const [name, next] of [
+    ["Cinema", "Books"],
+    ["Books", "Aquarium"],
+    ["Aquarium", "New card"],
+  ] as const) {
+    await press(name);
+    await press("Delete");
+    await vi.waitFor(() => expect(focused()?.trim()).toBe(next));
+  }
+});
+it("carries the keyboard on from Edit when the form closes, and from the new card once it is added", async () => {
+  await holding(passport);
+  await press(passport.name);
+  await press("Edit");
+  await press("Cancel");
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("Edit"));
+  await press("Close");
+  await vi.waitFor(() => expect(focused()).toBe(passport.name));
+  const gym = cardOf("gym", { name: "Gym", kind: "membership" });
+  state.repository.save = vi.fn(async () => gym);
+  await press("New card");
+  await press("Close");
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("New card"));
+  await act(async () => {
+    window.history.pushState({ walletLayer: true }, "", "/wallet?view=new&type=membership");
+  });
+  await fill("Name for this card", "Gym");
+  await press("Add to wallet");
+  await vi.waitFor(() => expect(focused()).toBe("Gym"));
+});
+it("starts in the first box with a mouse and keyboard, and leaves a phone's keys down", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  expect(document.activeElement?.getAttribute("role")).toBe("dialog");
+  await act(async () => root.render(null));
+  const before = window.matchMedia;
+  window.matchMedia = ((media: string) => ({
+    ...before(media),
+    matches: media === "(pointer: fine)",
+  })) as typeof window.matchMedia;
+  try {
+    await act(async () => root.render(<ItemForm key="mouse" close={vi.fn()} />));
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".wallet-picker button")]
+        .find((element) => element.textContent?.startsWith("Loyalty card"))
+        ?.click(),
+    );
+    expect(document.activeElement).toBe(field("Card number"));
+  } finally {
+    window.matchMedia = before;
+  }
+});
+// A second press while the code was being looked at used to add the card twice.
+it("adds one card however often Add is pressed", async () => {
+  serveZxing();
+  const save = vi
+    .spyOn(state, "save")
+    .mockImplementation(() => new Promise<WalletRecord>(() => {}));
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await choosePhoto("From a photo", { state: "found", code: "barcodeEAN:2633005550195" });
+  await drawn("EAN barcode");
+  await act(async () => {
+    button("Add to wallet").click();
+    button("Add to wallet").click();
+  });
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  await act(async () => {});
+  expect(save).toHaveBeenCalledOnce();
+});
+it("puts a new card in the place of the old one, and asks for its date", async () => {
+  const old = cardOf("cover", {
+    name: "Travel cover",
+    kind: "insurance",
+    identifier: "FF-731",
+    notes: "Helpline",
+    favourite: true,
+    validFrom: day(-400),
+    expires: day(-3),
+  });
+  await holding(old);
+  const save = vi.spyOn(state, "save").mockResolvedValue(old);
+  await press("Travel cover");
+  await press("Enter the new one");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Renew Travel cover");
+  expect(field("Expires").value).toBe("");
+  expect(field("Valid from").value).toBe("");
+  expect(field("Policy number").value).toBe("FF-731");
+  expect(leavingNeedsWarning()).toBe(false);
+  await press("Save changes");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector(".wallet-form > [role=alert]")?.textContent).toContain(
+    "Enter the new expiry date",
+  );
+  await press("1 year");
+  await press("Save changes");
+  expect(save.mock.calls[0]?.[1]).toBe(old);
+  expect(savedCard(save)).toMatchObject({
+    name: "Travel cover",
+    notes: "Helpline",
+    favourite: true,
+    validFrom: undefined,
+  });
+  expect(Number(savedCard(save).expires)).toBeGreaterThan(Date.now());
+});
+// There was no way to take an old scan off a card, only to replace it.
+it("takes the attached photo off a card", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  const scanned = { ...passport, file: "https://pod.example/wallet/files/scan.jpg" };
+  await act(async () => root.render(<ItemForm item={scanned} close={vi.fn()} />));
+  await fill("Notes", "Kept");
+  await press("Save changes");
+  expect(savedCard(save).file).toBe(scanned.file);
+  await act(async () => root.render(<ItemForm key="again" item={scanned} close={vi.fn()} />));
+  await press("Remove");
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Save changes");
+  expect(savedCard(save).file).toBeUndefined();
+});
+it("has the code on the open card, so one press anywhere on a card is enough at a till", async () => {
+  await holding(cardOf("gym", { name: "Gym", kind: "membership", identifier: "GYM108" }), passport);
+  await press("Gym");
+  expect(document.querySelector('[role="dialog"] svg[role=img]')?.getAttribute("aria-label")).toBe(
+    "Barcode for GYM108",
+  );
+  await press("Close");
+  await press(passport.name);
+  expect(document.querySelector('[role="dialog"] svg[role=img]')).toBeNull();
+});
+it("tells two cards of one shop apart, and gives a favourite one name", async () => {
+  await holding(
+    cardOf("a", { name: "Market", kind: "loyalty-card", identifier: "555000111" }),
+    cardOf("b", { name: "Market", kind: "loyalty-card", identifier: "555000222", favourite: true }),
+  );
+  expect(button("Show the barcode for Market, ends 0111")).toBeTruthy();
+  expect(button("Favourite Market, ends 0111").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Favourite Market, ends 0222").getAttribute("aria-pressed")).toBe("true");
+  await press("Market, ends 0222");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("555000222");
+});
+it("keeps the cards in reach: few warnings, and none over what was searched for", async () => {
+  await holding(
+    ...[1, 2, 3, 4, 5].map((at) =>
+      cardOf(`c${at}`, { name: `Cover ${at}`, kind: "insurance", expires: day(at) }),
+    ),
+    passport,
+  );
+  const alerts = () => document.querySelectorAll(".wallet-alerts li button").length;
+  expect(alerts()).toBe(4);
+  await press("Show 2 more");
+  expect(alerts()).toBe(5);
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=passport"));
+  expect(alerts()).toBe(0);
+  // One kind matches, so there is nothing to choose between.
+  expect(document.querySelector(".wallet-chips")).toBeNull();
+});
+it("shows one kind of card from the sidebar, keeps it behind an open card, and Back leaves it", async () => {
+  let told: SidebarCards | undefined;
+  const Both = () => {
+    const [cards, setCards] = useState<SidebarCards>();
+    told = cards;
+    return (
+      <>
+        <aside>
+          <WalletSidebar cards={cards} />
+        </aside>
+        <WalletHome tellSidebar={setCards} />
+      </>
+    );
+  };
+  vi.mocked(state.repository.list).mockResolvedValue([
+    passport,
+    cardOf("gym", { name: "Gym", kind: "membership" }),
+  ]);
+  await state.refresh();
+  await act(async () => root.render(<Both />));
+  expect(told?.total).toBe(2);
+  const links = () => [...document.querySelectorAll<HTMLAnchorElement>("aside nav a")];
+  expect(links().map((link) => link.textContent?.trim())).toEqual([
+    "All cards 2",
+    "ID 1",
+    "Memberships 1",
+  ]);
+  expect(links()[2]?.getAttribute("href")).toBe("/wallet?group=memberships");
+  await act(async () => links()[2]?.click());
+  expect(listed()).toEqual(["Gym"]);
+  expect(links()[2]?.getAttribute("aria-current")).toBe("page");
+  await press("Gym");
+  expect(window.location.search).toBe("?group=memberships&card=gym.ttl");
+  await press("Close");
+  await vi.waitFor(() => expect(window.location.search).toBe("?group=memberships"));
+  await act(async () => window.history.back());
+  await vi.waitFor(() => expect(listed()).toHaveLength(2));
+  await act(async () =>
+    document
+      .querySelector<HTMLAnchorElement>('aside a[href="/wallet?view=new"]')
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "What would you like to add?",
+  );
+});
+it("carries the keyboard into the reminder and back", async () => {
+  await holding(passport);
+  await press(passport.name);
+  await press("Remind me to renew");
+  expect(document.activeElement?.getAttribute("type")).toBe("date");
+  await press("Cancel");
+  expect(focused()?.trim()).toBe("Remind me to renew");
 });

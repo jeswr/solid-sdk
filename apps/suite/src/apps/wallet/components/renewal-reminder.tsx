@@ -4,7 +4,7 @@ import type { WalletRecord } from "@jeswr/solid-wallet";
 import { Button, Input, Label, toast } from "@jeswr/suite-ui";
 import { BellPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { TaskStore } from "@/apps/tasks/lib/model/store";
 import { ensurePrivateIndexAccess, ensurePrivateTasksAccess } from "@/apps/tasks/state/access";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -31,14 +31,23 @@ export function RenewalReminder({ item }: { item: WalletRecord & { expires: Date
   const [day, setDay] = useState(() => renewalDay(cardType(item), item.expires, new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const root = useRef<HTMLFormElement & HTMLButtonElement>(null);
+  const was = useRef(open);
+  // What was pressed makes way for the form, and the form for it: the keyboard goes along.
+  useEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    (open ? root.current?.querySelector("input") : root.current)?.focus();
+  }, [open]);
   if (!open)
     return (
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button ref={root} variant="outline" onClick={() => setOpen(true)}>
         <BellPlus aria-hidden="true" /> Remind me to renew
       </Button>
     );
   return (
     <form
+      ref={root}
       className="wallet-reminder"
       onSubmit={(event) => {
         event.preventDefault();
