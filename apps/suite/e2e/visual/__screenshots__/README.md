@@ -15,4 +15,5 @@ never commit pictures made on your own.
   violation. `pnpm test:visual` runs the same here; expect false differences outside that image.
 - Refresh after an intended visual change: run the
   [visual-baselines workflow](../../../../../.github/workflows/visual-baselines.yml) on your branch,
-  look through the pictures it pushes to `visual-baselines/<branch>`, and merge that branch.
+  take the pictures it pushes to `visual-baselines/<branch>` with the two commands at the top of
+  that file, and look through what changed before you commit them.
