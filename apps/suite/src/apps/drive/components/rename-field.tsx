@@ -7,8 +7,11 @@ import { Input } from "@jeswr/suite-ui";
 import { type KeyboardEvent, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 import type { DriveItem } from "../lib/client/client";
 
-/** The menu that started a rename puts focus back on its button as it closes. */
-const SETTLING_MS = 600;
+/**
+ * The menu that started a rename takes the focus back to its button as it closes, later on a slow
+ * device. Until the person does something, or this long has passed, the field keeps the focus.
+ */
+const SETTLING_MS = 3000;
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
 export interface RenameFieldProps {
@@ -28,6 +31,7 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
   const [problem, setProblem] = useState(error);
   const done = useRef(false);
   const opened = useRef(0);
+  const settling = () => Date.now() - opened.current < SETTLING_MS;
 
   useEffect(() => {
     const element = input.current as HTMLInputElement;
@@ -36,6 +40,18 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
     // Typing replaces the name and keeps the file's type.
     const dot = item.kind === "file" ? element.value.lastIndexOf(".") : -1;
     element.setSelectionRange(0, dot > 0 ? dot : element.value.length);
+    const acts = ["pointerdown", "keydown"] as const;
+    const settle = () => {
+      opened.current = 0;
+      clearInterval(keep);
+      for (const act of acts) document.removeEventListener(act, settle, true);
+    };
+    const keep = setInterval(() => {
+      if (Date.now() - opened.current >= SETTLING_MS) settle();
+      else if (document.hasFocus() && document.activeElement !== element) element.focus();
+    }, 50);
+    for (const act of acts) document.addEventListener(act, settle, true);
+    return settle;
   }, [item.kind]);
 
   const cancel = () => {
@@ -52,7 +68,6 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
   };
   const onKeyDown = (event: KeyboardEvent) => {
     event.stopPropagation();
-    opened.current = 0;
     // Enter and Escape belong to the input method while it is composing.
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
@@ -87,12 +102,7 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
         onBlur={(event) => {
           // Another tab or window: the name is still being edited.
           if (!event.relatedTarget && !document.hasFocus()) return;
-          if (Date.now() - opened.current < SETTLING_MS) {
-            opened.current = 0;
-            requestAnimationFrame(() => input.current?.focus());
-            return;
-          }
-          submit(true);
+          if (!settling()) submit(true);
         }}
       />
       {problem ? (

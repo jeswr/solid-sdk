@@ -540,12 +540,12 @@ async function refreshAfter<T>(
     copy(from, to, policy, options) {
       touched.add(from);
       touched.add(to);
-      return client.copy.call(this, from, to, policy, { ...options, ...(watch ? { watch } : {}) });
+      return client.copy.call(this, from, to, policy, watch ? { ...options, watch } : options);
     },
     move(from, to, policy, options) {
       touched.add(from);
       touched.add(to);
-      return client.move.call(this, from, to, policy, { ...options, ...(watch ? { watch } : {}) });
+      return client.move.call(this, from, to, policy, watch ? { ...options, watch } : options);
     },
     mergeContainer(from, to, policy, options) {
       touched.add(from);

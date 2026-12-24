@@ -225,8 +225,11 @@ describe("renaming in the listing", () => {
   it("stays open while a menu closes and while another window is in front", async () => {
     await mount(tree([A, B]));
     await start(A);
-    await act(async () => at(B).focus());
-    await vi.waitFor(() => expect(document.activeElement).toBe(input()));
+    // On a slow device the closing menu takes the focus more than once.
+    for (let times = 0; times < 3; times++) {
+      await act(async () => at(B).focus());
+      await vi.waitFor(() => expect(document.activeElement).toBe(input()));
+    }
     settle();
     vi.mocked(document.hasFocus).mockReturnValue(false);
     await act(async () => input().blur());
