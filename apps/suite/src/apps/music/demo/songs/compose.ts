@@ -338,7 +338,7 @@ export function form(phrases: number): Part[] {
 }
 
 /** Rings on after the last bar, under the fade. */
-const TAIL_SECONDS = 4;
+const TAIL_SECONDS = 2;
 
 export function compose(song: DemoSong): Score {
   const style = STYLES[song.style];
