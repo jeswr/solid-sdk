@@ -317,7 +317,10 @@ ACR (`Link: <x.acr>; rel="acl"`), the link becomes `x.acl` and that address answ
   call rejects, and `wacViewRefusal(error)` gives the reason.
 - **Above the pod.** Where the folders above let everyone in, the view refuses with `open`: nothing in
   such a pod can be kept private. It asks with `publicFetch`, which must carry no credentials. What
-  those folders give to signed-in or named people cannot be seen from the pod and is not shown.
+  those folders give to signed-in or named people, or to everyone without Read, cannot be seen from
+  the pod and is not shown.
+- **Co-owners.** Someone with Control from a folder keeps a rule of their own on each item whose rules
+  are written, as when WAC code copies a folder's rules. Removing them from the folder does not remove those.
 
 ### Inheritance, as implemented
 

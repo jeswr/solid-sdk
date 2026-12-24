@@ -18,6 +18,7 @@ describe("one view per transport and pod", () => {
     expect(wacView(view, POD)).toBe(view);
     expect(wacView(transport, "https://pod.example/bob/")).not.toBe(view);
     expect(wacView(vi.fn<typeof fetch>(), POD)).not.toBe(view);
+    expect(wacView(transport, "https://pod.example/alice")).toBe(transport);
     expect(viewedTransport(view)).toBe(transport);
     expect(viewedTransport(transport)).toBe(transport);
   });

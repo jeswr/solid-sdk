@@ -11,9 +11,11 @@ export const viewedTransport = (fetch: Fetch): Fetch => transports.get(fetch) ??
 /**
  * The session's transport for code that reads and writes access rules as WAC documents. On a pod
  * with ACP it shows them as WAC (see `createWacView`); on any other pod it changes nothing. There
- * is one view per transport and pod, so what it has learnt about the server is learnt once.
+ * is one view per transport and pod, so what it has learnt about the server is learnt once. A
+ * storage that is not a folder has no folder rules to translate, and keeps its transport.
  */
 export function wacView(fetch: Fetch, storageUrl: string): Fetch {
+  if (!storageUrl.endsWith("/")) return fetch;
   let byPod = views.get(fetch);
   if (!byPod) {
     byPod = new Map();

@@ -279,7 +279,11 @@ describe("what the view shows", () => {
     const moved = new Response("content", { headers: { link: `<${FILE}.acr>; rel="acl"` } });
     Object.defineProperty(moved, "redirected", { value: true });
     server.mockResolvedValueOnce(moved);
-    expect((await view()(FILE)).redirected).toBe(true);
+    Object.defineProperty(moved, "url", { value: FILE });
+    const http = view();
+    expect((await http(FOLDER.slice(0, -1))).redirected).toBe(true);
+    // The links were the file's, so nothing was learnt about the address asked first.
+    expect((await http(`${FILE}.acl`)).status).toBe(200);
   });
 
   test("a Request object is read like an address", async () => {
@@ -457,6 +461,62 @@ describe("changing access", () => {
     expect(Object.keys(await stored(FILE))).toEqual([OWNER]);
   });
 
+  test("a first document is refused when a folder changed since the rules were looked for", async () => {
+    rules.set(`${FOLDER}.acr`, acr(FOLDER, [bobReads], [bobReads]));
+    const http = view();
+    expect((await http(`${FILE}.acl`)).status).toBe(404);
+    rules.delete(`${FOLDER}.acr`);
+    const headers = { "if-none-match": "*" };
+    const body = wac(FILE, ownerRule, [`acl:agent <${BOB}>`, "acl:Read"]);
+    const put = () => http(`${FILE}.acl`, { method: "PUT", headers, body });
+    expect((await put()).status).toBe(412);
+    expect(rules.has(`${FILE}.acr`)).toBe(false);
+    await http(`${FILE}.acl`);
+    expect((await put()).status).toBe(205);
+    // Not looked for first: the condition alone says there are none.
+    rules.delete(`${FILE}.acr`);
+    const unread = view()(`${FILE}.acl`, { method: "PUT", headers, body: wac(FILE, ownerRule) });
+    expect((await unread).status).toBe(205);
+  });
+
+  test("a validator the server answers a change with can be used for the next one", async () => {
+    const http = createWacView({
+      fetch: async (input, init) => {
+        const response = await server(input, init);
+        if (init?.method !== "PUT") return response;
+        const etag = `"${String(init.body).length}"`;
+        return new Response(null, { status: 204, headers: { etag } });
+      },
+      root: ROOT,
+      publicFetch,
+    });
+    const body = wac(ROOT, ownerRule);
+    const etag = (await change(http, ROOT, body)).headers.get("etag") as string;
+    expect((await http(`${ROOT}.acl`)).headers.get("etag")).toBe(etag);
+    const headers = { "if-match": etag };
+    expect((await http(`${ROOT}.acl`, { method: "PUT", headers, body })).status).toBe(204);
+  });
+
+  test("a redirected access document is refused", async () => {
+    let redirecting = "";
+    const http = createWacView({
+      fetch: async (input, init) => {
+        if (init?.method !== redirecting) return server(input, init);
+        expect(init.redirect).toBe("manual");
+        return Object.defineProperty(new Response(null), "type", { value: "opaqueredirect" });
+      },
+      root: ROOT,
+      publicFetch,
+    });
+    const etag = (await http(`${ROOT}.acl`)).headers.get("etag") as string;
+    const headers = { "if-match": etag };
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      redirecting = method;
+      const body = method === "PUT" ? wac(ROOT, ownerRule) : null;
+      expect(await refusal(http(`${ROOT}.acl`, { method, headers, body }))).toBe("unavailable");
+    }
+  });
+
   test("rules for a resource that does not exist yet are refused when nothing says where they go", async () => {
     missing.add(FILE);
     link = (url) => (url === FILE ? undefined : `<${url}.acr>; rel="acl"`);
@@ -558,6 +618,8 @@ describe("rules that cannot be read are never taken for none", () => {
   test("no clear answer about the folders above the pod", async () => {
     stranger = 500;
     expect(await refusal(view()(`${ROOT}.acl`))).toBe("unavailable");
+    publicFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect(await refusal(view()(`${ROOT}.acl`))).toBe("unavailable");
   });
 });
 
@@ -570,4 +632,5 @@ test("an abandoned request is abandoned at the pod too", async () => {
   const { signal } = new AbortController();
   await view()(`${ROOT}.acl`, { signal });
   expect(publicFetch.mock.calls[0]?.[1]?.signal).toBe(signal);
+  expect(server.mock.calls.every(([, init]) => init?.signal === signal)).toBe(true);
 });
