@@ -4,7 +4,13 @@
 
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { type Deck, newDeck, newSlide, serializeDeck } from "@jeswr/solid-slides";
+import {
+  type Deck,
+  newDeck,
+  newSlide,
+  parseDeckDocument,
+  serializeDeck,
+} from "@jeswr/solid-slides";
 import { expect, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { powerPointFile, zip } from "../test/slides/pptx-fixtures";
@@ -612,7 +618,7 @@ test("someone else's presentation opens to view and present, and is easy to find
   );
   await expect(title(page)).toBeEditable();
 });
-test("an editor's change is saved to the owner's copy, and never over a newer one", async ({
+test("an editor's change is saved to the owner's copy, together with what she changed meanwhile", async ({
   page,
 }) => {
   const pod = await theirs(page, 'user="read write", public="read write"');
@@ -623,15 +629,43 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
   await saved(page);
   await page.reload();
   await expect(title(page)).toHaveValue("Open day in June");
-  // Bea saves meanwhile.
-  pod.version++;
-  const writes = pod.writes.length;
+  // Bea saves another slide meanwhile: her words and this change are both kept, asking nothing.
+  const bea = async (change: (deck: Deck) => Deck) => {
+    pod.body = await serializeDeck(
+      pod.url,
+      change((await parseDeckDocument(pod.url, pod.body)) as Deck),
+    );
+    pod.version++;
+  };
+  await bea((deck) => ({
+    ...deck,
+    slides: deck.slides.map((s) => (s.id === "two" ? { ...s, title: "Where to meet" } : s)),
+  }));
   await title(page).fill("Open day in July");
+  await expect(
+    strip(page).getByRole("button", { name: "Slide 2: Where to meet", exact: true }),
+  ).toBeVisible();
+  await saved(page);
+  expect(pod.body).toContain("Open day in July");
+  expect(pod.body).toContain("Where to meet");
+  // Undo takes back this change, not hers.
+  await title(page).press("ControlOrMeta+z");
+  await expect(title(page)).toHaveValue("Open day in June");
+  await expect(
+    strip(page).getByRole("button", { name: "Slide 2: Where to meet", exact: true }),
+  ).toBeVisible();
+  // Two new names for one presentation can't both be kept, so the person chooses.
+  await saved(page);
+  await bea((deck) => ({ ...deck, name: "Bea's open day" }));
+  const writes = pod.writes.length;
+  await page.getByLabel("Presentation name", { exact: true }).fill("Our open day");
   const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });
   await expect(conflict).toBeVisible();
   expect(pod.writes).toHaveLength(writes);
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
-  await expect(title(page)).toHaveValue("Open day in July");
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue(
+    "Our open day (your copy)",
+  );
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
 });
 test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({
