@@ -363,7 +363,8 @@
 }
 /* A new name shows at once; it is quiet until the storage has it. */
 .drv-name[data-saving],
-.drv-card-name[data-saving] {
+.drv-card-name[data-saving],
+[data-uploading] :is(.drv-name, .drv-card-name, td) {
   color: var(--foreground-muted);
 }
 .drv-rename {
@@ -634,6 +635,17 @@ tr:focus .drv-star {
   color: var(--warning);
   fill: currentColor;
   vertical-align: -2px;
+}
+
+/* Files still being uploaded: there, but not to be opened yet. */
+[data-uploading] {
+  cursor: progress;
+}
+[data-uploading] .drv-card-main {
+  cursor: inherit;
+}
+[data-uploading] :is(.drv-cell-name > :first-child, .drv-card-thumb) {
+  opacity: 0.5;
 }
 
 /* Recently changed files above My Drive: one row that scrolls sideways when it must. */

@@ -343,7 +343,7 @@ test("trashes two items, confirms the count, restores one and deletes the other 
   await expect(deletion).toContainText("This can't be undone.");
   await deletion.getByRole("button", { name: "Delete for ever", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Trash is empty", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Empty trash", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Empty trash", exact: true })).toHaveCount(0);
   await navigate(page, "My Drive");
   await expect(row(page, "notes.md")).toBeVisible();
   await expect(row(page, "data.ttl")).toHaveCount(0);

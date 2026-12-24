@@ -163,12 +163,13 @@ it.each([
   await view.unmount();
 });
 
+// A button or link has no use for the arrow keys, so the preview goes on stepping from one.
 it.each([
-  "slider",
-  "spinbutton",
-  "button",
-  "link",
-])("preview keeps arrow protection but dismisses on Escape from %s", async (kind) => {
+  ["slider", 0],
+  ["spinbutton", 0],
+  ["button", 2],
+  ["link", 2],
+] as const)("preview dismisses on Escape from a %s, and arrows there step %i times", async (kind, steps) => {
   client.read.mockResolvedValue(new Blob(["plain"], { type: "text/plain" }));
   const setPreview = vi.fn();
   ui.mockReturnValue({
@@ -189,15 +190,15 @@ it.each([
     await act(async () => {
       control.dispatchEvent(event);
     });
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(steps > 0);
   }
-  expect(setPreview).not.toHaveBeenCalled();
+  expect(setPreview).toHaveBeenCalledTimes(steps);
   await act(async () => {
     control.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
   });
-  expect(setPreview).toHaveBeenCalledWith(undefined);
+  expect(setPreview).toHaveBeenLastCalledWith(undefined);
   await view.unmount();
 });
 

@@ -8,7 +8,10 @@ import { exclusiveLocks } from "./drive-locks";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive/my",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: Object.assign(vi.fn(), {

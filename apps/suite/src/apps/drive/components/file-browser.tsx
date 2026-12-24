@@ -105,10 +105,13 @@ import { useDriveListingFocus } from "../state/listing-focus";
 import { PHONE, TOUCH, useMedia } from "../state/media";
 import { OwnerLabel } from "../state/ownership";
 import { useDriveRules } from "../state/rules";
+import { isUnreachable } from "../state/saved-listings";
 import { useSharerNames } from "../state/sharers";
 import { useSharedLabel } from "../state/sharing-summary";
 import { errorMessage, focusDriveListing, useDriveActions, useDriveUi } from "../state/ui";
+import { useUploadRows } from "../state/upload-rows";
 import { useMarquee } from "../state/use-marquee";
+import { ItemIcon } from "./item-icon";
 import {
   ContextEntries,
   DropdownEntries,
@@ -317,6 +320,7 @@ export function FileBrowser(props: FileBrowserProps) {
   const appFilter = props.showAppFilter ? filters.app : undefined;
   /** Names being saved, by the address the item still has. */
   const [saving, setSaving] = useState<ReadonlyMap<string, string>>(new Map());
+  const arriving = useUploadRows(uploads.tasks, folder, items);
   const sections = useMemo<readonly BrowserSection[]>(() => {
     // Until the old address is gone, a renamed item can be listed under both: it is shown once.
     const twice = new Set(
@@ -324,10 +328,12 @@ export function FileBrowser(props: FileBrowserProps) {
     );
     const listed = items?.filter(
       (item) =>
-        (!appFilter || item.app === appFilter) && (saving.has(item.url) || !twice.has(item.name)),
+        !arriving.has(item.url) &&
+        (!appFilter || item.app === appFilter) &&
+        (saving.has(item.url) || !twice.has(item.name)),
     );
     const rows = listed
-      ? viewItems(listed, {
+      ? viewItems<BrowserItem>([...listed, ...arriving.values()], {
           types: filters.types,
           modified: filters.modified,
           modifiedRange: filters.range,
@@ -339,6 +345,7 @@ export function FileBrowser(props: FileBrowserProps) {
   }, [
     items,
     folder,
+    arriving,
     saving,
     appFilter,
     filters.types,
@@ -349,8 +356,10 @@ export function FileBrowser(props: FileBrowserProps) {
     shared,
     groupBy,
   ]);
-  // Section order is the row order for selection ranges and arrow keys.
-  const visible = useMemo(() => sections.flatMap((section) => section.items), [sections]);
+  const rows = useMemo(() => sections.flatMap((section) => section.items), [sections]);
+  // Section order is the row order for selection ranges and arrow keys. A file that is still being
+  // uploaded can't be opened, selected or acted on, so it is shown but isn't one of these.
+  const visible = useMemo(() => rows.filter((item) => !arriving.has(item.url)), [rows, arriving]);
   const ids = useMemo(() => visible.map((item) => item.url), [visible]);
   const selection = useMemo(
     () => reconcileSelection(storedSelection, ids, previousIds.current),
@@ -560,6 +569,7 @@ export function FileBrowser(props: FileBrowserProps) {
   const isTile = (item: BrowserItem) =>
     !fixedOrder && !groupBy && item.kind === "folder" && !isWorkbookLike(item);
   const tiles = visible.filter(isTile).length;
+  const firstFile = rows.some(isTile) ? rows.find((item) => !isTile(item)) : undefined;
   /** Read with the client this listing was read with, which is scoped to another's folder. */
   const scoped = (item: BrowserItem) => folder !== undefined && item.url.startsWith(folder);
   const writableFolder = folderToFill;
@@ -703,7 +713,11 @@ export function FileBrowser(props: FileBrowserProps) {
       case event.key === "." && !mod && !event.altKey && targets.length === 1:
         event.preventDefault();
         return actions.share(targets[0] as DriveItem);
-      case (event.key === "Delete" || event.key === "Backspace") && selected.length > 0:
+      case event.key === "Delete" && targets.length > 0:
+        // The focused row, like every other key; Backspace also goes up, so it needs a selection.
+        event.preventDefault();
+        return void actions.trash(targets);
+      case event.key === "Backspace" && selected.length > 0:
         event.preventDefault();
         return void actions.trash(selected);
       case (event.key === "Backspace" || (event.key === "ArrowUp" && event.altKey)) &&
@@ -1085,8 +1099,17 @@ export function FileBrowser(props: FileBrowserProps) {
   if (error && !items) {
     body = (
       <div className="drv-state" role="alert">
-        <h2>Can't open this folder</h2>
-        <p>{errorMessage(error, "The storage didn't respond")}</p>
+        {isUnreachable(error) ? (
+          <>
+            <h2>You're offline</h2>
+            <p>This isn't kept on your device yet. It opens once you're connected again.</p>
+          </>
+        ) : (
+          <>
+            <h2>Can't open this folder</h2>
+            <p>{errorMessage(error, "The storage didn't respond")}</p>
+          </>
+        )}
         {onRetry ? (
           <Button variant="outline" onClick={onRetry}>
             <RefreshCw aria-hidden="true" size={16} /> Retry
@@ -1096,7 +1119,7 @@ export function FileBrowser(props: FileBrowserProps) {
     );
   } else if (!items) {
     body = <LoadingList view={view} />;
-  } else if (visible.length === 0) {
+  } else if (rows.length === 0) {
     body = filtered ? (
       <div className="drv-state">
         <h2>No items match these filters</h2>
@@ -1123,78 +1146,98 @@ export function FileBrowser(props: FileBrowserProps) {
         colour={actions.colours?.[item.url]}
       />
     );
-    const card = (item: BrowserItem) => (
-      <ItemShell
-        key={item.url}
-        item={item}
-        targets={targetsFor(item)}
-        visible={visible}
-        menuOpen={menuFor === item.url}
-        onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
-        selected={selection.selected.includes(item.url)}
-        {...(touch ? { onSelect: () => dispatch({ type: "toggle", id: item.url }) } : {})}
-      >
-        {(menuButton) => (
-          <li
-            className="drv-card"
-            data-kind={isTile(item) ? "folder" : "file"}
-            // Files start a new row under the folders.
-            data-first-file={(tiles > 0 && item === visible[tiles]) || undefined}
-            data-drive-row={item.url}
-            data-selected={selection.selected.includes(item.url) || undefined}
-            data-drop={dropTarget === item.url || undefined}
-            {...folderDropProps(item)}
-          >
-            {/* A field can't be inside a button. */}
-            {renaming?.url === item.url ? (
-              <div className="drv-card-main" data-url={item.url}>
-                {thumbnail(item)}
-                {nameField(item)}
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="drv-card-main"
-                aria-busy={saving.has(item.url) || undefined}
-                data-url={item.url}
-                aria-pressed={selection.selected.includes(item.url)}
-                tabIndex={
-                  selection.focus === item.url || (!selection.focus && item === visible[0]) ? 0 : -1
-                }
-                draggable={Boolean(folder) && !isWorkbookLike(item)}
-                onDragStart={(event) => onDragStart(event, item)}
-                onDragEnd={() => clearDragItems(client)}
-                onClick={(event) => onItemClick(event, item)}
-                onDoubleClick={(event) =>
-                  fromRow(event) && actions.open(item, visible, ui.setPreview)
-                }
-              >
-                {thumbnail(item)}
-                <span className="drv-card-name" data-saving={saving.has(item.url) || undefined}>
-                  {actions.starred.has(item.url) ? (
-                    <Star aria-label="Starred" className="drv-star-mark" size={14} />
-                  ) : null}
-                  {saving.get(item.url) ?? item.name}
-                  <UnreadMark item={item} />
-                </span>
-                <span className="drv-card-meta">
-                  {isTile(item)
-                    ? null
-                    : item.app
-                      ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
-                      : item.workbook
-                        ? "Spreadsheet"
-                        : item.kind === "folder"
-                          ? "Folder"
-                          : `Modified ${formatModified(item.modified)}`}
-                </span>
-              </button>
-            )}
-            {menuButton}
-          </li>
-        )}
-      </ItemShell>
-    );
+    const card = (item: BrowserItem) =>
+      arriving.has(item.url) ? (
+        <li
+          key={item.url}
+          className="drv-card"
+          data-kind={isTile(item) ? "folder" : "file"}
+          data-uploading
+          data-first-file={item === firstFile || undefined}
+          aria-busy="true"
+        >
+          <div className="drv-card-main">
+            <span className="drv-card-thumb">
+              <ItemIcon item={item} size={isTile(item) ? 24 : 48} />
+            </span>
+            <span className="drv-card-name">{item.name}</span>
+            <span className="drv-card-meta">Uploading…</span>
+          </div>
+        </li>
+      ) : (
+        <ItemShell
+          key={item.url}
+          item={item}
+          targets={targetsFor(item)}
+          visible={visible}
+          menuOpen={menuFor === item.url}
+          onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
+          selected={selection.selected.includes(item.url)}
+          {...(touch ? { onSelect: () => dispatch({ type: "toggle", id: item.url }) } : {})}
+        >
+          {(menuButton) => (
+            <li
+              className="drv-card"
+              data-kind={isTile(item) ? "folder" : "file"}
+              // Files start a new row under the folders.
+              data-first-file={item === firstFile || undefined}
+              data-drive-row={item.url}
+              data-selected={selection.selected.includes(item.url) || undefined}
+              data-drop={dropTarget === item.url || undefined}
+              {...folderDropProps(item)}
+            >
+              {/* A field can't be inside a button. */}
+              {renaming?.url === item.url ? (
+                <div className="drv-card-main" data-url={item.url}>
+                  {thumbnail(item)}
+                  {nameField(item)}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="drv-card-main"
+                  aria-busy={saving.has(item.url) || undefined}
+                  data-url={item.url}
+                  aria-pressed={selection.selected.includes(item.url)}
+                  tabIndex={
+                    selection.focus === item.url || (!selection.focus && item === visible[0])
+                      ? 0
+                      : -1
+                  }
+                  draggable={Boolean(folder) && !isWorkbookLike(item)}
+                  onDragStart={(event) => onDragStart(event, item)}
+                  onDragEnd={() => clearDragItems(client)}
+                  onClick={(event) => onItemClick(event, item)}
+                  onDoubleClick={(event) =>
+                    fromRow(event) && actions.open(item, visible, ui.setPreview)
+                  }
+                >
+                  {thumbnail(item)}
+                  <span className="drv-card-name" data-saving={saving.has(item.url) || undefined}>
+                    {actions.starred.has(item.url) ? (
+                      <Star aria-label="Starred" className="drv-star-mark" size={14} />
+                    ) : null}
+                    {saving.get(item.url) ?? item.name}
+                    <UnreadMark item={item} />
+                  </span>
+                  <span className="drv-card-meta">
+                    {isTile(item)
+                      ? null
+                      : item.app
+                        ? `${documentNoun(item.app)} · ${formatModified(item.modified)}`
+                        : item.workbook
+                          ? "Spreadsheet"
+                          : item.kind === "folder"
+                            ? "Folder"
+                            : `Modified ${formatModified(item.modified)}`}
+                  </span>
+                </button>
+              )}
+              {menuButton}
+            </li>
+          )}
+        </ItemShell>
+      );
     body = groupBy ? (
       sections.map((section) => (
         <section key={section.label} className="drv-group" aria-label={section.label}>
@@ -1206,7 +1249,7 @@ export function FileBrowser(props: FileBrowserProps) {
       ))
     ) : (
       <ul className="drv-grid" aria-label={title}>
-        {visible.map(card)}
+        {rows.map(card)}
       </ul>
     );
   } else {
@@ -1214,6 +1257,30 @@ export function FileBrowser(props: FileBrowserProps) {
       const isSelected = selection.selected.includes(item.url);
       const isActive = selection.focus === item.url || (!selection.focus && item === visible[0]);
       const starred = actions.starred.has(item.url);
+      if (arriving.has(item.url))
+        return (
+          <tr key={item.url} data-uploading aria-busy="true">
+            <td>
+              <div className="drv-cell-name">
+                <ItemIcon item={item} size={24} />
+                <span className="drv-name-text">
+                  <span className="drv-name">{item.name}</span>
+                  <span className="drv-name-meta">Uploading…</span>
+                </span>
+              </div>
+            </td>
+            {columns.map((column) => (
+              <td key={column} className={`drv-col-${column}`}>
+                {column === "modified"
+                  ? "Uploading…"
+                  : column === "size" && item.kind === "file"
+                    ? formatSize(item)
+                    : "—"}
+              </td>
+            ))}
+            <td className="drv-cell-menu" />
+          </tr>
+        );
       return (
         <ItemShell
           key={item.url}
@@ -1271,7 +1338,6 @@ export function FileBrowser(props: FileBrowserProps) {
                     className="drv-star"
                     data-on={starred || undefined}
                     aria-label={starred ? `Remove star from ${item.name}` : `Star ${item.name}`}
-                    aria-pressed={starred}
                     tabIndex={-1}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1466,7 +1532,6 @@ export function FileBrowser(props: FileBrowserProps) {
             <IconButton
               label={ui.detailsOpen ? "Hide details" : "Show details"}
               variant="ghost"
-              aria-pressed={ui.detailsOpen}
               onClick={() => ui.setDetailsOpen((open) => !open)}
             >
               <Info aria-hidden="true" size={20} />

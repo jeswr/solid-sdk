@@ -28,6 +28,7 @@ import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
 import { PHONE, useMedia } from "../state/media";
 import { claimPurge } from "../state/purge-marker";
+import { listingsOf } from "../state/saved-listings";
 import { DriveSurvey } from "../state/survey";
 import { DriveUiProvider, errorMessage, reportFailure, useDriveUi } from "../state/ui";
 import { dropHistory } from "../state/versions";
@@ -116,7 +117,8 @@ function DriveChrome({ children }: { children: ReactNode }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const measure = () => {
       const request = ++generation;
-      void surveyTree(client, driveRoot).then(
+      // Reads every folder, so this is also what makes them all there to look around offline.
+      void surveyTree(listingsOf(client).reading(client), driveRoot).then(
         (found) => {
           if (!live || request !== generation) return;
           setSurvey(found);
@@ -204,7 +206,6 @@ function DriveChrome({ children }: { children: ReactNode }) {
           <IconButton
             label={ui.detailsOpen ? "Hide details" : "Show details"}
             variant="ghost"
-            aria-pressed={ui.detailsOpen}
             onClick={() => setDetailsOpen((open) => !open)}
           >
             <Info aria-hidden="true" size={20} />

@@ -83,6 +83,7 @@ import { accessSummary } from "./access";
 import { copyDriveItems } from "./clipboard";
 import { useDrive } from "./drive-context";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
+import { useOfferUndo } from "./offer-undo";
 import { useDriveOutbox } from "./outbox";
 import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
 import { useDriveRules } from "./rules";
@@ -634,13 +635,10 @@ const wasCancelled = (error: unknown) => error instanceof Error && error.name ==
 
 let checkedMoveExplained = false;
 /** Said the first time: what is, and what can't be, promised on a server with weak ETags. */
-function explainCheckedMove(): { description?: string } {
-  if (checkedMoveExplained) return {};
+function explainCheckedMove(): string | undefined {
+  if (checkedMoveExplained) return undefined;
   checkedMoveExplained = true;
-  return {
-    description:
-      "Your storage can't hold a file still while it is moved. Drive compared the copy with the original before removing it, but could miss a change made at that very moment.",
-  };
+  return "Your storage can't hold a file still while it is moved. Drive compared the copy with the original before removing it, but could miss a change made at that very moment.";
 }
 
 export function useDriveActions() {
@@ -674,6 +672,7 @@ export function useDriveActions() {
   const starred = useMemo(() => new Set(prefs.starred), [prefs.starred]);
 
   /** App-managed version history follows its file, or goes when the file goes (DRV-13). */
+  const offerUndo = useOfferUndo();
   const followHistory = useCallback(
     async (moves: readonly { from: string; to: string }[]) => {
       const failed = await carryHistory({ client, driveRoot, webId: session.webId }, moves);
@@ -917,6 +916,7 @@ export function useDriveActions() {
             ? accessError.message
             : `This ${what} cannot be safely undone: ${failed.join(", ")}`,
         );
+      return failed.length === 0;
     },
     [client, invalidate, session, updatePrefs, retargetDetails, followHistory],
   );
@@ -985,12 +985,22 @@ export function useDriveActions() {
         result.done.length === 1 && first
           ? `Moved ${nameOf(first.from)} to ${label}`
           : `Moved ${result.done.length} items to ${label}`;
-      toast.success(message, {
-        ...(canUndo ? { action: { label: "Undo", onClick: () => undoMoves(undo, "move") } } : {}),
+      offerUndo(message, canUndo ? () => undoMoves(undo, "move") : undefined, {
+        show: toast.success,
       });
       return result;
     },
-    [client, driveRoot, invalidate, rules, updatePrefs, retargetDetails, followHistory, undoMoves],
+    [
+      client,
+      driveRoot,
+      invalidate,
+      rules,
+      updatePrefs,
+      retargetDetails,
+      followHistory,
+      undoMoves,
+      offerUndo,
+    ],
   );
   const moveRef = useRef<typeof move>(undefined);
   useLayoutEffect(() => {
@@ -1021,12 +1031,11 @@ export function useDriveActions() {
           const undo = identity && canReverse(identity) ? identity : undefined;
           const message = `Renamed to ${nameOf(url)}`;
           if (undo)
-            toast.success(message, {
-              action: {
-                label: "Undo",
-                onClick: () => undoMoves([{ from: item.url, to: url, identity: undo }], "rename"),
-              },
-            });
+            offerUndo(
+              message,
+              () => undoMoves([{ from: item.url, to: url, identity: undo }], "rename"),
+              { show: toast.success },
+            );
           else toast.success(message);
         }
         return url;
@@ -1044,7 +1053,7 @@ export function useDriveActions() {
         transfer?.end();
       }
     },
-    [client, invalidate, updatePrefs, rules, retargetDetails, followHistory, undoMoves],
+    [client, invalidate, updatePrefs, rules, retargetDetails, followHistory, undoMoves, offerUndo],
   );
 
   const copyItems = useCallback(
@@ -1190,7 +1199,7 @@ export function useDriveActions() {
   );
 
   const restore = useCallback(
-    async (entries: readonly TrashEntry[]) => {
+    async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
       try {
         const result = await refreshAfter(
@@ -1223,6 +1232,9 @@ export function useDriveActions() {
         const first = result.done[0];
         for (const { error } of result.failed)
           reportFailure(error, "Couldn't restore", client, invalidate);
+        // Quiet: who asked says so itself, except that something has another name now.
+        const said = quiet && !result.done.some(({ renamed }) => renamed);
+        if (said) return result;
         if (first && result.done.length === 1) {
           toast.success(
             first.renamed ? `Restored as ${nameOf(first.url)}` : `Restored ${first.entry.name}`,
@@ -1257,7 +1269,11 @@ export function useDriveActions() {
           [...items.map((item) => item.url), trashFolderOf(driveRoot)],
           async (tracked) => {
             // The storage's own TrashService when it has one (04-drive §6 `trash`).
-            const { trash: server } = await discoverStorageServices(session);
+            const services = await discoverStorageServices(session);
+            // Before keeping the item itself, Drive asks once more about a trash it couldn't reach.
+            const { trash: server } = services.failed
+              ? await discoverStorageServices(session)
+              : services;
             return server
               ? trashOnServer(tracked, server, items, { webId: session.webId })
               : trashItems(tracked, driveRoot, items, { webId: session.webId });
@@ -1286,23 +1302,27 @@ export function useDriveActions() {
         }
         const first = result.done[0];
         if (!first) return;
-        toast(
+        offerUndo(
           result.done.length === 1
             ? `Deleted '${first.name}'`
             : `Deleted ${result.done.length} items`,
+          result.warnings?.length
+            ? undefined
+            : async ({ quiet }) => {
+                const back = await restore(result.done, quiet);
+                return back?.failed.length === 0;
+              },
           {
-            duration: 8000,
-            ...(items.some((item) => isCheckedTag(item.etag)) ? explainCheckedMove() : {}),
-            ...(!result.warnings?.length
-              ? { action: { label: "Undo", onClick: () => void restore(result.done) } }
-              : {}),
+            description: items.some((item) => isCheckedTag(item.etag))
+              ? explainCheckedMove()
+              : undefined,
           },
         );
       } catch (error) {
         toast.error(errorMessage(error, "Couldn't delete"));
       }
     },
-    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, rules],
+    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, rules, offerUndo],
   );
 
   const removeForever = useCallback(

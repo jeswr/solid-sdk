@@ -37,7 +37,10 @@ vi.mock("../src/apps/drive/state/outbox", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/state/outbox")>()),
   useDriveOutbox: () => mocks.outbox,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive/my",
+  useRouter: () => ({ push: mocks.push }),
+}));
 vi.mock("../src/apps/docs/hooks/open-with-docs", () => ({ openWithDocs: mocks.convert }));
 vi.mock("../src/apps/drive/lib/open-with/docs", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/lib/open-with/docs")>()),
