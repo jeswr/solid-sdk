@@ -40,10 +40,16 @@
       "name": "bookmarks_list"
     },
     {
+      "name": "bookmarks_update"
+    },
+    {
       "name": "calendar_add"
     },
     {
       "name": "calendar_list"
+    },
+    {
+      "name": "calendar_update"
     },
     {
       "name": "chat_export"
@@ -58,7 +64,13 @@
       "name": "chat_save"
     },
     {
+      "name": "contacts_add"
+    },
+    {
       "name": "contacts_find"
+    },
+    {
+      "name": "contacts_update"
     },
     {
       "name": "context_read"
@@ -71,6 +83,9 @@
     },
     {
       "name": "health_query"
+    },
+    {
+      "name": "item_remove"
     },
     {
       "name": "memory_forget"
@@ -89,6 +104,9 @@
     },
     {
       "name": "notes_search"
+    },
+    {
+      "name": "notes_update"
     },
     {
       "name": "pod_list"

@@ -37,9 +37,12 @@ it("lists changes as allowed only when the server permits them", () => {
   expect(canRead).not.toMatch(/<li>(?:Add|Create|Save)/);
   expect(cannotWrite).toContain("Add, change or remove");
   const [canWrite, never] = split(consentContent(context(), false));
-  expect(canWrite).toContain("tick off or edit tasks");
+  expect(canWrite).toContain(
+    "Add, change and remove calendar events, tasks, contacts, notes and saved links",
+  );
   expect(canWrite).toContain("replace what is in an existing file");
   expect(never).not.toContain("Add, change");
+  expect(never).toContain("Delete any other files");
   for (const html of [cannotWrite, never]) expect(html).toContain("Change who can see your files");
 });
 

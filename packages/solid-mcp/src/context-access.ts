@@ -7,11 +7,11 @@ import {
 } from "@jeswr/pkg-memory";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { DataFactory as df, type Store } from "n3";
-import { requirePodScopedUrl } from "./auth.js";
+import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
 import { MemoryNode, status } from "./memory-context.js";
-import type { PodPort, PodReadResult } from "./pod-port.js";
+import type { PodHeadResult, PodPort, PodReadResult } from "./pod-port.js";
 
 /** Retain the raw header because the caller's permissions cannot prove public permissions. */
 function publicMutation(header?: string): boolean {
@@ -20,7 +20,7 @@ function publicMutation(header?: string): boolean {
   if (!permissions) throw new Error("acl_unverifiable");
   return permissions.public.some((mode) => ["write", "append", "control"].includes(mode));
 }
-async function aclDataset(pod: PodPort, url: string) {
+async function aclDataset(pod: Pick<PodPort, "read">, url: string) {
   const raw = await pod.read(url, { accept: "text/turtle", redirect: "error" });
   if ((raw.url && raw.url !== url) || raw.isContainer || raw.body.byteLength > MAX_CONTENT_BYTES)
     throw new Error("acl_unverifiable");
@@ -34,6 +34,48 @@ async function aclDataset(pod: PodPort, url: string) {
   };
 }
 
+/**
+ * The same port, with the metadata and ACLs of `url` and its ancestors asked for together, so
+ * that finding the ACL in force takes two round trips instead of two for each level. It decides
+ * nothing: the callers still walk up level by level and judge each answer, or failure, as before.
+ */
+function lookAhead(pod: PodPort, url: string): Pick<PodPort, "head" | "read"> {
+  const { head } = pod;
+  if (!head) return pod;
+  const heads = new Map<string, ReturnType<typeof head>>();
+  const acls = new Map<string, Promise<PodReadResult>>();
+  const early = <T>(promise: Promise<T>) => {
+    // A level that turns out not to matter may fail unheard.
+    promise.catch(() => {});
+    return promise;
+  };
+  for (let target: string | undefined = url; target && heads.size < 32; ) {
+    const asked: string = target;
+    const metadata = early((async () => head.call(pod, asked))());
+    heads.set(asked, metadata);
+    early(
+      (async () => {
+        const answer = await metadata;
+        if (answer.aclError || answer.acr?.length || !answer.acl) return;
+        const acl = await discoverWacAcl({ root: pod.root, head: async () => answer }, asked);
+        if (!acls.has(acl))
+          acls.set(acl, early(pod.read(acl, { accept: "text/turtle", redirect: "error" })));
+      })(),
+    );
+    target =
+      asked === pod.root
+        ? undefined
+        : podScopedUrlOrUndefined(
+            { podRoot: pod.root },
+            new URL(asked.endsWith("/") ? "../" : ".", asked).href,
+          );
+  }
+  return {
+    head: (target) => heads.get(target) ?? head.call(pod, target),
+    read: (target, options) => acls.get(target) ?? pod.read(target, options),
+  };
+}
+
 /** Missing ACL capability is explicitly unknown. Advertised but unprovable ACLs deny.
  * An absent resource ACL inherits the nearest ancestor's default authorizations.
  */
@@ -44,12 +86,13 @@ export async function verifyContextAcl(
 ): Promise<boolean> {
   if (publicMutation(raw.wacAllow)) throw new Error("public_write");
   if (!pod.head) return false;
+  const near = lookAhead(pod, url);
   let target = url;
   let advertised = false;
   for (;;) {
     let metadata: Awaited<ReturnType<NonNullable<PodPort["head"]>>>;
     try {
-      metadata = await pod.head(target);
+      metadata = (await near.head?.(target)) as PodHeadResult;
     } catch {
       // Malformed, ambiguous or unsupported access-control links never verify.
       throw new Error("acl_unverifiable");
@@ -64,7 +107,7 @@ export async function verifyContextAcl(
     advertised = true;
     const acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
     try {
-      const { dataset } = await aclDataset(pod, acl);
+      const { dataset } = await aclDataset(near, acl);
       validateOwnerOnlyWacAcl(dataset, target, pod.webId, target !== url);
       return true;
     } catch (error) {
@@ -85,9 +128,10 @@ async function effectiveAcl(
   url: string,
 ): Promise<{ dataset: Store; target: string } | "public" | "unverifiable"> {
   if (!pod.head) return "unverifiable";
+  const near = lookAhead(pod, url);
   let target = url;
   for (;;) {
-    const metadata = await pod.head(target);
+    const metadata = (await near.head?.(target)) as PodHeadResult;
     if (metadata.aclError || metadata.acr?.length || !metadata.acl) return "unverifiable";
     // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
     // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
@@ -103,7 +147,7 @@ async function effectiveAcl(
       return "unverifiable";
     }
     try {
-      return { dataset: (await aclDataset(pod, acl)).dataset, target };
+      return { dataset: (await aclDataset(near, acl)).dataset, target };
     } catch (error) {
       if (status(error) !== 404 || target === pod.root) return "unverifiable";
       target = requirePodScopedUrl(
@@ -162,6 +206,27 @@ export async function ownerAudience(
   } catch {
     return "unverifiable";
   }
+}
+
+/**
+ * True when both items take their access from the same folder's rules, so that whoever can read
+ * one can already read the other. An item with rules of its own is never alike.
+ */
+export async function sameInheritedAccess(pod: PodPort, a: string, b: string): Promise<boolean> {
+  const [first, second] = await Promise.all([effectiveAcl(pod, a), effectiveAcl(pod, b)]);
+  return (
+    typeof first !== "string" &&
+    typeof second !== "string" &&
+    first.target !== a &&
+    second.target !== b &&
+    first.target === second.target
+  );
+}
+
+/** Whether an item has access rules of its own; undefined when that cannot be known. */
+export async function hasOwnAccess(pod: PodPort, url: string): Promise<boolean | undefined> {
+  const found = await effectiveAcl(pod, url);
+  return typeof found === "string" ? undefined : found.target === url;
 }
 
 const ACL = "http://www.w3.org/ns/auth/acl#";

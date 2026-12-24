@@ -96,6 +96,8 @@ export class Contact extends TermWrapper {
     get types(): Set<string>;
     get uid(): string | undefined;
     set uid(value: string | undefined);
+    updateEmails(emails: readonly string[]): void;
+    updatePhones(phones: readonly string[]): void;
     get webId(): string | undefined;
 }
 
