@@ -2,6 +2,7 @@
 //
 // Changing one stored reading in place, taking it out of its document, and putting it into
 // another. Whatever other apps said about the reading stays with it.
+import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
@@ -9,6 +10,7 @@ import { isDeleted } from "./deletions.js";
 import { emptyHealthDocument } from "./io.js";
 import {
   Details,
+  METRICS,
   type Measurement,
   measurementOf,
   measurements,
@@ -51,7 +53,7 @@ export function compareReading(
 ): "same" | "gone" | "changed" {
   if (!mentions(document, expected.iri)) return "gone";
   if (isDeleted(document, expected.iri)) return "gone";
-  const stored = measurements(document, expected.kind, EVER).find(
+  const stored = measurements(document, expected.kind, EVER, () => {}).find(
     ({ iri }) => iri === expected.iri,
   );
   return stored && sameReading(stored, expected) ? "same" : "changed";
@@ -185,7 +187,13 @@ function copyInto(
 export function editReading(document: HealthDocument, next: Measurement): void {
   validateMeasurement(next);
   const observation = document.observation(next.iri);
-  if (observation.measuredValue !== next.value) observation.measuredValue = next.value;
+  // Compared in Health's own unit: a value nobody changed stays in the unit another app gave it.
+  if (storedReading(document, next)?.value !== next.value) {
+    const { unit, unitCode } = METRICS[next.kind];
+    observation.measuredValue = next.value;
+    observation.unit = `${NS.UNIT}${unit}`;
+    observation.unitCode = unitCode;
+  }
   const when = observation.effectiveTime as Term;
   let instant = document.instant(when);
   if (instant.dateTime?.getTime() !== next.at.getTime()) {

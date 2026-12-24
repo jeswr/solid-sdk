@@ -34,7 +34,7 @@ export interface AppointmentRecords {
   immunisations: ClinicalRecord[];
   doses: DoseRecord[];
   entries: Measurement[];
-  /** When readings in a unit that isn't Health's own were taken. Other apps can store those. */
+  /** When readings in a unit that Health can't convert were taken. Other apps can store those. */
   foreign: Date[];
 }
 /** Doses are read from this much earlier, to know whether somebody was already logging them. */
@@ -283,7 +283,7 @@ export interface Appointment {
   pressure: PressureSummary | null;
   weight: WeightSummary | null;
   daily: DailySummary[];
-  /** Readings left out because they are in a unit that isn't Health's own. */
+  /** Readings left out because they are in a unit that Health can't convert. */
   foreign: number;
 }
 export function appointment(records: AppointmentRecords, range: Range, now: Date): Appointment {

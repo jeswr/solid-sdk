@@ -23,6 +23,7 @@ import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
 import { DayLine, PressureBars, WeekBars } from "./summary-charts";
+import { UnitNote } from "./unit-note";
 
 const HOUR = 3600;
 const neverEmpty = () => false;
@@ -243,14 +244,18 @@ export function Dashboard() {
   const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
-  const loader = useCallback(
-    () => loadMeasurements(store, dashboardRange(new Date())),
-    [store, day],
-  );
+  const loader = useCallback(async () => {
+    const leftOut = new Set<string>();
+    const entries = await loadMeasurements(store, dashboardRange(new Date()), (iri) =>
+      leftOut.add(iri),
+    );
+    return { entries, leftOut: leftOut.size };
+  }, [store, day]);
   const state = useHealthResource(loader, neverEmpty);
   const loadWorkouts = useCallback(() => store.loadWorkouts(), [store]);
   const workoutState = useHealthResource(loadWorkouts, neverEmpty);
-  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const read = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const loaded = read?.entries ?? null;
   const workouts =
     workoutState.status === "ready" || workoutState.status === "empty"
       ? workoutState.data
@@ -347,6 +352,7 @@ export function Dashboard() {
             ))}
           </div>
         )}
+        <UnitNote count={read?.leftOut ?? 0} />
       </section>
       <DiaryCard />
       {editingGoals && (

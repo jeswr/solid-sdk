@@ -404,12 +404,13 @@ export function createHealthStore(
     await write(path, document, condition);
     return iri;
   }
-  async function metric(kind: MetricKind, range: Range) {
+  async function metric(kind: MetricKind, range: Range, foreign?: (iri: string, at: Date) => void) {
     const months = await mapConcurrent(
       monthKeys(range),
       async (key) => {
         try {
-          return measurements((await read(`observations/${key}.ttl`)).document, kind, range);
+          const { document } = await read(`observations/${key}.ttl`);
+          return measurements(document, kind, range, foreign);
         } catch (error) {
           if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
           return [];

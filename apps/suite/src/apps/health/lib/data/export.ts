@@ -33,6 +33,11 @@ export interface ExportSkips {
   /** Workouts without a start and a later end, which leaves no duration to give. */
   untimedWorkouts: number;
 }
+/** What a whole export left out. */
+export interface ExportLeftOut extends ExportSkips {
+  /** Readings another app stored in a unit that Health can't convert. */
+  otherUnit: number;
+}
 export interface ExportCounts {
   /** Readings, nights of sleep and workouts. */
   observations: number;
@@ -309,8 +314,9 @@ export async function exportHealth(
   range: Range,
   options: { clock: () => Date; uuid: () => string; unsaved: readonly Measurement[] },
 ) {
+  const otherUnit = new Set<string>();
   const [loaded, medications, conditions, doses, immunisations, workouts] = await Promise.all([
-    loadMeasurements(store, range),
+    loadMeasurements(store, range, (iri) => otherUnit.add(iri)),
     loadRecords(store, "medications"),
     loadRecords(store, "conditions"),
     loadDoses(store, range),
@@ -329,9 +335,10 @@ export async function exportHealth(
     // One without a time belongs to no range, so it is left out and counted, not lost silently.
     workouts.filter(({ start }) => !start || (start >= range.start && start < range.end)),
   );
+  const leftOut: ExportLeftOut = { ...skipped, otherUnit: otherUnit.size };
   return {
     json: serialiseFhirBundle(records, { clock: options.clock, uuid: options.uuid }),
-    skipped,
+    skipped: leftOut,
     counts,
   };
 }

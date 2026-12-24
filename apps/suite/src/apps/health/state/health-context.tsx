@@ -370,7 +370,7 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
     return {
       ...(kind
         ? await loadMetric(store, kind, bounds, range === "1y" ? "week" : "day")
-        : summarizeMetric([], "weight", "day")),
+        : { ...summarizeMetric([], "weight", "day"), leftOut: [] }),
       signature,
       generation,
     };
@@ -390,11 +390,10 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
     readingEdits.filter(({ generation }) => generation > state.data.generation),
     (entry) => entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end,
   );
-  const data = summarizeMetric(
-    [...entries.values()],
-    kind ?? "weight",
-    range === "1y" ? "week" : "day",
-  );
+  const data = {
+    ...summarizeMetric([...entries.values()], kind ?? "weight", range === "1y" ? "week" : "day"),
+    leftOut: state.data.leftOut,
+  };
   return { status: data.entries.length ? ("ready" as const) : ("empty" as const), data };
 }
 const noRecords = (data: { records: ClinicalRecord[] }) => data.records.length === 0;

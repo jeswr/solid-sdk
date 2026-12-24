@@ -205,16 +205,19 @@ export async function loadMetric(
   range: Range,
   period: "day" | "week" = "day",
 ) {
-  if (kind !== "sleep") return summarizeMetric(await store.metric(kind, range), kind, period);
+  /** Readings in the range whose unit Health can't convert. */
+  const leftOut: string[] = [];
+  const foreign = (iri: string, at: Date) => {
+    if (at >= range.start) leftOut.push(iri);
+  };
+  if (kind !== "sleep")
+    return { ...summarizeMetric(await store.metric(kind, range, foreign), kind, period), leftOut };
   // The first night began the evening before the range does.
-  const entries = await store.metric(kind, { ...range, start: shift(range.start, -1) });
+  const entries = await store.metric(kind, { ...range, start: shift(range.start, -1) }, foreign);
   const first = diaryDay(range.start);
   const days = sleepDays(entries);
-  return summarizeMetric(
-    entries.filter((entry) => (days.get(entry) as string) >= first),
-    kind,
-    period,
-  );
+  const own = entries.filter((entry) => (days.get(entry) as string) >= first);
+  return { ...summarizeMetric(own, kind, period), leftOut };
 }
 export async function readShard(store: HealthStore, path: string) {
   try {
@@ -259,13 +262,13 @@ export async function changeShard(
   }
 }
 /**
- * Read each monthly document once, sharing it across all dashboard cards. Without `foreign`, a
- * reading in a unit that isn't Health's own is an error.
+ * Read each monthly document once, sharing it across all dashboard cards. `foreign` is told of
+ * each reading that is left out because Health can't convert its unit.
  */
 export async function loadMeasurements(
   store: HealthStore,
   range: Range,
-  foreign?: (iri: string, at: Date) => void,
+  foreign: (iri: string, at: Date) => void = () => {},
 ): Promise<Measurement[]> {
   const entries: Measurement[] = [];
   const shards = await mapConcurrent(

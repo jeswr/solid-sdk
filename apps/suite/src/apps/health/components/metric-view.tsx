@@ -33,6 +33,7 @@ import type { Measurement, MetricKind } from "../lib/model";
 import { useHealth, useMetric } from "../state/health-context";
 import { BucketTable, TrendChart } from "./charts";
 import { useMeasurement } from "./health-app";
+import { UnitNote } from "./unit-note";
 
 const RANGES = [
   ["7d", "Week"],
@@ -211,6 +212,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   );
   const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
   const latest = entries[0];
+  const leftOut = new Set([...(primaryData?.leftOut ?? []), ...(secondaryData?.leftOut ?? [])]);
   const sources = new Set(entries.map(({ source }) => source));
   return (
     <div className="hlt-page">
@@ -250,17 +252,20 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       ) : primary.status === "error" || secondary.status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }} />
       ) : !latest ? (
-        <EmptyState
-          title="No readings in this range"
-          body={
-            weekly
-              ? "Add a reading, or import some from Apple Health or a spreadsheet."
-              : "Choose a longer range or add a reading."
-          }
-          primaryAction={
-            <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
-          }
-        />
+        <>
+          <EmptyState
+            title={leftOut.size ? "No readings to show in this range" : "No readings in this range"}
+            body={
+              weekly
+                ? "Add a reading, or import some from Apple Health or a spreadsheet."
+                : "Choose a longer range or add a reading."
+            }
+            primaryAction={
+              <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
+            }
+          />
+          <UnitNote count={leftOut.size} />
+        </>
       ) : (
         <>
           <section className="hlt-panel" aria-label={`${card.label} trend`}>
@@ -300,6 +305,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               </div>
             ))}
           </dl>
+          <UnitNote count={leftOut.size} />
           {primaryData && primaryData.overlapping > 0 && (
             <p className="hlt-muted hlt-small">
               Where more than one device, app or file has the same day, the one with the highest
