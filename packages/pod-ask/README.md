@@ -19,6 +19,15 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   (`src/claims.ts`); the ones left over, such as a "not", a condition or another surname, are
   in `unchecked`, and `text` then names them, never says yes or no, and gives only the closest
   thing found. A new answerer that uses a word has to claim it.
+  `tables` on an item are its cells, read by row and column (`answers/sheets.ts`): one cell,
+  sums, averages, the highest and lowest, opening times, gaps in a rota and figures over time.
+  `checks` are lines to tick (`answers/ticks.ts`). A trend (`answers/trends.ts`) compares whole
+  months, or the same number of days of each, so that a month that is not over never looks
+  cheap. Two questions in one sentence get two answers, and a half without one is named.
+  `after` in the options is the whole question that came before, so that "And the month
+  before?" or "Where is it?" can lean on it. `asked` in the answer is then the whole question
+  that was answered (`src/following.ts`): show it, and pass it as `after` next time when
+  `canFollow(answer)`. Nothing is guessed when no whole question has a clear answer.
   An item that repeats says in `repeats` which days its `occurrences` were written out for, so
   that an answer about a later day can say what it did not see.
   Health facts (`kind: "health"`) answer what medication, conditions, jabs, readings and

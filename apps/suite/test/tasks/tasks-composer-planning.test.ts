@@ -193,7 +193,7 @@ describe("composer controls", () => {
         (chip) => chip.label === "Section",
       ),
     ).toBe(true);
-    const removed = { ...ctx, keepText: new Set<ChipId>(["section:0"]) };
+    const removed = { ...ctx, keepText: new Set<ChipId>(["section:-1"]) };
     expect(
       applyControls(parseQuickAdd("Task", removed), { projectUrl: home.url }, removed).sectionId,
     ).toBeUndefined();
@@ -246,7 +246,7 @@ describe("literal chip suppression while editing", () => {
     );
   });
   it("retains suppressed defaults and tolerates absent or manual chips", () => {
-    expect(rebaseKeepText("Task", "New Task", keep("section:0"), ctx)).toEqual(keep("section:0"));
+    expect(rebaseKeepText("Task", "New Task", keep("section:-1"), ctx)).toEqual(keep("section:-1"));
     expect(rebaseKeepText("Task", "Task!", keep("due:-1"), ctx)).toEqual(keep("due:-1"));
     expect(rebaseKeepText("", "x", new Set(), ctx)).toEqual(new Set());
   });

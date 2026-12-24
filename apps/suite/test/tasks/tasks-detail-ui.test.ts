@@ -84,6 +84,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
 import { toast } from "@jeswr/suite-ui";
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
+import { parseTypedDue } from "../../src/apps/tasks/components/views/reschedule-popover";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 
 function Detail({ url }: { url: string }) {
@@ -162,6 +163,7 @@ beforeEach(() => {
     "Document",
   ] as const)
     vi.stubGlobal(name, window[name]);
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
     configurable: true,
     value: vi.fn(),
@@ -218,27 +220,85 @@ describe("detail edits", () => {
     expect((await store.readTask(parent.url)).task.allDay).toBe("2026-12-18");
     expect(cache.getSnapshot().views).toHaveLength(1);
   });
-  it("preserves an invalid due-date draft during refresh without saving it on blur", async () => {
+  const openDue = async () => {
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label^="Due date, "]');
+    if (!button) throw new Error("Missing Due date");
+    await click(button);
+    return input("Type a date");
+  };
+  const enter = (field: HTMLInputElement) =>
+    act(() => field.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  it("keeps what is typed as a due date during a refresh, and says when it is not a date", async () => {
     const { pod, parent, store, inbox } = await setup();
     await mount(h(Detail, { url: parent.url }));
-    const field = input("Due date");
-    await act(() => field.focus());
+    const field = await openDue();
     await type(field, "not a date");
     await store.updateTask(parent, (task) => {
       task.allDay = "2026-11-04";
     });
     await act(() => cache.loadTasks(inbox, true));
     expect(field.value).toBe("not a date");
-    expect(field.getAttribute("aria-invalid")).toBe("true");
     const before = pod.mutations().length;
-    await act(() => field.blur());
+    await enter(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Not a date");
     expect(pod.mutations()).toHaveLength(before);
     expect((await store.readTask(parent.url)).task.allDay).toBe("2026-11-04");
+  });
+  it("shows the due date in the row's words, sets one with its time and repeat, and clears it", async () => {
+    const { parent, store } = await setup();
+    await mount(h(Detail, { url: parent.url }));
+    const label = () =>
+      document.querySelector('button[aria-label^="Due date, "]')?.getAttribute("aria-label");
+    expect(label()).toBe("Due date, No due date");
+    let field = await openDue();
+    await type(field, "every monday at 9am");
+    await enter(field);
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const repeating = (await store.readTask(parent.url)).task;
+    expect(repeating.recurrence).toMatchObject({ frequency: "WEEKLY", byDay: ["Monday"] });
+    expect(repeating.dueDate?.getHours()).toBe(9);
+    expect(label()).toContain("09:00");
+    // A time alone used to move the task to today.
+    const day = repeating.dueDate?.toDateString();
+    field = await openDue();
+    await type(field, "at 6pm");
+    await enter(field);
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const later = (await store.readTask(parent.url)).task;
+    expect(later.dueDate?.getHours()).toBe(18);
+    expect(later.dueDate?.toDateString()).toBe(day);
+    field = await openDue();
+    const none = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "No due date",
+    );
+    if (!none) throw new Error("Missing No due date");
+    await click(none);
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect((await store.readTask(parent.url)).task.recurrence).toBeUndefined();
+    expect(label()).toBe("Due date, No due date");
+  });
+  it("puts a time typed alone on the day the task is due, or on today once that is past", () => {
+    const at = new Date("2026-12-24T10:00:00");
+    const read = (text: string, day: string) => {
+      const due = parseTypedDue(text, at, day);
+      return due && !due.allDay ? `${due.date.getDate()} ${due.date.getHours()}` : undefined;
+    };
+    for (const text of ["6pm", "18:00", "at 6pm", "at 18:00", "6.30pm"])
+      expect([text, read(text, "2026-12-30")]).toEqual([text, "30 18"]);
+    expect(read("noon", "2026-12-30")).toBe("30 12");
+    expect(read("6pm", "2026-12-20")).toBe("24 18");
+    expect(read("tomorrow 6pm", "2026-12-30")).toBe("25 18");
+    // What can't be read is refused rather than moved to another day.
+    for (const text of ["at 6", "from 6pm", "6 p.m.", "18:00:00", "midday", "5 o'clock"])
+      expect([text, read(text, "2026-12-30") ?? "30"]).toEqual([
+        text,
+        expect.stringMatching(/^30/),
+      ]);
   });
   it.each([
     "Task title",
     "Description",
-    "Due date",
   ])("synchronizes an untouched focused %s after a background update without writing on blur", async (label) => {
     const { pod, parent, store, inbox } = await setup();
     const original = await store.updateTask(parent, (task) => {
@@ -246,7 +306,7 @@ describe("detail edits", () => {
     });
     await cache.loadTasks(inbox, true);
     await mount(h(Detail, { url: parent.url }));
-    const field = label === "Due date" ? input(label) : textarea(label);
+    const field = textarea(label);
     await act(() => field.focus());
     const before = field.value;
     await store.updateTask(original, (task) => {
@@ -267,7 +327,6 @@ describe("detail edits", () => {
   it.each([
     "Task title",
     "Description",
-    "Due date",
   ])("preserves and commits a user-edited %s across a background update", async (label) => {
     const { parent, store, inbox } = await setup();
     const original = await store.updateTask(parent, (task) => {
@@ -275,9 +334,9 @@ describe("detail edits", () => {
     });
     await cache.loadTasks(inbox, true);
     await mount(h(Detail, { url: parent.url }));
-    const field = label === "Due date" ? input(label) : textarea(label);
+    const field = textarea(label);
     await act(() => field.focus());
-    await type(field, label === "Due date" ? "5 November 2026" : "Local draft");
+    await type(field, "Local draft");
     const draft = field.value;
     await store.updateTask(original, (task) => {
       task.title = "Remote title";
@@ -291,7 +350,7 @@ describe("detail edits", () => {
     const saved = (await store.readTask(parent.url)).task;
     expect(saved.title).toBe(label === "Task title" ? "Local draft" : "Remote title");
     expect(saved.description).toBe(label === "Description" ? "Local draft" : "Remote description");
-    expect(saved.allDay).toBe(label === "Due date" ? "2026-11-05" : "2026-11-04");
+    expect(saved.allDay).toBe("2026-11-04");
   });
   it.each([
     "tracker",
@@ -456,7 +515,7 @@ describe("detail edits", () => {
     );
     if (!trigger) throw new Error("Missing Add sub-task");
     await click(trigger);
-    const field = host.querySelector<HTMLInputElement>('input[aria-label="Sub-task title"]');
+    const field = host.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
     if (!field) throw new Error("Missing Sub-task title");
     await act(() => field.focus());
     const captureEscape = (event: KeyboardEvent) => {
@@ -470,7 +529,7 @@ describe("detail edits", () => {
     }
     expect(router.replace).not.toHaveBeenCalled();
     expect(replaceState).not.toHaveBeenCalled();
-    expect(host.querySelector('input[aria-label="Sub-task title"]')).toBeNull();
+    expect(host.querySelector(".tsk-composer")).toBeNull();
   });
   it("closes the detail by dropping only the task param from the URL", async () => {
     await setup();
@@ -491,21 +550,21 @@ describe("detail edits", () => {
     const { parent, store, inbox } = await setup();
     const { host } = await mount(h(Detail, { url: parent.url }));
     const add = () =>
-      [...host.querySelectorAll("button")].find(
+      [...host.querySelectorAll<HTMLButtonElement>("button.tsk-ghost")].find(
         (button) => button.textContent?.trim() === "Add sub-task",
       );
-    expect(host.querySelector('input[aria-label="Sub-task title"]')).toBeNull();
+    expect(host.querySelector(".tsk-composer")).toBeNull();
     const trigger = add();
     if (!trigger) throw new Error("Missing Add sub-task");
     await click(trigger);
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Sub-task title"]');
+    const input = host.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
     if (!input) throw new Error("Missing Sub-task title");
     await vi.waitFor(() => expect(document.activeElement).toBe(input));
     expect(add()).toBeUndefined();
     await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
         input,
-        "Buy soil",
+        "Buy soil tomorrow p1 #garden",
       );
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -515,13 +574,20 @@ describe("detail edits", () => {
     );
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     expect(host.textContent).toContain("0/1");
-    expect(
-      (await store.listTasks(inbox.tracker.stateStore as string)).find(
-        (task) => task.task.title === "Buy soil",
-      )?.task.parent,
-    ).toBe(parent.task.id);
+    // Read as quick add reads it, except that a sub-task stays in its parent's project.
+    const saved = (await store.listTasks(inbox.tracker.stateStore as string)).find((task) =>
+      task.task.title?.startsWith("Buy soil"),
+    )?.task;
+    expect(saved?.title).toBe("Buy soil #garden");
+    expect(saved?.parent).toBe(parent.task.id);
+    expect(saved?.priority).toBe("high");
+    expect(saved?.allDay).toBeDefined();
+    expect(host.querySelector('[role="treeitem"] .tsk-due')?.textContent).toBe("Tomorrow");
+    expect(cache.getSnapshot().projects.map((project) => project.tracker.title)).not.toContain(
+      "garden",
+    );
     await key(input, "Escape");
-    expect(host.querySelector('input[aria-label="Sub-task title"]')).toBeNull();
+    expect(host.querySelector(".tsk-composer")).toBeNull();
     await vi.waitFor(() => expect(document.activeElement).toBe(add()));
   });
   it("keeps the all-day calendar day when disabling All day in another timezone", async () => {
@@ -548,10 +614,8 @@ describe("detail edits", () => {
       process.env.TZ = previous;
     }
   });
-  it.each([
-    "Due date",
-    "Custom reminder",
-  ])("refreshes the clock for a %s edit that stays focused across midnight", async (label) => {
+  it("refreshes the clock for a custom reminder that stays focused across midnight", async () => {
+    const label = "Custom reminder";
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
     const { parent, store } = await setup();
@@ -559,18 +623,16 @@ describe("detail edits", () => {
       task.dueDate = new Date("2026-11-10T17:00:00Z");
     });
     const { host } = await mount(h(Detail, { url: parent.url }));
-    if (label === "Custom reminder") {
-      const add = [...host.querySelectorAll("button")].find(
-        (button) => button.textContent === "Add reminder",
-      );
-      if (!add) throw new Error("Missing Add reminder");
-      await click(add);
-      const custom = [...document.querySelectorAll("button")].find(
-        (button) => button.textContent === "Custom…",
-      );
-      if (!custom) throw new Error("Missing Custom reminder");
-      await click(custom);
-    }
+    const add = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Add reminder",
+    );
+    if (!add) throw new Error("Missing Add reminder");
+    await click(add);
+    const custom = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Custom…",
+    );
+    if (!custom) throw new Error("Missing Custom reminder");
+    await click(custom);
     const fieldLabel = [...document.querySelectorAll("label")].find(
       (element) => element.textContent === label,
     );
@@ -581,7 +643,7 @@ describe("detail edits", () => {
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         field,
-        label === "Due date" ? "tomorrow" : "tomorrow 9am",
+        "tomorrow 9am",
       );
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -589,8 +651,7 @@ describe("detail edits", () => {
     await act(() => field.blur());
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     const task = (await store.readTask(parent.url)).task;
-    if (label === "Due date") expect(task.allDay).toBe("2026-11-03");
-    else expect(task.reminders[0]?.time).toEqual(new Date(2026, 10, 3, 9));
+    expect(task.reminders[0]?.time).toEqual(new Date(2026, 10, 3, 9));
   });
   it("offers notification permission after a reminder is saved", async () => {
     const { parent, store } = await setup();
@@ -629,11 +690,10 @@ describe("detail edits", () => {
     vi.setSystemTime(new Date("2026-11-01T23:59:00Z"));
     const { parent, store } = await setup();
     await mount(h(Detail, { url: parent.url }));
-    const field = input("Due date");
-    await act(() => field.focus());
+    const field = await openDue();
     await type(field, "tomorrow");
     vi.setSystemTime(new Date("2026-11-02T00:01:00Z"));
-    await act(() => field.blur());
+    await enter(field);
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     expect((await store.readTask(parent.url)).task.allDay).toBe("2026-11-03");
   });

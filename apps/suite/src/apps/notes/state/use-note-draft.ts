@@ -5,6 +5,7 @@
 import { htmlChipRefs, notifySavedChips, notifySavedHtml } from "@jeswr/suite-sdk/chips";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { mergeNotes } from "../lib/merge";
 import { NoteConflictError } from "../lib/model/errors";
 import type { NoteChanges, NotesStore, StoredNote } from "../lib/model/store";
 import type { DraftRegistry } from "./draft-registry";
@@ -130,11 +131,22 @@ export function useNoteDraft(
       void flush().catch(() => {});
     };
   }, [pending, flush, note.url, store, adopt]);
-  const change = (patch: Partial<NoteDraft>) => {
+  /**
+   * `shown` is the text an editor held before this edit. When a save has just brought in someone
+   * else's words and the editor doesn't show them yet, they are kept beside the edit: sent as it
+   * is, the edit would say that they were deleted.
+   */
+  const change = (patch: Partial<NoteDraft>, shown?: string) => {
     if (note.readOnly || status === "read-only") return;
+    const latest = current.current;
+    const body =
+      patch.body !== undefined && shown !== undefined && shown !== latest.body
+        ? mergeNotes({ ...latest, body: shown }, { ...latest, body: patch.body }, latest)?.body
+        : undefined;
     const next = {
-      ...current.current,
+      ...latest,
       ...patch,
+      ...(body === undefined ? {} : { body }),
       labels: [...(patch.labels ?? current.current.labels)],
     };
     // A restore records who the restored version already mentions; later edits keep the record.

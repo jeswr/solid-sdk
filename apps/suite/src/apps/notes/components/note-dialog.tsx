@@ -167,8 +167,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       },
       onUpdate: ({ editor }) => {
         if (actionPending.current || readOnly) return;
+        const shown = typed.current;
         typed.current = editor.getHTML();
-        handler.current({ body: typed.current });
+        handler.current({ body: typed.current }, shown);
       },
     },
     [note.url],

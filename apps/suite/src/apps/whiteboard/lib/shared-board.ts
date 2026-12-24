@@ -43,6 +43,7 @@ export interface SharedBoard extends BoardAccess {
   /** Whether the pod says this reader may change the drawing. Known once it has been read. */
   readonly canEdit: boolean;
 }
+const strong = (etag: string | null) => (etag?.startsWith("W/") ? null : etag);
 /** `account` sends the reader's sign-in, and is used only after they agreed to for this board. */
 export function openSharedBoard(files: readonly [string, string], account?: typeof fetch) {
   const http = refuseRedirects(account ?? globalThis.fetch);
@@ -66,6 +67,15 @@ export function openSharedBoard(files: readonly [string, string], account?: type
           ? "precondition-failed"
           : "invalid-response";
     throw new StorageError(code, { url, method });
+  };
+  /**
+   * The version of the drawing, but only while the pod still has exactly `body`: someone else may
+   * have saved since, and theirs must not pass for this reader's own.
+   */
+  const versionOf = async (body: string): Promise<string | null> => {
+    const response = await ask(canvas, { headers: { accept: "application/json" } });
+    const etag = strong(response.headers.get("etag"));
+    return etag && (await response.text()) === body ? etag : null;
   };
   const access: SharedBoard = {
     get canEdit() {
@@ -101,13 +111,18 @@ export function openSharedBoard(files: readonly [string, string], account?: type
     },
     async save(board, scene, keepalive = false) {
       const body = serializeScene(scene);
+      const version = board.etag ?? (await versionOf(serializeScene(board.scene)));
+      if (!version) throw new StorageError("precondition-failed", { url: canvas, method: "PUT" });
       const response = await ask(canvas, {
         method: "PUT",
         body,
-        headers: { "content-type": "application/json", "if-match": board.etag as string },
+        headers: { "content-type": "application/json", "if-match": version },
         keepalive: keepalive && body.length < LIMITS.bytes / 256,
       });
-      const etag = response.headers.get("etag") ?? (await access.version?.(board)) ?? null;
+      // Community Solid Server names no version here. The drawing is saved all the same: without
+      // one the next save looks at what is there first.
+      const etag =
+        strong(response.headers.get("etag")) ?? (await versionOf(body).catch(() => null));
       return { ...board, scene, etag };
     },
     async version() {

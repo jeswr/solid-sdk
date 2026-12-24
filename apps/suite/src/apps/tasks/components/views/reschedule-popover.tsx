@@ -22,8 +22,16 @@ export interface TypedDue extends ComposeDue {
   recurrence?: RecurrenceRule | undefined;
 }
 
-/** "next Fri 9am" or "every other Monday": the same phrases as quick add. */
-export function parseTypedDue(text: string, now: Date): TypedDue | undefined {
+/** "6pm", "18:00" or "at 6": a time that says nothing about the day. */
+const TIME_ONLY =
+  /^\s*(?:(?:(?:at|from)\s+)?(?:\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?|\d{1,2}(?:\.\d{2})?\s*[ap]\.?m\.?|\d{1,2}\s*o['’]?clock|noon|midday|midnight)|(?:at|from)\s+\d{1,2}(?:\.\d{2})?)\s*$/i;
+
+/**
+ * "next Fri 9am" or "every other Monday": the same phrases as quick add. A time alone is on `day`,
+ * when the task is due, unless that has passed.
+ */
+export function parseTypedDue(typed: string, now: Date, day?: string): TypedDue | undefined {
+  const text = day && day >= localDayKey(now) && TIME_ONLY.test(typed) ? `${day} ${typed}` : typed;
   try {
     const { due, recurrence, title } = parseQuickAdd(text, {
       now,
@@ -49,6 +57,8 @@ export function ReschedulePopover({
   children,
   trigger,
   onCloseFocus,
+  align = "end",
+  current,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -59,18 +69,31 @@ export function ReschedulePopover({
   children?: ReactNode;
   trigger?: ReactNode;
   onCloseFocus?: () => void;
+  align?: "start" | "end";
+  /** When the one task being moved is due now: where the picker starts, and the day a time is on. */
+  current?: { due?: Date | undefined; allDay?: string | undefined } | undefined;
 }) {
   const now = useNow();
   const id = useId();
   const [text, setText] = useState("");
   const [unclear, setUnclear] = useState(false);
-  const [picked, setPicked] = useState<DateTimeValue | null>(null);
+  const [picked, setPicked] = useState<DateTimeValue | null>();
   useEffect(() => {
     if (open) return;
     setText("");
     setUnclear(false);
-    setPicked(null);
+    setPicked(undefined);
   }, [open]);
+  const day = current?.allDay ?? (current?.due && localDayKey(current.due));
+  /** Undefined until touched, and null once cleared. */
+  const value: DateTimeValue | null =
+    picked !== undefined
+      ? picked
+      : current?.allDay
+        ? { kind: "date", date: current.allDay }
+        : current?.due && onDue
+          ? { kind: "dateTime", dateTime: current.due.toISOString() }
+          : null;
   const finish = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -90,8 +113,8 @@ export function ReschedulePopover({
         <PopoverAnchor asChild>{children}</PopoverAnchor>
       )}
       <PopoverContent
-        aria-label="Reschedule"
-        align="end"
+        aria-label={current && !day ? "Set a date" : "Reschedule"}
+        align={align}
         className="tsk-reschedule-popover"
         onOpenAutoFocus={(event) => {
           // A phone's keyboard would cover the presets.
@@ -114,7 +137,7 @@ export function ReschedulePopover({
             event.preventDefault();
             event.stopPropagation();
             if (!text.trim()) return;
-            const due = parseTypedDue(text, new Date());
+            const due = parseTypedDue(text, new Date(), day);
             if (due) apply(due);
             else setUnclear(true);
           }}
@@ -146,21 +169,28 @@ export function ReschedulePopover({
           label="Pick date"
           locale={fieldLocale()}
           today={now}
-          value={picked}
+          value={value}
           onChange={setPicked}
         />
         {picked && (
           <Button
             type="button"
-            onClick={() =>
-              apply(
+            onClick={() => {
+              const due =
                 picked.kind === "date"
                   ? { date: new Date(`${picked.date}T00:00:00`), allDay: picked.date }
-                  : { date: new Date(picked.dateTime) },
-              )
-            }
+                  : { date: new Date(picked.dateTime) };
+              // The picker showed this task's own time, so a day without one means all day.
+              if (onDue && current) finish(() => onDue(due));
+              else apply(due);
+            }}
           >
-            Reschedule
+            {current && !day ? "Set date" : "Reschedule"}
+          </Button>
+        )}
+        {picked === null && onClear && (
+          <Button type="button" onClick={() => finish(onClear)}>
+            Remove date
           </Button>
         )}
       </PopoverContent>

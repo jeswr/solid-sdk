@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Bell, Flag } from "lucide-react";
+import { Bell, Flag, Rows3, User } from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -10,10 +10,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Chip, ComposeContext } from "../../lib/compose/quick-add";
+import type { Chip } from "../../lib/compose/quick-add";
 import {
   acceptSuggestion,
   anticipates,
+  type SuggestContext,
   type Suggestion,
   type SuggestToken,
   suggestionsFor,
@@ -34,6 +35,8 @@ function SuggestionIcon({ suggestion }: { suggestion: Suggestion }) {
     );
   if (suggestion.kind === "label")
     return <LabelDot colour={labelColour(suggestion.label, projects)} />;
+  if (suggestion.kind === "section") return <Rows3 size={16} aria-hidden="true" />;
+  if (suggestion.kind === "assignee") return <User size={16} aria-hidden="true" />;
   if (suggestion.kind === "reminder") return <Bell size={16} aria-hidden="true" />;
   return (
     <Flag
@@ -92,12 +95,12 @@ export function TitleField({
   placeholder: string;
   text: string;
   chips: readonly Chip[];
-  context: Pick<ComposeContext, "projects" | "labels">;
+  context: SuggestContext;
   invalid: boolean;
   describedBy: string | undefined;
   ref: Ref<HTMLTextAreaElement>;
   onChange: (text: string) => void;
-  /** A project or label whose name cannot be typed as one word. */
+  /** A choice whose name cannot be typed: set beside the title. */
   onPick: (suggestion: Suggestion) => void;
   onSubmit: () => void;
   onEscape: () => void;
@@ -217,9 +220,13 @@ export function TitleField({
           id={listId}
           role="listbox"
           aria-label={
-            { "#": "Projects", "@": "Labels", "!": "Priority and reminders" }[
-              (token as SuggestToken).marker
-            ]
+            {
+              "#": "Projects",
+              "/": "Sections",
+              "+": "People",
+              "@": "Labels",
+              "!": "Priority and reminders",
+            }[(token as SuggestToken).marker]
           }
           className="tsk-suggestions"
         >

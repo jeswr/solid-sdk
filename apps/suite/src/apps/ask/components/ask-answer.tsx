@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { PodAnswer, PodItem } from "@jeswr/pod-ask";
-import { AppGlyph, Button, suiteApps } from "@jeswr/suite-ui";
-import { Bot, CornerDownRight, SearchX } from "lucide-react";
+import { AppGlyph, Button, IconButton, suiteApps, toast } from "@jeswr/suite-ui";
+import { Bot, Copy, CornerDownRight, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { driveHref } from "../lib/items/source";
@@ -169,7 +169,9 @@ export function AskAnswer({
   return (
     <>
       <section className="ask-answer" aria-label="Answer">
-        <p className={repeated ? "ask-asked ask-sr" : "ask-asked"}>{question}</p>
+        <p className={repeated && !answer.asked ? "ask-asked ask-sr" : "ask-asked"}>
+          {answer.asked ?? question}
+        </p>
         {byModel ? (
           <Written state={state} />
         ) : (
@@ -198,11 +200,33 @@ export function AskAnswer({
         {written?.notFound && (
           <p className="ask-muted">The AI model found no better answer in your pod.</p>
         )}
-        {!byModel && answer.understood && (
-          <p className="ask-understood">
-            Understood as: <span>{answer.understood}</span>
-          </p>
-        )}
+        <div className="ask-about">
+          {!byModel && answer.understood && (
+            <p className="ask-understood">
+              Understood as: <span>{answer.understood}</span>
+            </p>
+          )}
+          {!missing && (
+            <IconButton
+              variant="ghost"
+              label="Copy the answer"
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(
+                    byModel
+                      ? (written?.sentences.map(({ text }) => text).join(" ") ?? "")
+                      : answer.text,
+                  )
+                  .then(
+                    () => toast.success("Answer copied"),
+                    () => toast.error("The answer couldn't be copied. Select it and copy it."),
+                  )
+              }
+            >
+              <Copy size={16} aria-hidden="true" />
+            </IconButton>
+          )}
+        </div>
       </section>
       <AppFilter state={state} onScope={onScope} />
       {sources.length > 0 && (
@@ -221,8 +245,11 @@ export function AskAnswer({
             {option}
           </Button>
         ))}
-        {/* A plain link: a prefetch would send the question to the server before it is chosen. */}
-        <a className="ask-agent" href={`/agent/chat?q=${encodeURIComponent(question)}`}>
+        {/* After the #, so that the question is in the page's address and never in a request. */}
+        <a
+          className="ask-agent"
+          href={`/agent/chat#q=${encodeURIComponent(answer.asked ?? question)}`}
+        >
           <Bot size={16} aria-hidden="true" />
           Ask your agent instead
         </a>

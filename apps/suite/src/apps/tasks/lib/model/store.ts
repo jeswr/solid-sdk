@@ -643,10 +643,7 @@ export class TaskStore {
       const item = { ...resource, task };
       // A change that has yet to reach the pod is not what the folder's time describes.
       if (!dated || resource.etag?.startsWith(OFFLINE_ETAG)) this.known.delete(url);
-      else {
-        this.known.set(url, { item, modified });
-        if (!saved) this.keepMember(url, modified);
-      }
+      else if (saved || this.keepMember(url, modified)) this.known.set(url, { item, modified });
       return item;
     };
     const tasks: StoredTask[] = [];
@@ -660,7 +657,10 @@ export class TaskStore {
   protected async savedMember(_url: string, _modified: number): Promise<Resource | undefined> {
     return undefined;
   }
-  protected keepMember(_url: string, _modified: number): void {}
+  /** Whether the task just read is what its folder describes: false for an old copy of it. */
+  protected keepMember(_url: string, _modified: number): boolean {
+    return true;
+  }
   /** Remove only the revoked member's assignee triple, even if other task fields are invalid. */
   async unassignInvalidTask(resource: Resource, webId: string): Promise<boolean> {
     const dataset = new Store([...resource.dataset]);

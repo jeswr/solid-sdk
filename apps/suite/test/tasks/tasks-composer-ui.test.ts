@@ -35,11 +35,11 @@ function query<T extends Element>(selector: string): T {
 function input() {
   return query<HTMLTextAreaElement>(`textarea[placeholder="${TASK_PLACEHOLDER}"]`);
 }
-async function type(text: string) {
+async function type(text: string, field = input()) {
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-    setter?.call(input(), text);
-    input().dispatchEvent(new Event("input", { bubbles: true }));
+    setter?.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 async function key(key: string) {
@@ -459,6 +459,70 @@ describe("composer component with the real cache and model", () => {
     await submit();
     expect(cache.getSnapshot().views[0]?.allDay).toBe("2026-11-03");
   });
+  // The next task, typed over the words being saved, took their description, date and choices.
+  it("starts the next task with nothing of the one being saved, and keeps that one if it fails", async () => {
+    const create = cache.store.createTask.bind(cache.store);
+    const releases: ((fail: boolean) => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      if (await new Promise<boolean>((resolve) => releases.push(resolve)))
+        throw new Error("Write failed");
+      return create(...args);
+    });
+    const open = (key: string) =>
+      act(async () =>
+        root.render(createElement(Composer, { key, project: inbox, onClose: vi.fn() })),
+      );
+    const enter = () =>
+      act(async () => {
+        query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+    const describe = () => query<HTMLTextAreaElement>('[aria-label="Description"]');
+    await open("first");
+    await type("Milk");
+    await type("Two pints", describe());
+    await clickText("Due");
+    await clickText("Today");
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(1)));
+    await type("Eggs");
+    expect(describe().value).toBe("");
+    await enter();
+    await act(async () => releases[0]?.(false));
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(2)));
+    await act(async () => releases[1]?.(false));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const saved = cache.getSnapshot().views;
+    expect(saved.find(({ title }) => title === "Milk")?.allDay).toBe("2026-11-01");
+    expect(saved.find(({ title }) => title === "Eggs")?.allDay).toBeUndefined();
+    expect(saved.find(({ title }) => title === "Eggs")?.description).toBeUndefined();
+
+    await type("Jam");
+    await type("Plum", describe());
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(3)));
+    await type("Bread");
+    await enter();
+    await act(async () => releases[2]?.(true));
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(4)));
+    await type("B");
+    // Writing goes on where it was: the cursor used to jump to the title.
+    describe().focus();
+    await act(async () => releases[3]?.(true));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+    expect(document.activeElement).toBe(describe());
+    expect([input().value, describe().value]).toEqual(["B", ""]);
+    await type("");
+    // Both failed tasks come back, one for each form: the second used to replace the first.
+    await open("second");
+    expect([input().value, describe().value]).toEqual(["Jam", "Plum"]);
+    await type("");
+    await type("", describe());
+    await open("third");
+    expect(input().value).toBe("Bread");
+  });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>
       root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),
@@ -470,6 +534,129 @@ describe("composer component with the real cache and model", () => {
     await submit();
     expect(cache.getSnapshot().views[0]?.allDay).toBe("2026-11-02");
   });
+  it("starts empty when reopened during a save, and gives the words and choices back if it fails", async () => {
+    // Reopening used to bring back the words being saved: Enter again made a second task.
+    const create = cache.store.createTask.bind(cache.store);
+    const releases: ((fail: boolean) => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async (...args) => {
+      if (await new Promise<boolean>((resolve) => releases.push(resolve)))
+        throw new Error("Write failed");
+      return create(...args);
+    });
+    const onClose = vi.fn();
+    const open = () =>
+      act(async () =>
+        root.render(createElement(Composer, { key: "form", project: inbox, onClose })),
+      );
+    const shut = () => act(async () => root.render(null));
+    const enterAndClose = async (text: string) => {
+      await open();
+      await type(text);
+      await act(async () => {
+        query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+      await key("Escape");
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      await shut();
+    };
+    await enterAndClose("Buy milk tomorrow");
+    await open();
+    expect(input().value).toBe("");
+    // The same words again are a second task, not the first one's leftovers.
+    await type("Buy milk tomorrow");
+    await act(async () => releases[0]?.(false));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(input().value).toBe("Buy milk tomorrow");
+    await type("");
+    await shut();
+
+    // The form is open again, with the next task half typed, when the save fails.
+    await enterAndClose("Bread");
+    await open();
+    await type("Jam");
+    await act(async () => releases[1]?.(true));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    expect(input().value).toBe("Jam");
+    await type("");
+    await shut();
+    await open();
+    expect(input().value).toBe("Bread");
+    await type("");
+    await shut();
+
+    await open();
+    await type("Eggs");
+    const flag = [...document.querySelectorAll<HTMLElement>("button.tsk-chip-button")].find(
+      (button) => spokenText(button) === "Priority P4",
+    );
+    await act(async () => {
+      flag?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+        .find((item) => item.textContent === "P2")
+        ?.click();
+    });
+    expect(query("form.tsk-composer").textContent).toContain("P2");
+    await shut();
+    await enterAndClose("Eggs");
+    await act(async () => releases[2]?.(true));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    await open();
+    await act(() => vi.waitFor(() => expect(input().value).toBe("Eggs")));
+    expect(query("form.tsk-composer").textContent).toContain("P2");
+  });
+
+  it("reads a section in the project chosen beside the title", async () => {
+    // The app suggested the section, then saved "/Backlog" in the title.
+    const big = await cache.prepareProjectCreate("Big house")();
+    if (!big) throw new Error("Expected project");
+    await cache.addSection(big, "Backlog");
+    await act(async () =>
+      root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),
+    );
+    await type("Buy #Big");
+    await key("Enter");
+    expect(query(".tsk-composer-project").textContent).toContain("Big house");
+    await type("Buy /Backlog");
+    expect(query(".tsk-composer-chips").textContent).toContain("/Backlog");
+    await submit(big.url);
+    const task = cache.getSnapshot().views.find((view) => view.title === "Buy");
+    expect(task?.sectionId).toContain("#");
+  });
+
+  it("keeps # and / in a sub-task's title, typed or pasted, and says sub-task throughout", async () => {
+    await cache.addSection(inbox, "Next");
+    await cache.addSection(cache.getSnapshot().projects[0] as StoredProject, "Errands");
+    const project = cache.getSnapshot().projects[0] as StoredProject;
+    const sectionId = project.tracker.sections[0]?.id;
+    const parent = await cache.createTask(project, { title: "Garden", sectionId });
+    if (!parent) throw new Error("Expected parent");
+    await act(async () =>
+      root.render(createElement(Composer, { project, parent, sectionId, onClose: vi.fn() })),
+    );
+    const field = () => query<HTMLTextAreaElement>(".tsk-title-box textarea");
+    const send = async (event: Event) => act(async () => void field().dispatchEvent(event));
+    const pasted = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasted, "clipboardData", {
+      value: { getData: () => "#Inbox zero\nAsk about /errands" },
+    });
+    await send(pasted);
+    const titles = () => cache.getSnapshot().views.filter((view) => view.parentId);
+    await act(() => vi.waitFor(() => expect(titles()).toHaveLength(2)));
+    expect(titles().map((view) => view.title)).toEqual(["#Inbox zero", "Ask about /errands"]);
+    expect(titles().every((view) => view.sectionId === sectionId)).toBe(true);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field(),
+      "Soil",
+    );
+    await send(new Event("input", { bubbles: true }));
+    await send(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(query('[role="alertdialog"]').textContent).toContain("Discard sub-task?");
+  });
+
   it("confirms the total paste count and persists children after their parent", async () => {
     await act(async () =>
       root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })),

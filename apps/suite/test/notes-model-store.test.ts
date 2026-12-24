@@ -356,7 +356,7 @@ describe("notes store", () => {
     expect(
       await s.store.save(start, { title: "Out", reminder, repeat: "weekly" }, start.etag),
     ).toMatchObject({ title: "Out", reminder, repeat: "weekly" });
-    const off = await s.store.save(theirs, { reminder: null }, null).catch(() => undefined);
+    const off = await s.store.save(theirs, { reminder: null }, 'W/"x"').catch(() => undefined);
     expect(off).toBeUndefined();
     const latest = (await s.store.read(start.url)) as StoredNote;
     await s.store.save(latest, { reminder: null }, latest.etag);
@@ -465,6 +465,43 @@ describe("notes store", () => {
     expect(saved.body).toBe("<p>Milk and bread</p>");
   });
 
+  // Community Solid Server names no version after a write. The second change to a note was then
+  // refused for want of one, again at every retry, and the note could not be archived either.
+  it("goes on changing a note on a server that names no version after a write", async () => {
+    const s = await fixture();
+    const unnamed: Intercept = async (url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      const { status } = await s.pod.fetch(url, init);
+      return new Response(null, { status });
+    };
+    s.intercept(unnamed);
+    let note = await s.store.create({ title: "Shop", body: "<p>Milk</p><p>Oats</p>" });
+    note = await s.store.save(note, { body: "<p>Milk</p><p>Rye</p>" }, note.etag);
+    note = await s.store.save(note, { title: "Shopping" }, note.etag);
+    expect(note.etag).toBe((await s.store.read(note.url))?.etag);
+    // Someone else saves before the note is read back: theirs is not taken for ours.
+    s.intercept(async (url, init) => {
+      const answer = await unnamed(url, init);
+      if (answer && url === note.url) {
+        s.intercept(async () => undefined);
+        const latest = (await s.store.read(url)) as StoredNote;
+        await s.store.save(latest, { title: "Groceries" }, latest.etag);
+        s.intercept(unnamed);
+      }
+      return answer;
+    });
+    note = await s.store.save(note, { labels: ["food"] }, note.etag);
+    expect(note.etag).toBeNull();
+    s.intercept(unnamed);
+    note = await s.store.save(note, { body: "<p>Milk</p><p>Rye bread</p>" }, note.etag);
+    expect(note).toMatchObject({
+      title: "Groceries",
+      body: "<p>Milk</p><p>Rye bread</p>",
+      labels: ["food"],
+    });
+    expect((await s.store.archive(note)).location).toBe("archived");
+  });
+
   it("merges again when the note keeps changing, and gives up in the end", async () => {
     const s = await fixture();
     const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
@@ -511,7 +548,7 @@ describe("notes store", () => {
     await expect(
       s.store.save(original, { body: "Stale", preserveCurrent: true }, original.etag),
     ).rejects.toBeInstanceOf(NoteConflictError);
-    await expect(s.store.save(note, {}, null)).rejects.toBeInstanceOf(ConcurrencyValidatorError);
+    await expect(s.store.save(note, {}, 'W/"x"')).rejects.toBeInstanceOf(ConcurrencyValidatorError);
     expect(new NoteConflictError(note.url)).toMatchObject({
       name: "NoteConflictError",
       url: note.url,

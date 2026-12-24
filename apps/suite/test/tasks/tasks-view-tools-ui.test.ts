@@ -151,7 +151,7 @@ it("offers no project controls in a view of every project", async () => {
   pathname = "/tasks/today";
   await mount(h("main", null, h(ViewTools, { project: undefined, projectUrl: undefined })));
   expect(document.querySelector('[aria-label="Project layout"]')).toBeNull();
-  expect(button("Sort: Manual")).toBeTruthy();
+  expect(button("Sort: Default")).toBeTruthy();
   await key(document.body, "b");
   expect(router.push).not.toHaveBeenCalled();
   await openMenu();

@@ -35,12 +35,14 @@ export function SortMenu({
 }) {
   const { preferences, dispatch } = useTasksPreferences();
   const value = preferences.sort[viewId] ?? defaultSort;
+  // Only a project keeps an order of its own; views across projects have one that suits them.
+  const names = crossProject ? { ...options, manual: "Default" } : options;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="tsk-sort">
           <ArrowDownWideNarrow size={16} aria-hidden="true" />
-          <span className="tsk-tool-label">Sort: {options[value]}</span>
+          <span className="tsk-tool-label">Sort: {names[value]}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -49,7 +51,7 @@ export function SortMenu({
           value={value}
           onValueChange={(value) => dispatch({ type: "sort", viewId, value: value as SortMode })}
         >
-          {Object.entries(options).map(([value, label]) => (
+          {Object.entries(names).map(([value, label]) => (
             <DropdownMenuRadioItem key={value} value={value}>
               {label}
             </DropdownMenuRadioItem>

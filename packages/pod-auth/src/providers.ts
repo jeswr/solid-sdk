@@ -329,8 +329,16 @@ export function createAgentProviders(
       protocol: "solid-oidc",
     };
   }
+  // From a login or restore until logout.
+  let established = false;
   const observed: TokenProvider = {
     fence,
+    // A publicly readable resource never answers 401, so without this the agent would be answered
+    // as a stranger there, and told that it may only read. Its own storage only.
+    ...(config.kind === "client-credentials" && {
+      preempts: (request: Request) => established && boundary.allowsOwn(request.url),
+      renewsEarly: true,
+    }),
     matches: async (request, challenge) => {
       if (
         config.kind === "client-credentials" &&
@@ -349,6 +357,7 @@ export function createAgentProviders(
     upgrade: async (request, challenge, upgradeOptions) => {
       const upgraded = await provider.upgrade(request, challenge, upgradeOptions);
       hooks.session(upgraded.signal);
+      established = true;
       return upgraded;
     },
     invalidate: async (request, challenge) => await provider.invalidate!(request, challenge),
@@ -371,10 +380,15 @@ export function createAgentProviders(
     restore: async (abort?: AbortSignal) => {
       const signal = abort === undefined ? fence.signal : AbortSignal.any([abort, fence.signal]);
       signal.throwIfAborted();
-      return await agentWait(restore(signal), signal);
+      const restored = await agentWait(restore(signal), signal);
+      established ||= restored;
+      return restored;
     },
     /** Logout; with a session store it also removes the stored record and reports a failed removal. */
-    logout: () => stored(() => manager.logout()),
+    logout: () => {
+      established = false;
+      return stored(() => manager.logout());
+    },
     login: async () => {
       const initial = fence.signal;
       const generation = await fence.generation();
@@ -382,6 +396,7 @@ export function createAgentProviders(
       await prepare(signal);
       if (save !== undefined) await fence.commit(generation, save, signal);
       hooks.session(signal);
+      established = true;
     },
   };
 }

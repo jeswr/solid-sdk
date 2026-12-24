@@ -12,6 +12,7 @@ import {
   Input,
   toast,
 } from "@jeswr/suite-ui";
+import { Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -287,6 +288,7 @@ export function TasksImportDialog() {
     <Dialog open={open} onOpenChange={close}>
       <DialogTrigger asChild>
         <button type="button" className="tsk-ghost">
+          <Upload size={16} aria-hidden="true" />
           Import…
         </button>
       </DialogTrigger>

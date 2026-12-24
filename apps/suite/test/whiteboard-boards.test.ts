@@ -654,10 +654,34 @@ describe("a board in someone else's pod", () => {
     expect(saved.etag).toBe('"2"');
     expect(new Headers(asked.at(-1)?.[1].headers).get("if-match")).toBe('"1"');
     expect(await shared.version?.(board)).toBe('"3"');
+  });
+  // Community Solid Server names no version after a save. It used to be asked for afterwards, so a
+  // drawing the owner saved in between passed for this reader's own, and the next save erased it.
+  it("takes no one else's drawing for its own when the pod names no version", async () => {
+    const shared = openSharedBoard(files, http);
+    const board = await shared.read(id);
+    const mine = sceneOf(box("mine"));
+    const pod = (scene: Scene, etag: string) => {
+      served[`GET ${canvas}`] = () => new Response(serializeScene(scene), { headers: { etag } });
+    };
     served[`PUT ${canvas}`] = () => new Response(null, { status: 204 });
-    expect((await shared.save(board, emptyScene(), true)).etag).toBe('"3"');
-    served[`HEAD ${canvas}`] = () => new Response(null);
-    expect((await shared.save(board, emptyScene())).etag).toBeNull();
+    pod(mine, '"4"');
+    const saved = await shared.save(board, mine, true);
+    expect(saved.etag).toBe('"4"');
+    pod(sceneOf(box("mine"), box("theirs")), '"5"');
+    const unsure = await shared.save(saved, mine);
+    expect(unsure.etag).toBeNull();
+    // The next save finds the other drawing instead of writing over it.
+    await expect(shared.save(unsure, mine)).rejects.toMatchObject({ code: "precondition-failed" });
+    expect(asked.at(-1)?.[1].method ?? "GET").toBe("GET");
+    // Nothing else came: it goes on from the version that is there.
+    pod(mine, '"6"');
+    await shared.save(unsure, mine);
+    const put = asked.filter(([, init]) => init.method === "PUT").at(-1);
+    expect(new Headers(put?.[1].headers).get("if-match")).toBe('"6"');
+    // A lost answer to the question must not make a finished save look failed.
+    served[`GET ${canvas}`] = () => new Response(null, { status: 500 });
+    expect((await shared.save(board, mine)).etag).toBeNull();
     served[`PUT ${canvas}`] = () => new Response(null, { status: 412 });
     await expect(shared.save(board, emptyScene())).rejects.toMatchObject({
       code: "precondition-failed",

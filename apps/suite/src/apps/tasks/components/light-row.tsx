@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { type CSSProperties, memo } from "react";
 import { encodeRef } from "@/lib/refs";
 import { formatDue, isOverdue } from "../lib/format/due";
+import { firstLine } from "../lib/views/first-line";
 import type { TaskView } from "../lib/views/types";
 import { useNow } from "../state/clock";
 
@@ -24,6 +25,7 @@ export const LightRow = memo(function LightRow({
 }) {
   const pathname = usePathname();
   const now = useNow();
+  const note = firstLine(task.description);
   return (
     <tr
       ref={watch}
@@ -48,6 +50,7 @@ export const LightRow = memo(function LightRow({
         >
           {task.title}
         </Link>
+        {note && <p className="tsk-row-note">{note}</p>}
         {(task.due || task.allDay) && (
           <div className="tsk-meta">
             <span className="tsk-due" data-overdue={isOverdue(task, now) || undefined}>

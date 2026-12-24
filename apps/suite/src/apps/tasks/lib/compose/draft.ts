@@ -10,6 +10,7 @@ import {
   type ComposeContext,
   type ComposeDue,
   type ComposeResult,
+  DEFAULT_SECTION,
   parseQuickAdd,
 } from "./quick-add";
 
@@ -18,6 +19,7 @@ export interface ComposeOverrides {
   priority?: 1 | 2 | 3 | 4;
   projectUrl?: string;
   labels?: string[];
+  assignee?: string | null;
   reminders?: Reminder[];
 }
 
@@ -75,10 +77,13 @@ export function applyControls(
   }
   if (controls.projectUrl !== undefined) {
     result.project = { kind: "existing", url: controls.projectUrl };
-    if (controls.projectUrl !== ctx.defaults?.projectUrl) {
+    const typed = ctx.sections?.find((section) => section.id === parsed.sectionId);
+    if (typed?.projectUrl === controls.projectUrl) {
+      // The section named in the title is one of the chosen project's.
+    } else if (controls.projectUrl !== ctx.defaults?.projectUrl) {
       delete result.sectionId;
       replace("section", []);
-    } else if (ctx.defaults?.sectionId && !ctx.keepText?.has("section:0")) {
+    } else if (ctx.defaults?.sectionId && !ctx.keepText?.has(`section:${DEFAULT_SECTION}`)) {
       result.sectionId = ctx.defaults.sectionId;
       replace("section", [ctx.defaults.sectionName ?? "Section"]);
     }
@@ -92,6 +97,17 @@ export function applyControls(
       "label",
       controls.labels.map((name) => `@${name}`),
     );
+  }
+  if (controls.assignee !== undefined) {
+    delete result.assignee;
+    if (controls.assignee) result.assignee = controls.assignee;
+  }
+  if (controls.assignee !== undefined || controls.projectUrl !== undefined) {
+    // Only someone the task's project is shared with can be given it.
+    const url = result.project?.kind === "existing" ? result.project.url : undefined;
+    const person = url && ctx.people?.(url).find((person) => person.webId === result.assignee);
+    if (!person) delete result.assignee;
+    replace("assignee", person ? [`+${person.label}`] : []);
   }
   const { due } = result;
   const allDay = due?.allDay;
@@ -182,6 +198,7 @@ export function preferTyped(
   const next = { ...controls };
   if (said("due")) delete next.due;
   if (said("priority")) delete next.priority;
+  if (said("assignee")) delete next.assignee;
   if (said("project")) delete next.projectUrl;
   if (said("reminder")) delete next.reminders;
   if (next.labels) {

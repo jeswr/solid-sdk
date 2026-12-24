@@ -19,7 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   Suspense,
@@ -35,6 +35,8 @@ import {
   asChange,
   backInBox,
   chatWork,
+  dropChatWork,
+  focusNew,
   openChatWork,
   type PendingTurn,
   turnTime,
@@ -111,6 +113,20 @@ function Offline({ lastSeen, address }: { lastSeen: string | undefined; address:
   );
 }
 
+const onHash = (changed: () => void) => {
+  addEventListener("hashchange", changed);
+  return () => removeEventListener("hashchange", changed);
+};
+/** The question that a link brings. After the `#`, it is never a part of a request. */
+function questionInHash(): string {
+  const [, question = ""] = /^#q=(.+)$/u.exec(location.hash) ?? [];
+  try {
+    return decodeURIComponent(question);
+  } catch {
+    return "";
+  }
+}
+
 /**
  * `move` gives a new conversation its own address once its first message has made one. The screen
  * stays as it is meanwhile, so nothing typed in between is lost.
@@ -119,11 +135,12 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
   const params = useSearchParams();
+  const router = useRouter();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
   const invalidate = useAgentInvalidate();
   // A link can start a message, but only the owner sends it.
-  const question = params.get("q");
+  const question = useSyncExternalStore(onHash, questionInHash, () => "");
   const message = params.get("about");
   const link = message ? `about ${message}` : question ? `q ${question}` : undefined;
   // What is typed or not saved yet outlives this screen, so it is held outside it.
@@ -170,7 +187,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     };
     composer.current?.focus();
     if (!message) {
-      fill(question?.slice(0, TURN_TEXT_LIMIT) ?? "");
+      fill(question.slice(0, TURN_TEXT_LIMIT));
       return;
     }
     // The link holds only the message's id, which means nothing to a person.
@@ -284,7 +301,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const save = (turn: PendingTurn) =>
     work.queue(async () => {
       // One record of the attempts, so a retry knows what the earlier ones wrote.
-      const tried = { from: turn.from };
+      // An open conversation has messages. If it has none any more, it was deleted.
+      const existing = id !== undefined || work.get().saved.length > 0;
+      const tried = { from: turn.from, existing };
+      if (work.dropped) return;
       try {
         const slug = work.slug ?? (await newConversation(client));
         work.slug = slug;
@@ -305,7 +325,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
       } catch {
         work.set((current) => ({
           pending: current.pending.map((row) =>
-            row.key === turn.key ? { ...row, ...tried, failed: true } : row,
+            row.key === turn.key ? { ...row, from: tried.from, failed: true } : row,
           ),
         }));
         // It may have been saved although no answer came back.
@@ -431,9 +451,18 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         />
       </div>
     );
-  const started = turns.length > 0 || unsent.length > 0;
+  // An address can outlive its conversation: in Back, a bookmark, or when it is deleted elsewhere.
+  const gone = id !== undefined && thread.status === "ready" && !thread.failed && !loaded?.length;
+  /** What was written here and is in no conversation. */
+  const left = [...unsent.map((turn) => turn.text), text].filter((words) => words.trim());
+  const started = !gone && (turns.length > 0 || unsent.length > 0);
   const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
-  const title = id ? conversationTitle(turns[0]?.text ?? unsent[0]?.text) : "New conversation";
+  const named =
+    conversations.status === "ready" &&
+    loadedRecords(conversations.data).find((row) => row.id === threadKey)?.title;
+  const title = id
+    ? named || conversationTitle(turns[0]?.text ?? unsent[0]?.text)
+    : "New conversation";
   const subtitle = {
     running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
     paused: "Paused",
@@ -444,7 +473,19 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   return (
     <section className="agent-chat" data-view={composing ? "thread" : "list"}>
       <h1 className="sr-only">Chat</h1>
-      <ConversationList query={conversations} current={id} markers={markers} now={now} />
+      <ConversationList
+        query={conversations}
+        current={id}
+        markers={markers}
+        now={now}
+        deleted={(slug) => {
+          dropChatWork(session, slug);
+          // Another conversation may have been opened while this one was being deleted.
+          if (slug !== id || !mounted.current) return;
+          focusNew(session);
+          router.replace("/agent/chat");
+        }}
+      />
       <div className="agent-chat-main">
         <header className="agent-chat-header">
           <TooltipProvider>
@@ -504,6 +545,24 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           <div className="agent-chat-scroller">
             <LoadingSkeleton label="Opening the conversation" />
           </div>
+        ) : gone ? (
+          <div className="agent-chat-scroller agent-chat-welcome">
+            <h3>There is nothing here</h3>
+            <p>This conversation has no messages. It may have been deleted.</p>
+            {left.length > 0 && <p>What you were writing is kept for a new conversation.</p>}
+            <Button
+              variant="outline"
+              onClick={() => {
+                const next = chatWork(session, undefined);
+                if (left.length)
+                  next.set({ text: left.concat(next.get().text).join("\n\n").trim() });
+                dropChatWork(session, id);
+                router.push("/agent/chat?new=1");
+              }}
+            >
+              Start a new conversation
+            </Button>
+          </div>
         ) : started ? (
           <Thread
             key={threadKey}
@@ -512,6 +571,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             requests={{ ...requests, memories, busy: deciding || remember.busy }}
             session={session}
             now={now}
+            at={params.get("at") ?? undefined}
             waiting={waiting && status.state === "running"}
             notice={notice}
             retry={(turn) => {
@@ -550,18 +610,20 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             {notice}
           </div>
         )}
-        <Composer
-          text={text}
-          setText={setText}
-          input={composer}
-          about={about && proposalSentence(about, requests.accounts).title}
-          clearAbout={() => {
-            work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
-            composer.current?.focus();
-          }}
-          send={() => send()}
-          stop={() => setStopRequest((count) => count + 1)}
-        />
+        {!gone && (
+          <Composer
+            text={text}
+            setText={setText}
+            input={composer}
+            about={about && proposalSentence(about, requests.accounts).title}
+            clearAbout={() => {
+              work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
+              composer.current?.focus();
+            }}
+            send={() => send()}
+            stop={() => setStopRequest((count) => count + 1)}
+          />
+        )}
       </div>
     </section>
   );

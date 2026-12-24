@@ -6,6 +6,7 @@ import { createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
+import { createBreather } from "./breather.js";
 import {
   ENTRY_CLASS,
   type EntryData,
@@ -19,7 +20,6 @@ import {
   protectJournal,
   verifyJournalResource,
 } from "./privacy.js";
-import { createBreather } from "./breather.js";
 import { privateJournalIndex } from "./registration.js";
 
 export interface JournalEntry extends EntryData {

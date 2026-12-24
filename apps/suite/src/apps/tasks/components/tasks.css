@@ -452,6 +452,15 @@
   text-decoration: line-through;
   color: var(--foreground-muted);
 }
+.tsk-row-note {
+  margin: 0;
+  overflow: hidden;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tsk-meta {
   display: flex;
   align-items: center;
@@ -849,6 +858,7 @@
 .tsk-composer-dialog .tsk-composer {
   padding: 0;
   border: 0;
+  background: transparent;
   border-radius: 0;
 }
 .tsk-content:has(.tsk-add-row[data-composer-open]) .tsk-project-empty {

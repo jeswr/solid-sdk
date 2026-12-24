@@ -1,0 +1,260 @@
+// AUTHORED-BY Claude Opus 5.6
+/** The journeys people repeat every day: plan the week, add in place, date a task, find by rule. */
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+test.use({ locale: "en-GB", timezoneId: "Europe/London" });
+test.beforeEach(async ({ page }) => {
+  await seedDemoSession(page);
+});
+
+const task = (page: Page, title: string) =>
+  page.locator("[data-task-url]").filter({ hasText: title });
+
+async function add(page: Page, ...lines: string[]) {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox", exact: true })).toBeVisible();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  for (const line of lines) {
+    await input.fill(line);
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+  }
+  await input.press("Escape");
+  await expect(input).toBeHidden();
+}
+async function sidebar(page: Page) {
+  if ((page.viewportSize()?.width ?? 1280) >= 1024)
+    return page.getByRole("navigation", { name: "Tasks", exact: true });
+  await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  return page
+    .getByRole("dialog", { name: "Tasks navigation", exact: true })
+    .getByRole("navigation", { name: "Tasks", exact: true });
+}
+async function accessible(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.filter(({ impact }) => impact === "serious" || impact === "critical")).toEqual(
+    [],
+  );
+  expect(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth)).toBe(true);
+}
+
+test("Upcoming starts with what is overdue and moves all of it to tomorrow", async ({ page }) => {
+  await add(page, "Pay gas yesterday", "Call bank yesterday", "Post parcel tomorrow");
+  await page.goto("/tasks/upcoming");
+  const overdue = page.getByRole("region", { name: "Overdue", exact: true });
+  await expect(overdue.locator(".tsk-task-title")).toHaveText(["Pay gas", "Call bank"]);
+  await expect(page.getByRole("region", { name: /^Today · / })).toBeVisible();
+  await accessible(page);
+  await overdue.getByRole("button", { name: "Reschedule all", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Tomorrow/ })
+    .click();
+  await expect(overdue).toBeHidden();
+  await expect(
+    page.getByRole("region", { name: /^Tomorrow · / }).locator(".tsk-task-title"),
+  ).toHaveCount(3);
+  // Next week has nothing late to plan.
+  await page.getByRole("button", { name: "Next week", exact: true }).click();
+  await expect(overdue).toBeHidden();
+});
+
+test("a task added inside Today is due today", async ({ page }) => {
+  await add(page, "Water plants today");
+  await page.goto("/tasks/today");
+  const today = page.getByRole("region", { name: "Today", exact: true });
+  await today.getByRole("button", { name: "Add task", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.fill("Buy milk p1");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(today.locator(".tsk-task-title")).toHaveCount(2);
+  await expect(task(page, "Buy milk").locator(".tsk-due")).toHaveText("Today");
+  await accessible(page);
+});
+
+test("a task's date is one press away in its details, and sub-tasks take dates as typed", async ({
+  page,
+}) => {
+  await add(page, "Paint the hall");
+  await page.getByRole("link", { name: "Paint the hall", exact: true }).click();
+  const detail = page.locator(".tsk-detail");
+  await detail.getByRole("button", { name: "Due date, No due date", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Tomorrow/ })
+    .click();
+  await expect(
+    detail.getByRole("button", { name: "Due date, Tomorrow", exact: true }),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "Due date, Tomorrow", exact: true }).click();
+  await page.getByRole("textbox", { name: "Type a date", exact: true }).fill("tomorrow 5pm");
+  await page.keyboard.press("Enter");
+  await expect(
+    detail.getByRole("button", { name: /^Due date, Tomorrow.*(17:00|5pm)/ }),
+  ).toBeVisible();
+
+  await detail.getByRole("button", { name: "Add sub-task", exact: true }).click();
+  const child = page.getByRole("textbox", { name: "Sub-task title", exact: true });
+  await child.fill("Buy paint today p2");
+  await child.press("Enter");
+  await expect(child).toHaveValue("");
+  await child.press("Escape");
+  const row = detail.getByRole("treeitem", { name: "Buy paint, Today", exact: true });
+  await expect(row.locator(".tsk-due")).toHaveText("Today");
+  await expect(detail).toBeVisible();
+  await accessible(page);
+});
+
+test("closing the form while the task is still being saved asks nothing", async ({ page }) => {
+  await add(page, "First");
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.fill("Second");
+  // Both keys in one go: the save has started and can't have finished.
+  await input.evaluate((field) => {
+    for (const key of ["Enter", "Escape"])
+      field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  await expect(input).toBeHidden();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  // The form is empty when opened again, or Enter would add the same task twice.
+  await page.keyboard.press("q");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(task(page, "Second")).toHaveCount(1);
+});
+
+test("a section is picked by typing its name, in quick add", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await page.getByRole("button", { name: "Add section", exact: true }).click();
+  await page.getByRole("textbox", { name: "Section name", exact: true }).fill("Up next");
+  await page.keyboard.press("Enter");
+  const section = page.getByRole("region", { name: "Up next", exact: true });
+  await expect(section).toBeVisible();
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.pressSequentially("Book train /up");
+  await expect(page.getByRole("option", { name: "Up next", exact: true })).toBeVisible();
+  await input.press("Enter");
+  await expect(input).toHaveValue("Book train /Up next ");
+  await accessible(page);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(section.getByRole("link", { name: "Book train", exact: true })).toBeVisible();
+});
+
+test("a section of the project chosen beside the title is read too", async ({ page }) => {
+  await add(page, "Order bricks #Garden");
+  await page.goto("/tasks/inbox");
+  await (await sidebar(page))
+    .getByRole("link", { name: /^Garden/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: /Garden$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Add section", exact: true }).click();
+  await page.getByRole("textbox", { name: "Section name", exact: true }).fill("Walls");
+  await page.keyboard.press("Enter");
+  const section = page.getByRole("region", { name: "Walls", exact: true });
+  await expect(section).toBeVisible();
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox", exact: true })).toBeVisible();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await page.getByRole("combobox", { name: "Project", exact: true }).click();
+  await page.getByRole("option", { name: "Garden", exact: true }).click();
+  await input.fill("Mix mortar /Walls");
+  await expect(page.getByRole("button", { name: "Remove /Walls", exact: true })).toBeVisible();
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await (await sidebar(page))
+    .getByRole("link", { name: /^Garden/ })
+    .first()
+    .click();
+  await expect(section.getByRole("link", { name: "Mix mortar", exact: true })).toBeVisible();
+});
+
+test("q in Today opens the form inside Today, and the task is due today", async ({ page }) => {
+  await add(page, "Water plants today");
+  await page.goto("/tasks/today");
+  await expect(task(page, "Water plants")).toBeVisible();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.fill("Ring mum");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(task(page, "Ring mum").locator(".tsk-due")).toHaveText("Today");
+});
+
+test("a filter written with and, or and not finds the right tasks after a reload", async ({
+  page,
+}) => {
+  await add(page, "Pay gas yesterday p1", "Water plants today", "Post parcel tomorrow p1");
+  await (await sidebar(page)).getByRole("button", { name: "New filter", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+  await dialog.getByRole("textbox", { name: "Filter name", exact: true }).fill("Now");
+  await dialog.getByRole("button", { name: /^Write it as text/ }).click();
+  const query = dialog.getByRole("textbox", { name: "Show tasks that match", exact: true });
+  await expect(query).toBeFocused();
+  await query.fill("(today | overdue) &");
+  await expect(dialog.getByRole("status")).toHaveText("Something is missing at the end.");
+  await query.fill("(today | overdue) & !p1");
+  await expect(dialog.getByRole("status")).toHaveText("1 task matches now");
+  await accessible(page);
+  await query.fill("(today | overdue) & (p1 | search: plants)");
+  await expect(dialog.getByRole("status")).toHaveText("2 tasks match now");
+  await query.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Now", exact: true })).toBeVisible();
+  await expect(page.locator("[data-task-url]")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator("[data-task-url]")).toHaveCount(2);
+  await expect(task(page, "Post parcel")).toHaveCount(0);
+  await accessible(page);
+});
+
+test("a row shows its notes and offers priority, a copy and a link in its menu", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await add(page, "Ring plumber");
+  await page.getByRole("link", { name: "Ring plumber", exact: true }).click();
+  const detail = page.locator(".tsk-detail");
+  await detail
+    .getByRole("textbox", { name: "Description", exact: true })
+    .fill("Ask about **hot** water");
+  await detail.getByRole("textbox", { name: "Description", exact: true }).press("Tab");
+  await page.goto("/tasks/inbox");
+  await expect(task(page, "Ring plumber").locator(".tsk-row-note")).toHaveText(
+    "Ask about hot water",
+  );
+  const menu = () =>
+    task(page, "Ring plumber")
+      .first()
+      .getByRole("button", { name: /^Actions for/ })
+      .click();
+  await task(page, "Ring plumber").first().hover();
+  await menu();
+  await page.getByRole("menuitem", { name: "Priority…", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "P1", exact: true }).press("Enter");
+  await expect(task(page, "Ring plumber").locator('.tsk-check[data-priority="1"]')).toBeVisible();
+  await menu();
+  await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  await menu();
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(task(page, "Ring plumber")).toHaveCount(2);
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  await page.goto(link);
+  await expect(
+    page.locator(".tsk-detail").getByRole("textbox", { name: "Task title" }),
+  ).toHaveValue("Ring plumber");
+});

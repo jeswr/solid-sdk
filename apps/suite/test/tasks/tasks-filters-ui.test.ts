@@ -275,3 +275,51 @@ it.each([
     { iri: original.iri, name: "Remote bills", payload: '{"v":1,"text":"remote"}' },
   ]);
 });
+
+it("turns the choices into text, says what is wrong with it, and saves and reopens it", async () => {
+  const inbox = cache.getSnapshot().projects[0];
+  if (!inbox) throw new Error("Missing Inbox");
+  await cache.createTask(inbox, { title: "Pay rent", priority: "high" });
+  await cache.createTask(inbox, { title: "Water plants" });
+  const mounted = await mount(h(TasksSidebar));
+  await click(button("New filter", mounted.host));
+  await type("name", "Urgent");
+  await click(field("priorities"));
+  await click(button("Write it as text, with and, or and not"));
+  expect(field("query").value).toBe("p1");
+  const status = () => document.querySelector('[role="dialog"] [role="status"]')?.textContent;
+  expect(status()).toBe("1 task matches now");
+  await type("query", "p1 &");
+  expect(status()).toContain("missing at the end");
+  expect(field("query").getAttribute("aria-invalid")).toBe("true");
+  await click(button("Save"));
+  expect(document.activeElement).toBe(field("query"));
+  expect(cache.getSnapshot().projects[0]?.tracker.savedViews).toEqual([]);
+  await type("query", "p1 | search: plants");
+  expect(status()).toBe("2 tasks match now");
+  await save();
+  await menu("Urgent", "Edit filter");
+  expect(field("query").value).toBe("p1 | search: plants");
+  // An example used to replace what was being written.
+  await click(button("#Work & no date"));
+  expect(field("query").value).toBe("(p1 | search: plants) & #Work & no date");
+  await type("query", "");
+  await click(button("#Work & no date"));
+  expect(field("query").value).toBe("#Work & no date");
+});
+
+it("says what the text leaves out, and goes back to the lists with every choice kept", async () => {
+  const mounted = await mount(h(TasksSidebar));
+  await click(button("New filter", mounted.host));
+  await click(field("priorities"));
+  await click(field("includeCompleted"));
+  await click(button("Write it as text, with and, or and not"));
+  const note = () => document.querySelector('[role="dialog"] [role="note"]')?.textContent;
+  expect(note()).toBe("Left out of the text: completed tasks.");
+  await click(button("Back to the lists"));
+  expect(field("priorities").checked).toBe(true);
+  expect(field("includeCompleted").checked).toBe(true);
+  await click(button("Write it as text, with and, or and not"));
+  await type("query", "p1 & today");
+  expect(() => button("Back to the lists")).toThrow();
+});

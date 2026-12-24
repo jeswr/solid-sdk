@@ -36,13 +36,18 @@ const entry = z.object({
     .optional()
     .catch(undefined),
 });
-const journal = z.object({ entries: z.array(z.unknown()) });
+/** Marks a file that Journal wrote: its words are as they were typed, with nothing to undo. */
+export const JOURNAL_FILE = { version: "1.0", generator: "Solid Journal" };
+const journal = z.object({
+  entries: z.array(z.unknown()),
+  metadata: z.object({ generator: z.string().optional() }).optional().catch(undefined),
+});
 
 export interface DayOneEntry {
   data: EntryData;
   /** Taken out of the file only when asked for: a long journal's photos are gigabytes. */
   photos: () => Blob[];
-  /** Photos that Journal can't keep: another format, over 10 MB, or not in the file. */
+  /** Photos that Journal can't keep: another format, empty, over 10 MB, or not in the file. */
   missing: number;
 }
 export interface DayOneFile {
@@ -61,6 +66,8 @@ const TYPES: Record<string, string> = {
   gif: "image/gif",
 };
 const LIMIT = 2 ** 31;
+/** The words of a lifetime are a few megabytes; more would only be made to fill the memory. */
+const TEXT_LIMIT = 200 * 1024 * 1024;
 const second = (date: Date) => Math.floor(date.getTime() / 1000);
 /** The same entry brought in twice: written in the same second, in the same words. */
 export const sameEntry = ({ created, text }: Pick<EntryData, "created" | "text">) =>
@@ -86,17 +93,21 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
   const zip = new Uint8Array(await file.arrayBuffer());
   const names = new Map<string, { path: string; size: number }>();
   let documents: Record<string, Uint8Array>;
+  let words = 0;
   try {
     documents = unzipSync(zip, {
       filter: ({ name, originalSize }) => {
         const base = name.split("/").pop() as string;
         names.set(base.toLowerCase(), { path: name, size: originalSize });
-        return /^[^._].*\.json$/i.test(base);
+        if (!/^[^._].*\.json$/i.test(base)) return false;
+        words += originalSize;
+        return words <= TEXT_LIMIT;
       },
     });
   } catch {
     throw new DayOneError("This isn't a ZIP file. In Day One, choose Export, then JSON.");
   }
+  if (words > TEXT_LIMIT) throw new DayOneError("This journal is too large to import at once.");
   const result: DayOneFile = { entries: [], skipped: 0 };
   let found = false;
   for (const bytes of Object.values(documents)) {
@@ -108,11 +119,13 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
     }
     if (!parsed.success) continue;
     found = true;
+    const ours = parsed.data.metadata?.generator === JOURNAL_FILE.generator;
     for (const raw of parsed.data.entries) {
       const item = entry.safeParse(raw).data;
       const created = new Date(item?.creationDate ?? "");
-      const text = plain(item?.text ?? "");
-      if (!item || Number.isNaN(created.getTime()) || !text) {
+      const written = item?.text ?? "";
+      const text = ours ? written : plain(written);
+      if (!item || Number.isNaN(created.getTime()) || !text.trim()) {
         result.skipped++;
         continue;
       }
@@ -130,11 +143,13 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
         const at =
           names.get(`${md5}.${type}`.toLowerCase()) ??
           names.get(`${identifier}.${type}`.toLowerCase());
-        return mime && at && at.size <= 10 * 1024 * 1024 ? [{ path: at.path, mime }] : [];
+        return mime && at && at.size > 0 && at.size <= 10 * 1024 * 1024
+          ? [{ path: at.path, mime }]
+          : [];
       });
       result.entries.push({
         data: {
-          ...(title ? { title, text } : titled(text)),
+          ...(title ? { title, text } : ours ? { text } : titled(text)),
           created,
           modified: Number.isNaN(modified.getTime()) ? created : modified,
           ...(mood ? { mood } : {}),
