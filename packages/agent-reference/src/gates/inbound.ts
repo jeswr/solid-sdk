@@ -316,6 +316,11 @@ interface FactUseRequest {
   readonly at: string;
 }
 
+const discoveryFailure = (reason: ReasonCode): string =>
+  reason === "lookup-failed"
+    ? "The sender's key lookup could not be completed."
+    : "The resolved identity document does not match the independently signed key commitment.";
+
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 
 interface CorroborationCandidate {
@@ -720,8 +725,7 @@ export class InboundGate {
           return {
             ok: false,
             reason: webId.reason,
-            detail:
-              "The resolved identity document does not match the independently signed key commitment.",
+            detail: discoveryFailure(webId.reason),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
@@ -806,8 +810,7 @@ export class InboundGate {
           return {
             ok: false,
             reason: webId.reason,
-            detail:
-              "The resolved identity document does not match the independently signed key commitment.",
+            detail: discoveryFailure(webId.reason),
             extra: { binding: meta.binding ?? "unknown", digest: rawDigest },
           };
         fetched = webId?.key;
@@ -951,11 +954,15 @@ export class InboundGate {
 
     if (signedBy && this.deps.gate.organizations && sender.onBehalfOf) {
       const current = await this.currentOrganizationActorKey(sender.onBehalfOf, signedBy);
-      if (!current?.ok)
+      if (!current?.ok) {
+        const reason = current?.reason ?? "lookup-failed";
         return fail(
-          current?.reason ?? "lookup-failed",
-          "signing key is absent from the current identifier document",
+          reason,
+          reason === "lookup-failed"
+            ? discoveryFailure(reason)
+            : "signing key is absent from the current identifier document",
         );
+      }
     }
 
     if (graphMessage) {
@@ -3636,7 +3643,16 @@ export class Admission {
 
   failIntegrity(reason: string, detail: string): void {
     this.done.add("integrity");
-    this.gate.verdictEvent("integrity", "fail", `Integrity fails: ${detail}.`, { reason });
+    // TF-7: a lookup that could not be completed leaves the check undecided. It still refuses.
+    const undecided = reason === "lookup-failed";
+    this.gate.verdictEvent(
+      "integrity",
+      undecided ? "indeterminate" : "fail",
+      undecided
+        ? `Integrity cannot be established: ${detail.replace(/\.$/, "")}.`
+        : `Integrity fails: ${detail}.`,
+      { reason },
+    );
   }
 
   passIntegrity(result: Extract<IntegrityResult, { ok: true }>): void {

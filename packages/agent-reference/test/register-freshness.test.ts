@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { type AnsweredEntry, TrustResolver } from "../src/trust/resolver.js";
+import { controlsFixture } from "./helpers/runtime-controls.js";
 
 it("resolves a signed suspension ahead of stale register authorisation with a fixed expiry", async () => {
   const register = "urn:test:financial-register",
@@ -115,4 +116,36 @@ it("requires explicit registered-role evidence even with a matching own-list ent
   expect(roleOf(valuer)).not.toBe("accepted");
   expect(roleOf(lender)).toBe("accepted");
   expect(roleOf(lender, "2026-11-20T12:01:00Z")).toBe("not-accepted");
+});
+
+it.each([
+  ["lookup-failed", "indeterminate"],
+  ["unknown-key", "fail"],
+] as const)("records a sender lookup that ends in %s as %s and refuses the message", async (reason, verdict) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      webId: {
+        resolve: async () => ({ ok: false, reason }),
+        recipient: async () => undefined,
+      },
+    },
+  });
+  expect(await runtime.receive(await f.signed(1))).toMatchObject({
+    disposition: "rejected",
+    reason,
+  });
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  const records = f.ledger.entries().map(({ record }) => record);
+  expect(records.filter((r) => r.type === "gate-check" && r.check === "integrity")).toEqual([
+    expect.objectContaining({ verdict, reason }),
+  ]);
+  expect(records.find((r) => r.type === "gate-decision")).toMatchObject({
+    outcome: "refuse",
+    reason,
+  });
+  expect(records.find((r) => r.type === "rejection")?.detail).toMatch(
+    reason === "lookup-failed" ? /lookup could not be completed/ : /does not match/,
+  );
 });
