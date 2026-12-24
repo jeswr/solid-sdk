@@ -183,6 +183,8 @@ export const mandateSchema = z
       .length(2)
       .optional(),
     actorKid: z.string().optional(),
+    /** `mandate-signed` 0.2: where the principal publishes the status of this mandate. */
+    statusPlace: iri.optional(),
     standing: z.array(standingRuleSchema).max(16).optional(),
     duties: z.array(dutyRuleSchema).max(64).optional(),
     autonomous: policy,
