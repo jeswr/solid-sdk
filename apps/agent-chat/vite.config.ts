@@ -323,7 +323,7 @@ export default defineConfig(async ({ mode, command, isPreview }) => ({
   worker: {
     format: "es" as const,
     ...(mode === "real"
-      ? { rollupOptions: { output: { entryFileNames: `${realWorkerPrefix}[hash].js` } } }
+      ? { rolldownOptions: { output: { entryFileNames: `${realWorkerPrefix}[hash].js` } } }
       : {}),
   },
   plugins: [
@@ -360,7 +360,7 @@ export default defineConfig(async ({ mode, command, isPreview }) => ({
           assetsInlineLimit: 100_000_000,
           cssCodeSplit: false,
           modulePreload: false,
-          rollupOptions: { output: { inlineDynamicImports: true } },
+          rolldownOptions: { output: { codeSplitting: false } },
         }
       : mode === "real"
         ? { outDir: realOutDir }

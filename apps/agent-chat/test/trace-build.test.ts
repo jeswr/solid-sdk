@@ -29,7 +29,7 @@ it.each(["production", "artifact"])("exports a trace from the emitted %s worker"
         if (!name.endsWith(".js")) continue;
         const source = await readFile(join(assets, name), "utf8");
         expect(source, name).not.toContain("__VITE_PRELOAD__");
-        const workerName = source.match(/new Worker\(new URL\("[^"]*\/([^/"]+\.js)"/)?.[1];
+        const workerName = source.match(/new Worker\(new URL\(["`][^"`]*\/([^/"`]+\.js)["`]/)?.[1];
         if (workerName) worker = workerName;
       }
       if (!worker) throw new Error("Missing production worker");
