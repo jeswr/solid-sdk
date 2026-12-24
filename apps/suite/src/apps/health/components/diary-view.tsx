@@ -212,9 +212,13 @@ export function DiaryView() {
       <header className="hlt-page-header">
         <h1>Diary</h1>
         <div className="hlt-diary-actions">
-          <Button disabled={modeUnavailable} onClick={() => setForm({ kind: "meal" })}>
+          <Button
+            className="hlt-main-action"
+            disabled={modeUnavailable}
+            onClick={() => setForm({ kind: "meal" })}
+          >
             <Plus size={16} aria-hidden="true" />
-            Log meal
+            <span>Log meal</span>
           </Button>
           <Button
             disabled={modeUnavailable}

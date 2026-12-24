@@ -555,7 +555,7 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
   await page.reload();
   const saved = page.getByText(/^You're offline\. These are the cards saved on this device/);
   await expect(saved).toBeVisible({ timeout: 30_000 });
-  await expect(button(page, "Add")).toBeDisabled();
+  await expect(button(page, "New card")).toBeDisabled();
   await button(page, "Show the barcode for Seed merchant").click();
   const code = page.getByRole("dialog", { name: "Seed merchant", exact: true });
   await expect(code.getByRole("img", { name: "Barcode for SEED-2041" })).toBeVisible();
@@ -568,7 +568,7 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
     window.dispatchEvent(new Event("online"));
   });
   await expect(saved).toBeHidden({ timeout: 30_000 });
-  await expect(button(page, "Add")).toBeEnabled();
+  await expect(page.getByRole("link", { name: "New card" })).toBeVisible();
   await expect(button(page, "Seed merchant")).toBeVisible();
 });
 
@@ -596,11 +596,11 @@ test("Wallet keeps its cards on the screen when the pod stops answering", async 
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(notice).toBeVisible({ timeout: 30_000 });
     await expect(button(page, "Seed library")).toBeVisible();
-    await expect(button(page, "Add")).toBeDisabled();
+    await expect(button(page, "New card")).toBeDisabled();
     await page.unroute(pod);
     await button(page, "Try again").click();
     await expect(notice).toBeHidden({ timeout: 30_000 });
-    await expect(button(page, "Add")).toBeEnabled();
+    await expect(page.getByRole("link", { name: "New card" })).toBeVisible();
   }
 });
 

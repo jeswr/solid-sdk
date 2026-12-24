@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // Who can read what the apps save, asked of a real server by someone who isn't signed in. The pod
 // here lets anyone read whatever is put in it unless a folder says otherwise.
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Page, Request } from "@playwright/test";
 import { expect, openToEveryone, type SignedIn, settled, signedIn, test } from "./people";
 
 test.describe.configure({ mode: "serial" });
@@ -17,7 +17,7 @@ const mailbox = {
     "From a@example.org Tue Dec 01 09:00:00 2026\r\nFrom: a@example.org\r\nTo: robin@example.com\r\nSubject: Results\r\nMessage-ID: <results@example.org>\r\n\r\nBody\r\n",
   ),
 };
-const button = (page: Page, name: string) =>
+const button = (page: Page, name: string | RegExp) =>
   page.getByRole("button", { name, exact: true }).first();
 
 /** Save one thing in each app that supports it here, the way a person would. */
@@ -68,6 +68,33 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
     await button(page, "Import mailbox").click();
     await expect(page.getByRole("link", { name: "Open Inbox", exact: true })).toBeVisible();
   },
+  "health/": async (page) => {
+    await page.goto("/health/m/weight");
+    await button(page, "Add weight").click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByLabel("Value", { exact: true }).fill("71");
+    await sheet.getByRole("button", { name: "Save measurement" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(button(page, /^Actions for 71 kg/)).toBeVisible();
+  },
+  "money/": async (page) => {
+    await page.goto("/money/import");
+    await button(page, "Create an account").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Account name", { exact: true }).fill("Savings");
+    await dialog.getByLabel("Opening balance", { exact: true }).fill("120");
+    await dialog.getByLabel("Opening date", { exact: true }).fill("2026-12-01");
+    await dialog.getByRole("button", { name: "Add account", exact: true }).click();
+    await expect(dialog).toBeHidden();
+  },
+  "wallet/": async (page) => {
+    await page.goto("/wallet?view=new&type=loyalty");
+    const add = page.getByRole("dialog");
+    await add.getByLabel("Name for this card", { exact: true }).fill("Home cover");
+    await add.getByLabel("Card number", { exact: true }).fill("HOME-2041");
+    await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+    await expect(button(page, "Home cover")).toBeVisible();
+  },
 };
 
 let robin: SignedIn;
@@ -98,9 +125,19 @@ test("each app's folder, and the list of what you keep, is yours alone from the 
   const page = await robin.context.newPage();
   for (const [folder, save] of Object.entries(SAVE)) {
     await test.step(folder, async () => {
+      const saved = new Set<string>();
+      const note = (request: Request) => {
+        if (request.method() === "PUT" && request.url().startsWith(robin.person.storage + folder))
+          saved.add(request.url());
+      };
+      page.on("request", note);
       await save(page);
       await settled(page);
+      page.off("request", note);
       expect(await strangerGets(robin.person.storage + folder)).toBe(401);
+      // The documents too, by address: a folder can be closed while one inside it is open.
+      expect(saved.size).toBeGreaterThan(0);
+      for (const url of saved) expect(await strangerGets(url), url).toBe(401);
       await expect(page.getByText(/can read your|couldn't check who can read/i)).toHaveCount(0);
     });
   }

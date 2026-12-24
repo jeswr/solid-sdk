@@ -4,7 +4,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Transaction } from "@jeswr/solid-money";
-import { Button, EmptyState, ErrorState, IconButton, Input, useSelection } from "@jeswr/suite-ui";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  Input,
+  toast,
+  useSelection,
+} from "@jeswr/suite-ui";
 import { DateTimeField } from "@jeswr/suite-ui/date-time";
 import {
   ArrowDownToLine,
@@ -15,12 +23,18 @@ import {
   Pencil,
   Plus,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useCreateIntent } from "@/shell/create-intent";
-import { type AccountSummary, renameAccount } from "../lib/data/accounts";
+import {
+  type AccountSummary,
+  deleteAccount,
+  renameAccount,
+  restoreAccount,
+} from "../lib/data/accounts";
 import { deleteTransactions, deletionItems, SOME_RESTORED } from "../lib/data/deletions";
 import { csvFileName, transactionsCsv } from "../lib/data/download";
 import {
@@ -107,10 +121,32 @@ export function TransactionsScreen() {
       return true;
     },
   });
-  // A link here with other filters starts the view again.
-  return <Transactions key={params.toString()} params={params} />;
+  // A link here with other filters starts the view again; the view's own changes don't.
+  const address = params.toString();
+  const seen = useRef({ address, own: "", view: 0 });
+  if (seen.current.address !== address) {
+    const { own, view } = seen.current;
+    seen.current = { address, own, view: address === own ? view : view + 1 };
+  }
+  return (
+    <Transactions
+      key={seen.current.view}
+      params={params}
+      onAddress={(own) => {
+        seen.current.own = own;
+      }}
+    />
+  );
 }
-function Transactions({ params }: { params: URLSearchParams }) {
+/** The filters that an address can carry, so that Back, a reload and a bookmark keep the view. */
+const FILTER_PARAMS = ["period", "from", "to", "category", "account", "direction", "q"];
+function Transactions({
+  params,
+  onAddress,
+}: {
+  params: URLSearchParams;
+  onAddress: (own: string) => void;
+}) {
   const money = useMoney();
   const add = useAddTransaction();
   const listed = useListed(money.transactions.length);
@@ -132,7 +168,7 @@ function Transactions({ params }: { params: URLSearchParams }) {
         </div>
       </header>
       {listed ? (
-        <LedgerView params={params} />
+        <LedgerView params={params} onAddress={onAddress} />
       ) : (
         <section className="mon-panel">
           <EmptyState
@@ -156,6 +192,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const add = useAddTransaction();
   const account = money.accounts.find((a) => a.id === accountId);
   const listed = useListed(money.transactions.filter((row) => row.account === accountId).length);
+  const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   if (!account)
@@ -198,6 +235,28 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
         </section>
       </>
     );
+  const used = money.transactions.filter((row) =>
+    [row.account, row.debitAccount, row.creditAccount].includes(account.id),
+  ).length;
+  const remove = async () => {
+    const { session, mutate } = money;
+    let gone: Awaited<ReturnType<typeof deleteAccount>> | undefined;
+    const deleted = await mutate(async () => {
+      gone = await deleteAccount(session, account.id);
+    });
+    const was = gone;
+    if (!deleted) return;
+    router.push("/money/accounts");
+    // Another device was first, and there is nothing here that Undo could bring back.
+    if (!was) return void toast.success(`“${account.label}” was already deleted`);
+    toast.success(`Deleted “${account.label}”`, {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () => void mutate(() => restoreAccount(session, was)),
+      },
+    });
+  };
   return (
     <>
       <header className="mon-heading">
@@ -295,6 +354,23 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             Save name
           </Button>
         </form>
+        <div className="mon-account-delete">
+          {used > 0 ? (
+            <p className="mon-hint">
+              To delete this account, first move or delete its{" "}
+              {used === 1 ? "1 transaction" : `${used.toLocaleString()} transactions`}.
+            </p>
+          ) : (
+            <Button
+              variant="ghost"
+              disabled={money.saving || incomplete.balances}
+              onClick={() => void remove()}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+              Delete account
+            </Button>
+          )}
+        </div>
       </Modal>
     </>
   );
@@ -315,9 +391,12 @@ function categoryMonths(rows: readonly Transaction[], currency: string, today: s
 function LedgerView({
   account,
   params,
+  onAddress,
 }: {
   account?: AccountSummary;
   params?: URLSearchParams | undefined;
+  /** Told of an address before it is shown, so that it isn't taken for a new view. */
+  onAddress?: (own: string) => void;
 }) {
   const money = useMoney();
   const categoriseRows = useCategorise();
@@ -329,8 +408,10 @@ function LedgerView({
   });
   const [category, setCategory] = useState(params?.get("category") ?? undefined);
   const [owner, setOwner] = useState(params?.get("account") ?? "all");
-  const [sign, setSign] = useState("all");
-  const router = useRouter();
+  const [sign, setSign] = useState(() => {
+    const direction = params?.get("direction");
+    return direction === "in" || direction === "out" ? direction : "all";
+  });
   const [query, setQuery] = useState(params?.get("q")?.trim() ?? "");
   const [limit, setLimit] = useState(PAGE);
   const [showFilters, setShowFilters] = useState(false);
@@ -341,6 +422,30 @@ function LedgerView({
   const incomplete = useIncompleteFigures();
   const selection = useSelection();
   const { start, end } = periodDates(period, today, custom);
+  // A request to add something is still in the address; it is taken out before this is written.
+  const waiting = params?.has("create") ?? true;
+  const address = params?.toString() ?? "";
+  useEffect(() => {
+    if (waiting) return;
+    const next = new URLSearchParams(address);
+    const values: Record<string, string | undefined> = {
+      period: period === "all" ? undefined : period,
+      ...(period === "custom" ? { from: custom.start, to: custom.end } : {}),
+      category,
+      account: owner === "all" ? undefined : owner,
+      direction: sign === "all" ? undefined : sign,
+      q: query || undefined,
+    };
+    for (const name of FILTER_PARAMS) {
+      const value = values[name];
+      if (value === undefined) next.delete(name);
+      else next.set(name, value);
+    }
+    const own = next.toString();
+    if (own === new URLSearchParams(address).toString()) return;
+    onAddress?.(own);
+    window.history.replaceState(null, "", own ? `?${own}` : window.location.pathname);
+  }, [waiting, address, period, custom, category, owner, sign, query, onAddress]);
   const filters: LedgerFilters = {
     category,
     query,
@@ -455,8 +560,6 @@ function LedgerView({
     setOwner("all");
     setSign("all");
     setQuery("");
-    // Otherwise a reload, or the same search again, would find it still in the address.
-    if (params?.has("q")) router.replace("/money/transactions");
   };
   const totals = sums(rows);
   // Every month of the chosen category, whatever period the list shows.

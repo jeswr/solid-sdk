@@ -90,6 +90,8 @@ export function createWalletState(
     copy,
     began: opening,
     shown = { phase: "loading", items: [], busy: [] },
+    removeFile,
+    onFileKept,
   }: {
     /** Kept up to date with every load and change, and shown when the first load can't finish. */
     copy?: WalletCopy;
@@ -97,6 +99,10 @@ export function createWalletState(
     began?: number;
     /** What is already on the screen. */
     shown?: WalletSnapshot;
+    /** Deletes a photo or PDF, unless another card uses it. */
+    removeFile?: (url: string) => Promise<void>;
+    /** Told of one that had to go and couldn't be deleted. */
+    onFileKept?: (url: string, sessionEnded: boolean) => void;
   } = {},
 ) {
   let snapshot = shown;
@@ -160,6 +166,10 @@ export function createWalletState(
       else publish({ phase: "error", items: [], busy: [], error });
     }
   }
+  /** Only for a file whose card no longer has it in the pod: that change can't be taken back. */
+  function discard(file: string | undefined) {
+    if (file) void removeFile?.(file).catch(() => onFileKept?.(file, !active));
+  }
   /** A change made before the first list arrived cancelled that read, so read again after it. */
   function settled() {
     if (snapshot.phase === "loading") void refresh();
@@ -193,6 +203,7 @@ export function createWalletState(
         busy: snapshot.busy.filter((id) => id !== url),
       });
       settled();
+      if (existing?.file !== saved.file) discard(existing?.file);
       return saved;
     } catch (error) {
       publish({
@@ -226,6 +237,7 @@ export function createWalletState(
         () => {
           copy?.change(item.url);
           publish({ ...snapshot, busy: snapshot.busy.filter((id) => id !== item.url) });
+          discard(item.file);
         },
         (error) => {
           publish({

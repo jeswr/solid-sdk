@@ -7,6 +7,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -39,6 +40,25 @@ const axe = async (page: Page) =>
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
   ).toEqual([]);
+/** In the sidebar of a wide screen; a round button on a smaller one. */
+const newCard = (page: Page) =>
+  page
+    .getByRole("link", { name: "New card", exact: true })
+    .or(page.getByRole("button", { name: "New card", exact: true }))
+    .filter({ visible: true });
+/** A kind of card: in the sidebar of a wide screen, a chip on a smaller one. */
+const kind = (page: Page, name: string | RegExp) =>
+  page.getByRole("link", { name }).or(page.getByRole("button", { name })).filter({ visible: true });
+/** Adds a card as a person would, and waits for it in the list. */
+async function addCard(page: Page, kind: string, fields: Record<string, string>) {
+  await newCard(page).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: new RegExp(`^${kind}`) }).click();
+  for (const [label, value] of Object.entries(fields))
+    await dialog.getByLabel(label, { exact: true }).fill(value);
+  await dialog.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
 const saved = (page: Page) =>
   expect(page.getByRole("status").filter({ hasText: "Saving changes" })).toHaveCount(0);
 for (const width of [375, 768, 1280])
@@ -47,7 +67,7 @@ for (const width of [375, 768, 1280])
     await expect(page.getByRole("region", { name: "Expiring soon" })).toContainText(
       "Travel insurance",
     );
-    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await newCard(page).click();
     const pick = page.getByRole("dialog", { name: "What would you like to add?" });
     await axe(page);
     await pick.getByRole("button", { name: /^Ticket or booking/ }).click();
@@ -201,6 +221,13 @@ test("shows the sample ticket's own code large and square, in black on white", a
   await axe(page);
   await page.goto("/wallet?card=demo-loyalty.ttl&view=show");
   await expect(page.getByRole("img", { name: "EAN barcode for Green Lane Market" })).toBeVisible();
+  // Its thirteen digits used to break over two lines.
+  const lines = await page.locator(".wallet-show-number").evaluate((element) => {
+    const text = document.createRange();
+    text.selectNodeContents(element.lastChild as Node);
+    return new Set([...text.getClientRects()].map(({ top }) => Math.round(top))).size;
+  });
+  expect(lines).toBe(1);
 });
 test("reads a ticket's code from a photo, shows it again after a reload and removes it", async ({
   page,
@@ -208,7 +235,7 @@ test("reads a ticket's code from a photo, shows it again after a reload and remo
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await newCard(page).click();
   await page.getByRole("button", { name: /^Ticket or booking/ }).click();
   const add = page.getByRole("dialog", { name: "Add ticket or booking", exact: true });
   await add.getByLabel("From a photo").setInputFiles({
@@ -274,9 +301,9 @@ test("draws a card's code without a connection once the card has been opened", a
   await context.setOffline(false);
 });
 test("filters by kind and puts a renewal in Tasks", async ({ page }) => {
-  await page.getByRole("button", { name: "Memberships 3" }).click();
+  await kind(page, "Memberships 3").click();
   await expect(page.locator("article")).toHaveCount(3);
-  await page.getByRole("button", { name: "All 9" }).click();
+  await kind(page, /^All( cards)? 9$/).click();
   await page.getByRole("button", { name: /^Travel insurance expires in/ }).click();
   const detail = page.getByRole("dialog", { name: "Travel insurance", exact: true });
   await detail.getByRole("button", { name: "Remind me to renew" }).click();
@@ -300,7 +327,7 @@ test("re-verifies the signed fictional credential and imports the exact JSON-LD 
   await expect(card).toContainText("Signature checked");
   // Demo verification checks a real signature; it is never replaced with a flag.
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await newCard(page).click();
   await page.getByRole("button", { name: /^Digital credential/ }).click();
   const add = page.getByRole("dialog", { name: "Add digital credential", exact: true });
   await expect(add.getByLabel("Name for this card (optional)")).toHaveAttribute(
@@ -329,7 +356,7 @@ test("re-verifies the signed fictional credential and imports the exact JSON-LD 
   await page.getByRole("button", { name: "Pasted fictional course", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Couldn't check this credential" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await newCard(page).click();
   await page.getByRole("button", { name: /^Digital credential/ }).click();
   const upload = page.getByRole("dialog", { name: "Add digital credential", exact: true });
   await upload.getByLabel("Name for this card (optional)").fill("Uploaded fictional course");
@@ -348,4 +375,196 @@ test("re-verifies the signed fictional credential and imports the exact JSON-LD 
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
   ).toEqual([]);
+});
+
+test("starts from nothing: the first card is two presses and a number away, and Undo brings one back", async ({
+  page,
+}) => {
+  test.slow();
+  await page.setViewportSize({ width: 375, height: 812 });
+  const cards = page.locator("[data-card]");
+  for (let left = await cards.count(); left > 0; left--) {
+    await cards.first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(cards).toHaveCount(left - 1);
+  }
+  // Nothing is left to stand on but the way in to a new card.
+  await expect(newCard(page)).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toBeFocused();
+  await cards.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+  const start = page.getByRole("region", { name: "Get started" });
+  await axe(page);
+  await start.getByRole("button", { name: /^Loyalty card/ }).click();
+  const form = page.getByRole("dialog", { name: "Add loyalty card", exact: true });
+  await form.getByLabel("Shop", { exact: true }).fill("Meadow Market");
+  await form.getByLabel("Card number", { exact: true }).fill("5550001234");
+  await form.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  const card = page.getByRole("button", { name: "Meadow Market loyalty card", exact: true });
+  await expect(card).toBeFocused();
+  // At the till: one press on the card, wherever it lands.
+  await card.click();
+  const code = page
+    .getByRole("dialog", { name: "Meadow Market loyalty card", exact: true })
+    .getByRole("img", { name: "Barcode for 5550001234" });
+  await expect(code).toBeInViewport({ ratio: 1 });
+});
+test("adds a passport with a PDF by keyboard, reads and copies its number and opens the file", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.keyboard.press("n");
+  const pick = page.getByRole("dialog", { name: "What would you like to add?" });
+  await expect(pick.getByRole("button", { name: /^Passport/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const form = page.getByRole("dialog", { name: "Add passport", exact: true });
+  await expect(form.getByLabel("Passport number")).toBeFocused();
+  await page.keyboard.type("DEMO-P777123");
+  await form.getByLabel("Name for this card").fill("Robin's passport");
+  await form.getByRole("button", { name: "10 years" }).press("Enter");
+  await form.getByLabel("Choose a file").setInputFiles({
+    name: "passport.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(
+      "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF",
+    ),
+  });
+  await form.getByRole("button", { name: "Add to wallet", exact: true }).press("Enter");
+  const card = page.getByRole("button", { name: "Robin's passport", exact: true });
+  await expect(card).toBeFocused();
+  await page.keyboard.press("Enter");
+  const open = page.getByRole("dialog", { name: "Robin's passport", exact: true });
+  await expect(open).toContainText("•••• 7123");
+  await expect(open).toContainText("Expires 11 November 2036");
+  await open.getByRole("button", { name: "Copy number" }).press("Enter");
+  await expect(page.getByText("Passport number copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("DEMO-P777123");
+  await expect(open.getByRole("region", { name: "Attached file" })).toBeVisible();
+  // Leaving the form carries on from Edit, and leaving the card from the card.
+  await open.getByRole("button", { name: "Edit" }).press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit Robin's passport", exact: true });
+  await expect(edit.getByText("One is attached to this card")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open.getByRole("button", { name: "Edit" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(card).toBeFocused();
+});
+test("puts today's ticket first, and folds away one that is over", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await addCard(page, "Ticket or booking", { With: "Old Hall", Date: "2025-03-03" });
+  await addCard(page, "Ticket or booking", { With: "Meadow Rail", Date: "2026-11-11" });
+  await expect(page.locator("[data-card]").first()).toHaveText("Meadow Rail ticket");
+  await page.reload();
+  const over = page.getByRole("button", { name: "Old Hall ticket", exact: true });
+  await expect(page.locator("[data-card]").first()).toHaveText("Meadow Rail ticket");
+  await expect(over).toBeHidden();
+  await page.getByText("Past tickets (1)").click();
+  await expect(over).toBeVisible();
+  await searchFor(page, "Search your cards", "old hall");
+  await expect(over).toBeVisible();
+  await axe(page);
+});
+test("renews a card that ran out, keeping its place, its notes and its star", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("button", { name: "Favourite Travel insurance" }).click();
+  await expect(page.getByRole("button", { name: "Favourite Travel insurance" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await saved(page);
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00:00Z"));
+  await page.reload();
+  const warnings = page.getByRole("region", { name: "Expiring soon" });
+  await warnings.getByRole("button", { name: /^Travel insurance/ }).click();
+  const renew = page.getByRole("button", { name: "Enter the new one" });
+  await renew.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(renew).toBeFocused();
+  await renew.click();
+  const form = page.getByRole("dialog", { name: "Renew Travel insurance", exact: true });
+  await expect(form.getByLabel("Policy number")).toHaveValue("DEMO-INS-731");
+  await form.getByRole("button", { name: "Save changes" }).click();
+  await expect(form.getByRole("alert")).toContainText("Enter the new expiry date");
+  await axe(page);
+  await form.getByRole("button", { name: "1 year" }).click();
+  await form.getByRole("button", { name: "Save changes" }).click();
+  const card = page.getByRole("dialog", { name: "Travel insurance", exact: true });
+  await expect(card).toContainText("Expires 24 December 2027");
+  await expect(card).toContainText("cover@insurance.example.org");
+  await page.keyboard.press("Escape");
+  await expect(warnings).toBeHidden();
+  await expect(page.getByRole("button", { name: "Favourite Travel insurance" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+test("tells two cards of the same shop apart", async ({ page }) => {
+  await addCard(page, "Loyalty card", {
+    Shop: "Green Lane Market",
+    "Name for this card": "Green Lane Market",
+    "Card number": "5550009876",
+  });
+  await page
+    .getByRole("button", { name: "Show the barcode for Green Lane Market, ends 9876" })
+    .click();
+  await expect(page.getByRole("img", { name: "Barcode for 5550009876" })).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(
+    page.getByRole("button", { name: "Show the code for Green Lane Market, ends 0195" }),
+  ).toBeVisible();
+});
+test("finds one card among forty by its kind and by a word, on a phone and beside the sidebar", async ({
+  page,
+}) => {
+  test.slow();
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (let at = 1; at <= 31; at++) {
+    await addCard(page, "Loyalty card", {
+      Shop: `Shop ${String(at).padStart(2, "0")}`,
+      "Card number": `55500010${String(at).padStart(2, "0")}`,
+    });
+    // The message about it stands clear of the round button, so the next card can follow at once.
+  }
+  await expect(page.locator("[data-card]")).toHaveCount(40);
+  // The kinds are chips on a phone, and Back takes the choice back.
+  await page.getByRole("button", { name: "Travel 1" }).click();
+  await expect(page.locator("[data-card]")).toHaveCount(1);
+  // Pressing it again is no step for Back.
+  await page.getByRole("button", { name: "Travel 1" }).click();
+  await page.goBack();
+  await expect(page.locator("[data-card]")).toHaveCount(40);
+  await searchFor(page, "Search your cards", "shop 27");
+  await expect(page.locator("[data-card]")).toHaveCount(1);
+  await page.getByRole("button", { name: "Shop 27 loyalty card", exact: true }).click();
+  await expect(page.getByRole("img", { name: "Barcode for 5550001027" })).toBeVisible();
+  await page.goBack();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.getByRole("link", { name: "Memberships 34" }).click();
+  await expect(page).toHaveURL(/group=memberships/);
+  await expect(page.locator("[data-card]")).toHaveCount(34);
+  // The sidebar has the kinds, so the page doesn't say them again.
+  await expect(page.getByRole("group", { name: "Show" })).toBeHidden();
+  await axe(page);
+});
+test("says that a signed credential has run out once its end date is past", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2028-06-01T12:00:00Z"));
+  await page.goto("/wallet?card=demo-verifiable-credential.ttl");
+  const check = page.getByRole("region", { name: "Credential check" });
+  await expect(check.getByRole("heading", { name: "This credential has expired" })).toBeVisible();
+  await expect(check).toContainText("Ask the issuer for a new one.");
+});
+test("opens the kinds and a new card from the drawer of a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  const drawer = page.getByRole("dialog");
+  await drawer.getByRole("link", { name: "ID 2" }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page.locator("[data-card]")).toHaveCount(2);
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await drawer.getByRole("link", { name: "New card" }).click();
+  await expect(page.getByRole("dialog", { name: "What would you like to add?" })).toBeVisible();
 });

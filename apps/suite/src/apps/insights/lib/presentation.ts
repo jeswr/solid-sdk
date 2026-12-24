@@ -2,9 +2,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
   type AlignedPoint,
+  beyondChance,
   calendarDay,
   dailySeries,
   type Finding,
+  type laggedCorrelation,
   mean,
   robustSummary,
   type Series,
@@ -126,6 +128,19 @@ export interface Notice {
   text: string;
 }
 const WINDOW = 30;
+/** Fewer days than this on either side of a month say little about a change. */
+const WINDOW_DAYS = 14;
+/** The last thirty whole days, and the thirty before them. */
+function twoMonths(series: Series, now: Date, timeZone: string) {
+  const today = calendarDay(now, timeZone);
+  const start = shiftDay(today, -WINDOW);
+  const recent = between(series, timeZone, start, today);
+  const before = between(series, timeZone, shiftDay(today, -2 * WINDOW), start);
+  return { recent, before, enough: recent.length >= WINDOW_DAYS && before.length >= WINDOW_DAYS };
+}
+/** Whether a lasting change could be told by now, so that silence means there was none. */
+export const longEnough = (series: Series, now: Date, timeZone: string) =>
+  twoMonths(series, now, timeZone).enough;
 /** Fewer weeks than this say little about any one weekday. */
 const WEEKS = 8;
 const WEEKDAY_PAIRS = 21;
@@ -137,10 +152,8 @@ export function notices(series: Series, now: Date, timeZone: string, among = 1):
   const words = metric(series);
   const today = calendarDay(now, timeZone);
   const found: Notice[] = [];
-  const start = shiftDay(today, -WINDOW);
-  const recent = between(series, timeZone, start, today);
-  const before = between(series, timeZone, shiftDay(today, -2 * WINDOW), start);
-  if (recent.length >= 14 && before.length >= 14 && clearlyApart(recent, before, among)) {
+  const { recent, before, enough } = twoMonths(series, now, timeZone);
+  if (enough && clearlyApart(recent, before, among)) {
     const [now30, then30] = [mean(recent) as number, mean(before) as number];
     found.push({
       id: `${series.id}:change`,
@@ -215,7 +228,7 @@ export function describeFinding(finding: Finding, series: readonly Series[]) {
   const comparison = x && y && compareDays(x, y, finding.pairs, finding.lagDays);
   return comparison ? { x, y, ...comparison } : null;
 }
-/** What Explore says about any two series, linked or not. */
+/** How strong a link between two series is, in words. */
 export function pairVerdict(coefficient: number | null, days: number): string {
   if (days < 14)
     return `Only ${plural(days, "day")} ${days === 1 ? "has" : "have"} both. It takes at least 14 to compare.`;
@@ -223,4 +236,34 @@ export function pairVerdict(coefficient: number | null, days: number): string {
   const size = Math.abs(coefficient);
   if (size < 0.3) return "No clear link.";
   return size < 0.5 ? "A slight link." : size < 0.7 ? "A clear link." : "A strong link.";
+}
+/** The days apart that Overview looks at, and all that Compare offers. */
+const NEAR = 1;
+export const FURTHEST = 7;
+/**
+ * What Compare says about two series someone picked. It holds a link to the same test as Overview:
+ * steady without drift, alike by rank, and beyond chance among everything there is to compare.
+ */
+export function pickedPair(
+  { pairs, pearson, spearman }: ReturnType<typeof laggedCorrelation>,
+  lagDays: number,
+  among: number,
+): { linked: boolean; verdict: string; why?: string } {
+  const { coefficient, n } = pearson;
+  const verdict = pairVerdict(coefficient, n);
+  if (n < 14 || coefficient === null || Math.abs(coefficient) < 0.3)
+    return { linked: false, verdict };
+  const lags = 2 * (Math.abs(lagDays) <= NEAR ? NEAR : FURTHEST) + 1;
+  const rank = spearman.coefficient ?? 0;
+  const linked =
+    Math.abs(rank) >= 0.3 &&
+    Math.sign(rank) === Math.sign(coefficient) &&
+    beyondChance(pairs, coefficient, ((among * (among - 1)) / 2) * lags);
+  return linked
+    ? { linked, verdict }
+    : {
+        linked,
+        verdict: "This could be chance.",
+        why: "They move together a little, but a few odd days or a slow drift in both could look the same.",
+      };
 }

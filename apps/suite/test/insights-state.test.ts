@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { describe, expect, it, vi } from "vitest";
+// AUTHORED-BY Claude Opus 5.6
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Source } from "../src/apps/insights/lib/sources";
 import { createInsightsStore } from "../src/apps/insights/state/store";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -167,5 +168,200 @@ describe("Insights state", () => {
     expect(store.getSnapshot().status).toBe("ready");
     const live = createInsightsStore(session, "UTC");
     expect(live.getSnapshot().now).toBeInstanceOf(Date);
+  });
+});
+
+describe("a refresh that fails, and sources turned off", () => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
+  afterEach(() => stored.clear());
+  const of = (id: string, status: Source["status"] = "found"): Source => ({
+    ...source(status),
+    id,
+    label: id,
+  });
+  const dependencies = (load: ReturnType<typeof vi.fn>, clock = () => now) => ({
+    load: load as never,
+    seed: async () => {},
+    now: clock,
+  });
+  it("keeps what was read, and when, if nothing can be read again", async () => {
+    const load = vi.fn().mockResolvedValue([of("health")]);
+    let time = now;
+    const store = createInsightsStore(
+      session,
+      "UTC",
+      dependencies(load, () => time),
+    );
+    await store.refresh();
+    time = new Date("2026-11-11T13:00:00Z");
+    load.mockResolvedValue([of("health", "error")]);
+    await store.refresh();
+    expect(store.getSnapshot()).toEqual({
+      status: "ready",
+      sources: [of("health")],
+      refreshing: false,
+      now,
+      stale: true,
+    });
+    load.mockRejectedValue(new Error("offline"));
+    await store.refresh();
+    expect(store.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+    load.mockResolvedValue([of("health")]);
+    await store.refresh();
+    expect(store.getSnapshot()).toMatchObject({ now: time });
+    expect(store.getSnapshot().stale).toBeUndefined();
+  });
+  it("turns a source off at once, remembers it, and brings it back without reading again", async () => {
+    const load = vi.fn().mockResolvedValue([of("health"), of("money")]);
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    await store.refresh();
+    await store.setOn("money", false);
+    await store.setOn("money", false);
+    expect(store.getSnapshot().sources.map((s) => s.status)).toEqual(["found", "off"]);
+    expect([...stored.values()]).toEqual(['["money"]']);
+    await store.setOn("money", true);
+    expect(store.getSnapshot().sources.map((s) => s.status)).toEqual(["found", "found"]);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+  it("asks for nothing of a source that was off, and reads it once it is on", async () => {
+    const load = vi.fn().mockResolvedValue([of("health"), of("money", "off")]);
+    await createInsightsStore(session, "UTC", dependencies(load)).setOn("money", false);
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    await store.refresh();
+    expect(load).toHaveBeenCalledWith({ session, now, timeZone: "UTC", off: ["money"] });
+    let finish: (sources: Source[]) => void = () => {};
+    load.mockReturnValue(
+      new Promise<Source[]>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const turned = store.setOn("money", true);
+    expect(store.getSnapshot().sources[1]?.status).toBe("unread");
+    expect(store.getSnapshot().refreshing).toBe(true);
+    await Promise.resolve();
+    finish([of("health"), of("money")]);
+    await turned;
+    expect(store.getSnapshot().sources[1]?.status).toBe("found");
+    expect(load).toHaveBeenLastCalledWith({ session, now, timeZone: "UTC" });
+  });
+  /** A load that says of each source whether it was asked for, and can be held back. */
+  const answering = () => {
+    const held: (() => void)[] = [];
+    let hold = false;
+    const load = vi.fn(async ({ off = [] }: { off?: readonly string[] }) => {
+      if (hold) await new Promise<void>((resolve) => held.push(resolve));
+      return ["health", "money", "music"].map((id) => of(id, off.includes(id) ? "off" : "found"));
+    });
+    return {
+      load,
+      hold: () => {
+        hold = true;
+      },
+      release: () => {
+        hold = false;
+        for (const go of held.splice(0)) go();
+      },
+    };
+  };
+  const statuses = (store: ReturnType<typeof createInsightsStore>) =>
+    store
+      .getSnapshot()
+      .sources.map((s) => s.status)
+      .join();
+  // Each tab has its own store. One used to go on reading what another had turned off, and to
+  // write its own old list over the other's choice.
+  it("doesn't read what another tab turned off, nor turn it back on", async () => {
+    const { load } = answering();
+    const [a, b] = [0, 1].map(() => createInsightsStore(session, "UTC", dependencies(load)));
+    if (!a || !b) throw new Error("Two tabs are needed");
+    await a.refresh();
+    await b.refresh();
+    await a.setOn("money", false);
+    await b.refresh();
+    expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ off: ["money"] }));
+    expect(statuses(b)).toBe("found,off,found");
+    await a.setOn("health", false);
+    await b.setOn("music", false);
+    expect(JSON.parse([...stored.values()][0] as string)).toEqual(["money", "health", "music"]);
+    expect(statuses(b)).toBe("off,off,off");
+  });
+  it("follows another tab at once, reading only what it hasn't got", async () => {
+    const { load } = answering();
+    const a = createInsightsStore(session, "UTC", dependencies(load));
+    await a.setOn("music", false);
+    const b = createInsightsStore(session, "UTC", dependencies(load));
+    await b.refresh();
+    await a.setOn("money", false);
+    await b.follow();
+    expect(statuses(b)).toBe("found,off,off");
+    await a.setOn("money", true);
+    await b.follow();
+    expect(statuses(b)).toBe("found,found,off");
+    expect(load).toHaveBeenCalledTimes(1);
+    await a.setOn("music", true);
+    await b.follow();
+    expect(statuses(b)).toBe("found,found,found");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+  // The refresh in flight had left it out, and landed on top of the copy that was still there.
+  it("reads a source that was turned on while a refresh without it was under way", async () => {
+    const { load, hold, release } = answering();
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    await store.refresh();
+    await store.setOn("money", false);
+    hold();
+    const pending = store.refresh();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await store.setOn("money", true);
+    release();
+    await pending;
+    expect(statuses(store)).toBe("found,found,found");
+    expect(store.getSnapshot().refreshing).toBe(false);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+  it("leaves out a source that was turned off while it was being read", async () => {
+    const { load, hold, release } = answering();
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    hold();
+    const pending = store.refresh();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    await store.setOn("money", false);
+    release();
+    await pending;
+    expect(statuses(store)).toBe("found,off,found");
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+  it("is an error only if every source that is on fails", async () => {
+    const load = vi.fn().mockResolvedValue([of("health", "off"), of("money", "error")]);
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    await store.refresh();
+    expect(store.getSnapshot().status).toBe("error");
+    load.mockResolvedValue([of("health", "off"), of("money", "off")]);
+    await store.refresh();
+    expect(store.getSnapshot().status).toBe("ready");
+  });
+  it("starts with everything on when the stored choice can't be read or kept", async () => {
+    stored.set(`suite.insights.off.${session.webId}`, "{");
+    const load = vi.fn().mockResolvedValue([of("health")]);
+    await createInsightsStore(session, "UTC", dependencies(load)).refresh();
+    stored.set(`suite.insights.off.${session.webId}`, "{}");
+    await createInsightsStore(session, "UTC", dependencies(load)).refresh();
+    expect(load.mock.calls.every(([context]) => !("off" in context))).toBe(true);
+    const set = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("private");
+    });
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    await store.refresh();
+    await store.setOn("health", false);
+    expect(store.getSnapshot().sources[0]?.status).toBe("off");
+    // It couldn't be kept, so what is stored must not turn it back on.
+    await store.refresh();
+    expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ off: ["health"] }));
+    expect(store.getSnapshot().sources[0]?.status).toBe("off");
+    set.mockRestore();
   });
 });

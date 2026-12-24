@@ -37,7 +37,7 @@ import {
 } from "../lib/card-types";
 import { claimLabel } from "../lib/claims";
 import { drawCode } from "../lib/code-engine";
-import { addYears, localDay, storedDay } from "../lib/dates";
+import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
@@ -48,17 +48,34 @@ const MAX_FILE_BYTES = 10_485_760;
 const conflicted = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "precondition-failed";
 
+/**
+ * With a mouse and keyboard the first box is ready to type in. On a touch screen that would bring
+ * up the keys over the Scan button, so there the dialog itself is read out first.
+ */
+function startForm(dialog: HTMLElement | null) {
+  const box =
+    window.matchMedia("(pointer: fine)").matches &&
+    dialog?.querySelector<HTMLElement>("form .wallet-first input");
+  (box || dialog)?.focus();
+}
+
 export function ItemForm({
   item,
+  renew = false,
   type: initialType,
   added,
   close,
+  closed,
 }: {
   item?: WalletRecord | undefined;
+  /** The card has a new one in its place: its dates start empty. */
+  renew?: boolean;
   type?: CardType | undefined;
   /** Told of a new card once it is saved. */
   added?: ((item: WalletRecord) => void) | undefined;
   close: () => void;
+  /** The form has gone: puts the keyboard where the person was. */
+  closed?: (() => void) | undefined;
 }) {
   const { state } = useWallet();
   const [type, setType] = useState(initialType ?? (item && cardType(item)));
@@ -68,7 +85,7 @@ export function ItemForm({
   const title = item
     ? step === "pick"
       ? "What kind of card is it?"
-      : `Edit ${item.name}`
+      : `${renew ? "Renew" : "Edit"} ${item.name}`
     : step === "pick"
       ? "What would you like to add?"
       : `Add ${type?.label.toLowerCase()}`;
@@ -96,11 +113,23 @@ export function ItemForm({
       shown.current = false;
     };
   }, []);
+  const dialog = useRef<HTMLDivElement>(null);
+  const opened = useRef(step);
+  // The kind that was pressed has gone, so the keyboard goes on to the form.
+  useEffect(() => {
+    if (opened.current === step) return;
+    opened.current = step;
+    startForm(dialog.current);
+  }, [step]);
+  // A second press can come before the first has drawn the button as busy.
+  const saving = useRef(false);
   /** Saves, then closes. A failure keeps everything typed on screen. */
   async function save(
     data: WalletItemData,
     options: { file?: Blob | undefined; credential?: string } = {},
   ) {
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true);
     settled.current = true;
     let saved: WalletRecord;
@@ -108,6 +137,7 @@ export function ItemForm({
       saved = await state.save(data, item, options.file, options.credential);
     } catch (error) {
       settled.current = false;
+      saving.current = false;
       setBusy(false);
       void state.refresh();
       throw new Error(
@@ -122,7 +152,19 @@ export function ItemForm({
   }
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && discard.close()}>
-      <DialogContent className="wallet-dialog">
+      <DialogContent
+        ref={dialog}
+        className="wallet-dialog"
+        onOpenAutoFocus={(event) => {
+          if (step === "pick") return;
+          event.preventDefault();
+          startForm(dialog.current);
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          closed?.();
+        }}
+      >
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className={step === "import" ? "wallet-muted" : "wallet-sr"}>
           {step === "import"
@@ -169,6 +211,7 @@ export function ItemForm({
           <div hidden={step !== "fields"}>
             <CardForm
               item={item}
+              renew={renew}
               type={type}
               busy={busy}
               hidden={step !== "fields"}
@@ -214,6 +257,7 @@ async function unfit(token: string): Promise<string | undefined> {
 
 function CardForm({
   item,
+  renew,
   type,
   busy,
   hidden,
@@ -223,6 +267,7 @@ function CardForm({
   close,
 }: {
   item?: (WalletRecord & CodedItem) | undefined;
+  renew: boolean;
   type: CardType;
   busy: boolean;
   /** Behind the picker of another kind. */
@@ -240,11 +285,13 @@ function CardForm({
   const [code, setCode] = useState(item?.code ?? "");
   const [issuer, setIssuer] = useState(item?.issuerName ?? "");
   const [holder, setHolder] = useState(item?.holderName ?? "");
-  const [from, setFrom] = useState(item?.validFrom ? storedDay(item.validFrom) : "");
-  const [expires, setExpires] = useState(item?.expires ? storedDay(item.expires) : "");
+  const [from, setFrom] = useState(item?.validFrom && !renew ? storedDay(item.validFrom) : "");
+  const [expires, setExpires] = useState(item?.expires && !renew ? storedDay(item.expires) : "");
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
+  const [attached, setAttached] = useState(item?.file);
+  const fileField = useRef<HTMLFieldSetElement>(null);
   const typed = JSON.stringify([
     name,
     identifier,
@@ -255,6 +302,7 @@ function CardForm({
     expires,
     notes,
     tags,
+    attached,
   ]);
   const [asOpened] = useState(typed);
   useUnsaved(typed !== asOpened || !!file, onUnsaved);
@@ -267,7 +315,8 @@ function CardForm({
   const hasFrom = !signed && (type.from || !!item?.validFrom || !!from);
   const hasHolder = !signed && (type.holder || !!item?.holderName || !!holder);
   const hasCode = !signed && (type.scannable || !!item?.code || !!code);
-  const start = from || localDay(new Date());
+  const today = localDay(new Date());
+  const start = from || (renew ? renewsFrom(type, item?.expires, new Date()) : today);
   function fail(text: string) {
     setError(text);
     requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
@@ -285,6 +334,8 @@ function CardForm({
     // A signed card's dates are what its issuer said, times included.
     const validFrom = signed ? item.validFrom : inputDate(from);
     const until = signed ? item.expires : inputDate(expires);
+    if (renew && !until)
+      throw new Error("Enter the new expiry date, so Wallet can warn you before it runs out.");
     if (validFrom && until && validFrom > until)
       throw new Error("The expiry date is before the start date.");
     const problem = code !== (item?.code ?? "") ? await unfit(code) : undefined;
@@ -304,7 +355,7 @@ function CardForm({
       notes: notes.trim() || undefined,
       tags: storedTags(tags),
       favourite: item?.favourite ?? false,
-      file: item?.file,
+      file: attached,
       credential: item?.credential,
     };
     await save(data, { file });
@@ -348,7 +399,16 @@ function CardForm({
           </Button>
         </div>
       )}
-      {!signed && text("identifier", type.numberLabel, identifier, setIdentifier)}
+      {renew && (
+        <p className="wallet-muted">
+          Enter the new dates. Change the number, the code or the photo if they are different.
+        </p>
+      )}
+      {!signed && (
+        <div className="wallet-first">
+          {text("identifier", type.numberLabel, identifier, setIdentifier)}
+        </div>
+      )}
       {hasCode && (
         <CodeField
           code={code}
@@ -388,7 +448,11 @@ function CardForm({
           {type.years && (
             <fieldset className="wallet-quick">
               <legend>
-                {from && hasFrom ? "Expires after its start date" : "Expires from today"}
+                {from && hasFrom
+                  ? "Expires after its start date"
+                  : start > today
+                    ? "Expires after the old one ends"
+                    : "Expires from today"}
               </legend>
               {type.years.map((years) => (
                 <button
@@ -407,8 +471,26 @@ function CardForm({
         </div>
       )}
       {!signed && (
-        <fieldset className="wallet-attach">
-          <legend>{item?.file ? "Replace the photo or PDF" : "Photo or PDF"}</legend>
+        <fieldset className="wallet-attach" ref={fileField} tabIndex={-1}>
+          <legend>Photo or PDF</legend>
+          {attached && !file && (
+            <div className="wallet-attached">
+              <FileText size={28} aria-hidden="true" />
+              <span>One is attached to this card</span>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setAttached(undefined);
+                  fileField.current?.focus();
+                }}
+              >
+                <X aria-hidden="true" /> Remove
+              </Button>
+            </div>
+          )}
+          {item?.file && (file || !attached) && (
+            <p className="wallet-muted">The old one is deleted when you save.</p>
+          )}
           {file ? (
             <div className="wallet-attached">
               {picture ? (
@@ -418,7 +500,13 @@ function CardForm({
                 <FileText size={28} aria-hidden="true" />
               )}
               <span>{file.name}</span>
-              <Button variant="ghost" onClick={() => setFile(undefined)}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setFile(undefined);
+                  fileField.current?.focus();
+                }}
+              >
                 <X aria-hidden="true" /> Remove
               </Button>
             </div>
@@ -434,7 +522,8 @@ function CardForm({
                 />
               </label>
               <label className="wallet-file">
-                <Paperclip size={20} aria-hidden="true" /> Choose a file
+                <Paperclip size={20} aria-hidden="true" />{" "}
+                {attached ? "Choose another" : "Choose a file"}
                 <input
                   type="file"
                   accept={FILE_TYPES.join(",")}

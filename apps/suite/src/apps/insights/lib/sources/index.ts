@@ -15,7 +15,8 @@ import { readCompletedTasks } from "../../sources/adapters/tasks";
 export interface Source {
   id: string;
   label: string;
-  status: "found" | "empty" | "error";
+  /** `off` is a person's choice; `unread` was off when the rest was read, and is wanted again. */
+  status: "found" | "empty" | "error" | "off" | "unread";
   days: number;
   series: Series[];
   message?: string;
@@ -26,6 +27,8 @@ export interface SourceContext {
   now: Date;
   timeZone: string;
   signal?: AbortSignal;
+  /** Sources the person has turned off: nothing of theirs is requested. */
+  off?: readonly string[];
 }
 export interface SourceAdapter {
   id: string;
@@ -213,6 +216,8 @@ export async function loadSources(
   const start = shiftDay(end, -149);
   return Promise.all(
     readers.map(async (reader): Promise<Source> => {
+      if (context.off?.includes(reader.id))
+        return { id: reader.id, label: reader.label, status: "off", days: 0, series: [] };
       try {
         let droppedPoints = 0;
         const days = new Set<string>();

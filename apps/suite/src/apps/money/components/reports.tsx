@@ -20,11 +20,14 @@ import {
   type CategoryBar,
   type MoneyReport,
   REPORT_PRESETS,
+  type Recorded,
   type ReportChange,
   type ReportPreset,
   reportCurrencies,
   reportRows,
+  type SpentBefore,
 } from "../lib/data/reports";
+import { formatMoney, money as moneyOf } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { MonthBars } from "./charts";
@@ -173,11 +176,34 @@ function ReportBody({
         {dateText(current.start)} to {dateText(current.end)}, compared with {versus}. Transfers
         between your accounts are left out, and refunds count as money in.
       </p>
+      {report.since && report.recorded !== "all" && (
+        <p className="mon-hint mon-report-period">
+          {report.recorded === "none"
+            ? `Money has no records from ${versus}. They start on ${dateText(report.since)}.`
+            : `Money's records start on ${dateText(report.since)}, partway through ${versus}.`}
+        </p>
+      )}
       <SkippedNotice count={report.skipped} currency={currency} period="in this period" />
       <div className="mon-worth-grid mon-report-totals">
-        <Total title="Money in" value={report.income} currency={currency} />
-        <Total title="Spending" value={report.expense} currency={currency} />
-        <Total title="Left over" value={report.net} currency={currency} signed />
+        <Total
+          title="Money in"
+          value={report.income}
+          currency={currency}
+          recorded={report.recorded}
+        />
+        <Total
+          title="Spending"
+          value={report.expense}
+          currency={currency}
+          recorded={report.recorded}
+        />
+        <Total
+          title="Left over"
+          value={report.net}
+          currency={currency}
+          recorded={report.recorded}
+          signed
+        />
       </div>
       <MonthBars
         months={months}
@@ -185,7 +211,7 @@ function ReportBody({
         marked={(month) => month >= current.start.slice(0, 7) && month <= current.end.slice(0, 7)}
       />
       <div className="mon-columns">
-        <Categories report={report} detail={detail} />
+        <Categories report={report} detail={detail} versus={versus} />
         <WorthPanel currency={currency} />
       </div>
     </>
@@ -205,11 +231,14 @@ function Total({
   title,
   value,
   currency,
+  recorded,
   signed = false,
 }: {
   title: string;
   value: ReportChange;
   currency: string;
+  /** How much of the time before there are records of: only all of it can be compared with. */
+  recorded: Recorded;
   signed?: boolean;
 }) {
   const direction = value.change.startsWith("-")
@@ -225,26 +254,40 @@ function Total({
       <p className="mon-big">
         <Amount amount={value.amount} currency={currency} signed={signed} />
       </p>
-      <p className="mon-report-change">
-        <Icon size={16} aria-hidden="true" />
-        {direction === "same" ? (
-          "No change"
-        ) : size === null ? (
-          "No previous figure"
-        ) : (
-          <span>
-            {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}%, by{" "}
-            {amountText(value.change.replace("-", ""), currency)}
-          </span>
-        )}
+      {recorded === "all" && (
+        <p className="mon-report-change">
+          <Icon size={16} aria-hidden="true" />
+          {direction === "same" ? (
+            "No change"
+          ) : size === null ? (
+            "No previous figure"
+          ) : (
+            <span>
+              {direction === "up" ? "Up" : "Down"} {size === 0 ? "<1" : size}%, by{" "}
+              {amountText(value.change.replace("-", ""), currency)}
+            </span>
+          )}
+        </p>
+      )}
+      <p className="mon-report-was">
+        {recorded === "none"
+          ? "Nothing to compare with yet"
+          : `Was ${amountText(value.previous, currency)}${recorded === "part" ? " in the part with records" : ""}`}
       </p>
-      <p className="mon-report-was">Was {amountText(value.previous, currency)}</p>
     </section>
   );
 }
 
 /** Spending by top-level category; one with categories under it opens to show them. */
-function Categories({ report, detail }: { report: MoneyReport; detail: MoneyReport }) {
+function Categories({
+  report,
+  detail,
+  versus,
+}: {
+  report: MoneyReport;
+  detail: MoneyReport;
+  versus: string;
+}) {
   const { categories } = useMoney();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const largest = Math.max(1, ...report.categories.map((row) => row.minor));
@@ -271,6 +314,20 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
       </span>
     </div>
   );
+  const change = (row: CategoryBar, before: SpentBefore) => {
+    if (report.recorded !== "all") return null;
+    const was = before.get(row.id)?.minor ?? 0;
+    const by = moneyOf(report.currency, Math.abs(row.minor - was));
+    return (
+      <p className="mon-hint">
+        {by.minor === 0
+          ? `Same as ${versus}`
+          : was === 0
+            ? `None in ${versus}`
+            : `${amountText(formatMoney(by), by.currency)} ${row.minor > was ? "more" : "less"} than ${versus}`}
+      </p>
+    );
+  };
   return (
     <section className="mon-panel" aria-labelledby="mon-report-categories">
       <h2 id="mon-report-categories">Spending by category</h2>
@@ -291,6 +348,7 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
                   <div className="mon-bar-track" aria-hidden="true">
                     <span style={{ width: `${(row.minor / largest) * 100}%` }} />
                   </div>
+                  {change(row, report.before)}
                   {split && row.id && (
                     <button
                       type="button"
@@ -316,6 +374,7 @@ function Categories({ report, detail }: { report: MoneyReport; detail: MoneyRepo
                       {parts.map((part) => (
                         <li key={part.id}>
                           {line(part, part.id === row.id ? `${row.label} itself` : part.label)}
+                          {change(part, detail.before)}
                         </li>
                       ))}
                     </ul>

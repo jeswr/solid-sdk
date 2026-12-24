@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import { Dashboard } from "../src/apps/health/components/dashboard";
 import { ImportView } from "../src/apps/health/components/import-view";
@@ -19,6 +20,10 @@ const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: notifications,
+}));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/health/components/health-app", () => ({ useMeasurement: () => vi.fn() }));

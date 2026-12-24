@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Activity, ChevronRight, Scale, Target, Thermometer, Utensils } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -330,6 +330,16 @@ export function Dashboard() {
           <LoadingSkeleton preset="grid" label="Loading metrics" />
         ) : !cards ? (
           <ErrorState error="unreachable" actions={{ retry: invalidate }} />
+        ) : cards.every(({ latest }) => !latest) ? (
+          <EmptyState
+            title="No readings in the last two months"
+            body="Log a reading above, or bring in what you have from Apple Health or a spreadsheet."
+            primaryAction={
+              <Button asChild>
+                <Link href="/health/import">Import readings</Link>
+              </Button>
+            }
+          />
         ) : (
           <div className="hlt-metric-grid">
             {cards.map((entry) => (

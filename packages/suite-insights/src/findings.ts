@@ -96,6 +96,26 @@ export function separateDays(
   return days.length ** 2 / (days.length + 2 * shared);
 }
 /**
+ * Whether a link holds without the two series' drift over time, and is stronger than chance would
+ * plausibly produce among `comparisons` looks like this one. `coefficient` is the link as measured.
+ */
+export function beyondChance(
+  pairs: readonly AlignedPoint[],
+  coefficient: number,
+  comparisons: number,
+): boolean {
+  if (pairs.length < 14) return false;
+  const [restX, restY] = [withoutDrift(pairs, "x"), withoutDrift(pairs, "y")];
+  const steady = pearson(restX, restY).coefficient;
+  if (steady === null || Math.sign(steady) !== Math.sign(coefficient)) return false;
+  const days = separateDays(
+    pairs.map((p) => p.day),
+    restX,
+    restY,
+  );
+  return chanceBound(Math.min(Math.abs(steady), Math.abs(coefficient)), days, comparisons) <= 0.05;
+}
+/**
  * Exploratory ranking: strongest lag per unordered pair, with at least 14 paired days. A pair is
  * reported only if it holds without the two series' drift over time, and is stronger than chance
  * would plausibly produce among all the pairs and lags compared.
@@ -135,22 +155,7 @@ export function insights(
           .filter((p) => (p.x as number) <= threshold)
           .map((p) => p.y as number);
         if (high.length < 7 || low.length < 7) continue;
-        const [restX, restY] = [withoutDrift(result.pairs, "x"), withoutDrift(result.pairs, "y")];
-        const steady = pearson(restX, restY);
-        if (
-          steady.coefficient === null ||
-          Math.sign(steady.coefficient) !== Math.sign(r.coefficient) ||
-          chanceBound(
-            Math.min(Math.abs(steady.coefficient), Math.abs(r.coefficient)),
-            separateDays(
-              result.pairs.map((p) => p.day),
-              restX,
-              restY,
-            ),
-            comparisons,
-          ) > 0.05
-        )
-          continue;
+        if (!beyondChance(result.pairs, r.coefficient, comparisons)) continue;
         const diff = (mean(high) as number) - (mean(low) as number);
         const format = (v: number) =>
           new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(v);

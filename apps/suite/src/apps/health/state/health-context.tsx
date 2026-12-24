@@ -78,6 +78,8 @@ interface HealthContextValue extends ReadingActions {
     operation?: { id: string; at: Date },
   ): Promise<void>;
   removeRecord(record: ClinicalRecord): Promise<void>;
+  /** By record, the end "Stop after today" gave it in this visit, and the end that replaced. */
+  stopped: Map<string, { end: string; before: string }>;
 }
 const Context = createContext<HealthContextValue | null>(null);
 export function HealthProvider({
@@ -107,6 +109,7 @@ export function HealthProvider({
   const recordGeneration = useRef(0);
   const completedRecordGeneration = useRef(0);
   const recordReadGeneration = useCallback(() => completedRecordGeneration.current, []);
+  const [stopped] = useState(() => new Map<string, { end: string; before: string }>());
   const [saving, setSaving] = useState(0);
   const acknowledge = useCallback((iris: readonly string[]) => {
     const known = new Set(iris);
@@ -283,7 +286,7 @@ export function HealthProvider({
         await mutate(async () => {
           await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
           completedRecordGeneration.current = generation;
-        }, "Record saved");
+        }, `${draft.name.trim()} saved`);
       } catch (error) {
         setRecordEdits((current) => current.filter((record) => record !== optimistic));
         throw error;
@@ -316,6 +319,7 @@ export function HealthProvider({
         add,
         save,
         removeRecord,
+        stopped,
         ...readings,
       }}
     >

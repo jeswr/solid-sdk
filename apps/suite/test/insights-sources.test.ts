@@ -350,3 +350,14 @@ describe("source adapters", () => {
     }
   });
 });
+
+it("asks for nothing from a source that is turned off", async () => {
+  const read = vi.fn().mockResolvedValue([]);
+  const reader = (id: string) => ({ id, label: id, read });
+  const sources = await loadSources({ session, now, timeZone: "UTC", off: ["money"] }, [
+    reader("health"),
+    reader("money"),
+  ]);
+  expect(sources.map((s) => s.status)).toEqual(["empty", "off"]);
+  expect(read).toHaveBeenCalledTimes(1);
+});

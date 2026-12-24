@@ -19,7 +19,14 @@ import {
   type Range,
 } from "../model";
 import { changeShard, type HealthStore, readShard } from "./metrics";
-import { type ClinicalRecord, canDelete, deleteRecord, scheduleFor } from "./records";
+import {
+  type ClinicalRecord,
+  canDelete,
+  deleteRecord,
+  followsSchedule,
+  isRecordDate,
+  scheduleFor,
+} from "./records";
 
 export type { DoseOutcome, DoseRecord } from "../model";
 /** How far back the medication pages look. */
@@ -289,5 +296,25 @@ export function asNeededDoses(record: ClinicalRecord, logged: readonly DoseRecor
     .filter((dose) => dose.statement === record.iri && dose.scheduledAt === null)
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }
+/** The day `at` falls on in a medication's schedule, which counts days in its own time zone. */
+function scheduleDay(record: ClinicalRecord, at: Date): string {
+  if (record.frequency === "none" || record.frequency === "other") return diaryDay(at);
+  try {
+    return instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
+  } catch {
+    return diaryDay(at);
+  }
+}
 export const isCurrent = (record: ClinicalRecord, now: Date) =>
-  !record.endDate || record.endDate >= diaryDay(now);
+  !record.endDate || record.endDate >= scheduleDay(record, now);
+/**
+ * The end date that stops a medication after the reader's today: the schedule's day of the last
+ * dose due today. Null when it can't be saved with one, because it hasn't begun, or because
+ * another app stored it without a start date or with one that can't be followed.
+ */
+export function stopDay(record: ClinicalRecord, now: Date): string | null {
+  if (!isRecordDate(record.date) || !followsSchedule(record)) return null;
+  const today = shift(now, 0);
+  const day = scheduleDay(record, dueTimes(record, today, shift(now, 1)).at(-1) ?? today);
+  return day >= record.date ? day : null;
+}

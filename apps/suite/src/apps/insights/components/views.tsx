@@ -14,13 +14,13 @@ import {
   weekdayAggregation,
 } from "@jeswr/suite-insights";
 import {
-  EmptyState,
   Label,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
 } from "@jeswr/suite-ui";
 import {
   type Activity,
@@ -40,21 +40,26 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatDay, formatDays } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
-import { metric } from "../lib/metrics";
+import { APPS } from "../lib/apps";
+import { drawn, inSentence, type Metric, metric } from "../lib/metrics";
 import {
   availableSeries,
   changeText,
   compareDays,
   describeFinding,
+  FURTHEST,
   lastSevenDays,
+  longEnough,
   notices,
   pairVerdict,
+  pickedPair,
 } from "../lib/presentation";
 import { useInsights } from "../state/insights-context";
 import { BarChart, chartDay, DayBars, LineChart, ScatterChart, Sparkline } from "./charts";
+import { ChosenDay, NothingYet, OneIsNotEnough, Starters } from "./parts";
 
 const ICONS: Record<string, typeof Activity> = {
   "health.steps": Footprints,
@@ -71,15 +76,6 @@ const iconOf = (id: string) => ICONS[id] ?? (id.startsWith("money.") ? Wallet : 
 const anchor = (id: string) => id.replace(/[^a-z0-9]+/giu, "-");
 const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
 
-function NoSeries() {
-  return (
-    <EmptyState
-      title="Nothing to go on yet"
-      body="Insights looks for patterns across Health, Money, Journal, Music, Tasks and Calendar. Use any two of them for a couple of weeks and come back."
-      primaryAction={<Link href="/health">Open Health</Link>}
-    />
-  );
-}
 export function Overview() {
   const { sources, timeZone, now } = useInsights();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
@@ -106,15 +102,20 @@ export function Overview() {
     () => series.flatMap((s) => notices(s, now, timeZone, series.length)),
     [series, now, timeZone],
   );
+  const inUse = sources.filter((source) => source.status === "found");
+  const today = calendarDay(now, timeZone);
   return (
     <>
       <AppHeading>Overview</AppHeading>
       {!series.length ? (
-        <NoSeries />
+        <NothingYet sources={sources} />
       ) : (
         <>
           <section aria-label="Last seven days">
-            <h2>Last 7 days</h2>
+            <div className="ins-head">
+              <h2>Last 7 days</h2>
+              <p className="ins-muted">{formatDays(shiftDay(today, -7), shiftDay(today, -1))}</p>
+            </div>
             {recent.length === 0 ? (
               <p className="ins-muted">Nothing recorded in the last week.</p>
             ) : (
@@ -137,16 +138,29 @@ export function Overview() {
                           ? "No week before to compare with"
                           : `${changeText(s, delta)}${!total && days < 7 ? `, from ${days} ${days === 1 ? "day" : "days"}` : ""}`}
                       </p>
-                      {spark.length > 6 && <Sparkline values={spark} label={`${s.label} lately`} />}
+                      {spark.length > 6 && (
+                        <Sparkline
+                          values={spark}
+                          label={`${s.label}, last ${spark.length} days recorded`}
+                          format={format}
+                        />
+                      )}
                     </li>
                   );
                 })}
               </ul>
             )}
           </section>
-          {noticed.length > 0 && (
-            <section aria-label="What stands out">
-              <h2>What stands out</h2>
+          <section aria-label="What stands out">
+            <h2>What stands out</h2>
+            <p className="ins-muted">
+              {noticed.length > 0
+                ? "Only what goes beyond your usual ups and downs is listed here."
+                : series.some((s) => longEnough(s, now, timeZone))
+                  ? "Nothing in the last 30 days goes beyond your usual ups and downs."
+                  : "It takes about six weeks of records to tell a change from your usual ups and downs."}
+            </p>
+            {noticed.length > 0 && (
               <ul className="ins-notices">
                 {noticed.map((notice) => {
                   const Icon = NOTICE_ICONS[notice.kind];
@@ -158,11 +172,13 @@ export function Overview() {
                   );
                 })}
               </ul>
-            </section>
-          )}
+            )}
+          </section>
           <section aria-label="What goes together">
             <h2>What goes together</h2>
-            {findings.length === 0 ? (
+            {series.length === 1 ? (
+              <OneIsNotEnough only={series[0] as Series} sources={sources} />
+            ) : findings.length === 0 ? (
               <p className="ins-muted">
                 No clear links between your records yet. It takes at least two weeks of days with
                 both, and usually longer. You can still{" "}
@@ -171,7 +187,7 @@ export function Overview() {
             ) : (
               <>
                 <p className="ins-muted">
-                  These happen together. That doesn't mean one causes the other.
+                  Links unlikely to be chance. That doesn't mean one causes the other.
                 </p>
                 <div className="ins-grid">
                   {findings.map(({ finding, title, groups }) => (
@@ -196,6 +212,16 @@ export function Overview() {
               </>
             )}
           </section>
+          {inUse.length === 1 && series.length > 1 && (
+            <section aria-label="Add another app">
+              <h2>Add another app</h2>
+              <p className="ins-muted">
+                So far there is only {inUse[0]?.label}. With a second app, Insights can show what
+                goes together across them.
+              </p>
+              <Starters sources={sources} />
+            </section>
+          )}
         </>
       )}
     </>
@@ -232,8 +258,25 @@ function Choice({
     </div>
   );
 }
-const LAGS = Array.from({ length: 15 }, (_, i) => {
-  const lag = i - 7;
+/**
+ * Keeps what was asked in the address, so that a reload, Back or a bookmark asks the same again. A
+ * held arrow key passes dozens of days a second, more than browsers let an address change, so a
+ * run of days is written `soon`, once it rests on one.
+ */
+function useAddress() {
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Left waiting, it would change the address of the next page.
+  useEffect(() => () => clearTimeout(waiting.current), []);
+  return (asked: Record<string, string>, soon = false) => {
+    clearTimeout(waiting.current);
+    const write = () =>
+      window.history.replaceState(null, "", `?${new URLSearchParams(asked).toString()}`);
+    if (soon) waiting.current = setTimeout(write, 150);
+    else write();
+  };
+}
+const LAGS = Array.from({ length: 2 * FURTHEST + 1 }, (_, i) => {
+  const lag = i - FURTHEST;
   const days = Math.abs(lag);
   return {
     id: String(lag),
@@ -267,32 +310,67 @@ export function Explore() {
     [x, y, timeZone, lag],
   );
   const comparison = x && y && result && compareDays(x, y, result.pairs, Number(lag));
+  const xs = x && drawn(x);
+  const ys = y && drawn(y);
   const when = LAGS.find((l) => l.id === lag)?.label.toLowerCase();
   const { coefficient = null, n = 0 } = result?.pearson ?? {};
-  const linked = n >= 14 && coefficient !== null && Math.abs(coefficient) >= 0.3;
+  const told = result && pickedPair(result, Number(lag), series.length);
+  const linked = Boolean(told?.linked);
+  const [chosen, setChosen] = useState(asked?.get("day"));
+  const pair = result?.pairs.find((p) => p.day === chosen);
+  const keep = useAddress();
+  const ask = (next: { x?: string; y?: string; lag?: string }) => {
+    const to = { x: x?.id ?? xId, y: y?.id ?? yId, lag, ...next };
+    // Choosing what is already on the other side trades places.
+    if (x && y && to.x === to.y) {
+      if (next.x) to.y = x.id;
+      else to.x = y.id;
+    }
+    setX(to.x);
+    setY(to.y);
+    setLag(to.lag);
+    // A day chosen on one comparison says nothing about the next.
+    setChosen(null);
+    keep(to);
+  };
   return (
     <>
       <AppHeading>Compare</AppHeading>
-      {!x || !y || !result ? (
-        <NoSeries />
+      {!x ? (
+        <NothingYet sources={sources} />
+      ) : !y || !result || !told || !xs || !ys ? (
+        <OneIsNotEnough only={x} sources={sources} />
       ) : (
         <>
           <div className="ins-controls">
-            <Choice id="ins-x" label="Compare" value={x.id} options={series} onChange={setX} />
+            <Choice
+              id="ins-x"
+              label="Compare"
+              value={x.id}
+              options={series}
+              onChange={(id) => ask({ x: id })}
+            />
             <Choice
               id="ins-y"
               label="With"
               value={y.id}
-              options={series.filter((s) => s.id !== x.id)}
-              onChange={setY}
+              options={series}
+              onChange={(id) => ask({ y: id })}
             />
-            <Choice id="ins-lag" label="When" value={lag} options={LAGS} onChange={setLag} />
+            <Choice
+              id="ins-lag"
+              label="When"
+              value={lag}
+              options={LAGS}
+              onChange={(id) => ask({ lag: id })}
+            />
           </div>
           <article className="ins-card">
             <div role="status">
-              <h2>{linked && comparison ? comparison.title : pairVerdict(coefficient, n)}</h2>
+              <h2>{linked && comparison ? comparison.title : told.verdict}</h2>
               <p className="ins-muted">
-                {linked ? `${pairVerdict(coefficient, n)} ` : ""}
+                {linked && comparison ? `${told.verdict} ` : ""}
+                {told.why && `${told.why} `}
                 {n >= 14 && `From ${n} days with both. `}
                 {linked && "Happening together doesn't mean one causes the other."}
               </p>
@@ -301,21 +379,41 @@ export function Explore() {
             {n > 0 && (
               <ScatterChart
                 title={`${x.label} and ${y.label}`}
-                description={`Each dot is one day${lag === "0" ? "" : `, with ${y.label.toLowerCase()} from ${when}`}.`}
+                description={`Each dot is one day${lag === "0" ? "" : `, with ${inSentence(y.label)} from ${when}`}.`}
                 points={result.pairs.map((p) => ({
                   id: p.day,
                   label: formatDay(p.day),
-                  x: p.x as number,
-                  y: p.y as number,
+                  x: xs.of(p.x as number),
+                  y: ys.of(p.y as number),
                 }))}
                 xLabel={x.label}
                 yLabel={y.label}
                 xUnit=""
                 yUnit=""
-                formatX={metric(x).axis}
-                formatY={metric(y).axis}
+                formatX={xs.axis}
+                formatY={ys.axis}
+                formatXValue={xs.value}
+                formatYValue={ys.value}
+                labelColumn="Day"
                 trend={linked}
+                statistics={false}
+                onSelect={(day) => {
+                  setChosen(day);
+                  keep({ x: x.id, y: y.id, lag, day }, true);
+                }}
               />
+            )}
+            {n > 0 && (
+              <ChosenDay
+                day={pair ? pair.day : undefined}
+                records={[
+                  { series: x, day: pair ? pair.day : undefined },
+                  { series: y, day: pair ? shiftDay(pair.day, Number(lag)) : undefined },
+                ]}
+              >
+                {pair &&
+                  `${x.label}: ${metric(x).format(pair.x as number)}. ${y.label}${lag === "0" ? "" : ` on ${formatDay(shiftDay(pair.day, Number(lag)))}`}: ${metric(y).format(pair.y as number)}.`}
+              </ChosenDay>
             )}
             <details>
               <summary>The statistics</summary>
@@ -354,11 +452,27 @@ function typical(series: Series, values: readonly number[]) {
   return {
     usual: total ? mean(values) : robustSummary(values).median,
     recorded: total ? values.filter((value) => value > 0).length : values.length,
+    over: values.length,
   };
+}
+const daysOf = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+/** "from 30 days", or for what is counted how many it is spread over and how many had any. */
+function daysBehind({ some }: Metric, recorded: number, over: number): string {
+  if (!some) return `, from ${daysOf(recorded)}`;
+  return ` over ${daysOf(over)}${recorded < over ? `, with ${some} on ${recorded || "none"}` : ""}`;
 }
 export function Trends() {
   const { sources, timeZone, now } = useInsights();
-  const [period, setPeriod] = useState<number>(90);
+  const asked = useSearchParams();
+  const [period, setPeriod] = useState<number>(
+    PERIODS.find((days) => days === Number(asked?.get("period"))) ?? 90,
+  );
+  /** The day chosen on each chart, by what it shows. In the address each has its own name too. */
+  const [chosen, setChosen] = useState<Record<string, string>>(() => {
+    const { period: _, ...days } = Object.fromEntries(asked ?? []);
+    return days;
+  });
+  const keep = useAddress();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const trends = useMemo(() => {
     const start = shiftDay(calendarDay(now, timeZone), -period);
@@ -367,6 +481,7 @@ export function Trends() {
       const daily = all.filter((p) => p.day >= start);
       return {
         s,
+        byDay: new Map(all.map((p) => [p.day, p.value as number])),
         ...typical(
           s,
           daily.map((p) => p.value as number),
@@ -390,7 +505,10 @@ export function Trends() {
                   type="radio"
                   name="ins-period"
                   checked={period === days}
-                  onChange={() => setPeriod(days)}
+                  onChange={() => {
+                    setPeriod(days);
+                    keep({ period: String(days), ...chosen });
+                  }}
                 />
                 <span>{days === 150 ? "5 months" : days === 90 ? "3 months" : "30 days"}</span>
               </label>
@@ -399,10 +517,18 @@ export function Trends() {
         )}
       </div>
       {!series.length ? (
-        <NoSeries />
+        <NothingYet sources={sources} />
       ) : (
-        trends.map(({ s, usual, recorded, rolling, weekdays }) => {
-          const { format, axis, daily, total } = metric(s);
+        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays }) => {
+          const told = metric(s);
+          const { format, daily, total } = told;
+          const draw = drawn(s);
+          const chosenDay = chosen[s.id];
+          const day = rolling.some((p) => p.day === chosenDay) ? chosenDay : undefined;
+          const onDay = (at: string) => {
+            const value = byDay.get(at);
+            return value === undefined ? undefined : format(value);
+          };
           const Icon = iconOf(s.id);
           return (
             <section
@@ -419,37 +545,60 @@ export function Trends() {
                 <p className="ins-muted">
                   {usual === null
                     ? "Nothing recorded in this period."
-                    : `${total ? "On average" : "Usually"} ${format(usual)}${daily}, from ${recorded} ${recorded === 1 ? "day" : "days"}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
+                    : `${total ? "On average" : "Usually"} ${format(usual)}${daily}${daysBehind(told, recorded, over)}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
                 </p>
               </div>
               {recorded >= ENOUGH_TO_DRAW && (
                 <div className="ins-trend-charts">
-                  {rolling.length > 1 && (
-                    <LineChart
-                      title={`${s.label}, 7-day average`}
-                      height={220}
-                      series={[
-                        {
-                          id: s.id,
-                          label: s.label,
-                          points: rolling.map((p) => ({ x: p.day, y: p.value as number })),
-                        },
-                      ]}
-                      unit=""
-                      formatX={chartDay}
-                      formatY={axis}
-                    />
-                  )}
+                  <div>
+                    {rolling.length > 1 && (
+                      <LineChart
+                        title={`${s.label}, 7-day average`}
+                        height={220}
+                        series={[
+                          {
+                            id: s.id,
+                            label: "7-day average",
+                            points: rolling.map((p) => {
+                              const value = onDay(p.day);
+                              return {
+                                x: p.day,
+                                y: draw.of(p.value as number),
+                                label: value ? `${value} that day` : "nothing recorded that day",
+                              };
+                            }),
+                          },
+                        ]}
+                        unit=""
+                        formatX={chartDay}
+                        formatY={draw.axis}
+                        formatValue={draw.value}
+                        columns={["Day", "7-day average", "That day"]}
+                        onSelect={(_, index) => {
+                          const at = rolling[index]?.day;
+                          if (!at) return;
+                          const days = { ...chosen, [s.id]: at };
+                          setChosen(days);
+                          keep({ period: String(period), ...days }, true);
+                        }}
+                      />
+                    )}
+                    <ChosenDay day={day} records={[{ series: s, day }]}>
+                      {day && `${s.label}: ${onDay(day) ?? "nothing recorded"}.`}
+                    </ChosenDay>
+                  </div>
                   <BarChart
                     title={`${s.label} by weekday`}
                     height={220}
                     data={weekdays.map((b) => ({
                       id: b.id,
                       label: b.label.slice(0, 3),
-                      value: b.value as number,
+                      value: draw.of(b.value as number),
                     }))}
                     unit=""
-                    formatY={axis}
+                    formatY={draw.axis}
+                    formatValue={draw.value}
+                    columns={["Weekday", "Average"]}
                   />
                 </div>
               )}
@@ -460,42 +609,49 @@ export function Trends() {
     </>
   );
 }
-const WHERE: Record<string, string> = {
-  health: "/health",
-  money: "/money",
-  journal: "/journal",
-  music: "/music",
-  tasks: "/tasks",
-  calendar: "/calendar",
-};
 export function Sources() {
-  const { sources } = useInsights();
+  const { sources, refreshing, setOn } = useInsights();
   return (
     <>
       <AppHeading>Sources</AppHeading>
       <p className="ins-muted">
         Insights reads the last five months from these apps. A day without steps, sleep or another
         reading is left out, not counted as zero. For spending, plays, tasks and events it counts as
-        none. From Journal it reads only the mood you picked.
+        none. From Journal it reads only the mood you picked. Turn an app off and Insights stops
+        reading it on this device.
       </p>
       <ul className="ins-sources">
         {sources.map((source) => (
           <li key={source.id}>
             <h2>
-              {WHERE[source.id] ? (
-                <Link href={WHERE[source.id] as string}>{source.label}</Link>
+              {APPS[source.id] ? (
+                <Link href={APPS[source.id]?.href as string}>{source.label}</Link>
               ) : (
                 source.label
               )}
             </h2>
+            <Switch
+              checked={source.status !== "off"}
+              onCheckedChange={(on) => setOn(source.id, on)}
+              aria-label={`Read ${source.label}`}
+            />
             <p>
               {source.status === "found"
                 ? new Intl.ListFormat().format(
                     source.series.filter((s) => s.points.length > 0).map((s) => s.label),
                   )
-                : source.status === "empty"
-                  ? "Nothing recorded yet"
-                  : source.message}
+                : source.status === "off"
+                  ? "Off. Insights doesn't read it"
+                  : source.status === "unread"
+                    ? refreshing
+                      ? "Reading…"
+                      : "Not read yet. Refresh when you're online"
+                    : source.status === "error"
+                      ? source.message
+                      : "Nothing recorded yet. "}
+              {source.status === "empty" && APPS[source.id] && (
+                <Link href={APPS[source.id]?.start as string}>{APPS[source.id]?.task}</Link>
+              )}
             </p>
             <p className="ins-muted">
               {source.status === "found" && `${source.days} ${source.days === 1 ? "day" : "days"}`}

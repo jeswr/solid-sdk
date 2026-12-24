@@ -7,6 +7,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import { must } from "../../test/money/helpers";
 import { seedDemoSession } from "../demo-session";
+import { openMoney } from "./open";
 
 const fixture = fileURLToPath(new URL("./fixtures/statement.csv", import.meta.url));
 test.use({ locale: "en-GB" });
@@ -96,7 +97,7 @@ async function addAccount(page: Page, name: string) {
 test("import, inline and bulk categorisation, overview, category moves and paired transfers", async ({
   page,
 }, info) => {
-  await page.goto("/money");
+  await openMoney(page, "/money");
   await expect(
     page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
@@ -258,7 +259,7 @@ test("import, inline and bulk categorisation, overview, category moves and paire
   await shot(page, info, "categories");
 });
 test("adding from anywhere, filing with one tap, searching and editing", async ({ page }, info) => {
-  await page.goto("/money");
+  await openMoney(page, "/money");
   await expect(page.getByRole("region", { name: "Recent activity", exact: true })).toBeVisible();
   // The one main action: a round button on a small screen, the sidebar's button on a wide one.
   await page
@@ -326,7 +327,7 @@ test("adding from anywhere, filing with one tap, searching and editing", async (
 test("a transfer is edited and deleted as one, from either of its accounts", async ({
   page,
 }, info) => {
-  await page.goto("/money/transactions");
+  await openMoney(page, "/money/transactions");
   await expect(
     page.getByRole("heading", { level: 1, name: "Transactions", exact: true }),
   ).toBeVisible();
@@ -387,7 +388,7 @@ test("the overview answers how the month is going, what is due and what is safe 
 }) => {
   // The sample's last week, so there is a month to compare.
   await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
-  await page.goto("/money");
+  await openMoney(page, "/money");
   const spent = page.getByRole("region", { name: "Spent in November", exact: true });
   await expect(spent).toContainText(/(more|less) than this point in October/);
   const days = spent.getByRole("slider", { name: "Spending so far, day by day", exact: true });
@@ -416,7 +417,7 @@ test("the overview answers how the month is going, what is due and what is safe 
 test("reports compare periods and break spending down by category and month", async ({
   page,
 }, info) => {
-  await page.goto("/money/reports");
+  await openMoney(page, "/money/reports");
   await expect(page.getByRole("heading", { level: 1, name: "Reports", exact: true })).toBeVisible();
   const period = page.getByRole("group", { name: "Period", exact: true });
   await expect(period.getByRole("radio", { name: "This month", exact: true })).toBeChecked();
@@ -455,7 +456,7 @@ test("reports compare periods and break spending down by category and month", as
 });
 
 test("recurring lists repeating bills and income with their next dates", async ({ page }, info) => {
-  await page.goto("/money");
+  await openMoney(page, "/money");
   await expect(
     page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
@@ -493,7 +494,7 @@ test("recurring lists repeating bills and income with their next dates", async (
 test("rules file matching transactions and are ordered, edited and deleted", async ({
   page,
 }, info) => {
-  await page.goto("/money");
+  await openMoney(page, "/money");
   await expect(
     page.getByRole("heading", { level: 1, name: "Overview", exact: true }),
   ).toBeVisible();
@@ -558,7 +559,7 @@ test("rules file matching transactions and are ordered, edited and deleted", asy
 test("monthly envelopes save by keyboard, persist, roll forward and copy into an empty month", async ({
   page,
 }, info) => {
-  await page.goto("/money");
+  await openMoney(page, "/money");
   const summary = page.getByRole("region", { name: "Budget this month", exact: true });
   await expect(summary).toContainText(/£.* left of £.* budgeted/);
   await summary.getByRole("link", { name: "Open budget", exact: true }).click();

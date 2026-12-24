@@ -10,7 +10,9 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
+import { resolveCategory } from "../lib/data/categories";
 import { accountNames } from "../lib/data/download";
+import { isTransfer } from "../lib/data/figures";
 import {
   commitImport,
   detectFormat,
@@ -29,7 +31,8 @@ import {
   DateFormatError,
 } from "../lib/import";
 import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-text";
-import { useMoney } from "../state/money-context";
+import { useIncompleteFigures, useMoney } from "../state/money-context";
+import { BankCheck } from "./bank-check";
 import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
 
 type Step = "choose" | "map" | "preview" | "import" | "done";
@@ -44,6 +47,7 @@ const amountQuestion = ({ unclear }: AmountFormatError) =>
   `Is ${unclear.written} ${unclear.point} or ${unclear.comma}? Choose the separator that is right.`;
 export function ImportScreen() {
   const money = useMoney();
+  const { balances } = useIncompleteFigures();
   const params = useSearchParams();
   const [accountId, setAccountId] = useState(params.get("account") ?? money.accounts[0]?.id ?? "");
   const account = money.accounts.find((a) => a.id === accountId);
@@ -66,6 +70,14 @@ export function ImportScreen() {
   const [undone, setUndone] = useState<UndoneImport>();
   const [recover, setRecover] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    // The button that was pressed went with its step; its heading says which one is next.
+    heading.current?.focus();
+  }, [step]);
   const generation = useRef(0);
   const reviewed = useRef<number | null>(null);
   useEffect(
@@ -188,6 +200,17 @@ export function ImportScreen() {
   );
   const transferColumn = options.hasHeader === false ? -1 : (mapping?.transferColumn ?? -1);
   const transfers = mappedRows?.filter((row) => Boolean(row[transferColumn]?.trim())).length ?? 0;
+  const unsorted = rows.filter((row) => row.include && !row.category).length;
+  /** What was just imported and still has no category, as the ledger has it now. */
+  const imported = new Set(made?.transactions.map((row) => row.id));
+  const toSort = undone
+    ? 0
+    : money.transactions.filter(
+        (row) =>
+          imported.has(row.id) &&
+          !isTransfer(row) &&
+          !resolveCategory(row.category, money.categories),
+      ).length;
   const active = ["choose", "map", "preview", "import", "done"].indexOf(step);
   const columnOptions = (optional: boolean) => [
     ...(optional ? [{ value: "none", label: "Not mapped" }] : []),
@@ -231,7 +254,9 @@ export function ImportScreen() {
         ))}
       </ol>
       <section className="mon-panel mon-import-panel">
-        <h2>{steps[active]}</h2>
+        <h2 ref={heading} tabIndex={-1}>
+          {steps[active]}
+        </h2>
         {error && (
           <div role="alert" className="mon-inline-error">
             <p>{error}</p>
@@ -286,7 +311,6 @@ export function ImportScreen() {
                   <p>Drop a statement here</p>
                   <span className="mon-hint">CSV, OFX or QFX · up to 10 MiB</span>
                   <label className="mon-file-picker">
-                    Choose file
                     <input
                       ref={fileInput}
                       aria-label="Statement file"
@@ -496,6 +520,12 @@ export function ImportScreen() {
                 that are wrong.
               </p>
             )}
+            {unsorted > 0 && !recover && (
+              <p className="mon-hint">
+                {transactionsText(unsorted)} will come in without a category. Choose one here, or
+                sort them after the import.
+              </p>
+            )}
             {recover && (
               <p role="status" className="mon-hint">
                 Resume uses your original mapping and row selection. Rows already saved stay
@@ -648,8 +678,27 @@ export function ImportScreen() {
             {!undone && (
               <p className="mon-hint">Your original statement is saved with these transactions.</p>
             )}
+            {account && !undone && !balances && (
+              <div className="mon-import-balance">
+                <p>
+                  Money now has{" "}
+                  <Amount amount={account.currentBalance} currency={account.currency} /> in{" "}
+                  {account.label}. Is that what your bank says?
+                </p>
+                <BankCheck account={account} />
+              </div>
+            )}
             <div className="mon-wizard-actions">
-              <Button asChild>
+              {toSort > 0 && (
+                <Button asChild>
+                  <Link
+                    href={`/money/transactions?category=uncategorised&account=${encodeURIComponent(accountId)}`}
+                  >
+                    Sort {toSort.toLocaleString()} without a category
+                  </Link>
+                </Button>
+              )}
+              <Button asChild variant={toSort > 0 ? "outline" : "default"}>
                 <Link href={`/money/a/${encodeRef(accountId)}`}>View ledger</Link>
               </Button>
               <Button

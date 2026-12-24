@@ -225,6 +225,7 @@
     .docs-fab,
     .drv-fab,
     .fm-fab,
+    .hlt-main-action,
     .jn-fab,
     .mail-compose-button,
     .media-add,
@@ -236,6 +237,7 @@
     .sht-fab,
     .sld-fab,
     .tsk-fab,
+    .wallet-fab,
     .wb-fab
   ) {
     width: 56px;
@@ -256,6 +258,7 @@
           .docs-fab,
           .drv-fab,
           .fm-fab,
+          .hlt-main-action,
           .jn-fab,
           .mail-compose-button,
           .media-add,
@@ -267,6 +270,7 @@
           .sht-fab,
           .sld-fab,
           .tsk-fab,
+          .wallet-fab,
           .wb-fab
         )
     )

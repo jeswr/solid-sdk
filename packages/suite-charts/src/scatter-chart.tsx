@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useId } from "react";
-import { leastSquares, linearScale, niceTicks, pearson } from "./scale.js";
+import { leastSquares, linearScale, niceDomain, pearson } from "./scale.js";
 import {
   DataTable,
   Empty,
@@ -20,7 +20,8 @@ import {
 import type { ScatterChartProps } from "./types.js";
 
 export function ScatterChart(props: ScatterChartProps) {
-  const { formatX = numberText, formatY = numberText } = props;
+  const { formatX = numberText, formatY = numberText, statistics = true } = props;
+  const { formatXValue = formatX, formatYValue = formatY } = props;
   const points = props.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
   const r = props.trend
     ? pearson(
@@ -29,11 +30,12 @@ export function ScatterChart(props: ScatterChartProps) {
       )
     : undefined;
   const fit = r === undefined ? undefined : leastSquares(points);
-  const trendText = props.trend
-    ? fit
-      ? `r = ${r?.toFixed(2)} (n = ${points.length}).`
-      : "Not enough data for a trend."
-    : "";
+  const trendText =
+    props.trend && (statistics || !fit)
+      ? fit
+        ? `r = ${r?.toFixed(2)} (n = ${points.length}).`
+        : "Not enough data for a trend."
+      : "";
   return (
     <Frame
       {...props}
@@ -42,11 +44,11 @@ export function ScatterChart(props: ScatterChartProps) {
         <DataTable
           title={props.title}
           headers={[
-            "Label",
+            props.labelColumn ?? "Label",
             withUnit(props.xLabel, props.xUnit),
             withUnit(props.yLabel, props.yUnit),
           ]}
-          rows={props.points.map((p) => [p.label ?? p.id, formatX(p.x), formatY(p.y)])}
+          rows={props.points.map((p) => [p.label ?? p.id, formatXValue(p.x), formatYValue(p.y)])}
         />
       }
     >
@@ -65,6 +67,9 @@ function ScatterPlot({
   yUnit,
   formatX = numberText,
   formatY = numberText,
+  formatXValue = formatX,
+  formatYValue = formatY,
+  onSelect,
   fit,
   width,
   height,
@@ -73,20 +78,19 @@ function ScatterPlot({
     right = width - 16,
     top = 36,
     bottom = height - 64;
-  const xd = extent(points.map((p) => p.x)),
-    yd = extent(points.map((p) => p.y));
+  const { domain: xd, ticks: xTicks } = niceDomain(extent(points.map((p) => p.x)), 5, formatX),
+    { domain: yd, ticks: yTicks } = niceDomain(extent(points.map((p) => p.y)), 5, formatY);
+  // The trend is drawn only as far as there are dots.
+  const [from, to] = extent(points.map((p) => p.x));
   const x = linearScale(xd, [left, right]),
     y = linearScale(yd, [bottom, top]);
-  // Three round values can leave a single label on a narrow plot, which gives no scale.
-  const few = niceTicks(...xd, width < 480 ? 3 : 5);
-  const xTicks = few.length < 2 ? niceTicks(...xd, 5) : few;
   const marks: Mark[] = points.map((p) => ({
     key: p.id,
     px: x(p.x),
     py: y(p.y),
-    text: `${p.label ?? title}, ${xLabel}: ${withUnit(formatX(p.x), xUnit)}, ${yLabel}: ${withUnit(formatY(p.y), yUnit)}`,
+    text: `${p.label ?? title}, ${xLabel}: ${withUnit(formatXValue(p.x), xUnit)}, ${yLabel}: ${withUnit(formatYValue(p.y), yUnit)}`,
   }));
-  const interaction = usePoints(marks);
+  const interaction = usePoints(marks, (mark) => onSelect?.(mark.key));
   const clip = useId();
   return (
     <div className="sc-plot">
@@ -97,6 +101,10 @@ function ScatterPlot({
         height={height}
         role="group"
         aria-label={`${title} plot`}
+        {...interaction.plot((dx, dy) => {
+          const distance = Math.hypot(dx, dy);
+          return distance <= 24 ? distance : Number.NaN;
+        })}
       >
         <defs>
           <clipPath id={clip}>
@@ -105,6 +113,7 @@ function ScatterPlot({
         </defs>
         <YAxis
           domain={yd}
+          ticks={yTicks}
           scale={y}
           left={left}
           right={right}
@@ -124,14 +133,18 @@ function ScatterPlot({
           <line
             className="sc-trend"
             clipPath={`url(#${clip})`}
-            x1={x(xd[0])}
-            x2={x(xd[1])}
-            y1={y(fit.slope * xd[0] + fit.intercept)}
-            y2={y(fit.slope * xd[1] + fit.intercept)}
+            x1={x(from)}
+            x2={x(to)}
+            y1={y(fit.slope * from + fit.intercept)}
+            y2={y(fit.slope * to + fit.intercept)}
           />
         )}
         {marks.map((mark, i) => (
-          <g key={mark.key} {...interaction.props(mark, i)} className="sc-point sc-series-1">
+          <g
+            key={mark.key}
+            {...interaction.props(mark, i)}
+            className={`sc-point sc-series-1${interaction.activeClass(mark)}`}
+          >
             <circle className="sc-hit" cx={mark.px} cy={mark.py} r="12" />
             <circle className="sc-mark" cx={mark.px} cy={mark.py} r="4" />
           </g>

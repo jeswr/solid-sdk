@@ -116,6 +116,7 @@ export function Modal({
   initialFocus,
   unsaved = false,
   discard = "Discard your changes?",
+  returnFocus,
   children,
 }: {
   open: boolean;
@@ -128,6 +129,8 @@ export function Modal({
   unsaved?: boolean;
   /** The question it asks. */
   discard?: string;
+  /** Where to go on closing when what opened it is gone. */
+  returnFocus?: (() => HTMLElement | null | undefined) | undefined;
   children: React.ReactNode;
 }) {
   const trigger = useRef<HTMLElement | null>(null);
@@ -155,7 +158,7 @@ export function Modal({
           event.preventDefault();
           (trigger.current?.isConnected
             ? trigger.current
-            : document.getElementById("main-content")
+            : (returnFocus?.() ?? document.getElementById("main-content"))
           )?.focus();
         }}
       >
@@ -279,7 +282,7 @@ export function AccountDialog({
       unsaved={Boolean(watch("name").trim()) || watch("openingBalance") !== "0"}
       discard="Discard this account?"
       title="Add account"
-      description="Start with the balance on your opening date."
+      description="Enter what your bank says you have on the opening date. Statements you import can go further back."
     >
       <form
         className="mon-form"

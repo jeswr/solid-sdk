@@ -169,9 +169,12 @@ it("opens with its cards after being closed, with no connection, and looks but n
       (within(dialog).getByRole("button", { name }) as HTMLButtonElement).matches(":disabled"),
     ).toBe(true);
   expect(within(dialog).getByRole("group", { name: "You're offline. This needs a connection." }));
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Add", hidden: true }).disabled,
-  ).toBe(true);
+  const add = () =>
+    screen
+      .getAllByRole<HTMLButtonElement>("button", { name: "New card", hidden: true })
+      .map(({ disabled }) => disabled);
+  // The heading's, and the round one of a phone.
+  expect(add()).toEqual([true, true]);
 
   // Back online it reads the pod by itself, and everything can be changed again.
   await connection(true);
@@ -232,7 +235,9 @@ it("shows the copy, to look at, when nothing gets an answer, and keeps trying", 
   open();
   await card();
   expect(notice()?.textContent).toMatch(/^Couldn't reach your pod\./);
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(true);
+  const adding = () =>
+    screen.getAllByRole<HTMLButtonElement>("button", { name: "New card" })[0]?.disabled;
+  expect(adding()).toBe(true);
   expect(screen.queryByRole("alert")).toBeNull();
   const tried = sent.length;
   await waitFor(() => expect(sent.length).toBeGreaterThan(tried));
@@ -240,7 +245,7 @@ it("shows the copy, to look at, when nothing gets an answer, and keeps trying", 
   // It opens by itself once the pod answers.
   cut = {};
   await waitFor(() => expect(notice()).toBeNull());
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(false);
+  expect(adding()).toBe(false);
 });
 
 it("shows the copy after a few seconds of silence, until the pod answers", async () => {

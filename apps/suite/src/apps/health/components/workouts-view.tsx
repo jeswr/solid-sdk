@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Upload } from "lucide-react";
+import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { Trash2, Upload } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
@@ -16,7 +17,14 @@ import {
   type WeekTotal,
   weeklyTotals,
 } from "../lib/data/workout-stats";
-import { listWorkouts, loadWorkout } from "../lib/data/workouts";
+import {
+  deleteWorkout,
+  importedId,
+  listWorkouts,
+  loadWorkout,
+  RouteRemovedError,
+  restoreWorkout,
+} from "../lib/data/workouts";
 import { shift } from "../lib/diary-time";
 import { durationText, momentLabel, spanLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
@@ -204,6 +212,61 @@ function Splits({ segments }: { segments: Parameters<typeof splits>[0] }) {
   );
 }
 const notEmpty = () => false;
+/** Deletes at once and goes back to the list, with an Undo there. */
+function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
+  const { store, session, mutate } = useHealth();
+  const router = useRouter();
+  const [deleting, setDeleting] = useState(false);
+  const bringBack = async (id: string, xml: string) => {
+    try {
+      await mutate(() => restoreWorkout(store, id, xml), `“${workoutName(workout)}” is back`);
+    } catch {
+      toast.message("The workout isn't back yet", {
+        // This holds the only copy of the route.
+        duration: Number.POSITIVE_INFINITY,
+        action: { label: "Try again", onClick: () => void bringBack(id, xml) },
+      });
+    }
+  };
+  const remove = async () => {
+    setDeleting(true);
+    // The list first: this page has nothing to show once the workout is gone. If it can't be
+    // deleted, Health's own message says so and the list still has it.
+    // It takes this page's place, so that Back doesn't open a workout that isn't there.
+    router.replace("/health/workouts");
+    const gone = await mutate(() =>
+      deleteWorkout(store, workout, session.fetch).catch((error: unknown) => {
+        // Health's own message would say that everything is as it was.
+        if (error instanceof RouteRemovedError) return error;
+        throw error;
+      }),
+    ).catch(() => null);
+    if (!gone) return;
+    if (gone instanceof RouteRemovedError) {
+      toast.error(gone.message, {
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: "Put the route back",
+          onClick: () => void bringBack(gone.id, gone.xml),
+        },
+      });
+      return;
+    }
+    const { id, xml } = gone;
+    toast.success(`Deleted “${workoutName(workout)}”`, {
+      duration: 8000,
+      ...(xml === null
+        ? {}
+        : { action: { label: "Undo", onClick: () => void bringBack(id, xml) } }),
+    });
+  };
+  return (
+    <Button variant="outline" disabled={deleting} onClick={() => void remove()}>
+      <Trash2 size={16} aria-hidden="true" />
+      {deleting ? "Deleting…" : "Delete"}
+    </Button>
+  );
+}
 export function WorkoutView({ reference }: { reference: string }) {
   const { store, session, invalidate, clock } = useHealth();
   const [table, setTable] = useState(false);
@@ -239,21 +302,28 @@ export function WorkoutView({ reference }: { reference: string }) {
           <EmptyState
             title="This workout isn't here"
             body="Choose another workout from your list."
-            primaryAction={<Link href="/health/workouts">Go to workouts</Link>}
+            primaryAction={
+              <Button asChild>
+                <Link href="/health/workouts">Go to workouts</Link>
+              </Button>
+            }
           />
         </>
       ) : (
         <>
-          <header>
-            <h1>{workoutName(loaded.workout)}</h1>
-            <p className="hlt-muted">
-              {[
-                loaded.workout.start ? momentLabel(loaded.workout.start, clock) : "",
-                loaded.workout.source ? `from ${loaded.workout.source}` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
+          <header className="hlt-page-header">
+            <div>
+              <h1>{workoutName(loaded.workout)}</h1>
+              <p className="hlt-muted">
+                {[
+                  loaded.workout.start ? momentLabel(loaded.workout.start, clock) : "",
+                  loaded.workout.source ? `from ${loaded.workout.source}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+            {importedId(store, loaded.workout) && <DeleteWorkout workout={loaded.workout} />}
           </header>
           <dl className="hlt-stats hlt-workout-stats">
             {[
@@ -325,7 +395,11 @@ export function WorkoutView({ reference }: { reference: string }) {
             <EmptyState
               title="No route attached"
               body="This workout has a summary without a recorded route."
-              primaryAction={<Link href="/health/import">Import a GPX route</Link>}
+              primaryAction={
+                <Button asChild>
+                  <Link href="/health/import">Import a GPX route</Link>
+                </Button>
+              }
             />
           )}
         </>

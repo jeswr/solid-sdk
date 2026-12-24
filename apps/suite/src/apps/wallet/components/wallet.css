@@ -51,6 +51,47 @@
   margin: 0;
   flex: 1;
 }
+.wallet-header .wallet-new {
+  margin-left: auto;
+}
+/* The way in to a new card where there is no sidebar: a round button, as in the other apps. */
+.wallet-fab {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 30;
+  display: none;
+  place-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--shadow-3);
+  cursor: pointer;
+}
+.wallet-fab:disabled {
+  background: var(--surface-3);
+  color: var(--foreground-muted);
+  cursor: default;
+}
+@media (max-width: 1023px) {
+  .wallet-fab {
+    display: grid;
+  }
+  .suite-shell .wallet-header .wallet-new {
+    display: none;
+  }
+  .wallet-page {
+    padding-bottom: calc(56px + var(--space-6) + var(--space-4));
+  }
+}
+@media (max-width: 767px) {
+  .wallet-fab {
+    bottom: calc(64px + var(--space-4) + env(safe-area-inset-bottom));
+  }
+}
+
 .wallet-results {
   display: flex;
   flex-wrap: wrap;
@@ -138,6 +179,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
   gap: var(--space-5);
+}
+.wallet-past {
+  margin-top: var(--space-6);
+}
+.wallet-past > summary {
+  width: fit-content;
+  min-height: 2.75rem;
+  align-content: center;
+  margin-bottom: var(--space-2);
+  color: var(--foreground-muted);
+  font-weight: 600;
+  cursor: pointer;
 }
 .wallet-card {
   position: relative;
@@ -336,6 +389,7 @@
 }
 .wallet-warning {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
   padding: var(--space-3) var(--space-4);
@@ -344,6 +398,9 @@
 }
 .wallet-warning[data-alert="expired"] {
   background: var(--destructive-soft);
+}
+.wallet-warning > span:not([role]) {
+  flex: 1 1 12rem;
 }
 .wallet-warning svg {
   flex: none;
@@ -618,6 +675,7 @@
   color: var(--foreground);
 }
 /* White in every theme, as on the card. */
+.wallet-detail-code,
 .wallet-code-preview {
   padding: var(--space-3);
   border: 1px solid var(--border);
@@ -625,6 +683,19 @@
   background: white;
   color: black;
   text-align: center;
+}
+.wallet-detail-code {
+  color-scheme: light;
+  /* Large enough for any reader, with the buttons still in view below it. */
+  width: min(100%, 20rem);
+  justify-self: center;
+}
+.wallet-code-field summary {
+  width: fit-content;
+  min-height: 2.75rem;
+  align-content: center;
+  color: var(--foreground-muted);
+  cursor: pointer;
 }
 .wallet-code-preview svg {
   max-width: 100%;
@@ -781,6 +852,34 @@ body > .wallet-show[data-slot="dialog-content"] {
   outline-offset: -6px;
 }
 
+/* Sidebar */
+.wallet-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+.wallet-sidebar nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+.wallet-sidebar nav a:hover {
+  background: var(--surface-2);
+}
+.wallet-sidebar nav svg {
+  flex: none;
+}
+.wallet-sidebar nav span {
+  flex: 1;
+}
+.wallet-sidebar nav small {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 640px) {
   .wallet-header {
     flex-wrap: wrap;
@@ -817,7 +916,18 @@ body > .wallet-show[data-slot="dialog-content"] {
   }
   .wallet-face-bottom {
     padding-top: var(--space-1);
-    min-height: 2.5rem;
+    min-height: 2rem;
+  }
+  /* With nothing but the code's button on the last line, it moves up beside the text. */
+  .wallet-face[data-size="list"] .wallet-face-bottom:has(> span:empty) {
+    margin-top: -1.75rem;
+    pointer-events: none;
+  }
+  .wallet-face-bottom:has(> span:empty) .wallet-scan {
+    pointer-events: auto;
+  }
+  .wallet-card:has(.wallet-face-bottom > span:empty) :is(p, h2:has(+ p:empty)) {
+    padding-right: 6.5rem;
   }
   .wallet-dialog[data-slot="dialog-content"] {
     inset: auto 0 0;
