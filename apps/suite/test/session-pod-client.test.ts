@@ -74,6 +74,14 @@ it("lets whoever waited for a failed discovery make its own", async () => {
   await expect(second).resolves.toBeDefined();
 });
 
+it("asks nothing for a caller that has already given up", async () => {
+  const { fetch, asked } = pod();
+  const signal = AbortSignal.abort(new Error("gave up"));
+  void openPodClient({ fetch, storageUrl }, { send: () => new Promise(() => {}) });
+  await expect(openPodClient({ fetch, storageUrl }, { signal })).rejects.toThrow("gave up");
+  expect(asked).toEqual([]);
+});
+
 it("stops waiting for another check's discovery when its own caller gives up", async () => {
   const { fetch } = pod();
   const stalled: typeof globalThis.fetch = () => new Promise(() => {});

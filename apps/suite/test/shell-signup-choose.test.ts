@@ -94,8 +94,13 @@ it("can be cancelled while the sign-in window is open", async () => {
   const host = await page(choices.slice(0, 1));
   await click(button(host, "Sign in with A") as Element);
   const waiting = button(host, "Waiting for the sign-in window…");
-  expect(waiting?.disabled).toBe(true);
+  expect(waiting?.getAttribute("aria-disabled")).toBe("true");
+  // It keeps the keyboard's place, so pressing it again must not open a second window.
+  await click(waiting as Element);
+  expect(signInAt).toHaveBeenCalledOnce();
   await act(() => button(host, "Cancel")?.click());
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Sign-in was cancelled.");
-  expect(button(host, "Sign in with A")?.disabled).toBe(false);
+  const again = button(host, "Sign in with A");
+  expect(again?.getAttribute("aria-disabled")).toBe("false");
+  expect(document.activeElement).toBe(again);
 });

@@ -119,6 +119,15 @@ async function resolveDriveRoot(
   }
 }
 
+async function readable(client: DriveClient, folder: string, signal: AbortSignal) {
+  try {
+    await client.list(folder, { signal });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveDriveRootAttempt(
   client: DriveClient,
   session: PodSession,
@@ -171,12 +180,18 @@ async function resolveDriveRootAttempt(
   // The folder is ready to use: listing it does not wait for the rest.
   if (created.has(root)) onFolder(root);
   // Register the root so other apps (and Drive on another device) find it.
-  await ensureTypeRegistrations({
-    webId: session.webId,
-    podRoot: session.storageUrl,
-    registrations: [{ forClass: DRIVE_ROOT_CLASS, container: root }],
-    fetchImpl: driveBootstrapFetch(session.fetch, session.storageUrl),
-  });
+  try {
+    await ensureTypeRegistrations({
+      webId: session.webId,
+      podRoot: session.storageUrl,
+      registrations: [{ forClass: DRIVE_ROOT_CLASS, container: root }],
+      fetchImpl: driveBootstrapFetch(session.fetch, session.storageUrl),
+    });
+  } catch (error) {
+    // An earlier visit that could not register it either may have left files here: show them.
+    if (!created.has(root) && (await readable(client, root, signal))) onFolder(root);
+    throw error;
+  }
   return root;
 }
 

@@ -426,7 +426,7 @@ function Signup({ registration }: { registration: Registration }) {
                 name="email"
                 type="email"
                 inputMode="email"
-                autoComplete="username email"
+                autoComplete="email"
                 autoCapitalize="none"
                 spellCheck={false}
                 value={email}

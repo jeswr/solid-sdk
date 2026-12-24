@@ -29,6 +29,7 @@ export function ChooseProvider({
   const [signingIn, setSigningIn] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const attempt = useRef<AbortController | null>(null);
+  const signInButton = useRef<HTMLButtonElement>(null);
   useEffect(() => () => attempt.current?.abort(), []);
   const only = choices.length === 1 ? choices[0] : undefined;
   const signIn = async (choice: SignUpChoice) => {
@@ -96,7 +97,9 @@ export function ChooseProvider({
           {visited || only ? (
             <div className={styles.actions}>
               <Button
-                disabled={signingIn}
+                ref={signInButton}
+                // Not `disabled`: that would drop the keyboard's place while the window is open.
+                aria-disabled={signingIn}
                 variant={visited ? "default" : "outline"}
                 onClick={() => void signIn((visited ?? only) as SignUpChoice)}
               >
@@ -105,7 +108,13 @@ export function ChooseProvider({
                   : `Sign in with ${(visited ?? only)?.name}`}
               </Button>
               {signingIn && (
-                <Button variant="ghost" onClick={() => attempt.current?.abort()}>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    attempt.current?.abort();
+                    signInButton.current?.focus();
+                  }}
+                >
                   Cancel
                 </Button>
               )}

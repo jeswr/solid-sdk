@@ -22,10 +22,12 @@ function conclusiveCache(): DescriptionCache {
   return {
     ...cache,
     async attachProbe(id, description, probe) {
+      // WAC-Allow alone decides only without an access link: an ACP server may send it too.
       const settled =
         probe.acpLink !== undefined ||
-        probe.wacAllow !== undefined ||
-        (probe.aclLink !== undefined && probe.aclLinkType !== "unverified");
+        (probe.aclLink === undefined
+          ? probe.wacAllow !== undefined
+          : probe.aclLinkType !== undefined && probe.aclLinkType !== "unverified");
       return settled && ((await cache.attachProbe?.(id, description, probe)) ?? false);
     },
   };
@@ -76,6 +78,7 @@ export async function openPodClient(
   { fetch, storageUrl }: { fetch: typeof globalThis.fetch; storageUrl: string },
   { send = fetch, signal }: { send?: typeof globalThis.fetch; signal?: AbortSignal } = {},
 ): Promise<PodClient> {
+  signal?.throwIfAborted();
   const { cache, learning } = known(fetch);
   const underWay = learning.get(storageUrl);
   if (underWay) await settled(underWay, signal);

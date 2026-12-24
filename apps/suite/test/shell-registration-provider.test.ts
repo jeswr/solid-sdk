@@ -222,6 +222,10 @@ describe("failure messages", () => {
         "sam is already taken at pods.example. Change your details and choose another username.",
       recovery: ["change-details"],
     });
+    // The account exists by then: another password could not finish it.
+    expect(failure("username-taken", { account: true, password: true }).message).toMatch(
+      /another username\. Keep the same email and password\.$/u,
+    );
     expect(failure("weak-password", {}, "password").recovery).toEqual(["change-details"]);
     expect(failure("invalid-username").recovery).toEqual(["change-details"]);
     expect(failure("invalid-display-name").recovery).toEqual(["change-details"]);

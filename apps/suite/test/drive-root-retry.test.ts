@@ -13,6 +13,7 @@ const discovery = vi.hoisted(() => vi.fn());
 const ensure = vi.hoisted(() => vi.fn());
 const createFolder = vi.hoisted(() => vi.fn());
 const recheckDeletions = vi.hoisted(() => vi.fn());
+const list = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -25,7 +26,7 @@ vi.mock("../src/apps/docs/lib/model/type-index", () => ({
 }));
 vi.mock("../src/apps/drive/lib/client/client", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  createSolidDriveClient: () => ({ recheckDeletions, createFolder }),
+  createSolidDriveClient: () => ({ recheckDeletions, createFolder, list }),
 }));
 
 const session: PodSession = {
@@ -134,6 +135,27 @@ it("opens a new Drive folder without waiting for it to be registered", async () 
   expect(drive.driveRoot).toBe("https://pod.example/drive/");
   await act(async () => registered());
   expect(toastWarning).not.toHaveBeenCalled();
+});
+
+it.each([
+  [true, "https://pod.example/drive/"],
+  [false, undefined],
+])("on a later visit without a registration, opens the folder if it can be read: %s", async (readable, shown) => {
+  discovery.mockResolvedValue([]);
+  createFolder.mockRejectedValue(new DriveError("conflict", 412, "https://pod.example/drive/"));
+  const error = new ResourceWriteError("https://pod.example/profile", 403);
+  ensure.mockRejectedValue(error);
+  if (readable) list.mockResolvedValue([]);
+  else list.mockRejectedValue(new Error("refused"));
+  let drive!: ReturnType<typeof useDrive>;
+  function Probe() {
+    drive = useDrive();
+    return null;
+  }
+  await mount(h(DriveProvider, { session, children: h(Probe) }));
+  expect(drive.driveRoot).toBe(shown);
+  expect(drive.rootError).toBe(readable ? undefined : error);
+  expect(toastWarning).toHaveBeenCalledTimes(readable ? 1 : 0);
 });
 
 it("does not open a folder it could not make", async () => {

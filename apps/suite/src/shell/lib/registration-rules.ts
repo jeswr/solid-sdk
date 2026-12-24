@@ -74,11 +74,15 @@ export function suggestUsername(name: string, attempt = 1): string {
   return base.length < USERNAME_MIN ? "" : `${base}${suffix}`;
 }
 
+/** What an email field in a browser accepts, with a full domain. Providers refuse other letters. */
+const EMAIL =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/iu;
+
 /** The email address problem; null when it can be used. The provider decides whether it exists. */
 export function emailProblem(email: string): string | null {
   const address = email.trim();
   if (!address) return "Enter your email address.";
-  return address.length <= 254 && /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address)
+  return address.length <= 254 && EMAIL.test(address)
     ? null
     : "Enter a full email address, such as name@example.com.";
 }

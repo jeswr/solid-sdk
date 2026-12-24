@@ -99,6 +99,8 @@ const validUsername = (name: string) =>
 const validEmail = (email: unknown): email is string =>
   typeof email === "string" && email.length <= 254 && /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(email);
 type Json = Record<string, unknown>;
+/** The server could not answer now, which says nothing about what was asked. */
+class UnansweredError extends RegistrationError {}
 function object(value: unknown): Json {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Json)
@@ -183,6 +185,8 @@ export function createRegistration(options: RegistrationOptions): Registration {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    if (response.status === 429 || response.status >= 500)
+      throw new UnansweredError("registration-failed", "account");
     if (!response.ok) {
       // CSS 7 wraps pod-name conflicts as 400. Re-probe instead of parsing server error text.
       // The name was validated locally, so a 400 is a conflict unless the pod is visibly absent.
@@ -239,7 +243,8 @@ export function createRegistration(options: RegistrationOptions): Registration {
    * An attempt that enrolled this email and then got no pod (the name was taken, the connection
    * dropped) left an account behind, so the email reads as taken ever after. The provider's own
    * login says whether it is this person's: with the same password, and while the account has no
-   * pod, registration goes on from there. Any other answer leaves the email taken.
+   * pod, registration goes on from there. Any other answer leaves the email taken; no answer (a
+   * dropped connection, a busy server) proves nothing, so that fails as such and can be retried.
    */
   const resume = async (
     login: string,
@@ -254,8 +259,9 @@ export function createRegistration(options: RegistrationOptions): Registration {
       const { pods } = await json(pod, token, signal);
       const none = typeof pods === "object" && pods !== null && Object.keys(pods).length === 0;
       return none ? { token, pod, webId } : undefined;
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (!(error instanceof RegistrationError) || error instanceof UnansweredError) throw error;
       return undefined;
     }
   };

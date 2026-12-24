@@ -1014,6 +1014,20 @@ test("an email whose password is another one stays taken", async () => {
   expect(posted(f)).not.toContain("/pod");
 });
 
+test.each([
+  ["a dropped connection", () => Promise.reject(new TypeError("fetch failed"))],
+  ["a busy server", () => new Response(null, { status: 503 })],
+  ["too many requests", () => new Response(null, { status: 429 })],
+])("%s while logging in to an earlier account can be retried", async (_name, answer) => {
+  const f = unfinished({});
+  f.responses.set("/login", answer as () => Response);
+  await expect(f.client.register(withEmail)).rejects.toMatchObject({
+    code: "registration-failed",
+    step: "password",
+  });
+  expect(posted(f)).not.toContain("/pod");
+});
+
 test("never logs in to an earlier account for a login ID made from the username", async () => {
   const f = unfinished({});
   await expect(f.client.register(request)).rejects.toMatchObject({ code: "username-taken" });

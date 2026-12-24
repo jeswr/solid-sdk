@@ -245,7 +245,7 @@ export function providerFailure(input: {
   switch (code) {
     case "username-taken":
       return fail(
-        `${username} is already taken at ${host}. Change your details and choose another username.`,
+        `${username} is already taken at ${host}. Change your details and choose another username${created.password ? ". Keep the same email and password" : ""}.`,
         "change-details",
       );
     case "email-taken":
@@ -296,7 +296,7 @@ export function providerFailure(input: {
   }
   if (created.password)
     return fail(
-      `Your account at ${host} is ready, but your pod couldn't be made. Try again to finish, or change your details and use another username.`,
+      `Your account at ${host} is ready, but we couldn't confirm that your pod was made. Try again to finish, or change your details and use another username.`,
       "retry",
       "change-details",
     );
