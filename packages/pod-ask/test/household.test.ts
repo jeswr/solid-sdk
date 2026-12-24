@@ -44,12 +44,16 @@ const work: readonly PodItem[] = [
   event("Night shift", "2026-12-26T20:30:00Z", "2026-12-27T08:00:00Z", WARD),
   event("Early shift", "2026-12-29T07:00:00Z", "2026-12-29T15:00:00Z", WARD),
   event("CANCELLED: Early shift", "2026-12-31T07:00:00Z", "2026-12-31T15:00:00Z", WARD),
-  event("School pick-up", "2026-12-23T15:15:00Z", "2026-12-23T15:45:00Z", { people: ["Ania Reed"] }),
+  event("School pick-up", "2026-12-23T15:15:00Z", "2026-12-23T15:45:00Z", {
+    people: ["Ania Reed"],
+  }),
   event("School pick-up", "2026-12-24T15:15:00Z", "2026-12-24T15:45:00Z", {
     people: ["Alice Moreau"],
   }),
   event("Parents' evening", "2027-01-12T18:30:00Z", "2027-01-12T20:30:00Z"),
-  event("Band practice", "2027-01-12T20:00:00Z", "2027-01-12T22:30:00Z", { location: "Sam's garage" }),
+  event("Band practice", "2027-01-12T20:00:00Z", "2027-01-12T22:30:00Z", {
+    location: "Sam's garage",
+  }),
   event("Gig at the Old Anchor", "2027-01-16T21:00:00Z", "2027-01-17T00:30:00Z"),
   task("Swap the shift on 6 January", { due: "2026-12-28" }),
   make("contact", "Ania Reed"),
@@ -74,13 +78,17 @@ describe("work in shifts", () => {
       ["Am I on nights this weekend?", "Yes", "Night shift"],
       ["Who is doing the school pick-up today?", "Ania Reed."],
       ["Who's doing pick up tomorrow?", "You."],
+      ["Who's picking up the kids today?", "Ania Reed."],
+      ["Who's picking the kids up tomorrow?", "You."],
       ["Does anything clash with parents evening?", "Band practice"],
       ["When's the next gig?", "Saturday 16 January, from 21:00 to 00:30 the next day"],
     ],
     work,
   );
   it("says no shifts are in the calendar, when there are none", () => {
-    const { text } = answer("When is my next shift?", [event("Lunch", "2026-12-24T12:00:00Z", "2026-12-24T13:00:00Z")]);
+    const { text } = answer("When is my next shift?", [
+      event("Lunch", "2026-12-24T12:00:00Z", "2026-12-24T13:00:00Z"),
+    ]);
     expect(text).not.toContain("Lunch");
   });
 });
@@ -97,7 +105,10 @@ const home: readonly PodItem[] = [
   task("Send party invitations", { done: true, date: "2026-12-21T10:00:00Z" }),
   task("Order new smoke alarm", { done: true, date: "2026-12-18T10:00:00Z" }),
   task("Book the ferry", { due: "2027-01-05" }),
-  task("Ring the mortgage adviser", { due: "2027-01-28", text: "The fixed rate ends on 31 August." }),
+  task("Ring the mortgage adviser", {
+    due: "2027-01-28",
+    text: "The fixed rate ends on 31 August.",
+  }),
   make("chat", "Halina Moreau", {
     from: "Halina Moreau",
     date: "2026-12-23T08:10:00Z",
@@ -140,8 +151,13 @@ describe("the people at home, and what is done", () => {
       ["Has Chris Dale messaged?", "Knee is bad again"],
       ["Did I reply to Maya?", "You have written since their last message", "Yes, I can."],
       ["Did I reply to Chris Dale?", "Not since their last message"],
-      ["Phone number for Maya", "Maya Quill is in your contacts, but no phone number", "!I can't do that"],
+      [
+        "Phone number for Maya",
+        "Maya Quill is in your contacts, but no phone number",
+        "!I can't do that",
+      ],
       ["Chris Dale's number?", "+441632960111"],
+      ["Who do I need to ring?", "“Ring the mortgage adviser”", "!Send party"],
       ["Did I sign the trip form?", "Not yet", "due tomorrow"],
       ["Have the party invitations gone out?", "Yes", "ticked off on Monday 21 December"],
       ["When did I last sort the smoke alarm?", "Friday 18 December"],
@@ -152,7 +168,10 @@ describe("the people at home, and what is done", () => {
     ],
     home,
   );
-  points([["What pressure should the boiler be at?", "can't answer that", "between 1 and 1.5", "!#"]], home);
+  points(
+    [["What pressure should the boiler be at?", "can't answer that", "between 1 and 1.5", "!#"]],
+    home,
+  );
   it("asks which Chris", () => {
     check(answer("What's Chris's surname?", home).text, ["Chris Dale", "Chris Abbot"]);
   });
@@ -193,17 +212,33 @@ const travel: readonly PodItem[] = [
   make("booking", "Ferry to St Malo", {
     start: "2027-07-24T19:15:00Z",
     end: "2027-07-25T06:15:00Z",
-    facts: [fact("type", "ferry"), fact("from", "Portsmouth"), fact("to", "St Malo"), fact("booking reference", "CHN7731")],
+    facts: [
+      fact("type", "ferry"),
+      fact("from", "Portsmouth"),
+      fact("to", "St Malo"),
+      fact("booking reference", "CHN7731"),
+    ],
   }),
   make("booking", "Ferry to Portsmouth", {
     start: "2027-08-06T08:30:00Z",
     end: "2027-08-06T17:20:00Z",
-    facts: [fact("type", "ferry"), fact("from", "St Malo"), fact("to", "Portsmouth"), fact("booking reference", "CHN7731")],
+    facts: [
+      fact("type", "ferry"),
+      fact("from", "St Malo"),
+      fact("to", "Portsmouth"),
+      fact("booking reference", "CHN7731"),
+    ],
   }),
   make("trip", "Brittany", { start: "2027-07-24", end: "2027-08-06", location: "Brittany" }),
-  make("other", "Leo's passport", { facts: [fact("type", "passport"), fact("expires", "2027-07-09")] }),
-  make("other", "Alice's passport", { facts: [fact("type", "passport"), fact("expires", "2031-02-11")] }),
-  make("other", "Travel insurance", { facts: [fact("type", "insurance"), fact("expires", "2027-07-30")] }),
+  make("other", "Leo's passport", {
+    facts: [fact("type", "passport"), fact("expires", "2027-07-09")],
+  }),
+  make("other", "Alice's passport", {
+    facts: [fact("type", "passport"), fact("expires", "2031-02-11")],
+  }),
+  make("other", "Travel insurance", {
+    facts: [fact("type", "insurance"), fact("expires", "2027-07-30")],
+  }),
 ];
 describe("journeys and papers", () => {
   holds(
@@ -211,6 +246,8 @@ describe("journeys and papers", () => {
       ["What time is the ferry?", "Saturday 24 July", "20:15"],
       ["Is the ferry booked?", "Yes", "CHN7731"],
       ["Which passports run out next year?", "Leo's passport", "!Alice"],
+      ["Is Leo's passport ok for the summer holiday?", "Friday 9 July", "which is after that"],
+      ["How many weeks until Brittany?", "213 days away (30 weeks and three days)"],
       // Valid when the journey starts, and not when it ends.
       ["Is my travel insurance valid for the whole Brittany trip?", "No", "Friday 30 July"],
     ],
@@ -230,7 +267,11 @@ describe("journeys and papers", () => {
 const kitchen: readonly PodItem[] = [
   make("recipe", "Chocolate & pear cake", {
     text: "A dark, soft cake.\nIngredients: 200 g dark chocolate; 3 pears\nMethod: Melt the chocolate. Bake for 45 minutes.",
-    facts: [fact("prep time", "25 minutes"), fact("cook time", "45 minutes"), fact("total time", "1 hour 10 minutes")],
+    facts: [
+      fact("prep time", "25 minutes"),
+      fact("cook time", "45 minutes"),
+      fact("total time", "1 hour 10 minutes"),
+    ],
   }),
   make("other", "Baked salmon", {
     date: "2026-12-22T19:00:00Z",
@@ -242,8 +283,14 @@ const kitchen: readonly PodItem[] = [
     group: "Dinner",
     facts: [fact("type", "food diary")],
   }),
-  make("other", "Migraine", { date: "2026-12-05T12:00:00Z", facts: [fact("type", "symptom"), fact("severity", "6 out of 10")] }),
-  make("other", "Migraine", { date: "2026-12-22T16:00:00Z", facts: [fact("type", "symptom"), fact("severity", "7 out of 10")] }),
+  make("other", "Migraine", {
+    date: "2026-12-05T12:00:00Z",
+    facts: [fact("type", "symptom"), fact("severity", "6 out of 10")],
+  }),
+  make("other", "Migraine", {
+    date: "2026-12-22T16:00:00Z",
+    facts: [fact("type", "symptom"), fact("severity", "7 out of 10")],
+  }),
 ];
 describe("the kitchen, and how somebody feels", () => {
   holds(

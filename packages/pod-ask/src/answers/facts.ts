@@ -484,7 +484,7 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
       `${quote(titleOf(paper.entry.item))} ${day < corpus.calendar.today ? "expired" : "expires"} on ${longDay(day, corpus.calendar.today)}. ${listed(
         coming.map(
           ({ entry, span }) =>
-            `${quote(titleOf(entry.item))} is ${whenOf(span, corpus)}, ${day >= span.lastDay ? "before that" : "so not over by then"}`,
+            `${quote(titleOf(entry.item))} is ${whenOf(span, corpus)}, ${day >= span.lastDay ? "before that" : day >= span.start.day ? "and goes on after that" : "which is after that"}`,
         ),
         3,
       )}.`,
@@ -497,6 +497,11 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
     /\b(?:still|valid|expires?|run out|last|cover(?:ed|s)?|before|after|until|till|during|while|for|when)\b/gu,
   );
   claims.terms([...terms, ...tail, ...WAY, ...reading.kindStems]);
+  // "The summer holiday" is the one in July.
+  const season = [/winter/u, /spring/u, /summer/u, /autumn/u][
+    Math.floor((Number(trip.span.start.day.slice(5, 7)) % 12) / 3)
+  ];
+  if (season) claims.says(new RegExp(`\\b${season.source}\\b`, "gu"));
   const { today } = corpus.calendar;
   const asks = /\b(?:valid|last|cover(?:ed|s)?)\b/u.test(said) && !/\bnot\b/u.test(full);
   const lasts = day >= trip.span.lastDay;

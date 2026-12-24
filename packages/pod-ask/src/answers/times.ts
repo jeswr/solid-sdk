@@ -867,7 +867,13 @@ export const howLong: Answerer = (context) => {
         : away === 1
           ? "tomorrow"
           : `${amountOf(Math.abs(away), "day")} ${away > 0 ? "away" : "ago"}`;
-    const day = away === 0 || away === 1 ? "" : `, ${onDay(span.start.day, today)}`;
+    // Asked in weeks, it is told in weeks too.
+    const [weeks, rest] = [Math.floor(Math.abs(away) / 7), Math.abs(away) % 7];
+    const inWeeks =
+      weeks && /\bweeks?\b/u.test(full)
+        ? ` (${amountOf(weeks, "week")}${rest ? ` and ${amountOf(rest, "day")}` : ""})`
+        : "";
+    const day = away === 0 || away === 1 ? "" : `${inWeeks}, ${onDay(span.start.day, today)}`;
     return result(
       "fact",
       `${name} ${away < 0 ? "was" : "is"} ${gap}${day}${span.start.time ? ` at ${clockText(span.start.time)}` : ""}.`,

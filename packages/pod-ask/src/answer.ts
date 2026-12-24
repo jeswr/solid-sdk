@@ -41,7 +41,7 @@ import { newestOne, whereIs, worked } from "./answers/recent.js";
 import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
 import { shifts } from "./answers/shifts.js";
-import { ages, isOn, state, whoDoes } from "./answers/state.js";
+import { ages, isOn, state, toRing, whoDoes } from "./answers/state.js";
 import { symptoms } from "./answers/symptoms.js";
 import { contents, excerpt, guide, pointer } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
@@ -122,6 +122,7 @@ const ANSWERERS: readonly Answerer[] = [
   cooking,
   ages,
   whoDoes,
+  toRing,
   isOn,
   state,
   listening,

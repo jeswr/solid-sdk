@@ -144,10 +144,16 @@ export function versus(question: string, today: string): Versus | undefined {
     .slice(1)
     .filter((part) => part !== undefined);
   // "In November or October" is two times, and no two things to pay for.
-  const timed = new RegExp(`\\b(?:in|${MONTHS.join("|")}|\\w+days?|weeks?|months?|years?)\\b`, "iu");
+  const timed = new RegExp(
+    `\\b(?:in|${MONTHS.join("|")}|\\w+days?|weeks?|months?|years?)\\b`,
+    "iu",
+  );
   if (one && two && ![one, two].some((part) => timed.test(part))) {
     return {
-      questions: [`How much did I spend on ${one}${during}`, `How much did I spend on ${two}${during}`],
+      questions: [
+        `How much did I spend on ${one}${during}`,
+        `How much did I spend on ${two}${during}`,
+      ],
       names: [`on ${one}`, `on ${two}`],
     };
   }

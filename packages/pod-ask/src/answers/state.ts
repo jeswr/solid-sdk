@@ -335,3 +335,36 @@ export function relative(relation: string, corpus: Corpus): string | undefined {
   );
   return found.length === 1 ? found[0]?.item.title : undefined;
 }
+
+/** "Who do I need to ring?" */
+export const toRing: Answerer = (context) => {
+  const { corpus } = context;
+  if (
+    context.reading.period ||
+    !asks(
+      context,
+      /^who (?:do|should|must) (?:i|we) (?:(?:still )?(?:need|have|got) to )?(?:ring|call|phone|speak to|talk to)(?: back)?$|^(?:any|what|which) (?:phone )?calls (?:do i (?:need|have) to|to) make$/u,
+    )
+  )
+    return undefined;
+  const found = corpus.entries
+    .filter(
+      ({ item }) =>
+        item.kind === "task" &&
+        !item.done &&
+        /^(?:ring|call|phone|telephone|speak to|talk to)\b/iu.test(item.title),
+    )
+    .sort((a, b) => (a.due?.day ?? "9999").localeCompare(b.due?.day ?? "9999"));
+  if (!found.length) return undefined;
+  const who = (entry: Entry) => {
+    const name = assignee(entry.item, corpus);
+    const notes = [...(entry.due ? [dueOf(entry, corpus)] : []), ...(name ? [`for ${name}`] : [])];
+    return `${quote(titleOf(entry.item), 80)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+  };
+  return result(
+    "list",
+    `Going by your tasks: ${listed(found.map(who), 6)}.`,
+    found,
+    "Open tasks that are a call to somebody",
+  );
+};

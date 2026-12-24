@@ -190,6 +190,19 @@ const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
       "What are my high priority tasks?",
     ],
     ["who teaches (?:me |my |our )?(.{2,40}?)(?: (?:class|lessons?))?", "Who is my $1 teacher?"],
+    [
+      "who(?:'s|s| is| was)? (?:picking|collecting|fetching) (?:up )?(?:the )?(?:kids|children|girls|boys)(?: up)?(?: from school)?(.*)",
+      "Who is doing the school pick-up$1?",
+    ],
+    [
+      "(?:when(?:'s|s| is) (?:my )?(?:next )?pay ?day|when do i get my (?:wages|salary|pay))",
+      "When do I get paid?",
+    ],
+    ["is (.{2,60}?) (?:ok|okay|good|fine|all right|alright) for (.{2,60})", "Is $1 valid for $2?"],
+    [
+      "(?:is|are) (.{2,60}?) (?:training|course|certificate) (still valid|in date|up to date)",
+      "Is $1 still valid?",
+    ],
     ["who do i know (?:at|from|in) (.{2,60})", "Who works at $1?"],
     [
       "how many (?:people|contacts) (?:are )?(?:there )?(?:in|on) (?:my |the |our )?(.{2,40})",
