@@ -150,8 +150,8 @@ export function withCropped(
   crop: Crop,
 ): Slide | undefined {
   const old = pictureIn(slide, id);
-  if (!id && !old) return slide.image === image ? { ...slide, image: cropped } : undefined;
-  if (old?.image !== image) return undefined;
+  if (!old) return !id && slide.image === image ? { ...slide, image: cropped } : undefined;
+  if (old.image !== image) return undefined;
   const width = Math.max(1, Math.round(old.width * (1 - crop.left - crop.right)));
   const height = Math.max(1, Math.round(old.height * (1 - crop.top - crop.bottom)));
   // A turned picture is turned about its middle, so the new middle moves along with the turn.
