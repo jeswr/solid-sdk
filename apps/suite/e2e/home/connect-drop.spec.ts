@@ -107,9 +107,7 @@ test("a dropped bank statement goes into a Money account, once", async ({ page }
     "Monzo (GBP)",
   );
   await page.getByRole("button", { name: /^Add \d+ transactions?$/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "You already have all of this" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You already have all of this" })).toBeVisible();
 });
 
 test("statements from a bank we don't know are checked with the person, then added to one account", async ({

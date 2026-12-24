@@ -193,8 +193,8 @@ async function sourceReferences(
   const text = await response.text();
   try {
     if (source.endsWith(".ofx"))
-      return importOfx(text).map(
-        ({ externalId, accountId }) => externalId && { id: externalId, bankAccount: accountId },
+      return importOfx(text).map(({ externalId, accountId }) =>
+        externalId ? { id: externalId, bankAccount: accountId } : undefined,
       );
     return WITH_REFERENCES.test(text)
       ? parseCsv(text, ",")
