@@ -707,6 +707,7 @@ describe("phase-3 review — the generic transmission contract", () => {
       lookup?: () => Promise<unknown>;
       finalAbsence?: true;
       idempotentResend?: true;
+      maxAttempts?: number;
     }) =>
       alice.runtime.transmit(checked.request, {
         ...io,
@@ -715,7 +716,9 @@ describe("phase-3 review — the generic transmission contract", () => {
           return (io.send ?? (async () => ({ outcome: "accepted", providerRef: "p1" })))();
         },
       } as TransmissionIo);
-    return { alice, transmit, sends: () => sends, open };
+    const check = (maxAttempts?: number) =>
+      alice.runtime.checkTransmission(checked.request, maxAttempts);
+    return { alice, transmit, check, sends: () => sends, open };
   }
   const fail = async () => {
     throw new Error("connection reset");
@@ -748,6 +751,49 @@ describe("phase-3 review — the generic transmission contract", () => {
     expect(await second).toMatchObject({ status: "not-sent" });
     expect(g.alice.runtime.transmissions()).toMatchObject([{ status: "not-sent", attempts: 1 }]);
     expect(g.sends()).toBe(1);
+  });
+
+  it("does not report a newer attempt's provider reference to an overlapping lookup (sst-ans.22)", async () => {
+    const g = await gate();
+    const sending = deferred<void>();
+    const response = deferred<unknown>();
+    const first = g.transmit({
+      send: () => {
+        sending.resolve(undefined);
+        return response.promise;
+      },
+    });
+    await sending.promise;
+    const lookingUp = deferred<void>();
+    const search = deferred<unknown>();
+    const second = g.transmit({
+      lookup: () => {
+        lookingUp.resolve(undefined);
+        return search.promise;
+      },
+    });
+    await lookingUp.promise;
+    response.resolve({ outcome: "rejected", detail: "HTTP 400" });
+    expect(await first).toMatchObject({ status: "not-sent" });
+    expect(await g.transmit({})).toMatchObject({ status: "sent", providerRef: "p1" });
+    search.resolve({ outcome: "unknown", detail: "search unavailable" });
+    expect(await second).toEqual({
+      status: "uncertain",
+      detail: "the attempt changed during provider lookup",
+    });
+    expect(g.alice.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]);
+  });
+
+  it("applies a binding's attempt bound to the dry run (sst-ans.24)", async () => {
+    const g = await gate();
+    const reject = async () => ({ outcome: "rejected", detail: "HTTP 400" });
+    for (let n = 0; n < 3; n++)
+      expect(await g.transmit({ send: reject, maxAttempts: 5 })).toMatchObject({
+        status: "not-sent",
+      });
+    expect(await g.check()).toMatchObject({ status: "refused", reason: "attempt-limit" });
+    expect(await g.check(5)).toEqual({ ok: true });
+    expect(await g.transmit({ maxAttempts: 5 })).toMatchObject({ status: "sent" });
   });
 
   it("phase-7 review: a LATE refusal of an idempotent resend keeps the earlier uncertainty (and across a restart)", async () => {

@@ -3289,7 +3289,10 @@ export class AgentRuntime {
     endpointsFor(actor: Iri): readonly string[];
     emailDescriptionAddress(): string | undefined;
     transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult>;
-    checkTransmission(req: TransmitRequest): Promise<{ ok: true } | TransmitResult>;
+    checkTransmission(
+      req: TransmitRequest,
+      maxAttempts?: number,
+    ): Promise<{ ok: true } | TransmitResult>;
   } {
     return {
       verifyOwnEnvelope: async (jws) => {
@@ -3339,15 +3342,19 @@ export class AgentRuntime {
       endpointsFor: (actor) => this.trust.actorEndpoints(actor, this.now()),
       emailDescriptionAddress: () => this.emailDescriptionAddress(),
       transmit: (req, io) => this.transmit(req, io),
-      checkTransmission: (req) => this.checkTransmission(req),
+      checkTransmission: (req, maxAttempts) => this.checkTransmission(req, maxAttempts),
     };
   }
 
   /**
    * Dry-run of `transmit`'s authorisation: would a send be allowed now? Nothing is recorded
-   * as a transmission (the authorisation decision itself is recorded as usual).
+   * as a transmission (the authorisation decision itself is recorded as usual). A binding that
+   * sets `maxAttempts` on its sends passes the same bound here.
    */
-  checkTransmission(req: TransmitRequest): Promise<{ ok: true } | TransmitResult> {
+  checkTransmission(
+    req: TransmitRequest,
+    maxAttempts?: number,
+  ): Promise<{ ok: true } | TransmitResult> {
     return this.exclusive(async () => {
       const stopped = this.stoppedTransmission(req);
       if (stopped) {
@@ -3368,7 +3375,7 @@ export class AgentRuntime {
         };
       if (rec && (rec.status === "attempting" || rec.status === "uncertain"))
         return { status: "uncertain", detail: "an earlier send is unresolved" };
-      const refusal = await this.transmissionRefusal(req);
+      const refusal = await this.transmissionRefusal(req, maxAttempts);
       this.persist();
       return refusal ? { status: "refused", reason: refusal[0], detail: refusal[1] } : { ok: true };
     });
@@ -11904,17 +11911,18 @@ export class AgentRuntime {
     lookup: ProviderLookupResult,
   ): Promise<TransmitStep> {
     const rec = this.state.transmissions[req.messageId];
-    if (rec?.status === "sent")
+    // A definitive rejection can close the attempt while this lookup is outstanding, and a new
+    // attempt can follow. Its provider reference does not answer for the attempt looked up.
+    if (!rec || rec.attempts !== attempt)
+      return {
+        result: { status: "uncertain", detail: "the attempt changed during provider lookup" },
+      };
+    if (rec.status === "sent")
       return {
         result: {
           status: "duplicate",
           ...(rec.providerRef ? { providerRef: rec.providerRef } : {}),
         },
-      };
-    // A definitive rejection can close the attempt while this lookup is outstanding.
-    if (!rec || rec.attempts !== attempt)
-      return {
-        result: { status: "uncertain", detail: "the attempt changed during provider lookup" },
       };
     if (rec.status === "not-sent")
       return {
