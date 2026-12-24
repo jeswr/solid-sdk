@@ -254,6 +254,8 @@ it("says when a conversation keeps changing, and clears everything else of the m
   change.mockRestore();
   await client.store.mutate(documentOf(other), (box) => {
     box.message(other).partOfThread = undefined;
+    // Another app's message may have no original stored beside it either.
+    box.message(other).encoding = undefined;
   });
   expect((await client.deleteForever([other], "trash")).failed).toEqual([]);
   expect(await client.messagesIn(account, "trash")).toEqual([]);
