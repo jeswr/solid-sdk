@@ -4,6 +4,7 @@
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import {
+  createPassage,
   createSnippet,
   type SearchDocument,
   SearchIndex,
@@ -597,6 +598,21 @@ describe("snippets", () => {
     null,
   ])("rejects invalid snippet lengths %#", (length) =>
     rejects(() => createSnippet("text", "query", length as number)));
+
+  it("shows a passage that has no gaps, or no match, where it was asked to look", () => {
+    const unbroken = "x".repeat(500);
+    expect(createPassage(unbroken, "absent", 400)).toEqual({
+      text: "x".repeat(100),
+      start: 400,
+      end: 500,
+      highlights: [],
+    });
+    const words = "ferry ".repeat(200);
+    const passage = createPassage(words, "absent", 600);
+    expect(passage.highlights).toEqual([]);
+    expect(passage.start).toBeGreaterThan(500);
+    expect(words.slice(passage.start, passage.end)).toBe(passage.text);
+  });
 
   it("uses the title as snippet source for title-only records", () => {
     const index = new SearchIndex();

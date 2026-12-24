@@ -24,13 +24,8 @@ it("opens, lists, saves and shares a very long document", async () => {
   const body = `<p>${"The ferry left the harbour on time. ".repeat(60_000)}</p>`;
   const made = await store.create({ title: "Yearly report", body });
   expect((await store.read(made.url))?.data.body).toBe(body);
-  const saved = await store.save(
-    made,
-    { body: `${body}<p>The end.</p>` },
-    {
-      regenerate: async () => ({ body }),
-    },
-  );
+  const next = { body: `${body}<p>The end.</p>`, format: made.data.format };
+  const saved = await store.save(made, next, { regenerate: () => next });
   expect((await store.read(saved.url))?.data.body).toBe(`${body}<p>The end.</p>`);
   expect((await store.list()).map(({ title }) => title)).toEqual(["Yearly report"]);
   await expect(
