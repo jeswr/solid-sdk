@@ -197,8 +197,10 @@ export function dataIntegrityHash(documentQuads: readonly Quad[], proofOptionsQu
 
 // @public
 export interface DataIntegrityProof {
+    readonly challenge?: string;
     readonly created?: string;
     readonly cryptosuite: string;
+    readonly domain?: string;
     readonly proofPurpose: string;
     readonly proofValue: string;
     readonly type: "DataIntegrityProof";
@@ -327,6 +329,9 @@ export interface Presentation {
 }
 
 // @public
+export type PresentationErrorCode = VerificationErrorCode | "HOLDER_MISMATCH" | "CHALLENGE_MISMATCH" | "DOMAIN_MISMATCH" | "CREDENTIAL_INVALID";
+
+// @public
 export class PresentationNode extends TermWrapper {
     // (undocumented)
     get credentials(): Set<CredentialNode>;
@@ -336,6 +341,23 @@ export class PresentationNode extends TermWrapper {
     get proofs(): Set<ProofNode>;
     // (undocumented)
     get types(): Set<TermWrapper>;
+}
+
+// @public
+export function presentationToRdf(presentation: Presentation): Quad[];
+
+// @public
+export interface PresentationVerificationError {
+    readonly code: PresentationErrorCode;
+    readonly message: string;
+}
+
+// @public
+export interface PresentationVerificationResult {
+    readonly credentials: readonly VerificationResult[];
+    readonly errors: readonly PresentationVerificationError[];
+    readonly holder?: string;
+    readonly verified: boolean;
 }
 
 // @public
@@ -365,7 +387,10 @@ export function proofOptionsQuads(proof: Omit<DataIntegrityProof, "proofValue">)
 
 // @public
 export interface ProofSignOptions {
+    readonly challenge?: string;
     readonly created: Date;
+    // (undocumented)
+    readonly domain?: string;
     readonly key: unknown;
     readonly proofPurpose: string;
 }
@@ -458,6 +483,19 @@ export function serialize(quads: readonly Quad[], format?: string): Promise<stri
 
 // @public
 export function setStatusBit(bits: Uint8Array, index: number, value: boolean): void;
+
+// @public
+export function signPresentation(input: SignPresentationInput): Promise<VerifiablePresentation>;
+
+// @public
+export interface SignPresentationInput {
+    readonly challenge: string;
+    readonly created?: Date;
+    readonly domain: string;
+    readonly key: KeyPair | unknown;
+    readonly presentation: Presentation;
+    readonly suite?: ProofSuite;
+}
 
 // @public
 export const STATUS: "https://www.w3.org/ns/credentials/status#";
@@ -594,6 +632,17 @@ export interface VerifyOptions {
     readonly expectedProofPurpose?: string;
     readonly now?: Date;
     readonly trustedIssuers?: readonly string[];
+}
+
+// @public
+export function verifyPresentation(vp: VerifiablePresentation, options: VerifyPresentationOptions): Promise<PresentationVerificationResult>;
+
+// @public
+export interface VerifyPresentationOptions extends Omit<VerifyCredentialOptions, "expectedProofPurpose"> {
+    readonly challenge: string;
+    readonly domain: string;
+    readonly expectedHolder?: string;
+    readonly isHolderControlledBy?: VerifyCredentialOptions["isControlledBy"];
 }
 
 // @public

@@ -179,6 +179,10 @@ export interface DataIntegrityProof {
   readonly proofPurpose: string;
   /** When the proof was created (ISO-8601 dateTime). */
   readonly created?: string;
+  /** The verifier's one-time value (on a presentation's proof). Signed. */
+  readonly challenge?: string;
+  /** The verifier the proof is for (on a presentation's proof). Signed. */
+  readonly domain?: string;
   /** The multibase-encoded signature octets. */
   readonly proofValue: string;
 }
@@ -195,7 +199,7 @@ export interface Presentation {
   readonly id?: string;
   /** Presentation type(s) beyond `VerifiablePresentation`. */
   readonly type?: readonly string[];
-  /** The presenting party — a WebID/DID (optional for a holder-less presentation). */
+  /** The presenting party — a WebID/DID. `signPresentation` and `verifyPresentation` need it. */
   readonly holder?: string;
   /** The credentials being presented. */
   readonly verifiableCredential: readonly VerifiableCredential[];

@@ -67,7 +67,7 @@ function looksLikeIri(value: string): boolean {
 }
 
 /** Resolve a (possibly relative) credential type to an absolute IRI. */
-function typeIri(type: string): string {
+export function typeIri(type: string): string {
   if (type === "VerifiableCredential") return VC_CREDENTIAL;
   // Preserve the signed pre-image of historical bare type names.
   if (type === "AgentAuthorizationCredential") return `${LEGACY_SVC_NS}${type}`;
