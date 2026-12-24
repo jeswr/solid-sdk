@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { withWriteAccess } from "@jeswr/storage-client";
 import { mayOpenAddress } from "@/lib/other-pods/address";
 import { sharedTransport } from "@/lib/other-pods/transport";
 import { cleanName } from "@/lib/profile/display-name";
@@ -67,6 +68,23 @@ export const consented = (session: PodSession, url: string) =>
 export const noteConsent = (session: PodSession, url: string) =>
   consents.add(consentKey(session, url));
 
+/** An answer that says only what everyone may do, without that: `withWriteAccess` then asks. */
+function forThisPerson(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  return async (input, init) => {
+    const response = await fetch(input, init);
+    const { headers, status, statusText, url } = response;
+    if (!headers.has("wac-allow") || canWriteFromWacAllow(headers.get("wac-allow")) !== undefined)
+      return response;
+    const rest = new Headers(headers);
+    rest.delete("wac-allow");
+    return Object.defineProperty(
+      new Response(response.body, { status, statusText, headers: rest }),
+      "url",
+      { value: url },
+    );
+  };
+}
+
 export interface OpenedCalendar {
   calendar: CalendarInfo & { shared: SharedFrom };
   /** The other pod did not say whether this person may change it, as it wasn't told who asks. */
@@ -89,20 +107,38 @@ export async function loadSharedCalendar(
   if (new URL(url).pathname.endsWith("/")) throw new SharedLinkError("wrong");
   const reader = sharedAccount(session, url, transport);
   const container = eventContainer(url);
+  const agreed = consented(session, url);
+  const head = createPodScopedFetch(reader.storageUrl, { fetch: reader.fetch })(container, {
+    method: "HEAD",
+  });
+  /** Whether the person may add to the folder with the events; undefined when it doesn't say. */
+  const folderSays = async () => {
+    const { ok, headers } = await head;
+    return ok ? canWriteFromWacAllow(headers.get("wac-allow")) : false;
+  };
+  let documentSays: boolean | undefined;
+  const asking = withWriteAccess(forThisPerson(reader.fetch));
+  // Some pods answer about a document and never about a folder. The document is asked with the
+  // person's account, so only once they agreed to use it there.
+  const read: typeof globalThis.fetch = async (input, init) => {
+    if (!agreed || (await folderSays()) !== undefined) return reader.fetch(input, init);
+    const response = await asking(input, init);
+    documentSays = canWriteFromWacAllow(response.headers.get("wac-allow"));
+    return response;
+  };
   const [item, folder] = await Promise.all([
-    calendarIO(reader.fetch, reader.storageUrl)
+    calendarIO(read, reader.storageUrl)
       .loadCalendar(url)
       .catch((error: unknown) => {
         throw malformed(error) ? new SharedLinkError("wrong") : error;
       }),
-    createPodScopedFetch(reader.storageUrl, { fetch: reader.fetch })(container, { method: "HEAD" }),
+    head,
   ]);
   if (!item) throw new SharedLinkError("wrong");
   const missing = folder.status === 404 || folder.status === 410;
   // Its name without its events would look like a calendar with nothing in it.
   if (!folder.ok && !missing) throw new CalendarHttpError(folder.status, null);
-  const agreed = consented(session, url);
-  const may = missing ? false : canWriteFromWacAllow(folder.headers.get("wac-allow"));
+  const may = (await folderSays()) ?? documentSays;
   return {
     calendar: {
       url,
@@ -113,8 +149,8 @@ export async function loadSharedCalendar(
       shared: {
         host: new URL(url).host,
         ...(known?.owner ? { owner: known.owner } : {}),
-        // A pod that says nothing after the person agreed gets asked by saving, and may refuse.
-        canEdit: may ?? agreed,
+        // Never offered on a guess.
+        canEdit: may ?? false,
         account: sharedAccount(session, url),
         reader,
       },

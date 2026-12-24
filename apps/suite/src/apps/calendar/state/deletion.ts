@@ -3,9 +3,10 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { wacView } from "@/lib/wac-view";
 import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
-import { CalendarHttpError } from "../lib/model";
+import { CalendarHttpError, calendarIO } from "../lib/model";
 import { planSeriesEdit, type SeriesMode, type SeriesMutations } from "./editing";
 import type { CalendarAccount } from "./repository";
+import { undoUpdate } from "./undo-change";
 
 interface Document {
   body: string;
@@ -98,8 +99,12 @@ async function putBack(account: CalendarAccount, url: string, copy: StoredCopy):
  * bringing the event back takes it out again.
  */
 export async function deleteEvent(
+  /** What reads and writes the calendar that holds the event. */
   account: CalendarAccount,
-  mutations: Pick<SeriesMutations, "resolve" | "create" | "update" | "delete" | "withdrawal">,
+  mutations: Pick<
+    SeriesMutations,
+    "resolve" | "create" | "update" | "delete" | "withdrawal" | "written"
+  >,
   source: StoredItem<CalendarEvent>,
   occurrence: CalendarDate,
   mode: SeriesMode,
@@ -112,8 +117,8 @@ export async function deleteEvent(
   const etag = await mutations.resolve(url, source.etag, false);
   if (original) {
     await mutations.update(url, original, etag);
-    return async () =>
-      mutations.update(url, data, await mutations.resolve(url, source.etag, false));
+    const { loadEvent } = calendarIO(account.fetch, account.storageUrl);
+    return undoUpdate({ mutations, load: loadEvent, url, before: data, written: original });
   }
   // Still waiting to be created: it never had any access.
   if (!etag) {

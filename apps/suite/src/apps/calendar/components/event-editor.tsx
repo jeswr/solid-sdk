@@ -68,9 +68,10 @@ import {
   type SeriesMode,
   type SeriesReplacement,
   storedEvent,
+  timeUnread,
   withSourceCalendar,
 } from "../state/editing";
-import { FIRST_CALENDAR, FIRST_CHOICE } from "../state/first-calendar";
+import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
 import { placeOf, type ReturnPlace } from "../state/return-focus";
 import { sharedRow } from "../state/selection";
 import { sharedProblem } from "../state/shared";
@@ -126,7 +127,7 @@ function useLarge() {
   return large;
 }
 export function CalendarEditingProvider({ children }: { children: ReactNode }) {
-  const { calendars, prefs, session } = useCalendarState();
+  const { calendars, prefs, session, reload } = useCalendarState();
   const [quick, setQuick] = useState<Quick>();
   const [draft, setDraft] = useState<CalendarEvent>();
   const [lastCalendar, setLast] = useState("");
@@ -156,6 +157,10 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
               ? calendars.calendars.filter((c) => !prefs.hidden.includes(c.url))
               : [];
           const calendar = visible.find((c) => c.url === lastCalendar) ?? visible[0];
+          if (calendars.status === "ready" && !calendars.calendars.length && calendars.unread) {
+            toast.error(NOT_LOADED, { action: { label: "Retry", onClick: reload } });
+            return;
+          }
           if (!calendar && (calendars.status !== "ready" || calendars.calendars.length)) {
             toast.error("Show one of your calendars first");
             return;
@@ -192,15 +197,16 @@ export function CalendarSelect({
   onAutoSelect?: (value: string) => void;
   label?: string;
 }) {
-  const { prefs, calendars, writable: list } = useCalendarState();
+  const { prefs, calendars, writable: list, reload } = useCalendarState();
   const own = list.filter(({ shared }) => !shared);
   const others = list.filter(({ shared }) => shared);
   const selected = list.find((c) => `${c.url}#it` === value);
   // Never pick a hidden calendar unasked: what is saved there would be out of sight (#616 F5).
   // Nor someone else's: they and everyone they share it with would see the event.
   const visible = own.find((c) => !prefs.hidden.includes(c.url));
+  const unread = calendars.status === "ready" && !own.length && calendars.unread;
   // Without a calendar yet, one is made as the event is saved.
-  const none = calendars.status === "ready" && !own.length;
+  const none = calendars.status === "ready" && !own.length && !unread;
   const first = visible ? `${visible.url}#it` : none ? FIRST_CHOICE : undefined;
   const choose = onAutoSelect ?? onChange;
   useEffect(() => {
@@ -210,7 +216,7 @@ export function CalendarSelect({
   const placeholder =
     calendars.status === "loading"
       ? "Loading calendars…"
-      : calendars.status === "error"
+      : calendars.status === "error" || unread
         ? "Calendars could not be loaded"
         : !selected && !making
           ? "Choose a calendar"
@@ -254,6 +260,14 @@ export function CalendarSelect({
         </span>
       </label>
       {selected && <WhoElse calendar={selected} />}
+      {unread && (
+        <div role="alert">
+          {NOT_LOADED}{" "}
+          <Button type="button" variant="outline" size="sm" onClick={reload}>
+            Retry
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -284,6 +298,8 @@ function QuickCreate({
   const [parsed, setParsed] = useState<CalendarEvent>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  /** The title whose time couldn't be read, once the person has been told. */
+  const told = useRef("");
   // Known at the first press, before anything is redrawn.
   const working = useRef(false);
   const { writable, session, createFirst } = useCalendarState();
@@ -312,6 +328,13 @@ function QuickCreate({
       data = parse(title);
     } catch {
       setError("Check the title and date phrase before saving.");
+      return;
+    }
+    if (timeUnread(title, data) && told.current !== title) {
+      told.current = title;
+      setError(
+        `The time in the title couldn't be read. Change it, or save again to keep the event at ${eventDateRange(data)}.`,
+      );
       return;
     }
     let target = writable.find((c) => `${c.url}#it` === calendar);
@@ -860,6 +883,8 @@ function EventEditor({
           onChange={chooseCalendar}
           onAutoSelect={(inCalendar) => {
             autoCalendar.current = inCalendar;
+            // What was said while there was no calendar to save in is over.
+            setError("");
             setData({ ...data, inCalendar });
           }}
         />

@@ -36,21 +36,34 @@ export const weekdays = [
   "saturday",
 ];
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const monthWord =
+  /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i;
 const dayOfMonth = /^(\d{1,2})(?:st|nd|rd|th)?,?$/i;
 const recurrenceModifier =
   /^(?:other|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|tenth|eleventh|twelfth|(?:thir|four|fif|six|seven|eigh|nine)teenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|thousandth)$/i;
 const recurrenceNumberWord =
   /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?|hundred|thousand|million|billion|trillion)$/i;
 
+/** "Jan 5th", but not "Jan 5pm", nor "May 5 June", where the day belongs to the other month. */
+const monthThenDay = (tokens: Token[], index: number): boolean =>
+  monthWord.test(tokens[index]?.text ?? "") &&
+  dayOfMonth.test(tokens[index + 1]?.text ?? "") &&
+  !monthWord.test(tokens[index + 2]?.text ?? "");
+/** A month is also a name ("Lunch with May"): only a day number beside it makes it a date. */
+const isCue = (tokens: Token[], index: number): boolean => {
+  const { text } = tokens[index] as Token;
+  return monthWord.test(text) ? monthThenDay(tokens, index) : cue.test(text);
+};
+
 function startsScheduling(tokens: Token[], index: number): boolean {
   const token = tokens[index] as Token;
   // Email local parts can resemble dates or clocks; keep the whole token literal.
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(token.text)) return false;
-  if (!cue.test(token.text)) return false;
+  if (!isCue(tokens, index)) return false;
   // These words also occur in ordinary titles. Only treat them as scheduling
   // prefixes when followed by a temporal construct (including unsupported ones).
   if (
-    /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|about|around|roughly|approximately|on|from|to|until|for|all|every|next|this|in|after|before|except|not|maybe|or|and|through|during)$/i.test(
+    /^(?:about|around|roughly|approximately|on|from|to|until|for|all|every|next|this|in|after|before|except|not|maybe|or|and|through|during)$/i.test(
       token.text,
     )
   ) {
@@ -111,15 +124,14 @@ function namedDate(tokens: Token[], index: number): { date: string; used: number
     !(wordToo && word(index - 1) !== "on" && !/^(?:at|from|\d)/.test(word(index + 1)))
   )
     return { date: weekdays[day] as string, used: 1 };
-  const month = (text: string) =>
-    cue.test(text) && /^[a-z]{3}/.test(text) ? months.indexOf(text.slice(0, 3)) : -1;
+  const month = (text: string) => (monthWord.test(text) ? months.indexOf(text.slice(0, 3)) : -1);
   for (const [monthAt, dayAt] of [
     [index + 1, index],
     [index, index + 1],
   ] as const) {
     const number = dayOfMonth.exec(word(dayAt));
     const found = month(word(monthAt));
-    if (!number || found < 0) continue;
+    if (!number || found < 0 || (monthAt === index && !monthThenDay(tokens, index))) continue;
     const date = `${String(found + 1).padStart(2, "0")}-${String(number[1]).padStart(2, "0")}`;
     const year = /^20\d{2}$/.test(word(index + 2)) ? word(index + 2) : undefined;
     return year ? { date: `${year}-${date}`, used: 3 } : { date, used: 2 };
@@ -127,13 +139,33 @@ function namedDate(tokens: Token[], index: number): { date: string; used: number
   return undefined;
 }
 
-/** "13:00-14:00", "1-2pm": both ends of a time, written as one word. */
+/** "13:00-14:00", "1-2pm", "11-1pm": both ends of a time, written as one word. */
 function clockRange(text: string): [string, string] | undefined {
   const match = /^(\d{1,2}(?::\d{2})?)(am|pm)?[-–](\d{1,2}(?::\d{2})?)(am|pm)?$/i.exec(text);
   if (!match) return undefined;
-  const [, from, fromHalf, to, toHalf] = match;
-  // "1-2pm" says pm for both.
-  return [`${from}${fromHalf ?? toHalf ?? ""}`, `${to}${toHalf ?? ""}`];
+  const [, from = "", fromHalf, to = "", toHalf = ""] = match;
+  const hour = Number(from.split(":")[0]);
+  const minutes = (time: string) => {
+    const [h, m] = time.split(":");
+    return (Number(h) % 12) * 60 + Number(m ?? 0);
+  };
+  // "1-2pm" says pm for both, and "11-1pm" crosses noon. "3-2pm" is more likely a slip.
+  const crosses = toHalf && minutes(from) > minutes(to) && hour >= 6;
+  const half = hour > 12 ? "" : crosses ? (toHalf === "pm" ? "am" : "pm") : toHalf;
+  return [`${from}${fromHalf ?? half}`, `${to}${toHalf}`];
+}
+
+const quoted = /"[^"]*"/g;
+const clockTime =
+  /(?:^|\s)(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2}|\d{1,2}\s*[-–]\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)|(?:at|from|until)\s+\d{1,2})(?=$|[\s,.;!?–-])|\s(?:noon|midnight)(?=$|[\s,.;!?])/i;
+const hourRange = /(?:^|\s)\d{1,2}[-–]\d{1,2}(?=$|[\s,])/;
+const dayWord =
+  /(?:^|\s)(?:today|tomorrow|daily|weekday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?=$|[\s,])/i;
+/** Whether the words name a time of day, whatever else they say. */
+export function namesClock(input: string): boolean {
+  const text = input.replace(quoted, " ").trim();
+  // "Read chapters 3-4" names none; "Shift 9-5 friday" does.
+  return clockTime.test(text) || (hourRange.test(text) && dayWord.test(text));
 }
 
 export function readClauses(input: string): Clauses {
@@ -231,7 +263,7 @@ export function readClauses(input: string): Clauses {
       i++;
     } else if (word === "at" && !/^(?:\d|noon$|midnight$)/i.test(needNext().text)) {
       const location: string[] = [];
-      while (i + 1 < tokens.length && !cue.test((tokens[i + 1] as Token).text)) {
+      while (i + 1 < tokens.length && !isCue(tokens, i + 1)) {
         location.push((tokens[++i] as Token).text);
       }
       const text = location.join(" ");

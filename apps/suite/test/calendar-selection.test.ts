@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
 import { deletedText, deleteEvent } from "../src/apps/calendar/state/deletion";
 import { accountHolding, newEventHref, occurrenceSource } from "../src/apps/calendar/state/editing";
+import type { EventWrite } from "../src/apps/calendar/state/repository";
 import {
   entrySource,
   isSelected,
@@ -135,6 +136,14 @@ it("builds the address of the editor on a new event", () => {
 });
 
 describe("the stored event behind an occurrence", () => {
+  it("is read again for a series that was deleted from here and put back", async () => {
+    const pod = await account();
+    await calendarIO(pod.fetch, pod.storageUrl).saveEvent(url, weekly, { create: true });
+    const gone = { kind: "delete", url, etag: '"1"' } as const;
+    const of = (writes: EventWrite[]) => occurrenceSource(pod, [work], writes, occurrence(weekly));
+    expect((await of([{ ...gone, confirmation: { etag: null } }])).data.name).toBe("Plan");
+    await expect(of([gone])).rejects.toThrow("no longer here");
+  });
   it("is the occurrence itself unless it repeats", async () => {
     const pod = { ...(await account()), fetch: vi.fn() };
     expect((await occurrenceSource(pod, [work], [], occurrence(single))).data.name).toBe("Plan");

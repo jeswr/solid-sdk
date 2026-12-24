@@ -221,7 +221,7 @@ export function CalendarDropArea({ children }: { children: ReactNode }) {
       : [];
   const target = visible.find((c) => c.url === editing?.lastCalendar) ?? visible[0];
   // Without a calendar yet, the import makes one.
-  const none = calendars.status === "ready" && !calendars.calendars.length;
+  const none = calendars.status === "ready" && !calendars.calendars.length && !calendars.unread;
   const title = target?.title ?? FIRST_CALENDAR.title;
   return (
     <div className="cal-drop-area">

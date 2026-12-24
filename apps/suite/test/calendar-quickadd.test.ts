@@ -5,6 +5,7 @@ import {
   type EventQuickAddContext,
   EventQuickAddError,
   type EventQuickAddErrorCode,
+  namesClock,
   parseEventQuickAdd,
 } from "../src/apps/calendar/lib/quickadd";
 
@@ -392,7 +393,8 @@ describe("fail-closed errors preserve all input", () => {
     ["Meet Sam tomorrow 1pm to 2pm for 60 minutes", "conflicting-fields"],
     ["Meet Sam tomorrow 1pm to 2pm until 3pm", "conflicting-fields"],
     ["Meet Sam tomorrow 1pm to 1pm", "conflicting-fields"],
-    ["Meet Sam tomorrow 11pm to 1am", "conflicting-fields"],
+    ["Meet Sam tomorrow 13:00 to 12:00", "conflicting-fields"],
+    ["Meet Sam tomorrow 9am to 8am", "conflicting-fields"],
     ["Meet Sam tomorrow at Cafe Rio at Cafe Luna", "conflicting-fields"],
     ["Meet Sam tomorrow for 1 day for 2 days", "conflicting-fields"],
     ["Meet Sam daily every weekday", "conflicting-fields"],
@@ -640,6 +642,65 @@ describe("named days and ranges", () => {
     ["Review tomorrow 9am\u20131pm", "2026-10-24T08:00:00.000Z", "2026-10-24T12:00:00.000Z"],
   ])("reads both ends of %s", (input, start, end) => {
     expect(parsed(input)).toEqual(["Review", start, end]);
+  });
+  it.each([
+    // Friday, British Summer Time; the next Friday is after the clocks change.
+    ["Shift 10pm-6am friday", "2026-10-23T21:00:00.000Z", "2026-10-24T05:00:00.000Z"],
+    ["Shift friday 10pm to 6am", "2026-10-23T21:00:00.000Z", "2026-10-24T05:00:00.000Z"],
+    ["Shift friday 22:00-06:00", "2026-10-23T21:00:00.000Z", "2026-10-24T05:00:00.000Z"],
+    ["Shift friday 10-2am", "2026-10-23T21:00:00.000Z", "2026-10-24T01:00:00.000Z"],
+    ["Shift friday 8pm until midnight", "2026-10-23T19:00:00.000Z", "2026-10-23T23:00:00.000Z"],
+    ["Shift 11-1pm monday", "2026-10-26T11:00:00.000Z", "2026-10-26T13:00:00.000Z"],
+    ["Shift monday 9:30-5pm", "2026-10-26T09:30:00.000Z", "2026-10-26T17:00:00.000Z"],
+    ["Shift monday 11-12pm", "2026-10-26T11:00:00.000Z", "2026-10-26T12:00:00.000Z"],
+    ["Shift monday 12-1:30pm", "2026-10-26T12:00:00.000Z", "2026-10-26T13:30:00.000Z"],
+    ["Shift monday 13:00-2pm", "2026-10-26T13:00:00.000Z", "2026-10-26T14:00:00.000Z"],
+  ])("reads the range in %s across noon and midnight", (input, start, end) => {
+    expect(parsed(input)).toEqual(["Shift", start, end]);
+  });
+  it.each([
+    ["Lunch with May tomorrow 1pm", "Lunch with May", "2026-10-24T12:00:00.000Z"],
+    ["Call Jan 5pm tomorrow", "Call Jan", "2026-10-24T16:00:00.000Z"],
+    ["Coffee with April 10am tomorrow", "Coffee with April", "2026-10-24T09:00:00.000Z"],
+    ["Meet June today 5pm", "Meet June", "2026-10-23T16:00:00.000Z"],
+    ["Lunch with May 5 June 1pm", "Lunch with May", "2027-06-05T12:00:00.000Z"],
+    ["Dinner with May on 5 May", "Dinner with May", "2027-05-05"],
+    // Beside a day number it is the date, as before.
+    ["Lunch May 5 1pm", "Lunch", "2027-05-05T12:00:00.000Z"],
+  ])("takes a month's name for a name in %s", (input, title, start) => {
+    expect(parsed(input).slice(0, 2)).toEqual([title, start]);
+  });
+  it("keeps a month's name in a place", () => {
+    expect(parseEventQuickAdd("Lunch at Cafe May tomorrow 1pm", context).location).toBe("Cafe May");
+    expect(parseEventQuickAdd("Lunch 1pm at Cafe Rio May 5", context)).toMatchObject({
+      location: "Cafe Rio",
+      start: "2027-05-05T12:00:00.000Z",
+    });
+  });
+  it.each([
+    "Lunch at 13pm",
+    "Lunch 3-2pm friday",
+    "Lunch 1 pm",
+    "Lunch 25:00",
+    "Dinner next friday at 7",
+    "Shift 9-5 friday",
+    "Lunch 11 - 1pm",
+    "Party at midnight sharp",
+    "Call in at noon, then rest",
+  ])("sees a time of day in %s", (input) => {
+    expect(namesClock(input)).toBe(true);
+  });
+  it.each([
+    "Review the 2027 plan",
+    "Call back in 5 minutes",
+    "Read chapters 3-4",
+    "1:1 with Sam",
+    "Midnight feast",
+    'Watch "Friday 10pm"',
+    "Email 1pm@example.org",
+    "Buy 2 tickets",
+  ])("sees none in %s", (input) => {
+    expect(namesClock(input)).toBe(false);
   });
   it("uses the day that was clicked for a time without a day", () => {
     expect(parsed("Lunch 1pm", "2026-11-03")).toEqual([
