@@ -11,8 +11,6 @@ name: visual-baselines
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-x7na0p]
 
 permissions:
   contents: read
