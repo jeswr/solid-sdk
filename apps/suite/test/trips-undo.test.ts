@@ -343,6 +343,7 @@ describe("undo", () => {
       expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] }),
     );
     await settle();
+    expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] });
     expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Drive"));
     all();
     one();

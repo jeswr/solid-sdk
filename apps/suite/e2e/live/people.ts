@@ -43,6 +43,7 @@ const track = (page: Page) => {
   });
   const active = new Set<Request>();
   const asked: string[] = [];
+  let reads = 0;
   pending.set(page, active);
   history.set(page, asked);
   page.on("request", (request) => {
@@ -58,7 +59,12 @@ const track = (page: Page) => {
       asked.push(
         `${time} ${request.method()} ${new URL(request.url()).pathname} ${response?.status() ?? "failed"}`,
       );
-      if (asked.length > 80) asked.shift();
+      // Every write stays: a journey that misses something asks first whether it was ever sent.
+      if (/^(GET|HEAD|OPTIONS)$/.test(request.method()) && ++reads > 80)
+        asked.splice(
+          asked.findIndex((line) => / (GET|HEAD|OPTIONS) /.test(line)),
+          1,
+        );
     });
 };
 
@@ -84,9 +90,20 @@ export async function newContext(browser: Browser, options: { width?: number } =
     };
     clipboard.readText = async () => copied;
   });
-  // `onWrite` stands here, in front of the page's own requests.
+  // `onWrite` stands here, in front of the page's own requests. So does a count of those still
+  // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
-    const send = window.fetch;
+    const direct = window.fetch;
+    const counted = window as { unanswered?: number };
+    counted.unanswered = 0;
+    const send: typeof fetch = async (input, init) => {
+      counted.unanswered = (counted.unanswered ?? 0) + 1;
+      try {
+        return await direct(input, init);
+      } finally {
+        counted.unanswered -= 1;
+      }
+    };
     window.fetch = async (input, init) => {
       const { answerWrite } = window as { answerWrite?: (write: object) => Promise<WriteAnswer> };
       const request = input instanceof window.Request ? input : undefined;
@@ -320,9 +337,12 @@ export async function settled(page: Page) {
     .poll(
       async () => {
         const answered = await page
-          .evaluate(() => new Promise<void>((done) => setTimeout(done)))
+          .evaluate(async () => {
+            await new Promise<void>((done) => setTimeout(done));
+            return !(window as { unanswered?: number }).unanswered;
+          })
           .then(
-            () => true,
+            (idle) => idle,
             // The page was replaced while it was asked: look again.
             () => false,
           );
