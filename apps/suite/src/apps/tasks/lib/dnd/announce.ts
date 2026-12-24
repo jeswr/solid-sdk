@@ -4,6 +4,7 @@
 import type { Swimlane } from "../board/swimlanes";
 import type { StoredProject } from "../model/store";
 import { dateFromDayKey, shortDayLabel } from "../views/days";
+import { memberName } from "../views/member-name";
 import type { TaskView } from "../views/types";
 import type { DropPlan, DropTarget, ProjectName } from "./types";
 
@@ -45,7 +46,9 @@ function laneSuffix(
     lane.group === "priority"
       ? `P${lane.value}`
       : lane.group === "assignee"
-        ? lane.value || "Unassigned"
+        ? lane.value
+          ? memberName(lane.value)
+          : "Unassigned"
         : lane.value
           ? (projects
               .find((project) => project.url === projectUrl)
@@ -148,9 +151,18 @@ export function dropMessage(
   }
 }
 
-/** The §7 toast for a section change, or undefined when the section stayed the same. */
-export function sectionToast(plan: DropPlan, projects: readonly ProjectName[]): string | undefined {
-  return plan.kind === "position" && plan.sectionChanged
-    ? `Moved to ${sectionLabel(projects, plan.projectUrl, plan.sectionId)}`
-    : undefined;
+/** Says where a task went when it leaves its list; a reorder in place needs no toast. */
+export function moveToast(plan: DropPlan, projects: readonly ProjectName[]): string | undefined {
+  switch (plan.kind) {
+    case "project":
+      return `Moved to ${projectLabel(projects, plan.projectUrl)}`;
+    case "reschedule":
+      return `Moved to ${dayLabel(plan.dayKey)}`;
+    case "position":
+      return plan.sectionChanged
+        ? `Moved to ${sectionLabel(projects, plan.projectUrl, plan.sectionId)}`
+        : undefined;
+    default:
+      return undefined;
+  }
 }

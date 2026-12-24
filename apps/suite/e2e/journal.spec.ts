@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -27,71 +29,261 @@ test.beforeEach(async ({ page }) => {
   });
   await page.unroute("**/__journal-reset");
 });
-for (const width of [375, 768, 1280])
-  for (const colour of ["light", "dark"] as const) {
-    test(`write, revisit, edit, search and export privately at ${width}px in ${colour}`, async ({
-      page,
-    }) => {
+async function accessible(page: Page) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(violations).toEqual([]);
+}
+const saved = (page: Page) => expect(page.locator(".jn-saving")).toHaveText("");
+/** The sidebar's links, or the row of buttons that stands in for a closed sidebar. */
+async function show(page: Page, view: "Entries" | "Calendar" | "Moods") {
+  const link = page
+    .getByRole("navigation", { name: "Journal views", exact: true })
+    .getByRole("link", { name: view, exact: true });
+  const button = page
+    .getByRole("group", { name: "Journal view", exact: true })
+    .getByRole("button", { name: view, exact: true });
+  await link.or(button).filter({ visible: true }).click();
+}
+const editor = (page: Page) => page.getByRole("dialog", { name: "New entry", exact: true });
+async function start(page: Page) {
+  await page.goto("/journal");
+  await expect(page.getByRole("heading", { name: "Journal", exact: true, level: 1 })).toBeVisible();
+  await expect(page.locator(".jn-entry").first()).toBeVisible();
+}
+
+test("writes, revisits, edits, searches and exports an entry", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const writing = editor(page);
+  // The cursor is already in the words.
+  await expect(writing.getByLabel("Your words")).toBeFocused();
+  await page.keyboard.type("# Remember this");
+  await writing
+    .getByLabel("Your words")
+    .fill("# Remember this\n\nI made **time** for a quiet walk.");
+  await writing.getByLabel("Title (optional)").fill("A small win in Willowbridge");
+  await writing.getByRole("button", { name: "Great", exact: true }).click();
+  const tags = writing.getByRole("combobox", { name: "Tags" });
+  await tags.fill("outd");
+  await writing.getByRole("option", { name: "outdoors", exact: true }).click();
+  await tags.fill("gratitude");
+  await tags.press("Enter");
+  await writing.getByLabel("Attach photos").setInputFiles({
+    name: "a-small-moment.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(HILLS_PNG),
+  });
+  await expect(writing.getByRole("button", { name: "Remove a-small-moment.png" })).toBeVisible();
+  await accessible(page);
+  await writing.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(writing.getByRole("heading", { name: "Remember this", level: 3 })).toBeVisible();
+  await expect(
+    writing.getByRole("region", { name: "Markdown preview" }).locator("strong"),
+  ).toHaveText("time");
+  await writing.getByRole("button", { name: "Save entry", exact: true }).click();
+  await expect(writing).toBeHidden();
+  await saved(page);
+  await expect(page.getByRole("region", { name: "Unsaved draft" })).toHaveCount(0);
+  await page.reload();
+  await searchFor(page, "Search your journal", "quiet walk");
+  // What was searched for stays out of the address and so out of the browser's history.
+  await expect(page).toHaveURL(/\/journal$/);
+  await expect(page.locator(".jn-excerpt mark").first()).toHaveText(/quiet/i);
+  await searchFor(page, "Search your journal", "small win");
+  await expect(page.locator(".jn-entry img")).toHaveCount(1);
+  await page.getByRole("button", { name: "A small win in Willowbridge", exact: true }).click();
+  // The address names the entry's file, never its words.
+  expect(page.url()).toMatch(/\/journal\?entry=[^&]+$/);
+  expect(page.url()).not.toMatch(/win|walk/i);
+  const reader = page.getByRole("dialog", { name: "A small win in Willowbridge" });
+  await expect(reader).toContainText("quiet walk");
+  await expect(reader.getByRole("img", { name: "Journal attachment 1" })).toBeVisible();
+  await accessible(page);
+  await reader.getByRole("button", { name: "Edit entry", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit entry", exact: true });
+  await edit.getByLabel("Your words").fill("A longer walk, and a cup of tea.");
+  await page.keyboard.press("Control+Enter");
+  await expect(edit).toBeHidden();
+  await saved(page);
+  await expect(page.locator(".jn-entry")).toContainText("cup of tea");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Journal options" }).click();
+  await page.getByRole("menuitem", { name: "Export as Markdown" }).click();
+  expect((await download).suggestedFilename()).toBe("my-journal.md");
+});
+
+test("deletes an entry at once and brings it back with Undo", async ({ page }) => {
+  await start(page);
+  const entry = page.getByRole("button", { name: "A little room to breathe", exact: true });
+  const remove = async () => {
+    await entry.click();
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(entry).toHaveCount(0);
+  };
+  await remove();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Deleted 'A little room to breathe'" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(entry).toBeVisible();
+  await page.reload();
+  await expect(entry).toBeVisible();
+  await remove();
+  // Undo stays open under the pointer, so move it away and let the time run out.
+  await page.mouse.move(0, 0);
+  await expect(page.getByText("Deleted 'A little room to breathe'")).toHaveCount(0, {
+    timeout: 15_000,
+  });
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".jn-entry").first()).toBeVisible();
+  await expect(entry).toHaveCount(0);
+});
+
+test("two tabs writing on the same draft keep both versions", async ({ page, context }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Your words").fill("Shared start");
+  await page.keyboard.press("Escape");
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date("2026-11-11T12:05:00Z"));
+  await start(other);
+  await other.getByRole("button", { name: "Continue writing" }).click();
+  await editor(other).getByLabel("Your words").fill("Shared start, and the rest of it");
+  await other.keyboard.press("Escape");
+  // The first tab carries on from the newer words instead of its own older ones.
+  await page.getByRole("button", { name: "Continue writing" }).click();
+  await expect(editor(page).getByLabel("Your words")).toHaveValue(
+    "Shared start, and the rest of it",
+  );
+});
+
+test("keeps an unfinished entry through a reload until it is saved or discarded", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Your words").fill("Half a thought about the harbour");
+  await expect(editor(page).getByText("Draft kept in this browser")).toBeVisible();
+  await page.reload();
+  const draft = page.getByRole("region", { name: "Unsaved draft" });
+  await expect(draft).toContainText("Half a thought about the harbour");
+  await draft.getByRole("button", { name: "Continue writing" }).click();
+  await expect(editor(page).getByLabel("Your words")).toHaveValue(
+    "Half a thought about the harbour",
+  );
+  await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
+  await saved(page);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Half a thought about the harbour", exact: true }),
+  ).toBeVisible();
+  await expect(draft).toHaveCount(0);
+
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Your words").fill("Never mind");
+  await page.keyboard.press("Escape");
+  await draft.getByRole("button", { name: "Discard", exact: true }).click();
+  await draft.getByRole("button", { name: "Discard for good" }).click();
+  await expect(draft).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".jn-entry").first()).toBeVisible();
+  await expect(draft).toHaveCount(0);
+});
+
+test("signing out removes unfinished entries from this browser", async ({ page }) => {
+  const kept = () =>
+    page.evaluate(
+      () => Object.keys(localStorage).filter((key) => key.startsWith("journal:draft:")).length,
+    );
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  await editor(page).getByLabel("Your words").fill("Nobody else should read this");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Unsaved draft" })).toBeVisible();
+  expect(await kept()).toBe(1);
+  await page.getByRole("button", { name: /^Account/ }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect.poll(kept).toBe(0);
+});
+
+test("turns pages, goes back, and looks through days, moods and tags", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "A little room to breathe", exact: true }).click();
+  const reader = page.locator(".jn-reader");
+  await expect(reader.getByRole("button", { name: /^Later/ })).toBeDisabled();
+  await reader.getByRole("button", { name: /^Earlier/ }).click();
+  await expect(reader.locator(".jn-reader-title")).toHaveText("The map finally looks like a map");
+  await page.keyboard.press("ArrowRight");
+  await expect(reader.locator(".jn-reader-title")).toHaveText("A little room to breathe");
+  await page.goBack();
+  await expect(reader).toBeHidden();
+  await expect(page).toHaveURL(/\/journal$/);
+
+  await show(page, "Calendar");
+  const calendar = page.getByRole("region", { name: "Writing calendar" });
+  await expect(calendar).toBeVisible();
+  await page.reload();
+  await expect(calendar).toBeVisible();
+  await calendar.getByRole("button", { name: /^11 November 2026: 1 entry/ }).click();
+  await expect(page.locator(".jn-entry")).toHaveCount(1);
+  await page.getByRole("button", { name: /^Clear filter: / }).click();
+
+  await page.getByRole("button", { name: "#garden", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Clear filter: #garden" })).toBeVisible();
+  await page.getByRole("button", { name: "Show good days" }).first().click();
+  await expect(page.locator(".jn-entry").first()).toContainText("#garden");
+  await page.getByRole("button", { name: "Clear filter: #garden" }).click();
+  await page.getByRole("button", { name: "Clear filter: Good" }).click();
+
+  // Phones have no such key, and keep the box behind a button.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await page.keyboard.press("/");
+    const search = page.getByRole("searchbox", { name: "Search your journal", exact: true });
+    await expect(search).toBeFocused();
+    await search.blur();
+  }
+  await page.keyboard.press("c");
+  await expect(editor(page).getByLabel("Your words")).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  await show(page, "Moods");
+  const moods = page.getByRole("region", { name: "Moods", exact: true });
+  await expect(moods.getByRole("img", { name: /moods in this period/ })).toBeVisible();
+  await expect(moods.getByRole("row", { name: /November 2026/ })).toBeVisible();
+  await accessible(page);
+});
+
+test("fits every width in both themes, words first on a phone", async ({ page }) => {
+  await start(page);
+  for (const width of [375, 768, 1280])
+    for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: colour });
-      await page.goto("/journal");
-      await expect(page.getByRole("heading", { name: "Your days, in your words" })).toBeVisible();
-      await expect(page.getByRole("button", { name: /^A little room to breathe$/ })).toBeVisible();
-      await expect(page.getByRole("region", { name: "On this day" })).toContainText("A year ago");
-      await page.getByRole("button", { name: "New entry", exact: true }).focus();
-      await page.keyboard.press("Enter");
-      const editor = page.getByRole("dialog", { name: "New entry", exact: true });
-      await editor.getByLabel("Title (optional)").fill("A small win in Willowbridge");
-      await editor
-        .getByLabel("Your words")
-        .fill("# Remember this\n\nI made **time** for a quiet walk.");
-      await editor.getByRole("button", { name: "Great", exact: true }).click();
-      await editor.getByLabel("Tags (separate with commas)").fill("gratitude, outdoors");
-      await editor.getByLabel("Attach photos").setInputFiles({
-        name: "a-small-moment.png",
-        mimeType: "image/png",
-        buffer: Buffer.from(HILLS_PNG),
-      });
-      await editor.getByRole("button", { name: "Preview", exact: true }).click();
-      await expect(editor.getByRole("heading", { name: "Remember this", level: 3 })).toBeVisible();
-      await expect(
-        editor.getByRole("region", { name: "Markdown preview" }).locator("strong"),
-      ).toHaveText("time");
-      await expect(
-        new AxeBuilder({ page })
-          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-          .analyze()
-          .then((result) => result.violations),
-      ).resolves.toEqual([]);
-      await editor.getByRole("button", { name: "Save entry", exact: true }).click();
-      await expect(editor).toBeHidden();
-      await expect(page.getByText("Saving your entry…", { exact: true })).toBeHidden();
-      await page.reload();
-      await page.getByLabel("Search your journal").fill("A small win in Willowbridge");
-      await page.getByRole("button", { name: "A small win in Willowbridge", exact: true }).click();
-      const reader = page.getByRole("dialog", { name: "A small win in Willowbridge" });
-      await expect(reader).toContainText("quiet walk");
-      await expect(reader.getByRole("img", { name: "Journal attachment 1" })).toBeVisible();
-      await reader.getByRole("button", { name: "Edit entry", exact: true }).click();
-      const edit = page.getByRole("dialog", { name: "Edit entry", exact: true });
-      await edit.getByLabel("Your words").fill("A longer walk, and a cup of tea.");
-      await edit.getByRole("button", { name: "Save entry", exact: true }).click();
-      await expect(page.getByText("Saving your entry…", { exact: true })).toBeHidden();
-      const download = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Export Markdown", exact: true }).click();
-      expect((await download).suggestedFilename()).toBe("my-journal.md");
-      await page.getByLabel("Search your journal").fill("");
-      await page.getByRole("button", { name: "Calendar", exact: true }).click();
-      await expect(page.getByRole("region", { name: "Writing calendar" })).toBeVisible();
-      await page.getByRole("button", { name: /11 November 2026:.*entr/ }).click();
-      await expect(page.getByText("Entries for 2026-11-11", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Clear date filter" }).click();
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
-      expect(
-        (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
-          .violations,
-      ).toEqual([]);
-    });
-  }
+      await accessible(page);
+    }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.locator(".jn-entry").first()).toBeInViewport();
+  await expect(page.getByRole("region", { name: "On this day" })).toBeVisible();
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  // The editor takes the whole phone screen.
+  await expect
+    .poll(() =>
+      editor(page).evaluate((node) => {
+        const { left, top, width, height } = node.getBoundingClientRect();
+        return [left, top, width, height].map(Math.round);
+      }),
+    )
+    .toEqual([0, 0, 375, 812]);
+  await expect(
+    editor(page).getByRole("button", { name: "Save entry", exact: true }),
+  ).toBeInViewport();
+});

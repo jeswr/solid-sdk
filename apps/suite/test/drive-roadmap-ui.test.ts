@@ -44,6 +44,7 @@ vi.mock("../src/apps/drive/lib/sharing/adapter", async (original) => ({
   loadSharing: mocks.loadSharing,
 }));
 
+import { formatDay } from "@/lib/dates";
 import { DownloadDock } from "../src/apps/drive/components/download-dock";
 import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file-browser";
 import { ItemIcon } from "../src/apps/drive/components/item-icon";
@@ -305,7 +306,7 @@ describe("Custom Modified filter (DRV-04)", () => {
     const view = await mount(tree(dated));
     expect(order(view.host)).toEqual(["november.txt"]);
     expect(view.host.querySelector('.drv-chip[data-active="true"]')?.textContent).toBe(
-      "1 Nov 2026 – 30 Nov 2026",
+      `${formatDay("2026-11-01")} – ${formatDay("2026-11-30")}`,
     );
     expect(input(view.host, "Modified from").value).toBe("2026-11-01");
     expect(input(view.host, "Modified to").min).toBe("2026-11-01");
@@ -462,7 +463,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     });
     await press(row(view.host, items[1]), { key: "c", ctrlKey: true });
     expect(mocks.toast).toHaveBeenLastCalledWith("Copied 2 items", {
-      description: "Paste here to make a copy",
+      description: "Paste in any of your folders to make a copy",
     });
     expect(copiedDriveItems(drive.client).map((item) => item.name)).toEqual(["A.txt", "B.txt"]);
     const event = await paste(document.body);
@@ -475,7 +476,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
       [`${ROOT}A.txt`, `${ROOT}Copy%20of%20A.txt`],
       [`${ROOT}B.txt`, `${ROOT}Copy%20of%20B.txt`],
     ]);
-    expect(mocks.toast.success).toHaveBeenCalledWith("Created Copy of A.txt");
+    expect(mocks.toast.success).toHaveBeenCalledWith("Pasted 2 items");
     expect(drive.uploads.enqueue).not.toHaveBeenCalled();
   });
 
@@ -483,7 +484,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     const view = await mount(tree(items));
     await press(row(view.host), { key: "c", metaKey: true });
     expect(mocks.toast).toHaveBeenLastCalledWith("Copied A.txt", {
-      description: "Paste here to make a copy",
+      description: "Paste in any of your folders to make a copy",
     });
     clearCopiedDriveItems(drive.client);
     vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "text" } as Selection);
@@ -500,7 +501,7 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     expect(copiedDriveItems(drive.client)).toEqual([]);
   });
 
-  it("pastes only files copied from this folder and says what was left out", async () => {
+  it("pastes files and folders from anywhere in the storage and says what was left out", async () => {
     mocks.client.list.mockResolvedValue([]);
     mocks.client.copy.mockResolvedValue(undefined);
     const elsewhere: BrowserItem = { ...file("far.txt"), url: `${ROOT}Other/far.txt` };
@@ -510,16 +511,21 @@ describe("Keyboard and clipboard (DRV-05/06)", () => {
     await act(async () => {
       created = await actions.pasteCopies(mixed, ROOT);
     });
-    expect(created).toEqual([`${ROOT}Copy%20of%20A.txt`]);
-    expect(mocks.client.copy).toHaveBeenCalledTimes(1);
-    expect(mocks.toast).toHaveBeenLastCalledWith("2 items weren't pasted", {
-      description: "Paste makes a copy of files in the folder they were copied from.",
-    });
+    // Beside its source a copy says so; brought from elsewhere it keeps its name.
+    expect(created).toEqual([
+      `${ROOT}Copy%20of%20A.txt`,
+      `${ROOT}Copy%20of%20Docs/`,
+      `${ROOT}far.txt`,
+    ]);
+    // A folder can't go into itself, and nobody else's items are copied.
+    mocks.client.copy.mockClear();
+    const foreign: BrowserItem = { ...file("b.txt"), url: "https://bob.example/pod/b.txt" };
     await act(async () => {
-      created = await actions.pasteCopies([elsewhere], ROOT);
+      created = await actions.pasteCopies([folder("Docs"), foreign], `${ROOT}Docs/Inner/`);
     });
     expect(created).toEqual([]);
-    expect(mocks.toast).toHaveBeenLastCalledWith("1 item wasn't pasted", expect.anything());
+    expect(mocks.client.copy).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenLastCalledWith("2 items weren't pasted", expect.anything());
     // A copy that fails is reported by Make a copy and left out of the result.
     mocks.client.copy.mockRejectedValueOnce(new Error("offline"));
     await act(async () => {

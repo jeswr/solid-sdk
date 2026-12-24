@@ -54,6 +54,7 @@ export function normalizeLibrary(
     credits: credits(album.artists),
     trackIds: album.tracks,
     imageUrl: album.imageUrl,
+    year: album.year,
   }));
   const albumById = new Map(sourceAlbums.map((album) => [album.id, album]));
   const albumsByTrack = new Map<string, typeof sourceAlbums>();
@@ -107,6 +108,7 @@ export function normalizeLibrary(
       sourceUrl: track.sourceUrl,
       contentUrl: track.contentUrl,
       lyricsUrl: track.lyricsUrl,
+      genre: track.genre,
       durationSeconds:
         track.durationSeconds === undefined ? undefined : Math.floor(track.durationSeconds),
       ...optionalPosition("discNumber", track.strings(`${S}discNumber`)),
@@ -119,7 +121,7 @@ export function normalizeLibrary(
     for (const album of memberships.values()) {
       let group = albumMembers.get(album.id);
       if (!group) {
-        group = { ...album, imageUrl: undefined, trackIds: [], tracks: [] };
+        group = { ...album, imageUrl: undefined, year: undefined, trackIds: [], tracks: [] };
         albumMembers.set(album.id, group);
       }
       group.tracks.push({ ...normalized, albumId: album.id, albumTitle: album.title });
@@ -128,10 +130,14 @@ export function normalizeLibrary(
   });
   const albums = [...albumMembers.values()].flatMap((album) => {
     const artist = album.credits.map((credit) => credit.name).join(", ");
+    const extra = {
+      ...(album.year === undefined ? {} : { year: album.year }),
+      ...(album.imageUrl ? { imageUrl: album.imageUrl } : {}),
+    };
     return album.tracks.length
       ? groupAlbums(
           album.tracks.map((track) => ({ ...track, ...(artist ? { albumArtist: artist } : {}) })),
-        )
+        ).map((group) => ({ ...group, ...extra }))
       : [
           {
             id: album.id,
@@ -140,6 +146,7 @@ export function normalizeLibrary(
             compilation: false,
             tracks: [],
             durationSeconds: 0,
+            ...extra,
           },
         ];
   });

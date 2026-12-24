@@ -192,7 +192,7 @@ test("scenario 2: overdue count, Reschedule all, and all-day-first Today orderin
     return color;
   });
   await expect(overdue.locator(".tsk-count")).toHaveCSS("color", destructive);
-  await expect(page.locator(".tsk-date-subtitle")).toHaveText("Monday, 2 November");
+  await expect(page.locator(".tsk-date-subtitle")).toHaveText("Monday 2 November");
   await accessible(page);
   const rescheduleAll = page.getByRole("button", { name: "Reschedule all", exact: true });
   await rescheduleAll.focus();
@@ -209,7 +209,7 @@ test("scenario 2: overdue count, Reschedule all, and all-day-first Today orderin
   const today = page.getByRole("region", { name: "Today", exact: true });
   await expect(today.locator(".tsk-task-title")).toHaveText(["Yesterday all day", "Today at five"]);
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Rescheduled 1 tasks" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Moved to Mon 2 Nov" }),
   ).toBeVisible();
   await expect.poll(async () => (await readTask(page, overdueUrl)).allDay).toBe("2026-11-02");
   await accessible(page);
@@ -371,11 +371,12 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
       .getByRole("link", { name: "Home bill", exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
   await expect(nav.locator('a[href="/tasks/l/bills"]')).toHaveCount(1);
   await expect(nav.locator('a[href="/tasks/l/bills"] .tsk-count')).toHaveText("2");
-  if ((page.viewportSize()?.width ?? 1280) < 1024) await page.keyboard.press("Escape");
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Close tasks navigation", exact: true }).click();
   await accessible(page);
   await page
     .locator(".tsk-label-actions")

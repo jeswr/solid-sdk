@@ -142,6 +142,26 @@ async function setup(attachments: string[] = []) {
 }
 
 describe("attachment detail and row", () => {
+  it("removes a link at once and puts it back on Undo", async () => {
+    const { toast } = await import("@jeswr/suite-ui");
+    const link = "https://example.org/brief.pdf";
+    await setup([link]);
+    const attachments = () =>
+      Object.values(cache.getSnapshot().tasks)[0]?.items[0]?.task.attachments;
+    await click(button("Remove attachment brief.pdf"));
+    await settle();
+    expect(attachments()).toEqual([]);
+    const [message, options] = vi.mocked(toast.success).mock.calls.at(-1) as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    expect(message).toBe("Removed 'brief.pdf'");
+    for (let press = 0; press < 2; press++) {
+      await act(() => options.action.onClick());
+      await settle();
+      expect(attachments()).toEqual([link]);
+    }
+  });
   it("renders decoded names, full URLs, safe new-tab links and a paperclip count", async () => {
     const podLink = `${storage}drive/Project%20brief.pdf`;
     const external = "https://example.org/%E2%9C%93.txt?download=1#part";
@@ -195,6 +215,27 @@ describe("attachment detail and row", () => {
     expect((await store.readTask(item.url)).task.attachments).toEqual([]);
     expect(host.querySelector(".tsk-attachment-count")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+  });
+
+  // Focus used to wait for an animation frame. One that came before the render found neither the
+  // field nor the button, and a keyboard user was sent back to the top of the page.
+  it("keeps focus when an animation frame comes before the render", async () => {
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((frame) => {
+      frame(0);
+      return 0;
+    });
+    await setup();
+    await click(button("Add attachment"));
+    expect(document.activeElement).toBe(field());
+    await type("https://example.org/brief.pdf");
+    await submit();
+    await settle();
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    const remove = button("Remove attachment brief.pdf");
+    await act(() => remove.focus());
+    await click(remove);
+    await settle();
+    expect(document.activeElement).toBe(button("Add attachment"));
   });
 
   it.each([

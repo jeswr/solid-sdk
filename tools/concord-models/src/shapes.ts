@@ -14,7 +14,7 @@ const XSD = "http://www.w3.org/2001/XMLSchema#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const { namedNode, literal } = DataFactory;
 
-/** How SHACL grades advice. Concord's rules have no grade, which makes them all violations. */
+/** How SHACL grades advice. A rule with no grade is a must: breaking it is a violation. */
 const SEVERITY = { info: "Info", warning: "Warning" } as const;
 
 /** What the app adds to one property: its field name, and whether a link must be to the web. */
@@ -31,7 +31,7 @@ export interface FieldBinding {
   nested?: true | "typed";
   /** The nested thing is always of this narrower class, and it is that class's shape it has to fit. */
   kind?: string;
-  /** The rules on this property are advice: a file that breaks them is still read. */
+  /** This app takes the rules on this property as advice, though the release makes them musts. */
   severity?: keyof typeof SEVERITY;
   /** Older addresses of this property: read, never written. */
   also?: string[];

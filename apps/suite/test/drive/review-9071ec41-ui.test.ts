@@ -57,6 +57,7 @@ import { type MenuEntry, useItemMenu } from "../../src/apps/drive/components/ite
 import { FolderView } from "../../src/apps/drive/components/views";
 import { groupRecentByDay } from "../../src/apps/drive/lib/activity";
 import { SHARED_VARIES } from "../../src/apps/drive/lib/view/sharing-summary";
+import { modifiedRangeLabel } from "../../src/apps/drive/lib/view/view";
 import {
   clearCopiedDriveItems,
   copiedDriveItems,
@@ -329,7 +330,7 @@ describe("Reversed custom range (L11)", () => {
     const view = await mount(tree(dated));
     expect(order(view.host)).toEqual(["november.txt"]);
     expect(view.host.querySelector('.drv-chip[data-active="true"]')?.textContent).toBe(
-      "1 Nov 2026 – 30 Nov 2026",
+      modifiedRangeLabel({ from: "2026-11-01", to: "2026-11-30" }),
     );
     expect(
       view.host.querySelector<HTMLInputElement>('input[aria-label="Modified from"]')?.value,

@@ -55,6 +55,14 @@ export function useTasksOffline(session: PodSession) {
     },
     [accounts, offline],
   );
+  useEffect(() => {
+    const close = offline.open();
+    window.addEventListener("pagehide", offline.flushReads);
+    return () => {
+      window.removeEventListener("pagehide", offline.flushReads);
+      close();
+    };
+  }, [offline]);
   // Records whether Tasks changes are queued, so a purge drops replay state nothing needs.
   useEffect(() => {
     if (!shell || shell.account.webId !== session.webId) return;

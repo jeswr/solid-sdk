@@ -126,7 +126,7 @@ it("never attributes an undiscoverable foreign owner to Alice in Details or the 
   );
   expect(fact(view.host, "Owner")).toBe("Unknown");
   expect([...view.host.querySelectorAll(".drv-col-owner")].map((cell) => cell.textContent)).toEqual(
-    ["Owner", "Unknown", "Me"],
+    ["Owner", "Unknown", "You"],
   );
   await click(
     [...view.host.querySelectorAll("button")].find(
@@ -231,9 +231,9 @@ it("disables foreign Rename, Move and Trash in Starred, including keyboard and d
   expect(view.host.querySelector('[aria-label="Move to…"]')?.getAttribute("aria-disabled")).toBe(
     "true",
   );
-  expect(
-    view.host.querySelector('[aria-label="Move to trash"]')?.getAttribute("aria-disabled"),
-  ).toBe("true");
+  expect(view.host.querySelector('[aria-label="Delete"]')?.getAttribute("aria-disabled")).toBe(
+    "true",
+  );
   await key(row, "F2");
   expect(ui.dialog).toBeUndefined();
   await key(row, "m");
@@ -315,7 +315,7 @@ it("clears foreign owner labels on selection changes and ignores late discovery"
   const view = await mount(details(foreign));
   expect(fact(view.host, "Owner")).toBe("Unknown");
   await view.render(details(own));
-  expect(fact(view.host, "Owner")).toBe("Me");
+  expect(fact(view.host, "Owner")).toBe("You");
   await act(async () =>
     pending.resolve(
       new Response(null, {
@@ -323,7 +323,7 @@ it("clears foreign owner labels on selection changes and ignores late discovery"
       }),
     ),
   );
-  expect(fact(view.host, "Owner")).toBe("Me");
+  expect(fact(view.host, "Owner")).toBe("You");
   await click(
     [...view.host.querySelectorAll("button")].find(
       (button) => button.textContent === "Show technical details",

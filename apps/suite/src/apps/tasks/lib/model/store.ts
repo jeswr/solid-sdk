@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 
+import { createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
+import type { Quad } from "@rdfjs/types";
 import { Authorization } from "@solid/object";
+import { isomorphic } from "rdf-isomorphic";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { projectMoveData } from "../detail/task-data";
 import { TaskCommentStore } from "./comments";
@@ -27,6 +30,30 @@ const initializationOwner = `${NS.SCHEDULING}initializationOwner`;
 const cleanupResources = `${NS.SCHEDULING}cleanupResources`;
 const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 const deletionState = `${NS.SCHEDULING}deletionState`;
+/**
+ * Whether the tracker was only claimed since `mine` was read: a client that is setting it up saves
+ * it again to take its revision, which moves `dct:modified` and says nothing new.
+ */
+function onlyClaimed(mine: Resource, latest: Resource): boolean {
+  const [before, after] = [mine, latest].map((resource) => {
+    const dataset = new Store([...resource.dataset]);
+    const tracker = node(`${mine.url}#this`, dataset);
+    const claimed = tracker.date(`${NS.DCT}modified`)?.getTime();
+    // A tracker being cleaned up is on its way out, whatever it says.
+    const leaving = tracker.text(initializationState) === "cleanup";
+    for (const kept of [initializationState, initializationOwner, `${NS.DCT}modified`])
+      tracker.clear(kept);
+    return { claimed, leaving, quads: [...dataset] };
+  }) as [Claim, Claim];
+  return (
+    !after.leaving && before.claimed !== after.claimed && isomorphic(before.quads, after.quads)
+  );
+}
+interface Claim {
+  claimed: number | undefined;
+  leaving: boolean;
+  quads: Quad[];
+}
 interface ProjectCleanup {
   resource: Resource;
   resources: Pick<Resource, "url" | "etag">[];
@@ -61,7 +88,7 @@ export interface StoreOptions {
    * privacy across its descendants or remove deliberate grants on other projects.
    * Return true only when confirmed; unreadable/unsupported policy fails closed.
    */
-  ensurePrivateTasksAccess?: (url: string, owner: string) => Promise<boolean>;
+  ensurePrivateTasksAccess?: PrivateIndexAccess;
   /** Required for registration; verify/establish effective owner-only ACL/ACP access. */
   ensurePrivateIndexAccess?: PrivateIndexAccess;
 }
@@ -168,13 +195,15 @@ export class TaskStore {
     if (this.options.typeIndex === false) return;
     await this.index.register(this.registrations(stateStore));
   }
-  private async protectTasks(url?: string): Promise<void> {
+  private async protectTasks(url?: string, sweep?: OwnerOnlySweep): Promise<void> {
     const verify = this.options.ensurePrivateTasksAccess;
     if (!verify) throw new TypeError("A Tasks ACL/ACP access verifier is required.");
     const target = url ?? new URL("tasks/", this.options.storage).href;
     // Only an empty app root may be created before protection is established.
     if (url === undefined) await this.io.container(target);
-    if ((await verify(target, this.options.webId)) !== true) throw new ModelError(403, target);
+    const { webId } = this.options;
+    const confirmed = await (sweep ? verify(target, webId, sweep) : verify(target, webId));
+    if (confirmed !== true) throw new ModelError(403, target);
   }
   /**
    * Reopen an Inbox whose creation finished, with reads and access checks alone. Only a tracker
@@ -184,10 +213,12 @@ export class TaskStore {
   private async openInbox(): Promise<StoredProject | undefined> {
     const url = `${this.projects}inbox.ttl`;
     const stateStore = `${this.projects}inbox/`;
+    // One observation that writes nothing: creating, adopting or repairing checks again without it.
+    const sweep = createOwnerOnlySweep();
     const registering =
       this.options.typeIndex === false
         ? Promise.resolve(true)
-        : this.index.registered(this.registrations(stateStore));
+        : this.index.registered(this.registrations(stateStore), sweep);
     registering.catch(() => {});
     const [existing, members] = await Promise.all([
       this.io.optional(url),
@@ -205,8 +236,10 @@ export class TaskStore {
       return undefined;
     const root = new URL("tasks/", this.options.storage).href;
     // Every policy is confirmed before the Inbox is returned; the first refusal is reported.
+    // Tasks are written into the stateStore next, so its check is a whole walk of its
+    // own, sharing nothing with the others.
     for (const check of await readEach([root, this.projects, url, stateStore], (target) =>
-      this.protectTasks(target),
+      this.protectTasks(target, target === stateStore ? createOwnerOnlySweep() : sweep),
     ))
       if (check.status === "rejected") throw check.reason;
     return (await registering) ? { ...existing, tracker } : undefined;
@@ -222,6 +255,10 @@ export class TaskStore {
     const url = `${this.projects}inbox.ttl`;
     for (let attempt = 0; ; attempt++) {
       try {
+        // The client that won may have finished meanwhile: claiming its Inbox again would only
+        // take the revision it holds away from it.
+        const ready = attempt > 0 ? await this.openInbox() : undefined;
+        if (ready) return ready;
         const existing = await this.io.optional(url);
         if (existing) {
           await this.protectTasks(url);
@@ -438,13 +475,25 @@ export class TaskStore {
   ): Promise<StoredProject> {
     if (node(project.tracker.id, project.dataset).text(deletionState) === "pending")
       throw new ModelError(412, project.url, project.etag);
-    const dataset = new Store([...project.dataset]);
-    const tracker = new TaskTracker(`${project.url}#this`, dataset, DataFactory);
-    change(tracker);
-    requireTitle(tracker.title);
-    tracker.modified = this.now();
-    const resource = await this.io.write(project.url, dataset, { etag: project.etag });
-    return { ...resource, tracker };
+    const save = async (current: Resource): Promise<StoredProject> => {
+      const dataset = new Store([...current.dataset]);
+      const tracker = new TaskTracker(`${project.url}#this`, dataset, DataFactory);
+      change(tracker);
+      requireTitle(tracker.title);
+      tracker.modified = this.now();
+      const resource = await this.io.write(project.url, dataset, { etag: current.etag });
+      return { ...resource, tracker };
+    };
+    try {
+      return await save(project);
+    } catch (error) {
+      if (!(error instanceof ModelError && error.status === 412)) throw error;
+      // Another tab opening a new pod for the first time claims the same Inbox, which moves its
+      // revision without changing what it says. That is not somebody else's edit.
+      const latest = await this.io.optional(project.url);
+      if (!latest || !onlyClaimed(project, latest)) throw error;
+      return await save(latest);
+    }
   }
   async readTask(url: string): Promise<StoredTask> {
     const resource = await this.io.read(documentUrl(url));

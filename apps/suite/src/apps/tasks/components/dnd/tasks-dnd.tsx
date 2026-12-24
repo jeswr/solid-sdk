@@ -39,11 +39,11 @@ import {
   cancelMessage,
   dropMessage,
   failedMessage,
+  moveToast,
   movingMessage,
   overMessage,
   pickupMessage,
   projectNames,
-  sectionToast,
 } from "../../lib/dnd/announce";
 import { dropPriority, placementFor, sameContainer } from "../../lib/dnd/placement";
 import { planDrop, sortedTarget, visibleTasks } from "../../lib/dnd/plan";
@@ -349,7 +349,7 @@ export function TasksDnd({ children }: { children: ReactNode }) {
           });
           void applyDropPlan(next, tasks, replan, retried).then((written) => {
             setStatus(written ? message : failedMessage(task));
-            const moved = written && sectionToast(next, names);
+            const moved = written && moveToast(next, names);
             if (moved) toast.success(moved);
           });
         }}

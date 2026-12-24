@@ -1,14 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  expiryStatus,
-  filterItems,
-  groupItems,
-  ITEM_KINDS,
-  KIND_LABELS,
-  sortItems,
+  type CredentialCheck,
   type WalletRecord,
   WalletUnsupportedError,
 } from "@jeswr/solid-wallet";
@@ -18,42 +14,75 @@ import {
   ErrorState,
   IconButton,
   Input,
-  Label,
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
-import { FileCheck2, FileText, Plus, Star } from "lucide-react";
-import { useEffect, useId, useState } from "react";
-import { formatDay } from "@/lib/dates";
+import { ChevronRight, Plus, ScanBarcode, Search, Star, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import {
+  CARD_TYPES,
+  type CardGroup,
+  cardType,
+  GROUP_LABELS,
+  groupCounts,
+  issuerText,
+  numberTail,
+  orderCards,
+  searchCards,
+} from "../lib/card-types";
+import { expiryAlert, expiryText } from "../lib/dates";
+import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
+import { CardFace, CardIcon, cardColour } from "./card-face";
 import { ItemDetail } from "./item-detail";
 import { ItemForm } from "./item-form";
+import { ShowMode } from "./show-mode";
+import { cardRef, useOpenCard } from "./use-open-card";
 import { WalletUnsupported } from "./wallet-unsupported";
 
-/** A credential's expiry is its own unverified claim until a detail view checks it. */
-const claimed = (item: WalletRecord) => !!item.credential || item.kind === "verifiable-credential";
+/** Until a credential is checked, its dates are only what it says about itself. */
+const claimed = (item: WalletRecord) => !!item.credential;
+const expiryLine = (item: WalletRecord, now: Date) => {
+  const text = expiryText(item, now);
+  return text && claimed(item)
+    ? text.replace(/^Expire[sd]/, (word) => `Says it ${word.toLowerCase()}`)
+    : text;
+};
+const STARTERS = ["passport", "driving-licence", "insurance", "health", "membership", "loyalty"];
+
 export function WalletHome() {
   const { state, session, snapshot } = useWallet();
   const connection = useConnectionState();
-  const controls = useId();
+  const selection = useOpenCard();
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("all");
-  const [selected, setSelected] = useState<string>();
-  const [form, setForm] = useState<{ mode: "manual" | "credential"; item?: WalletRecord }>();
+  const [group, setGroup] = useState<CardGroup | "all">("all");
+  const [checks, setChecks] = useState<Record<string, CredentialCheck["state"]>>({});
   const [undo, setUndo] = useState<{ run: () => void; token: number }>();
-  const today = new Date();
-  const matches = filterItems(snapshot.items, query, kind);
-  const expiring = sortItems(
-    snapshot.items.filter((item) => expiryStatus(item, today) === "expiring-soon"),
-    "expiry",
-  );
-  const detail = snapshot.items.find((item) => item.url === selected);
+  const now = new Date();
+  const { items } = snapshot;
+  const groups = groupCounts(items);
+  const active = groups.some((entry) => entry.group === group) ? group : "all";
+  const matches = orderCards(searchCards(items, query, active));
+  const alerts = items
+    .filter((item) => expiryAlert(item, now))
+    .sort((a, b) => Number(a.expires) - Number(b.expires));
+  const detail = items.find((item) => cardRef(item) === selection.ref);
+  const { view } = selection;
+  // The form keeps the card as it was when opened: a change from elsewhere must meet a conflict on
+  // saving, not be overwritten, and a card deleted elsewhere must not take what was typed with it.
+  const editing = useRef<WalletRecord>(undefined);
+  editing.current = view === "edit" ? (editing.current ?? detail) : undefined;
+  const adding = view === "new" ? CARD_TYPES.find((type) => type.id === selection.type) : undefined;
   const online = connection === "online" || session.mode === "demo";
+  const focusCard = (item: WalletRecord) => () =>
+    [...document.querySelectorAll<HTMLElement>("[data-card]")]
+      .find((element) => element.dataset.card === cardRef(item))
+      ?.focus();
   function remove(item: WalletRecord) {
     const run = state.remove(item);
     setUndo({ run, token: state.getSnapshot().undo?.token ?? 0 });
-    setSelected(undefined);
+    selection.close();
   }
   useEffect(() => {
     if (!undo || undo.token !== snapshot.undo?.token) return;
@@ -81,100 +110,84 @@ export function WalletHome() {
     document.addEventListener("keydown", handleUndo, true);
     return () => document.removeEventListener("keydown", handleUndo, true);
   }, [undo, snapshot.undo?.token]);
+  const ready = snapshot.phase === "ready" || items.length > 0;
   return (
     <>
       <header className="wallet-header">
-        <div>
-          <p className="wallet-eyebrow">DOCUMENTS & CREDENTIALS</p>
-          <AppHeading>Your wallet</AppHeading>
-          <p className="wallet-muted">Important things, close at hand.</p>
-        </div>
-        <div className="wallet-actions">
-          <Button
-            variant="outline"
-            onClick={() => setForm({ mode: "credential" })}
-            disabled={!online}
-          >
-            <FileText size={17} aria-hidden="true" /> Add credential
-          </Button>
-          <Button onClick={() => setForm({ mode: "manual" })} disabled={!online}>
-            <Plus size={17} aria-hidden="true" /> Add document
-          </Button>
-        </div>
+        <AppHeading>Wallet</AppHeading>
+        {items.length > 0 && (
+          <div className="wallet-search">
+            <Search size={18} aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="Search your cards"
+              placeholder="Search your cards"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+        )}
+        <Button onClick={() => selection.open({ view: "new" })} disabled={!online}>
+          <Plus aria-hidden="true" /> Add
+        </Button>
       </header>
-      {session.mode === "demo" && (
-        <p className="wallet-notice">
-          Demo wallet · fictional documents for Alice Wilder. The demo credential is signed with a
-          throwaway key.
-        </p>
-      )}
       {!online && (
         <p role="status" className="wallet-notice">
-          You're offline. Loaded details remain available. Reconnect before saving or deleting
-          documents.
+          You're offline. The cards you see still open. Reconnect to add, change or delete one.
         </p>
       )}
       {!!snapshot.skippedRecords && (
         <p role="status" className="wallet-notice">
-          {snapshot.skippedRecords} unreadable{" "}
-          {snapshot.skippedRecords === 1 ? "document" : "documents"} skipped. Other documents are
-          shown below.
+          {snapshot.skippedRecords === 1
+            ? "1 card couldn't be read and isn't shown."
+            : `${snapshot.skippedRecords} cards couldn't be read and aren't shown.`}
         </p>
       )}
-      <div className="wallet-stat">
-        <FileCheck2 aria-hidden="true" size={24} />
-        <div>
-          <strong>
-            {snapshot.items.length} {snapshot.items.length === 1 ? "document" : "documents"}
-          </strong>
-          <p>Stored in your pod. Private access checked before saving.</p>
-        </div>
-      </div>
-      {expiring.length > 0 && (
-        <section aria-label="Expiring soon" className="wallet-expiring">
-          <h2>Expiring soon</h2>
-          <p>Check these before your next trip or renewal.</p>
-          <div className="wallet-expiry-items">
-            {expiring.map((item) => (
-              <Button key={item.url} variant="outline" onClick={() => setSelected(item.url)}>
-                {item.name} · {claimed(item) ? "claims to expire " : ""}
-                {item.expires && formatDay(item.expires.toISOString().slice(0, 10))}
-              </Button>
+      {selection.ref && !detail && snapshot.phase === "ready" && snapshot.busy.length === 0 && (
+        <p role="status" className="wallet-notice">
+          That card is no longer in your wallet.
+        </p>
+      )}
+      {alerts.length > 0 && (
+        <section aria-label="Expiring soon" className="wallet-alerts">
+          <TriangleAlert size={20} aria-hidden="true" />
+          <ul>
+            {alerts.map((item) => (
+              <li key={item.url}>
+                <button
+                  type="button"
+                  data-slot="wallet"
+                  onClick={() => selection.open({ view: "card", card: item })}
+                >
+                  <span>
+                    <b>{item.name}</b>{" "}
+                    {expiryLine(item, now)?.replace(/^\p{Lu}/u, (letter) => letter.toLowerCase())}
+                  </span>
+                  <ChevronRight size={18} aria-hidden="true" />
+                </button>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       )}
-      <div className="wallet-toolbar">
-        <div>
-          <Label htmlFor={`${controls}-search`}>Search wallet</Label>
-          <Input
-            id={`${controls}-search`}
-            type="search"
-            placeholder="Name, number, issuer or tag"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
-        <div>
-          <Label htmlFor={`${controls}-kind`}>Filter by kind</Label>
-          <select
-            id={`${controls}-kind`}
-            className="wallet-select"
-            value={kind}
-            onChange={(event) => setKind(event.target.value)}
-          >
-            <option value="all">All kinds</option>
-            {ITEM_KINDS.map((value) => (
-              <option key={value} value={value}>
-                {KIND_LABELS[value]}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-      {snapshot.phase === "loading" ? (
-        <LoadingSkeleton preset="grid" label="Loading wallet documents" />
-      ) : snapshot.phase === "error" && snapshot.error instanceof WalletUnsupportedError ? (
+      {groups.length > 1 && (
+        <fieldset className="wallet-chips">
+          <legend className="wallet-sr">Show</legend>
+          {[{ group: "all" as const, count: items.length }, ...groups].map((entry) => (
+            <button
+              key={entry.group}
+              type="button"
+              className="wallet-chip"
+              data-slot="wallet"
+              aria-pressed={active === entry.group}
+              onClick={() => setGroup(entry.group)}
+            >
+              {entry.group === "all" ? "All" : GROUP_LABELS[entry.group]} <span>{entry.count}</span>
+            </button>
+          ))}
+        </fieldset>
+      )}
+      {snapshot.phase === "error" && snapshot.error instanceof WalletUnsupportedError ? (
         <WalletUnsupported />
       ) : snapshot.phase === "error" ? (
         <ErrorState
@@ -186,121 +199,144 @@ export function WalletHome() {
           }}
         >
           <p>
-            Couldn't read all your documents or confirm private access. Check Wallet permissions and
-            try again.
+            Couldn't read all your cards or confirm private access. Check Wallet permissions and try
+            again.
           </p>
         </ErrorState>
+      ) : !ready ? (
+        <LoadingSkeleton preset="grid" label="Opening your cards" />
+      ) : items.length === 0 ? (
+        <section className="wallet-empty" aria-label="Get started">
+          <h2>Keep the cards you'd hate to be without</h2>
+          <p>
+            Add a card once and its number, dates and a photo are here when a desk, a door or a form
+            asks for them. Only you can see them.
+          </p>
+          <ul className="wallet-picker">
+            {CARD_TYPES.filter((type) => STARTERS.includes(type.id)).map((type) => (
+              <li key={type.id}>
+                <button
+                  type="button"
+                  data-slot="wallet"
+                  style={cardColour(type)}
+                  disabled={!online}
+                  onClick={() => selection.open({ view: "new", type: type.id })}
+                >
+                  <span className="wallet-picker-icon">
+                    <CardIcon type={type} size={22} />
+                  </span>
+                  <span>
+                    <b>{type.label}</b>
+                    <small>{type.hint}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : matches.length === 0 ? (
         <EmptyState
-          variant={snapshot.items.length ? "filtered-empty" : "first-use"}
-          title={
-            snapshot.items.length ? "No matching documents" : "Your important documents belong here"
-          }
-          body={
-            snapshot.items.length
-              ? "Try a different name, number or kind."
-              : "Add an ID, an insurance card or a credential to get started."
-          }
+          variant="filtered-empty"
+          headingLevel={2}
+          title="No cards match"
+          body="Try a name, a number or who issued it."
           onClearFilters={() => {
             setQuery("");
-            setKind("all");
+            setGroup("all");
           }}
-          primaryAction={
-            snapshot.items.length ? undefined : (
-              <Button onClick={() => setForm({ mode: "manual" })} disabled={!online}>
-                Add your first document
-              </Button>
-            )
-          }
         />
       ) : (
-        <div className="wallet-groups">
-          {groupItems(matches).map((group) => (
-            <section key={group.kind} aria-label={KIND_LABELS[group.kind]}>
-              <h2>
-                {KIND_LABELS[group.kind]} <span className="wallet-muted">{group.items.length}</span>
-              </h2>
-              <div className="wallet-grid">
-                {group.items.map((item) => {
-                  const status = expiryStatus(item, today);
-                  const busy = snapshot.busy.includes(item.url);
-                  return (
-                    <article className="wallet-card" key={item.url}>
-                      <div className="wallet-card-top">
-                        <span className="wallet-card-icon">
-                          <FileText size={24} aria-hidden="true" />
-                        </span>
-                        <IconButton
-                          label={
-                            item.favourite
-                              ? `Remove ${item.name} from favourites`
-                              : `Favourite ${item.name}`
-                          }
-                          variant="ghost"
-                          disabled={busy || !online}
-                          onClick={() => {
-                            void state
-                              .save(
-                                { ...item, favourite: !item.favourite, modified: new Date() },
-                                item,
-                              )
-                              .catch(() => {});
-                          }}
-                        >
-                          <Star
-                            size={18}
-                            aria-hidden="true"
-                            fill={item.favourite ? "currentColor" : "none"}
-                          />
-                        </IconButton>
-                      </div>
-                      <h3>
-                        <button
-                          type="button"
-                          className="wallet-card-open"
-                          onClick={() => setSelected(item.url)}
-                        >
-                          {item.name}
-                        </button>
-                      </h3>
-                      <p className="wallet-muted">{item.issuerName ?? "Personal document"}</p>
-                      <p>{item.identifier ? `•••• ${item.identifier.slice(-4)}` : ""}</p>
-                      <div className="wallet-card-bottom">
-                        <span data-expiry={status}>
-                          {claimed(item)
-                            ? item.expires
-                              ? `Expires ${formatDay(item.expires.toISOString().slice(0, 10))}`
-                              : "No expiry date"
-                            : status === "expiring-soon"
-                              ? "Expiring soon"
-                              : status === "no-expiry"
-                                ? "No expiry date"
-                                : status === "expired"
-                                  ? "Expired"
-                                  : "Valid"}
-                        </span>
-                        <span>
-                          {busy
-                            ? "Saving…"
-                            : claimed(item)
-                              ? "Unverified claims"
-                              : item.expires && formatDay(item.expires.toISOString().slice(0, 10))}
-                        </span>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+        <div className="wallet-grid">
+          {matches.map((item) => {
+            const type = cardType(item);
+            const busy = snapshot.busy.includes(item.url);
+            const tail = numberTail(item.identifier);
+            const issuer = issuerText(item.issuerName);
+            const checked = item.credential && checks[item.credential];
+            return (
+              <article className="wallet-card" key={item.url}>
+                <CardFace
+                  type={type}
+                  size="list"
+                  corner={
+                    <IconButton
+                      label={
+                        item.favourite
+                          ? `Remove ${item.name} from favourites`
+                          : `Add ${item.name} to favourites`
+                      }
+                      variant="ghost"
+                      aria-pressed={!!item.favourite}
+                      disabled={busy || !online}
+                      onClick={() => {
+                        void state
+                          .save({ ...item, favourite: !item.favourite, modified: new Date() }, item)
+                          .catch(() => {});
+                      }}
+                    >
+                      <Star
+                        size={18}
+                        aria-hidden="true"
+                        fill={item.favourite ? "currentColor" : "none"}
+                      />
+                    </IconButton>
+                  }
+                >
+                  <h2>
+                    <button
+                      type="button"
+                      className="wallet-card-open"
+                      data-slot="wallet"
+                      data-card={cardRef(item)}
+                      disabled={item.url.startsWith("pending:")}
+                      onClick={() => selection.open({ view: "card", card: item })}
+                    >
+                      {item.name}
+                    </button>
+                  </h2>
+                  <p>
+                    {issuer !== item.name && issuer}
+                    {tail && (
+                      <span className="wallet-tail">
+                        {issuer && issuer !== item.name ? " · ends " : "Ends "}
+                        {tail}
+                      </span>
+                    )}
+                  </p>
+                  <div className="wallet-face-bottom">
+                    <span data-alert={expiryAlert(item, now)}>
+                      {busy
+                        ? "Saving…"
+                        : claimed(item)
+                          ? checked
+                            ? verdict(checked).brief
+                            : "Open to check"
+                          : expiryText(item, now)}
+                    </span>
+                    {type.scannable && item.identifier && (
+                      <button
+                        type="button"
+                        className="wallet-scan"
+                        data-slot="wallet"
+                        aria-label={`Show the barcode for ${item.name}`}
+                        onClick={() => selection.open({ view: "show", card: item })}
+                      >
+                        <ScanBarcode size={18} aria-hidden="true" /> Show
+                      </button>
+                    )}
+                  </div>
+                </CardFace>
+              </article>
+            );
+          })}
         </div>
       )}
-      <div role="status" aria-live="polite" className="wallet-save-status">
+      <div role="status" aria-live="polite" className="wallet-sr">
         {snapshot.busy.length ? "Saving changes to your pod…" : ""}
       </div>
       {snapshot.undo && undo?.token === snapshot.undo.token && (
         <div role="status" className="wallet-undo">
-          <span>Document deleted</span>
+          <span>{snapshot.undo.item.name} deleted</span>
           <Button
             size="sm"
             aria-keyshortcuts="Control+Z Meta+Z"
@@ -312,25 +348,39 @@ export function WalletHome() {
           >
             Undo
           </Button>
-          <span className="wallet-muted">Ctrl/⌘ Z</span>
         </div>
       )}
-      {detail && (
-        <ItemDetail
+      {view === "new" || editing.current ? (
+        <ItemForm
+          key={editing.current?.url ?? adding?.id ?? "new"}
+          item={editing.current}
+          type={adding}
+          close={selection.close}
+        />
+      ) : view === "show" && detail ? (
+        <ShowMode
           key={detail.url}
           item={detail}
-          close={() => setSelected(undefined)}
-          edit={() => {
-            setForm({ mode: "manual", item: detail });
-            setSelected(undefined);
-          }}
-          remove={() => {
-            if (online) remove(detail);
-          }}
+          close={selection.close}
+          focusCard={focusCard(detail)}
         />
-      )}
-      {form && (
-        <ItemForm key={form.item?.url ?? form.mode} {...form} close={() => setForm(undefined)} />
+      ) : (
+        detail && (
+          <ItemDetail
+            key={detail.url}
+            item={detail}
+            close={selection.close}
+            edit={() => selection.open({ view: "edit", card: detail })}
+            show={() => selection.open({ view: "show", card: detail })}
+            onChecked={(result) =>
+              setChecks((known) => ({ ...known, [detail.credential as string]: result }))
+            }
+            focusCard={focusCard(detail)}
+            remove={() => {
+              if (online) remove(detail);
+            }}
+          />
+        )
       )}
     </>
   );

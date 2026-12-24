@@ -168,7 +168,9 @@ it("keeps workout summaries visible with a route error and allows retrying the r
   fail = true;
   const view = await mount(h(HealthProvider, { session, children: h(WorkoutsView) }));
   await eventually(() =>
-    expect(view.host.querySelector(".hlt-workout-row")?.textContent).toContain("Not recorded"),
+    expect(view.host.querySelector(".hlt-workout")?.textContent).toContain(
+      "The route couldn't be loaded.",
+    ),
   );
   await view.render(
     h(HealthProvider, {

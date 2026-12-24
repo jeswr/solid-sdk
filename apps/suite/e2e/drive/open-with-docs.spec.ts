@@ -69,7 +69,7 @@ test("Open with › Docs converts notes.md into a new document and keeps the ori
   await row(page, "notes.md").focus();
   await page.keyboard.press("Enter");
   const preview = page.getByRole("dialog", { name: "notes.md", exact: true });
-  await expect(preview.locator(".drv-preview-text")).toContainText("# Notes");
+  await expect(preview.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
 });
 
 test("the preview's Open with Docs button converts the previewed file", async ({ page }) => {
@@ -119,20 +119,22 @@ for (const extension of ["html", "htm", "txt", "docx"]) {
 
 test("a Docs document opens in the Docs editor instead of the preview", async ({ page }) => {
   const launch = `${POD}docs/launch.ttl`;
+  // Drive lists another app's document by its title, not its file name.
+  const title = "Launch plan";
   await page.goto(`/drive/f/${encodeRef(`${POD}docs/`)}`);
-  await expect(row(page, "launch.ttl")).toBeVisible();
+  await expect(row(page, title)).toBeVisible();
   // Open with › Docs opens it too, without making a copy.
-  await (await openWithMenu(page, "launch.ttl")).click();
+  await (await openWithMenu(page, title)).click();
   await expect(page).toHaveURL(`/docs/d/${encodeRef(launch)}`);
   await page.goBack();
-  await expect(row(page, "launch.ttl")).toBeVisible();
-  await row(page, "launch.ttl").focus();
+  await expect(row(page, title)).toBeVisible();
+  await row(page, title).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/docs/d/${encodeRef(launch)}`);
-  await expect(page.getByRole("dialog", { name: "launch.ttl", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: title, exact: true })).toHaveCount(0);
   await page.goBack();
-  await expect(row(page, "launch.ttl")).toBeVisible();
-  await row(page, "launch.ttl").dblclick();
+  await expect(row(page, title)).toBeVisible();
+  await row(page, title).dblclick();
   await expect(page).toHaveURL(`/docs/d/${encodeRef(launch)}`);
 });
 

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -15,79 +15,79 @@ import {
   PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
-  Toolbar,
   toast,
 } from "@jeswr/suite-ui";
 import { EditorContent, useEditor } from "@tiptap/react";
 import {
   Archive,
   ArchiveRestore,
-  Bold,
-  Heading,
-  ImagePlus,
-  Italic,
-  Link as LinkIcon,
-  List,
-  ListTodo,
   MoreHorizontal,
   Pin,
   PinOff,
   Share2,
   Trash2,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ImageUpload } from "@/apps/docs/components/image-upload";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
 import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
+import { formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
 import { notesMediaContainer } from "../lib/images";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
 import { queueErrorMessage } from "../lib/offline/change-queue";
+import { reminderInput } from "../lib/reminders/dates";
 import { checklistItems } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
+import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
-import { ColourPicker, LabelChips, LabelPicker } from "./controls";
+import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
 import { NoteDocsActions } from "./note-docs-actions";
+import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
 import { hasOpenItems, SendToTasksDialog } from "./send-to-tasks";
 import { ShareNote } from "./share-note";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
-const ago = new Intl.RelativeTimeFormat("en");
+const ago = new Intl.RelativeTimeFormat();
+const WEEK = 7 * 24 * 60;
 
 export function NoteDialog({ note }: { note: StoredNote }) {
   const {
     store,
-    refresh,
+    commit,
+    create,
     session,
     prefs,
+    updatePrefs,
     pin,
     colour,
     closeNote,
     opener,
-    move,
     mutations,
     refreshSharing,
     reportError,
     offlineChanges,
   } = useNotesContext();
+  const { moveWithUndo } = useMoveWithUndo();
   const connection = useConnectionState();
   const { draft, change, flush, resolve, accept, status, modified, viewOnly } = useNoteDraft(
     note,
     store,
-    refresh,
+    (saved) => commit(undefined, saved),
     getPendingDrafts(session.webId),
   );
-  const [, selectionChanged] = useState(0);
   const [busy, setBusy] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -95,6 +95,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const moreButton = useRef<HTMLButtonElement>(null);
   const actionPending = useRef(false);
   const [sharing, setSharing] = useState<StoredNote>();
+  const [deleting, setDeleting] = useState(false);
+  /** What a checklist move did, for screen readers. */
+  const [announcement, announce] = useState("");
   const [sendingTasks, setSendingTasks] = useState(false);
   const checklist = useMemo(() => checklistItems(draft.body), [draft.body]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
@@ -104,19 +107,35 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const [url, setUrl] = useState("");
   const [linkError, setLinkError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const titleInput = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLTextAreaElement>(null);
   const trashed = note.location === "trashed";
   const readOnly = trashed || busy || !!viewOnly || historyOpen;
   const canRestore = useRef(false);
   canRestore.current = !trashed && !viewOnly;
   const handler = useRef(change);
   handler.current = change;
+  const ticked = useRef({ shown: !!prefs.showTicked, show: (_shown: boolean) => {} });
+  ticked.current = {
+    shown: !!prefs.showTicked,
+    show: (shown) => updatePrefs((value) => ({ ...value, showTicked: shown })),
+  };
   const editor = useEditor(
     {
       immediatelyRender: false,
-      extensions: notesExtensions(session.fetch, session.storageUrl).map((extension) =>
-        extension.name === "chip" ? suiteChipExtension() : extension,
-      ),
+      extensions: [
+        ...notesExtensions(session.fetch, session.storageUrl).map((extension) =>
+          extension.name === "chip"
+            ? suiteChipExtension()
+            : extension.name === "taskItem"
+              ? NotesTaskItem.configure({ nested: true })
+              : extension,
+        ),
+        ChecklistTools.configure({
+          shown: () => ticked.current.shown,
+          onShow: (shown) => ticked.current.show(shown),
+          announce,
+        }),
+      ],
       content: draft.body,
       editable: !readOnly,
       editorProps: {
@@ -133,7 +152,6 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           spellcheck: "true",
         },
       },
-      onSelectionUpdate: () => selectionChanged((value) => value + 1),
       onUpdate: ({ editor }) => {
         if (!actionPending.current && !readOnly) handler.current({ body: editor.getHTML() });
       },
@@ -171,12 +189,25 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   }, [editor, readOnly]);
   useEffect(() => {
     if (editor && draft.body !== editor.getHTML())
-      editor.commands.setContent(draft.body, { emitUpdate: false });
+      // Someone else's text, or a restored version, is not this person's step to undo.
+      editor
+        .chain()
+        .setMeta("addToHistory", false)
+        .setContent(draft.body, { emitUpdate: false })
+        .run();
   }, [draft.body, editor]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+  // The title grows with its text, so a long one is never cut off.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text
+  useLayoutEffect(() => {
+    const element = titleInput.current;
+    if (!element) return;
+    element.style.height = "auto";
+    if (element.scrollHeight) element.style.height = `${element.scrollHeight}px`;
+  }, [draft.title]);
   const lock = () => {
     if (image || actionPending.current) return false;
     actionPending.current = true;
@@ -220,11 +251,12 @@ export function NoteDialog({ note }: { note: StoredNote }) {
    * Offline, a move waits on this device. The open draft is already kept here and is saved
    * first on reconnect; the move follows it (see lib/offline/change-queue.ts).
    */
-  const relocate = (
-    action: "archive" | "unarchive" | "trash" | "restore",
-    work: (saved: StoredNote) => Promise<unknown>,
-  ) => {
-    if (connection === "online") return act(work);
+  const relocate = (action: NoteMove) => {
+    if (connection === "online")
+      return act(async (saved) => {
+        await moveWithUndo(saved, action);
+        closeNote();
+      });
     if (!lock()) return;
     try {
       offlineChanges.queue([getPendingDrafts(session.webId).get(note.url)?.note ?? note], {
@@ -300,84 +332,20 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         ? ago.format(-age, "minute")
         : age < 1440
           ? ago.format(-Math.floor(age / 60), "hour")
-          : ago.format(-Math.floor(age / 1440), "day");
-  const actions = editor
-    ? [
-        {
-          id: "bold",
-          label: "Bold",
-          icon: <Bold size={16} />,
-          onSelect: () => {
-            editor.chain().focus().toggleBold().run();
-          },
-        },
-        {
-          id: "italic",
-          label: "Italic",
-          icon: <Italic size={16} />,
-          onSelect: () => {
-            editor.chain().focus().toggleItalic().run();
-          },
-        },
-        {
-          id: "heading",
-          label: "Heading",
-          icon: <Heading size={16} />,
-          onSelect: () => {
-            editor.chain().focus().toggleHeading({ level: 2 }).run();
-          },
-        },
-        {
-          id: "bullets",
-          label: "Bullet list",
-          icon: <List size={16} />,
-          onSelect: () => {
-            editor.chain().focus().toggleBulletList().run();
-          },
-        },
-        {
-          id: "checklist",
-          label: "Checklist",
-          icon: <ListTodo size={16} />,
-          onSelect: () => {
-            editor.chain().focus().toggleTaskList().run();
-          },
-        },
-        {
-          id: "image",
-          label: "Add image",
-          icon: <ImagePlus size={16} />,
-          onSelect: () => imageInput.current?.click(),
-        },
-        ...(editor.isActive("image")
-          ? [
-              {
-                id: "image-alt",
-                label: "Edit alt text",
-                icon: <ImagePlus size={16} />,
-                onSelect: () => setImage({ file: null }),
-              },
-              {
-                id: "image-remove",
-                label: "Remove image",
-                icon: <Trash2 size={16} />,
-                onSelect: () => {
-                  editor.chain().focus().deleteSelection().run();
-                },
-              },
-            ]
-          : []),
-        {
-          id: "link",
-          label: "Link",
-          icon: <LinkIcon size={16} />,
-          onSelect: () => {
-            setUrl(editor.getAttributes("link").href ?? "");
-            setLinkOpen(true);
-          },
-        },
-      ]
-    : [];
+          : age < WEEK
+            ? ago.format(-Math.floor(age / 1440), "day")
+            : formatDay(reminderInput(modified as string).slice(0, 10));
+  const pinned = prefs.pinned.includes(note.url);
+  const archived = note.location === "archived";
+  const statusText = viewOnly
+    ? "View only — autosave stopped"
+    : status === "saved"
+      ? "Saved"
+      : status === "saving"
+        ? "Saving…"
+        : status === "conflict"
+          ? "Changes need review"
+          : "Couldn't save — ";
   return (
     <Dialog
       open
@@ -392,7 +360,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          titleInput.current?.focus();
+          // On a phone, focusing the title would cover the note with the keyboard.
+          if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)
+            (event.currentTarget as HTMLElement).focus();
+          else titleInput.current?.focus();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -411,16 +382,56 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               ? "View only. Your local changes remain recoverable."
               : "Your changes save automatically to your pod."}
         </DialogDescription>
+        <div className="notes-dialog-bar">
+          <p className="notes-dialog-status">
+            <span role="status" aria-live="polite">
+              {statusText}
+              {status === "failed" && !viewOnly && (
+                <Button variant="link" disabled={busy} onClick={() => void retry()}>
+                  Retry
+                </Button>
+              )}
+            </span>
+            <span className="notes-dialog-edited">Edited {relative}</span>
+          </p>
+          {!viewOnly && !trashed && (
+            <IconButton
+              label={pinned ? "Unpin note" : "Pin note"}
+              variant="ghost"
+              disabled={busy}
+              aria-pressed={pinned}
+              onClick={() => pin(note.url)}
+            >
+              {pinned ? (
+                <PinOff size={18} aria-hidden="true" />
+              ) : (
+                <Pin size={18} aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
+          <IconButton label="Close" variant="ghost" disabled={busy} onClick={() => void close()}>
+            <X size={20} aria-hidden="true" />
+          </IconButton>
+        </div>
         <NotesAvailability trashed={trashed} />
-        <Input
+        <textarea
           ref={titleInput}
+          rows={1}
           className="notes-title-input"
           aria-label="Note title"
           placeholder="Title"
           value={draft.title}
           readOnly={readOnly}
           onChange={(event) => {
-            if (!actionPending.current && !readOnly) change({ title: event.target.value });
+            if (!actionPending.current && !readOnly)
+              change({ title: event.target.value.replace(/[\r\n]+/g, " ") });
+          }}
+          onKeyDown={(event) => {
+            // Titles are one line: Enter goes on to the note itself.
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            editor?.commands.focus("start");
+            if (editor) showCaret(editor.view);
           }}
         />
         <input
@@ -445,7 +456,21 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             close={() => setImage(undefined)}
           />
         )}
-        {!readOnly && <Toolbar label="Note formatting" actions={actions} />}
+        {!readOnly && editor && (
+          <NoteToolbar
+            editor={editor}
+            announce={announce}
+            onImage={() => imageInput.current?.click()}
+            onImageAlt={() => setImage({ file: null })}
+            onLink={() => {
+              setUrl(editor.getAttributes("link").href ?? "");
+              setLinkOpen(true);
+            }}
+          />
+        )}
+        <p className="sr-only" aria-live="polite">
+          {announcement}
+        </p>
         <Popover open={linkOpen} onOpenChange={setLinkOpen}>
           <PopoverAnchor asChild>
             <span className="sr-only" aria-hidden="true" />
@@ -498,7 +523,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         </Popover>
         <div className="notes-editor">
           <ChipEditorTools editor={editor} session={session} />
-          {editor ? <EditorContent editor={editor} /> : <p role="status">Opening note…</p>}
+          {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
+          <div className="notes-dialog-meta">
+            <ReminderChip value={note.reminder} now={new Date(now)} />
+            <LabelChips links={false} labels={draft.labels} />
+          </div>
         </div>
         {status === "conflict" && !viewOnly && (
           <div role="alert" className="notes-conflict">
@@ -543,179 +572,160 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             </Button>
           </div>
         )}
-        <footer className="notes-dialog-footer">
-          <LabelChips links={false} labels={draft.labels} />
-          <ReminderChip value={note.reminder} now={new Date(now)} />
-          <div className="notes-dialog-actions">
-            {(viewOnly || trashed) && (
-              <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-                <PopoverTrigger asChild>
-                  <IconButton
-                    ref={moreButton}
-                    label="More note actions"
-                    variant="ghost"
-                    disabled={busy}
-                  >
-                    <MoreHorizontal size={18} aria-hidden="true" />
-                  </IconButton>
-                </PopoverTrigger>
-                <PopoverContent
-                  className="notes-popover notes-more-menu"
-                  aria-label="More note actions"
-                  onCloseAutoFocus={(event) => {
-                    if (historyOpen) event.preventDefault();
-                  }}
+        <footer className="notes-dialog-actions">
+          {(viewOnly || trashed) && (
+            <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+              <PopoverTrigger asChild>
+                <IconButton
+                  ref={moreButton}
+                  label="More note actions"
+                  variant="ghost"
+                  disabled={busy}
                 >
-                  {versionHistoryButton}
-                </PopoverContent>
-              </Popover>
-            )}
-            {viewOnly ? null : trashed ? (
+                  <MoreHorizontal size={18} aria-hidden="true" />
+                </IconButton>
+              </PopoverTrigger>
+              <PopoverContent
+                className="notes-popover notes-more-menu"
+                aria-label="More note actions"
+                onCloseAutoFocus={(event) => {
+                  if (historyOpen) event.preventDefault();
+                }}
+              >
+                {versionHistoryButton}
+              </PopoverContent>
+            </Popover>
+          )}
+          {viewOnly ? null : trashed ? (
+            <>
+              <Button variant="outline" disabled={busy} onClick={() => void relocate("restore")}>
+                Restore note
+              </Button>
               <Button
-                variant="outline"
+                variant="ghost"
+                disabled={busy || connection !== "online"}
+                onClick={() => setDeleting(true)}
+              >
+                Delete forever
+              </Button>
+            </>
+          ) : (
+            <>
+              <ReminderPicker
+                disabled={busy}
+                value={note.reminder}
+                onChange={(reminder) =>
+                  void act(async (saved) => {
+                    const updated = await mutations.save(saved, { reminder });
+                    accept(updated);
+                    if (reminder) offerReminderPermission(session.webId);
+                    unlock();
+                  })
+                }
+              />
+              <LabelPicker
+                disabled={busy}
+                value={draft.labels}
+                onChange={(labels) => change({ labels })}
+              />
+              <ColourPicker
+                disabled={busy}
+                value={prefs.colours[note.url] ?? "default"}
+                onChange={(value) => colour(note.url, value)}
+              />
+              <IconButton
+                label="Share note"
+                variant="ghost"
                 disabled={busy}
                 onClick={() =>
-                  relocate("restore", async (saved) => {
-                    await move(saved, "restore");
-                    closeNote();
+                  void act(async (saved) => {
+                    setSharing(saved);
+                    unlock();
                   })
                 }
               >
-                Restore note
-              </Button>
-            ) : (
-              <>
-                <Button variant="ghost" disabled={busy} onClick={() => setSavingTemplate(true)}>
-                  Save as template
-                </Button>
-                <ReminderPicker
-                  disabled={busy}
-                  value={note.reminder}
-                  onChange={(reminder) =>
-                    void act(async (saved) => {
-                      const updated = await mutations.save(saved, { reminder });
-                      accept(updated);
-                      if (reminder) offerReminderPermission(session.webId);
-                      unlock();
-                    })
-                  }
-                />
-                <LabelPicker
-                  disabled={busy}
-                  value={draft.labels}
-                  onChange={(labels) => change({ labels })}
-                />
-                <IconButton
-                  label={prefs.pinned.includes(note.url) ? "Unpin note" : "Pin note"}
-                  variant="ghost"
-                  disabled={busy}
-                  aria-pressed={prefs.pinned.includes(note.url)}
-                  onClick={() => pin(note.url)}
-                >
-                  {prefs.pinned.includes(note.url) ? (
-                    <PinOff size={18} aria-hidden="true" />
-                  ) : (
-                    <Pin size={18} aria-hidden="true" />
-                  )}
-                </IconButton>
-                <ColourPicker
-                  disabled={busy}
-                  value={prefs.colours[note.url] ?? "default"}
-                  onChange={(value) => colour(note.url, value)}
-                />
-                <IconButton
-                  label={note.location === "archived" ? "Unarchive note" : "Archive note"}
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    const action = note.location === "archived" ? "unarchive" : "archive";
-                    relocate(action, async (saved) => {
-                      await move(saved, action);
-                      closeNote();
-                    });
-                  }}
-                >
-                  {note.location === "archived" ? (
-                    <ArchiveRestore size={18} aria-hidden="true" />
-                  ) : (
-                    <Archive size={18} aria-hidden="true" />
-                  )}
-                </IconButton>
-                <IconButton
-                  label="Move to trash"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    relocate("trash", async (saved) => {
-                      await move(saved, "trash");
-                      closeNote();
-                    })
-                  }
-                >
-                  <Trash2 size={18} aria-hidden="true" />
-                </IconButton>
-                <NoteDocsActions
-                  disabled={busy}
-                  run={act}
-                  onCopied={unlock}
-                  open={moreOpen}
-                  onOpenChange={setMoreOpen}
-                  triggerRef={moreButton}
-                  onCloseAutoFocus={(event) => {
-                    if (historyOpen) event.preventDefault();
-                  }}
-                >
-                  <ChecklistActions
-                    editor={editor}
-                    disabled={busy}
-                    onDone={() => setMoreOpen(false)}
-                  />
-                  {versionHistoryButton}
-                </NoteDocsActions>
+                <Share2 size={18} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                label={archived ? "Unarchive note" : "Archive note"}
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void relocate(archived ? "unarchive" : "archive")}
+              >
+                {archived ? (
+                  <ArchiveRestore size={18} aria-hidden="true" />
+                ) : (
+                  <Archive size={18} aria-hidden="true" />
+                )}
+              </IconButton>
+              <IconButton
+                label="Delete"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void relocate("trash")}
+              >
+                <Trash2 size={18} aria-hidden="true" />
+              </IconButton>
+              <NoteDocsActions
+                disabled={busy}
+                run={act}
+                onCopied={unlock}
+                open={moreOpen}
+                onOpenChange={setMoreOpen}
+                triggerRef={moreButton}
+                onCloseAutoFocus={(event) => {
+                  if (historyOpen) event.preventDefault();
+                }}
+              >
                 {hasOpenItems(checklist) && (
-                  <Button variant="ghost" disabled={busy} onClick={() => setSendingTasks(true)}>
-                    <ListTodo size={16} aria-hidden="true" />
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setSendingTasks(true);
+                    }}
+                  >
                     Add to Tasks
                   </Button>
                 )}
+                <ChecklistActions
+                  editor={editor}
+                  disabled={busy}
+                  onDone={() => setMoreOpen(false)}
+                />
                 <Button
                   variant="ghost"
                   disabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    setMoreOpen(false);
                     void act(async (saved) => {
-                      setSharing(saved);
+                      await create(
+                        { title: saved.title, body: saved.body, labels: saved.labels },
+                        false,
+                        prefs.colours[note.url] ?? "default",
+                      );
+                      toast.success("Copy added to your notes");
                       unlock();
-                    })
-                  }
+                    });
+                  }}
                 >
-                  <Share2 size={16} aria-hidden="true" />
-                  Collaborator
+                  Make a copy
                 </Button>
-              </>
-            )}
-          </div>
-          <div className="notes-dialog-status">
-            <span role="status" aria-live="polite">
-              {viewOnly
-                ? "View only — autosave stopped"
-                : status === "saved"
-                  ? "Saved"
-                  : status === "saving"
-                    ? "Saving…"
-                    : status === "conflict"
-                      ? "Changes need review"
-                      : "Couldn't save — "}
-              {status === "failed" && !viewOnly && (
-                <Button variant="link" disabled={busy} onClick={() => void retry()}>
-                  Retry
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setSavingTemplate(true);
+                  }}
+                >
+                  Save as template
                 </Button>
-              )}
-            </span>
-            <span>Edited {relative}</span>
-            <Button variant="ghost" disabled={busy} onClick={() => void close()}>
-              Close
-            </Button>
-          </div>
+                {versionHistoryButton}
+              </NoteDocsActions>
+            </>
+          )}
         </footer>
       </DialogContent>
       {historyOpen && (
@@ -738,6 +748,17 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           onClose={() => {
             setSharing(undefined);
             refreshSharing?.();
+          }}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title="Delete forever"
+          description="This note will be permanently deleted from your pod."
+          close={() => setDeleting(false)}
+          confirm={async () => {
+            await mutations.deleteForever(note);
+            closeNote();
           }}
         />
       )}

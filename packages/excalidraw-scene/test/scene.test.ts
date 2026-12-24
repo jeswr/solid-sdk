@@ -8,6 +8,7 @@ import {
   DEFAULT_STYLE,
   deleteElements,
   diamond,
+  dropDeleted,
   duplicateElements,
   ELEMENT_TYPES,
   elementBounds,
@@ -21,6 +22,7 @@ import {
   hitTest,
   imageReference,
   isColour,
+  isFull,
   isRenderable,
   LIMITS,
   line,
@@ -40,6 +42,7 @@ import {
   text,
   updateElements,
   validateScene,
+  writtenIn,
 } from "../src/index.js";
 
 const board = () =>
@@ -430,7 +433,7 @@ describe("geometry and safe SVG", () => {
         ]),
       ),
     ).toEqual({ x: 0, y: -10, width: 30, height: 50 });
-    expect(isRenderable(imageReference(0, 0, 1, 1, "x"))).toBe(false);
+    expect(isRenderable(imageReference(0, 0, 1, 1, "x"))).toBe(true);
   });
   it("hits fill, outlines, paths and ignores deleted/unknown", () => {
     expect(hitTest(rectangle(0, 0, 100, 100), [50, 50])).toBe(false);
@@ -699,15 +702,12 @@ it("covers app-owned previews, optional bindings, and degenerate resizing", asyn
   ).toBe(24);
 });
 
-it("excludes non-rendered items from box selections", () => {
-  expect(
-    elementsInBox(addElement(emptyScene(), imageReference(0, 0, 10, 10, "image")), {
-      x: -20,
-      y: -20,
-      width: 100,
-      height: 100,
-    }),
-  ).toEqual([]);
+it("selects an image without its picture, and leaves out shapes that are not drawn", () => {
+  const box = { x: -20, y: -20, width: 100, height: 100 };
+  const image = imageReference(0, 0, 10, 10, "image");
+  const unpainted = rectangle(0, 0, 10, 10, { strokeColor: "url(x)" });
+  const scene = addElement(addElement(emptyScene(), image), unpainted);
+  expect(elementsInBox(scene, box)).toEqual([image.id]);
 });
 
 it("bounds transient additions before rendering", () => {
@@ -746,4 +746,72 @@ it("bounds and exports a rotated 20,000-point pen stroke within the linear-time 
   expect(svg).toContain("polyline");
   expect(boundsMs).toBeLessThan(STROKE_BUDGET_MS);
   expect(exportMs).toBeLessThan(STROKE_BUDGET_MS);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("found in the December review", () => {
+  it("copies the options a shape is made with, so two shapes can share them", () => {
+    const customData = { whiteboard: "note" };
+    const scene = [1, 2].reduce(
+      (next) => addElement(next, rectangle(0, 0, 10, 10, { customData })),
+      emptyScene(),
+    );
+    expect(() => serializeScene(scene)).not.toThrow();
+  });
+  it("leaves deleted shapes out of a file and out of the limit, but keeps types it doesn't know", () => {
+    const gone = { ...text(0, 0, "Secret"), isDeleted: true };
+    const theirs = { id: "x", type: "future", isDeleted: true } as SceneElement;
+    const scene = { ...emptyScene(), elements: [gone, theirs, rectangle(0, 0, 1, 1)] };
+    expect(dropDeleted(scene).elements.map((e) => e.type)).toEqual(["future", "rectangle"]);
+    expect(dropDeleted(dropDeleted(scene))).toEqual(dropDeleted(scene));
+    const clean = emptyScene();
+    expect(dropDeleted(clean)).toBe(clean);
+    const full = {
+      ...emptyScene(),
+      elements: [
+        rectangle(0, 0, 1, 1),
+        ...Array.from({ length: LIMITS.elements - 1 }, (_, i) => ({ ...gone, id: `gone-${i}` })),
+      ],
+    };
+    expect(isFull(full)).toBe(false);
+    expect(isFull(full, LIMITS.elements)).toBe(true);
+    expect(addElement(full, rectangle(0, 0, 1, 1), { preview: true }).elements).toHaveLength(5001);
+  });
+  it("duplicates a shape whose attachments include empty entries", () => {
+    const shape = rectangle(0, 0, 10, 10, { id: "a", boundElements: [null, { id: "gone" }] });
+    const copy = duplicateElements(addElement(emptyScene(), shape), ["a"]);
+    expect(copy.scene.elements[1]?.boundElements).toEqual([]);
+  });
+  it("draws cropped and flipped pictures as Excalidraw does, and ignores damaged crops", () => {
+    const picture = (more: Partial<SceneElement>) =>
+      sceneToSvg({
+        ...addElement(emptyScene(), {
+          ...imageReference(0, 0, 100, 50, "p"),
+          ...more,
+        } as SceneElement),
+        files: { p: { dataURL: "data:image/png;base64,AAAA" } },
+      });
+    const crop = { x: 10, y: 20, width: 30, height: 15, naturalWidth: 200, naturalHeight: 100 };
+    const cropped = picture({ crop });
+    expect(cropped).toContain('viewBox="10 20 30 15"');
+    expect(cropped).toContain('width="200" height="100" preserveAspectRatio="none"/></svg>');
+    expect(picture({ scale: [-1, 1] })).toContain("translate(100 0) scale(-1 1)");
+    expect(picture({ scale: [1, -1] })).toContain("translate(0 50) scale(1 -1)");
+    for (const damaged of [
+      { ...crop, width: 0 },
+      { ...crop, x: '"><script>' },
+      { ...crop, naturalWidth: -1 },
+      { ...crop, y: 1e9 },
+      null,
+    ])
+      expect(picture({ crop: damaged, scale: "no" }).match(/<svg|script|<g transform/g)).toEqual([
+        "<svg",
+      ]);
+  });
+  it("reads the words of a text whose original is damaged", () => {
+    const words = { ...text(0, 0, "Shown"), originalText: { toString: 0 } };
+    expect(writtenIn(words)).toBe("Shown");
+    expect(writtenIn(text(0, 0, "Typed"))).toBe("Typed");
+    expect(writtenIn(rectangle(0, 0, 1, 1))).toBe("");
+  });
 });

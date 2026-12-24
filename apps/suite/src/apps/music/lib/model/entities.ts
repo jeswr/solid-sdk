@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { Store } from "n3";
 import { MusicNode } from "./rdf";
-import { durationSeconds, httpIri, nonEmpty, nonNegative } from "./validation";
+import { durationSeconds, httpIri, InvalidMusicError, nonEmpty, nonNegative } from "./validation";
 import { M, MO, NS, S } from "./vocab";
 
 export interface MusicReference {
@@ -132,13 +132,39 @@ export class Album extends Recording {
   get tracks(): string[] {
     return [...new Set(this.iris(`${S}track`, `${MO}track`))];
   }
+  /** The year it came out, from any date the source gives. */
+  get year(): number | undefined {
+    return releaseYear(this.strings(`${S}datePublished`, `${NS.DCT}issued`));
+  }
+  set year(value: number | undefined) {
+    if (value !== undefined && releaseYear([String(value)]) !== value)
+      throw new InvalidMusicError("A year must be between 1000 and 9999");
+    this.clear(`${S}datePublished`);
+    this.writeString(`${S}datePublished`, value === undefined ? undefined : String(value));
+  }
   addTrack(iri: string): void {
     this.assertWritableSubject();
     this.addQuads(this.modelQuads("LibraryAlbum", "track", httpIri(iri)));
   }
 }
 
+const YEAR = /^([1-9]\d{3})(?:$|-)/u;
+function releaseYear(dates: readonly string[]): number | undefined {
+  for (const date of dates) {
+    const year = YEAR.exec(date.trim())?.[1];
+    if (year) return Number(year);
+  }
+  return undefined;
+}
+
 export class Track extends Recording {
+  get genre(): string | undefined {
+    return this.strings(`${S}genre`)[0];
+  }
+  set genre(value: string | undefined) {
+    this.clear(`${S}genre`);
+    this.writeString(`${S}genre`, value === undefined ? undefined : nonEmpty(value));
+  }
   get contentUrl(): string | undefined {
     return this.iris(`${S}contentUrl`)[0] ?? this.strings(`${S}contentUrl`)[0];
   }

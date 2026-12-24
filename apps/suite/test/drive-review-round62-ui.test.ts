@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, expect, it, vi } from "vitest";
 import { createSolidDriveClient, type DriveClient } from "../src/apps/drive/lib/client/client";
@@ -34,18 +35,19 @@ vi.mock("../src/apps/drive/state/ui", () => ({
 import { ProtectionBanner } from "../src/apps/drive/components/protection-banner";
 import { NewMenu } from "../src/apps/drive/components/sidebar";
 
-it("round 62: New document stays disabled without a nonexistent route", async () => {
+it("round 62: New links only to pages that exist", async () => {
   await mount(h(NewMenu, { open: true }));
-  const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
-    node.textContent?.includes("New document"),
-  );
-  if (!item) throw new Error("Missing New document");
-  expect(item.getAttribute("aria-disabled")).toBe("true");
-  expect(item.closest("a")).toBeNull();
-  expect(item.querySelector("a")).toBeNull();
-  await click(item);
-  await key(item, "Enter");
-  expect(window.location.pathname).toBe("/drive/my");
+  const links = [...document.querySelectorAll('a[role="menuitem"]')].map((node) => [
+    node.textContent?.trim(),
+    node.getAttribute("href"),
+  ]);
+  expect(links).toEqual([
+    ["Document", "/docs/new"],
+    ["Spreadsheet", "/sheets/new"],
+    ["Presentation", "/slides"],
+  ]);
+  for (const [, href] of links)
+    expect(existsSync(new URL(`../src/app/(suite)${href}/page.tsx`, import.meta.url))).toBe(true);
 });
 
 it.each([

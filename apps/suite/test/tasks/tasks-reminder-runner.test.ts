@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
 // @vitest-environment jsdom
+import "./en-gb-reader";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Reminder } from "../../src/apps/tasks/lib/model/reminders";
 import type { StoredTask } from "../../src/apps/tasks/lib/model/store";

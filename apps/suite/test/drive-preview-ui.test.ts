@@ -23,12 +23,14 @@ const changes = {
     return () => listeners.delete(listener);
   },
 };
+// One session for the whole test, as the real provider gives: a new one means a new account.
+const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
 vi.mock("../src/apps/drive/state/drive-context", () => ({
   useDrive: () => ({
     client,
     changes,
     driveRoot: "https://pod.example/drive/",
-    session: { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" },
+    session,
   }),
 }));
 vi.mock("../src/apps/drive/state/ui", async (original) => ({

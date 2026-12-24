@@ -8,6 +8,7 @@ import type AxeBuilder from "@axe-core/playwright";
 import { buildNanopublications, createFactAssertion, type Fact } from "@jeswr/pkg-memory";
 import { beforeEach, expect, it, vi } from "vitest";
 import { KnowledgeView } from "../src/apps/health/components/knowledge-view";
+import { formatDay } from "../src/lib/dates";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const session = vi.hoisted(() => ({
@@ -142,7 +143,7 @@ async function submitCorrection() {
 it("renders the full sample on every knowledge tab, filters facts and shows evidence", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No requests allowed"));
   const view = await mount(h(KnowledgeView));
-  await until(() => expect(view.host.textContent).toContain("Fictional sample"));
+  await until(() => expect(view.host.textContent).toContain("Changes last for this visit."));
   for (const label of ["Overview", "Timeline", "Results", "Facts", "Notes"]) {
     await tab(label);
     expect(element('[role="tab"]', label).getAttribute("aria-selected")).toBe("true");
@@ -183,7 +184,7 @@ it("corrects all supported kinds and forgets a fact while retaining immutable hi
   fixture.small = true;
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No requests allowed"));
   const view = await mount(h(KnowledgeView));
-  await until(() => expect(view.host.textContent).toContain("Fictional sample"));
+  await until(() => expect(view.host.textContent).toContain("Changes last for this visit."));
   await tab("Facts");
   await fill("hlt-knowledge-search", "Vitamin D deficiency");
   const initial = view.host.querySelector("[data-fact-id]");
@@ -197,7 +198,7 @@ it("corrects all supported kinds and forgets a fact while retaining immutable hi
     expect(dialog().querySelector(".hlt-knowledge-badge")?.textContent).toBe("Past"),
   );
   await click(element("button", "View replacement: Fictional DOM correction", dialog()));
-  expect(dialog().textContent).toContain("3 Mar 2025");
+  expect(dialog().textContent).toContain(formatDay("2025-03-03"));
   expect(dialog().textContent).toContain("Correction supplied by the owner.");
   await click(element("button", "Forget", dialog()));
   const confirmation = document.querySelector('[role="alertdialog"]') as Element;
@@ -240,7 +241,7 @@ it("opens a fictional local file for a different owner without requests, and exp
   session.mode = "solid";
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No requests allowed"));
   const view = await mount(h(KnowledgeView));
-  expect(view.host.textContent).toContain("Your pod knowledge is coming");
+  expect(view.host.textContent).toContain("Nothing to show yet");
   await fill("hlt-knowledge-owner", "https://example.org/people/robin#me");
   const input = document.getElementById("hlt-knowledge-file") as HTMLInputElement;
   const trig = await readFile(

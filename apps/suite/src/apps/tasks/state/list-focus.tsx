@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { characterShortcutsEnabled } from "../../../shell/lib/shortcut-settings";
 import { selectionReducer } from "./selection";
 
 interface ListFocus {
@@ -97,7 +98,7 @@ export function TaskListFocus({
       const content = root.current?.closest(".tsk-content");
       const add = [
         ...(root.current?.querySelectorAll<HTMLElement>(
-          "[data-tsk-add] button, [data-tsk-add] input",
+          "[data-tsk-add] button, [data-tsk-add] textarea",
         ) ?? []),
       ].find((element) => !element.closest("[hidden]"));
       const fallback =
@@ -123,6 +124,29 @@ export function TaskListFocus({
   };
   useEffect(() => () => cancelAnimationFrame(popupFrame.current), []);
   useLayoutEffect(refresh);
+  // With nothing focused, the arrows start at the list's current row, as in any mail or to-do app.
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        !["ArrowDown", "ArrowUp", "j", "k"].includes(event.key) ||
+        (event.key.length === 1 && !characterShortcutsEnabled()) ||
+        document.activeElement !== document.body
+      )
+        return;
+      const row = root.current?.querySelector<HTMLElement>('[data-tsk-row][tabindex="0"]');
+      if (!row) return;
+      event.preventDefault();
+      row.focus();
+    };
+    addEventListener("keydown", keydown);
+    return () => removeEventListener("keydown", keydown);
+  }, []);
   const selectRange = (from: string, to: string) => {
     const rows = visibleRows();
     const urls = rows.map((row) => row.dataset.tskRow as string);

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import {
@@ -7,6 +8,8 @@ import {
   type BudgetMonth,
   type BudgetMonthInput,
   calculateBudget,
+  groupMoney,
+  type Money,
   money,
 } from "../budget";
 import { type Category, categoryTree, MoneyIoError, monthKeys, type Transaction } from "../model";
@@ -142,7 +145,15 @@ export function budgetMonthBounds(
   };
 }
 
-/** Recalculate from the earliest recorded month. Account balance snapshots are not new income. */
+/**
+ * Recalculate from the earliest recorded month. Account balance snapshots are not new income.
+ *
+ * What came before the first budgeted month is added up once per currency: what was left of the
+ * money that came in is there to assign, and if more went out than came in it counts as nothing.
+ * Records often start with spending whose money was there before them (a card statement, an
+ * opening balance), and nobody had planned any of it. For the same reason a currency with no
+ * amount assigned in any month never goes below zero: only a plan can be too big.
+ */
 export function budgetView(
   files: readonly BudgetFile[],
   transactions: readonly Transaction[],
@@ -160,11 +171,16 @@ export function budgetView(
     ...transactions.map((row) => row.postingTime.slice(0, 7)),
   ].sort()[0] as string;
   const end = [month, ...files.map((file) => file.month)].sort().pop() as string;
+  const budgeted = [
+    month,
+    ...files.filter((file) => nonzero(file.assignments).length > 0).map((file) => file.month),
+  ].sort()[0] as string;
   const knownCurrencies = new Set([
     ...currencies,
     ...files.flatMap((file) => file.assignments.map((row) => row.amount.currency)),
   ]);
   const incomeIds = incomeCategoryIds(categories);
+  const before: Money[] = [];
   const uncategorised: string[] = [];
   const filesByMonth = new Map(files.map((file) => [file.month, file]));
   // Group once so the month walk stays linear in months + transactions.
@@ -183,7 +199,8 @@ export function budgetView(
       for (const row of byMonth.get(key) ?? []) {
         const amount = storedMoney(row.currency, row.amount);
         const value = money(amount.currency, amount.minor);
-        if (row.category && !incomeIds.has(row.category))
+        if (key < budgeted) before.push(value);
+        else if (row.category && !incomeIds.has(row.category))
           activity.push({ categoryId: row.category, amount: value });
         else if (value.minor >= 0 || (row.category && incomeIds.has(row.category)))
           income.push(value);
@@ -202,7 +219,10 @@ export function budgetView(
     },
   );
   const results = calculateBudget(inputs, {
-    availableToBudget: [...knownCurrencies].map((c) => money(c, 0)),
+    availableToBudget: [
+      ...[...knownCurrencies].map((c) => money(c, 0)),
+      ...groupMoney(before).filter((value) => value.minor > 0),
+    ],
     envelopes: [],
   });
   const remaining = results.filter((result) => result.month >= month);
@@ -220,14 +240,20 @@ export function budgetView(
       );
     }
   }
+  const planned = new Set(
+    files.flatMap((file) => nonzero(file.assignments).map((row) => row.amount.currency)),
+  );
   return {
     start,
     current: {
       ...current,
-      currencies: current.currencies.map((budget) => ({
-        ...budget,
-        availableToBudget: minimumPools.get(budget.currency) as number,
-      })),
+      currencies: current.currencies.map((budget) => {
+        const pool = minimumPools.get(budget.currency) as number;
+        return {
+          ...budget,
+          availableToBudget: planned.has(budget.currency) ? pool : Math.max(0, pool),
+        };
+      }),
     },
     uncategorised: uncategorised.length,
   };

@@ -59,9 +59,9 @@ and pinned in `codegen/concord.json` through
 [`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
 class and property comes from schema.org, the Exif and WGS84 position vocabularies, Dublin Core or
 PROV, and the ontology says only which of them this package's files need, and in what form. All of
-its rules are advice (`severity` in `codegen/concord.json`), so a photo with a bad value is still
+its rules are advice, so a photo with a bad value is still
 read, without that value. To change the model, change it in Concord, pull the release, then run
-`pnpm run codegen --update-lock`. Never edit `codegen/concord/` or `codegen/shapes.ttl`.
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 From the release and `codegen/codegen.config.json`, `@jeswr/federation-codegen` generates
 all six committed artifacts in `src/generated/`; `@jeswr/model-runtime` supplies

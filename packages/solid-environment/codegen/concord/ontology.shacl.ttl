@@ -12,7 +12,7 @@
 
 <https://jeswr.org/ns/profiles/environment/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Indoor air readings"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/environment/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/environment/1.0.0> .
 
 #################################################################
 ### Shapes

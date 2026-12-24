@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import type { OwnerOnlySweep } from "@jeswr/pod-access";
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyError, ModelError } from "../../src/apps/tasks/lib/model/errors";
@@ -183,13 +184,55 @@ describe("project discovery and first use", () => {
     const tracker = { ...pod.files.get(inbox.url) };
     const container = { ...pod.files.get(inbox.tracker.stateStore as string) };
     const writes = pod.mutations().length;
-    const verify = vi.fn(async (url: string) => url !== denied);
+    const verify = vi.fn(
+      async (url: string, _owner: string, _sweep?: OwnerOnlySweep) => url !== denied,
+    );
     const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
     await expect(tasks.bootstrapInbox()).rejects.toMatchObject({ status: 403, url: denied });
-    expect(verify).toHaveBeenCalledWith(denied, webId);
+    // Reopening shares reads, except for the folder that tasks are written into next.
+    expect(verify).toHaveBeenCalledWith(denied, webId, expect.anything());
+    const sweeps = new Map(verify.mock.calls.map(([url, , sweep]) => [url, sweep]));
+    expect(sweeps.get(`${projects}inbox.ttl`)).toBe(sweeps.get(projects));
+    expect(sweeps.get(`${projects}inbox/`)).not.toBe(sweeps.get(projects));
     expect(pod.mutations()).toHaveLength(writes);
     expect(pod.files.get(inbox.url)).toEqual(tracker);
     expect(pod.files.get(inbox.tracker.stateStore as string)).toEqual(container);
+  });
+  it.each([
+    "create",
+    "adopt",
+  ])("shares no privacy reads between the checks that %s an Inbox", async (mode) => {
+    const pod = new Pod();
+    if (mode === "adopt") {
+      await store(pod).bootstrapInbox();
+      // Finished except for its registration, which has to be written again.
+      pod.seed(indexUrl, "");
+    }
+    const calls: unknown[][] = [];
+    const verify = async (...target: [string, string, unknown?]) => {
+      calls.push([...target, pod.mutations().length]);
+      return true;
+    };
+    const before = pod.mutations().length;
+    await store(pod, {
+      ensurePrivateTasksAccess: verify,
+      ensurePrivateIndexAccess: verify,
+    }).bootstrapInbox();
+    expect(pod.mutations().length).toBeGreaterThan(before);
+    // Shared reads belong to the first look alone: none once a check has gone without them,
+    // and nothing is written while checks still share.
+    const first = calls.findIndex((call) => call.length === 3);
+    expect(calls.slice(first).every((call) => call.length === 3)).toBe(true);
+    for (const call of calls.slice(0, first)) expect(call.at(-1)).toBe(before);
+    const alone = (target: string) => calls.some((call) => call[0] === target && call.length === 3);
+    for (const target of [
+      `${storage}tasks/`,
+      projects,
+      `${projects}inbox.ttl`,
+      `${projects}inbox/`,
+      indexUrl,
+    ])
+      expect(alone(target), target).toBe(true);
   });
   it.each(["create", "adopt"])("awaits stateStore privacy before %s writes", async (mode) => {
     const pod = new Pod();
@@ -2203,4 +2246,23 @@ it("keeps directly registered trackers without a .ttl suffix in a scoped family 
   ]);
   const family = await tasks.listProjects(undefined, { strict: true, collection: projects });
   expect(family.map((project) => project.url).sort()).toEqual([importedUrl, inbox.url].sort());
+});
+
+// Browsers refuse a keepalive request once 64 KiB of them are being sent.
+it("lets a save outlive the page unless it is too large for the browser to keep", async () => {
+  const pod = new Pod();
+  const tasks = store(pod);
+  const project = await tasks.createProject("Home");
+  const small = await tasks.createTask(project, { title: "Pay rent", state: "open" });
+  const saves = () =>
+    pod.requests.filter((request) => request.method === "PUT" && request.url === small.url);
+  expect(saves().at(-1)?.keepalive).toBe(true);
+  const large = await tasks.updateTask(small, (task) => {
+    task.description = "a".repeat(61 * 1024);
+  });
+  expect(saves().at(-1)?.keepalive).toBeFalsy();
+  await tasks.updateTask(large, (task) => {
+    task.description = "Short again";
+  });
+  expect(saves().at(-1)?.keepalive).toBe(true);
 });

@@ -7,6 +7,7 @@ import {
   expect,
   navigate,
   openNote,
+  searchBox,
   test,
   trashNote,
 } from "../fixtures/notes";
@@ -35,8 +36,9 @@ test("first-run, populated list and editor have no serious or critical axe viola
 test("empty search and label results explain how to continue", async ({ page }) => {
   await page.goto("/notes");
   await capture(page, "Garden ideas", "Plant sunflowers");
-  await page.getByRole("searchbox", { name: "Search notes", exact: true }).fill("no-such-note");
-  await page.getByRole("searchbox", { name: "Search notes", exact: true }).press("Enter");
+  const search = await searchBox(page);
+  await search.fill("no-such-note");
+  await search.press("Enter");
   await expect(page.getByRole("heading", { name: "No matching notes", exact: true })).toBeVisible();
   await audit(page, "empty-search");
   await page.getByRole("link", { name: "Back to Notes", exact: true }).click();

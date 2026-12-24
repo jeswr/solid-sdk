@@ -14,7 +14,8 @@ import type { NoteDraft, PendingDrafts } from "./pending-drafts";
 export function useNoteDraft(
   note: StoredNote,
   store: NotesStore,
-  onSaved: () => Promise<unknown>,
+  /** Told about each acknowledged save, and each note recovered from an older draft. */
+  onSaved: (saved: StoredNote) => unknown,
   pending: PendingDrafts & Partial<Pick<DraftRegistry, "recover">>,
 ) {
   const sessionState = usePodSessionState();
@@ -95,7 +96,7 @@ export function useNoteDraft(
       if (saved) {
         adopt(saved);
         setModified(saved.modified);
-        void callback.current();
+        void callback.current(saved);
       }
       const value = entry?.draft ?? {
         title: baseline.current.title,
@@ -110,7 +111,7 @@ export function useNoteDraft(
     if (!baseline.current.readOnly && pending.get(note.url)?.status !== "read-only")
       void pending.recover?.(baseline.current, async (input) => {
         const recovered = await store.create(input);
-        void callback.current();
+        void callback.current(recovered);
         return recovered;
       });
     return () => {

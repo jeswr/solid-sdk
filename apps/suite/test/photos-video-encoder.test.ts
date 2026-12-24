@@ -85,8 +85,8 @@ describe("video browser encoder", () => {
     expect((await browserEncoder.thumbnail(original, plan)).type).toBe("image/webp");
     expect(fake.videos[0]).toMatchObject({ muted: true, playsInline: true, preload: "metadata" });
     expect(fake.videos[1]?.time).toBe(1);
-    expect(fake.canvas).toMatchObject({ width: 320, height: 180 });
-    expect(fake.drawImage).toHaveBeenCalledWith(fake.videos[1], 0, 0, 320, 180);
+    expect(fake.canvas).toMatchObject({ width: 480, height: 270 });
+    expect(fake.drawImage).toHaveBeenCalledWith(fake.videos[1], 0, 0, 480, 270);
     expect(fake.revoke).toHaveBeenCalledTimes(2);
     for (const video of fake.videos) {
       expect(video.src).toBe("");
