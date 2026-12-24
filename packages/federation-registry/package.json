@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/federation-registry",
   "version": "0.1.0",
+  "securityCritical": true,
   "description": "Typed TypeScript client for the Solid Federation Catalogue / Registry vocabulary (fedreg:) at https://w3id.org/jeswr/fedreg#. Build/parse/verify a registry of registry-asserted memberships, and storage-description spec-version advertisements for schema-migration coordination. Experimental, AI-agent-generated.",
   "type": "module",
   "main": "./dist/index.js",

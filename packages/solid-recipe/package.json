@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-recipe",
   "version": "0.1.0",
+  "securityCritical": false,
   "type": "module",
   "license": "MIT",
   "description": "Generated schema.org recipes, meal plans, importers and ingredient scaling.",

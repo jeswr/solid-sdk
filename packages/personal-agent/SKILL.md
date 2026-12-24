@@ -22,8 +22,9 @@ default. Do not read a real credential store or invoke a model provider.
 
 The workspace owns pnpm, Biome, TypeScript, Vitest 4, and the lockfile. Build dependency
 packages first, then run this package's lint, build, typecheck, test, and test:coverage scripts.
-Coverage measures all non-test TypeScript under `src/`; `securityCritical` remains unset
-unless every coverage metric reaches 100% and thresholds enforce it.
+Coverage measures all non-test TypeScript under `src/`. The manifest is `securityCritical` because
+the agent holds credentials and bridges channels; that flag sets the review rules and does not
+claim coverage. No thresholds are enforced yet.
 
 The colocated `LOCAL-HANDOFF.md` and `docs/` describe the imported implementation. Agent design
 and extraction sequencing remain with the program design; A-011 removed `src/triage/typesafe.ts` and disabled hosted pilot triage.

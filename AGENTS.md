@@ -173,6 +173,14 @@ verifiers, SSRF surfaces) keep the suite's stricter discipline: exhaustive tests
 review, never auto-merged — the drive/verify-merge security exclusion maps to their
 `packages/<name>/**` path globs.
 
+Every package manifest states the flag, as `true` or `false`: `true` for packages that handle
+sign-in, tokens, trust, guarding or bridging, `false` otherwise. `pnpm run check:security-critical`
+(also part of `lint:root`) runs `scripts/check-security-critical.mjs`, which fails when the flag is
+missing or not a boolean, when it is `false` although a word of the package's name (`auth`, `dpop`,
+`token`, `trust`, `guard`, `bridge` and similar) says otherwise, or when a package-level `suite.json`
+disagrees. The flag sets the review rules; it does not claim test coverage. Fixture tests are in
+`test/check-security-critical.test.mjs`.
+
 ## Supply chain
 
 - `.npmrc`: `ignore-scripts=true` — no dependency lifecycle script ever runs (pnpm 10 also
