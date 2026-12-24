@@ -391,7 +391,7 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await create.getByLabel("Site name", { exact: true }).fill("Plot notes");
   await create.getByLabel("Tagline", { exact: true }).fill("From the allotment.");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
-  await page.getByRole("button", { name: "New post", exact: true }).click();
+  await page.getByRole("button", { name: "New post", exact: true }).first().click();
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("Mulch");
   await page.getByRole("textbox", { name: "Text", exact: true }).fill("Bark lasts longest.");
   await page.getByRole("button", { name: "Publish", exact: true }).click();

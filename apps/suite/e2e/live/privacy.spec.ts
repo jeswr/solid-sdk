@@ -40,11 +40,9 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
   },
   "slides/": async (page) => {
     await page.goto("/slides");
-    await button(page, "From Markdown").click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("textbox").last().fill("# Pitch");
-    await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
-    await expect(page.getByLabel("Presentation name", { exact: true })).toBeVisible();
+    await button(page, "New presentation").first().click();
+    await page.getByLabel("Presentation name", { exact: true }).fill("Pitch");
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
   },
   "whiteboards/": async (page) => {
     await page.goto("/whiteboard");

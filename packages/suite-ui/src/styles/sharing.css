@@ -124,8 +124,28 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
+/* In the browser's top layer, over what follows and never clipped by a scrolling dialog. The
+   picker sets where; without popover support the list stays in the page, above. */
+.su-contact-list[popover] {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  height: auto;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-2);
+}
 .su-contact-list[hidden] {
   display: none;
+}
+/* "No results" keeps its space once the field is left: giving it up would move the button being
+   pressed from under the pointer, and lose the click. */
+.su-people-picker > .su-muted[role="status"][hidden] {
+  display: block;
+  visibility: hidden;
 }
 .su-contact-option,
 .su-person-chip {

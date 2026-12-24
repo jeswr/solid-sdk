@@ -346,6 +346,20 @@ describe("Publish optimistic workspace", () => {
     expect(guard).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
+  it("shows other pages as the drafts they became when a closed site opens again", async () => {
+    const { workspace, repo, site, first, second, pages } = fixture();
+    pages[1] = { ...second, data: { ...second.data, status: "published" } };
+    await workspace.load();
+    const status = (url: string) =>
+      workspace.getSnapshot().pages[site.url]?.find((page) => page.url === url)?.data.status;
+    expect(status(second.url)).toBe("published");
+    vi.mocked(repo.listPages).mockResolvedValue({
+      items: [{ ...first, data: { ...pageData, status: "published" } }, second],
+      invalid: [],
+    });
+    await workspace.savePage(site.url, first.url, pageData, "publish", true);
+    expect([status(first.url), status(second.url)]).toEqual(["published", "draft"]);
+  });
   it("publishes, updates settings, reorders, and unpublishes with current records", async () => {
     const { workspace, repo, site, first, second } = fixture();
     await workspace.load();

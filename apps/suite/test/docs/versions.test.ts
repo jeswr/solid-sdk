@@ -336,6 +336,14 @@ it("throttles automatic versions, counts named snapshots, permits one in flight 
   list.mockResolvedValue([]);
   await expect(automatic.afterSave(store, original, true, webId)).resolves.toBeUndefined();
   expect(log).toHaveBeenCalledTimes(2);
+  // The very first save can fail too, and the next one still makes a version.
+  const fresh = new AutomaticVersions();
+  list.mockRejectedValueOnce(new Error("offline"));
+  await fresh.afterSave(store, original, true, webId);
+  expect(log).toHaveBeenCalledTimes(3);
+  create.mockClear();
+  await fresh.afterSave(store, original, true, webId);
+  expect(create).toHaveBeenCalledOnce();
   log.mockRestore();
   original.destroy();
 });

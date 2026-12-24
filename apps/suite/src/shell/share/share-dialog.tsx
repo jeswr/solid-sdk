@@ -331,7 +331,8 @@ function SharingContent({
       row?.matches(focusable) ? row : row?.querySelector(focusable),
       dialog.querySelector<HTMLElement>("[data-share-people-heading]"),
     ].find(usable);
-    candidate?.focus();
+    // Without scrolling: someone may be pressing another button, which must not move away.
+    candidate?.focus({ preventScroll: true });
   }, [settled, saving]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A retry explicitly reloads the same resource.
   useEffect(() => {

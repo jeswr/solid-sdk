@@ -114,6 +114,7 @@ test.describe("two people", () => {
   /** The link a person would paste into a message, once sharing has finished saving. */
   async function copiedLink(page: Page, dialog: Locator): Promise<string> {
     await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
+    await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
     const link = await page.evaluate(() => navigator.clipboard.readText());
     await dialog.getByRole("button", { name: "Done", exact: true }).click();
     return link;

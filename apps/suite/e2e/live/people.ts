@@ -44,6 +44,18 @@ export async function newContext(browser: Browser, options: { width?: number } =
     reducedMotion: "reduce",
     viewport: { width: options.width ?? 1280, height: 900 },
   });
+  // Tests that run side by side share the computer's clipboard, so one could paste another's link.
+  await context.addInitScript(() => {
+    const { clipboard } = navigator;
+    if (!clipboard) return;
+    let copied = "";
+    const write = clipboard.writeText.bind(clipboard);
+    clipboard.writeText = async (text) => {
+      copied = text;
+      await write(text);
+    };
+    clipboard.readText = async () => copied;
+  });
   context.on("page", track);
   return context;
 }

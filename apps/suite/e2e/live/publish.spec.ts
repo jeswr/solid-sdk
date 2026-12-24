@@ -67,7 +67,7 @@ test("a visitor can read a post and its picture only while it is published", asy
   const create = page.getByRole("dialog", { name: "Create a site" });
   await create.getByLabel("Site name", { exact: true }).fill("Pond notes");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
-  await button(page, "New post").click();
+  await button(page, "New post").first().click();
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("The pond");
   await page.getByRole("textbox", { name: "Text", exact: true }).click();
   await page.keyboard.type("Still water.");
@@ -143,7 +143,7 @@ test("a new look reaches readers without publishing again", async ({ page, me, b
   const create = page.getByRole("dialog", { name: "Create a site" });
   await create.getByLabel("Site name", { exact: true }).fill("Shed news");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
-  await button(page, "New post").click();
+  await button(page, "New post").first().click();
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("New roof");
   await button(page, "Publish").click();
   await button(page, "Publish now").click();

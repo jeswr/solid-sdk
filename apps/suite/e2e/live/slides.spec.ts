@@ -51,6 +51,7 @@ async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Edito
 }
 async function copiedLink(page: Page, dialog: Locator): Promise<string> {
   await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
+  await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   return link;
