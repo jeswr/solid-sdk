@@ -95,6 +95,8 @@ function EventsWorkspace() {
     invitees?: readonly FormGuest[];
     /** Whether it is one that was being written before the page was loaded again. */
     kept?: boolean;
+    send?: boolean;
+    toEmail?: KeptForm["toEmail"];
     /** Whether it copies another event, which can be done again after a reload. */
     copy?: boolean;
   }>();
@@ -102,8 +104,14 @@ function EventsWorkspace() {
     setCreating({ ...from, id: crypto.randomUUID() });
   const createNew = () => {
     const kept = keptForm(session.webId);
-    if (kept) setCreating({ ...kept, kept: true });
+    // The page can be loaded again while one is being published: that one is done.
+    const made = kept && controller.addressOf(kept.id);
+    if (kept && !events.some(({ url }) => url === made)) setCreating({ ...kept, kept: true });
     else create();
+  };
+  /** The form that is open now is done with. Another may have been started since. */
+  const forget = () => {
+    if (creating && keptForm(session.webId)?.id === creating.id) keepForm(session.webId, undefined);
   };
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -307,7 +315,7 @@ function EventsWorkspace() {
           session={session}
           key={creating.id}
           onClose={() => {
-            if (!creating.copy) keepForm(session.webId, undefined);
+            forget();
             setCreating(undefined);
           }}
           template={creating.template}
@@ -315,8 +323,10 @@ function EventsWorkspace() {
           kept={
             creating.kept
               ? {
+                  send: creating.send,
+                  toEmail: creating.toEmail,
                   onRestart: () => {
-                    keepForm(session.webId, undefined);
+                    forget();
                     create();
                   },
                 }
@@ -332,6 +342,7 @@ function EventsWorkspace() {
               saved = await controller.submit(data, { added, removed: [] }, undefined, id);
             } catch (error) {
               if (!(error instanceof PublicationError)) throw error;
+              forget();
               // The event is in the pod: only sharing it failed, which its own page can repeat.
               toast.error(error.message);
               await controller.refresh();
@@ -342,6 +353,7 @@ function EventsWorkspace() {
                 });
               return undefined;
             }
+            forget();
             const draft = saved.publication === "draft";
             if (isOpen()) go({ view: draft ? "drafts" : "upcoming", event: saved.url });
             if (send && !draft) void sendInvitations(controller, saved, added);

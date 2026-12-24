@@ -93,5 +93,36 @@ it("tells of all that a form holds as it is written, and opens with it again", a
     (button) => button.textContent === "Start again",
   );
   await act(async () => again?.click());
+  // It is all there is of a written event, so it asks as Cancel does.
+  expect(onRestart).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this event?",
+  );
+  const discard = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Discard",
+  );
+  await act(async () => discard?.click());
   expect(onRestart).toHaveBeenCalledOnce();
+});
+// After a reload the guests got a message that the host had turned off.
+it("keeps the choice not to write to guests, an image address and having no places", async () => {
+  const onEdit = vi.fn();
+  const form = { session, onClose: vi.fn(), onSave: vi.fn(), onEdit, invitees: whole.invitees };
+  const box = () =>
+    [...document.querySelectorAll("label")]
+      .find((label) => label.textContent?.includes("Solid inbox"))
+      ?.querySelector("input") as HTMLInputElement;
+  const first = await mount(h(EventForm, form));
+  expect(box().checked).toBe(true);
+  await act(async () => box().click());
+  await type(input("[name=image]"), "https://images.example/a.jpg");
+  await type(input("[name=capacity]"), "0");
+  keepForm(ME, { ...(onEdit.mock.lastCall?.[0] as KeptForm), id: "one" });
+  await first.unmount();
+  const { template, send } = keptForm(ME) as KeptForm;
+  expect(send).toBe(false);
+  await mount(h(EventForm, { ...form, template, kept: { onRestart: vi.fn(), send } }));
+  expect(box().checked).toBe(false);
+  expect(input("[name=image]").value).toBe("https://images.example/a.jpg");
+  expect(input("[name=capacity]").value).toBe("0");
 });

@@ -271,13 +271,16 @@ export class InviteesError extends Error {
 export class GuestListError extends Error {
   readonly operation: "show" | "hide";
   readonly removed: boolean;
-  constructor(operation: "show" | "hide", removed: boolean, cause: unknown) {
+  /** `said`: the event says already that only the organiser sees the list. */
+  constructor(operation: "show" | "hide", removed: boolean, cause: unknown, said = false) {
     super(
       operation === "show"
         ? "Couldn't show the guest list to your guests. Try again."
-        : removed
-          ? "The guest list is removed, but the event still says that guests can see it. Try again."
-          : "Couldn't confirm that the guest list was removed, so guests may still see it. Try again.",
+        : said
+          ? "Couldn't confirm that the guest list was removed, so guests may still see it. Choose Repair guest access to try again."
+          : removed
+            ? "The guest list is removed, but the event still says that guests can see it. Try again."
+            : "Couldn't confirm that the guest list was removed, so guests may still see it. Try again.",
       { cause },
     );
     this.name = "GuestListError";
@@ -335,7 +338,10 @@ export interface ReplyReadOptions {
 }
 export interface ReplyList {
   replies: Reply[];
+  /** Files that were read and aren't replies to this event. */
   invalid: number;
+  /** Files that couldn't be fetched: each may hold somebody's latest answer. */
+  missed: number;
   total: number | null;
   nextOffset: number | null;
   listingLimited: boolean;
@@ -372,6 +378,7 @@ export async function readReplies(
         return {
           replies: [],
           invalid: 0,
+          missed: 0,
           total: null,
           nextOffset: null,
           listingLimited: true,
@@ -386,10 +393,19 @@ export async function readReplies(
   const page = files.slice(offset, offset + 200);
   const replies: (Reply | undefined)[] = new Array(page.length);
   let invalid = 0;
+  let missed = 0;
   async function read(url: string, index: number) {
+    let answered = true;
+    const asking: typeof globalThis.fetch = async (input, init) => {
+      answered = false;
+      const response = await transport(input, init);
+      // Being told that a file is gone or closed is an answer too.
+      answered = response.status < 500 && response.status !== 408 && response.status !== 429;
+      return response;
+    };
     try {
       assertWithinPodScope(container, url, { allowRoot: false });
-      const result = await fetchRdf(url, { fetch: transport, maxBytes: REPLY_BYTES });
+      const result = await fetchRdf(url, { fetch: asking, maxBytes: REPLY_BYTES });
       // A POST Slug is a hint: the document URL and RDF subject may differ.
       // Discover subjects only; every field and type is read by the generated parser.
       const subjects = new Set(
@@ -427,7 +443,8 @@ export async function readReplies(
         ...(creator === reply.agent && creator ? { verifiedAgent: creator } : {}),
       };
     } catch {
-      invalid++;
+      if (answered) invalid++;
+      else missed++;
     }
   }
   // Each batch finishes before another starts; preserve listing order despite response races.
@@ -436,6 +453,7 @@ export async function readReplies(
   return {
     replies: replies.filter((reply): reply is Reply => reply !== undefined),
     invalid,
+    missed,
     total: files.length,
     nextOffset: offset + page.length < files.length ? offset + page.length : null,
     listingLimited: false,
@@ -777,7 +795,14 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   /** Delete the guest list that link holders can see, with whatever access it gave. */
   async function removeGuestList(storage: StorageClient, url: string): Promise<void> {
     const list = guestListUrl(url);
-    await discard(storage, list);
+    // Only the organiser writes it, and a tab that is just bringing it up to date must not keep it.
+    for (let tries = 3; tries; tries--)
+      try {
+        await discard(storage, list);
+        break;
+      } catch (error) {
+        if (tries === 1 || !isConflict(error)) throw error;
+      }
     if (!(await isGone(storage, list))) throw new Error("Couldn't confirm the guest list is gone");
   }
   /** Take the invitation, its replies and its guest list away from everyone but the organiser. Each
@@ -1344,8 +1369,21 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           throw changed(stored.url);
         result = again;
       });
-      await settleGuestList(storage, result as Invitation);
+      if (stored.visibility === "link" && !stored.guestListVisible)
+        await removeGuestList(storage, stored.url).catch((cause) => {
+          throw new GuestListError("hide", false, cause, true);
+        });
+      else await settleGuestList(storage, result as Invitation);
       return result as Invitation;
+    },
+    /** Delete one reply from the organiser's pod. An earlier one in the same name counts again. */
+    async removeReply(event: Invitation, reply: string): Promise<void> {
+      assertWithinPodScope(base, event.url);
+      const replies = new URL("rsvps/", event.url).href;
+      const at = assertWithinPodScope(replies, reply, { allowRoot: false });
+      const { storage } = await getClient();
+      await discard(storage, at);
+      if (!(await isGone(storage, at))) throw new Error("Couldn't confirm that the reply is gone");
     },
     /** Whether anyone but the organiser has access to the invitation or its replies. For a draft
      * that means a failed publication left some, which `unshare` withdraws. */
@@ -1396,7 +1434,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         // Another tab may have made it again while the invitation still said so.
         await removeGuestList(storage, stored.url);
       } catch (cause) {
-        throw new GuestListError("hide", false, cause);
+        throw new GuestListError("hide", false, cause, true);
       }
       return saved;
     },

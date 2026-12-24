@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
+import type { PersonWithoutAccount } from "@jeswr/suite-ui";
 
 /** Who is invited, as far as a form needs to know them. */
 export type FormGuest = { [Key in "webId" | "displayName"]?: InviteeData[Key] | undefined };
@@ -13,6 +14,10 @@ export interface KeptForm {
   id: string;
   template: { [Key in keyof Invitation]?: Invitation[Key] | undefined };
   invitees: readonly FormGuest[];
+  /** Whether its guests are written to when it is published. */
+  send?: boolean;
+  /** People without an account to email the link to. */
+  toEmail?: readonly PersonWithoutAccount[];
 }
 /** Starts the key, which names its account. `device-storage.ts` has it removed at sign-out. */
 const PREFIX = "events:form:";
@@ -28,7 +33,7 @@ export function keepForm(webId: string, form: KeptForm | undefined): void {
 
 export function keptForm(webId: string): KeptForm | undefined {
   try {
-    const { id, template, invitees }: KeptForm = JSON.parse(
+    const { id, template, invitees, send, toEmail }: KeptForm = JSON.parse(
       sessionStorage.getItem(PREFIX + webId) as string,
     );
     if (!Array.isArray(invitees)) return undefined;
@@ -42,6 +47,8 @@ export function keptForm(webId: string): KeptForm | undefined {
         ...(rsvpDeadline && { rsvpDeadline: new Date(rsvpDeadline) }),
       },
       invitees,
+      ...(send === false && { send }),
+      ...(Array.isArray(toEmail) && { toEmail }),
     };
   } catch {
     // None is kept, it can't be read, or storage is blocked.

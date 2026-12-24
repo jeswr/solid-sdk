@@ -517,6 +517,11 @@ test.describe("organising and being invited", () => {
     await expect(form.getByLabel("Selected people")).toContainText("carol.demo.pod");
     await accessible(page);
     await form.getByRole("button", { name: "Start again", exact: true }).click();
+    const discard = page.getByRole("alertdialog", { name: "Discard this event?" });
+    await discard.getByRole("button", { name: "Keep editing" }).click();
+    await expect(name).toHaveValue("Lantern making");
+    await form.getByRole("button", { name: "Start again", exact: true }).click();
+    await discard.getByRole("button", { name: "Discard" }).click();
     await expect(kept).toHaveCount(0);
     await expect(name).toHaveValue("");
     await name.fill("Lantern making again");
@@ -527,6 +532,26 @@ test.describe("organising and being invited", () => {
     await start();
     await expect(kept).toHaveCount(0);
     await expect(name).toHaveValue("");
+  });
+
+  test("the host deletes a reply that shouldn't be there", async ({ page }) => {
+    await page.goto("/events");
+    await card(page, OPEN_DAY).getByRole("link").click({ timeout: 60_000 });
+    const replies = page.getByRole("region", { name: "Replies" });
+    await expect(replies).toContainText("6 going, including 3 extra guests.");
+    const remove = replies.getByRole("button", { name: "Delete the reply from Carol Wilder" });
+    await remove.click();
+    const question = page.getByRole("alertdialog", { name: "Delete this reply?" });
+    await expect(question).toContainText("can't be undone");
+    await accessible(page);
+    await question.getByRole("button", { name: "Keep" }).click();
+    await expect(remove).toBeFocused();
+    await remove.click();
+    await question.getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByText("Reply deleted", { exact: true })).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    await expect(replies.getByRole("heading", { name: "Replies" })).toBeFocused();
+    await expect(replies).toContainText("3 going, including 1 extra guest.");
   });
 
   test("the host copies who is coming, extra guests and notes included", async ({

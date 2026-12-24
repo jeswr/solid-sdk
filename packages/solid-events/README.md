@@ -217,6 +217,8 @@ without one there are no such lists, and a requested one is stored hidden.
 - `showGuestList` and `hideGuestList` change it for a published event; a draft is changed with `update`.
   Hiding deletes the document, confirms that it is gone, saves the invitation without it, and then checks again. `GuestListError`
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
+- Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
+  organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
 - `updateGuestList` writes conditionally and never creates, so a tab that still shows an old state can't bring back a list that was hidden.
 - `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
   and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
@@ -264,8 +266,9 @@ contain plaintext keys; readers never use those keys to authenticate anyone. Cap
 
 Replies are created by POST to `rsvps/` with a Slug hint and the server's scoped Location is used
 as the receipt URL. The subject is generated independently of the final document name. No guest
-child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, total, nextOffset, listingLimited, members }`: individual
-malformed, unreadable, unrelated or over-64-KiB resources increment `invalid`; container denial
+child Write or inherited Append is needed. `readReplies` returns `{ replies, invalid, missed, total, nextOffset, listingLimited, members }`: individual
+malformed, unrelated or over-64-KiB resources increment `invalid`, and files that couldn't be fetched (no answer, or a
+server error) increment `missed`, since each may hold somebody's latest answer; container denial
 still rejects. The reader reuses fetch-rdf's streaming byte cap (storage-client's `boundedText`
 is internal), refuses redirects, and reads at most 200 eligible files per call, with at most
 six requests active, in listing order. Solid listings are unordered and can change between reads, so `members` is the

@@ -3,7 +3,9 @@
 import { PeoplePicker, type PersonWithoutAccount, type SharingPerson } from "@jeswr/suite-ui";
 import { type ReactNode, useState } from "react";
 import { keepPickerFocus } from "@/apps/chat/components/picker-focus";
+import { shortWebId } from "@/lib/profile/display-name";
 import type { PodSession } from "@/lib/session/pod-session";
+import { count } from "../lib/format";
 import { pastedPeople } from "../lib/forms";
 import { useContacts } from "../state/contacts";
 
@@ -30,6 +32,7 @@ export function GuestPicker({
 }) {
   const contacts = useContacts(session, true);
   const [query, setQuery] = useState("");
+  const [pasting, setPasting] = useState("");
   return (
     <div
       onPointerDownCapture={keepPickerFocus}
@@ -38,7 +41,20 @@ export function GuestPicker({
         if (!pasted) return;
         event.preventDefault();
         const taken = new Set([...exclude, ...value.map(({ webId }) => webId)]);
-        onChange([...value, ...pasted.filter(({ webId }) => !taken.has(webId))]);
+        const added = pasted
+          .filter((webId) => !taken.has(webId))
+          .map((webId) => ({
+            webId,
+            displayName:
+              contacts.people.find((person) => person.webId === webId)?.displayName ??
+              shortWebId(webId),
+          }));
+        setPasting(
+          added.length
+            ? `Added ${count(added.length, "person", "people")}.`
+            : "Everyone in that list is here already.",
+        );
+        if (added.length) onChange([...value, ...added]);
       }}
     >
       <PeoplePicker
@@ -51,11 +67,17 @@ export function GuestPicker({
         }}
         instead={instead}
         value={value}
-        onChange={onChange}
+        onChange={(people) => {
+          setPasting("");
+          onChange(people);
+        }}
         query={query}
         onQueryChange={setQuery}
         useProfile={useNoProfile}
       />
+      <p role="status" className={pasting ? "ev-muted" : "sr-only"}>
+        {pasting}
+      </p>
       {contacts.status === "error" && (
         <p className="ev-muted">
           Your contacts couldn't be loaded. You can still add someone by pasting their WebID.

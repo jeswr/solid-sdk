@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
-import { period } from "./format";
+import { period, zone } from "./format";
 import type { EventFilter } from "./forms";
 import { planChange, planOf } from "./invitations";
 
@@ -76,7 +76,7 @@ export function invitationEmail(
   const place = [event.location, event.address].filter(Boolean).join(", ");
   return addressed(to, `Invitation: ${event.name}`, [
     `You're invited to ${event.name}.`,
-    `When: ${period(event)}`,
+    `When: ${period(event)} (${zone(event.startDate)})`,
     place && `Where: ${place}`,
     event.visibility === "link"
       ? `See the details and reply here, no account needed:\n${link}`
@@ -87,7 +87,7 @@ export function invitationEmail(
 export function cancellationEmail(event: Invitation, to: readonly string[] = []): string {
   return addressed(to, `Cancelled: ${event.name}`, [
     `${event.name} is cancelled.`,
-    `It was planned for: ${period(event)}`,
+    `It was planned for: ${period(event)} (${zone(event.startDate)})`,
   ]);
 }
 /** The same, to say what is different now from the event as it was. */
@@ -101,7 +101,7 @@ export function changeEmail(
   const now = planOf(event).where;
   return addressed(to, `Changed: ${event.name}`, [
     `The plan for ${event.name} has changed.`,
-    `When: ${period(event)}${change?.when ? ` (it was ${period(before)})` : ""}`,
+    `When: ${period(event)} (${zone(event.startDate)})${change?.when ? ` (it was ${period(before)})` : ""}`,
     now && `Where: ${now}`,
     `See the details, and change your reply if you need to:\n${link}`,
   ]);

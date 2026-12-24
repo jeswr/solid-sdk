@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Invitation, InviteeData, Reply } from "@jeswr/solid-events";
-import { shortWebId } from "@/lib/profile/display-name";
-import { count, period } from "./format";
+import { cleanName, shortWebId } from "@/lib/profile/display-name";
+import { count, period, zone } from "./format";
 import { peopleIn, type ReplyOverview } from "./overview";
 
 const line = (reply: Reply) => {
-  const name = reply.displayName?.trim() || "Guest";
+  // Whoever has the link chooses it, so it could hold lines that look like other people's.
+  const name = cleanName(reply.displayName ?? "") ?? "Guest";
   const extra = reply.additionalGuests > 0 ? ` +${reply.additionalGuests}` : "";
   // A note can hold anything, over many lines: one person stays one line.
   const note = reply.comment?.replace(/\s+/g, " ").trim();
@@ -32,5 +33,5 @@ export function guestListText(
     sections.push([`No answer yet (${waiting.length})`, ...waiting.map(guestLine)].join("\n"));
   if (!sections.length) sections.push("Nobody has replied yet.");
   if (!complete) sections.push("Some replies couldn't be read, so this list isn't complete.");
-  return [`${event.name}\n${period(event)}`, ...sections].join("\n\n");
+  return [`${event.name}\n${period(event)} (${zone(event.startDate)})`, ...sections].join("\n\n");
 }

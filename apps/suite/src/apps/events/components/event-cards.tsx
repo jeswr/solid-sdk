@@ -77,9 +77,10 @@ export function EventCard({
   now: Date;
 }) {
   const shared = event.publication === "published" && event.etag !== null;
-  const { state } = useReplies(fetch, event.url, shared);
+  const reading = useReplies(fetch, event.url, shared);
   // Guests' list of who's coming follows the replies as soon as Events is opened.
-  useHostedList(controller, fetch, event, state, true);
+  useHostedList(controller, fetch, event, reading, true);
+  const { state } = reading;
   const status = statusOf(event, now);
   const summary = summariseRsvps(
     state.replies,

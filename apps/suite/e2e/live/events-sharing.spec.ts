@@ -166,8 +166,14 @@ test("an event with a picture reaches its one guest, tells them of a change, and
   await expect(closed(stranger)).toBeVisible();
   await expect(stranger.getByText("Lantern supper")).toHaveCount(0);
   const refused = async () => {
-    for (const url of [eventUrl, new URL("rsvps/", eventUrl).href])
-      expect([401, 403]).toContain((await context.request.get(url)).status());
+    // From the page: only the browser knows where the test's pods are.
+    for (const url of [eventUrl, new URL("rsvps/", eventUrl).href]) {
+      const status = stranger.evaluate(
+        async (url) => (await fetch(url, { cache: "no-store" })).status,
+        url,
+      );
+      expect([401, 403]).toContain(await status);
+    }
   };
   await refused();
 

@@ -53,6 +53,11 @@ const asPeople = (invitees: readonly FormGuest[]): SharingPerson[] =>
     guest.webId ? [{ webId: guest.webId, displayName: guestName(guest) }] : [],
   );
 
+type KeptChoices = { [Key in "send" | "toEmail"]?: KeptForm[Key] | undefined };
+/** The same contact, also after a reload has made another object of it. */
+const same = (one: PersonWithoutAccount, other: PersonWithoutAccount) =>
+  one.displayName === other.displayName && one.emails?.[0] === other.emails?.[0];
+
 interface Problem {
   message: string;
   /** What it is about, where that is one part of the form. */
@@ -135,7 +140,7 @@ export function EventForm({
   /** Details to start a new event from, such as an event being duplicated. */
   template?: KeptForm["template"] | undefined;
   /** The details and guests are what the person had written before, and this starts afresh. */
-  kept?: { onRestart(): void } | undefined;
+  kept?: ({ onRestart(): void } & KeptChoices) | undefined;
   /** Told of everything in the form after each change to it, to keep it through a reload. */
   onEdit?: ((form: Omit<KeptForm, "id">) => void) | undefined;
   /** Who is invited now, or to start with; undefined when an event's guest list is not known. */
@@ -173,12 +178,12 @@ export function EventForm({
   const [online, setOnline] = useState(!!from?.onlineUrl);
   const onlineLink = useRef<HTMLInputElement>(null);
   const [people, setPeople] = useState(() => asPeople(invited));
-  const [send, setSend] = useState(true);
+  const [send, setSend] = useState(kept?.send ?? true);
   /** People without an account, to email the invitation to once anyone with its link can open it. */
-  const [toEmail, setToEmail] = useState<PersonWithoutAccount[]>([]);
+  const [toEmail, setToEmail] = useState<readonly PersonWithoutAccount[]>(kept?.toEmail ?? []);
   // Guests that were chosen before stay in sight, and on the list.
   const [linkGuests, setLinkGuests] = useState(
-    !settled && visibility === "link" && invited.length > 0,
+    !settled && visibility === "link" && (invited.length > 0 || toEmail.length > 0),
   );
   const listed = visibility === "invitees" || linkGuests;
   const [error, setError] = useState<Problem>();
@@ -219,12 +224,14 @@ export function EventForm({
         address: text("address"),
         onlineUrl: text("onlineUrl"),
         description: text("description"),
-        capacity: Number(text("capacity")) || undefined,
-        image: picture,
+        capacity: text("capacity") ? Number(text("capacity")) : undefined,
+        image: picture ?? text("image"),
         visibility,
         guestListVisible: fields.has("guestListVisible"),
       },
       invitees: people.map(({ webId, displayName }) => ({ webId, displayName })),
+      send,
+      toEmail,
     });
   }, [edits]);
   const busy = useRef(false);
@@ -241,6 +248,7 @@ export function EventForm({
     existing ? "Discard your changes?" : "Discard this event?",
     onClose,
   );
+  const restart = useDiscardQuestion(true, "Discard this event?", () => kept?.onRestart());
   async function finish({ data, guests }: { data: EventData; guests: GuestChanges }) {
     if (busy.current) return;
     busy.current = true;
@@ -349,7 +357,7 @@ export function EventForm({
         {kept && !pending && (
           <p className="ev-notice ev-kept">
             This is what you had written before.
-            <Button variant="outline" size="sm" disabled={!!saving} onClick={kept.onRestart}>
+            <Button variant="outline" size="sm" disabled={!!saving} onClick={restart.close}>
               Start again
             </Button>
           </p>
@@ -545,7 +553,7 @@ export function EventForm({
                     instead={(person) =>
                       settled ? (
                         <InviteInstead person={person} event={existing} />
-                      ) : visibility === "invitees" || !toEmail.includes(person) ? (
+                      ) : visibility === "invitees" || !toEmail.some((one) => same(one, person)) ? (
                         <>
                           <p>With a link they can open this event and reply without one.</p>
                           <Button
@@ -557,7 +565,7 @@ export function EventForm({
                               setVisibility("link");
                               setLinkGuests(true);
                               setToEmail((before) => [
-                                ...before.filter((one) => one !== person),
+                                ...before.filter((one) => !same(one, person)),
                                 person,
                               ]);
                             }}
@@ -717,6 +725,7 @@ export function EventForm({
           {saving && `${saving} You can close this: saving carries on.`}
         </p>
         {question}
+        {restart.question}
       </DialogContent>
     </Dialog>
   );

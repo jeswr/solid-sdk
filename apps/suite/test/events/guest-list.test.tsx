@@ -74,6 +74,7 @@ const loaded = (patch: Partial<RepliesState> = {}): RepliesState => ({
   status: "ready",
   replies: [],
   invalid: 0,
+  missed: 0,
   total: 0,
   nextOffset: null,
   listingLimited: false,
@@ -122,6 +123,7 @@ it("writes every page of answers, and counts the ones from before the list", asy
 
 let hosted: HostedList & { retry(): void };
 const fetch = vi.fn();
+const reload = vi.fn();
 function Host(props: {
   controller: never;
   event: Invitation;
@@ -132,7 +134,7 @@ function Host(props: {
     props.controller,
     fetch,
     props.event,
-    props.replies,
+    { state: props.replies, reload },
     props.settled ?? true,
   );
   return null;
@@ -175,6 +177,24 @@ it("tries once more, then says that the list couldn't be updated", async () => {
   await view.unmount();
   await act(async () => slow.reject(new Error("late")));
   expect(hosted.status).toBe("loading");
+});
+
+it("keeps the list as it is while a reply can't be read, and then reads the replies again", async () => {
+  const { controller, updateGuestList } = store();
+  // Cleo's older answer; the file with the newer one couldn't be fetched.
+  const replies = loaded({ replies: [reply("Cleo")], missed: 1 });
+  const view = await mount(h(Host, { controller, event, replies }));
+  await vi.waitFor(() => expect(hosted.status).toBe("error"));
+  await act(() => hosted.retry());
+  expect(reload).toHaveBeenCalledOnce();
+  vi.mocked(readReplies).mockResolvedValue({ ...loaded(), missed: 1 });
+  await expect(
+    bringUpToDate(controller, fetch, event, loaded({ nextOffset: 200 })),
+  ).rejects.toThrow("couldn't be read");
+  expect(updateGuestList).not.toHaveBeenCalled();
+  // Something that isn't a reply stops nothing, or anybody could freeze the list with one.
+  await view.render(h(Host, { controller, event, replies: loaded({ invalid: 1 }) }));
+  await vi.waitFor(() => expect(hosted.status).toBe("shown"));
 });
 
 function Guest({ on = true }: { on?: boolean }) {

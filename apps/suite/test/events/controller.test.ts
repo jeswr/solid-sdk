@@ -63,6 +63,7 @@ function fixture() {
     isShared: vi.fn(),
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
+    removeReply: vi.fn(),
     remove: vi.fn(),
     read: vi.fn().mockRejectedValue(new Error("offline")),
   };

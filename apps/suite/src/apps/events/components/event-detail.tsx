@@ -164,7 +164,7 @@ export function OrganiserDetail({
   // A publication that failed part way can leave people able to open what is a draft again.
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
-  const hosted = useHostedList(controller, fetch, event, replies.state, settled);
+  const hosted = useHostedList(controller, fetch, event, replies, settled);
   const current = summariseRsvps(replies.state.replies, event);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
   useEffect(() => {
@@ -185,6 +185,8 @@ export function OrganiserDetail({
   const guests = invitees ?? [];
   const reachable = guests.filter(({ webId }) => webId);
   const busy = saving > 0 || !stored;
+  /** Those with an inbox to write to. */
+  const invitable = reachable.filter(({ webId }) => webId !== session.webId).length;
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
   const waiting = reachable.filter(({ webId }) => !answered.has(webId));
 
@@ -212,6 +214,11 @@ export function OrganiserDetail({
     planChange(planOf(untold.before), event) !== undefined &&
     (toTell.length > 0 || (event.visibility === "link" && unlisted));
 
+  /** The question goes, and the page's title takes the keyboard from it. */
+  function answeredChange() {
+    setUntold(undefined);
+    document.querySelector<HTMLElement>(".ev-title")?.focus();
+  }
   /** The form waits for this. What it rejects with is explained there. Resolves to what was
    * saved, or to nothing when that has already been explained here. */
   async function save(data: EventData, changes: GuestChanges, opened: Invitation) {
@@ -227,6 +234,9 @@ export function OrganiserDetail({
       return undefined;
     }
     if (changes.added.length || changes.removed.length) reread();
+    // Until that is read, and if it can't be, nobody who was taken off is written to.
+    const removed = new Set<string | undefined>(changes.removed);
+    setInvitees((list) => list?.filter(({ webId }) => !webId || !removed.has(webId)));
     if (opened.publication === "published" && saved.publication === "published")
       setUntold((last) => ({
         before: last?.before ?? opened,
@@ -329,7 +339,7 @@ export function OrganiserDetail({
   }
   const page = () => guestPage(event.url, window.location.origin);
   const act: Record<Confirm, (tell: boolean) => void> = {
-    publish: () => void publish(event.visibility === "invitees"),
+    publish: () => void publish(event.visibility === "invitees" || invitable > 0),
     unshare: () =>
       void controller.unshare(event).then((done) => {
         if (done) toast.success("The event is a private draft again");
@@ -351,7 +361,7 @@ export function OrganiserDetail({
   };
   const primary = draft ? (
     <Button
-      disabled={busy || (event.visibility === "invitees" && !invitees)}
+      disabled={busy || (!invitees && (event.visibility === "invitees" || !listFailed))}
       onClick={() => setConfirm("publish")}
     >
       <Send size={16} aria-hidden="true" />
@@ -537,17 +547,14 @@ export function OrganiserDetail({
               guests: toTell,
               rest: others,
             });
-            setUntold(undefined);
+            answeredChange();
           }}
           onEmail={() =>
             void emailGuests(session, everyone, (to) =>
               changeEmail(untold.before, event, page(), to),
             )
           }
-          onDismiss={() => {
-            setUntold(undefined);
-            document.querySelector<HTMLElement>(".ev-title")?.focus();
-          }}
+          onDismiss={answeredChange}
         />
       )}
       <div className="ev-detail-grid">
@@ -599,6 +606,18 @@ export function OrganiserDetail({
               replies={replies}
               invitees={guests}
               organiser
+              onRemove={(reply) =>
+                void controller.repository.removeReply(event, reply.url).then(
+                  () => {
+                    replies.remove(reply);
+                    toast.success("Reply deleted");
+                  },
+                  () => {
+                    toast.error("Couldn't confirm that the reply was deleted. Try again.");
+                    replies.reload();
+                  },
+                )
+              }
               actions={
                 live && (
                   <Button variant="ghost" size="sm" disabled={busy} onClick={() => setOpen("self")}>
@@ -735,7 +754,12 @@ export function OrganiserDetail({
         <GuestsDialog
           event={event}
           invitees={guests}
-          onChange={setInvitees}
+          onChange={(list) => {
+            const before = new Set(guests.map(({ webId }) => webId));
+            const joined = list.filter(({ webId }) => !before.has(webId));
+            setInvitees(list);
+            setUntold((last) => last && { ...last, joined: [...last.joined, ...joined] });
+          }}
           onClose={() => setOpen(undefined)}
         />
       )}
@@ -762,7 +786,7 @@ export function OrganiserDetail({
       <ConfirmDialog
         event={event}
         guests={guests.length}
-        reachable={reachable.filter(({ webId }) => webId !== session.webId).length}
+        reachable={invitable}
         action={confirm}
         onClose={() => setConfirm(undefined)}
         onConfirm={(action, tell) => {
@@ -795,7 +819,7 @@ function ConfirmDialog({
     publish: {
       title: `Publish ${event.name}?`,
       body: link
-        ? "Anyone with the link will be able to open it and reply."
+        ? `Anyone with the link will be able to open it and reply.${reachable ? ` The invitation also goes to the Solid ${reachable === 1 ? "inbox" : "inboxes"} of the ${count(reachable, "guest")} you added.` : ""}`
         : guests
           ? `${count(guests, "guest")} will be able to open it and reply, and the invitation goes to their Solid ${guests === 1 ? "inbox" : "inboxes"}.`
           : "Nobody is invited yet, so only you will be able to open it. You can invite people afterwards.",

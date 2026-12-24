@@ -196,6 +196,30 @@ it("gives back what was being written after a reload, until it is saved, discard
   await form();
   expect(props().kept).toBeUndefined();
 });
+it("doesn't give back an event that was published after the person left, or the page was reloaded", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  const props = () => mocks.form as Form;
+  const written = { template: { name: "Supper" }, invitees: [] };
+  for (const outcome of ["saved", "shared in part"]) {
+    const save = await form();
+    await act(async () => props().onEdit?.(written));
+    if (outcome === "saved") controller.submit.mockResolvedValueOnce(event);
+    else controller.submit.mockRejectedValueOnce(new PublicationError(true, new Error("offline")));
+    // The form is gone by then, so nothing closes it.
+    await save(event, changes, () => false);
+    await form();
+    expect(props().kept).toBeUndefined();
+  }
+  // Loaded again while it was being published: it is in the list, under the address it was to have.
+  await act(async () => props().onEdit?.(written));
+  const id = JSON.parse(sessionStorage.getItem("events:form:undefined") as string).id;
+  const view = await mount(show([{ ...event, url: controller.addressOf(id) }]));
+  const create = [...view.host.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("New event"),
+  );
+  await act(async () => create?.click());
+  expect(props().kept).toBeUndefined();
+});
 it("leaves what was being written alone while another event is duplicated", async () => {
   type Form = Parameters<typeof EventForm>[0];
   const props = () => mocks.form as Form;

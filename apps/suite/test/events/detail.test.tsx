@@ -27,6 +27,7 @@ import { act, click, deferred, h, mount } from "../drive-ui-dom";
 const page = {
   replies: [],
   invalid: 0,
+  missed: 0,
   total: 0,
   nextOffset: null,
   listingLimited: false,
@@ -1186,4 +1187,74 @@ it("shows ten people who haven't answered, and the rest when asked", async () =>
   expect(names()).toBe(12);
   await press(view.host, "Show fewer");
   expect(names()).toBe(10);
+});
+it("sends a link draft to the guests on its list when it is published, and says so first", async () => {
+  const controller = organise({}, [guest("cleo", "Cleo"), guest("maya", "Maya")]);
+  const link = { ...event, visibility: "link" as const };
+  controller.saved.mockReturnValue(link);
+  const view = await mount(detail({ ...link, publication: "draft" }));
+  await press(view.host, "Publish");
+  const dialog = view.host.querySelector('[role="dialog"]') as Element;
+  expect(dialog.textContent).toContain("inboxes of the 2 guests you added");
+  await press(dialog, "Publish");
+  await vi.waitFor(() => expect(controller.repository.notify).toHaveBeenCalledOnce());
+  // Without guests there is nobody to write to.
+  const alone = organise();
+  alone.saved.mockReturnValue(link);
+  const empty = await mount(detail({ ...link, publication: "draft" }));
+  await press(empty.host, "Publish");
+  const ask = empty.host.querySelector('[role="dialog"]') as Element;
+  expect(ask.textContent).not.toContain("inbox");
+  await press(ask, "Publish");
+  await vi.waitFor(() => expect(alone.save).toHaveBeenCalled());
+  expect(alone.repository.notify).not.toHaveBeenCalled();
+});
+it("doesn't tell somebody invited after a change, or taken off since, that it changed", async () => {
+  const [cleo, maya, sam] = [guest("cleo", "Cleo"), guest("maya", "Maya"), guest("sam", "Sam")];
+  const uninvite = vi.fn().mockResolvedValue([cleo, sam]);
+  const controller = organise({ uninvite }, [cleo, maya, sam]);
+  const view = await mount(detail());
+  await save(view, controller, moved({ location: "Elsewhere" }));
+  expect(telling(view.host)?.textContent).toContain("Tell 3 guests");
+  // Taken off in the form, and the list can't be read again.
+  controller.repository.invitees.mockRejectedValue(new Error("offline"));
+  await press(view.host, "Edit");
+  await removeInForm(view.host, "Sam");
+  controller.submit.mockResolvedValueOnce(moved({ location: "Elsewhere" }));
+  await submitForm(view.host, "Save changes");
+  expect(telling(view.host)?.textContent).toContain("Tell 2 guests");
+  // Somebody new never knew anything else.
+  uninvite.mockResolvedValue([cleo, guest("dee", "Dee")]);
+  await press(view.host, "Invite people");
+  const off = view.host.querySelector('button[aria-label="Remove Maya"]') as HTMLButtonElement;
+  await click(off);
+  await press([...view.host.querySelectorAll('[role="dialog"]')].at(-1) as Element, "Remove");
+  await vi.waitFor(() => expect(telling(view.host)?.textContent).toContain("Tell 1 guest"));
+});
+it("lets the host delete a reply after asking, and says when that couldn't be confirmed", async () => {
+  const controller = organise();
+  const removeReply = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(undefined);
+  Object.assign(controller.repository, { removeReply });
+  const rude = reply("Rude", { guestKey: "sha256:a" });
+  const before = reply("Before", { guestKey: "sha256:a", repliedAt: new Date(Date.now() - 9e6) });
+  vi.mocked(readReplies).mockResolvedValue({ ...page, total: 2, replies: [rude, before] });
+  const view = await mount(detail({ ...event, visibility: "link" }));
+  const ask = async (name: string) => {
+    await click(
+      view.host.querySelector(`button[aria-label="Delete the reply from ${name}"]`) as Element,
+    );
+    return view.host.querySelector('[role="dialog"]') as Element;
+  };
+  expect((await ask("Rude")).textContent).toContain("The one sent before it");
+  expect(removeReply).not.toHaveBeenCalled();
+  await press(await ask("Rude"), "Delete");
+  expect(removeReply).toHaveBeenCalledWith(expect.anything(), rude.url);
+  await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
+  await press(await ask("Rude"), "Delete");
+  await vi.waitFor(() => expect(notices.success).toHaveBeenCalledWith("Reply deleted"));
+  // What is left counts, and is shown.
+  expect((await ask("Before")).textContent).toContain("reply again");
 });

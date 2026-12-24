@@ -51,11 +51,11 @@ export function invitationForm(
 }
 /** The people in a pasted list of account IDs, one to a line or with commas between them.
  * Undefined unless it is two or more of them and nothing else. */
-export function pastedPeople(text: string): { webId: string; displayName: string }[] | undefined {
+export function pastedPeople(text: string): string[] | undefined {
   const words = text.split(/[\s,;]+/).filter(Boolean);
   if (words.length < 2 || !words.every((word) => /^https?:\/\//i.test(word) && URL.canParse(word)))
     return undefined;
-  return [...new Set(words)].map((webId) => ({ webId, displayName: shortWebId(webId) }));
+  return [...new Set(words)];
 }
 /** The most people one event takes in one go. Those who are on its list already don't count. */
 export const MAX_INVITED = 50;
@@ -71,7 +71,10 @@ export function inviteesFrom(
   return chosen.map(({ webId, displayName }) => {
     const invitee = {
       webId,
-      ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+      // The host's name stands in for one that isn't known, and isn't theirs.
+      ...(displayName?.trim() && displayName !== shortWebId(webId)
+        ? { displayName: displayName.trim() }
+        : {}),
       // The repository replaces this with the event's own address when it saves the record.
       event: "https://invitation.example/pending#it",
       invitedAt: now,

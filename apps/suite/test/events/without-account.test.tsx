@@ -139,6 +139,43 @@ it("adds everyone in a pasted list at once, and leaves any other text to the fie
   const people = ["https://cleo.example/me", "https://dee.example/me", "https://eli.example/me"];
   expect(await paste(`${people.join(",\n")}\n${people[1]}`)).toBe(true);
   expect(onEdit.mock.lastCall?.[0].invitees).toMatchObject(people.map((webId) => ({ webId })));
+  const said = () =>
+    [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent).join();
+  expect(said()).toContain("Added 2 people.");
+  expect(await paste(people.join(" "))).toBe(true);
+  expect(said()).toContain("Everyone in that list is here already.");
   for (const text of ["https://fay.example/me", "Fay https://fay.example/me", "Fay and Gus"])
     expect(await paste(text)).toBe(false);
+});
+it("knows the people in a pasted list who are in Contacts, and stores no made-up names", async () => {
+  const save = vi.fn(async (data) => ({ ...event, ...data }));
+  await mount(h(EventForm, { session, onClose: vi.fn(), onSave: save }));
+  await change(document.querySelector("#ev-name"), "Supper");
+  const pasted = Object.assign(new window.Event("paste", { bubbles: true, cancelable: true }), {
+    clipboardData: { getData: () => "https://dee.example/me https://cleo.example/me" },
+  });
+  await act(async () => void document.querySelector('[role="combobox"]')?.dispatchEvent(pasted));
+  const chosen = document.querySelector('[aria-label="Selected people"]')?.textContent;
+  expect(chosen).toContain("Cleo");
+  expect(chosen).toContain("dee.example");
+  await click(button("Save draft"));
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  const { added } = (save.mock.lastCall as unknown as [unknown, { added: object[] }])[1];
+  expect(added[0]).not.toHaveProperty("displayName");
+  expect(added[1]).toMatchObject({ webId: "https://cleo.example/me", displayName: "Cleo" });
+});
+it("still knows whom to email the link to when the form is picked up again", async () => {
+  const onEdit = vi.fn();
+  const form = { session, onClose: vi.fn(), onSave: vi.fn(), onEdit };
+  const first = await mount(h(EventForm, form));
+  await choose("Amir");
+  await click(button("Let anyone with the link open it"));
+  const { toEmail, template } = onEdit.mock.lastCall?.[0] ?? {};
+  await first.unmount();
+  const kept = { onRestart: vi.fn(), toEmail: JSON.parse(JSON.stringify(toEmail)) };
+  await mount(h(EventForm, { ...form, template, kept }));
+  expect(document.body.textContent).toContain("you can email the invitation to Amir Vale.");
+  // Not offered a second time, though a reload made another object of the same contact.
+  await choose("Amir");
+  expect(document.querySelector(".su-instead")?.textContent ?? "").not.toContain("Email them");
 });

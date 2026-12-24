@@ -18,7 +18,7 @@ import {
 import { DataFactory } from "n3";
 import { useCallback, useEffect, useState } from "react";
 import type { EventsController } from "./controller";
-import type { RepliesState } from "./replies";
+import type { RepliesState, useReplies } from "./replies";
 
 export interface HostedList {
   /** `missing`: the event says that there is a list, but guests can't see one. */
@@ -34,10 +34,15 @@ async function everyReply(
   url: string,
   state: RepliesState,
 ): Promise<Reply[]> {
+  // A missing one may be somebody's latest answer, and the one before it would be shown instead.
+  // Files that aren't replies don't count, or anyone could stop the list with one.
+  const missing = () => new Error("Some replies couldn't be read");
+  if (state.missed) throw missing();
   const replies = [...state.replies];
   let offset = state.nextOffset;
   while (offset !== null) {
     const page = await readReplies(fetch, url, { offset, members: state.members });
+    if (page.missed) throw missing();
     replies.push(...page.replies);
     offset = page.nextOffset;
   }
@@ -67,7 +72,7 @@ export function useHostedList(
   controller: Pick<EventsController, "repository">,
   fetch: typeof globalThis.fetch,
   event: Invitation,
-  replies: RepliesState,
+  { state: replies, reload }: Pick<ReturnType<typeof useReplies>, "state" | "reload">,
   /** False while the event is being saved: the list is part of that. */
   settled: boolean,
 ): HostedList & { retry(): void } {
@@ -92,7 +97,12 @@ export function useHostedList(
       live = false;
     };
   }, [controller, fetch, event.url, event.etag, replies.replies, shown, ready, attempt]);
-  return { ...state, retry: useCallback(() => setAttempt((count) => count + 1), []) };
+  const { missed } = replies;
+  const retry = useCallback(() => {
+    if (missed) reload();
+    else setAttempt((count) => count + 1);
+  }, [missed, reload]);
+  return { ...state, retry };
 }
 
 /** What a guest sees of it. */

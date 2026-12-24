@@ -6,7 +6,7 @@ import { Mail } from "lucide-react";
 import { guestPage, invitationEmail } from "../lib/links";
 
 /** How to invite somebody without an account to an event that is already made: by its link when
- * that opens for anyone, and otherwise with a copy that does. */
+ * that opens for anyone, and otherwise by letting it do so. */
 export function InviteInstead({
   person,
   event,

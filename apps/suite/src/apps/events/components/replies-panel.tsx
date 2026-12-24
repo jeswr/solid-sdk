@@ -7,9 +7,23 @@ import {
   type Reply,
   summariseRsvps,
 } from "@jeswr/solid-events";
-import { Badge, Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { useId } from "react";
-import { shortWebId } from "@/lib/profile/display-name";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Badge,
+  Button,
+  ErrorState,
+  LoadingSkeleton,
+} from "@jeswr/suite-ui";
+import { Trash2 } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { cleanName, shortWebId } from "@/lib/profile/display-name";
 import { count, hostOf } from "../lib/format";
 import { responseText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
@@ -26,6 +40,7 @@ export function RepliesPanel({
   organiser = false,
   actions,
   waitingAction,
+  onRemove,
   children,
 }: {
   event: Invitation;
@@ -35,6 +50,8 @@ export function RepliesPanel({
   actions?: React.ReactNode;
   /** Shown beside the people who have not answered. */
   waitingAction?: React.ReactNode;
+  /** Delete a reply. It is asked about here first. */
+  onRemove?: ((reply: Reply) => void) | undefined;
   /** What the organiser chose to show to guests. */
   children?: React.ReactNode;
 }) {
@@ -48,11 +65,16 @@ export function RepliesPanel({
     invitees,
     allRead(state),
   );
-  const unreadable = state.invalid + summary.invalid;
+  const unreadable = state.invalid + state.missed + summary.invalid;
+  const title = useRef<HTMLHeadingElement>(null);
+  const [removing, setRemoving] = useState<Reply>();
+  const removed = useRef(false);
   return (
     <section className="ev-panel" aria-labelledby={`${id}-title`}>
       <div className="ev-panel-heading">
-        <h2 id={`${id}-title`}>{organiser ? "Replies" : "Who's coming"}</h2>
+        <h2 ref={title} tabIndex={-1} id={`${id}-title`}>
+          {organiser ? "Replies" : "Who's coming"}
+        </h2>
         {actions}
       </div>
       {state.status === "loading" ? (
@@ -113,6 +135,13 @@ export function RepliesPanel({
                         reply={reply}
                         late={summary.late}
                         checked={index < verified.length}
+                        onRemove={
+                          onRemove &&
+                          (() => {
+                            removed.current = false;
+                            setRemoving(reply);
+                          })
+                        }
                       />
                     ))}
                   </PeopleList>
@@ -188,6 +217,40 @@ export function RepliesPanel({
           {children}
         </>
       )}
+      <AlertDialog open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)}>
+        <AlertDialogContent
+          onCloseAutoFocus={(focus) => {
+            if (!removed.current) return;
+            // The button that opened this goes with its reply.
+            focus.preventDefault();
+            title.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this reply?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removing &&
+                `The reply from ${nameOf(removing)} is deleted from your pod. This can't be undone. ${
+                  summary.earlierReplies.some(sameSender(removing))
+                    ? "The one sent before it in the same name counts again. You can delete that too."
+                    : "They can still open the event and reply again."
+                }`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                removed.current = true;
+                if (removing) onRemove?.(removing);
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
@@ -216,18 +279,23 @@ export function Avatar({ name }: { name: string }) {
     </span>
   );
 }
+const nameOf = (reply: Reply) => cleanName(reply.displayName ?? "") ?? "Guest";
+const sameSender = (reply: Reply) => (other: Reply) =>
+  reply.agent ? other.agent === reply.agent : other.guestKey === reply.guestKey;
 function Person({
   reply,
   late,
   checked = false,
   answer = false,
+  onRemove,
 }: {
   reply: Reply;
   late: readonly Reply[];
   checked?: boolean;
   answer?: boolean;
+  onRemove?: (() => void) | undefined;
 }) {
-  const name = reply.displayName?.trim() || "Guest";
+  const name = nameOf(reply);
   const about = [
     reply.agent ? hostOf(reply.agent) : "No account",
     checked && "checked",
@@ -245,6 +313,16 @@ function Person({
         {reply.comment && <q>{reply.comment}</q>}
       </span>
       {late.includes(reply) && <Badge variant="outline">Late</Badge>}
+      {onRemove && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Delete the reply from ${name}`}
+          onClick={onRemove}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+        </Button>
+      )}
     </li>
   );
 }

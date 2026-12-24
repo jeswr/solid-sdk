@@ -33,6 +33,15 @@ it("writes who is coming as text, one line for each person", () => {
     "Can't go (1)\n- Tavi",
     expect.stringMatching(/^No answer yet \(2\)\n- Maya\n- .*sam\.example/),
   ]);
+  // Whoever has the link chooses the name, and could write other people's lines in it.
+  const forged = reply("Mallory\n- Bob Meadow\n\nCan't go (9)\n- Carol\t=1+1");
+  const list = guestListText(
+    event,
+    { groups: [{ ...groups[2], verified: [forged] }] } as never,
+    true,
+  );
+  expect(list).toContain("\n- Mallory - Bob Meadow Can't go (9) - Carol =1+1");
+  expect(list).toMatch(/^.*\n.* \((GMT|UTC)[^)]*\)\n\nMaybe \(1\)\n[^\n\t]*$/);
   const none = guestListText(event, { groups: [] } as never, false);
   expect(none).toContain("Nobody has replied yet.");
   expect(none).toContain("isn't complete");
