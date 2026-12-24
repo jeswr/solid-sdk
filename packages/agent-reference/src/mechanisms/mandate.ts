@@ -384,6 +384,24 @@ export function mandateWindowFailure(mandate: OwnerMandate, at: string): string 
   if (!instantBefore(at, mandate.validUntil)) return "mandate-invalid: expired";
 }
 
+export type SavedMandateVersions = Readonly<Record<Iri, { version: number; digest: string }>>;
+
+/**
+ * Why a mandate cannot follow the versions this agent has saved. The floor covers every saved
+ * mandate, because a new version may carry a new id.
+ */
+export function savedVersionFailure(
+  saved: SavedMandateVersions | undefined,
+  mandate: Pick<OwnerMandate, "id" | "version">,
+  digest: string,
+): string | undefined {
+  const floor = Math.max(0, ...Object.values(saved ?? {}).map(({ version }) => version));
+  if (mandate.version < floor) return "mandate version is below the saved version";
+  const same = saved?.[mandate.id];
+  if (same?.version === mandate.version && same.digest !== digest)
+    return "mandate version differs from the saved mandate";
+}
+
 export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
 
 export interface EvaluateInput {

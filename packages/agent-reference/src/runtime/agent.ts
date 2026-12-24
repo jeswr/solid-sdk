@@ -230,6 +230,7 @@ import {
   type MatchedMandatePermission,
   mandateWindowFailure,
   type OwnerMandate,
+  savedVersionFailure,
   verifyApproval,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
@@ -1886,30 +1887,50 @@ export class AgentRuntime {
       }
       const invalid = mandateWindowFailure(mandate, this.now());
       if (invalid) return { ok: false, reason: invalid };
+      const saved = this.state.mandateVersions;
+      const unsaved = savedVersionFailure(saved, mandate, loaded.digest);
+      if (unsaved) return { ok: false, reason: unsaved };
+      // A saved version may be installed again: an earlier attempt can stop after saving it.
+      const resumes = saved?.[mandate.id]?.version === mandate.version;
       if (
         mandate.version <= (this.mandate?.mandate.version ?? 0) ||
-        mandate.version <= (this.state.mandateVersions?.[mandate.id]?.version ?? 0)
+        (!resumes && Object.values(saved ?? {}).some(({ version }) => mandate.version <= version))
       )
         return { ok: false, reason: "mandate version must increase" };
       if (this.isRevoked(loaded)) return { ok: false, reason: "mandate-withdrawn" };
+      // Save the version first, so the ledger never holds a grant for a mandate that could
+      // not be installed.
+      const previousHead = this.state.ledgerAuditHead;
+      const restore = () => {
+        if (saved) this.state.mandateVersions = saved;
+        else delete this.state.mandateVersions;
+        if (previousHead) this.state.ledgerAuditHead = previousHead;
+        else delete this.state.ledgerAuditHead;
+      };
+      this.rememberMandateVersion(loaded);
+      try {
+        this.persist();
+      } catch {
+        restore();
+        return { ok: false, reason: "could not save the mandate version" };
+      }
       try {
         this.record(this.mandateGrant(loaded, representationJws));
         // A failed second append must never leave a valid verification for this attempt.
         this.record(loaded.verification);
       } catch {
+        restore();
+        try {
+          this.persist();
+        } catch {
+          // The saved version stays, and only this same mandate can be installed at it.
+        }
         return { ok: false, reason: "could not record the mandate" };
       }
-      const previousVersions = this.state.mandateVersions;
-      const previousHead = this.state.ledgerAuditHead;
-      this.rememberMandateVersion(loaded);
       try {
         this.persist();
       } catch {
-        if (previousVersions) this.state.mandateVersions = previousVersions;
-        else delete this.state.mandateVersions;
-        if (previousHead) this.state.ledgerAuditHead = previousHead;
-        else delete this.state.ledgerAuditHead;
-        return { ok: false, reason: "could not save the mandate version" };
+        // The version and its rows are durable. The next save records the new ledger head.
       }
       this.installMandate(loaded);
       this.mandateRepresentation = representation;
@@ -2015,14 +2036,8 @@ export class AgentRuntime {
     const { loaded } = result;
     const { mandate, digest } = loaded;
     const floor = this.state.mandateVersions?.[mandate.id];
-    if (floor && mandate.version < floor.version) {
-      this.mandateFailure = "mandate version is below the saved version";
-      return;
-    }
-    if (floor && mandate.version === floor.version && digest !== floor.digest) {
-      this.mandateFailure = "mandate version differs from the saved mandate";
-      return;
-    }
+    this.mandateFailure = savedVersionFailure(this.state.mandateVersions, mandate, digest);
+    if (this.mandateFailure) return;
     const representationJws = this.options.mandateRepresentationJws;
     if (representationJws !== undefined) {
       const representation = await this.loadMandateRepresentation(

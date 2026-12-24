@@ -1096,6 +1096,77 @@ it("leaves no valid verification when the second ledger append fails during relo
   expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
 });
 
+it("records nothing for a mandate whose version could not be saved, and accepts the retry", async () => {
+  const f = await paymentFixture();
+  const current = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const before = f.ledger.entries().length;
+  const digest = f.rt.activeMandateDigest();
+  const mandateRows = () =>
+    f.ledger
+      .entries()
+      .slice(before)
+      .map(({ record }) => record.type)
+      .filter((type) => type === "grant" || type === "verification");
+  vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+    throw new Error("save failed");
+  });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: false });
+  expect(f.rt.activeMandateDigest()).toBe(digest);
+  expect(mandateRows()).toEqual([]);
+
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
+  expect(mandateRows()).toEqual(["grant", "verification"]);
+  expect(f.store.load().mandateVersions?.[current.id]?.version).toBe(2);
+});
+
+it("installs a mandate whose version and rows are durable even if the closing save fails", async () => {
+  const f = await paymentFixture();
+  const current = JSON.parse(
+    Buffer.from(required(f.payer.mandateJws.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const save = f.store.save.bind(f.store);
+  vi.spyOn(f.store, "save")
+    .mockImplementationOnce(save)
+    .mockImplementationOnce(() => {
+      throw new Error("save failed");
+    });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true, mandate: { version: 2 } });
+  const reopened = await f.make({ mandateJws: revised });
+  expect(reopened.activeMandateDigest()).toBe(f.rt.activeMandateDigest());
+  // A host that still holds the old file can finish the installation it had started.
+  const behind = await f.make();
+  expect(behind.activeMandateDigest()).toBeUndefined();
+  expect(await behind.reloadMandate(revised)).toMatchObject({ ok: true });
+});
+
+it("refuses an older mandate that comes back under another id", async () => {
+  const f = await paymentFixture();
+  const original = f.payer.mandateJws;
+  const current = JSON.parse(
+    Buffer.from(required(original.split(".")[1]), "base64url").toString(),
+  ) as OwnerMandate;
+  const revised = await signMandate(f.payer.ownerKey, {
+    ...current,
+    id: `${current.id}-v2`,
+    version: 2,
+  });
+  expect(await f.rt.reloadMandate(revised)).toMatchObject({ ok: true });
+  const stale = await f.make({ mandateJws: original });
+  expect(stale.activeMandateDigest()).toBeUndefined();
+  expect(stale.mandateStatus()).toMatchObject({
+    loaded: false,
+    failure: "mandate version is below the saved version",
+  });
+  expect(await stale.reloadMandate(original)).toMatchObject({ ok: false });
+  expect((await f.make({ mandateJws: revised })).activeMandateDigest()).toBe(
+    f.rt.activeMandateDigest(),
+  );
+});
+
 it("records a trust question with the gate's rule text and request digest", async () => {
   const f = await controlsFixture();
   const rt = await f.make({
