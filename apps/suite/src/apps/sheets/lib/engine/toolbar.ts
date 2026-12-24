@@ -70,12 +70,20 @@ export interface FunctionSearch<T extends Suggestion = Suggestion> {
   getSearchListByName(text: string): T[];
 }
 
-/** It lists them by the alphabet, so that "=su" and Tab wrote SUBTOTAL. */
-export function commonFirst<T extends Suggestion>(search: FunctionSearch<T>): void {
+/**
+ * It lists them by the alphabet, so that "=su" and Tab wrote SUBTOTAL. A word that is whole by
+ * itself (TRUE, or a name in the spreadsheet) has none: Enter after "=Rate" made it "=RATE(".
+ */
+export function commonFirst<T extends Suggestion>(
+  search: FunctionSearch<T>,
+  isName: (word: string) => boolean = () => false,
+): void {
   for (const method of ["getSearchListByNameFirstLetter", "getSearchListByName"] as const) {
     const find = search[method].bind(search);
     search[method] = (text) => {
       const typed = text.trim().toUpperCase();
+      if (method === "getSearchListByNameFirstLetter")
+        if (typed === "TRUE" || typed === "FALSE" || isName(typed)) return [];
       const rank = ({ name }: T) => {
         if (name.toUpperCase() === typed) return -1;
         const at = COMMON.indexOf(name);

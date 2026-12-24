@@ -92,6 +92,7 @@ import { workbookToCsv } from "../univer-spike/workbook";
 import { combineExtras } from "../xlsx/combine";
 import { LIMITS } from "../xlsx/common";
 import { lookCommand, NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./commands";
+import { completeFunctions } from "./complete";
 import { followDateOrder, followPastedDates, monthFirst } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
 import { plainPanels, viewOnlyMessages } from "./messages";
@@ -279,7 +280,9 @@ export const mountUniver: MountEngine = async (container, options) => {
     for (const listener of selections) listener(selectedCell());
   };
   const injector = univer.__getInjector();
-  commonFirst(injector.get(IDescriptionService));
+  commonFirst(injector.get(IDescriptionService), (word) =>
+    workbook.getDefinedNames().some((item) => item.getName().toUpperCase() === word),
+  );
   const selectionSubscription = injector
     .get(SheetsSelectionsService)
     .selectionChanged$.subscribe(selectionChanged);
@@ -1008,6 +1011,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     spilledCells(injector.get(FormulaDataModel) as unknown as SpillSource, workbook.getId());
   let view: ReturnType<typeof gridView> | undefined;
   let stopPastedDates: (() => void) | undefined;
+  let completion: { dispose(): void } | undefined;
   const load = (data: Snapshot, newerSnapshot = true, revision?: string) => {
     serializeSnapshot(data);
     loading = true;
@@ -1142,11 +1146,14 @@ export const mountUniver: MountEngine = async (container, options) => {
       const rows = [];
       for (let row = startRow; row <= endRow; row++) {
         const cells = [];
-        for (let column = area.startColumn; column <= area.endColumn; column++)
+        for (let column = area.startColumn; column <= area.endColumn; column++) {
+          const cell = raw.getCellRaw(row, column);
           cells.push({
-            v: raw.getCellRaw(row, column)?.v ?? beside?.[row]?.[column]?.v,
+            // TRUE is kept as 1, which is something else to a formula.
+            v: cell?.t === 3 ? Boolean(Number(cell.v)) : (cell?.v ?? beside?.[row]?.[column]?.v),
             pattern: raw.getComposedCellStyle(row, column)?.n?.pattern,
           });
+        }
         rows.push(cells);
       }
       return {
@@ -1291,6 +1298,7 @@ export const mountUniver: MountEngine = async (container, options) => {
           const target = workbook.getActiveSheet().getActiveRange()?.getCellStyleData();
           return target?.n?.pattern === "@";
         });
+        completion = completeFunctions(injector, commands);
       }
       return view;
     },
@@ -1571,6 +1579,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       disposed = true;
       stopDateOrder();
       stopPastedDates?.();
+      completion?.dispose();
       view?.dispose();
       collaboration?.dispose();
       ++generation;

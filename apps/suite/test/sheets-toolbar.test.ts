@@ -61,6 +61,18 @@ describe("the toolbar", () => {
     expect(found(" sumsq ")[0]?.name).toBe("SUMSQ");
     expect(search.getSearchListByNameFirstLetter("s")[0]?.name).toBe("SUM");
   });
+
+  // Enter after "=Rate" and after "=true" used to add a bracket and wait for more.
+  it("suggests nothing for a word that is whole by itself", () => {
+    const all = (_typed: string) => [{ name: "TRUE" }, { name: "RATE" }];
+    const search = { getSearchListByNameFirstLetter: all, getSearchListByName: all };
+    commonFirst(search, (word) => word === "RATE");
+    for (const word of ["true", "FALSE", "Rate"])
+      expect(search.getSearchListByNameFirstLetter(word)).toEqual([]);
+    expect(search.getSearchListByNameFirstLetter("ra")).toHaveLength(2);
+    // The list of all functions is there to look things up.
+    expect(search.getSearchListByName("rate")).toHaveLength(2);
+  });
 });
 
 describe("the drop-down list panel", () => {

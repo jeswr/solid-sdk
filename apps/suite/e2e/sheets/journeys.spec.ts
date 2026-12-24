@@ -101,6 +101,38 @@ test("writes a total by typing a few letters and pointing at cells, then fills i
   await expect.poll(() => csv(page)).toBe("1,10|2,20|3,30|6,");
 });
 
+// The engine suggests a function 300 ms after the last letter and moves the cursor 30 ms after the
+// key: typed in one go, "=su", Tab left "=su" and #NAME? in the cell, or made it "=SU1,2)M(".
+test("takes the suggested function however fast it is typed", async ({ page }) => {
+  await open(page);
+  let row = 1;
+  for (const key of ["Tab", "Enter"])
+    for (const waits of [false, true]) {
+      await press(page, `A${row}`);
+      await page.keyboard.type("=su");
+      if (waits) await expect(page.getByText("SUBTOTAL", { exact: true }).first()).toBeVisible();
+      await page.keyboard.press(key);
+      await page.keyboard.type(`1,${row})`);
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await csv(page))?.split("|")[row - 1]).toBe(String(row + 1));
+      row++;
+    }
+  // The one that the arrow keys highlight, and none at all after Escape or for TRUE.
+  await press(page, "A5");
+  await page.keyboard.type("=su");
+  await expect(page.getByText("SUBTOTAL", { exact: true }).first()).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator('li[class*="bg-gray-200"]')).toContainText("SUMIF");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type('A1:A2,">2")');
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await csv(page))?.split("|")[4]).toBe("3");
+  await press(page, "A6");
+  await page.keyboard.type("=true");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await csv(page))?.split("|")[5]).toBe("true");
+});
+
 test("shows the sum, count and average of the selected cells at a glance", async ({ page }) => {
   await open(page, SALES);
   await drag(page, await at(page, "C2"), await at(page, "C5"));
