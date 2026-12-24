@@ -10,7 +10,7 @@ import {
   type UnreadFile,
 } from "@jeswr/pod-connectors";
 import { type Ref, useId, useState } from "react";
-import { appReads, useHandFile } from "@/lib/handed-file";
+import { fileFor, useHandFile } from "@/lib/handed-file";
 import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor } from "../../lib/connect/app-links";
 import { type ConnectorEntry, destinationsFor } from "../../lib/connect/catalogue";
@@ -33,7 +33,9 @@ const ELSEWHERE: Readonly<Record<OtherApp, { what: string; href: string; label: 
 /** What happens in the other app, or what to do first where it can't take the file as it is. */
 function elsewhereHelp(label: string, name: string, app: OtherApp | undefined, opens: boolean) {
   if (opens)
-    return `${label} adds these files. It shows you what's inside first, and adds nothing until you say so.`;
+    return app === "mail"
+      ? "Mail adds these files. It adds nothing until you say so."
+      : `${label} adds these files. It shows you what's inside first, and adds nothing until you say so.`;
   if (/\.zip$/i.test(name))
     return `Unzip this file on your device first. Then open ${label}, choose Import and pick what was inside.`;
   if (app === "contacts" && /\.csv$/i.test(name))
@@ -163,7 +165,7 @@ function Checked({
   const guide = entry && exportGuideFor(entry.id);
   const handFile = useHandFile();
   const app = detection.kind === "elsewhere" ? detection.app : undefined;
-  const reader = app && appReads(app, file.name) ? app : undefined;
+  const reader = app && fileFor(app, file);
   const other = detection.kind === "elsewhere" ? ELSEWHERE[detection.app] : undefined;
   const chosenByHand = !!match && !matches.includes(match);
   const guess = match?.guess && GUESSES[match.guess];
@@ -276,8 +278,8 @@ function Checked({
             href={other.href}
             onClick={(event) => {
               // Another tab can't be handed the file, so it isn't left waiting in this one.
-              if (reader && !event.ctrlKey && !event.metaKey && !event.shiftKey)
-                handFile(reader, file);
+              if (reader && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+                handFile(reader.app, reader.file);
             }}
           >
             Open {other.label}

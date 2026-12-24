@@ -7,7 +7,7 @@ vi.mock("../src/shell/session/accounts-context", () => ({
   useOptionalAccounts: () => ({ active: { id: accounts.active } }),
 }));
 
-import { appReads, type FileApp, useHandedFile, useHandFile } from "../src/lib/handed-file";
+import { type FileApp, fileFor, useHandedFile, useHandFile } from "../src/lib/handed-file";
 
 const file = new File(["x"], "people.vcf");
 const received = vi.fn();
@@ -62,10 +62,14 @@ it("forgets a file nobody opened", async () => {
   expect(received).not.toHaveBeenCalled();
 });
 
-it("knows which files each app opens as they are", () => {
-  expect(appReads("contacts", "All Contacts.VCF")).toBe(true);
-  expect(appReads("contacts", "contacts.zip")).toBe(false);
-  expect(appReads("mail", "takeout.zip")).toBe(true);
-  expect(appReads("photos", "a.jpg")).toBe(false);
-  expect(appReads("toString", "a.jpg")).toBe(false);
+it("gives each app a file it opens, renamed where only its name was in the way", () => {
+  const named = (app: string, name: string) => fileFor(app, new File(["x"], name))?.file.name;
+  expect(named("contacts", "All Contacts.VCF")).toBe("All Contacts.VCF");
+  expect(named("contacts", "people.vcard")).toBe("people.vcard.vcf");
+  expect(named("mail", "Inbox")).toBe("Inbox.mbox");
+  expect(named("mail", "takeout.zip")).toBe("takeout.zip");
+  expect(named("contacts", "contacts.zip")).toBeUndefined();
+  expect(named("contacts", "contacts.csv")).toBeUndefined();
+  expect(named("photos", "a.jpg")).toBeUndefined();
+  expect(named("toString", "a.jpg")).toBeUndefined();
 });

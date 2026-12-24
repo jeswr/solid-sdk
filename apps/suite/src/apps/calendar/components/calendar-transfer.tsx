@@ -80,10 +80,9 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
       toast.error((failure as Error).message);
     }
   }
-  // There has to be a calendar to add the events to.
   useHandedFile(
     "calendar",
-    calendars.status === "ready" && calendars.calendars.length > 0,
+    calendars.status === "ready",
     (file) => void read([file]),
   );
   return (

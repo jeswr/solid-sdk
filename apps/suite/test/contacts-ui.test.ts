@@ -280,6 +280,19 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(view.host.textContent).toContain("Newly Met"));
     expect(button(view.host, "Import 1 contact")).toBeDefined();
     expect(view.fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    // The preview ends with the account: it must not reach another one, or come back later.
+    const alice = env.state as { session: object };
+    for (const session of [
+      { ...alice.session, webId: "https://bob.example/card#me" },
+      alice.session,
+    ]) {
+      env.state = { ...alice, session };
+      await view.render(h(ContactsApp, null, h(ContactRoute)));
+    }
+    await settle(() =>
+      expect(view.host.querySelector(".con-wizard h2")?.textContent).toBe("Choose a source"),
+    );
+    expect(view.host.textContent).not.toContain("Newly Met");
     await view.unmount();
   });
   it("shows the copy saved on this device when the pod can't be reached, and Try again returns to it", async () => {

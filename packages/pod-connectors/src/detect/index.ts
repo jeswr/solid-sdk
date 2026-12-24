@@ -229,6 +229,8 @@ async function detectArchive(file: ImportFile, signal?: AbortSignal): Promise<Ex
     return { kind: "elsewhere", app: "calendar" };
   if (usable.length && usable.every(({ name }) => /\.vcf$/i.test(name)))
     return { kind: "elsewhere", app: "contacts" };
+  if (usable.length && usable.every(({ name }) => /\.mbo?x$/i.test(name)))
+    return { kind: "elsewhere", app: "mail" };
   return { kind: "unknown", reason: "archive-unrecognised" };
 }
 

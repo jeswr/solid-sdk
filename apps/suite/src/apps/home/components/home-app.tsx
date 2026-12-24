@@ -57,7 +57,13 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return <HomeFrame session={state.session}>{children}</HomeFrame>;
+  const { webId, storageUrl } = state.session;
+  return (
+    // What is open belongs to one account: a file chosen in Connect never moves to another.
+    <HomeFrame key={JSON.stringify([webId, storageUrl])} session={state.session}>
+      {children}
+    </HomeFrame>
+  );
 }
 
 /** The page's own name, for the tab, history and Recent; undefined for Home itself. */

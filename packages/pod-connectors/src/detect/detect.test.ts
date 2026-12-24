@@ -135,6 +135,7 @@ describe("recognising a dropped export", () => {
       [zipOf({ "a/one.jpg": "x", "a/two.HEIC": "x" }), "photos"],
       [zipOf({ "Home.ics": "x", "Work.ics": "x" }), "calendar"],
       [zipOf({ "contacts.vcf": "x" }), "contacts"],
+      [zipOf({ "Inbox.mbox": "x" }), "mail"],
     ];
     for (const [content, app] of cases)
       expect(await detect(content), app).toEqual({ kind: "elsewhere", app });

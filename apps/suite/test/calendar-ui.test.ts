@@ -131,7 +131,20 @@ function buttons(host: HTMLElement, title: string) {
   );
 }
 
-it("lists the events of a file handed over by Connect, ready to import", async () => {
+it.each([
+  ["", false],
+  [" on a pod with no calendar yet", true],
+])("lists the events of a file handed over by Connect%s, and adds none yet", async (_, empty) => {
+  if (empty) await withoutCalendars();
+  const writes = vi.fn();
+  const session = mocks.session as PodSession;
+  mocks.session = {
+    ...session,
+    fetch: (input, init) => {
+      if (init?.method === "PUT" && String(input).includes("calendar")) writes(String(input));
+      return session.fetch(input, init);
+    },
+  };
   await handOver(
     "calendar",
     new File(
@@ -148,6 +161,7 @@ it("lists the events of a file handed over by Connect, ready to import", async (
       "Choir practice",
     );
   });
+  expect(writes).not.toHaveBeenCalled();
 });
 
 it("renders week recurrence, filters Work everywhere and persists visibility per WebID", async () => {

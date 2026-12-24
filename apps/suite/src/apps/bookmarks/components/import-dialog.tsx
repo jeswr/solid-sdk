@@ -32,6 +32,7 @@ export function ImportDialog({
   const snapshot = useBookmarkSnapshot();
   const connection = useConnectionState();
   const [parsed, setParsed] = useState<NetscapeImport | null>(null);
+  const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
   const existing = new Set(snapshot.items.map((item) => linkKey(item.data.url)));
@@ -44,6 +45,8 @@ export function ImportDialog({
   const duplicates = (parsed?.bookmarks.length ?? 0) - candidates.length;
   const choose = async (file?: File) => {
     if (!file) return;
+    // The picker shows the name of a file chosen in it, but not of one handed over.
+    setName(file === given ? file.name : "");
     setReading(true);
     setError("");
     setParsed(null);
@@ -87,7 +90,7 @@ export function ImportDialog({
             void choose(event.target.files?.[0]);
           }}
         />
-        {given && (reading || parsed) && <p>{given.name}</p>}
+        {name && <p>{name}</p>}
         {reading && <LoadingSkeleton preset="list" label="Reading bookmark file" />}
         {error && <p role="alert">{error}</p>}
         {parsed && (

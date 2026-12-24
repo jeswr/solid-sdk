@@ -18,6 +18,7 @@ const store = vi.hoisted(() => ({
   tag: vi.fn(async () => true),
   retag: vi.fn(async () => true),
   remove: vi.fn(() => () => {}),
+  importBookmarks: vi.fn(async () => {}),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -619,6 +620,7 @@ it("reads a file handed over by Connect, and adds nothing until told to", async 
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("1 bookmark to import.");
   });
   expect(document.querySelector("[role=dialog]")?.textContent).toContain("bookmarks.html");
+  expect(store.importBookmarks).not.toHaveBeenCalled();
 });
 
 it("does not import a link that is already saved under another spelling", async () => {
