@@ -29,7 +29,7 @@ import {
 } from "@jeswr/solid-task-model/contacts";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { DataFactory } from "n3";
-import { ownerOnlyModes, publicReadModes } from "./owner-access.js";
+import { onlyLacksPublicRead, ownerOnlyModes, publicReadModes } from "./owner-access.js";
 import { wacGroupIds } from "./wac.js";
 
 export interface SharedGroup {
@@ -640,6 +640,39 @@ export class GroupDirectory {
         }
       }
       await sealAccess(url, options);
+    });
+  }
+  /**
+   * The groups folder's access when all it lacks is public Read: it is still sealed, the owner
+   * manages it and nobody else can change it. Undefined for any other folder, which the owner
+   * must review: adding public Read to it could publish, or trust, what others or another app
+   * put there.
+   */
+  private async lacksPublicRead(): Promise<AccessModesSnapshot | undefined> {
+    if (!(await this.exists(this.container))) return undefined;
+    const options = this.options(this.container);
+    // Read before the seal: a rewrite bound to this version fails if either changed since.
+    const snapshot = await readAccessModes(this.container, options);
+    return onlyLacksPublicRead(snapshot, this.session.webId) &&
+      (await isSealed(this.container, options))
+      ? snapshot
+      : undefined;
+  }
+  /** Whether `repairAccess` can make group sharing work again. Reading has no side effects. */
+  async repairable(): Promise<boolean> {
+    return (await this.lacksPublicRead()) !== undefined;
+  }
+  /**
+   * Give the groups folder back the public Read that was removed from it, so servers can check
+   * membership again. Only on the owner's word: the names and members of every group become
+   * publicly readable. A folder that is already public is left as it is, and one that lacks
+   * anything else (its seal, the owner's control) or that others can change is refused.
+   */
+  repairAccess(): Promise<void> {
+    return this.serial(async () => {
+      const snapshot = await this.lacksPublicRead();
+      if (snapshot) await this.rewrite(this.container, true, snapshot.version, false);
+      await this.assertFolder("groups");
     });
   }
   /** A dedicated folder is trusted only while it is sealed and its access is still safe. */
