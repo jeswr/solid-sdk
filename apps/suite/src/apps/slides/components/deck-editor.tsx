@@ -62,7 +62,7 @@ import {
 import { flushSync } from "react-dom";
 import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
-import { choosePicture } from "../lib/data/pictures";
+import { choosePicture, picturePlace } from "../lib/data/pictures";
 import { LAYOUT_LABELS } from "../lib/design";
 import { downloadMarkdown, downloadPptx } from "../lib/export";
 import { restyled } from "../lib/look";
@@ -71,6 +71,7 @@ import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
+import { CropDialog } from "./crop-dialog";
 import { DeckHistory } from "./deck-history";
 import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
@@ -243,7 +244,9 @@ export function DeckEditor({
     setPicks({ current: id, ids: new Set(id ? [id] : []) });
   }, []);
   const [presenting, setPresenting] = useState<string>();
-  const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address" | "history">();
+  const [dialog, setDialog] = useState<
+    "share" | "markdown" | "picture-address" | "history" | "crop"
+  >();
   const [printing, setPrinting] = useState<"ask" | "notes" | "browser">();
   const [exporting, setExporting] = useState(false);
   const exportingNow = useRef(false);
@@ -475,6 +478,14 @@ export function DeckEditor({
       setAdding((count) => count - 1);
     }
   };
+  /** The cropped picture is a file of its own, so undoing brings the whole one back. */
+  const cropPicture = async (id: string, file: File) => {
+    const saved = await store.whenSaved(url);
+    if (!saved) throw new Error("The presentation is not saved yet");
+    const image = await repository.uploadImage(file, file.name, saved);
+    changeSlide(id, { image });
+    announce("Picture cropped");
+  };
   const print = () => setPrinting("ask");
   // The listeners are attached once; the ref lets them reach the latest deck and selection.
   const shortcuts = useRef({ step, idle: true, newSlide: () => {}, print, comment });
@@ -604,6 +615,8 @@ export function DeckEditor({
     else toast.info("You can share this presentation in a moment, once it has saved.");
   };
   const picture = slide?.layout === "image" && slide.image ? slide.image : undefined;
+  // Another website's picture may not be ours to copy, and only the owner can add picture files.
+  const canCrop = own && !!picture && picturePlace(session, undefined, "image", picture) === "own";
 
   return (
     <AppFrame
@@ -848,6 +861,11 @@ export function DeckEditor({
                         Add text
                       </Button>
                     )}
+                    {canCrop && (
+                      <Button variant="ghost" size="sm" onClick={() => setDialog("crop")}>
+                        Crop
+                      </Button>
+                    )}
                     <Button variant="ghost" size="sm" onClick={() => fileInput.current?.click()}>
                       Replace
                     </Button>
@@ -959,6 +977,14 @@ export function DeckEditor({
           deck={deck}
           copying={copying}
           onCopy={(version) => void openCopy(version)}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === "crop" && slide && picture && (
+        <CropDialog
+          session={session}
+          url={picture}
+          onCrop={(file) => cropPicture(slide.id, file)}
           onClose={() => setDialog(undefined)}
         />
       )}

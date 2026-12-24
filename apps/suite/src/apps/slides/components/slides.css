@@ -1346,6 +1346,99 @@
   cursor: pointer;
 }
 
+/* ---- Cropping a picture ---- */
+.sld-crop[data-slot] {
+  width: min(48rem, calc(100vw - 1.5rem));
+  max-width: none;
+}
+.sld-crop-area {
+  display: grid;
+  place-items: center;
+  /* Room for the handles, which reach over the picture's edges. */
+  padding: 0.75rem;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.sld-crop-picture {
+  position: relative;
+  clip-path: inset(-0.75rem);
+  touch-action: none;
+  user-select: none;
+}
+.sld-crop-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: min(60dvh, 32rem);
+}
+.sld-crop-frame {
+  position: absolute;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 100vmax color-mix(in srgb, black 55%, transparent);
+}
+.sld-crop-frame button {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+.sld-crop-move {
+  inset: 0;
+  cursor: move;
+}
+.sld-crop-handle {
+  --at-x: 50%;
+  --at-y: 50%;
+  left: var(--at-x);
+  top: var(--at-y);
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  translate: -50% -50%;
+}
+.sld-crop-handle::after {
+  content: "";
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.sld-crop-handle[data-sides~="left"] {
+  --at-x: 0%;
+  cursor: ew-resize;
+}
+.sld-crop-handle[data-sides~="right"] {
+  --at-x: 100%;
+  cursor: ew-resize;
+}
+.sld-crop-handle[data-sides~="top"] {
+  --at-y: 0%;
+  cursor: ns-resize;
+}
+.sld-crop-handle[data-sides~="bottom"] {
+  --at-y: 100%;
+  cursor: ns-resize;
+}
+.sld-crop-handle:is([data-sides="top left"], [data-sides="bottom right"]) {
+  cursor: nwse-resize;
+}
+.sld-crop-handle:is([data-sides="top right"], [data-sides="bottom left"]) {
+  cursor: nesw-resize;
+}
+.sld-crop-frame button:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .sld-crop-handle {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
 /* ---- Presenting ---- */
 .sld-present {
   position: fixed;

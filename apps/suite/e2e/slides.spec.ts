@@ -389,6 +389,83 @@ test("a picture is dropped or chosen, described, and still there after a reload"
   await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
   await expect(page.getByRole("img", { name: "Five raised beds" })).toBeVisible();
 });
+test("a picture is cropped by dragging or from the keyboard, and undo brings all of it back", async ({
+  page,
+}) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("Our plot");
+  // Half green and half blue, so that what is left shows which part was kept.
+  const dropped = await page.evaluateHandle(async () => {
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas, { width: 800, height: 400 });
+    const context = canvas.getContext("2d");
+    for (const [colour, x] of [
+      ["green", 0],
+      ["blue", 400],
+    ] as const) {
+      if (context) context.fillStyle = colour;
+      context?.fillRect(x, 0, 400, 400);
+    }
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+    const data = new DataTransfer();
+    data.items.add(new File([blob as Blob], "plot.png", { type: "image/png" }));
+    return data;
+  });
+  await page.locator(".sld-editing").dispatchEvent("dragover", { dataTransfer: dropped });
+  await page.locator(".sld-editing").dispatchEvent("drop", { dataTransfer: dropped });
+  const size = () =>
+    page
+      .locator(".sld-stage .sld-media img")
+      .evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])
+      .catch(() => []);
+  await expect.poll(size).toEqual([800, 400]);
+  await page.getByLabel("Picture description", { exact: true }).fill("Four raised beds");
+  await page.getByRole("button", { name: "Crop", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Crop picture" });
+  const crop = dialog.getByRole("button", { name: "Crop", exact: true });
+  await expect(crop).toBeDisabled();
+  const handle = dialog.getByRole("button", { name: "Left edge", exact: true });
+  await expect(handle).toBeVisible();
+  await accessible(page);
+  const area = await dialog.locator(".sld-crop-picture").boundingBox();
+  const from = await handle.boundingBox();
+  if (!area || !from) throw new Error("The picture isn't shown");
+  const middle = from.y + from.height / 2;
+  await page.mouse.move(from.x + from.width / 2, middle);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.3, middle);
+  await page.mouse.move(area.x + area.width / 2, middle);
+  await page.mouse.up();
+  await expect(dialog.getByRole("status")).toHaveText(/Keeping 50% of the width and 100%/);
+  await dialog.getByRole("button", { name: "Bottom edge", exact: true }).focus();
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("Shift+ArrowUp");
+  await expect(dialog.getByRole("status")).toHaveText(/50% of the width and 80% of the height/);
+  await crop.click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await size())[1]).toBe(320);
+  // The drag lands on a whole pixel of the screen, not of the picture.
+  expect(Math.abs(((await size())[0] ?? 0) - 400)).toBeLessThan(8);
+  const kept = await page
+    .locator(".sld-stage .sld-media img")
+    .evaluate((image: HTMLImageElement) => {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      context?.drawImage(image, -image.naturalWidth / 2, 0);
+      return [...(context?.getImageData(0, 0, 1, 1).data ?? [])];
+    });
+  expect(kept).toEqual([0, 0, 255, 255]);
+  await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
+  await saved(page);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(size).toEqual([800, 400]);
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await saved(page);
+  await page.reload();
+  await strip(page).getByRole("button", { name: "Slide 2: Our plot" }).click();
+  await expect.poll(async () => (await size())[1]).toBe(320);
+});
 test("slides are dragged into order, duplicated, skipped and deleted from the strip", async ({
   page,
 }) => {
