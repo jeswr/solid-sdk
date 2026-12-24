@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type AppSlug, suiteApps } from "@jeswr/suite-ui";
 import { deckHref } from "@/apps/slides/lib/deck-link";
-import { tripHref } from "@/apps/trips/lib/address";
+import { bookingHref, tripHref } from "@/apps/trips/lib/address";
 import { boardHref } from "@/apps/whiteboard/lib/address";
 import { encodeRef } from "./refs";
 
@@ -68,7 +68,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "slides":
       return page(deckHref(url));
     case "trips":
-      return direct ? page(tripHref(url)) : page();
+      if (direct) return page(tripHref(url));
+      return section === "reservations" && item ? page(bookingHref(url)) : page();
     case "whiteboard":
       return direct ? page(boardHref(url)) : page();
     default:

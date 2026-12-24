@@ -114,7 +114,7 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   for (const [path, href] of [
     ["trips/jwbulb3l", "/trips?trip=jwbulb3l"],
     ["trips/a.ttl#it", "/trips?trip=a.ttl"],
-    ["trips/reservations/r1", "/trips"],
+    ["trips/reservations/r1", "/trips?booking=r1"],
     ["journal/e1.ttl#it", "/journal?entry=e1.ttl"],
     ["whiteboards/", "/whiteboard"],
     ["recipes/", "/recipes"],

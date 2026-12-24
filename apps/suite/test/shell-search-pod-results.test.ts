@@ -289,7 +289,7 @@ describe("results in the account's own storage", () => {
     ["places/places/library.ttl#it", "places", "/places?place=library"],
     ["places/visits/a.ttl#it", "places", "/places"],
     ["trips/ghent.ttl#it", "trips", "/trips?trip=ghent.ttl"],
-    ["trips/reservations/r1.ttl#it", "trips", "/trips"],
+    ["trips/reservations/r1.ttl#it", "trips", "/trips?booking=r1.ttl"],
     [
       "events/e1/index.ttl#it",
       "events",

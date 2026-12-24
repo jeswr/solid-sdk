@@ -3,9 +3,11 @@ import type { Reservation, Trip } from "@jeswr/solid-trips";
 import { tripDays } from "@jeswr/solid-trips";
 import { describe, expect, it } from "vitest";
 import {
+  bookingHref,
   findTrip,
   readView,
   tripFor,
+  tripHolding,
   tripHref,
   tripsIn,
   viewHref,
@@ -152,6 +154,13 @@ describe("addresses in Trips", () => {
     expect(findTrip(all, "now.ttl", same)).toBe(now);
     expect(findTrip(all, "gone.ttl", same)).toBeUndefined();
     expect(findTrip(all, "pending:1", (id) => (id === "pending:1" ? later.id : id))).toBe(later);
+  });
+  it("opens a booking in the trip that holds it", () => {
+    const booking = "https://pod.example/trips/reservations/r1.ttl#it";
+    const held = trip("held", "2027-01-04", "2027-01-05", { reservations: [booking] });
+    expect(bookingHref(booking)).toBe("/trips?booking=r1.ttl");
+    expect(tripHolding([past, held], "r1.ttl")).toBe(held);
+    expect(tripHolding([past, held], "r2.ttl")).toBeUndefined();
   });
   it("sorts trips into tabs, the nearest first", () => {
     expect(tripsIn("upcoming", all, today)).toEqual([now, later]);
