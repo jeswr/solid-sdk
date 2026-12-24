@@ -685,7 +685,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         });
         return closed;
       };
-      if (typeof window !== "undefined") collaboration.watch(options.subscribe ?? (() => () => {}));
+      if (typeof window !== "undefined")
+        collaboration.watch((listener) => options.subscribe?.(listener, log) ?? (() => {}));
       return collaboration;
     },
     list,
