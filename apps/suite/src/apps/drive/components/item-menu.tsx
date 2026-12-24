@@ -55,6 +55,7 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
+import { type MouseEvent, type PointerEvent, useRef } from "react";
 import { useOnline } from "@/shell/lib/use-online";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
@@ -446,6 +447,26 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
       </DropdownMenuItem>
     ),
   );
+}
+
+/**
+ * For the button of a menu that comes up as a sheet. A menu opens as soon as it is pressed, and
+ * here that puts an action under the finger that is still on the glass: letting go would choose it.
+ * So a touch opens the menu once it has ended.
+ */
+export function useSheetTrigger(open: () => void) {
+  const touched = useRef(false);
+  return {
+    onPointerDown: (event: PointerEvent) => {
+      touched.current = event.pointerType === "touch";
+      if (touched.current) event.preventDefault();
+    },
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      if (touched.current) open();
+      touched.current = false;
+    },
+  };
 }
 
 interface ItemEntries {

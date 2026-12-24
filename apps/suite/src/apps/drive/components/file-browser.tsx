@@ -118,6 +118,7 @@ import {
   type MenuEntry,
   type MenuItemEntry,
   useItemMenu,
+  useSheetTrigger,
 } from "./item-menu";
 import { ProtectionBanner } from "./protection-banner";
 import { RenameField } from "./rename-field";
@@ -1758,6 +1759,7 @@ function ItemShell({
         ...own,
       ]
     : own;
+  const sheetTrigger = useSheetTrigger(() => onMenuOpenChange(true));
   const menuButton = (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
       <DropdownMenuTrigger asChild>
@@ -1767,7 +1769,7 @@ function ItemShell({
           aria-label={`More actions for ${item.name}`}
           tabIndex={-1}
           onKeyDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
+          {...sheetTrigger}
           onDoubleClick={(event) => event.stopPropagation()}
         >
           <MoreHorizontal aria-hidden="true" size={18} />
@@ -1799,6 +1801,8 @@ function SelectionBar({
 }) {
   const actions = useDriveActions();
   const phone = useMedia(PHONE);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const sheetTrigger = useSheetTrigger(() => setMenuOpen(true));
   const entries = useItemMenu(actions, selected, visible).filter(
     (entry) => entry === "separator" || entry.id !== "open",
   );
@@ -1838,9 +1842,9 @@ function SelectionBar({
             <entry.icon aria-hidden="true" size={18} />
           </IconButton>
         ))}
-        <DropdownMenu>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
-            <IconButton label="More actions" variant="ghost">
+            <IconButton label="More actions" variant="ghost" {...sheetTrigger}>
               <MoreHorizontal aria-hidden="true" size={18} />
             </IconButton>
           </DropdownMenuTrigger>

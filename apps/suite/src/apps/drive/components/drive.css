@@ -178,6 +178,11 @@
   flex-wrap: wrap;
 }
 .drv-selectionbar {
+  /* What can be done with a selection stays in reach however far down the list it goes on. */
+  position: sticky;
+  top: var(--space-1);
+  z-index: 5;
+  box-shadow: var(--shadow-1);
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
   border-radius: var(--radius-full);

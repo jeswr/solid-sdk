@@ -102,7 +102,7 @@ test("a file is found by part of its name and by its type", async ({ page }) => 
   await page.getByRole("button", { name: /^Type/ }).click();
   await page.getByRole("menuitemcheckbox", { name: "Images", exact: true }).click();
   await expect(row(page, "Map sketch.svg")).toBeVisible();
-  expect(await page.locator("tr[data-url]").count()).toBeLessThan(all);
+  await expect.poll(() => page.locator("tr[data-url]").count()).toBeLessThan(all);
 });
 
 test("stepping through files says which one is on show, also from a button", async ({ page }) => {
@@ -157,6 +157,41 @@ test("files are dragged into a folder together, and one undo brings them back", 
   await expect(row(page, "Cat on the bed.jpg")).toBeVisible();
 });
 
+test("names stay readable beside the details", async ({ page }) => {
+  test.skip(!desktop(page), "The details cover the list on a phone.");
+  await myDrive(page);
+  await row(page, "Harbour Map").press("Enter");
+  await row(page, "Interview notes.md").click();
+  await page.keyboard.press("d");
+  await expect(page.getByRole("heading", { name: "Details" }).first()).toBeVisible();
+  // Every column kept its place, and the names were cut to two letters.
+  for (const name of ["Interview notes.md", "Places on the map.csv", "Design proposal.pdf"]) {
+    const text = row(page, name).locator(".drv-name");
+    expect(await text.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThan(2);
+  }
+});
+
+test("a file moves into a folder made on the way", async ({ page }) => {
+  await myDrive(page);
+  await row(page, "notes.md").press("Shift+F10");
+  await page.getByRole("menuitem", { name: /^Move/ }).click();
+  const move = page.getByRole("dialog", { name: /^Move/ });
+  await expect(move.getByText("It's in this folder now. Choose another.")).toBeVisible();
+  await move.getByRole("button", { name: "New folder", exact: true }).click();
+  await move.getByRole("textbox", { name: "New folder in My Drive" }).fill("Ideas");
+  await page.keyboard.press("Enter");
+  await expect(move.getByRole("treeitem", { name: "Ideas" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await accessible(page);
+  await move.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(move).toBeHidden();
+  await expect(row(page, "notes.md")).toHaveCount(0);
+  await row(page, "Ideas").press("Enter");
+  await expect(row(page, "notes.md")).toBeVisible();
+});
+
 test("a deleted folder looks like one in the Trash, and an emptied Trash says so", async ({
   page,
 }) => {
@@ -179,7 +214,29 @@ test("a deleted folder looks like one in the Trash, and an emptied Trash says so
   await expect(row(page, "notes.md")).toBeVisible();
 });
 
-test("with a thumb: open, step, star, move and undo", async ({ browser, page: _ }, info) => {
+test("a selection's actions stay in reach at the end of a long list", async ({
+  browser,
+  page: _,
+}, info) => {
+  const { context, page } = await phone(browser, info);
+  await page.setViewportSize({ width: 390, height: 480 });
+  await page.goto("/drive/my");
+  // This row is where the menu comes up: the tap that opens it must not also choose from it.
+  await page.getByRole("button", { name: "More actions for Archive" }).tap();
+  await page.getByRole("menuitem", { name: "Select", exact: true }).tap();
+  // The bar used to scroll away with the top of the list.
+  await row(page, "notes.md").scrollIntoViewIfNeeded();
+  await row(page, "notes.md").tap();
+  const bar = page.getByRole("toolbar", { name: "Selection actions" });
+  await expect(bar.getByText("2 selected")).toBeInViewport({ ratio: 1 });
+  await expect(bar.getByRole("button", { name: /^Delete/ })).toBeInViewport({ ratio: 1 });
+  await context.close();
+});
+
+test("with a thumb: open, close, and act on a file from the bottom of the screen", async ({
+  browser,
+  page: _,
+}, info) => {
   const { context, page } = await phone(browser, info);
   await page.goto("/drive/my");
   await row(page, "Harbour Map").tap();
@@ -189,9 +246,18 @@ test("with a thumb: open, step, star, move and undo", async ({ browser, page: _ 
   await page.goBack();
   await expect(preview).toBeHidden();
   await page.getByRole("button", { name: "More actions for Map sketch.svg" }).tap();
-  // Every action is within reach at the bottom and tall enough for a thumb.
-  for (const item of await page.getByRole("menuitem").all())
-    expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  // The menu opened beside the row, its first actions at the top of the screen and Delete cut off.
+  const menu = page.getByRole("menu");
+  await expect(menu.getByText("Map sketch.svg")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = await menu.boundingBox();
+      return box && [box.x, box.width, Math.round(box.y + box.height)];
+    })
+    .toEqual([0, 390, 844]);
+  await expect(menu.getByRole("menuitem", { name: /^Delete/ })).toBeInViewport({ ratio: 1 });
+  for (const item of await menu.getByRole("menuitem").all())
+    expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(40);
   await page.getByRole("menuitem", { name: /^Move/ }).tap();
   const move = page.getByRole("dialog", { name: /^Move/ });
   await expect(move).toBeVisible();

@@ -30,9 +30,12 @@ async function openFile(page: Page, name: string) {
 
 test("the first page offers recent files, and the grid shows what is in them", async ({ page }) => {
   await page.goto("/drive/my");
-  await expect(
-    page.getByRole("region", { name: "Recently changed" }).getByRole("button").first(),
-  ).toBeVisible();
+  // The first visit also fills the demo pod with its story.
+  await page
+    .getByRole("region", { name: "Recently changed" })
+    .getByRole("button")
+    .first()
+    .waitFor();
   await page.getByRole("button", { name: "Grid view" }).click();
   const cat = page.locator(".drv-card").filter({ hasText: "Cat on the bed.jpg" });
   await cat.scrollIntoViewIfNeeded();
@@ -215,7 +218,7 @@ test("documents from other apps are listed by title, and the whole pod can be br
 }) => {
   await page.goto("/drive/documents");
   const brief = row(page, "Harbour Map brief");
-  await expect(brief).toBeVisible();
+  await brief.waitFor();
   await page.getByRole("button", { name: "Sheets", exact: true }).click();
   await expect(brief).toHaveCount(0);
   await expect(row(page, "Lisbon costs")).toBeVisible();
