@@ -46,7 +46,7 @@ async function nav(page: Page, folder: string) {
       .getByRole("navigation", { name: "Mail", exact: true })
       .getByRole("link", { name: new RegExp(`^${folder}(?: \\d+ unread)?$`) })
       .click();
-  await expect(page.getByRole("heading", { name: folder, exact: true, level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: folder, exact: true, level: 1 })).toBeVisible();
 }
 test("imports, reads with the keyboard, stars, archives and searches a mailbox", async ({
   page,
@@ -112,7 +112,7 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Saturday at the garden", exact: true }),
-  ).toHaveJSProperty("tagName", (page.viewportSize()?.width ?? 1280) < 1024 ? "H2" : "H3");
+  ).toHaveJSProperty("tagName", (page.viewportSize()?.width ?? 1280) < 1024 ? "H1" : "H2");
   await page.getByRole("button", { name: "Star thread", exact: true }).click();
   await expect(page.getByRole("button", { name: "Unstar thread", exact: true })).toHaveAttribute(
     "aria-pressed",
@@ -123,7 +123,11 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   if (!iri) throw new Error("The imported thread has no resource identifier");
   await page.goto(`/mail/inbox?t=${encodeRef(iri)}`);
   await expect(
-    page.getByRole("heading", { name: "Saturday at the garden", exact: true, level: 3 }),
+    page.getByRole("heading", {
+      name: "Saturday at the garden",
+      exact: true,
+      level: (page.viewportSize()?.width ?? 1280) < 1024 ? 1 : 2,
+    }),
   ).toBeVisible();
   await accessible(page);
   // Also verify the full thread deep link on the wide layout.
@@ -173,7 +177,7 @@ test("shows import file guidance and query errors without losing navigation", as
   page,
 }, info) => {
   await page.goto("/mail/inbox");
-  await expect(page.getByRole("heading", { name: "No mail yet", level: 3 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No mail yet", level: 2 })).toBeVisible();
   await accessible(page);
   await capture(page, info, "empty");
   await page.goto("/mail/import");
@@ -190,18 +194,18 @@ test("shows import file guidance and query errors without losing navigation", as
 });
 test("composes, saves, edits and discards a draft in the pod", async ({ page }, info) => {
   await page.goto("/mail/compose");
-  await expect(page.getByRole("heading", { name: "New message", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New message", level: 1 })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await page.getByLabel("To", { exact: true }).fill("Bob Example <bob@example.org>");
   await page.getByLabel("Subject", { exact: true }).fill("Allotment rota");
   await page.getByLabel("Message", { exact: true }).fill("Can you water on Thursday?");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Edit draft", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Edit draft", level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
   await accessible(page);
   await capture(page, info, "compose");
   await page.goto("/mail/drafts");
-  await expect(page.getByRole("heading", { name: "Drafts", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Drafts", level: 1 })).toBeVisible();
   await page
     .getByRole("link", { name: /Allotment rota/ })
     .first()
@@ -217,7 +221,7 @@ test("composes, saves, edits and discards a draft in the pod", async ({ page }, 
     .getByRole("alertdialog", { name: "Discard this draft?", exact: true })
     .getByRole("button", { name: "Discard", exact: true })
     .click();
-  await expect(page.getByRole("heading", { name: "Drafts", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Drafts", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: /Allotment rota/ })).toHaveCount(0);
   await page.goto("/mail/compose?draft=not-a-ref");
   await expect(page.getByRole("heading", { name: "This draft isn't here any more" })).toBeVisible();
@@ -235,12 +239,12 @@ test("closes narrow Mail navigation after navigating and lets Escape close it af
   await expect(page).toHaveURL(/\/mail\/import$/);
   await expect(drawer).toBeHidden();
   await expect(
-    page.getByRole("heading", { name: "Import mail", level: 2, exact: true }),
+    page.getByRole("heading", { name: "Import mail", level: 1, exact: true }),
   ).toBeVisible();
   // The close is remembered: a reload doesn't reopen the drawer.
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "Import mail", level: 2, exact: true }),
+    page.getByRole("heading", { name: "Import mail", level: 1, exact: true }),
   ).toBeVisible();
   await expect(drawer).toBeHidden();
   await toggle.click();
@@ -253,7 +257,7 @@ test("demo Send files a composed message in Sent with a not-delivered note and r
   page,
 }, info) => {
   await page.goto("/mail/compose");
-  await expect(page.getByRole("heading", { name: "New message", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New message", level: 1 })).toBeVisible();
   const send = page.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeDisabled();
   await page.getByLabel("To", { exact: true }).fill("Bob Example <bob@example.org>");
@@ -263,7 +267,7 @@ test("demo Send files a composed message in Sent with a not-delivered note and r
   await accessible(page);
   await send.click();
   await expect(page).toHaveURL(/\/mail\/sent$/);
-  await expect(page.getByRole("heading", { name: "Sent", exact: true, level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sent", exact: true, level: 1 })).toBeVisible();
   await expect(
     page.getByText("Saved in Sent (demo, not delivered)", { exact: true }),
   ).toBeVisible();
