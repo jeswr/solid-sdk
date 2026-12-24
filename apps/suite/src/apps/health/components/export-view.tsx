@@ -9,7 +9,7 @@ import {
   civilToday,
   EARLIEST_EXPORT_DATE,
   type ExportCounts,
-  type ExportSkips,
+  type ExportLeftOut,
   exportHealth,
   exportRange,
 } from "../lib/data/export";
@@ -28,7 +28,7 @@ export function ExportView() {
   const [from, setFrom] = useState(() => presetStart("1y", today));
   const [to, setTo] = useState(today);
   const [phase, setPhase] = useState<"idle" | "working" | "done" | "error">("idle");
-  const [result, setResult] = useState<{ counts: ExportCounts; skipped: ExportSkips }>();
+  const [result, setResult] = useState<{ counts: ExportCounts; skipped: ExportLeftOut }>();
   // `attempt` remounts the alert so a repeated message is announced again.
   const [error, setError] = useState<{ text: string; kind: string; attempt: number }>();
   const fromId = useId();
@@ -88,6 +88,8 @@ export function ExportView() {
           `${plural(result.skipped.unnamedDoses, "dose")} of a deleted medication`,
         result.skipped.untimedWorkouts &&
           `${plural(result.skipped.untimedWorkouts, "workout")} without a start and end time`,
+        result.skipped.otherUnit &&
+          `${plural(result.skipped.otherUnit, "reading")} in a unit that Health can't convert`,
       ].filter((value): value is string => Boolean(value))
     : [];
   return (
@@ -105,10 +107,9 @@ export function ExportView() {
         </div>
         <h2 id="hlt-fhir">File for another health app</h2>
         <p className="hlt-muted">
-          A FHIR R4 file, made for software and not for reading. It has steps, heart rate, weight,
-          blood pressure, sleep, workouts and logged doses from the dates you choose, with every
-          medication, condition and immunisation. Workout routes, notes, goals and your diary aren't
-          included.
+          A FHIR R4 file, made for software and not for reading. It has your readings, sleep,
+          workouts and logged doses from the dates you choose, with every medication, condition and
+          immunisation. Workout routes, notes, goals and your diary aren't included.
         </p>
         <div className="hlt-export-dates">
           <div>

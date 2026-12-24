@@ -19,6 +19,7 @@ import { ensureContainer, type MoneyClient, moneyRoot, storeOf } from "./contain
 import { allTransactions } from "./ledger";
 import { reconcileMutation } from "./mutations";
 import { storedMoney } from "./reports";
+import { portionsOf } from "./splits";
 
 export interface BudgetFile {
   month: string;
@@ -155,18 +156,44 @@ export function budgetMove(assignments: readonly Allocation[], { from, to, amoun
   };
 }
 
-/** Income and descendants of Income are reserved for inflows, not spending envelopes. */
+/** Whether a category is income by its name alone, as all were before the fact was stored. */
+export const namedIncome = (label: string) => label.trim().toLowerCase() === "income";
+/**
+ * Income and what is under it is reserved for inflows, not spending envelopes. What a category
+ * itself says goes first, so its name can change and it can move.
+ */
 export function incomeCategoryIds(categories: readonly Category[]): Set<string> {
   const ids = new Set<string>();
   function walk(nodes: ReturnType<typeof categoryTree>, income: boolean) {
     for (const node of nodes) {
-      const isIncome = income || node.label.trim().toLowerCase() === "income";
+      const isIncome = node.income ?? (income || namedIncome(node.label));
       if (isIncome) ids.add(node.id);
       walk(node.children, isIncome);
     }
   }
   walk(categoryTree(categories), false);
   return ids;
+}
+
+/**
+ * The categories after a change, with income stated where only a name or a place said it: on one
+ * named Income, and on one that was income and has a new name or place that no longer says so.
+ * The ones under them keep following their parent.
+ */
+export function withIncomeStated(
+  before: readonly Category[],
+  after: readonly Category[],
+): Category[] {
+  const was = incomeCategoryIds(before);
+  const now = incomeCategoryIds(after);
+  return after.map((row) => {
+    if (row.income !== undefined) return row;
+    const old = before.find(({ id }) => id === row.id);
+    const changed = old && (old.label !== row.label || old.parent !== row.parent);
+    return namedIncome(row.label) || (changed && was.has(row.id) && !now.has(row.id))
+      ? { ...row, income: true }
+      : row;
+  });
 }
 
 /**
@@ -251,7 +278,7 @@ export function budgetView(
   ]);
   const incomeIds = incomeCategoryIds(categories);
   const before: Money[] = [];
-  const uncategorised: string[] = [];
+  const uncategorised = new Set<string>();
   const filesByMonth = new Map(files.map((file) => [file.month, file]));
   // Group once so the month walk stays linear in months + transactions.
   const byMonth = new Map<string, Transaction[]>();
@@ -267,18 +294,20 @@ export function budgetView(
       const income: BudgetMonthInput["income"][number][] = [];
       const activity: Allocation[] = [];
       for (const row of byMonth.get(key) ?? []) {
-        const amount = storedMoney(row.currency, row.amount);
-        const value = money(amount.currency, amount.minor);
-        if (key < budgeted) before.push(value);
-        else if (row.category && !incomeIds.has(row.category))
-          activity.push({ categoryId: row.category, amount: value });
-        else if (value.minor >= 0 || (row.category && incomeIds.has(row.category)))
-          income.push(value);
-        else {
-          if (key <= month) uncategorised.push(row.id);
-          continue;
+        // Each part of a split payment is its own category's; the payment is looked at once.
+        for (const { amount: stored, category } of portionsOf(row)) {
+          const amount = storedMoney(row.currency, stored);
+          const value = money(amount.currency, amount.minor);
+          if (key < budgeted) before.push(value);
+          else if (category && !incomeIds.has(category))
+            activity.push({ categoryId: category, amount: value });
+          else if (value.minor >= 0 || (category && incomeIds.has(category))) income.push(value);
+          else {
+            if (key <= month) uncategorised.add(row.id);
+            continue;
+          }
+          knownCurrencies.add(value.currency);
         }
-        knownCurrencies.add(value.currency);
       }
       return {
         month: key,
@@ -325,7 +354,7 @@ export function budgetView(
         };
       }),
     },
-    uncategorised: uncategorised.length,
+    uncategorised: uncategorised.size,
   };
 }
 

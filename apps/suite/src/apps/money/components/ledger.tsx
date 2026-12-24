@@ -4,7 +4,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Transaction } from "@jeswr/solid-money";
-import { Button, EmptyState, ErrorState, IconButton, Input, useSelection } from "@jeswr/suite-ui";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  Input,
+  toast,
+  useSelection,
+} from "@jeswr/suite-ui";
 import { DateTimeField } from "@jeswr/suite-ui/date-time";
 import {
   ArrowDownToLine,
@@ -23,8 +31,13 @@ import { useEffect, useRef, useState } from "react";
 import { useCreateIntent } from "@/shell/create-intent";
 import {
   type AccountSummary,
+  closeAccount,
+  datedAfter,
   deleteAccount,
+  isOpen,
+  nameOf,
   renameAccount,
+  reopenAccount,
   restoreAccount,
 } from "../lib/data/accounts";
 import { deleteTransactions, deletionItems, SOME_RESTORED } from "../lib/data/deletions";
@@ -39,14 +52,16 @@ import {
 } from "../lib/data/figures";
 import { type LedgerFilters, ledgerRows, matchesFilters, restoreRecords } from "../lib/data/ledger";
 import { reportCurrencies, reportRows, storedMoney } from "../lib/data/reports";
+import { inCategoryOnly, isSplit } from "../lib/data/splits";
 import { addMoney, formatMoney, money as zero } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
 import { BankCheck } from "./bank-check";
 import { categoryLook } from "./category-look";
 import { MonthBars } from "./charts";
+import { CloseAccountDialog } from "./close-account-dialog";
 import { saveCsv } from "./download";
-import { monthTitle } from "./format";
+import { closedText, monthTitle } from "./format";
 import { Amount, amountText, CategorySelect, Modal, MoneySelect } from "./money-forms";
 import {
   focusMoneyHeading,
@@ -188,6 +203,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const undoable = useUndoable();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
+  const [closing, setClosing] = useState(false);
   if (!account)
     return (
       <>
@@ -231,6 +247,8 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const used = money.transactions.filter((row) =>
     [row.account, row.debitAccount, row.creditAccount].includes(account.id),
   ).length;
+  /** What came in after it closed, such as from a device that hadn't heard of that. */
+  const late = account.closedOn ? datedAfter(account.id, money.transactions, account.closedOn) : 0;
   const remove = () =>
     undoable({
       // Another device may have been first; then Undo has nothing to bring back.
@@ -245,6 +263,35 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
       undo: (gone) => restoreAccount(money.session, gone),
       before: (rows) => rows,
     });
+  /** Closes it on a day, or opens it again without one; either way with an Undo. */
+  const setClosed = async (date: string | undefined, undo = true) => {
+    const { closedOn } = account;
+    const changed = ({ closed: _closed, closedOn: _on, ...row }: AccountSummary) =>
+      date ? { ...row, closed: true as const, closedOn: date } : row;
+    const { session, mutate, today } = money;
+    const saved = await mutate(
+      () =>
+        date ? closeAccount(session, account.id, date, today) : reopenAccount(session, account.id),
+      (snapshot) => ({
+        ...snapshot,
+        accounts: snapshot.accounts.map((row) => (row.id === account.id ? changed(row) : row)),
+      }),
+    );
+    if (!saved || !undo) return saved;
+    toast.success(`${date ? "Closed" : "Reopened"} “${account.label}”`, {
+      duration: 8000,
+      // One that had no date to go back to is closed again from its page.
+      ...(date || closedOn
+        ? {
+            action: {
+              label: "Undo",
+              onClick: () => void setClosed(date ? undefined : closedOn, false),
+            },
+          }
+        : {}),
+    });
+    return saved;
+  };
   return (
     <>
       <header className="mon-heading">
@@ -266,32 +313,54 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             </IconButton>
           </div>
           <p className="mon-subtitle">
-            Current balance{" "}
+            {account.closed ? `${closedText(account)} · Last balance` : "Current balance"}{" "}
             {incomplete.balances ? (
               <WithheldBalance />
             ) : (
               <Amount amount={account.currentBalance} currency={account.currency} />
             )}
           </p>
-          {!incomplete.balances && <BankCheck account={account} />}
+          {!incomplete.balances && !account.closed && <BankCheck account={account} />}
+          {late > 0 && (
+            <p className="mon-hint">
+              {late === 1
+                ? "1 transaction is dated after it closed. No current total counts it. Move it to another account, or reopen this one."
+                : `${late.toLocaleString()} transactions are dated after it closed. No current total counts them. Move them to another account, or reopen this one.`}
+            </p>
+          )}
           <IncompleteNotice figures="balances" />
         </div>
-        <div className="mon-actions">
-          <Button variant="outline" asChild>
-            <Link href={`/money/import?account=${encodeURIComponent(account.id)}`}>
-              <ArrowDownToLine size={16} aria-hidden="true" />
-              Import
-            </Link>
-          </Button>
-          <Button variant="outline" onClick={() => add({ account, kind: "transfer" })}>
-            <ArrowLeftRight size={16} aria-hidden="true" />
-            Transfer
-          </Button>
-          <Button onClick={() => add({ account })}>
-            <Plus size={16} aria-hidden="true" />
-            Add transaction
-          </Button>
-        </div>
+        {account.closed ? (
+          <div className="mon-actions">
+            <Button
+              variant="outline"
+              disabled={money.saving}
+              onClick={() => {
+                focusMoneyHeading();
+                void setClosed(undefined);
+              }}
+            >
+              Reopen account
+            </Button>
+          </div>
+        ) : (
+          <div className="mon-actions">
+            <Button variant="outline" asChild>
+              <Link href={`/money/import?account=${encodeURIComponent(account.id)}`}>
+                <ArrowDownToLine size={16} aria-hidden="true" />
+                Import
+              </Link>
+            </Button>
+            <Button variant="outline" onClick={() => add({ account, kind: "transfer" })}>
+              <ArrowLeftRight size={16} aria-hidden="true" />
+              Transfer
+            </Button>
+            <Button onClick={() => add({ account })}>
+              <Plus size={16} aria-hidden="true" />
+              Add transaction
+            </Button>
+          </div>
+        )}
       </header>
       {listed ? (
         <LedgerView key={accountId} account={account} />
@@ -299,8 +368,12 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
         <section className="mon-panel">
           <EmptyState
             title="No transactions yet"
-            body="Add a transaction to start tracking money in and out of this account."
-            primaryAction={<Button onClick={() => add({ account })}>Add transaction</Button>}
+            {...(account.closed
+              ? { body: "Nothing was recorded in this account." }
+              : {
+                  body: "Add a transaction to start tracking money in and out of this account.",
+                  primaryAction: <Button onClick={() => add({ account })}>Add transaction</Button>,
+                })}
           />
         </section>
       )}
@@ -344,10 +417,26 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
         </form>
         <div className="mon-account-delete">
           {used > 0 ? (
-            <p className="mon-hint">
-              To delete this account, first move or delete its{" "}
-              {used === 1 ? "1 transaction" : `${used.toLocaleString()} transactions`}.
-            </p>
+            <>
+              <p className="mon-hint">
+                To delete this account, first move or delete its{" "}
+                {used === 1 ? "1 transaction" : `${used.toLocaleString()} transactions`}.
+                {!account.closed &&
+                  " If you don't use it any more, close it instead: its history stays."}
+              </p>
+              {!account.closed && (
+                <Button
+                  variant="outline"
+                  disabled={money.saving || incomplete.balances}
+                  onClick={() => {
+                    setRenaming(false);
+                    setClosing(true);
+                  }}
+                >
+                  Close account
+                </Button>
+              )}
+            </>
           ) : (
             <Button
               variant="ghost"
@@ -360,6 +449,12 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
           )}
         </div>
       </Modal>
+      <CloseAccountDialog
+        account={account}
+        open={closing}
+        onOpenChange={setClosing}
+        onClose={setClosed}
+      />
     </>
   );
 }
@@ -478,6 +573,7 @@ function LedgerView({
   const ids = [...selection.selectedKeys];
   const chosen = rows.filter((row) => selection.selectedKeys.has(row.id));
   const selectedReadOnly = chosen.some(readOnly);
+  const splits = chosen.filter(isSplit).length;
   const removeChosen = () => {
     const items = deletionItems(money.transactions, chosen);
     const gone = items.flat();
@@ -549,14 +645,19 @@ function LedgerView({
     setSign("all");
     setQuery("");
   };
-  const totals = sums(rows);
+  // Of a split payment, only the parts in the chosen category.
+  const totals = sums(inCategoryOnly(rows, category, money.categories));
   // Every month of the chosen category, whatever period the list shows.
   const inCategory = category
-    ? mine.filter(
-        (row) =>
-          (owner === "all" || row.account === owner) &&
-          !isTransfer(row) &&
-          matchesFilters(row, { category }, money.categories),
+    ? inCategoryOnly(
+        mine.filter(
+          (row) =>
+            (owner === "all" || row.account === owner) &&
+            !isTransfer(row) &&
+            matchesFilters(row, { category }, money.categories),
+        ),
+        category,
+        money.categories,
       )
     : [];
   const historyCurrencies = reportCurrencies([], inCategory);
@@ -618,7 +719,9 @@ function LedgerView({
               onChange={setOwner}
               options={[
                 { value: "all", label: "All accounts" },
-                ...money.accounts.map((row) => ({ value: row.id, label: row.label })),
+                ...[...money.accounts]
+                  .sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)))
+                  .map((row) => ({ value: row.id, label: nameOf(row) })),
               ]}
             />
           )}
@@ -743,9 +846,21 @@ function LedgerView({
             <>
               <CategorySelect
                 label="Categorise selected as"
-                disabled={selectedReadOnly}
-                onChange={(value) => void categoriseRows(ids, value)}
+                disabled={selectedReadOnly || splits === chosen.length}
+                onChange={(value) =>
+                  void categoriseRows(
+                    chosen.filter((row) => !isSplit(row)).map((row) => row.id),
+                    value,
+                  )
+                }
               />
+              {splits > 0 && (
+                <span className="mon-hint">
+                  {splits === 1
+                    ? "1 split payment keeps its parts. Open it to change them."
+                    : `${splits.toLocaleString()} split payments keep their parts. Open one to change them.`}
+                </span>
+              )}
               {selectedReadOnly && (
                 <span className="mon-hint">
                   Deselect read-only transactions to categorise the rest.
@@ -774,6 +889,7 @@ function LedgerView({
           <TransactionList
             rows={shown}
             showAccount={!account && owner === "all"}
+            category={category}
             selected={choosing ? selection.selectedKeys : undefined}
             onToggle={selection.toggle}
           />

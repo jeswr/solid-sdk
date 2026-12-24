@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
@@ -37,7 +38,10 @@ export async function ready(page: Page, path: string, heading: string) {
   await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByRole("status", { name: /Loading|Preparing/ })).toHaveCount(0);
+  // The heading is there at once; what goes under it isn't until Health has opened.
+  await expect(page.getByRole("status", { name: /Loading|Preparing/ })).toHaveCount(0, {
+    timeout: 30000,
+  });
 }
 export async function accessible(page: Page) {
   await expect(page).toHaveTitle(/Health/);

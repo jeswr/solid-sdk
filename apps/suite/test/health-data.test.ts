@@ -205,6 +205,10 @@ describe("Health metric data over an in-memory pod", () => {
     expect(metricRange("7d", NOW).start.toISOString()).toBe("2026-10-26T00:00:00.000Z");
     expect(metricRange("30d", NOW).start.toISOString()).toBe("2026-10-02T23:00:00.000Z");
     expect(metricRange("1y", NOW).start.toISOString()).toBe("2025-11-02T00:00:00.000Z");
+    // The period before ends where this one starts.
+    for (const range of ["7d", "30d", "1y"] as const)
+      expect(metricRange(range, NOW, 1).end).toEqual(metricRange(range, NOW).start);
+    expect(metricRange("7d", NOW, 2).start.toISOString()).toBe("2026-10-11T23:00:00.000Z");
     const empty = await loadDashboard(fixture().store, NOW);
     expect(empty.every((card) => !card.latest)).toBe(true);
   });

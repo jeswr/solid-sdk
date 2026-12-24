@@ -10,7 +10,7 @@ import { fileChunks, fingerprint } from "../lib/browser/chunks";
 import { type ImportProgress, importHealth, PartialImportError } from "../lib/data/import";
 import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
-import { dateText } from "../lib/format";
+import { climbText, dateText, distanceText } from "../lib/format";
 import { useHealth } from "../state/health-context";
 import { CsvImport } from "./csv-import";
 import { ImportOutcome } from "./import-outcome";
@@ -22,6 +22,10 @@ const LABELS: Record<string, string> = {
   sleep: "Sleep",
   systolic: "Systolic blood pressure",
   diastolic: "Diastolic blood pressure",
+  glucose: "Blood glucose",
+  temperature: "Body temperature",
+  oxygen: "Blood oxygen",
+  height: "Height",
 };
 export function ImportView() {
   return (
@@ -102,7 +106,8 @@ function AppleImport() {
       </div>
       <h2>Apple Health</h2>
       <p className="hlt-muted">
-        Import your steps, heart rate, sleep, weight and blood pressure from export.xml.
+        Import your steps, heart rate, sleep, weight, height, blood pressure, blood glucose, blood
+        oxygen and body temperature from export.xml.
       </p>
       <label htmlFor="hlt-apple-file" className="hlt-file-label">
         Choose or drop an XML file
@@ -310,8 +315,8 @@ function GpxImport() {
               <li key={item.id}>
                 <strong>{item.file.name}</strong>
                 <p className="hlt-muted">
-                  {item.route.points.length} points · {(item.route.distance / 1000).toFixed(2)} km ·{" "}
-                  {item.route.elevationGain.toFixed(0)} m elevation gain
+                  {item.route.points.length} points · {distanceText(item.route.distance, 2)} ·{" "}
+                  {climbText(item.route.elevationGain)} elevation gain
                 </p>
               </li>
             ))}

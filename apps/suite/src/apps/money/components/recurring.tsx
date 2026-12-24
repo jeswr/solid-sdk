@@ -7,6 +7,7 @@ import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
 import { encodeRef } from "@/lib/refs";
+import { inOpenAccounts } from "../lib/data/accounts";
 import { shiftDays, upcomingPayments } from "../lib/data/figures";
 import {
   describeRecurrence,
@@ -15,7 +16,7 @@ import {
 } from "../lib/data/recurring";
 import { formatMoney, type Money, money as moneyOf, subtractMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
-import { CategoryIcon, categoryLook } from "./category-look";
+import { CategoryIcon, paymentLook } from "./category-look";
 import { dayText } from "./format";
 import { Amount, amountText } from "./money-forms";
 
@@ -55,11 +56,11 @@ function PaymentList({
         {payments.map((payment) => (
           <li key={payment.key} className="mon-recurring-row">
             <CategoryIcon
-              look={categoryLook(
+              look={paymentLook(
                 transactions.find(
                   (row) =>
                     row.account === payment.accountId && row.description.includes(payment.payee),
-                )?.category,
+                ),
                 categories,
               )}
             />
@@ -102,8 +103,9 @@ function PaymentList({
 export function RecurringScreen() {
   const money = useMoney();
   const payments = useMemo(
-    () => recurringPayments(money.transactions, money.today),
-    [money.transactions, money.today],
+    // Nothing more is expected in an account that is closed.
+    () => recurringPayments(inOpenAccounts(money.transactions, money.accounts), money.today),
+    [money.transactions, money.accounts, money.today],
   );
   const accounts = useMemo(
     () => new Map(money.accounts.map((account) => [account.id, account.label])),

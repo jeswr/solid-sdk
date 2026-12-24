@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import {
@@ -102,6 +103,14 @@ export class MoneyNode extends TermWrapper {
         [`${NS.XSD}${text.length === 10 ? "date" : "dateTime"}`, text],
         factory,
       ),
+    );
+  }
+  get closedOn(): string | undefined {
+    return singleValue(this, V.closedOn, LiteralAs.string);
+  }
+  set closedOn(value: string | undefined) {
+    OptionalAs.object(this, V.closedOn, value, (text, factory) =>
+      LiteralFrom.datatypeTuple([`${NS.XSD}date`, text], factory),
     );
   }
   get postingTime(): string | undefined {

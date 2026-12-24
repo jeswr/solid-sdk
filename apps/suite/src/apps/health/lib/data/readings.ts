@@ -19,6 +19,7 @@ import {
   isEdited,
   isImported,
   MANUAL,
+  NO_TIME,
   readShard,
 } from "./metrics";
 
@@ -69,7 +70,10 @@ function changeTo(
 ): ReadingChange {
   const month = monthKey(next.at);
   const own = [MANUAL, "Unknown"].includes(from.source) || isEdited(from);
-  const { note: _, ...rest } = from;
+  const { note: _, untimed, ...rest } = from;
+  const moved = next.at.getTime() !== from.at.getTime();
+  // Somebody gave a time, so the note that there was none goes.
+  const note = moved && next.note === NO_TIME ? "" : next.note;
   return {
     from,
     to: {
@@ -81,7 +85,8 @@ function changeTo(
       value: next.value,
       at: next.at,
       source: altered && !own ? editedSource(from.source) : from.source,
-      ...(next.note ? { note: next.note } : {}),
+      ...(note ? { note } : {}),
+      ...(untimed && !moved ? { untimed } : {}),
     },
   };
 }

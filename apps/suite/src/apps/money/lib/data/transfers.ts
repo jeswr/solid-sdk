@@ -26,6 +26,7 @@ import { type MoneyClient, storeOf } from "./container";
 import { daysBetween, isTransfer, noteOf, titleOf } from "./figures";
 import {
   allTransactions,
+  assertAccountsOpen,
   assertStatementsImported,
   carryLater,
   copiesOf,
@@ -276,6 +277,13 @@ export async function updateTransfer(
         (!source || !expected(source) || (taken && !(there && expected(there)))))
     )
       throw new MoneyIoError(412);
+  }
+  if (pending.size) {
+    const had = [debit.account, credit.account];
+    await assertAccountsOpen(
+      client,
+      [edit.from.id, edit.to.id].filter((id) => !had.includes(id)),
+    );
   }
   // Prepare every document before the first write, so a record that can't be written stops it all.
   // Both sides' new addresses, because what an app said about one can name the other.

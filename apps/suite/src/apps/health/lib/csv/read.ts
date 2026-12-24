@@ -7,9 +7,9 @@ import {
 } from "@jeswr/pod-connectors/core/date-order";
 import { readNumber } from "@/lib/amounts";
 import { canonicalValue, isUnusual, NO_TIME } from "../data/metrics";
-import type { Measurement, MetricKind } from "../model";
+import { METRICS, type Measurement, type MetricKind } from "../model";
 import { pause } from "../pause";
-import { type ColumnChoice, type ColumnRole, type CsvUnit, unitIn } from "./columns";
+import { type ColumnChoice, type ColumnRole, type CsvUnit, UNIT_CHOICES, unitIn } from "./columns";
 import type { CsvTable } from "./table";
 import { numericDate, readWhen } from "./when";
 
@@ -52,9 +52,21 @@ const NAMES: Partial<Record<ColumnRole, string>> = {
   systolic: "Systolic",
   diastolic: "Diastolic",
   pressure: "Blood pressure",
+  glucose: "Blood glucose",
+  temperature: "Body temperature",
+  oxygen: "Blood oxygen",
+  height: "Height",
 };
 const NOTHING = /^(?:|[-–—]+|n\/?a|null|none|nan)$/i;
 const POUNDS_IN_A_STONE = 14;
+const INCHES_IN_A_FOOT = 12;
+/** "97%" and "36.6 °C" without the sign, which says nothing that the column doesn't. */
+const withoutSign = (kind: MetricKind, cell: string) =>
+  kind === "oxygen"
+    ? cell.replace(/ ?%$/, "")
+    : kind === "temperature"
+      ? cell.replace(/ ?[°º] ?/, " ").trim()
+      : cell;
 /** "7 h 30 min" and "7:30", as seconds. */
 function duration(cell: string): number | undefined {
   const clock = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(cell);
@@ -68,12 +80,16 @@ const inUnit = (kind: MetricKind, value: number, unit: CsvUnit): number =>
   unit === "st"
     ? canonicalValue(kind, value * POUNDS_IN_A_STONE, "lb")
     : canonicalValue(kind, value, unit);
+/** Kinds whose readings come in more than one unit. */
+type WithUnit = "weight" | "sleep" | "glucose" | "temperature" | "height";
+const hasUnits = (kind: MetricKind): kind is WithUnit => UNIT_CHOICES[kind] !== undefined;
 /** What may follow a number whose unit is never in doubt: "16 kPa" and "8O" aren't readings. */
-const SUFFIX: Record<Exclude<MetricKind, "weight" | "sleep">, RegExp> = {
+const SUFFIX: Record<Exclude<MetricKind, WithUnit>, RegExp> = {
   systolic: /^(?:mm ?hg|sys\p{L}*)$/iu,
   diastolic: /^(?:mm ?hg|dia\p{L}*)$/iu,
   heartRate: /^(?:bpm|beats(?: per |\/)min(?:ute)?|\/min)$/i,
   steps: /^steps?$/i,
+  oxygen: /^(?:sp)?o2$/i,
 };
 type Cell = { value: number; doubt?: string } | { problem: string } | "needs-unit";
 function readValue(kind: MetricKind, cell: string, unit: CsvUnit | undefined): Cell {
@@ -89,7 +105,17 @@ function readValue(kind: MetricKind, cell: string, unit: CsvUnit | undefined): C
       return { value: inUnit(kind, pounds + Number(String(stones[2]).replace(",", ".")), "lb") };
     }
   }
-  const [, digits = "", suffix = ""] = /^([^\p{L}]*?)\s*(\p{L}[\p{L}/ .[\]]*)?$/u.exec(cell) ?? [];
+  if (kind === "height") {
+    const feet =
+      /^(\d) ?(?:ft\.?|feet|foot|['’′]) ?(?:(\d{1,2}(?:[.,]\d+)?) ?(?:in(?:ch(?:es)?|\.)?|["”″]|''|’’)?)?$/i.exec(
+        cell,
+      );
+    const inches = Number(feet?.[2]?.replace(",", ".") ?? 0);
+    if (feet && inches < INCHES_IN_A_FOOT)
+      return { value: inUnit(kind, Number(feet[1]) * INCHES_IN_A_FOOT + inches, "in") };
+  }
+  const [, digits = "", suffix = ""] =
+    /^([^\p{L}]*?)\s*(\p{L}[\p{L}/ .[\]]*)?$/u.exec(withoutSign(kind, cell)) ?? [];
   // Only a night in minutes or seconds, and steps, can reach a thousand.
   const long = kind === "steps" || (kind === "sleep" && unit !== "h");
   const read = readNumber(digits, kind === "steps" ? { digits: 0 } : { thousands: long });
@@ -98,21 +124,27 @@ function readValue(kind: MetricKind, cell: string, unit: CsvUnit | undefined): C
   if (value < 0) return unreadable;
   if (kind === "steps" && !Number.isInteger(value))
     return { problem: `Steps “${cell}” isn't a whole number.` };
-  if (kind !== "weight" && kind !== "sleep")
-    return !suffix || SUFFIX[kind].test(suffix.trim()) ? { value } : unreadable;
+  if (!hasUnits(kind)) {
+    if (suffix && !SUFFIX[kind].test(suffix.trim())) return unreadable;
+    // A spreadsheet shows 0.97 as 97% and may save either.
+    return {
+      value: kind === "oxygen" && value <= 1 ? Number((value * 100).toPrecision(12)) : value,
+    };
+  }
   const own = unitIn(kind, suffix);
   if (suffix && !own) return unreadable;
   const said = own ?? unit;
   if (!said) return "needs-unit";
   return {
     value: inUnit(kind, value, said),
-    ...(said === "st" && poundsAfter(digits) ? { doubt: `“${cell}” read as a decimal` } : {}),
+    ...(looksLikeTwoParts(digits, said) ? { doubt: `“${cell}” read as a decimal` } : {}),
   };
 }
-/** "11.10" stones is 11 st 10 lb to many people, and never to a calculator. */
-const poundsAfter = (digits: string) => {
-  const pounds = /^\d+[.,](\d{1,2})$/.exec(digits)?.[1];
-  return pounds !== undefined && Number(pounds) > 0 && Number(pounds) < POUNDS_IN_A_STONE;
+/** "11.10" stones is 11 st 10 lb to many people, and "5.11" feet is 5 ft 11 in; never to a calculator. */
+const looksLikeTwoParts = (digits: string, unit: CsvUnit) => {
+  const per = unit === "st" ? POUNDS_IN_A_STONE : unit === "ft" ? INCHES_IN_A_FOOT : 0;
+  const rest = Number(/^\d+[.,](\d{1,2})$/.exec(digits)?.[1] ?? 0);
+  return rest > 0 && rest < per;
 };
 /**
  * The cells that each row has room for, by the columns that have a name or a role, and how many
@@ -151,8 +183,8 @@ export async function readReadings(
     at("pressure"),
   ];
   const single = columns.flatMap(({ role, unit }, index) =>
-    role === "weight" || role === "steps" || role === "sleep" || role === "heartRate"
-      ? [{ kind: role, unit, index }]
+    role in METRICS && role !== "systolic" && role !== "diastolic"
+      ? [{ kind: role as MetricKind, unit, index }]
       : [],
   );
   const readings: CsvReading[] = [];
@@ -193,7 +225,7 @@ export async function readReadings(
       wrong(TOO_WIDE);
       continue;
     }
-    let doubt: string | undefined;
+    const doubts = new Map<ColumnRole, string>();
     const found: { name: ColumnRole; values: { kind: MetricKind; value: number }[] }[] = [];
     /** Undefined for a cell that says nothing, or something that was dealt with here. */
     const value = (kind: MetricKind, text: string, unit?: CsvUnit, column?: number) => {
@@ -202,7 +234,7 @@ export async function readReadings(
       else if (read && "problem" in read) wrong(read.problem);
       // A day with none is how many exports write a day that wasn't measured.
       else if (read?.value) {
-        if (kind === "weight") doubt = read.doubt;
+        if (read.doubt) doubts.set(kind, read.doubt);
         return read.value;
       }
       return undefined;
@@ -256,7 +288,7 @@ export async function readReadings(
       seen.set(key, times + 1);
       const [upper, lower] = values;
       const swapped = !!upper && !!lower && upper.value <= lower.value;
-      const unclear = name === "weight" ? doubt : undefined;
+      const unclear = doubts.get(name);
       readings.push({
         line,
         at: when.at,

@@ -2,17 +2,30 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Activity, ChevronRight, Scale, Target, Thermometer, Utensils } from "lucide-react";
+import {
+  Activity,
+  ChevronRight,
+  Dumbbell,
+  Scale,
+  Target,
+  Thermometer,
+  Utensils,
+} from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
-import { buildDashboard, type DashboardCard, dashboardRange } from "../lib/data/dashboard";
+import {
+  buildDashboard,
+  cardsToShow,
+  type DashboardCard,
+  dashboardRange,
+} from "../lib/data/dashboard";
 import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
 import { loadMeasurements } from "../lib/data/metrics";
 import { diaryDay } from "../lib/diary-time";
-import { chartValueText, dayLabel, durationText, momentLabel, valueText } from "../lib/format";
+import { changeText, dayLabel, durationText, unitText, valueText, whenLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useGoals } from "../state/goals";
@@ -23,6 +36,9 @@ import { GoalsSheet } from "./goals-sheet";
 import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
 import { DayLine, PressureBars, WeekBars } from "./summary-charts";
+import { UnitNote } from "./unit-note";
+import { UnitsButton } from "./units-button";
+import { WorkoutSheet } from "./workout-sheet";
 
 const HOUR = 3600;
 const neverEmpty = () => false;
@@ -121,6 +137,7 @@ function QuickLog() {
   const add = useMeasurement();
   const mode = useDiaryMode();
   const [entry, setEntry] = useState<DiaryDraft["kind"] | null>(null);
+  const [workout, setWorkout] = useState(false);
   return (
     <section className="hlt-quick" aria-label="Log something">
       <Button variant="outline" onClick={() => add("weight")}>
@@ -139,6 +156,11 @@ function QuickLog() {
         <Thermometer size={18} aria-hidden="true" />
         Symptom
       </Button>
+      <Button variant="outline" onClick={() => setWorkout(true)}>
+        <Dumbbell size={18} aria-hidden="true" />
+        Workout
+      </Button>
+      {workout && <WorkoutSheet onClose={() => setWorkout(false)} />}
       {entry && <DiarySheet key={entry} kind={entry} onClose={() => setEntry(null)} />}
     </section>
   );
@@ -165,7 +187,7 @@ function Reading({ card }: { card: DashboardCard }) {
     );
   return (
     <>
-      {valueText(card.kinds[0], latest.value)} <span>{card.unit}</span>
+      {valueText(card.kinds[0], latest.value)} <span>{unitText(card.kinds[0])}</span>
     </>
   );
 }
@@ -173,7 +195,7 @@ function caption(card: DashboardCard, now: Date) {
   if (!card.latest) return "";
   if (card.id === "steps" && card.average !== null) return "Average of the last 7 full days";
   if (card.id === "sleep" && card.average !== null) return "Average of the last 7 nights";
-  return momentLabel(card.latest.at, now);
+  return whenLabel(card.latest, now);
 }
 function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: Date }) {
   const kind = card.kinds[0];
@@ -194,16 +216,23 @@ function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: D
       />
     );
   if (card.id === "blood-pressure") return <PressureBars readings={card.pressure} now={now} />;
-  return <DayLine days={card.id === "weight" ? card.month : card.week} kind={kind} now={now} />;
+  return <DayLine days={card.id === "heartRate" ? card.week : card.month} kind={kind} now={now} />;
 }
+/** A percentage says nothing sensible about a temperature, or about a percentage. */
+const NO_TREND: ReadonlySet<DashboardCard["id"]> = new Set([
+  "blood-pressure",
+  "temperature",
+  "oxygen",
+  "height",
+]);
 function trend(card: DashboardCard) {
-  if (card.id === "weight" || card.id === "blood-pressure") {
+  if (NO_TREND.has(card.id)) return null;
+  if (card.id === "weight" || card.id === "glucose") {
     const { average, previousAverage } = card;
     if (average === null || previousAverage === null) return null;
-    if (card.id === "blood-pressure") return null;
-    const difference = Number((average - previousAverage).toFixed(1));
+    const difference = changeText(card.id, average - previousAverage);
     return difference
-      ? `${chartValueText("weight", Math.abs(difference))} ${difference > 0 ? "higher" : "lower"} than the week before`
+      ? `${difference} ${average > previousAverage ? "higher" : "lower"} than the week before`
       : "Same as the week before";
   }
   return trendText(card.change);
@@ -243,14 +272,18 @@ export function Dashboard() {
   const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
-  const loader = useCallback(
-    () => loadMeasurements(store, dashboardRange(new Date())),
-    [store, day],
-  );
+  const loader = useCallback(async () => {
+    const leftOut = new Set<string>();
+    const entries = await loadMeasurements(store, dashboardRange(new Date()), (iri) =>
+      leftOut.add(iri),
+    );
+    return { entries, leftOut: leftOut.size };
+  }, [store, day]);
   const state = useHealthResource(loader, neverEmpty);
   const loadWorkouts = useCallback(() => store.loadWorkouts(), [store]);
   const workoutState = useHealthResource(loadWorkouts, neverEmpty);
-  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const read = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const loaded = read?.entries ?? null;
   const workouts =
     workoutState.status === "ready" || workoutState.status === "empty"
       ? workoutState.data
@@ -325,7 +358,10 @@ export function Dashboard() {
         </section>
       )}
       <section aria-labelledby="hlt-trends">
-        <h2 id="hlt-trends">Trends</h2>
+        <div className="hlt-section-heading">
+          <h2 id="hlt-trends">Trends</h2>
+          <UnitsButton />
+        </div>
         {state.status === "loading" ? (
           <LoadingSkeleton preset="grid" label="Loading metrics" />
         ) : !cards ? (
@@ -342,11 +378,12 @@ export function Dashboard() {
           />
         ) : (
           <div className="hlt-metric-grid">
-            {cards.map((entry) => (
+            {cardsToShow(cards).map((entry) => (
               <TrendCard key={entry.id} card={entry} goals={goals} now={now} />
             ))}
           </div>
         )}
+        <UnitNote count={read?.leftOut ?? 0} />
       </section>
       <DiaryCard />
       {editingGoals && (

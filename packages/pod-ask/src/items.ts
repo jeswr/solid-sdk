@@ -129,6 +129,12 @@ export interface PodItem {
   /** Money paid out is negative and money received is positive, as on a bank statement. */
   amount?: { value: number; currency: string };
   /**
+   * Set when this is one category's part of a payment that is split between several, each an item
+   * with the same title. `payment` is the same for all of them: an answer about payments counts
+   * them as one.
+   */
+  part?: { payment: string };
+  /**
    * Spending category, project, notebook, calendar or chat name. A move between the owner's own
    * accounts has the group "Transfers", so that it never counts as spending or income.
    */

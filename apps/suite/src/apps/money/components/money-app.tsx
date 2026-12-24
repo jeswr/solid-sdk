@@ -24,6 +24,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useShortcut } from "@/shell/shortcuts/provider";
+import { isOpen } from "../lib/data/accounts";
 import { MoneyProvider, useIncompleteFigures, useMoney } from "../state/money-context";
 import { AddTransactionProvider, useAddTransaction } from "./add-transaction";
 import { Amount } from "./money-forms";
@@ -62,6 +63,7 @@ function Sidebar({ path }: { path: string }) {
   const money = useMoney();
   const withheld = useIncompleteFigures().balances;
   const add = useAddTransaction();
+  const accounts = money.accounts.filter(isOpen);
   return (
     <nav className="mon-sidebar" aria-label="Money">
       <Button onClick={() => add()}>
@@ -69,11 +71,11 @@ function Sidebar({ path }: { path: string }) {
         Add transaction
       </Button>
       <Links links={LINKS} path={path} />
-      {money.accounts.length > 0 && (
+      {accounts.length > 0 && (
         <div>
           <h2>Your accounts</h2>
           <ul>
-            {money.accounts.map((account) => {
+            {accounts.map((account) => {
               const href = `/money/a/${encodeRef(account.id)}`;
               return (
                 <li key={account.id}>

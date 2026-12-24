@@ -12,6 +12,7 @@ export const METRIC_CODES = {
   height: { code: "8302-2", unit: "cm", category: "vital-signs" },
   heartRate: { code: "8867-4", unit: "/min", category: "vital-signs" },
   steps: { code: "55423-8", unit: "{steps}", category: "activity" },
+  bloodGlucose: { code: "15074-8", unit: "mmol/L", category: "laboratory" },
   bodyTemperature: { code: "8310-5", unit: "Cel", category: "vital-signs" },
   oxygenSaturation: { code: "59408-5", unit: "%", category: "vital-signs" },
   // Sleep duration, as HL7's Personal Health Records guide records it.

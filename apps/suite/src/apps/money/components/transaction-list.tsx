@@ -15,10 +15,11 @@ import {
 } from "../lib/data/figures";
 import { bulkCategorise, categorised } from "../lib/data/ledger";
 import { storedMoney } from "../lib/data/reports";
+import { filedAsWhole, inCategoryOnly, isSplit, partLabels } from "../lib/data/splits";
 import { addMoney, formatMoney, type Money, money as zero } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAlwaysFile } from "./always-file";
-import { CategoryIcon, categoryLook, TRANSFER_LOOK } from "./category-look";
+import { CategoryIcon, categoryLook, SPLIT_LOOK, TRANSFER_LOOK } from "./category-look";
 import { dayHeading } from "./format";
 import { Amount, amountText, Modal } from "./money-forms";
 import { focusMoneyHeading, WithheldBalance } from "./money-states";
@@ -78,6 +79,7 @@ export function TransactionList({
   showAccount = false,
   selected,
   onToggle,
+  category: within,
   level = 3,
 }: {
   /** Newest first. */
@@ -87,6 +89,8 @@ export function TransactionList({
   /** Present while choosing several rows. */
   selected?: ReadonlySet<string> | undefined;
   onToggle?: (id: string) => void;
+  /** The category that the list is of, so that a day adds up only the parts in it. */
+  category?: string | undefined;
   level?: 2 | 3;
 }) {
   const money = useMoney();
@@ -127,6 +131,7 @@ export function TransactionList({
         other.id !== row.id &&
         !isTransfer(other) &&
         !readOnly(other) &&
+        !isSplit(other) &&
         !money.unnamedTransfers?.includes(other.id) &&
         !resolveCategory(other.category, money.categories) &&
         titleOf(other).toLowerCase() === title.toLowerCase(),
@@ -149,7 +154,7 @@ export function TransactionList({
   return (
     <>
       {byDay(rows).map(({ date, rows: day }) => {
-        const total = dayTotal(day);
+        const total = dayTotal(inCategoryOnly(day, within, money.categories));
         return (
           <section key={date} className="mon-day" aria-label={dayHeading(date, money.today)}>
             <div className="mon-day-heading">
@@ -167,6 +172,10 @@ export function TransactionList({
                 const unnamed = Boolean(money.unnamedTransfers?.includes(row.id));
                 const locked = readOnly(row);
                 const category = resolveCategory(row.category, money.categories);
+                const split = isSplit(row);
+                const parts = row.parts && partLabels(row.parts, money.categories);
+                const whole = filedAsWhole(row);
+                const filedUnder = whole && (label(whole) ?? "Uncategorised");
                 const title = transfer
                   ? showAccount
                     ? `${accountName(row.debitAccount)} to ${accountName(row.creditAccount)}`
@@ -175,11 +184,20 @@ export function TransactionList({
                       : `From ${accountName(row.debitAccount)}`
                   : titleOf(row);
                 const guess =
-                  !category && !transfer && !unnamed && !locked
+                  !category && !split && !transfer && !unnamed && !locked
                     ? suggestCategory(row, known)
                     : undefined;
                 const account = showAccount && !transfer ? accountName(row.account) : "";
                 const meta = [
+                  ...(row.parts ?? []).map(
+                    (part) =>
+                      `${label(part.category) ?? "Uncategorised"} ${amountText(part.amount.replace("-", ""), row.currency)}`,
+                  ),
+                  filedUnder
+                    ? `Another app filed all of this under ${filedUnder}`
+                    : row.brokenParts
+                      ? "The parts don't add up. Open it to put them right"
+                      : "",
                   noteOf(row),
                   locked ? READ_ONLY_LABEL : "",
                   unnamed ? "Which accounts? Open it to say" : "",
@@ -203,7 +221,9 @@ export function TransactionList({
                       look={
                         transfer || unnamed
                           ? TRANSFER_LOOK
-                          : categoryLook(category, money.categories)
+                          : split
+                            ? SPLIT_LOOK
+                            : categoryLook(category, money.categories)
                       }
                     />
                     <button
@@ -221,6 +241,24 @@ export function TransactionList({
                         <span className="mon-chip" data-still>
                           Transfer
                         </span>
+                      ) : split ? (
+                        <button
+                          type="button"
+                          className="mon-chip"
+                          data-category
+                          data-empty={(!parts && !filedUnder) || undefined}
+                          disabled={locked}
+                          aria-label={`Categories for ${title}: ${
+                            parts
+                              ? new Intl.ListFormat("en-GB").format(parts)
+                              : filedUnder
+                                ? `all of it under ${filedUnder}`
+                                : "the parts don't add up"
+                          }`}
+                          onClick={() => setEdit(row)}
+                        >
+                          Split
+                        </button>
                       ) : (
                         <>
                           {guess && (
