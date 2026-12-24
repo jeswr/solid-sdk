@@ -106,7 +106,9 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   /** What a checklist move did, for screen readers. */
   const [announcement, announce] = useState("");
   const [sendingTasks, setSendingTasks] = useState(false);
-  const checklist = useMemo(() => checklistItems(draft.body), [draft.body]);
+  // Counting items reads the whole note, so in a long one it follows the typing.
+  const counted = useDeferredValue(draft.body);
+  const checklist = useMemo(() => checklistItems(counted), [counted]);
   // Which notes link here can't change while this one is open, except from another tab.
   const others = useDeferredValue(notes);
   const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
