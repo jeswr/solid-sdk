@@ -292,7 +292,7 @@ presence before cached credentials leave the core; missing pointers count as exp
 durable sessions. Fence asynchronous expiry checks against current identity and lifecycle generations.
 Never await the network under the manager lock; re-read pointers under it before committing. Sign-out
 records its scope as `ended` in the write that drops the pointer, before revocation; `restoreAll()`
-finishes scopes a closed tab left. On a declined unlock (`UnlockRefusedError`) nothing changes; an unconfirmed revocation (`RevocationPendingError`) is retried by `restoreAll()` and `finishSignOuts()`. Disposal closes every owned core's listeners and deadlines at once.
+finishes scopes a closed tab left. On a declined unlock (`UnlockRefusedError`) nothing changes; an unconfirmed revocation (`RevocationPendingError`) is retried by `restoreAll()` and `finishSignOuts()`, but after a declined unlock (`unlockRefused`) only by the next manager. Disposal closes every owned core's listeners and deadlines at once.
 Expiry supersedes the scope's generation and stays latched until explicit login establishes a session;
 fetch and restore cannot revive cached authority. Check manager lifetime after remembered-list reads
 and before constructing cores, and forward its signal into OIDC `restore({ signal })`.

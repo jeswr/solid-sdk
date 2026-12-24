@@ -179,8 +179,8 @@ Pass the session `webId` to readers: it partitions the shared ten-minute discove
 `createInboxManager({ webId, storageRoots, fetch, pinningFetch?, clock?, maxItems? })` returns null
 unless the discovered inbox is strictly below a trusted active storage root (from the authenticated
 session, never notification RDF) and has no query. It exposes `inboxUrl`, `list()`, `listPage()`,
-`markRead(url)`, `dismiss(url)`, and `findOld({ isRead })` with `clear(urls)`: read assignments, mentions
-and updates over 90 days old, never requests, invitations or shares; confirm first. `read` comes from an exactly named listed
+`markRead(url)`, `dismiss(url)`, and `findOld({ isRead })` with `clear(urls)`: read assignments
+and mentions over 90 days old, in the suite's own words, and nothing else; confirm first. `read` comes from an exactly named listed
 `<notification>.read.ttl` sidecar, whatever its content (never fetch it; legacy actorless markers
 work). Read state is advisory, since a sender can create its own sidecar even claiming the owner as
 actor, and must never gate security decisions. Hide reserved sidecars, keep ordinary `%` names;

@@ -803,21 +803,24 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     /**
      * Revoke each parked credential, deleting it once its issuer confirmed that or refused it for
      * good. One the issuer did not answer for, or whose unlock was refused, stays parked. A token
-     * that cannot be read otherwise is deleted unrevoked. Resolves whether any stayed.
+     * that cannot be read otherwise is deleted unrevoked. Resolves whether any stayed, and
+     * `"locked"` when an unlock was refused for one of them.
      */
-    revokeParked: async (revoke: RevokeDisplaced) =>
+    revokeParked: async (revoke: RevokeDisplaced): Promise<boolean | "locked"> =>
       await withLock(catalogLock, async () => {
         const kept: Account[] = [];
+        let locked = false;
         for (const account of await catalog()) {
           const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
           if (record !== null && (await valid(record, account))) {
             try {
               const refreshToken =
                 record.refreshToken ?? (await tokens!.get(await tokenGrant(account)));
-              if (refreshToken !== null) await revoke({ ...record, refreshToken });
+              await (refreshToken === null || revoke({ ...record, refreshToken }));
             } catch (error) {
               if (!(error instanceof StorageFailure) || error instanceof UnlockRefusedError) {
                 kept.push(account);
+                if (error instanceof UnlockRefusedError) locked = true;
                 continue;
               }
             }
@@ -826,7 +829,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         }
         if (kept.length > 0) await store.setItem("accounts", kept);
         else await store.removeItem("accounts");
-        return kept.length > 0;
+        return locked ? "locked" : kept.length > 0;
       }),
     keys: async () => (await catalog()).map((a) => a.key),
     clear: async () => {

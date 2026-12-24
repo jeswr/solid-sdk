@@ -134,8 +134,9 @@ export interface AccountManager {
   /**
    * Try again to revoke the sign-ins that earlier sign-outs, in any tab, could not end at their
    * provider. `restoreAll()` does so too; call this when the connection comes back. Does nothing
-   * without a connection. Rejects when one is still not ended; it stays recorded. Optional for the
-   * same reason as `remembered`.
+   * without a connection. Rejects when one is still not ended; it stays recorded. One whose unlock
+   * was declined is not asked about again by this manager, only by the next one (`restoreAll()`
+   * at the next start). Optional for the same reason as `remembered`.
    */
   finishSignOuts?(): Promise<void>;
   /** That account's `fetch`, or with `{ interactive: false }` its `nonInteractiveFetch`. */
@@ -179,6 +180,9 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   let rememberedActive: string | null = null;
   let tail: Promise<unknown> = Promise.resolve();
   let restores: Promise<unknown> = Promise.resolve();
+  let finishing: Promise<unknown> = Promise.resolve();
+  /** Ended scopes whose unlock was declined for this manager, which asks once: the next one may. */
+  const declined = new Set<string>();
   const ownedAuths = new Set<PodAuth>();
   /** Cores signing their scope out, which nothing but `purge` or `dispose` may cut short. */
   const ending = new Set<PodAuth>();
@@ -278,6 +282,9 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       [...cores].map(async ([scope, core]) => {
         try {
           await core.logout({ scope: "session", keepUnrevoked: true });
+        } catch (error) {
+          if (error instanceof RevocationPendingError && error.unlockRefused) declined.add(scope);
+          throw error;
         } finally {
           ending.delete(core);
           disposeCore(core);
@@ -352,10 +359,20 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       }
     }
   };
-  /** Purge what earlier sign-outs left. Without a connection it would only ask to unlock in vain. */
-  const finishSignOuts = async (ended: readonly string[]) => {
-    if (ended.length > 0 && globalThis.navigator?.onLine !== false)
-      await purge(new Map(ended.map((scope) => [scope, create(scope)])));
+  /**
+   * Purge what earlier sign-outs left. Without a connection it would only ask to unlock in vain. One
+   * try at a time: a connection that comes and goes must not ask twice before the first answer.
+   */
+  const finishSignOuts = (ended: readonly string[]) => {
+    const result = finishing.then(async () => {
+      if (ended.length === 0 || globalThis.navigator?.onLine === false) return;
+      assertOpen();
+      const scopes = ended.filter((scope) => !declined.has(scope));
+      await purge(new Map(scopes.map((scope) => [scope, create(scope)])));
+      if (scopes.length < ended.length) throw new RevocationPendingError(true);
+    });
+    finishing = result.catch(() => undefined);
+    return result;
   };
   const attach = (pointer: Pointer, auth: PodAuth, identity: Identity): Entry => {
     const entry: Entry = { ...pointer, auth, identity, stops: [] };

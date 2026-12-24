@@ -640,8 +640,11 @@ finishes that in the background. When the provider does not confirm a revocation
 error, a timeout), the call rejects with `RevocationPendingError`: the account is signed out here and
 cannot be restored, but its refresh token and key stay in the session store, listed only for revocation,
 until a later `restoreAll()` or `finishSignOuts()` ends it. Call `finishSignOuts()` when the connection
-comes back; it does nothing while `navigator.onLine` is false. A provider that refuses the revocation for
-good (`invalid_client`, `invalid_grant`, `unauthorized_client`) ends the retries. The manager's lock, shared by all tabs, covers only these writes to local storage:
+comes back; it does nothing while `navigator.onLine` is false. When the person declined to unlock the
+token, the error's `unlockRefused` is true and the same manager does not ask again: the manager of the next
+start does. A provider that refuses the revocation for good (`invalid_client`, `invalid_grant`,
+`unauthorized_client`, or `unsupported_token_type`, which it never revokes) ends the retries, and the
+stored sign-in is deleted. The manager's lock, shared by all tabs, covers only these writes to local storage:
 token requests and revocations run outside it, so a provider that does not answer cannot delay another
 account's sign-out. An account signed out while it is being restored stays signed out.
 
@@ -811,8 +814,8 @@ the new token and its record are saved. Each pending replacement needs one free 
 a missing replacement refresh token or a failed publication leaves the previous grant available.
 After publication pod-auth attempts revocation when advertised, then deletes the displaced
 token and record. Other contexts and shared credentials remain untouched. Only HTTP 400 or 401
-with a complete OAuth JSON error of `invalid_client`, `invalid_grant` or `unauthorized_client`
-allows local deletion after an issuer refusal. If the old grant is removed without confirmed
+with a complete OAuth JSON error of `invalid_client`, `invalid_grant`, `unauthorized_client` or
+`unsupported_token_type` allows local deletion after an issuer refusal. If the old grant is removed without confirmed
 revocation, including when the issuer has no revocation endpoint, `PodAuthOptions.onError`
 receives a fixed error without credentials or issuer response details. Use it to tell the user
 to review the grant at the issuer. Observer failures leave the new login usable. Ordinary logout

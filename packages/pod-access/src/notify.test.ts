@@ -8,6 +8,7 @@ import {
   type InboxNotification,
   issueAnnounce,
   mentionNotification,
+  type NotificationDraft,
   notificationKind,
   projectInbox,
   roomInvitation,
@@ -826,8 +827,8 @@ test("a task whose title reads like a share is still an assignment", () => {
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 const PREFIXES = `@prefix as: <https://www.w3.org/ns/activitystreams#>. @prefix odrl: <http://www.w3.org/ns/odrl/2/>.`;
-const NEWS = `${PREFIXES} <#it> a as:Update; as:summary "Moved".`;
-const TASK = `${PREFIXES} <#it> a as:Announce; as:object <https://p.example/t>; as:target <https://p.example/p>.`;
+const NEWS = `${PREFIXES} <#it> a as:Create; as:object <https://p.example/a>; as:target <https://p.example/d>.`;
+const TASK = `${PREFIXES} <#it> a as:Announce; as:object <https://p.example/t>; as:target <https://p.example/p>; as:summary "Alex assigned you 'Book the hall'".`;
 /** An inbox of the given documents, each recorded by the server that many days before NOW. */
 async function inboxOf(
   documents: Record<string, { body: string; days?: number }>,
@@ -861,6 +862,115 @@ async function inboxOf(
 }
 const deleted = (fetch: { mock: { calls: Parameters<typeof globalThis.fetch>[] } }) =>
   fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => String(url));
+
+/** The document that a real notifier posts for an activity. */
+async function notifyBody(activity: NotificationDraft): Promise<string> {
+  let body = "";
+  const notify = createNotify({
+    webId: "https://al.example/#me",
+    ownStorageRoots: [],
+    fetch: async (_url, init) => {
+      if (init?.method !== "POST")
+        return rdf(`<${owner}> <http://www.w3.org/ns/ldp#inbox> <https://8.8.4.4/inbox/>.`);
+      body = String(init.body);
+      return new Response(null, { status: 201 });
+    },
+  });
+  await notify(owner, { ...activity, actor: "https://al.example/#me" });
+  return body;
+}
+
+// Clearing used to delete every Announce it did not know, such as an invitation to a group.
+test.each<[string, Partial<NotificationDraft>, boolean]>([
+  ["a task", assignmentAnnounce("https://p.example/t", "https://p.example/p", "Al", "It's"), true],
+  ["an issue", issueAnnounce("https://p.example/i", owner, 'You were assigned to "Fix it"'), true],
+  [
+    "an untitled issue",
+    issueAnnounce("https://p.example/i", owner, "You were assigned to an issue"),
+    true,
+  ],
+  [
+    "an issue mention",
+    issueAnnounce("https://p.example/i", owner, "You were mentioned in a comment"),
+    true,
+  ],
+  ["a mention", mentionNotification("https://p.example/c", "https://p.example/d"), true],
+  [
+    "a mention with a title",
+    {
+      ...mentionNotification("https://p.example/d", "https://p.example/d"),
+      summary: "Mentioned you: Plan",
+    },
+    true,
+  ],
+  [
+    "a group invitation",
+    { object: "https://p.example/family", summary: "Invitation to your Family group" },
+    false,
+  ],
+  [
+    "another app's share",
+    { object: "https://p.example/h", summary: "Alice shared Holiday plans with you" },
+    false,
+  ],
+  [
+    "another app's share, addressed to the owner",
+    {
+      object: "https://p.example/h",
+      target: owner,
+      summary: "Alice shared Holiday plans with you",
+    },
+    false,
+  ],
+  ["someone's file", { object: "https://p.example/h" }, false],
+  [
+    "someone's file, addressed to the owner",
+    { object: "https://p.example/h", target: owner },
+    false,
+  ],
+  ["a message", { summary: "Lunch?", content: "My new number is 07700 900000" }, false],
+  [
+    "an assignment with a message",
+    {
+      ...assignmentAnnounce("https://p.example/t", "https://p.example/p", "Al", "T"),
+      content: "Key: 12",
+    },
+    false,
+  ],
+  [
+    "a removed role",
+    {
+      object: "https://p.example/h",
+      summary: "Your direct Editor role on this folder was removed.",
+    },
+    false,
+  ],
+  [
+    "a note",
+    { type: "Create", object: "https://p.example/n", target: owner, summary: "Happy birthday" },
+    false,
+  ],
+  [
+    "something made for the owner",
+    { type: "Create", object: "https://p.example/n", target: owner },
+    false,
+  ],
+  ["a new post", { type: "Create", object: "https://p.example/n" }, false],
+  [
+    "an update",
+    { type: "Update", object: "https://p.example/n", target: owner, summary: "Moved" },
+    false,
+  ],
+])("clearing %s: %j is news: %s", async (_name, fields, news) => {
+  const body = await notifyBody({ type: "Announce", ...fields });
+  const { box, fetch } = await inboxOf({ it: { body, days: 400 } });
+  const url = `${ownInbox}it`;
+  expect((await box.findOld({ isRead: () => true, now: NOW })).urls).toEqual(news ? [url] : []);
+  expect(await box.clear([url])).toEqual(
+    news ? { cleared: [url], kept: [] } : { cleared: [], kept: [url] },
+  );
+  expect(deleted(fetch)).toEqual(news ? [url] : []);
+});
 
 test("finds only read news older than 90 days, and leaves everything that waits or matters", async () => {
   const { box, fetch } = await inboxOf({
@@ -903,6 +1013,7 @@ test("clears what was found with the version it read, and keeps what now asks fo
       policy: { body: `${NEWS} <#p> a odrl:Offer.` },
       legacy: { body: `${NEWS} <#p> <https://w3id.org/jeswr/accm#status> <#x>.` },
       both: { body: `${NEWS} <#other> a as:Offer.` },
+      second: { body: `${NEWS} <#z> a as:Announce; as:object <https://p.example/shared>.` },
       invite: { body: `${PREFIXES} <#it> a as:Offer.` },
       other: { body: "<#x> <https://example.org/p> 1." },
       refused: { body: NEWS },
@@ -928,6 +1039,7 @@ test("clears what was found with the version it read, and keeps what now asks fo
       "policy",
       "legacy",
       "both",
+      "second",
       "invite",
       "other",
       "refused",
@@ -937,7 +1049,7 @@ test("clears what was found with the version it read, and keeps what now asks fo
   );
   expect(result.cleared.sort()).toEqual(urls(["gone", "news", "noversion", "raced"]));
   expect(result.kept.sort()).toEqual(
-    urls(["both", "broken", "invite", "legacy", "offline", "other", "policy", "refused"]),
+    urls(["both", "broken", "invite", "legacy", "offline", "other", "policy", "refused", "second"]),
   );
   expect(deleted(fetch).sort()).toEqual(urls(["news", "noversion", "raced", "refused"]));
   const headers = (name: string) =>

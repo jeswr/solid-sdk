@@ -270,28 +270,39 @@ export interface InboxManagerOptions extends InboxReaderOptions {
 }
 
 const AS = "https://www.w3.org/ns/activitystreams#";
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const ASKS = [ODRL.ns, ACCM.ns, `${AS}Offer`, `${AS}Invite`];
 const CLEARS_AT_ONCE = 4;
 
 /**
- * Whether a notification is only news: a task assigned, a mention, or an update about something.
- * Everything else stays, whatever its age: access requests and invitations (which wait for an
- * answer), shares (the only record of where the item is) and any type not known here.
+ * Whether a notification is surely only news: a task assigned, or a mention, worded as this suite
+ * sends them and without a message of the sender's own. Any app may announce a share, an invitation
+ * or a message in its own words, and the notice can be the only record of it, so whatever is not
+ * recognised here stays, whatever its type or age. {@link asks} checks the rest of the document.
  */
-function isNews(notification: InboxNotification): boolean {
-  const kind = notificationKind(notification);
-  return (
-    kind === "assignment" ||
-    kind === "mention" ||
-    (kind === "other" && ["Announce", "Create", "Update"].includes(notification.type))
-  );
+function isNews(notification: InboxNotification, webId: string): boolean {
+  const { type, object, target, summary, content } = notification;
+  if (!object || !target || content !== undefined) return false;
+  if (type === "Announce") return summary !== undefined && ASSIGNED.test(summary);
+  // A mention names the document it is in; something created for the owner may be a message.
+  if (type !== "Create" || target === webId) return false;
+  return summary === undefined || MENTIONED.test(summary);
 }
-/** Whether a document also asks for something, whatever type its first activity has. */
+/** Tasks ({@link assignmentAnnounce}) and Issues (assigned to an issue, or mentioned in one). */
+const ASSIGNED =
+  /^(?:.+ assigned you '.*'|You were (?:assigned to|mentioned in) (?:".*"|an? \w+))$/s;
+/** A document's title in a mention, as `@jeswr/suite-sdk` adds it to {@link mentionNotification}. */
+const MENTIONED = /^Mentioned you: /;
+
+/** Whether a document also asks for something, or says anything besides its one activity. */
 function asks(dataset: Iterable<Quad>): boolean {
-  for (const quad of dataset)
+  let activities = 0;
+  for (const quad of dataset) {
+    if (quad.predicate.value === RDF_TYPE && quad.object.value.startsWith(AS)) activities += 1;
     for (const { value } of [quad.predicate, quad.object])
       if (ASKS.some((term) => accmTerm(value).startsWith(term))) return true;
-  return false;
+  }
+  return activities > 1;
 }
 
 class ReadMarker extends TermWrapper {
@@ -374,7 +385,7 @@ export async function createInboxManager(
       signal,
     });
     const parsed = parseInboxNotification(url, dataset);
-    return parsed && isNews(parsed) && !asks(dataset) ? { etag } : undefined;
+    return parsed && isNews(parsed, webId) && !asks(dataset) ? { etag } : undefined;
   }
   return {
     inboxUrl,
@@ -391,7 +402,7 @@ export async function createInboxManager(
         urls: page.notifications
           .filter((item) => {
             const date = inboxNotificationDate(item, now);
-            return date !== undefined && Date.parse(date) < before && isNews(item);
+            return date !== undefined && Date.parse(date) < before && isNews(item, webId);
           })
           .map((item) => item.url),
         truncated: page.truncated,
