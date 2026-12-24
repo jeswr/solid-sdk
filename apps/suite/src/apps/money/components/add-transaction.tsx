@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import type { AccountSummary } from "../lib/data/accounts";
 import { useMoney } from "../state/money-context";
 import { AccountDialog } from "./money-forms";
@@ -11,18 +11,28 @@ const Context = createContext<(start?: Start) => void>(() => {});
 
 /** The one "Add transaction" sheet, opened from anywhere in Money. */
 export function AddTransactionProvider({ children }: { children: ReactNode }) {
-  const { accounts } = useMoney();
+  const { accounts, status } = useMoney();
+  // Asked for while the accounts were still loading: it opens once they are known.
+  const [asked, setAsked] = useState<Start>();
   const [start, setStart] = useState<Start>();
   const [first, setFirst] = useState(false);
+  const loading = status === "loading";
   const none = !accounts.length;
   const open = useCallback(
     (value: Start = {}) => {
       // A transaction needs an account, so the first one is asked for instead.
-      if (none) setFirst(true);
+      if (loading) setAsked(value);
+      else if (none) setFirst(true);
       else setStart(value);
     },
-    [none],
+    [loading, none],
   );
+  useEffect(() => {
+    if (!asked || loading) return;
+    setAsked(undefined);
+    // When Money couldn't open, its own message says so.
+    if (status !== "error") open(asked);
+  }, [asked, loading, status, open]);
   return (
     <Context value={open}>
       {children}
