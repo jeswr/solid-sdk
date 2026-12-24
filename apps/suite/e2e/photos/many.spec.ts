@@ -188,14 +188,18 @@ test("a photo that couldn't be restored is left out when the trash is emptied", 
   await page.locator("a[data-photo-ref]").first().focus();
   await page.keyboard.press(" ");
   await act(page, "Delete");
+  // Shown gone at once; the message with Undo comes when it was saved.
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
   await holds(page, 29);
   await trouble(page, { fail: "PUT .*/photos/items/" });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await undo.click();
   await expect(page.getByText("1 photo couldn't be restored.", { exact: false })).toBeVisible();
   await trouble(page, {});
   await page.locator("a[data-photo-ref]").first().focus();
   await page.keyboard.press(" ");
   await act(page, "Delete");
+  await expect(undo).toBeVisible();
   await holds(page, 28);
   // Not by address: what couldn't be restored is known for as long as Photos is open.
   const menu = page.getByRole("button", { name: "Toggle sidebar", exact: true });
@@ -203,10 +207,7 @@ test("a photo that couldn't be restored is left out when the trash is emptied", 
   await page.getByRole("link", { name: /^Trash/ }).click();
   await expect(page.locator(".pho-trash-card")).toHaveCount(2);
   await page.getByRole("button", { name: "Empty trash", exact: true }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /^Delete/ })
-    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Empty trash", exact: true }).click();
   await expect(page.locator(".pho-trash-card")).toHaveCount(1);
   await expect(page.locator(".pho-trash-card")).toContainText(names[0] as string);
 });

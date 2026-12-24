@@ -46,6 +46,7 @@ it("shows the library of the last visit at once, then what changed since", async
       await answer();
       return pod.fetch(input, init);
     },
+    publicFetch: async () => new Response(null, { status: 404 }),
     subscribe: () => () => {},
   };
   let state!: ReturnType<typeof usePhotos>;
