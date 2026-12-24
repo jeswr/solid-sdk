@@ -93,6 +93,19 @@ test("finds, filters and sorts recipes, and keeps it all in the address", async 
   await checkPage(page);
 });
 
+test("finds something quick to cook", async ({ page }) => {
+  await open(page);
+  const all = await page.locator(".recipes-card").count();
+  await page.getByLabel("Time", { exact: true }).selectOption({ label: "30 min or less" });
+  await expect(page).toHaveURL(/time=30/);
+  await expect(page.getByRole("status").filter({ hasText: "2 recipes" })).toBeVisible();
+  await expect(page.locator(".recipes-card")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator(".recipes-card")).toHaveCount(2);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.locator(".recipes-card")).toHaveCount(all);
+});
+
 test("cooks one step at a time with timers, and carries on after a reload", async ({ page }) => {
   await open(page);
   await page.getByRole("link", { name: STEW }).last().click();

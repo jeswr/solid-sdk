@@ -9,7 +9,10 @@ import { TripsProvider, useTrips } from "../src/apps/trips/state/trips-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/trips/lib/data/open", () => ({ openTrips: vi.fn() }));
-vi.mock("@jeswr/suite-ui", () => ({ toast: { error: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: { error: vi.fn() },
+}));
 const host = document.createElement("div");
 document.body.append(host);
 let root: ReturnType<typeof createRoot> | undefined;

@@ -863,21 +863,68 @@ it("passes through a failed edit of an invitation that was already cancelled", a
   );
   storage.write = write;
 });
-// PR #895 review L4: a check that refuses before the withdrawal is an UnshareError too.
-it("reports a refused pre-check as an unconfirmed withdrawal, writing nothing", async () => {
+// Stopping sharing withdraws whatever it can even when the check before it refuses, and says
+// that sharing stopped only when that is then proved.
+it("still withdraws access when the check before it refuses, but never calls it closed unproved", async () => {
   const { repository, storage } = harness();
   const published = await repository.create(eventData(), [], "prechecked");
-  const writes = writesTo(storage, "");
+  const replies = new URL("rsvps/", published.url).href;
   const head = storage.head.bind(storage);
+  // What the server says about the reply folder stays contradictory throughout.
   storage.head = async (url, ...rest) => {
-    if (url.includes("/events/prechecked/")) throw new Error("policy unreadable");
-    return head(url, ...rest);
+    const result = await head(url, ...rest);
+    if (url !== replies) return result;
+    const links = new Map(result.links);
+    links.set("http://www.w3.org/ns/solid/acp#accesscontrol", [
+      { target: `${replies}.other`, params: {} },
+    ]);
+    return { ...result, links };
   };
   const failure = await repository.unshare(published).catch((error: unknown) => error);
   storage.head = head;
   expect(failure).toBeInstanceOf(UnshareError);
-  expect((failure as UnshareError).sharingWithdrawn).toBe(false);
-  expect((failure as UnshareError).drafted).toBe(false);
+  expect(failure).toMatchObject({ sharingWithdrawn: false, drafted: false });
+  expect((failure as Error).message).toContain("some people may still be able to open it");
+  expect(await stateOf(storage, published.url)).toBe("published");
+  expect(publicGrants(await aclPolicy(storage, published.url))).toEqual([]);
+});
+it.each([
+  true,
+  false,
+])("after a refused check, stops sharing only if everything is then private (%s)", async (proved) => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "passing");
+  const head = storage.head.bind(storage);
+  let refused = false;
+  storage.head = async (url, ...rest) => {
+    const result = await head(url, ...rest);
+    if (url === published.url && !refused) {
+      refused = true;
+      throw new Error("policy unreadable");
+    }
+    // Without what the server says it enforces, the rules alone prove nothing.
+    return proved ? result : { ...result, allow: null };
+  };
+  const outcome = await repository.unshare(published).catch((error: unknown) => error);
+  storage.head = head;
+  expect(refused).toBe(true);
+  expect(publicGrants(await aclPolicy(storage, published.url))).toEqual([]);
+  expect(await stateOf(storage, published.url)).toBe(proved ? "draft" : "published");
+  if (proved) expect(outcome).toMatchObject({ publication: "draft" });
+  else expect(outcome).toMatchObject({ name: "UnshareError", sharingWithdrawn: false });
+});
+it("reports an unreadable policy as an unconfirmed withdrawal, writing nothing", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "unreadable");
+  const writes = writesTo(storage, "");
+  const head = storage.head.bind(storage);
+  storage.head = async (url, ...rest) => {
+    if (url.includes("/events/unreadable/")) throw new Error("policy unreadable");
+    return head(url, ...rest);
+  };
+  const failure = await repository.unshare(published).catch((error: unknown) => error);
+  storage.head = head;
+  expect(failure).toMatchObject({ name: "UnshareError", sharingWithdrawn: false, drafted: false });
   expect((failure as Error).cause).toBeInstanceOf(Error);
   expect(writes).toEqual([]);
   expect(await stateOf(storage, published.url)).toBe("published");

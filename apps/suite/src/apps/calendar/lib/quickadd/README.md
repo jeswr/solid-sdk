@@ -20,9 +20,12 @@ The supported English grammar is intentionally bounded and case-insensitive:
 
 - Put the title before the scheduling clauses. Whitespace is normalised; Unicode,
   email addresses and URLs are literal title text. Double-quoted text is literal.
-- Dates: `today`, `tomorrow`, `YYYY-MM-DD`, optionally preceded by `on`.
+- Dates: `today`, `tomorrow`, `YYYY-MM-DD`, a weekday (`Friday`, `fri`: the next one, which is
+  today unless its time has gone; `sun`, `sat` and `wed` need `on` or a time beside them) and a day of the year (`5 January`, `Jan 5th`, `5 Jan 2027`: the next one when it has
+  no year), optionally preceded by `on`.
 - Clocks: `1pm`, `1:30pm`, `09:30`, `noon`, `midnight`, optionally preceded by `at`
   or `from`. Colon clocks without am/pm use 24-hour time. Bare `9` is rejected.
+- Both ends as one word: `13:00-14:00`, `1-2pm`, `9am-1pm`.
 - End: `to 2pm` or `until 14:00`, on the same supplied date, strictly after start.
   Each endpoint must be unambiguous: `1pm to 2` is rejected. Overnight events
   require an elapsed duration; the parser never assumes a next-day end.
@@ -41,16 +44,18 @@ The supported English grammar is intentionally bounded and case-insensitive:
 `Standup every weekday 9:30` starts at the next matching local day/time on or after
 `now`. Bare weekly recurrence uses today's local weekday. All-day recurrence may
 start today. Explicit dates anchor recurrence and must match its weekday selectors;
-they can intentionally be in the past. A standalone clock requires a date.
+they can intentionally be in the past. A standalone clock takes `context.date`, the day that was clicked; without it a date is required.
 
 No default end/duration is inferred. Duplicate fields, mixed end and duration,
-all-day with a clock, unknown suffix text, numeric locale dates, named months,
+all-day with a clock, unknown suffix text, numeric locale dates,
 relative offsets, approximate times, explicit zone overrides, recurrence intervals
 and termination clauses are rejected. Dates and instants are bounded to 2000–2099,
 matching the existing zone library; text is bounded to 4,096 UTF-16 code units.
 Nonexistent and repeated DST wall times are rejected, including explicit endpoints
 and the first recurrence occurrence. Later recurrence expansion belongs to the
 calendar recurrence library, not this parser.
+
+The app keeps a refused phrase as the event's title, at the time that was chosen (`quickDraft`).
 
 All failures throw `EventQuickAddError` with a stable `code`, the **entire original
 phrase** in whitespace-normalised `title`, and `issues` containing codes and original

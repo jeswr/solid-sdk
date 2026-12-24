@@ -16,7 +16,7 @@ import {
 import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
 import { isEntryDocument } from "./add-to-calendar";
 import type { CalendarAccount, EventWrite } from "./repository";
-import { accountOf, type CalendarInfo, type Occurrence } from "./view";
+import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
 
 /** The calendar whose events folder an address is in. */
 export const calendarHolding = (
@@ -77,7 +77,7 @@ export function quickDraft(
   tz: string,
 ): CalendarEvent {
   try {
-    const parsed = parseEventQuickAdd(title, { now, tz });
+    const parsed = parseEventQuickAdd(title, { now, tz, date: dateKey(slot.start) });
     const start = parsed.allDay ? parsed.start : new Date(parsed.start);
     const end = parsed.end
       ? parsed.allDay
@@ -100,10 +100,9 @@ export function quickDraft(
       recurrence,
     };
   } catch (error) {
-    if (
-      error instanceof EventQuickAddError &&
-      (error.code === "missing-date" || error.code === "missing-title")
-    )
+    // Words that make no time, "Review the 2027 plan", are what the event is called. When it is
+    // stays as chosen, and the form says so.
+    if (error instanceof EventQuickAddError && error.code !== "invalid-input")
       return { ...slot, name: title.trim() };
     throw error;
   }

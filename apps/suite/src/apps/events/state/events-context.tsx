@@ -3,6 +3,7 @@
 "use client";
 import { createEventsRepository } from "@jeswr/solid-events";
 import { Button, toast } from "@jeswr/suite-ui";
+import { DataFactory } from "n3";
 import {
   createContext,
   type ReactNode,
@@ -36,6 +37,7 @@ export function EventsProvider({
         storageRoot: session.storageUrl,
         owner: session.webId,
         demo: session.mode === "demo",
+        factory: DataFactory,
         onAccessRemoved: () =>
           toast.warning(
             "Other people had access to this draft. Drafts are private, so their access was removed.",

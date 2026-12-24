@@ -315,7 +315,7 @@ export function browserWeekStart(languages: readonly string[]): number {
 }
 /** Only a chosen first day is stored, so an unchosen one keeps following the browser. */
 export function storedPreferences({ weekStart, weekStartChosen, ...rest }: Preferences): string {
-  return JSON.stringify(weekStartChosen ? { ...rest, weekStart } : rest);
+  return JSON.stringify(weekStartChosen ? { ...rest, weekStart, weekStartChosen } : rest);
 }
 export function readPreferences(raw: string | null, weekStart: number): Preferences {
   const fallback: Preferences = { hidden: [], view: "week", weekStart };
@@ -334,7 +334,9 @@ export function readPreferences(raw: string | null, weekStart: number): Preferen
         ? // Earlier versions stored the default too; one equal to it still follows the browser.
           {
             weekStart: value.weekStart,
-            ...(value.weekStart === weekStart ? {} : { weekStartChosen: true }),
+            ...(value.weekStartChosen !== true && value.weekStart === weekStart
+              ? {}
+              : { weekStartChosen: true }),
           }
         : { weekStart }),
     };

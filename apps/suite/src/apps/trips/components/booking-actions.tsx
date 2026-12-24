@@ -25,13 +25,14 @@ import { MoreHorizontal, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { bookingEntry } from "../lib/calendar-entries";
-import { useTrips } from "../state/trips-context";
+import { useReadOnly, useTrips } from "../state/trips-context";
 import { bookingInput } from "../state/trips-state";
 import { offerUndo } from "./offer-undo";
 
 /** Why a booking is marked, and the way for its owner to say it is right. */
 export function Unverified({ item }: { item: Reservation }) {
   const { state, store } = useTrips();
+  const { disabled } = useReadOnly();
   const [open, setOpen] = useState(false);
   const own = store.owns(item);
   return (
@@ -56,6 +57,7 @@ export function Unverified({ item }: { item: Reservation }) {
           <Button
             size="sm"
             variant="outline"
+            disabled={disabled}
             onClick={() => {
               setOpen(false);
               state.editBooking(
@@ -83,6 +85,7 @@ export function BookingActions({
 }) {
   const { trips, state, store, session } = useTrips();
   const [calendar, setCalendar] = useState(false);
+  const { disabled } = useReadOnly();
   const name = bookingName(item);
   const entry = bookingEntry(item);
   // Its own document goes with it, unless another trip or Mail still needs that.
@@ -100,10 +103,15 @@ export function BookingActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {store.owns(item) && (
-            <DropdownMenuItem onSelect={() => edit(item)}>Edit</DropdownMenuItem>
+            <DropdownMenuItem disabled={disabled} onSelect={() => edit(item)}>
+              Edit
+            </DropdownMenuItem>
           )}
           {!store.owns(item) && !item.id.startsWith("pending:") && (
-            <DropdownMenuItem onSelect={() => state.copyBooking(item.id, trip.id)}>
+            <DropdownMenuItem
+              disabled={disabled}
+              onSelect={() => state.copyBooking(item.id, trip.id)}
+            >
               Copy into Trips
             </DropdownMenuItem>
           )}
@@ -112,7 +120,9 @@ export function BookingActions({
           )}
           {others.length > 0 && (
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Move to another trip</DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger disabled={disabled}>
+                Move to another trip
+              </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 {others.map((other) => (
                   <DropdownMenuItem
@@ -136,6 +146,7 @@ export function BookingActions({
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
+            disabled={disabled}
             onSelect={() => {
               const undo = state.removeBooking(item.id, trip.id);
               offerUndo(

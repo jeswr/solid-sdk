@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
+import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { useCalendarState } from "../state/calendar-context";
 import { editorHref, type SeriesMode } from "../state/editing";
 import { entrySource } from "../state/selection";
@@ -55,6 +56,28 @@ export function EventDetails() {
   useEffect(() => {
     close.current?.focus();
   }, []);
+  const keys = useRef<{ edit?: () => void; remove?: () => void }>({});
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement;
+      // A question on top of the details, or another part of the page being typed in, comes first.
+      if (target.closest("input, textarea, select, [contenteditable], [role=alertdialog]")) return;
+      const dialog = target.closest("[role=dialog]");
+      if (dialog && !dialog.querySelector(".cal-details")) return;
+      const run =
+        event.key === "Delete" || event.key === "Backspace"
+          ? keys.current.remove
+          : event.key.toLowerCase() === "e" && characterShortcutsEnabled()
+            ? keys.current.edit
+            : undefined;
+      if (!run) return;
+      event.preventDefault();
+      run();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   if (!selected) return null;
   const event = selected.data;
   const { imported, shared } = selected.calendar;
@@ -69,6 +92,16 @@ export function EventDetails() {
     if (await actions.remove(selected, mode)) closeEvent();
     setBusy(false);
   };
+  const edit = () => {
+    closeEvent();
+    router.push(editorHref(selected.url, event.start, back));
+  };
+  const askRemove = () => {
+    if (event.recurrence) setScope(true);
+    else if (shared) setAsking(true);
+    else void remove("all");
+  };
+  keys.current = readOnly ? {} : { edit, ...(busy ? {} : { remove: askRemove }) };
   return (
     <div className="cal-details">
       <header>
@@ -130,12 +163,7 @@ export function EventDetails() {
       )}
       <div className="cal-details-actions">
         {!readOnly && (
-          <Button
-            onClick={() => {
-              closeEvent();
-              router.push(editorHref(selected.url, event.start, back));
-            }}
-          >
+          <Button onClick={edit}>
             <Pencil size={16} aria-hidden="true" />
             Edit
           </Button>
@@ -151,16 +179,7 @@ export function EventDetails() {
           Duplicate
         </Button>
         {!readOnly && (
-          <Button
-            variant="ghost"
-            className="cal-delete"
-            disabled={busy}
-            onClick={() => {
-              if (event.recurrence) setScope(true);
-              else if (shared) setAsking(true);
-              else void remove("all");
-            }}
-          >
+          <Button variant="ghost" className="cal-delete" disabled={busy} onClick={askRemove}>
             <Trash2 size={16} aria-hidden="true" />
             Delete
           </Button>

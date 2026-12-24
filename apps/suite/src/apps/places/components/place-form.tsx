@@ -13,7 +13,7 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed, MapPinned, Search } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { currentPosition } from "../lib/locate";
@@ -31,17 +31,30 @@ type Fields = Pick<PlaceData, "name" | "category"> & {
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
 
+type NewPlace = PlacePatch & Pick<PlaceData, "name" | "category" | "latitude" | "longitude">;
+/** What a new place's form held, as a record without empty fields. */
+export const placeFrom = ({ address, notes, ...data }: NewPlace, saved: boolean): PlaceData => ({
+  name: data.name,
+  category: data.category,
+  latitude: data.latitude,
+  longitude: data.longitude,
+  saved,
+  ...(address ? { address } : {}),
+  ...(notes ? { notes } : {}),
+});
+
 interface PlaceFormProps {
   webId: string;
   snapshot: PlacesSnapshot;
   /** The place being changed; absent for a new one. */
   place?: PlaceData | undefined;
   position?: Position | undefined;
+  /** What is known of a new place already. */
+  name?: string | undefined;
+  notes?: string | undefined;
   offline: boolean;
   submitLabel: string;
-  submit: (
-    data: PlacePatch & Pick<PlaceData, "name" | "category" | "latitude" | "longitude">,
-  ) => Promise<void>;
+  submit: (data: NewPlace) => Promise<void>;
   cancel: () => void;
   /** Told whether closing the form would lose something. Must not change between renders. */
   onUnsaved: (unsaved: boolean) => void;
@@ -52,6 +65,8 @@ export function PlaceForm({
   snapshot,
   place,
   position: initial,
+  name: initialName = "",
+  notes: initialNotes = "",
   offline,
   submitLabel,
   submit,
@@ -60,10 +75,10 @@ export function PlaceForm({
 }: PlaceFormProps) {
   const id = useId();
   const [fields, setFields] = useState<Fields>({
-    name: place?.name ?? "",
+    name: place?.name ?? initialName,
     category: place?.category ?? "other",
     address: place?.address ?? "",
-    notes: place?.notes ?? "",
+    notes: place?.notes ?? initialNotes,
     position: place ? { latitude: place.latitude, longitude: place.longitude } : initial,
   });
   const [picking, setPicking] = useState(false);
@@ -91,6 +106,15 @@ export function PlaceForm({
   const setPosition = (next: Position) => {
     change({ position: next });
     setProblem("");
+  };
+  /** The link itself is never opened; only what it says is used. */
+  const paste = (text: string) => {
+    setPasted(text);
+    const parsed = parsePosition(text);
+    if (!("position" in parsed)) return;
+    setPosition(parsed.position);
+    const { name: called } = parsed;
+    if (called) setFields((before) => (before.name.trim() ? before : { ...before, name: called }));
   };
   const markers = useMemo(() => {
     const others = place ? [] : snapshot.places.map(placeMarker);
@@ -162,8 +186,23 @@ export function PlaceForm({
           required
           maxLength={256}
           autoComplete="off"
+          aria-describedby={place ? undefined : `${id}-quick`}
           onChange={(event) => change({ name: event.target.value })}
+          // Anyone adding a place pastes its link in the first field they see.
+          onPaste={(event) => {
+            const text = event.clipboardData.getData("text");
+            if (!/https?:\/\/|^\s*geo:/i.test(text)) return;
+            event.preventDefault();
+            paste(text);
+            const parsed = parsePosition(text);
+            if ("problem" in parsed) setProblem(parsed.problem);
+          }}
         />
+        {!place && (
+          <p id={`${id}-quick`} className="pl-hint">
+            Type a name, or paste a map link here.
+          </p>
+        )}
       </div>
       <div className="pl-field">
         <Label htmlFor={`${id}-category`}>Category</Label>
@@ -185,24 +224,26 @@ export function PlaceForm({
         {web && (
           <>
             <div className="pl-actions">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={offline || !!busy || !query}
-                aria-describedby={`${id}-lookup`}
-                onClick={() =>
-                  void run("searching", async () => {
-                    const found = await lookup.search(query);
-                    const [only, ...others] = found;
-                    if (only && !others.length) use(only);
-                    else setMatches(found);
-                  })
-                }
-              >
-                <Search size={16} aria-hidden="true" />
-                {busy === "searching" ? "Looking…" : "Look up address"}
-              </Button>
+              {(query || !position) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={offline || !!busy || !query}
+                  aria-describedby={`${id}-lookup`}
+                  onClick={() =>
+                    void run("searching", async () => {
+                      const found = await lookup.search(query);
+                      const [only, ...others] = found;
+                      if (only && !others.length) use(only);
+                      else setMatches(found);
+                    })
+                  }
+                >
+                  <Search size={16} aria-hidden="true" />
+                  {busy === "searching" ? "Looking…" : "Look up address"}
+                </Button>
+              )}
               {position && !address.trim() && (
                 <Button
                   type="button"
@@ -293,11 +334,7 @@ export function PlaceForm({
           value={pasted}
           placeholder="51.0543, 3.7205"
           autoComplete="off"
-          onChange={(event) => {
-            setPasted(event.target.value);
-            const parsed = parsePosition(event.target.value);
-            if ("position" in parsed) setPosition(parsed.position);
-          }}
+          onChange={(event) => paste(event.target.value)}
           onBlur={() => {
             const parsed = parsePosition(pasted);
             if (pasted.trim() && "problem" in parsed) setProblem(parsed.problem);
@@ -331,8 +368,12 @@ export function PlaceForm({
           value={notes}
           rows={2}
           maxLength={10000}
+          aria-describedby={`${id}-tags`}
           onChange={(event) => change({ notes: event.target.value })}
         />
+        <p id={`${id}-tags`} className="pl-hint">
+          A word that starts with #, such as #holiday, is a tag you can filter by.
+        </p>
       </div>
       <div className="pl-form-end">
         <Button type="button" variant="outline" onClick={cancel}>

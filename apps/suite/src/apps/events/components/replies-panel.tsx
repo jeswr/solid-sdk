@@ -25,6 +25,7 @@ export function RepliesPanel({
   organiser = false,
   actions,
   waitingAction,
+  children,
 }: {
   event: Invitation;
   replies: ReturnType<typeof useReplies>;
@@ -33,6 +34,8 @@ export function RepliesPanel({
   actions?: React.ReactNode;
   /** Shown beside the people who have not answered. */
   waitingAction?: React.ReactNode;
+  /** What the organiser chose to show to guests. */
+  children?: React.ReactNode;
 }) {
   const id = useId();
   const summary = summariseRsvps(state.replies, {
@@ -57,21 +60,16 @@ export function RepliesPanel({
         <ErrorState error="unreachable" actions={{ retry: reload }} />
       ) : (
         <>
-          <dl className="ev-tally">
-            {[
+          <Tally
+            counts={[
               ["Going", tally.attending],
               ["Maybe", tally.maybe],
               ["Can't go", tally.no],
               ...(organiser && waiting && invitees.length
                 ? [["No answer", waiting.length] as const]
                 : []),
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
+            ]}
+          />
           {unchecked && (
             <p className="ev-muted">
               Not counted above, because the accounts aren't checked: {tallyText(unchecked)}.
@@ -171,13 +169,31 @@ export function RepliesPanel({
           {state.more === "error" && (
             <p role="status">Couldn't load more replies. The ones already loaded are shown.</p>
           )}
+          {children}
         </>
       )}
     </section>
   );
 }
 
-function Avatar({ name }: { name: string }) {
+/** Big numbers in a row, each over its word. */
+export function Tally({
+  counts,
+}: {
+  counts: readonly (readonly [label: string, value: number])[];
+}) {
+  return (
+    <dl className="ev-tally">
+      {counts.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+export function Avatar({ name }: { name: string }) {
   return (
     <span className="ev-avatar" aria-hidden="true">
       {name.slice(0, 1).toUpperCase()}

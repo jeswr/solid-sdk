@@ -79,6 +79,7 @@ export function TimelineView({
   editVisit,
   removeVisit,
   removeJourney,
+  showImport,
 }: {
   webId: string;
   snapshot: PlacesSnapshot;
@@ -91,6 +92,7 @@ export function TimelineView({
   editVisit: (visit: RecordValue<VisitData>) => void;
   removeVisit: (visit: RecordValue<VisitData>, name: string) => void;
   removeJourney: (journey: RecordValue<JourneyData>, name: string) => void;
+  showImport: () => void;
 }) {
   const today = localDay(new Date());
   const days = useMemo(() => historyDays(snapshot), [snapshot]);
@@ -139,8 +141,10 @@ export function TimelineView({
         </IconButton>
         {rows.length > 0 && (
           <p className="pl-muted">
-            {plural(visits, "visit")}
-            {travelled > 0 && ` · ${distance(travelled)} travelled`}
+            {[
+              ...(visits ? [plural(visits, "visit")] : []),
+              ...(travelled > 0 ? [`${distance(travelled)} travelled`] : []),
+            ].join(" · ")}
           </p>
         )}
       </div>
@@ -157,11 +161,17 @@ export function TimelineView({
               : "Add a visit, or import your history from Google Maps."
           }
           primaryAction={
-            before && (
+            before ? (
               <Button variant="outline" onClick={() => setDay(before)}>
                 <ChevronLeft size={16} aria-hidden="true" />
                 {dayTitle(before)}
               </Button>
+            ) : (
+              !days.length && (
+                <Button variant="outline" onClick={showImport}>
+                  Import history
+                </Button>
+              )
             )
           }
           secondaryAction={

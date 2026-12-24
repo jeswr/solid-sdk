@@ -61,6 +61,7 @@ const everything: RecipeFilter = {
   cuisine: "",
   tag: "",
   favourites: false,
+  within: 0,
   sort: "name",
 };
 function deferred<T>() {
@@ -171,6 +172,11 @@ describe("recipe view helpers", () => {
     expect(names("newest")).toEqual(["New", "Old", "Another", "Undated"]);
     expect(names("quickest")).toEqual(["New", "Old", "Another", "Undated"]);
     expect(names("rating")).toEqual(["Another", "Old", "New", "Undated"]);
+    // A recipe that doesn't say how long it takes can't be promised to be quick.
+    const within = (minutes: number) =>
+      filterRecipes(recipes, { ...everything, within: minutes }).map((item) => item.data.name);
+    expect(within(15)).toEqual(["New"]);
+    expect(within(120)).toEqual(["New", "Old"]);
     expect(recipes.map((item) => totalTime(item.data))).toEqual(["", "2 hr", "15 min", ""]);
   });
   it("says dates the way people do", () => {

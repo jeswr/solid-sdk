@@ -7,6 +7,7 @@ import { useState } from "react";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { sharedTripHref } from "../lib/address";
+import { readNotes } from "../lib/packing";
 import { sharingOf, TripSharingAdapter } from "../lib/sharing";
 import { useTrips } from "../state/trips-context";
 
@@ -35,6 +36,8 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
     url,
     own.map(({ id }) => id),
   );
+  const { text, packing } = readNotes(trip.notes);
+  const written = [text && "notes", packing.length > 0 && "packing list"].filter(Boolean);
   return (
     <ShareDialog
       open
@@ -57,7 +60,7 @@ export function ShareTrip({ trip, close }: { trip: Trip; close: () => void }) {
         <div className="tr-share-notice">
           <p>
             People can view this trip, and not change it.
-            {trip.notes && " They see its notes too."}
+            {written.length > 0 && ` They see its ${written.join(" and ")} too.`}
           </p>
           {own.length > 0 && (
             <>

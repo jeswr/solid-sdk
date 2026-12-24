@@ -61,6 +61,7 @@ import {
   storedEvent,
   withSourceCalendar,
 } from "../state/editing";
+import { FIRST_CALENDAR, FIRST_CHOICE } from "../state/first-calendar";
 import { sharedRow } from "../state/selection";
 import { sharedProblem } from "../state/shared";
 import { audienceText } from "../state/sharing";
@@ -77,7 +78,7 @@ import {
   reminderSummary,
 } from "../state/view";
 import { moveStart, optionsSummary, readWhen, type When, whenFields } from "../state/when";
-import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
+import { useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
 import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useDeleteEvent } from "./event-actions";
@@ -145,11 +146,12 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
               ? calendars.calendars.filter((c) => !prefs.hidden.includes(c.url))
               : [];
           const calendar = visible.find((c) => c.url === lastCalendar) ?? visible[0];
-          if (!calendar) {
-            toast.error("Create or show a calendar first");
+          if (!calendar && (calendars.status !== "ready" || calendars.calendars.length)) {
+            toast.error("Show one of your calendars first");
             return;
           }
-          setQuick({ data: { name: "", start, end, inCalendar: `${calendar.url}#it` }, anchor });
+          const inCalendar = calendar ? `${calendar.url}#it` : FIRST_CHOICE;
+          setQuick({ data: { name: "", start, end, inCalendar }, anchor });
         },
       }}
     >
@@ -186,35 +188,41 @@ export function CalendarSelect({
   const selected = list.find((c) => `${c.url}#it` === value);
   // Never pick a hidden calendar unasked: what is saved there would be out of sight (#616 F5).
   // Nor someone else's: they and everyone they share it with would see the event.
-  const first = own.find((c) => !prefs.hidden.includes(c.url))?.url;
+  const visible = own.find((c) => !prefs.hidden.includes(c.url));
+  // Without a calendar yet, one is made as the event is saved.
+  const none = calendars.status === "ready" && !own.length;
+  const first = visible ? `${visible.url}#it` : none ? FIRST_CHOICE : undefined;
   const choose = onAutoSelect ?? onChange;
   useEffect(() => {
-    if (!value && first) choose(`${first}#it`);
-  }, [value, first, choose]);
+    if (first && (!value || (value === FIRST_CHOICE && !none))) choose(first);
+  }, [value, first, none, choose]);
+  const making = none && value === FIRST_CHOICE;
   const placeholder =
     calendars.status === "loading"
       ? "Loading calendars…"
       : calendars.status === "error"
         ? "Calendars could not be loaded"
-        : !list.length
-          ? "Create a calendar first"
-          : !selected
-            ? "Choose a calendar"
-            : undefined;
+        : !selected && !making
+          ? "Choose a calendar"
+          : undefined;
   return (
     <div className="cal-field">
       <label>
         <span>{label}</span>
         <span className="cal-calendar-select">
-          <span className="cal-swatch" style={{ backgroundColor: selected?.colour }} />
+          <span
+            className="cal-swatch"
+            style={{ backgroundColor: making ? FIRST_CALENDAR.colour : selected?.colour }}
+          />
           <select
             aria-label={label}
-            value={selected ? value : ""}
+            value={selected || making ? value : ""}
             required
-            disabled={!list.length}
+            disabled={!list.length && !none}
             onChange={(e) => onChange(e.target.value)}
           >
             {placeholder && <option value="">{placeholder}</option>}
+            {none && <option value={FIRST_CHOICE}>{FIRST_CALENDAR.title}</option>}
             {own.map((c) => (
               <option key={c.url} value={`${c.url}#it`}>
                 {c.title}
@@ -232,7 +240,6 @@ export function CalendarSelect({
           </select>
         </span>
       </label>
-      {calendars.status === "ready" && !own.length && <CreateCalendar />}
       {selected && <WhoElse calendar={selected} />}
     </div>
   );
@@ -264,7 +271,9 @@ function QuickCreate({
   const [parsed, setParsed] = useState<CalendarEvent>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const { writable, session } = useCalendarState();
+  // Known at the first press, before anything is redrawn.
+  const working = useRef(false);
+  const { writable, session, createFirst } = useCalendarState();
   const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const mutations = useEventMutations();
@@ -272,16 +281,52 @@ function QuickCreate({
   const pathname = usePathname();
   const params = useSearchParams();
   const anchor = useRef(quick.anchor);
-  const parse = () => {
+  const parse = (title: string) => {
     const data = quickDraft(
       title,
       { ...quick.data, inCalendar: calendar },
       new Date(),
       Intl.DateTimeFormat().resolvedOptions().timeZone,
     );
-    validateEvent(data);
+    validateEvent({ ...data, inCalendar: undefined });
     setParsed(data);
     return data;
+  };
+  const save = async () => {
+    setError("");
+    let data: CalendarEvent;
+    try {
+      data = parse(title);
+    } catch {
+      setError("Check the title and date phrase before saving.");
+      return;
+    }
+    let target = writable.find((c) => `${c.url}#it` === calendar);
+    if (!target && calendar !== FIRST_CHOICE) {
+      setError("Choose a calendar.");
+      return;
+    }
+    // Not kept on this device yet, so what was typed stays here until there is a place for it.
+    working.current = true;
+    setSaving(true);
+    try {
+      target ??= await createFirst();
+      data = { ...data, inCalendar: `${target.url}#it` };
+      const url = new URL(`${crypto.randomUUID()}.ttl`, target.container).href;
+      const uid = crypto.randomUUID();
+      if (target.shared) await mutations.create(url, { ...data, uid });
+      else {
+        editing?.remember(target.url);
+        void mutations
+          .create(url, { ...withDefaultReminder(data, defaultReminder), uid })
+          .catch(() => {});
+      }
+      close();
+    } catch (failure) {
+      working.current = false;
+      setSaving(false);
+      setError((failure as Error).message);
+    }
   };
   const rect = quick.anchor.getBoundingClientRect();
   return (
@@ -296,6 +341,7 @@ function QuickCreate({
         className="cal-quick cal-form"
         aria-label="New event"
         role="dialog"
+        collisionPadding={12}
         style={{ maxHeight: `calc(100dvh - ${Math.min(rect.top, 20) + 24}px)` }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -306,30 +352,7 @@ function QuickCreate({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            setError("");
-            try {
-              const data = parse();
-              const target = writable.find((c) => `${c.url}#it` === calendar);
-              if (!target) throw new Error("Choose a calendar");
-              const url = new URL(`${crypto.randomUUID()}.ttl`, target.container).href;
-              const uid = crypto.randomUUID();
-              if (target.shared) {
-                // Not kept on this device, so what was typed stays here until it is saved.
-                setSaving(true);
-                mutations.create(url, { ...data, uid }).then(close, (failure: Error) => {
-                  setSaving(false);
-                  setError(failure.message);
-                });
-                return;
-              }
-              editing?.remember(target.url);
-              void mutations
-                .create(url, { ...withDefaultReminder(data, defaultReminder), uid })
-                .catch(() => {});
-              close();
-            } catch {
-              setError("Check the title and date phrase before saving.");
-            }
+            if (!working.current) void save();
           }}
         >
           <label className="cal-field" htmlFor="cal-quick-title">
@@ -343,13 +366,19 @@ function QuickCreate({
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
+                setError("");
                 setParsed(undefined);
+                // The line below shows, as it is typed, when the event would be. Half a phrase
+                // that means nothing yet is no mistake until the field is left.
+                if (e.target.value.trim())
+                  try {
+                    parse(e.target.value);
+                  } catch {}
               }}
               onBlur={() => {
                 if (title.trim())
                   try {
-                    parse();
-                    setError("");
+                    parse(title);
                   } catch {
                     setError("Check the date phrase, or choose More options.");
                   }
@@ -372,7 +401,9 @@ function QuickCreate({
               disabled={saving}
               onClick={() => {
                 try {
-                  const data = title.trim() ? parse() : { ...quick.data, inCalendar: calendar };
+                  const data = title.trim()
+                    ? parse(title)
+                    : { ...quick.data, inCalendar: calendar };
                   more(data);
                   router.push(newEventHref(data, `${pathname}?${params}`));
                 } catch {
@@ -493,7 +524,8 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
             : typeof begin === "string"
               ? addDays(begin, 1)
               : new Date(+begin + 3600000),
-          inCalendar: cal ?? (first ? `${first.url}#it` : ""),
+          inCalendar:
+            cal ?? (first ? `${first.url}#it` : calendars.calendars.length ? "" : FIRST_CHOICE),
         };
         asDate(data.start);
         if (data.end !== undefined) asDate(data.end);
@@ -536,7 +568,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
       <div className="cal-editor-background">
         <CalendarScreen view={backgroundView} />
       </div>
-      {error ? (
+      {calendars.status === "error" ? null : error ? (
         <div role="alert">{error}</div>
       ) : loaded ? (
         <EventEditor key={`${eventRef}:${loaded.etag}`} item={loaded} occurrence={occurrence} />
@@ -553,7 +585,7 @@ function EventEditor({
   item: StoredItem<CalendarEvent>;
   occurrence: string | null;
 }) {
-  const { calendars, known, writable, closeEvent, session } = useCalendarState();
+  const { calendars, known, writable, closeEvent, session, createFirst } = useCalendarState();
   const confirmed = useRef(item);
   const replacement = useRef<SeriesReplacement["current"]>(undefined);
   const editing = useCalendarEditing();
@@ -681,17 +713,18 @@ function EventEditor({
       recurrence: editorRecurrence(data.recurrence, begin, data.timeZone ?? localZone()),
     };
     // Before validation, which would report the missing calendar as a malformed address.
-    if (!calendar)
+    if (!calendar && data.inCalendar !== FIRST_CHOICE)
       throw new Error(
-        calendars.status === "ready" && !calendars.calendars.length
-          ? "Create a calendar to keep this event in, then save."
-          : "Choose a calendar.",
+        calendars.status === "loading" ? "Your calendars are still loading." : "Choose a calendar.",
       );
-    validateEvent(result);
+    validateEvent(calendar ? result : { ...result, inCalendar: undefined });
     return result;
   }
+  /** Set at the first press, so that a second one before anything is redrawn saves nothing more. */
+  const working = useRef(false);
   async function persist(action: "save" | "delete", mode: SeriesMode) {
-    if (busy) return;
+    if (working.current) return;
+    working.current = true;
     try {
       const source = confirmed.current;
       if (action === "delete") {
@@ -702,16 +735,23 @@ function EventEditor({
         return;
       }
       const edited = assembled();
-      const plan = planSeriesEdit(source.data, initial.start, edited, mode, zone);
       setBusy(true);
       setScope(undefined);
       setError("");
-      const target = calendar as CalendarInfo;
+      const target: CalendarInfo = calendar ?? (await createFirst());
+      const plan = planSeriesEdit(
+        source.data,
+        initial.start,
+        { ...edited, inCalendar: `${target.url}#it` },
+        mode,
+        zone,
+      );
       await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
       // A new event never starts in someone else's calendar by itself.
       if (!target.shared) editing?.remember(target.url);
       close();
     } catch (failure) {
+      working.current = false;
       let message =
         failure instanceof Error ? failure.message : "Couldn't save this event. Please retry.";
       // applySeriesPlan already tried to remove any replacement; one left means that failed.

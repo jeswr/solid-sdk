@@ -13,8 +13,8 @@ import { calendarColour } from "./view";
 /**
  * Other people's calendars that this person added to their own. Each is a registration in their
  * private Type Index, which Calendar reads anyway when it opens: the list follows them to every
- * device, only they can read it, and it costs no further request. Whether one is hidden stays
- * with the device, as it does for their own calendars.
+ * device, only they can read it, and it costs no further request. Whether one is hidden is
+ * kept with the account's settings (`pod-settings.ts`), as it is for their own calendars.
  */
 export interface AddedCalendar {
   url: string;

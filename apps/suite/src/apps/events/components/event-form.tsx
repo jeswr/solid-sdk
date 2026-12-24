@@ -1,7 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { EventData, Invitation, InviteeData } from "@jeswr/solid-events";
+import {
+  type EventData,
+  type Invitation,
+  type InviteeData,
+  isEventPicture,
+} from "@jeswr/solid-events";
 import {
   Button,
   Dialog,
@@ -35,6 +40,7 @@ import { explain, type GuestListChanges } from "../state/controller";
 import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
 import { InviteInstead } from "./invite-instead";
+import { PictureField } from "./picture-field";
 import { openEmail } from "./send-invitations";
 
 /** Who to invite and take off along with the details. */
@@ -120,6 +126,9 @@ export function EventForm({
   const [end, setEnd] = useState(() => dateFields(initial.end));
   const lastStart = useRef(initial.start);
   const [deadline, setDeadline] = useState(() => dateFields(from?.rsvpDeadline));
+  const [picture, setPicture] = useState(() =>
+    from?.image && isEventPicture(from.image) ? from.image : undefined,
+  );
   const [visibility, setVisibility] = useState(from?.visibility ?? "invitees");
   // What the picker started from. The list can arrive or change while the form is open; compared
   // with that one, everyone the picker never showed would count as taken off.
@@ -215,6 +224,7 @@ export function EventForm({
     const replyBy = readDate(deadline, "the reply date", from?.rsvpDeadline);
     form.set("rsvpDeadline", replyBy?.toISOString() ?? "");
     form.set("publication", existing && !draft ? existing.publication : publication.current);
+    if (picture) form.set("image", picture);
     const data = invitationForm(form, session.webId, existing);
     const chosen = inviteesFrom(
       data.visibility === "invitees" || existing || linkGuests ? people : [],
@@ -293,6 +303,13 @@ export function EventForm({
                 placeholder="Board games evening"
               />
             </div>
+            <PictureField
+              value={picture}
+              onChange={(next) => {
+                touch();
+                setPicture(next);
+              }}
+            />
             <div>
               <Label htmlFor="ev-description">Description (optional)</Label>
               <Textarea
@@ -361,7 +378,7 @@ export function EventForm({
                 <p className="ev-muted">
                   {visibility === "link"
                     ? "Anyone with the link."
-                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who is coming." : ""}`}{" "}
+                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who's coming." : ""}`}{" "}
                   To change this, duplicate the event.
                 </p>
               ) : (
@@ -458,16 +475,6 @@ export function EventForm({
                       .
                     </p>
                   )}
-                  {!existing && visibility === "invitees" && (
-                    <Label className="ev-check">
-                      <input
-                        type="checkbox"
-                        name="guestListVisible"
-                        defaultChecked={from?.guestListVisible}
-                      />
-                      Guests can see who else is coming
-                    </Label>
-                  )}
                   {(visibility === "invitees" || people.length > 0) && (
                     <Label className="ev-check">
                       <input
@@ -482,11 +489,30 @@ export function EventForm({
                   )}
                 </>
               )}
+              {(visibility === "link" ? draft : !existing) && (
+                <Label className="ev-check" key={visibility}>
+                  <input
+                    type="checkbox"
+                    name="guestListVisible"
+                    defaultChecked={from?.visibility === visibility && from.guestListVisible}
+                  />
+                  <span>
+                    Guests can see who's coming
+                    <small>
+                      {visibility === "link"
+                        ? "Anyone with the link sees names and answers, not notes."
+                        : "Everyone you invite sees names, answers and notes."}
+                    </small>
+                  </span>
+                </Label>
+              )}
             </fieldset>
             <details
               ref={more}
               className="ev-more"
-              open={!!(from?.capacity !== undefined || from?.rsvpDeadline || from?.image)}
+              open={
+                !!(from?.capacity !== undefined || from?.rsvpDeadline || (from?.image && !picture))
+              }
             >
               <summary>More options</summary>
               <div className="ev-form">
@@ -504,16 +530,18 @@ export function EventForm({
                     defaultValue={from?.capacity}
                   />
                 </div>
-                <div>
-                  <Label htmlFor="ev-image">Cover image address</Label>
-                  <Input
-                    id="ev-image"
-                    name="image"
-                    type="url"
-                    defaultValue={from?.image}
-                    placeholder="https://"
-                  />
-                </div>
+                {!picture && (
+                  <div>
+                    <Label htmlFor="ev-image">Cover image address</Label>
+                    <Input
+                      id="ev-image"
+                      name="image"
+                      type="url"
+                      defaultValue={from?.image && !isEventPicture(from.image) ? from.image : ""}
+                      placeholder="https://"
+                    />
+                  </div>
+                )}
               </div>
             </details>
           </div>

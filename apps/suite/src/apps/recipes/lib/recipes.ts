@@ -21,6 +21,8 @@ export interface RecipeFilter {
   cuisine: string;
   tag: string;
   favourites: boolean;
+  /** Ready in at most this many minutes; 0 for any time. */
+  within: number;
   sort: RecipeSort;
 }
 const minutes = (data: RecipeData) =>
@@ -42,7 +44,7 @@ const ORDER: Record<RecipeSort, (a: RecipeData, b: RecipeData) => number> = {
 };
 export function filterRecipes(
   recipes: readonly RecipeRecord[],
-  { query, category, cuisine, tag, favourites, sort }: RecipeFilter,
+  { query, category, cuisine, tag, favourites, within, sort }: RecipeFilter,
 ): RecipeRecord[] {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   return recipes
@@ -52,6 +54,7 @@ export function filterRecipes(
         (!cuisine || data.cuisine === cuisine) &&
         (!tag || data.keywords?.includes(tag)) &&
         (!favourites || data.favourite) &&
+        (!within || minutes(data) <= within) &&
         terms.every((term) =>
           [
             data.name,

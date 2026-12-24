@@ -58,8 +58,16 @@ const unused = () => ({
   removeJourney: vi.fn(),
   restore: vi.fn(),
 });
-const importView = { offline: false, showDay: vi.fn(), showMap: vi.fn() };
+const importView = {
+  offline: false,
+  showDay: vi.fn(),
+  showMap: vi.fn(),
+  places: snapshot.places,
+  find: vi.fn(),
+};
 const text = () => document.body.textContent ?? "";
+// jsdom lays nothing out, so there is nowhere to scroll.
+window.HTMLElement.prototype.scrollIntoView = () => {};
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 vi.stubGlobal("DocumentFragment", window.DocumentFragment);
 beforeEach(() => {
@@ -82,6 +90,7 @@ const detail = (props: object = {}) =>
     removeVisit: vi.fn(),
     remove: vi.fn(),
     showDay: vi.fn(),
+    showTag: vi.fn(),
     ...props,
   });
 const day = (props: object = {}) =>
@@ -96,6 +105,7 @@ const day = (props: object = {}) =>
     editVisit: vi.fn(),
     removeVisit: vi.fn(),
     removeJourney: vi.fn(),
+    showImport: vi.fn(),
     ...props,
   });
 it("shows a place before its form, and saves only what changed", async () => {
@@ -129,6 +139,7 @@ const listProps = {
   selected: undefined,
   select: vi.fn(),
   newPlace: vi.fn(),
+  showImport: vi.fn(),
   offline: false,
 };
 it("lists places with words for their visits, and filters by every word typed", async () => {
@@ -320,5 +331,37 @@ it.each([
     expect(text()).not.toContain("raw location");
     expect(text()).toContain("could not be used. Anything");
   }
+  controller.dispose();
+});
+
+it("lists the places a file has no position for, and which of them are there by now", async () => {
+  const controller = placesController(
+    {
+      base: "x",
+      ...unused(),
+      initialize: async () => ({}),
+      load: async () => snapshot,
+      importTimeline: vi.fn(),
+    },
+    false,
+    vi.fn(),
+  );
+  const heron = { name: "Heron bridge", notes: "#want-to-go" };
+  mocks.read.mockResolvedValue({
+    places: [],
+    visits: [],
+    journeys: [],
+    skipped: 0,
+    traces: 0,
+    unplaced: [heron, { name: place.data.name.toUpperCase() }],
+  });
+  await controller.readFile(new File(["x"], "Want to go.csv"));
+  const find = vi.fn();
+  await mount(h(ImportView, { controller, ...importView, find }));
+  expect(text()).toContain("2 places without a position");
+  expect(text()).not.toContain("Nothing to import");
+  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(1);
+  await click(named("Find Heron bridge"));
+  expect(find).toHaveBeenCalledExactlyOnceWith(heron);
   controller.dispose();
 });
