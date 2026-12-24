@@ -862,9 +862,122 @@ test("a deleted board comes back as the same board, and goes for good if it is n
   await page.goto("/whiteboard");
   await boardAction(page, "Second thoughts", "Delete");
   await expect(card).toHaveCount(0);
-  // Past the time for Undo.
-  await page.waitForTimeout(7000);
+  // Leaving while Undo is still on offer: the deletion that was announced still happens.
   await page.reload();
   await expect(page.getByRole("article").first()).toBeVisible();
   await expect(card).toHaveCount(0);
+  await page.goto(address);
+  await expect(page.locator(".wb-canvas")).toHaveCount(0);
+  await expect(page.getByRole("article").first()).toBeVisible();
+  const waiting = () =>
+    page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("whiteboard.deleting")));
+  await expect.poll(waiting, { timeout: 20_000 }).toBe(false);
+  await page.reload();
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
+test("a sticker goes with the note it is on, and is deleted and restored with it", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Voted");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Bridge");
+  await page.keyboard.press("Escape");
+  const note = page.locator(".wb-svg rect").first();
+  const thumb = page.locator(".wb-svg text", { hasText: "👍" });
+  const [x, y] = await middleOf(note);
+  await page.getByRole("button", { name: "Sticker (S)", exact: true }).click();
+  await page.getByRole("button", { name: "Thumbs up", exact: true }).click();
+  await page.mouse.click(x + 40, y + 45);
+  await expect(thumb).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  const apart = async () => {
+    const [[a, b], [c, d]] = [await middleOf(note), await middleOf(thumb.first())];
+    return [Math.round(c - a), Math.round(d - b)];
+  };
+  const before = await apart();
+  // By pointer, taken by a corner that the sticker isn't on.
+  await drag(page, [x - 40, y - 40], [x - 10, y + 40]);
+  await expect.poll(async () => Math.round((await middleOf(note))[1] - y)).toBeGreaterThan(50);
+  expect(await apart()).toEqual(before);
+  // By key.
+  await page.keyboard.press("Shift+ArrowUp");
+  expect(await apart()).toEqual(before);
+  await canvas.focus();
+  await page.keyboard.press("Control+d");
+  await expect(thumb).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(thumb).toHaveCount(1);
+  await shape(page, /sticky note “Bridge”/).focus();
+  await page.keyboard.press("Enter");
+  await canvas.focus();
+  await page.keyboard.press("Delete");
+  await expect(thumb).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(thumb).toHaveCount(1);
+  expect(await apart()).toEqual(before);
+});
+
+test("the finger that opens the menu chooses nothing from it when it lifts", async ({ page }) => {
+  await boardWithBox(page, "Held");
+  const b = await canvasOf(page).boundingBox();
+  if (!b) throw new Error("No canvas");
+  const menu = page.getByRole("menu");
+  // Near the bottom the menu opens upwards, over the finger.
+  for (const part of [0.25, 0.5, 0.75]) {
+    const at: [number, number] = [b.x + b.width / 2, b.y + b.height * part];
+    await finger(page, "pointerdown", at);
+    await expect(menu).toBeVisible();
+    // Whatever is under the finger by now gets the lift.
+    await page.evaluate(([x, y]) => {
+      const under = document.elementFromPoint(x as number, y as number);
+      for (const row of [under, document.querySelector("[role=menuitem]")])
+        row?.dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "touch" }),
+        );
+    }, at);
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+});
+
+test("a box of words has the browser's own menu, and a comment being corrected is kept", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Words");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("Enter");
+  const words = page.locator(".wb-canvas textarea");
+  await expect(words).toBeFocused();
+  await words.click({ button: "right" });
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(words).toBeFocused();
+  await page.keyboard.type("Dock");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await canvas.focus();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Too wde");
+  await page.keyboard.press("Control+Enter");
+  const talk = conversation(page);
+  await expect(talk.getByText("Too wde")).toBeVisible();
+  await talk.getByRole("button", { name: /^Edit/ }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", I think");
+  // Closed by accident, the correction is still there.
+  await page.mouse.click(...((await middleOf(canvas)).map((n) => n + 130) as [number, number]));
+  await expect(talk).toHaveCount(0);
+  await pin(page, /^Comment by/).click();
+  await expect(talk.getByRole("textbox").first()).toHaveValue("Too wde, I think");
 });

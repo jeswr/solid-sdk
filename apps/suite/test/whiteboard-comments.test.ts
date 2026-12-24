@@ -25,9 +25,18 @@ import {
   threadsOf,
   withoutComments,
 } from "../src/apps/whiteboard/lib/comments";
+import { Deletions } from "../src/apps/whiteboard/lib/deletions";
 import { LOOK_MS, lookOften } from "../src/apps/whiteboard/lib/look";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { addNotes, afterNote, linesForNotes, makeNote } from "../src/apps/whiteboard/lib/notes";
+import type { Board } from "../src/apps/whiteboard/lib/repository";
+import {
+  carryStickers,
+  isSticker,
+  STICKER_DATA,
+  stickersOn,
+  withStickers,
+} from "../src/apps/whiteboard/lib/stickers";
 import { comment, commit, history, redo, undo } from "../src/apps/whiteboard/state/history";
 import { kindOf } from "../src/apps/whiteboard/state/style";
 
@@ -55,6 +64,8 @@ describe("comments on a board", () => {
   it("move with their shape, and stay where they were once it has gone", () => {
     const talked = begin(plan, "Here");
     expect(pinOf(talked, first(talked))).toEqual([150, 125]);
+    // Asked again of the same drawing, as each pin on it does.
+    expect(pinOf(talked, first(talked))).toEqual([150, 125]);
     const moved = moveElements(talked, ["box"], 40, -10);
     expect(pinOf(moved, first(moved))).toEqual([190, 115]);
     const gone = deleteElements(moved, ["box"]);
@@ -65,6 +76,28 @@ describe("comments on a board", () => {
     const flat = { ...rectangle(0, 0, 0, 0, { id: "flat" }), width: 0, height: 0 };
     const on = placeAt({ ...plan, elements: [flat] }, [5, 5], "flat");
     expect(on.shape).toEqual({ id: "flat", across: 0, down: 0 });
+  });
+  it("keep the one that began the talk first, whatever the clocks say", () => {
+    const base = begin(plan, "Question", ANA);
+    const { id } = first(base);
+    const early = reply(base, id, BEN, "Answer", new Date("2001-01-01"));
+    const both = mergeScenes(base, resolveThread(base, id, true), early);
+    expect(said(both)).toEqual([["Question", "Answer"]]);
+    // Two whole boards with nothing in common to start from.
+    expect(said(mergeScenes(plan, base, early))).toEqual([["Question", "Answer"]]);
+  });
+  it("say so when no more fit, and change nothing", () => {
+    let scene = begin(plan, "0");
+    const { id } = first(scene);
+    for (let i = 1; i < 200; i++) scene = reply(scene, id, ANA, `${i}`);
+    expect(() => reply(scene, id, ANA, "200")).toThrow("This conversation is full");
+    const thread = first(begin(plan, "One"));
+    const full = {
+      ...plan,
+      [COMMENTS_KEY]: Array.from({ length: 1000 }, (_, i) => ({ ...thread, id: `t${i}` })),
+    } as Scene;
+    expect(threadsOf(full)).toHaveLength(1000);
+    expect(() => begin(full, "Another")).toThrow("can't hold any more comments");
   });
   it("are answered, resolved, opened again by an answer, corrected and taken away", () => {
     let scene = begin(plan, "Bigger?");
@@ -198,6 +231,113 @@ describe("sticky notes in quantity", () => {
     expect(afterNote(free, note)).toEqual([200, 0]);
     const taken = addElement(free, text(250, 20, "Here already"));
     expect(afterNote(taken, note)[0]).toBeGreaterThan(200);
+  });
+  it("start a new row under the first after five, and so on", () => {
+    let scene = emptyScene();
+    let note = makeNote([0, 0]);
+    const places: number[][] = [];
+    for (let i = 0; i < 12; i++) {
+      scene = addElement(scene, note);
+      note = makeNote(afterNote(scene, note));
+      places.push([note.x, note.y]);
+    }
+    expect(places.slice(3, 6)).toEqual([
+      [800, 0],
+      [0, 200],
+      [200, 200],
+    ]);
+    expect(places[9]).toEqual([0, 400]);
+  });
+});
+
+describe("stickers", () => {
+  const sticker = (id: string, x: number, y: number) => ({
+    ...text(x, y, "👍", { id }),
+    customData: STICKER_DATA,
+  });
+  const under = rectangle(0, 0, 200, 200, { id: "under" });
+  const over = rectangle(100, 0, 200, 200, { id: "over" });
+  const board: Scene = {
+    ...emptyScene(),
+    elements: [
+      under,
+      over,
+      sticker("both", 120, 50),
+      sticker("one", 20, 50),
+      sticker("off", 900, 0),
+    ],
+  };
+  it("are on the topmost shape under their middle, and go where it goes", () => {
+    expect([...stickersOn(board)]).toEqual([
+      ["both", "over"],
+      ["one", "under"],
+    ]);
+    expect(withStickers(board, ["over"])).toEqual(["over", "both"]);
+    expect(withStickers(board, ["off"])).toEqual(["off"]);
+    expect(withStickers(plan, ["box"])).toEqual(["box"]);
+    // Ordinary text over a shape is not stuck to it, nor is anything stuck to a sticker.
+    const words = { ...board, elements: [under, text(20, 50, "Words", { id: "words" })] };
+    expect(stickersOn(words).size).toBe(0);
+    expect(isSticker(under)).toBe(false);
+    const pile = { ...board, elements: [sticker("a", 0, 0), sticker("b", 0, 0)] };
+    expect(stickersOn(pile).size).toBe(0);
+  });
+  it("ride along when shapes are laid out, without being laid out themselves", () => {
+    const laid: string[][] = [];
+    const layOut = (scene: Scene, ids: string[]) => {
+      laid.push(ids);
+      return moveElements(scene, ["over"], 30, 10, { preview: true });
+    };
+    const next = carryStickers(board, ["under", "over", "one"], layOut);
+    const at = (id: string) => next.elements.find((e) => e.id === id);
+    expect(laid).toEqual([["under", "over"]]);
+    expect(at("both")).toMatchObject({ x: 150, y: 60 });
+    expect(at("one")).toMatchObject({ x: 20, y: 50 });
+    expect(carryStickers(board, ["under", "over"], (scene) => scene)).toBe(board);
+    expect(carryStickers(board, ["off"], (scene) => scene)).toBe(board);
+  });
+});
+
+describe("boards on their way out", () => {
+  const memory = () => {
+    const kept = new Map<string, string>();
+    return {
+      kept,
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    } as unknown as Storage & { kept: Map<string, string> };
+  };
+  const board = { id: "b1", etag: '"1"', descriptorEtag: '"2"' } as Board;
+  it("are remembered for one account until they are gone or wanted again", () => {
+    const storage = memory();
+    const list = new Deletions(storage, ANA, "https://ana.example/");
+    list.add(board, 5);
+    list.add(board, 7);
+    expect(list.list()).toEqual([{ ...board, at: 7 }]);
+    expect(list.due(board)?.at).toBe(7);
+    expect(new Deletions(storage, BEN, "https://ana.example/").list()).toEqual([]);
+    // Changed since, so it is no longer what was deleted.
+    expect(list.due({ ...board, etag: '"9"' })).toBeUndefined();
+    expect(list.due({ ...board, descriptorEtag: '"9"' })).toBeUndefined();
+    list.remove("other");
+    expect(list.list()).toHaveLength(1);
+    list.remove("b1");
+    expect(storage.kept.size).toBe(0);
+  });
+  it("are left alone when the note about them can't be read or written", () => {
+    const storage = memory();
+    const list = new Deletions(storage, ANA, "https://ana.example/");
+    list.add(board);
+    const [key] = storage.kept.keys();
+    for (const bad of ["{", "3", "[null, 4, {}]"]) {
+      storage.kept.set(key as string, bad);
+      expect(list.list()).toEqual([]);
+    }
+    storage.setItem = () => {
+      throw new Error("Full");
+    };
+    expect(() => list.add(board)).not.toThrow();
   });
 });
 

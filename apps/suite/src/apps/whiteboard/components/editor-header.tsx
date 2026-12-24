@@ -213,7 +213,7 @@ export const EditorHeader = memo(function EditorHeader({
           <MessageSquare size={18} aria-hidden="true" />
         </IconButton>
       )}
-      {onShare && (
+      {onShare && !phone && (
         <IconButton label="Share" variant="ghost" onClick={onShare}>
           <Share2 size={18} aria-hidden="true" />
         </IconButton>
@@ -241,6 +241,7 @@ export const EditorHeader = memo(function EditorHeader({
               <DropdownMenuItem onSelect={() => onListing(true)}>
                 {comments ? `Comments (${comments})` : "Comments"}
               </DropdownMenuItem>
+              {onShare && <DropdownMenuItem onSelect={onShare}>Share…</DropdownMenuItem>}
               <DropdownMenuItem onSelect={onShow}>Show the board</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Export</DropdownMenuLabel>

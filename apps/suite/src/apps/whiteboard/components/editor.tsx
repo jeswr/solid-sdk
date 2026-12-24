@@ -90,6 +90,7 @@ import {
   bringBack,
   pinOf,
   placeAt,
+  resolveThread,
   threadsOf,
   withoutComments,
 } from "../lib/comments";
@@ -112,6 +113,7 @@ import {
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
 import type { Board, BoardAccess } from "../lib/repository";
+import { carryStickers, STICKER_DATA, withStickers } from "../lib/stickers";
 import { measureRow } from "../lib/text-metrics";
 import {
   canvasPoint,
@@ -198,6 +200,12 @@ function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
   return style;
 }
 const STICKER_SIZE = 48;
+/** What the style panel covers at the left, and how wide a canvas has room to leave it clear. */
+const PANEL = 256;
+const WIDE = 900;
+/** Others' changes are mentioned once, not each time while they draw. */
+const MENTION_AGAIN = 60_000;
+const COMMENT_NOTICE = "whiteboard-comment";
 /** How long a finger rests on the board before its menu opens. */
 const LONG_PRESS = 550;
 /** As wide as the menu is, with a margin. */
@@ -364,6 +372,8 @@ export function BoardEditor({
     /** Where a long press was. Its menu may open further left, to fit on a phone. */
     pressed = useRef<Point | null>(null),
     touched = useRef(false),
+    /** When others' changes last came in. */
+    mentioned = useRef(0),
     /** What was chosen in the menu, done once it has closed and let go of the focus. */
     chosenInMenu = useRef<(() => void) | null>(null),
     saying = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
@@ -410,7 +420,7 @@ export function BoardEditor({
             phone
               ? { top: 24, right: 16, bottom: 116, left: 16 }
               : // The style panel opens on the left; a wide canvas has room to leave clear of it.
-                { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > 640 ? 256 : 40 },
+                { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > WIDE ? PANEL : 40 },
           )
         : INITIAL_VIEW,
     );
@@ -645,19 +655,23 @@ export function BoardEditor({
     () => () => {
       clearTimeout(resting.current);
       clearTimeout(saying.current);
+      // Its Undo works on this board only while it is open.
+      toast.dismiss(COMMENT_NOTICE);
     },
     [],
   );
   /** Changes what is said about the board, which is saved with it but is no step to undo. */
-  const discuss = (make: (scene: Scene) => Scene) => {
-    if (!me) return;
+  const discuss = (make: (scene: Scene) => Scene): boolean => {
+    if (!me) return false;
     try {
       const next = comment(current.current, make(current.current.present));
       current.current = next;
       latest.current = next.present;
       setState(next);
+      return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't add this comment");
+      return false;
     }
   };
   /**
@@ -687,7 +701,9 @@ export function BoardEditor({
       setState(next);
       const live = new Set(next.present.elements.map((e) => e.id));
       setSelection((chosen) => chosen.filter((id) => live.has(id)));
-      toast("Someone else’s changes were added to this board.", { id: "whiteboard-arrived" });
+      if (Date.now() - mentioned.current > MENTION_AGAIN)
+        toast("New changes were added to this board.", { id: "whiteboard-arrived" });
+      mentioned.current = Date.now();
     });
   const step = (move: (state: History) => History) =>
     whenStill(() => {
@@ -773,13 +789,14 @@ export function BoardEditor({
     edit(() => addElement(current.current.present, note, PREVIEW));
     if (current.current.present.elements.includes(note)) writeIn(note);
   };
+  const covered = size.width > WIDE ? PANEL : 0;
   /** Brings a shape just added into view, when it landed off the screen. */
   const reveal = (e: Bounds) => {
     const { width, height } = size;
     const [left, top] = [e.x * view.zoom + view.x, e.y * view.zoom + view.y];
     const [w, h] = [e.width * view.zoom, e.height * view.zoom];
-    if (width && (left < 0 || top < 0 || left + w > width || top + h > height))
-      setView((v) => centreOn(v, e, size));
+    if (width && (left < covered || top < 0 || left + w > width || top + h > height))
+      setView((v) => centreOn(v, e, size, covered));
   };
   /** From one sticky note straight to the next, as they come to mind. */
   const nextNote = () => {
@@ -796,12 +813,12 @@ export function BoardEditor({
     writeIn(note);
   };
   /** Makes a sticky note of each line in a text on the board, in its place. */
-  const splitIntoNotes = (id: string) =>
+  const splitIntoNotes = (id: string, text?: string) =>
     whenStill(() => {
       const now = current.current.present;
       const words = now.elements.find((e) => e.id === id && !e.isDeleted);
       if (!words) return;
-      const lines = linesForNotes(writtenIn(words));
+      const lines = linesForNotes(text ?? writtenIn(words));
       if (lines.length > MOST_NOTES)
         return void toast.error(`That's too many notes at once. Try up to ${MOST_NOTES} lines.`);
       if (!lines.length || isFull(now, lines.length * 2)) return void toast.error(FULL_NOTICE);
@@ -813,6 +830,7 @@ export function BoardEditor({
       });
       setTool("select");
       setSelection(ids);
+      if (ids.length) reveal(sceneBounds(current.current.present, ids));
       say(`Added ${ids.length} sticky notes`);
     });
   const addSticker = (at: Point) => {
@@ -821,7 +839,14 @@ export function BoardEditor({
     const wide = measureRow(sticker, look);
     const point: Point = [at[0] - wide / 2, at[1] - (STICKER_SIZE * 1.25) / 2];
     if (isFull(current.current.present)) return void toast.error(FULL_NOTICE);
-    edit(() => applyText(current.current.present, { id, point, value: sticker, style: look }));
+    edit(() =>
+      updateElements(
+        applyText(current.current.present, { id, point, value: sticker, style: look }),
+        [id],
+        { customData: STICKER_DATA },
+        PREVIEW,
+      ),
+    );
     say(`Added ${STICKERS.find(({ emoji }) => emoji === sticker)?.name ?? "sticker"}`);
   };
   /** On a phone the conversation covers the foot of the board, so its pin moves up out of the way. */
@@ -972,7 +997,10 @@ export function BoardEditor({
   const copyTo = (event: ClipboardEvent, cut: boolean) => {
     if ((event.target as Element).closest("input, textarea") || !selection.length) return;
     event.preventDefault();
-    const picked = pickShapes(current.current.present, selection);
+    const picked = pickShapes(
+      current.current.present,
+      withStickers(current.current.present, selection),
+    );
     clipboard.current = picked;
     event.clipboardData.setData("text/plain", shapesToText(picked));
     if (cut) whenStill(remove);
@@ -998,17 +1026,19 @@ export function BoardEditor({
     whenStill(() => {
       edit(() => applyText(current.current.present, { ...entry, value }));
       setSelection([entry.id]);
+      if (current.current.present.elements.some((e) => e.id === entry.id))
+        reveal(sceneBounds(current.current.present, [entry.id]));
       const lines = linesForNotes(words).length;
       if (lines > 1 && lines <= MOST_NOTES)
         toast(`Pasted ${lines} lines as one text.`, {
           id: "whiteboard-lines",
-          action: { label: "Make sticky notes", onClick: () => splitIntoNotes(entry.id) },
+          action: { label: "Make sticky notes", onClick: () => splitIntoNotes(entry.id, words) },
         });
     });
   };
   const remove = () => {
     const ids = free();
-    change((next) => deleteElements(next, ids, PREVIEW));
+    change((next) => deleteElements(next, withStickers(next, ids), PREVIEW));
     // Locked shapes stay, and stay chosen, so Unlock is still at hand.
     setSelection((chosen) => chosen.filter((id) => !ids.includes(id)));
     if (ids.length) say(`Deleted ${countOf(ids.length)}`);
@@ -1017,14 +1047,17 @@ export function BoardEditor({
   };
   /** Cut and copy from a menu, where there is no clipboard event to write to. */
   const copyChosen = () => {
-    const picked = pickShapes(current.current.present, selection);
+    const picked = pickShapes(
+      current.current.present,
+      withStickers(current.current.present, selection),
+    );
     clipboard.current = picked;
     // Refused by some browsers: it can still be pasted on this board.
     void navigator.clipboard?.writeText(shapesToText(picked)).catch(() => {});
   };
   const duplicate = () =>
     change((next, ids) => {
-      const copy = duplicateElements(next, ids, 24, PREVIEW);
+      const copy = duplicateElements(next, withStickers(next, ids), 24, PREVIEW);
       setSelection(withoutLabels(copy.scene, copy.ids));
       return copy.scene;
     });
@@ -1043,11 +1076,17 @@ export function BoardEditor({
     lock,
     connect,
     write: () => writeIn(only),
-    group: () => change((next, ids) => groupElements(next, ids, newId(), PREVIEW)),
+    group: () =>
+      change((next, ids) => groupElements(next, withStickers(next, ids), newId(), PREVIEW)),
     ungroup: () => change((next, ids) => groupElements(next, ids, null, PREVIEW)),
-    front: () => change((next, ids) => reorderElements(next, ids, "front", PREVIEW)),
-    back: () => change((next, ids) => reorderElements(next, ids, "back", PREVIEW)),
-    tidy: () => change((next, ids) => tidyElements(next, ids, PREVIEW)),
+    front: () =>
+      change((next, ids) => reorderElements(next, withStickers(next, ids), "front", PREVIEW)),
+    back: () =>
+      change((next, ids) => reorderElements(next, withStickers(next, ids), "back", PREVIEW)),
+    tidy: () =>
+      change((next, ids) =>
+        carryStickers(next, ids, (now, own) => tidyElements(now, own, PREVIEW)),
+      ),
     copyStyle: () => {
       const from = selected[0];
       if (!from) return;
@@ -1059,8 +1098,14 @@ export function BoardEditor({
       : undefined,
     link: (link) => change((next, ids) => updateElements(next, ids, { link }, PREVIEW)),
     name: (name) => change((next, ids) => updateElements(next, ids, { name }, PREVIEW)),
-    align: (to) => change((next, ids) => alignElements(next, ids, to, PREVIEW)),
-    distribute: (axis) => change((next, ids) => distributeElements(next, ids, axis, PREVIEW)),
+    align: (to) =>
+      change((next, ids) =>
+        carryStickers(next, ids, (now, own) => alignElements(now, own, to, PREVIEW)),
+      ),
+    distribute: (axis) =>
+      change((next, ids) =>
+        carryStickers(next, ids, (now, own) => distributeElements(now, own, axis, PREVIEW)),
+      ),
     resize: (width, height) =>
       change((next, ids) =>
         settle(resizeElement(next, ids[0] as string, width, height, PREVIEW), ids),
@@ -1221,7 +1266,14 @@ export function BoardEditor({
             : hitIds;
         setSelection(ids);
         const locked = new Set(now.elements.filter((e) => e.locked).map((e) => e.id));
-        gesture.current = { ...base, kind: "move", ids: ids.filter((id) => !locked.has(id)) };
+        gesture.current = {
+          ...base,
+          kind: "move",
+          ids: withStickers(
+            now,
+            ids.filter((id) => !locked.has(id)),
+          ),
+        };
       } else {
         if (!event.shiftKey) setSelection([]);
         gesture.current = {
@@ -1259,7 +1311,8 @@ export function BoardEditor({
     if (!g) return;
     const from = g.next ?? g.scene;
     const hit = hitElement(from, p, 6 / view.zoom);
-    if (hit && !hit.locked) show(g, deleteElements(from, withoutLabels(from, [hit.id]), PREVIEW));
+    if (hit && !hit.locked)
+      show(g, deleteElements(from, withStickers(from, withoutLabels(from, [hit.id])), PREVIEW));
   };
   /** Attaches an arrow's ends to the shapes beneath them. */
   const attach = (
@@ -1679,6 +1732,8 @@ export function BoardEditor({
       setSelection([]);
       setTool(readOnly ? "hand" : "select");
       setKeep(false);
+      // The panel that held the focus may have gone with the selection.
+      root.current?.focus({ preventScroll: true });
       return;
     }
     if (key === "+" || key === "=") return does(() => zoom(1.2));
@@ -1723,7 +1778,9 @@ export function BoardEditor({
         return does(() => {
           const by = event.shiftKey ? 10 : 1;
           if (selection.length) {
-            change((next, ids) => moveElements(next, ids, delta[0] * by, delta[1] * by, PREVIEW));
+            change((next, ids) =>
+              moveElements(next, withStickers(next, ids), delta[0] * by, delta[1] * by, PREVIEW),
+            );
             clearTimeout(saying.current);
             saying.current = setTimeout(() => {
               const box = sceneBounds(current.current.present, selection);
@@ -1742,7 +1799,7 @@ export function BoardEditor({
   };
   const fitChosen = () => {
     if (!selection.length) return fitTo(scene);
-    setView((v) => centreOn({ ...v, zoom: 1 }, sceneBounds(scene, selection), size));
+    setView((v) => centreOn({ ...v, zoom: 1 }, sceneBounds(scene, selection), size, covered));
   };
   const actualSize = () => zoom(1 / view.zoom);
   /** The drawing to hand over: all of it, or the chosen shapes when that is asked for. */
@@ -2141,6 +2198,7 @@ export function BoardEditor({
           />
         </ContextMenu>
         <BoardComments
+          board={board.id}
           scene={typed}
           view={view}
           size={size}
@@ -2154,9 +2212,19 @@ export function BoardEditor({
           onChange={discuss}
           onRemoved={(before) =>
             toast("Deleted the comment", {
+              id: COMMENT_NOTICE,
               action: {
                 label: "Undo",
                 onClick: () => discuss((now) => bringBack(now, before)),
+              },
+            })
+          }
+          onResolved={(id) =>
+            toast("Resolved the comment", {
+              id: COMMENT_NOTICE,
+              action: {
+                label: "Undo",
+                onClick: () => discuss((now) => resolveThread(now, id, false)),
               },
             })
           }
@@ -2191,7 +2259,7 @@ export function BoardEditor({
             scene={typed}
             onShow={(id, box) => {
               setSelection([id]);
-              setView((v) => centreOn(v, box, size));
+              setView((v) => centreOn(v, box, size, covered));
             }}
             onClose={() => {
               setFinding(false);

@@ -217,6 +217,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
   },
 
+  // Boards whose deletion is under way (`whiteboard/lib/deletions.ts`): finished before sign-out.
+  { prefix: "whiteboard.deleting.v1:", owns: byJsonAccount, atSignOut: "delete" },
   {
     prefix: "whiteboard.drafts.v1:",
     owns: byEncodedWebId,

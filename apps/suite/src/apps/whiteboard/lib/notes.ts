@@ -57,20 +57,32 @@ export function addNotes(
     );
   return { scene: next, ids: notes.map(({ id }) => id) };
 }
+const near = (a: number, b: number) => Math.abs(a - b) < 1;
 const overlap = (a: Bounds, b: Bounds) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-/** Where the next note goes after this one: beside it, or beyond any already there. */
+/** Notes put down one after another start a new row after this many, so they stay in view. */
+const IN_A_ROW = 5;
+/** Where the next note goes after this one: beside it or on a new row, past any already there. */
 export function afterNote(scene: Scene, note: SceneElement): Point {
   const others = scene.elements
     .filter((e) => isRenderable(e) && e.type !== "frame" && e.id !== note.id)
     .map(elementBounds);
-  let x = note.x;
+  const step = note.width + GAP;
+  // Back along the row this note ends.
+  let first = note.x;
+  for (let count = 1; others.some((b) => near(b.x, first - step) && near(b.y, note.y)); count++) {
+    first -= step;
+    if (count + 1 >= IN_A_ROW) break;
+  }
+  const full = Math.round((note.x - first) / step) + 1 >= IN_A_ROW;
+  const y = full ? note.y + note.height + GAP : note.y;
+  let x = full ? first - step : note.x;
   for (let i = 0; i < 200; i++) {
-    x += note.width + GAP;
-    const box = { x, y: note.y, width: note.width, height: note.height };
+    x += step;
+    const box = { x, y, width: note.width, height: note.height };
     if (!others.some((other) => overlap(box, other))) break;
   }
-  return [x, note.y];
+  return [x, y];
 }
 export const isNote = (e: SceneElement | undefined): e is SceneElement =>
   e !== undefined && kindOf(e) === "note";

@@ -7,6 +7,7 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { formatAge, formatDateTime } from "@/lib/dates";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   type BoardMessage,
   type BoardThread,
@@ -29,6 +30,13 @@ export type OpenComment = { id: string } | { place: CommentPlace };
 
 const CARD = { width: 320, height: 380 };
 const EDGE = 8;
+/** Room for a pin that is partly off the screen. */
+const PIN = 40;
+/** Names are looked up from other sites, so a board can't ask for any number of them. */
+const MOST_NAMES = 100;
+/** Words written but not sent, for each person and board, while the app is open. */
+const unsent = new Map<string, Record<string, string>>();
+const editKey = (id: string) => `edit ${id}`;
 
 /** Several lines, sent with Ctrl or Cmd and Enter, or with the button. */
 function Composer({
@@ -107,6 +115,8 @@ function Message({
   name,
   mine,
   removable,
+  draft,
+  onDraft,
   onEdit,
   onRemove,
 }: {
@@ -114,10 +124,12 @@ function Message({
   name: string;
   mine: boolean;
   removable: boolean;
-  onEdit: (text: string) => void;
+  /** The message being corrected, when it is. */
+  draft: string | undefined;
+  onDraft: (text: string | undefined) => void;
+  onEdit: (text: string) => boolean;
   onRemove: () => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
   return (
     <li>
       <div className="wb-comment-by">
@@ -126,18 +138,18 @@ function Message({
           {formatAge(message.at)}
         </time>
         <span className="wb-space" />
-        {mine && draft === null && (
-          <IconButton label="Edit comment" variant="ghost" onClick={() => setDraft(message.text)}>
+        {mine && draft === undefined && (
+          <IconButton label="Edit comment" variant="ghost" onClick={() => onDraft(message.text)}>
             <Pencil size={14} aria-hidden="true" />
           </IconButton>
         )}
-        {removable && draft === null && (
+        {removable && draft === undefined && (
           <IconButton label="Delete comment" variant="ghost" onClick={onRemove}>
             <Trash2 size={14} aria-hidden="true" />
           </IconButton>
         )}
       </div>
-      {draft === null ? (
+      {draft === undefined ? (
         <p>{plainTextLinks(message.text)}</p>
       ) : (
         <Composer
@@ -145,11 +157,10 @@ function Message({
           action="Save"
           autoFocus
           value={draft}
-          onChange={setDraft}
-          onCancel={() => setDraft(null)}
+          onChange={onDraft}
+          onCancel={() => onDraft(undefined)}
           onSend={() => {
-            onEdit(draft);
-            setDraft(null);
+            if (onEdit(draft)) onDraft(undefined);
           }}
         />
       )}
@@ -158,6 +169,7 @@ function Message({
 }
 /** The pins on a board, the conversation that is open, and the list of every one. */
 export function BoardComments({
+  board,
   scene,
   view,
   size,
@@ -170,8 +182,11 @@ export function BoardComments({
   onListing,
   onChange,
   onRemoved,
+  onResolved,
   onGoTo,
 }: {
+  /** The board's id, to keep words not sent yet. */
+  board: string;
   scene: Scene;
   view: Viewport;
   size: { width: number; height: number };
@@ -185,18 +200,25 @@ export function BoardComments({
   listing: boolean;
   onOpen: (open: OpenComment | null) => void;
   onListing: (listing: boolean) => void;
-  onChange: (make: (scene: Scene) => Scene) => void;
+  /** Says whether the change was made. */
+  onChange: (make: (scene: Scene) => Scene) => boolean;
   /** Says that a comment has gone, and how to have it back. */
   onRemoved: (before: BoardThread) => void;
+  onResolved: (id: string) => void;
   onGoTo: (thread: BoardThread) => void;
 }) {
   const threads = threadsOf(scene);
-  const people = useMemo(
-    () => [...new Set(threads.flatMap(({ messages }) => messages.map(({ by }) => by)))].sort(),
-    [threads],
-  );
-  const nameOf = useDisplayNames(people);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const mine = `${me} ${board}`;
+  const [drafts, setDrafts] = useState(() => unsent.get(mine) ?? {});
+  const draftOf = (key: string, text: string | undefined) =>
+    setDrafts(({ [key]: _, ...rest }) => (text === undefined ? rest : { ...rest, [key]: text }));
+  const waiting = useRef(false);
+  waiting.current = Object.values(drafts).some((words) => words.trim());
+  useEffect(() => {
+    if (waiting.current) unsent.set(mine, drafts);
+    else unsent.delete(mine);
+  }, [mine, drafts]);
+  useEffect(() => warnBeforeLeaving(() => waiting.current), []);
   const [resolvedToo, setResolvedToo] = useState(false);
   const card = useRef<HTMLElement>(null);
   const phone = usePhone();
@@ -216,9 +238,25 @@ export function BoardComments({
     const [x, y] = pinOf(scene, where);
     return { left: x * view.zoom + view.x, top: y * view.zoom + view.y };
   };
+  // Pins off the screen are left out: the list has them all.
+  const inView = (where: CommentPlace) => {
+    const { left, top } = at(where);
+    return left > -PIN && top > -PIN && left < size.width + PIN && top < size.height + PIN;
+  };
   const shown = threads.filter(
-    ({ id, resolved }) => id === thread?.id || (pins && (!resolved || (listing && resolvedToo))),
+    (t) => t.id === thread?.id || (pins && (!t.resolved || (listing && resolvedToo)) && inView(t)),
   );
+  const listed = threads.filter(({ resolved }) => resolvedToo || !resolved);
+  const people = [
+    ...new Set([
+      ...(thread?.messages ?? []).map(({ by }) => by),
+      ...[...shown, ...(listing ? listed : [])].map(({ messages }) => messages[0]?.by as string),
+    ]),
+  ]
+    .slice(0, MOST_NAMES)
+    .sort()
+    .join("\n");
+  const nameOf = useDisplayNames(useMemo(() => people.split("\n").filter(Boolean), [people]));
   const close = (removed = false) => {
     onOpen(null);
     const pin = !removed && thread && document.getElementById(`wb-pin-${thread.id}`);
@@ -238,8 +276,7 @@ export function BoardComments({
   // Words for a comment not sent yet go with it, wherever it is put instead.
   const kept = place ? "new" : thread?.id;
   const draft = (kept && drafts[kept]) || "";
-  const write = (text: string) => kept && setDrafts((all) => ({ ...all, [kept]: text }));
-  const listed = threads.filter(({ resolved }) => resolvedToo || !resolved);
+  const write = (text: string) => kept && draftOf(kept, text || undefined);
   const settled = threads.filter(({ resolved }) => resolved).length;
   return (
     <>
@@ -295,7 +332,9 @@ export function BoardComments({
                 variant="ghost"
                 onClick={() => {
                   onChange((now) => resolveThread(now, thread.id, !thread.resolved));
-                  if (!thread.resolved) close();
+                  if (thread.resolved) return;
+                  onResolved(thread.id);
+                  close(true);
                 }}
               >
                 {thread.resolved ? (
@@ -318,6 +357,8 @@ export function BoardComments({
                   name={nameOf(m.by)}
                   mine={me === m.by}
                   removable={me !== undefined && (owner || me === m.by)}
+                  draft={drafts[editKey(m.id)]}
+                  onDraft={(text) => draftOf(editKey(m.id), text)}
                   onEdit={(text) => onChange((now) => editMessage(now, thread.id, m.id, text))}
                   onRemove={() => {
                     onChange((now) => removeMessage(now, thread.id, m.id));
@@ -338,11 +379,13 @@ export function BoardComments({
               value={draft}
               onChange={write}
               onSend={() => {
+                const sent = onChange((now) =>
+                  place ? startThread(now, place, me, draft) : reply(now, anchor.id, me, draft),
+                );
+                // Refused, as on a full board: the words stay to be sent another way.
+                if (!sent) return;
                 write("");
-                if (place) {
-                  onChange((now) => startThread(now, place, me, draft));
-                  onOpen({ id: place.id });
-                } else if (thread) onChange((now) => reply(now, thread.id, me, draft));
+                if (place) onOpen({ id: place.id });
               }}
             />
           )}
@@ -404,7 +447,10 @@ export function BoardComments({
           ) : (
             <p>
               {settled ? "Every comment is resolved." : "No comments yet."}
-              {me && " Press C, then the place you want to talk about."}
+              {me &&
+                (phone
+                  ? " Hold a finger on the place you want to talk about, then choose Comment."
+                  : " Press C, then the place you want to talk about.")}
             </p>
           )}
         </section>

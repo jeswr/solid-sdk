@@ -50,6 +50,7 @@ import {
   showInAddress,
 } from "../lib/address";
 import { recentBoards } from "../lib/boards";
+import { Deletions } from "../lib/deletions";
 import {
   activateDraftOwner,
   BoardDrafts,
@@ -206,6 +207,13 @@ function Boards({ session }: { session: PodSession }) {
   const [drafts] = useState(() => {
     try {
       return new BoardDrafts(localStorage, session.webId, session.storageUrl);
+    } catch {
+      return null;
+    }
+  });
+  const [deletions] = useState(() => {
+    try {
+      return new Deletions(localStorage, session.webId, session.storageUrl);
     } catch {
       return null;
     }
@@ -437,7 +445,7 @@ function Boards({ session }: { session: PodSession }) {
         if (address && !latest.current.some((b) => b.id === address || b.id === asked)) {
           const wanted = await repo.read(address).catch(() => null);
           if (!active) return;
-          if (wanted) {
+          if (wanted && !deletions?.due(wanted)) {
             noteInPod(wanted);
             setRepository(opened);
             setBoards((current) => [...current.filter((b) => b.id !== wanted.id), wanted]);
@@ -465,7 +473,11 @@ function Boards({ session }: { session: PodSession }) {
             creating.current.delete(id);
           }
         }
-        for (const b of loaded) noteInPod(b);
+        for (const b of loaded) {
+          noteInPod(b);
+          const due = deletions?.due(b);
+          if (due) finishDeleting.current(opened, b, due.at);
+        }
         for (const [id, draft] of dirty.current) {
           if (!draft.awaiting?.length) continue;
           const source =
@@ -637,6 +649,7 @@ function Boards({ session }: { session: PodSession }) {
     const local = dirty.current.get(id) ?? board;
     // Keep the draft on disk until the pod confirms deletion.
     deleting.current.add(board.id);
+    deletions?.add(board);
     setBoards((current) => current.filter((b) => b.id !== board.id));
     if (selected === board.id) show(null, "replace");
     let undone = false;
@@ -652,6 +665,7 @@ function Boards({ session }: { session: PodSession }) {
           clearTimeout(timer);
           removals.current.delete(id);
           deleting.current.delete(id);
+          deletions?.remove(id);
           // The same board, at its own address and shared with the same people.
           setBoards((current) =>
             current.some((b) => b.id === id)
@@ -666,6 +680,7 @@ function Boards({ session }: { session: PodSession }) {
     void writer?.flush().then(() => {
       if (writer.unsent || !deleting.current.has(id)) return;
       kept = mergeBoardFields(local, writer.saved, "canvas");
+      deletions?.add(kept);
       const fields = pendingFields.current.get(id);
       fields?.delete("scene");
       if (fields?.size) return;
@@ -676,19 +691,23 @@ function Boards({ session }: { session: PodSession }) {
     const go = () => {
       clearTimeout(timer);
       if (!removals.current.delete(id)) return;
-      erase(board, local, writer);
+      erase(repository, board, kept, writer);
     };
     const timer = setTimeout(go, UNDO_MS);
     removals.current.set(id, go);
   };
   /** Deletes a board's files, and puts it back on the list when that can't be done. */
-  const erase = (board: Board, local: Board, writer: BoardAutosave | undefined) => {
-    if (!repository) return;
+  const erase = (
+    pod: WhiteboardRepository,
+    board: Board,
+    local: Board,
+    writer: BoardAutosave | undefined,
+  ) => {
     let remote: Board | null | undefined;
     void task(async () => {
       const saved = writer ? mergeBoardFields(board, await writer.finish(), "canvas") : board;
       try {
-        await repository.remove(saved);
+        await pod.remove(saved);
       } catch (error) {
         // A board that is already gone is what this deletion asked for: succeed quietly.
         if (!isMissing(error)) {
@@ -701,15 +720,42 @@ function Boards({ session }: { session: PodSession }) {
         }
       }
       forget(board);
+      deletions?.remove(board.id);
     }).catch(() => {
+      deletions?.remove(board.id);
       if (remote !== undefined) void showConflict(local, remote);
       deleting.current.delete(board.id);
-      if (remote === undefined && !dirty.current.has(board.id)) retain(local, true);
       if (live.current)
         setBoards((current) =>
           current.some((b) => b.id === board.id) ? current : [local, ...current],
         );
     });
+  };
+  /** Carries on with a deletion that an earlier page announced, once its Undo is surely over. */
+  const finishDeleting = useRef((_pod: WhiteboardRepository, _board: Board, _at: number) => {});
+  finishDeleting.current = (pod, board, at) => {
+    const { id } = board;
+    if (removals.current.has(id)) return;
+    deleting.current.add(id);
+    const until = at + UNDO_MS + 2000;
+    const go = () => {
+      clearTimeout(timer);
+      if (!removals.current.delete(id)) return;
+      // Leaving early: another tab may still offer Undo, and the next visit takes this up again.
+      if (Date.now() < until) return;
+      if (deletions?.due(board)) return erase(pod, board, board, undefined);
+      // The tab that asked for it has undone it, or has deleted the board itself.
+      pod.read(id).then(
+        (found) => {
+          deleting.current.delete(id);
+          if (live.current) setBoards((now) => [...now.filter((b) => b.id !== id), found]);
+        },
+        () => {},
+      );
+    };
+    // A millisecond over, because a timer may fire just short of its time.
+    const timer = setTimeout(go, Math.max(0, until - Date.now()) + 1);
+    removals.current.set(id, go);
   };
   const rename = (board: Board, title: string) => {
     if (!repository) return;
@@ -755,6 +801,8 @@ function Boards({ session }: { session: PodSession }) {
     const address = addresses.current.get(selected) ?? boardUrlIn(repository.container, selected);
     if (!address) return leave(gone);
     if (address !== selected) return show(address, "replace");
+    // Back to a board that was just deleted. Undo is how to have it again.
+    if (deleting.current.has(address)) return leave("You deleted that board.");
     // The list stops at 100 boards and leaves out any it could not read.
     access.read(address).then(
       (found) => {

@@ -157,6 +157,8 @@ describe("finding", () => {
     const size = { width: 1000, height: 500 };
     const small = centreOn({ x: 0, y: 0, zoom: 0.1 }, { x: 0, y: 0, width: 100, height: 50 }, size);
     expect(small).toEqual({ zoom: 0.8, x: 460, y: 230 });
+    const beside = centreOn(small, { x: 0, y: 0, width: 100, height: 50 }, size, 200);
+    expect(beside.x - small.x).toBeCloseTo(100);
     const huge = centreOn(small, { x: 0, y: 0, width: 4000, height: 100 }, size);
     expect(huge.zoom).toBeCloseTo(0.2);
   });

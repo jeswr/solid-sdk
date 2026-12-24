@@ -6,7 +6,7 @@ import {
   ContextMenuSeparator,
   ContextMenuShortcut,
 } from "@jeswr/suite-ui";
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
 
 export interface MenuEntry {
   label: string;
@@ -26,11 +26,23 @@ export function BoardMenu({
   /** Puts the focus where the work goes on. */
   onClosed: (event: Event) => void;
 }) {
+  // The menu can open under the finger that is holding the board, and lifting it is no choice.
+  const pressed = useRef(false);
   const shown = groups
     .map((group) => group.filter((entry): entry is MenuEntry => !!entry))
     .filter((group) => group.length);
   return (
-    <ContextMenuContent className="wb-context" onCloseAutoFocus={onClosed}>
+    <ContextMenuContent
+      className="wb-context"
+      onPointerDownCapture={() => {
+        pressed.current = true;
+      }}
+      onPointerUpCapture={(event) => {
+        if (event.pointerType !== "mouse" && !pressed.current) event.stopPropagation();
+        pressed.current = false;
+      }}
+      onCloseAutoFocus={onClosed}
+    >
       {shown.map((group, i) => (
         <Fragment key={group[0]?.label}>
           {i > 0 && <ContextMenuSeparator />}

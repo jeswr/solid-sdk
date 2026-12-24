@@ -63,7 +63,9 @@ const repo = vi.hoisted(() => ({
 }));
 // A deleted board's files go at once here: the wait for Undo has its own test in a browser.
 vi.mock("../src/apps/whiteboard/lib/undo-time", () => ({ UNDO_MS: 0 }));
-const notices = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn() }));
+const notices = vi.hoisted(() =>
+  Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }),
+);
 vi.mock("@jeswr/suite-ui", () =>
   Object.fromEntries([
     ...[

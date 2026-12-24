@@ -77,7 +77,11 @@ export function TextBox({
           onChange(value, selectionStart);
       }}
       onBlur={onDone}
+      // The browser's own menu, for spelling and pasting.
+      onContextMenu={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+          return event.stopPropagation();
         if (event.nativeEvent.isComposing) return;
         // An empty note lets Tab leave, so nobody is kept here.
         if (event.key === "Tab" && !event.shiftKey && onNext && entry.value.trim()) {

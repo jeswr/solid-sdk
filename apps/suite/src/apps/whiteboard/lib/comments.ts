@@ -3,7 +3,13 @@
  * Comments pinned to a board. They are kept in the board's own file, in a field Excalidraw leaves
  * alone, so everyone who can open the board sees them and everyone who can draw on it can answer.
  */
-import { elementBounds, newId, type Point, type Scene } from "@jeswr/excalidraw-scene";
+import {
+  elementBounds,
+  newId,
+  type Point,
+  type Scene,
+  type SceneElement,
+} from "@jeswr/excalidraw-scene";
 import { mergeById } from "./merge-by-id";
 
 export interface BoardMessage {
@@ -122,8 +128,12 @@ export const startThread = (
   by: string,
   text: string,
   now = new Date(),
-): Scene =>
-  withThreads(scene, [...threadsOf(scene), { ...place, messages: [message(by, text, now)] }]);
+): Scene => {
+  const threads = threadsOf(scene);
+  if (threads.length >= MOST_THREADS)
+    throw new Error("This board can't hold any more comments. Delete some first.");
+  return withThreads(scene, [...threads, { ...place, messages: [message(by, text, now)] }]);
+};
 const change = (scene: Scene, id: string, make: (thread: BoardThread) => BoardThread): Scene =>
   withThreads(
     scene,
@@ -131,11 +141,15 @@ const change = (scene: Scene, id: string, make: (thread: BoardThread) => BoardTh
   );
 /** An answer opens a thread that had been resolved, as it is being talked about again. */
 export const reply = (scene: Scene, id: string, by: string, text: string, now = new Date()) =>
-  change(scene, id, (thread) => ({
-    ...thread,
-    resolved: false,
-    messages: [...thread.messages, message(by, text, now)],
-  }));
+  change(scene, id, (thread) => {
+    if (thread.messages.length >= MOST_MESSAGES)
+      throw new Error("This conversation is full. Start a new comment to go on.");
+    return {
+      ...thread,
+      resolved: false,
+      messages: [...thread.messages, message(by, text, now)],
+    };
+  });
 export const resolveThread = (scene: Scene, id: string, resolved: boolean) =>
   change(scene, id, (thread) => ({ ...thread, resolved }));
 export const editMessage = (scene: Scene, id: string, messageId: string, text: string) =>
@@ -166,20 +180,39 @@ export function bringBack(scene: Scene, before: BoardThread): Scene {
   const messages = [...before.messages, ...now.messages.filter(({ id }) => !had.has(id))];
   return change(scene, before.id, (thread) => ({ ...thread, messages }));
 }
+const shapes = new WeakMap<Scene["elements"], Map<string, SceneElement>>();
+/** The shapes by id, found once for each drawing however many comments ask. */
+function shapesOf({ elements }: Scene) {
+  let byId = shapes.get(elements);
+  if (!byId) {
+    byId = new Map(elements.filter((e) => !e.isDeleted).map((e) => [e.id, e]));
+    shapes.set(elements, byId);
+  }
+  return byId;
+}
 /** Where a thread's pin is now: on its shape, or where it was left once the shape has gone. */
 export function pinOf(scene: Scene, { x, y, shape }: Omit<BoardThread, "messages">): Point {
-  const e = shape && scene.elements.find(({ id, isDeleted }) => id === shape.id && !isDeleted);
+  const e = shape && shapesOf(scene).get(shape.id);
   if (!e) return [x, y];
   const box = elementBounds(e);
   return [box.x + box.width * shape.across, box.y + box.height * shape.down];
 }
+/** By time, after the one that began the thread: a slow clock must not put an answer before it. */
+const inOrder = (messages: BoardMessage[], begun: string | undefined) =>
+  messages.sort(
+    (one, two) =>
+      Number(two.id === begun) - Number(one.id === begun) || one.at.localeCompare(two.at),
+  );
 /** Both people's comments: every message either wrote, without those either took away. */
 export function mergeThreads(base: Scene, mine: Scene, theirs: Scene): BoardThread[] {
   return mergeById(threadsOf(base), threadsOf(mine), threadsOf(theirs), (b, m, t) => ({
     ...t,
     resolved: b && m.resolved === b.resolved ? t.resolved : m.resolved,
-    messages: mergeById(b?.messages ?? [], m.messages, t.messages, (was, here, there) =>
-      was && here.text === was.text ? there : here,
-    ).sort((one, two) => one.at.localeCompare(two.at)),
+    messages: inOrder(
+      mergeById(b?.messages ?? [], m.messages, t.messages, (was, here, there) =>
+        was && here.text === was.text ? there : here,
+      ),
+      (b ?? t).messages[0]?.id,
+    ),
   })).filter(({ messages }) => messages.length);
 }
