@@ -30,6 +30,7 @@ import {
 } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -45,14 +46,7 @@ import {
   showInAddress,
 } from "../lib/address";
 import { recentBoards } from "../lib/boards";
-import {
-  activateDraftOwner,
-  BoardDrafts,
-  draftOwners,
-  fillPictures,
-  missingPictures,
-  purgeDraftOwner,
-} from "../lib/drafts";
+import { activateDraftOwner, BoardDrafts, fillPictures, missingPictures } from "../lib/drafts";
 import { WHITE } from "../lib/palette";
 import {
   type Board,
@@ -134,6 +128,14 @@ function Boards({ session }: { session: PodSession }) {
       if (writers.current.get(id)?.token === token) writers.current.delete(id);
     };
   }, []);
+  // Signing out saves what it can while the session still lets it.
+  useEffect(
+    () =>
+      registerOpenCopy(session.webId, () =>
+        Promise.all([...writers.current.values()].map(({ writer }) => writer.flush())),
+      ),
+    [session.webId],
+  );
   const deleting = useRef(new Set<string>());
   const latest = useRef(boards);
   latest.current = boards;
@@ -788,17 +790,10 @@ function BoardLink({
 }
 export function WhiteboardApp() {
   const accounts = useOptionalAccounts();
-  const knownOwners = useRef<Set<string> | null>(null);
   // This observer sits outside AppSessionGuard, which hides its children on sign-out.
   useLayoutEffect(() => {
     try {
       if (!accounts || accounts.status === "loading") return;
-      const signedIn = new Set(accounts.accounts.map((account) => account.webId));
-      // On first run, also purge accounts that signed out while Whiteboard was closed.
-      for (const owner of knownOwners.current ?? draftOwners(localStorage)) {
-        if (!signedIn.has(owner)) purgeDraftOwner(localStorage, owner);
-      }
-      knownOwners.current = signedIn;
       if (accounts.status === "signed-out") activateDraftOwner(localStorage, null);
       else if (accounts.active) activateDraftOwner(localStorage, accounts.active.webId);
     } catch {}

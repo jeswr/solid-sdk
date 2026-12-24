@@ -12,7 +12,11 @@ import { sendNotification } from "./notify-send.js";
 
 const recipient = "https://8.8.8.8/profile#me";
 const inbox = "https://8.8.4.4/inbox/";
-const args = { recipientWebId: recipient, actorWebId: "https://alice.example/#me" };
+const args = {
+  recipientWebId: recipient,
+  actorWebId: "https://alice.example/#me",
+  ownStorageRoots: ["https://alice.example/"],
+};
 function transport(status = 201, target = inbox) {
   return vi.fn<typeof fetch>().mockImplementation(async (_input, init) =>
     init?.method === "POST"
@@ -68,6 +72,13 @@ test("adapts missing inboxes and structured delivery failures to UI errors", asy
       NotificationSendError,
     );
   }
+});
+
+test("never posts to another person's inbox inside the sender's own storage", async () => {
+  const fetch = transport(201, "https://8.8.4.4/alice/notes/");
+  const own = { ...args, ownStorageRoots: ["https://8.8.4.4/alice/"] };
+  await expect(sendNotification(own, fetch)).rejects.toBeInstanceOf(InvalidTargetError);
+  expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
 });
 
 test.each([

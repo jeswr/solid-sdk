@@ -1,18 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { Account, ChannelCapability } from "@jeswr/agent-model";
+// AUTHORED-BY Claude Opus 5.6
+// First: Radix portals only mount when a document exists while they load.
+import "./drive-ui-dom";
+import type { ChannelCapability } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountsScreen } from "../src/apps/agent/components/accounts";
 import * as device from "../src/apps/agent/components/approval-key-setup-sheet";
+import * as accounts from "../src/apps/agent/lib/accounts";
 import { createAgentClient } from "../src/apps/agent/lib/client";
+import { collection } from "../src/apps/agent/lib/collections";
 import * as hooks from "../src/apps/agent/lib/hooks";
-import { h, mount } from "./drive-ui-dom";
+import type { DisplayControl } from "../src/apps/agent/lib/readers";
+import { act, h, mount } from "./drive-ui-dom";
 
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 afterEach(() => vi.restoreAllMocks());
 
-const account: Account = {
+const account: accounts.AccountView = {
   ...exampleRecords.account,
   provider: "google",
   id: "https://pod.example/agent/accounts/mail.ttl",
@@ -31,11 +37,27 @@ const descriptor: ChannelCapability = {
   account: account.id,
   grantedScopes: ["https://www.googleapis.com/auth/gmail.readonly", "Mail.Read"],
 };
-async function screen(accounts = [account], descriptors = [descriptor], id?: string) {
+const change: DisplayControl = {
+  id: "https://pod.example/agent/control/1.trig",
+  kind: "SetBindingState",
+  attributedTo: "https://owner.example/#me",
+  target: account.id,
+  binding: "gmail",
+  bindingState: "disabled",
+  createdAt: "2026-11-01T12:00:00Z",
+  expires: "2026-11-02T12:00:00Z",
+  verification: "verified",
+};
+async function screen(
+  list = [account],
+  descriptors = [descriptor],
+  id?: string,
+  receipts: { controls?: DisplayControl[]; applied?: string[]; demo?: boolean } = {},
+) {
   const session = {
-    webId: "https://owner.example/#me",
+    webId: receipts.demo ? "https://alice.demo.pod/profile/card#me" : "https://owner.example/#me",
     fetch: vi.fn(),
-    storageUrl: "https://pod.example/",
+    storageUrl: receipts.demo ? "https://alice.demo.pod/" : "https://pod.example/",
     subscribe: vi.fn(),
     mode: "demo" as const,
     displayName: "Owner",
@@ -50,17 +72,32 @@ async function screen(accounts = [account], descriptors = [descriptor], id?: str
   vi.spyOn(device, "useApprovalDevice").mockReturnValue({
     status: "checking",
     setup: vi.fn(),
-    requireKey: vi.fn(),
+    requireKey: vi.fn(async (run: () => void) => run()),
   });
+  const row = <T extends { id: string }>(record: T) => ({
+    record,
+    url: record.id,
+    etag: null,
+    verified: "unchecked" as const,
+  });
+  const heartbeat = {
+    id: client.paths.heartbeat,
+    at: "2026-11-01T12:01:00Z",
+    applied: receipts.applied ?? [],
+  };
   const data = [
-    accounts.map((record) => ({ record, url: record.id })),
+    list.map((record) => ({ record, url: record.id })),
     descriptors.map((record) => ({ record, url: record.id })),
     undefined,
+    {
+      heartbeat: collection([row(heartbeat)]),
+      controls: collection((receipts.controls ?? []).map(row)),
+    },
   ];
   let calls = 0;
   vi.spyOn(hooks, "useAgentQuery").mockImplementation(() => ({
     status: "ready",
-    data: data[calls++ % 3],
+    data: data[calls++ % 4],
     reload: vi.fn(),
   }));
   vi.stubGlobal("matchMedia", window.matchMedia);
@@ -68,8 +105,19 @@ async function screen(accounts = [account], descriptors = [descriptor], id?: str
   return mount(h(AccountsScreen, id ? { id } : {}));
 }
 
+const button = (name: string, root: ParentNode = document) =>
+  [...root.querySelectorAll("button")].find((item) => item.textContent === name);
+
+/** Dialogs mount over several commits. */
+async function until(condition: () => boolean, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs;
+  while (!condition() && performance.now() < deadline)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  expect(condition()).toBe(true);
+}
+
 it("groups cards by channel, renders local provider logos, state labels and safe conflict guidance", async () => {
-  const accounts = (["none", "setup-required", "connected", "error", "disabled"] as const).map(
+  const list = (["none", "setup-required", "connected", "error", "disabled"] as const).map(
     (bindingState, i) => ({
       ...account,
       id: `${account.id}-${i}`,
@@ -77,7 +125,7 @@ it("groups cards by channel, renders local provider logos, state labels and safe
       ...(i === 4 ? { channel: "matrix", provider: "matrix" } : {}),
     }),
   );
-  const view = await screen(accounts);
+  const view = await screen(list);
   expect([...view.host.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
     "Email",
     "Matrix",
@@ -100,7 +148,8 @@ it("groups cards by channel, renders local provider logos, state labels and safe
   ])
     expect(view.host.textContent).toContain(label);
   expect(view.host.querySelectorAll('[role="switch"][aria-checked="false"]')).toHaveLength(20);
-  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(5);
+  // Send on every account, and every switch of the disconnected one.
+  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(8);
   expect(view.host.textContent).toContain("Last ingest: Not recorded");
   expect(account.inventory?.identityConflicts).toHaveLength(1);
   await view.unmount();
@@ -141,4 +190,91 @@ it("distinguishes no granted scopes from scopes the daemon has not recorded", as
   expect(missing.host.textContent).toContain("No scopes recorded by the agent.");
   expect(missing.host.textContent).toContain("No capabilities recorded for this account.");
   await missing.unmount();
+});
+
+it("shows a disconnected account as off and offers to reconnect it", async () => {
+  const off = {
+    ...account,
+    bindingState: "disabled" as const,
+    restrictions: { read: true, triage: true, draft: true, send: true },
+  };
+  const view = await screen([off], [descriptor], "mail");
+  expect(view.host.querySelectorAll('[role="switch"][aria-checked="true"]')).toHaveLength(0);
+  expect(view.host.querySelectorAll('[role="switch"][disabled]')).toHaveLength(4);
+  const buttons = [...view.host.querySelectorAll("button")].map((button) => button.textContent);
+  expect(buttons).toContain("Reconnect");
+  expect(buttons).not.toContain("Disconnect");
+  await view.unmount();
+});
+
+it.each([
+  [200, false],
+  [20, true],
+])("says when a permission runs out in %s days, and offers to renew it: %s", async (days, offered) => {
+  const at = Date.now() + days * 86_400_000;
+  const patch = { bindingState: "connected" as const };
+  const persist = vi.spyOn(accounts, "persistAccountPatch").mockResolvedValue(account);
+  const view = await screen([{ ...account, lapse: { at, patch } }], [descriptor], "mail");
+  const date = new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });
+  expect(view.host.textContent).toContain(`This account turns off on ${date} unless you renew it.`);
+  const renew = button("Renew for a year", view.host);
+  expect(!!renew).toBe(offered);
+  if (renew) {
+    await act(() => renew.click());
+    expect(persist.mock.calls[0]?.[3]).toEqual(patch);
+  }
+  await view.unmount();
+});
+
+it("names the switches that run out", async () => {
+  const lapse = { at: Date.now(), patch: { restrictions: { read: true, send: true } } };
+  const view = await screen([{ ...account, lapse }], [descriptor], "mail");
+  expect(view.host.textContent).toContain("Read and Send turn off on");
+  await view.unmount();
+});
+
+it("offers to replace a change dated in the future, and does so only when asked", async () => {
+  const persist = vi
+    .spyOn(accounts, "persistAccountPatch")
+    .mockRejectedValueOnce(new accounts.ClockAheadError(Date.now() + 86_400_000))
+    .mockResolvedValue(account);
+  const off = { ...account, bindingState: "disabled" as const };
+  const view = await screen([off], [descriptor], "mail");
+  await act(() => button("Reconnect", view.host)?.click());
+  await until(() => !!button("Replace it"));
+  expect(document.body.textContent).toContain("Everything else that is off for this account stays");
+  expect(persist).toHaveBeenCalledTimes(1);
+  await act(() => button("Replace it")?.click());
+  await until(() => persist.mock.calls.length === 2);
+  expect(persist.mock.calls[1]?.[3]).toEqual({ bindingState: "connected" });
+  expect(persist.mock.calls[1]?.[5]).toEqual({ replaceAhead: true });
+  await view.unmount();
+});
+
+it.each([
+  ["nothing without a signed change", { applied: [change.id] }, undefined],
+  ["that the computer has it", { controls: [change], applied: [change.id] }, "has received"],
+  [
+    "that the computer hasn't yet",
+    { controls: [change], applied: ["urn:older"] },
+    "hasn't confirmed",
+  ],
+  [
+    "nothing for a change that didn't verify",
+    { controls: [{ ...change, verification: { invalid: "signature" } }] },
+    undefined,
+  ],
+])("says %s", async (_, receipts, expected) => {
+  const view = await screen([account], [descriptor], "mail", receipts);
+  const text = view.host.textContent ?? "";
+  if (expected) expect(text).toContain(expected);
+  else expect(text).not.toContain("Your agent's computer");
+  await view.unmount();
+});
+
+it("says that nothing confirms a change in the demo", async () => {
+  const controls = [{ ...change, attributedTo: "https://alice.demo.pod/profile/card#me" }];
+  const view = await screen([account], [descriptor], "mail", { controls, demo: true });
+  expect(view.host.textContent).toContain("no agent computer");
+  await view.unmount();
 });

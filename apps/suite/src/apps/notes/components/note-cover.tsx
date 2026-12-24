@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useEffect, useRef, useState } from "react";
 import { readPodImage } from "../../docs/lib/editor/image-upload";
 
@@ -27,7 +28,7 @@ export function NoteCover({
       void readPodImage(src, fetchImpl, abort.signal)
         .then((bytes) => {
           if (!alive) return;
-          objectUrl = URL.createObjectURL(bytes);
+          objectUrl = rasterBlobUrl(bytes);
           setBlob({ source: src, url: objectUrl });
         })
         .catch(() => {

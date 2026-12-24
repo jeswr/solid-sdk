@@ -26,7 +26,10 @@ export function GroupSharing({
   url,
   disabled,
   onSaved,
+  onRemoved,
+  onShared,
   hold,
+  removeOnly = false,
   targets = [url],
 }: {
   session: GroupsSession;
@@ -34,10 +37,22 @@ export function GroupSharing({
   disabled?: boolean;
   onSaved?(): void;
   /**
+   * AUTHORED-BY Claude Opus 5.6: a group's access to every target was removed. `unclear`: saving
+   * took too long, so it may have been.
+   */
+  onRemoved?(group: { id: string; name: string }, unclear?: boolean): void;
+  /** AUTHORED-BY Claude Opus 5.6: a group was given access. */
+  onShared?(group: { id: string; name: string }): void;
+  /**
    * AUTHORED-BY Claude Opus 5.5: take the dialog's hold for one group write; call the returned
    * release once the write settles or times out, never earlier (also not on unmount: sst-5446).
    */
   hold?(): () => void;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: name the groups that have access and let the owner remove it,
+   * without offering to add one (for items that aren't shared with groups from their own app).
+   */
+  removeOnly?: boolean;
   targets?: string[] | undefined;
 }) {
   const connection = useNeedsConnection();
@@ -106,10 +121,19 @@ export function GroupSharing({
     setMessage("");
     const release = hold?.();
     const cancel = remove ? undefined : closing.current.signal;
+    const removing = remove
+      ? { id: remove, name: groups.find((g) => g.id === remove)?.name ?? remove }
+      : undefined;
+    let removed = false;
     const settled = remove ? onRemoval?.(remove) : undefined;
     try {
       await bounded(
-        (signal) => write(signal, remove),
+        (signal) =>
+          write(signal, removing?.id, () => {
+            // The grant is gone now, whatever becomes of the steps after it.
+            removed = true;
+            if (removing) onRemoved?.(removing);
+          }),
         SAVE_WRITE_TIMEOUT_MS,
         "Group sharing write",
         cancel,
@@ -119,6 +143,7 @@ export function GroupSharing({
       onSaved?.();
     } catch (error) {
       const unknown = error instanceof ShareTimeoutError;
+      if (unknown && removing && !removed) onRemoved?.(removing, true);
       setMessage(
         unknown
           ? "Saving group access is taking too long. Review Permissions before retrying."
@@ -133,7 +158,7 @@ export function GroupSharing({
       setRevision((value) => value + 1);
     }
   }
-  async function write(signal: AbortSignal, remove?: string) {
+  async function write(signal: AbortSignal, remove?: string, onGone?: () => void) {
     // The session fetch, stopped once the dialog gives up on this write.
     const fetch: typeof globalThis.fetch = (input, init) => {
       signal.throwIfAborted();
@@ -157,10 +182,22 @@ export function GroupSharing({
         );
         if (result.failed.length) throw result.failed[0]?.error;
       }
+      onGone?.();
+      // An app that follows removals takes back what these contain itself, however much there is.
+      if (onRemoval) return;
+      // What the group could open only because it was in one of these (a shared album's photos).
+      let left = 0;
+      for (const target of new Set([url, ...targets]))
+        left += (await directory.retract(target, { group: remove })).failed.length;
+      if (left) throw new Error("The group may still open some of what this contains.");
     } else
       for (const group of selected) {
         signal.throwIfAborted();
         const results = await directory.share(group.webId, targets, role, { signal });
+        onShared?.({
+          id: group.webId,
+          name: groups.find((entry) => entry.id === group.webId)?.name ?? group.webId,
+        });
         if (results.some((result) => !result.delivered)) {
           const message = "Access saved. Some members could not receive a notification.";
           setMessage(message);
@@ -173,51 +210,56 @@ export function GroupSharing({
       <h3>Groups</h3>
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
-      <fieldset disabled={!ready || saving || disabled || connection.disabled} className="su-stack">
-        <legend className="sr-only">Share with a group</legend>
-        <PeoplePicker
-          label="Add groups"
-          addLabel="Add group"
-          contacts={{
-            people: groups
-              .filter(
-                (group) =>
-                  !grants.some(
-                    (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
-                  ),
-              )
-              .map((group) => ({
-                webId: group.id,
-                displayName: `${group.name} · ${group.members.length} members`,
-              })),
-            state: { kind: "ready" },
-          }}
-          value={selected}
-          onChange={setSelected}
-          query={query}
-          onQueryChange={setQuery}
-          useProfile={profile}
-        />
-        <label htmlFor={id}>Group role</label>
-        <select
-          id={id}
-          className="su-input"
-          value={role}
-          onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
+      {!removeOnly && (
+        <fieldset
+          disabled={!ready || saving || disabled || connection.disabled}
+          className="su-stack"
         >
-          <option value="viewer">Viewer</option>
-          <option value="editor">Editor</option>
-        </select>
-        <Button
-          disabled={
-            !selected.length ||
-            !selected.every((person) => groups.some((group) => group.id === person.webId))
-          }
-          onClick={() => void save()}
-        >
-          Share with group
-        </Button>
-      </fieldset>
+          <legend className="sr-only">Share with a group</legend>
+          <PeoplePicker
+            label="Add groups"
+            addLabel="Add group"
+            contacts={{
+              people: groups
+                .filter(
+                  (group) =>
+                    !grants.some(
+                      (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
+                    ),
+                )
+                .map((group) => ({
+                  webId: group.id,
+                  displayName: `${group.name} · ${group.members.length} members`,
+                })),
+              state: { kind: "ready" },
+            }}
+            value={selected}
+            onChange={setSelected}
+            query={query}
+            onQueryChange={setQuery}
+            useProfile={profile}
+          />
+          <label htmlFor={id}>Group role</label>
+          <select
+            id={id}
+            className="su-input"
+            value={role}
+            onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
+          >
+            <option value="viewer">Viewer</option>
+            <option value="editor">Editor</option>
+          </select>
+          <Button
+            disabled={
+              !selected.length ||
+              !selected.every((person) => groups.some((group) => group.id === person.webId))
+            }
+            onClick={() => void save()}
+          >
+            Share with group
+          </Button>
+        </fieldset>
+      )}
       {grants.map((grant) => {
         if (grant.agent.type !== "group") return null;
         const groupId = grant.agent.id;
@@ -227,6 +269,8 @@ export function GroupSharing({
             <strong>
               {group?.name ?? groupId} · {grant.role}
             </strong>
+            {group && <span className="su-account-id">{groupId}</span>}
+            {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
             <details>
               <summary>{group?.members.length ?? "Unknown"} members</summary>
               <ul>

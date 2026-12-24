@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button } from "@jeswr/suite-ui";
+import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
@@ -97,11 +98,15 @@ export function SlidePicture({
     setTitle(undefined);
     if (!session || !visible || waiting) return;
     loadPicture(session, place, kind, url)
-      .then(({ picture, title }) => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(picture);
+      .then(async ({ picture, title }) => {
+        const loaded = await imageBlobUrl(picture);
+        if (!active) {
+          URL.revokeObjectURL(loaded);
+          return;
+        }
+        objectUrl = loaded;
         setTitle(title);
-        setSource(objectUrl);
+        setSource(loaded);
       })
       .catch((error: unknown) => {
         if (!active) return;

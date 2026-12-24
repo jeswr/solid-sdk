@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { openDeckRepository } from "@jeswr/solid-slides";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import { sharedTransport } from "./shared-transport";
 /**
@@ -10,7 +11,7 @@ import { sharedTransport } from "./shared-transport";
  */
 export function connectSlides(session: PodSession) {
   return openDeckRepository({
-    fetch: session.fetch,
+    fetch: appFolderFetch(session, "slides"),
     storageUrl: session.storageUrl,
     profile: session.webId,
     assumeSolidWhenUndescribed: session.mode === "demo",

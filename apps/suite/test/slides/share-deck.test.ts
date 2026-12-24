@@ -41,9 +41,10 @@ const deckWith = (...patches: Partial<Slide>[]): Deck => ({
   ...newDeck("Deck"),
   slides: patches.map((patch, position) => ({ ...newSlide(`${position}`), position, ...patch })),
 });
+const session = { storageUrl: "https://pod.example/", webId: "https://pod.example/me" };
 async function open(deck: Deck, onClose = vi.fn()) {
   fixtures.slides = {
-    session: { storageUrl: "https://pod.example/", webId: "https://pod.example/me" },
+    session,
     repository: { pictures: async () => [upload] },
   };
   const ui = await mount(h(ShareDeck, { url, deck, onClose }));
@@ -61,6 +62,8 @@ it("shares the presentation file under its name, with a link that opens it in Sl
     name: "Deck",
     kind: "document",
     caps: { publicLinks: true },
+    groupSession: session,
+    groupsRemoveOnly: true,
     suiteHref: `https://suite.example/slides?deck=${encodeURIComponent(url)}`,
   });
   expect(notice).toBeUndefined();

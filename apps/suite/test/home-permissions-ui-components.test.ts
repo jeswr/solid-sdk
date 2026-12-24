@@ -354,7 +354,7 @@ it.each([
         "drive/Work/",
       ]);
       expect(view.host.querySelector('[role="status"]')?.textContent).toContain(
-        "Bob will lose access to your Files",
+        "Bob will lose access to your Files (Work)",
       );
       const undo = [...view.host.querySelectorAll("button")].find(
         (button) => button.textContent === "Undo",
@@ -732,7 +732,7 @@ it("honours known-false grantPurpose and grantExpiry and explains a disabled Cha
       alwaysExpanded: true,
     }),
   );
-  expect(lineText(view.host)).toBe("Files → Used by Bob · Until revoked");
+  expect(lineText(view.host)).toBe("Files · Until revoked");
   const change = view.host.querySelector<HTMLButtonElement>(
     '[aria-label="Change duration of Files for Bob"]',
   );
@@ -740,6 +740,37 @@ it("honours known-false grantPurpose and grantExpiry and explains a disabled Cha
   expect(
     view.host.querySelector('[aria-label="Expiring access isn\'t available on this storage"]'),
   ).not.toBeNull();
+});
+
+// Three shared folders used to be three identical "Files" lines with identical switches.
+it("names the shared folder on each line, and in the control names when a type repeats", async () => {
+  const [first] = row.lines;
+  if (!first) throw new Error("Missing line");
+  const [place] = first.resources;
+  if (!place) throw new Error("Missing resource");
+  const other = {
+    ...first,
+    key: "lisbon",
+    resources: [{ ...place, url: "https://pod.test/drive/Lisbon/" }],
+  };
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: { ...row, lines: [first, other] },
+      binding: binding(),
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  expect(
+    [...view.host.querySelectorAll(".hm-permission-places")].map((node) => node.textContent),
+  ).toEqual(["Work", "Lisbon"]);
+  expect(
+    [...view.host.querySelectorAll('.hm-permission-lines [role="switch"]')].map((node) =>
+      node.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Files · Work for Bob", "Files · Lisbon for Bob"]);
 });
 
 it("changes a line's duration through the binding when expiry is supported", async () => {

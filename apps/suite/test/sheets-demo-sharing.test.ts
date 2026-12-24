@@ -118,6 +118,8 @@ it("persists people, roles and general access through the demo backend and copie
   fireEvent.change(picker, { target: { value: PERSON } });
   fireEvent.keyDown(picker, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  // The example account has no profile to look up, so adding it takes a second press.
+  fireEvent.click(await screen.findByRole("button", { name: "Add anyway" }));
   await screen.findByRole("listitem", { name: PERSON });
   const adapter = new WorkbookSharingAdapter(session);
   expect((await adapter.load(book.container, signal())).people).toContainEqual({

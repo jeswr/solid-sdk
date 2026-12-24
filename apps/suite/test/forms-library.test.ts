@@ -358,6 +358,19 @@ describe("deleting a form", () => {
       expect((await as()(form.url)).status).toBe(open ? 200 : 401);
     }
   });
+  it("brings a form back closed, and says so, when it can't be opened again", async () => {
+    const { store, access, make } = await setup();
+    const form = await make();
+    const entry = { ...form, access: { status: "open", audience: anyone } as const };
+    const open = vi.fn().mockRejectedValue(new Error("offline"));
+    await store.remove(form);
+    const back = await restoreForm({ store, access: { ...access, open } }, entry);
+    expect(back.access).toMatchObject({ status: "closed" });
+    await store.remove(back.stored);
+    const read = vi.fn().mockRejectedValue(new Error("offline"));
+    const again = await restoreForm({ store, access: { ...access, open, read } }, entry);
+    expect(again).toMatchObject({ access: "unknown", stored: { url: form.url } });
+  });
   it("closes the form before anything is deleted, and keeps one with answers", async () => {
     const { store, access, make, visitor } = await setup();
     const form = await make();
@@ -1249,11 +1262,20 @@ describe("storages of other kinds", () => {
     expect(oldest.answers.map(({ urls }) => urls[0])).toEqual([`${Answers}0.ttl`]);
   }, 30_000);
   it("copes with listings that leave out times and sizes", async () => {
-    const { store, files } = await plain([{ kind: "resource", url: `${Answers}0.ttl` }]);
+    const { store, files } = await plain(
+      ["0", "1"].map((name) => ({ kind: "resource", url: `${Answers}${name}.ttl` })),
+    );
     const model = await tea(store);
-    files.set(`${Answers}0.ttl`, `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`);
-    expect(await store.count(model)).toBe(1);
-    expect((await store.answers(model)).answers).toMatchObject([{ sent: undefined }]);
+    for (const name of ["0", "1"])
+      files.set(
+        `${Answers}${name}.ttl`,
+        `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`,
+      );
+    expect(await store.count(model)).toBe(2);
+    expect((await store.answers(model)).answers).toMatchObject([
+      { sent: undefined },
+      { sent: undefined },
+    ]);
   });
   it("says so when too much was sent to list it all", async () => {
     const many = await plain(

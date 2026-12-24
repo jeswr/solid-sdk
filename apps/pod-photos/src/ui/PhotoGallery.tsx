@@ -49,8 +49,11 @@ function safeImageSrc(value: string): string | undefined {
 /** Largest private image binary buffered for one thumbnail. */
 export const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
 
+/** A blob: URL opened on its own is a page of this app's origin, so only pixel formats get one. */
+const PIXEL_IMAGE = /^\s*image\/(?:png|apng|jpe?g|gif|webp|avif|bmp|hei[cf]|tiff)\s*(?:;|$)/i;
+
 /**
- * Read one image through the session fetch, refusing anything that is not an
+ * Read one image through the session fetch, refusing anything that is not a pixel
  * image or is larger than {@link MAX_THUMBNAIL_BYTES} (checked against the
  * declared length first, then while reading, so no oversized body is buffered).
  */
@@ -62,7 +65,7 @@ async function loadImage(
   const response = await fetchImpl(url, { headers: { accept: 'image/*' }, signal });
   const type = response.headers.get('content-type') ?? '';
   const declared = Number(response.headers.get('content-length') ?? 0);
-  if (!response.ok || !response.body || !/^image\//i.test(type) || declared > MAX_THUMBNAIL_BYTES) {
+  if (!response.ok || !response.body || !PIXEL_IMAGE.test(type) || declared > MAX_THUMBNAIL_BYTES) {
     await response.body?.cancel();
     return undefined;
   }

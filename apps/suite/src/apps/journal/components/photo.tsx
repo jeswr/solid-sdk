@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useEffect, useRef, useState } from "react";
 import { useJournal } from "../state/journal-context";
 
@@ -45,7 +46,7 @@ export function Photo({
       .photo(url)
       .then((blob) => {
         if (!live) return;
-        objectUrl = URL.createObjectURL(blob);
+        objectUrl = rasterBlobUrl(blob);
         setSrc(objectUrl);
       })
       .catch(() => {

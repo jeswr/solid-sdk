@@ -62,7 +62,11 @@ describe("saved mention deltas", () => {
     ).toEqual([bob, cat, { iri: "https://empty.example/", kind: "person", label: "" }]);
   });
   it("notifies only added people after HTML/text saves and sends only the supplied title", async () => {
-    const session = { fetch: vi.fn(), webId: "https://alice.example/#me" };
+    const session = {
+      fetch: vi.fn(),
+      webId: "https://alice.example/#me",
+      storageUrl: "https://alice.example/",
+    };
     await notifySavedHtml(
       session,
       resource,
@@ -90,7 +94,10 @@ describe("saved mention deltas", () => {
     );
     expect(notify).toHaveBeenCalledTimes(1);
     await notifySavedText(session, resource, "", `${chipText(bob)} private`, "Task title");
-    expect(createNotify).toHaveBeenCalledTimes(1);
+    // A mentioned person's profile cannot name an inbox inside the sender's own storage.
+    expect(createNotify).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ownStorageRoots: [session.storageUrl] }),
+    );
     expect(notify).toHaveBeenLastCalledWith(
       bob.iri,
       expect.objectContaining({ summary: "Mentioned you: Task title" }),

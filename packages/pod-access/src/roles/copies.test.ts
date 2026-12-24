@@ -13,6 +13,7 @@ import {
   readScopedGrants,
   removeCopiedGrants,
   removeGrant,
+  setGrants,
   setScopedGrants,
 } from "./index.js";
 import { MATERIALIZED_FROM, properties, pruneCopiedPrincipal } from "./rdf.js";
@@ -23,6 +24,7 @@ const sub = `${folder}sub/`;
 const nested = `${sub}x.ttl`;
 const carol = "https://carol.example/#me";
 const dave = "https://dave.example/#me";
+const family = `${root}groups/family#it`;
 const bobRef = { type: "webid", id: bob } as const;
 
 function acl(rules: string): string {
@@ -198,12 +200,73 @@ describe("removeCopiedGrants", () => {
     for (const [url, agent, code] of [
       [file, bobRef, "unsupported"],
       [folder, { type: "webid", id: owner }, "owner-lockout"],
-      [folder, { type: "public" }, "unsupported"],
+      [folder, { type: "authenticated" }, "unsupported"],
       ["https://elsewhere.example/notes/", bobRef, "scope"],
     ] as const) {
       const error = await removeCopiedGrants(url, agent, options).catch((e: unknown) => e);
       expect(isRoleError(error) && error.code).toBe(code);
     }
+  });
+
+  it.each([
+    ["a group", { type: "group", id: family }, `acl:agentGroup <${family}>`],
+    ["the public", { type: "public" }, "acl:agentClass <http://xmlns.com/foaf/0.1/Agent>"],
+  ] as const)("takes off copies of the folder's access for %s, keeping direct grants", async (_, agent, who) => {
+    const { mem, options } = setup(
+      acl(
+        `${ownerRule}<#them> a acl:Authorization; ${who}; acl:accessTo <./>; acl:default <./>; acl:mode acl:Read.`,
+      ),
+    );
+    await shareWithCarol(options, file);
+    // Given on this item directly, so it is not a copy.
+    await shareWithCarol(options, nested);
+    await setGrants(
+      [nested],
+      [
+        ...(await readGrants(nested, options)).grants.filter((g) => g.agent.type === "webid"),
+        { agent, role: "editor", inherited: false, source: "" },
+      ],
+      options,
+    );
+    const holds = async (url: string) =>
+      (await readGrants(url, options)).grants.some((g) => g.agent.type === agent.type);
+    expect(
+      (await removeGrant([folder], agent, { ...options, kind: "folder" as const })).failed,
+    ).toEqual([]);
+    expect(await holds(file)).toBe(true);
+    const first = await removeCopiedGrants(folder, agent, { ...options, maxResources: 1 });
+    expect(first).toMatchObject({ removed: [file], status: "more" });
+    expect(first.next?.agentType).toBe(agent.type);
+    // The cursor belongs to this agent only.
+    const other = await removeCopiedGrants(folder, bobRef, {
+      ...options,
+      resumeFrom: required(first.next),
+    }).catch((e: unknown) => e);
+    expect(isRoleError(other) && other.code).toBe("unsupported");
+    const rest = await removeCopiedGrants(folder, agent, {
+      ...options,
+      resumeFrom: required(first.next),
+    });
+    expect(rest).toMatchObject({ removed: [], remaining: [nested], status: "done" });
+    expect(await holds(file)).toBe(false);
+    expect(await holds(nested)).toBe(true);
+    expect(await agentsOn(mem, file)).toEqual([owner, carol].sort());
+  });
+
+  it("keeps a group's copy where the caller does not hold Control in their own name", async () => {
+    const { mem, options } = setup(acl(ownerRule));
+    const copy = (scope: string) =>
+      acl(
+        `<#g> a acl:Authorization; acl:agentGroup <${family}>; ${scope}; acl:mode acl:Read, acl:Write, acl:Control; <${MATERIALIZED_FROM}> <${folder}.acl>.`,
+      );
+    mem.attach(file, copy("acl:accessTo <./a.ttl>"));
+    mem.attach(sub, copy("acl:accessTo <./>; acl:default <./>"));
+    const result = await removeCopiedGrants(folder, { type: "group", id: family }, options);
+    expect(result).toMatchObject({ removed: [], status: "partial" });
+    expect(result.failed.map(({ url, error }) => [url, isRoleError(error) && error.code])).toEqual([
+      [file, "owner-lockout"],
+      [sub, "owner-lockout"],
+    ]);
   });
 
   it("reports unreadable listings and places, and keeps walking", async () => {

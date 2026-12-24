@@ -72,7 +72,9 @@ export function createPendingDrafts(seams: {
           entries.set(note.url, { ...snapshot, status: "saving" });
           changed(note.url);
           saved = await save(snapshot.note, snapshot.draft, snapshot.note.etag);
-          const latest = entries.get(note.url) as PendingDraft;
+          const latest = entries.get(note.url);
+          // Discarded while it was being saved.
+          if (!latest) return saved;
           if (latest.draft === snapshot.draft) {
             entries.delete(note.url);
             seams.saved?.(note.url);
@@ -86,7 +88,8 @@ export function createPendingDrafts(seams: {
         }
         return saved;
       } catch (error) {
-        const latest = entries.get(note.url) as PendingDraft;
+        const latest = entries.get(note.url);
+        if (!latest) throw error;
         const forbidden = error instanceof ResourceWriteError && error.status === 403;
         if (forbidden) blocked.add(note.url);
         entries.set(note.url, {
@@ -150,6 +153,13 @@ export function createPendingDrafts(seams: {
       if (keepMine) entries.set(latest.url, { ...pending, note: latest, status: "saving" });
       else entries.delete(latest.url);
       changed(latest.url, latest);
+    },
+    /** Drop every draft, because the person discarded them. A save still running keeps none. */
+    forget() {
+      for (const url of [...entries.keys()]) {
+        entries.delete(url);
+        changed(url);
+      }
     },
     retry() {
       return Promise.allSettled(

@@ -1,0 +1,419 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DEVICE_DATABASES,
+  discardCopies,
+  KEPT_DATABASES,
+  SHARED_DATABASES,
+  settleCopies,
+} from "../src/lib/session/device-databases";
+import {
+  clearCopiedKeys,
+  countUnsavedKeys,
+  DEVICE_KEYS,
+  discardUnsavedKeys,
+  entryFor,
+  onDiscardUnsaved,
+  purgeDeviceKeys,
+} from "../src/lib/session/device-storage";
+import { closeOpenCopies, registerOpenCopy } from "../src/lib/session/open-copies";
+import { clearSavedCopies } from "../src/shell/lib/settings-offline";
+
+const alice = {
+  id: "solid:alice",
+  kind: "solid" as const,
+  webId: "https://alice.example/profile#me",
+  storageUrl: "https://alice.example/",
+};
+const bob = {
+  id: "solid:bob",
+  kind: "solid" as const,
+  webId: "https://alice.example/profile#me2",
+  storageUrl: "https://bob.example/",
+};
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the list of per-account storage", () => {
+  /**
+   * Names built from an account that are not storage: Web Locks, which hold nothing. Anything
+   * else belongs in `DEVICE_KEYS` or `DEVICE_DATABASES`.
+   */
+  const Locks = [
+    "solid-suite:chat-migrate:",
+    "suite.notes.capture-drain\u0000",
+    "suite.notes.change-drain\u0000",
+    "tasks.reminder-delivery.",
+  ];
+  const listed = [
+    ...DEVICE_KEYS.map(({ prefix }) => prefix),
+    ...DEVICE_DATABASES.map(({ prefix }) => prefix),
+    ...Object.keys(KEPT_DATABASES),
+    ...Locks,
+  ];
+  const constant = /const ([A-Za-z_]\w*)(?:: string)? =\s*"([^"\n]*)"/g;
+  /** `some.name.${…webId…}` and the like, as the text before the account. */
+  function accountNames(source: string): string[] {
+    const constants = new Map(
+      [...source.matchAll(constant)].map(([, name, value]) => [name, value]),
+    );
+    return [...source.matchAll(/`([^`]*)`/g)].flatMap(([, template = ""]) => {
+      const text = template.replace(
+        /\$\{([A-Za-z_]\w*)\}/g,
+        (whole, name) => constants.get(name) ?? whole,
+      );
+      const at = text.indexOf("${");
+      const head = text.slice(0, at).replaceAll("\\u0000", "\u0000");
+      const named = /webId|accountId|account|owner|identity|scope/i.test(
+        text.slice(at, text.indexOf("}", at)),
+      );
+      // Two separators or more, as every storage name has, and no spaces: not prose or a URL.
+      return at > 0 && named && /^[a-z][\w-]*[.:][\w.:-]*[.:-]$/i.test(head.replace("\u0000", ":"))
+        ? [head]
+        : [];
+    });
+  }
+  function sources(directory: string): string[] {
+    return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) return sources(path);
+      return /\.tsx?$/.test(entry.name) ? [path] : [];
+    });
+  }
+
+  it("covers every storage name the source builds from an account", () => {
+    const missing = sources("src").flatMap((path) =>
+      accountNames(readFileSync(path, "utf8"))
+        .filter((head) => !listed.some((prefix) => head.startsWith(prefix)))
+        .map((head) => `${path}: ${head}`),
+    );
+    expect(
+      missing,
+      "Add the name to DEVICE_KEYS (device-storage.ts) or DEVICE_DATABASES (device-databases.ts) and choose what signing out does with it.",
+    ).toEqual([]);
+  });
+
+  it("covers every database with one name for all accounts", () => {
+    const opened = sources("src").flatMap((path) => {
+      const source = readFileSync(path, "utf8");
+      const constants = new Map(
+        [...source.matchAll(constant)].map(([, name, value]) => [name, value]),
+      );
+      return [
+        ...source.matchAll(/\b(?:indexedDB|factory)\.open\(\s*(?:"([^"]+)"|([A-Z_]+)\b)/g),
+      ].map(([, text, name = ""]) => text ?? constants.get(name) ?? `${path}: ${name}`);
+    });
+    expect([...new Set(opened)].sort()).toEqual(Object.keys(SHARED_DATABASES).sort());
+  });
+
+  it("recognises a new name, one behind a constant and a lock", () => {
+    expect(accountNames("`suite.new.v1.${account.id}`")).toEqual(["suite.new.v1."]);
+    expect(accountNames('const KEY = "suite.other.v1.";\n`${KEY}${webId}`')).toEqual([
+      "suite.other.v1.",
+    ]);
+    expect(accountNames("`Signed in as ${webId}` `https://x.example/${owner}`")).toEqual([]);
+  });
+
+  it("names what every kept record is for, and lists no prefix that another one hides", () => {
+    for (const entry of DEVICE_KEYS) {
+      if (entry.atSignOut === "kept") expect(entry.why, entry.prefix).not.toBe("");
+      expect(entryFor(`${entry.prefix}x`), entry.prefix).toBe(entry);
+    }
+  });
+});
+
+describe("purging and counting", () => {
+  it("removes one account's records and leaves one whose WebID only starts the same", () => {
+    const keys = ({ webId }: typeof alice) => [
+      `suite.notes.labels.${webId}`,
+      `events:reply:${webId}:https://host.example/e.ttl`,
+    ];
+    // The only copy of unsaved boards stays.
+    const board = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
+    localStorage.setItem(board, "{}");
+    for (const key of [...keys(alice), ...keys(bob)]) localStorage.setItem(key, "[]");
+    localStorage.setItem("whiteboard.drafts.owner", alice.webId);
+    const upload = `suite.drive.upload-job.${JSON.stringify([alice.storageUrl, alice.webId])}.x`;
+    sessionStorage.setItem(upload, "{}");
+    purgeDeviceKeys(alice);
+    expect(Object.keys(localStorage).sort()).toEqual(
+      [...keys(bob), board, "whiteboard.drafts.owner"].sort(),
+    );
+    expect(localStorage.getItem("whiteboard.drafts.owner")).toBe("");
+    expect(sessionStorage.getItem(upload)).toBeNull();
+  });
+
+  it("removes Journal's drafts and what was being typed in Tasks", () => {
+    const journal = `journal:draft:1:${JSON.stringify([alice.webId, alice.storageUrl, "new"])}`;
+    const elsewhere = [
+      `journal:draft:1:${JSON.stringify([alice.webId, "https://other.example/", "new"])}`,
+      `journal:draft:1:${JSON.stringify([bob.webId, bob.storageUrl, "new"])}`,
+      "journal:draft:1:not json",
+    ];
+    for (const key of [journal, ...elsewhere]) localStorage.setItem(key, "{}");
+    const typing = ({ webId }: typeof alice) => `suite.tasks.draft.v1:${webId}:composer`;
+    for (const account of [alice, bob]) sessionStorage.setItem(typing(account), "{}");
+    purgeDeviceKeys(alice);
+    expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
+    expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
+  });
+
+  it("counts an unsaved board once, however many tabs kept a copy", () => {
+    const shared = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
+    const board = (id: string) => JSON.stringify({ boards: [{ id }] });
+    localStorage.setItem(shared, board("one"));
+    localStorage.setItem(`${shared}:one`, board("one"));
+    localStorage.setItem(`${shared}:one:tab`, board("one"));
+    localStorage.setItem(`${shared}:two`, board("two"));
+    localStorage.setItem(`${shared}:bad`, "not json");
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ boards: 2 });
+  });
+
+  it("keeps what another signed-in account of the same WebID uses", () => {
+    localStorage.setItem(`suite.notes.labels.${alice.webId}`, "[]");
+    localStorage.setItem(`suite.recentSearches.v1.${alice.id}`, "[]");
+    purgeDeviceKeys(alice, [{ webId: alice.webId }]);
+    expect(Object.keys(localStorage)).toEqual([`suite.notes.labels.${alice.webId}`]);
+  });
+
+  it("without an account removes everyone's, but not settings, unsaved work or guests' replies", () => {
+    const kept = [
+      `suite.prefs.v1.${alice.id}`,
+      `suite:calendar:outbox:${bob.webId}`,
+      "events:reply:anonymous:https://host.example/e.ttl",
+      "unrelated",
+    ];
+    for (const key of [
+      ...kept,
+      `suite.recentSearches.v1.${alice.id}`,
+      `suite.notes.labels.${bob.webId}`,
+    ])
+      localStorage.setItem(key, "[]");
+    purgeDeviceKeys();
+    expect(Object.keys(localStorage).sort()).toEqual([...kept].sort());
+  });
+
+  it("counts each piece of unsaved work once and discards it with the apps told", () => {
+    const note = (url: string) => JSON.stringify({ snapshot: { note: { url } } });
+    const drafts = `suite.notes.pending-drafts.${alice.webId}`;
+    localStorage.setItem(`${drafts}:https://alice.example/n:tab1`, note("https://alice.example/n"));
+    localStorage.setItem(`${drafts}:https://alice.example/n:tab2`, note("https://alice.example/n"));
+    localStorage.setItem(
+      "notes-capture-draft:tab1",
+      JSON.stringify({ webId: alice.webId, title: " " }),
+    );
+    localStorage.setItem(
+      `solid-suite:contacts:intent:${encodeURIComponent(alice.webId)}:${encodeURIComponent(alice.storageUrl)}:1`,
+      "{}",
+    );
+    localStorage.setItem(`suite.home.pending-deletes:${alice.webId}`, JSON.stringify([1, 2]));
+    localStorage.setItem(`suite:calendar:outbox:${alice.webId}`, "not json");
+    expect(countUnsavedKeys([alice.webId, alice.webId], localStorage)).toEqual({
+      noteDrafts: 1,
+      contacts: 1,
+      deletions: 2,
+    });
+    expect(countUnsavedKeys([bob.webId], localStorage)).toEqual({});
+    const slides = `solid-slides:drafts:solid:${alice.webId}:${alice.storageUrl}`;
+    const deck = (url: string) => ({ url });
+    const entry = (value: object) => ({ at: 1, value: JSON.stringify(value) });
+    localStorage.setItem(
+      slides,
+      JSON.stringify({
+        version: 2,
+        windows: {
+          a: entry({ drafts: [deck("1"), deck("2")], conflicts: [deck("1")], trash: [] }),
+          b: entry({ drafts: [deck("2")], conflict: deck("3") }),
+          c: { at: 1, value: "not json" },
+        },
+      }),
+    );
+    expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(3);
+    localStorage.setItem(slides, JSON.stringify([deck("1")]));
+    expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(1);
+    // Other people's presentations are a list of addresses, not work that could be lost.
+    localStorage.setItem(slides.replace("drafts", "shared"), JSON.stringify([deck("4")]));
+    expect(countUnsavedKeys([alice.webId], localStorage).presentations).toBe(1);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(slides.replace("drafts", "shared"))).toBeNull();
+    expect(localStorage.getItem(slides)).not.toBeNull();
+    // Answers to a form go with the account; a visitor's belong to no account.
+    const answers = (who: string) => `forms:answers:${who}:https://host.example/f.ttl#form`;
+    for (const who of [alice.webId, bob.webId, "visitor"]) localStorage.setItem(answers(who), "{}");
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(answers(alice.webId))).toBeNull();
+    purgeDeviceKeys(undefined, [], [localStorage]);
+    expect(localStorage.getItem(answers(bob.webId))).toBeNull();
+    expect(localStorage.getItem(answers("visitor"))).toBe("{}");
+    localStorage.removeItem(answers("visitor"));
+    const told = vi.fn();
+    const stop = onDiscardUnsaved(told);
+    discardUnsavedKeys(alice.webId, localStorage);
+    stop();
+    expect(told).toHaveBeenCalledExactlyOnceWith(alice.webId);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("keeps photos' unfinished access changes, without the people of photos in the trash", () => {
+    const key = `suite.photos.access.v1:${JSON.stringify([alice.kind, alice.webId, alice.storageUrl])}`;
+    const who = { type: "webid", id: "https://friend.example/#me" };
+    const job = {
+      id: "1",
+      op: "close",
+      target: "https://alice.example/a.ttl",
+      refs: [],
+      who: [who],
+    };
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        jobs: [job],
+        sealed: { a: [{ who, direct: false }], b: [{ who, direct: true }] },
+      }),
+    );
+    purgeDeviceKeys(bob, [], [localStorage]);
+    expect(JSON.parse(localStorage.getItem(key) ?? "").sealed.a).toHaveLength(1);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    discardUnsavedKeys(alice.webId, localStorage);
+    expect(JSON.parse(localStorage.getItem(key) ?? "")).toEqual({ jobs: [job], sealed: { b: [] } });
+    localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("clears saved copies only of the given WebIDs, and no drafts", () => {
+    const copies = [`suite.notes.labels.${alice.webId}`, `events:reply:${alice.webId}:x`];
+    for (const key of copies) localStorage.setItem(key, "[]");
+    clearCopiedKeys([alice.webId], localStorage);
+    expect(Object.keys(localStorage).sort()).toEqual([...copies].sort());
+  });
+});
+
+describe("database copies", () => {
+  const { IDBFactory } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as { IDBFactory: new () => IDBFactory };
+  let factory: IDBFactory;
+  beforeEach(() => {
+    factory = new IDBFactory();
+  });
+  const create = (
+    name: string,
+    stores: Record<string, [IDBValidKey, unknown][]> = {},
+  ): Promise<IDBDatabase> =>
+    new Promise((resolve, reject) => {
+      const request = factory.open(name);
+      request.onupgradeneeded = () => {
+        for (const [store, rows] of Object.entries(stores)) {
+          const target = request.result.createObjectStore(store);
+          for (const [key, value] of rows) target.put(value, key);
+        }
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+  const add = async (name: string, stores?: Record<string, [IDBValidKey, unknown][]>) =>
+    (await create(name, stores)).close();
+  const left = async () => (await factory.databases()).map(({ name }) => name).sort();
+  const docs = (webId: string, name: string) =>
+    `suite.docs.root:${JSON.stringify([webId, `https://alice.example/docs/${name}`])}`;
+  const empty = { updates: [], custom: [] } as Record<string, [IDBValidKey, unknown][]>;
+  const pending = { updates: [], custom: [["pending", 1]] } as Record<
+    string,
+    [IDBValidKey, unknown][]
+  >;
+
+  it("deletes copies with nothing unsaved and counts a document with edits once", async () => {
+    const document = "https://alice.example/docs/b";
+    const kept = [
+      docs(alice.webId, "b"),
+      `suite.docs:${JSON.stringify([document, "i", "log", alice.webId])}`,
+      docs(alice.webId, "unreadable"),
+      docs(bob.webId, "c"),
+      "someone-elses",
+    ];
+    await add(docs(alice.webId, "a"), empty);
+    await add(`suite-sheets-offline:${JSON.stringify([alice.webId, "https://x.example/"])}`);
+    await add(kept[0] as string, empty);
+    await add(kept[1] as string, pending);
+    // Bytes that are no document cannot be judged, so they count as unsaved.
+    await add(kept[2] as string, { updates: [[1, new Uint8Array([255, 255, 255])]], custom: [] });
+    await add(kept[3] as string, empty);
+    await add(kept[4] as string);
+    expect(await settleCopies([alice], { remove: true, factory })).toEqual({
+      documents: 2,
+      spreadsheets: 0,
+      queued: 0,
+    });
+    expect(await left()).toEqual([...kept].sort());
+    expect(await discardCopies([alice], factory)).toBe(true);
+    expect(await left()).toEqual([kept[3], kept[4]].sort());
+  });
+
+  it("counts queued changes, and keeps the copies of an account that came back", async () => {
+    await add(`solid-offline-outbox:${encodeURIComponent(alice.webId)}`, {
+      items: [
+        ["1", {}],
+        ["2", {}],
+      ],
+    });
+    await add(docs(alice.webId, "a"), empty);
+    expect(await settleCopies([alice], { remove: true, wanted: () => true, factory })).toEqual({
+      documents: 0,
+      spreadsheets: 0,
+      queued: 2,
+    });
+    expect(await left()).toHaveLength(2);
+  });
+
+  it("reports a browser that cannot list databases, and a copy that stays open", async () => {
+    expect(
+      await settleCopies([alice], {
+        remove: true,
+        factory: { open: factory.open, deleteDatabase: factory.deleteDatabase } as never,
+      }),
+    ).toMatchObject({ unlisted: true });
+    const held = await create(docs(alice.webId, "a"), empty);
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true, advanceTimeDelta: 500 });
+    try {
+      expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({
+        failed: true,
+      });
+    } finally {
+      vi.useRealTimers();
+      held.close();
+    }
+  });
+
+  it("Clear saved copies deletes saved documents of every account and keeps unsaved ones", async () => {
+    await add(docs(alice.webId, "a"), empty);
+    await add(docs(bob.webId, "b"), empty);
+    await add(docs(bob.webId, "c"), pending);
+    await clearSavedCopies({ databaseFactory: factory, storage: localStorage, webIds: [] });
+    expect(await left()).toEqual([docs(bob.webId, "c")]);
+  });
+});
+
+it("closes an account's open documents, waiting for a slow one only so long", async () => {
+  const closed = vi.fn(async () => {});
+  const stop = registerOpenCopy(alice.webId, closed);
+  registerOpenCopy(alice.webId, () => new Promise(() => {}));
+  registerOpenCopy(alice.webId, async () => {
+    throw new Error("Couldn't close");
+  });
+  const other = vi.fn(async () => {});
+  registerOpenCopy(bob.webId, other);
+  await closeOpenCopies(alice.webId, 10);
+  expect(closed).toHaveBeenCalledOnce();
+  expect(other).not.toHaveBeenCalled();
+  stop();
+  await closeOpenCopies(alice.webId, 10);
+  expect(closed).toHaveBeenCalledOnce();
+});

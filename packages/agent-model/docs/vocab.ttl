@@ -126,6 +126,8 @@ agent:agreedEvent rdfs:comment "The schema:Event (meeting slot) fixed by the agr
     rdfs:label "agreedEvent".
 agent:amount rdfs:comment "Declared spend, represented by a value and currency.";
     rdfs:label "amount".
+agent:appliedControl rdfs:comment "Newest control statement for an account that the agent had read when it wrote a heartbeat.";
+    rdfs:label "appliedControl".
 agent:approval rdfs:comment "The owner approval relied on.";
     rdfs:label "approval".
 agent:approves rdfs:comment "Proposal addressed by an approval or denial.";
@@ -426,6 +428,8 @@ agent:sequence rdfs:comment "Position of an entry in its ledger (xsd:integer).";
     rdfs:label "sequence".
 agent:setupStatus rdfs:comment "Registry-reported connector setup status; never an owner grant or proof of live access.";
     rdfs:label "setupStatus".
+agent:shownDigest rdfs:comment "JCS/SHA-256 digest of the proposal as it was shown to the person who decided.";
+    rdfs:label "shownDigest".
 agent:source rdfs:comment "The source whose authority was assessed.";
     rdfs:label "source".
 agent:sourceRule rdfs:comment "The local source-authority rule applied.";

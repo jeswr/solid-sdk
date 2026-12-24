@@ -25,6 +25,7 @@ import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
 import { Autoformat } from "./autoformat";
 import { caretKeys } from "./caret-keys";
+import type { ImageConsent } from "./document-fetch";
 import { FindDecorations } from "./find-plugin";
 import { clearFormatting } from "./formatting";
 import { lastParagraph } from "./last-paragraph";
@@ -258,7 +259,8 @@ const AccessibleTaskItem = TaskItem.extend({
   },
 });
 
-export function baseExtensions(fetchImpl: typeof fetch) {
+/** Pass `images` wherever the document is shown; without it, every image loads. */
+export function baseExtensions(fetchImpl: typeof fetch, images?: ImageConsent) {
   return [
     createChipExtension(),
     SafeStarterKit.configure({
@@ -292,7 +294,7 @@ export function baseExtensions(fetchImpl: typeof fetch) {
     ...textStyleExtensions,
     Subscript,
     Superscript,
-    privateImage(fetchImpl),
+    privateImage(fetchImpl, undefined, images),
     Placeholder.configure({ placeholder: "Start writing, or type / for ideas…" }),
     CharacterCount,
     PasteDestinations,
@@ -306,9 +308,9 @@ export function baseExtensions(fetchImpl: typeof fetch) {
     Suggestions,
   ];
 }
-export function editorExtensions(doc: Doc, fetchImpl: typeof fetch) {
+export function editorExtensions(doc: Doc, fetchImpl: typeof fetch, images?: ImageConsent) {
   return [
-    ...baseExtensions(fetchImpl),
+    ...baseExtensions(fetchImpl, images),
     Collaboration.configure({ document: doc, field: "prosemirror" }),
   ];
 }

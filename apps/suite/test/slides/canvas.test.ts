@@ -61,11 +61,12 @@ it("draws a slide's linked drawing on every layout, including blank", async () =
     await act(async () => {});
     const picture = view.host.querySelector("img.sld-drawing");
     expect(picture?.getAttribute("alt")).toBe(DRAWING_ALT);
-    expect(picture?.getAttribute("src")).toMatch(/^blob:picture-/);
+    // SVG is shown from a data: URL, whose origin is opaque, and never from a blob: URL.
+    expect(picture?.getAttribute("src")).toMatch(/^data:image\/svg\+xml;base64,/);
     await view.unmount();
   }
   expect(reads.drawing).toHaveBeenCalledWith(session, drawing);
-  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
   expect(reads.image).not.toHaveBeenCalled();
 });
 it("says when a drawing is loading or unavailable", async () => {

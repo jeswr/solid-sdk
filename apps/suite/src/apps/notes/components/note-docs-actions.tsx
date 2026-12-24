@@ -16,6 +16,7 @@ import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import { appFolderFetch } from "@/lib/app-folder";
 import { encodeRef } from "@/lib/refs";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 import {
@@ -104,7 +105,7 @@ export function NoteDocsActions({
         let document: Awaited<ReturnType<typeof converter.current>>;
         try {
           document = await converter.current(saved, mode, {
-            fetchImpl: session.fetch,
+            fetchImpl: appFolderFetch(session, "docs"),
             podRoot: session.storageUrl,
             webId: session.webId,
             assertMovable: (note) => store.assertMovable(note),

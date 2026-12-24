@@ -3,6 +3,8 @@
 // is a full selection applied conditionally on the snapshot the dialog showed, so Drive's
 // safety properties hold: conflicts against that snapshot, post-write verification, fail
 // closed on access systems the role layer cannot read, and no write without a snapshot.
+import type { AgentRef } from "@jeswr/pod-access/roles";
+import { clearInside, type InsideOptions } from "../../../../shell/share/inside-access";
 import {
   ShareError,
   type ShareErrorCode,
@@ -184,6 +186,10 @@ export class DriveSharingAdapter implements SharingAdapter {
       link,
       public: link === "none" ? "none" : "viewer",
     });
+  }
+
+  clearInside(url: string, agent: AgentRef, opts?: InsideOptions) {
+    return clearInside([url], agent, this.session, opts);
   }
 
   /**

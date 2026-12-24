@@ -6,7 +6,7 @@ import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agen
 import * as execution from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
 import { AGENT, issueApproval, solidOdrlEngine, verifyApproval } from "@jeswr/agent-mandate";
-import { type ActionProposal, digestBytes } from "@jeswr/agent-model";
+import { type ActionProposal, digestBytes, shownProposalDigest } from "@jeswr/agent-model";
 import {
   CONFIG_ED25519,
   FileStateStore,
@@ -339,6 +339,7 @@ async function fixture({
           id: `${entry.proposal.id}#approval`,
           approves: entry.proposal.id,
           termsDigest: entry.proposal.intent.termsDigest,
+          shownDigest: shownProposalDigest(entry.proposal),
           expires: UNTIL,
           decision: "approve",
         },

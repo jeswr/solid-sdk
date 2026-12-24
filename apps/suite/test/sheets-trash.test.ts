@@ -3,9 +3,16 @@ import { expect, it, vi } from "vitest";
 import "./drive-ui-dom";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash } from "../src/apps/drive/lib/operations/operations";
+import { clearSentCopy } from "../src/apps/sheets/lib/collaboration/device-copies";
 import { axes, cells, LOCAL_ORIGIN, sheetStates } from "../src/apps/sheets/lib/collaboration/model";
 import type { WorkbookCollaboration } from "../src/apps/sheets/lib/collaboration/persistence";
 import { harness, POD, snapshot, WEBID } from "./sheets-workbook-helpers";
+
+vi.mock("../src/apps/sheets/lib/collaboration/device-copies", async (original) => {
+  const actual =
+    await original<typeof import("../src/apps/sheets/lib/collaboration/device-copies")>();
+  return { ...actual, clearSentCopy: vi.fn(actual.clearSentCopy) };
+});
 
 async function edited(online = true) {
   const pod_ = await harness();
@@ -84,6 +91,15 @@ it("leaves no copy on this device of a spreadsheet whose edits were all sent", a
   await service.trash(book.container, "Budget");
   const left = (await indexedDB.databases()).map(({ name }) => name);
   expect(left.filter((name) => name?.includes(book.container))).toEqual([]);
+});
+
+it("still moves a spreadsheet when this device's copy can't be opened", async () => {
+  const { service, book, collaboration } = await edited();
+  await collaboration.flush();
+  await collaboration.destroy();
+  vi.mocked(clearSentCopy).mockRejectedValueOnce(new Error("blocked"));
+  expect((await service.trash(book.container, "Budget")).whole).toBe(true);
+  expect(await service.list()).toEqual([]);
 });
 
 it("says when only some of it moved, or came back", async () => {

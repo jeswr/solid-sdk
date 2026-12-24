@@ -1622,6 +1622,37 @@
 .docs-image[data-align="right"] {
   text-align: right;
 }
+.docs-image-prompt {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.875em;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  text-align: start;
+  user-select: none;
+}
+.docs-image-prompt > span {
+  flex-basis: 100%;
+}
+.docs-image-prompt > button {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
+  cursor: pointer;
+  min-height: 36px;
+  padding: 4px 12px;
+}
+@media print {
+  .docs-image-prompt {
+    display: none;
+  }
+}
 .docs-image-caption,
 .docs-page figure.docs-figure > figcaption {
   color: var(--foreground-muted);

@@ -55,6 +55,14 @@ beforeEach(() => {
   state.store.save.mockReset();
 });
 
+/** The Rename dialog opens once the menu has closed and returned focus, on a later timer. */
+const titleInput = () =>
+  vi.waitFor(() => {
+    const input = document.querySelector<HTMLInputElement>("#rename-title");
+    if (!input) throw new Error("The Rename dialog is not open yet");
+    return input;
+  });
+
 it("round52 Rename retries preserve another tab's latest pod body, format and word count", async () => {
   const url = entry("Plan").url;
   const initial = {
@@ -102,7 +110,7 @@ it("round52 Rename retries preserve another tab's latest pod body, format and wo
         .find((node) => node.textContent === "Rename")
         ?.click(),
     );
-    const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -149,6 +157,7 @@ it.each([
       (node) => node.textContent === "Rename",
     );
     await act(async () => item?.click());
+    await titleInput();
   };
   try {
     await rename("First");
@@ -162,7 +171,7 @@ it.each([
       await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
       await rename(target === "same document" ? "First" : "Second");
     }
-    const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -313,7 +322,7 @@ it.each([
     ) as HTMLElement;
     expect(rename).toBeDefined();
     await act(async () => rename.click());
-    const input = document.querySelector("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -364,7 +373,7 @@ it.each([
     });
     await vi.waitFor(() => expect(state.trash).toHaveBeenCalled());
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-    expect(trigger.isConnected).toBe(false);
+    await vi.waitFor(() => expect(trigger.isConnected).toBe(false));
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(
         position === "only"
@@ -398,7 +407,7 @@ it("round46 renaming a row out of the active filter restores focus to the remain
       rename.focus();
       rename.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    const input = document.querySelector<HTMLInputElement>("#rename-title") as HTMLInputElement;
+    const input = await titleInput();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
@@ -408,7 +417,7 @@ it("round46 renaming a row out of the active filter restores focus to the remain
     });
     await act(async () => button("Save title").click());
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-    expect(trigger.isConnected).toBe(false);
+    await vi.waitFor(() => expect(trigger.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(button("Refresh documents")));
   } finally {
     await act(async () => root.unmount());

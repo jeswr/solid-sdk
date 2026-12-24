@@ -33,6 +33,23 @@ export function browserNodeShims(browserCrypto: string) {
   };
 }
 
+/**
+ * Sent with every page of the web build (the native build puts its own policy in each page).
+ * Nothing frames the Suite, sign-in included, and it uses no plugins. `script-src` is absent:
+ * see "Security headers" in README.md. No Cross-Origin-Opener-Policy: the sign-in
+ * and connector popups report back through `window.opener`.
+ */
+export const WEB_HEADERS = [
+  {
+    key: "Content-Security-Policy",
+    value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+  },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  // Item addresses are in the path; other sites learn the origin only (map tiles require that).
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+];
+
 const config: NextConfig = {
   // The live OIDC harness needs next dev for HTTP loopback. Keep its warmed route
   // entries alive so eviction/recompilation cannot Fast Refresh the opener mid-login.
@@ -46,6 +63,9 @@ const config: NextConfig = {
   ...(process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
     ? ({ output: "export", trailingSlash: true, images: { unoptimized: true } } as const)
     : {
+        async headers() {
+          return [{ source: "/:path*", headers: WEB_HEADERS }];
+        },
         // DriveApp's client session gate defers its page's RSC redirect. Replaying
         // that redirect can replace a later search navigation; redirect before render.
         async redirects() {

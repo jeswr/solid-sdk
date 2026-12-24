@@ -14,6 +14,7 @@ import {
   SheetTitle,
   Textarea,
 } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { Camera, ChevronDown, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
@@ -85,7 +86,7 @@ export function RecipeForm({
     setError("");
     try {
       const blob = await shrinkPicture(file);
-      setPhoto({ blob, src: URL.createObjectURL(blob) });
+      setPhoto({ blob, src: rasterBlobUrl(blob) });
       setDirty(true);
     } catch (reason) {
       setError((reason as Error).message);

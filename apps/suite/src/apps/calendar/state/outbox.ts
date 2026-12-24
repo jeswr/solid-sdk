@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { type CalendarDate, type CalendarEvent, validateEvent } from "../lib/model";
 import { createSeriesIntents, type SeriesRecovery } from "./intents";
 import type { EventWrite } from "./repository";
@@ -53,26 +54,34 @@ export function createEventOutbox(
   recovery?: SeriesRecovery,
 ) {
   const intents = recovery && createSeriesIntents(webId, send, allowed, recovery);
-  let entries: EventWrite[] = [];
   let offline = false;
-  try {
-    const raw = storage.getItem(outboxKey(webId));
-    if (raw) {
-      const envelope = JSON.parse(raw);
+  // One WebID may use several storages, and they share this queue: a write for another storage
+  // waits here, untouched, until Calendar opens on that one.
+  const here = ({ url }: EventWrite) =>
+    !recovery || podScopedUrl(recovery.storageUrl, url, { allowRoot: false }) !== undefined;
+  const stored = (): EventWrite[] => {
+    try {
+      const envelope = JSON.parse(storage.getItem(outboxKey(webId)) ?? "null");
       if (
-        envelope.v === 1 &&
+        envelope?.v === 1 &&
         envelope.webId === webId &&
         Array.isArray(envelope.writes) &&
         envelope.writes.length <= 100
       )
-        entries = envelope.writes.map(reviveEventWrite);
+        return envelope.writes.map(reviveEventWrite);
+    } catch {
+      /* Corrupt or unavailable storage does not prevent in-memory saves. */
     }
-  } catch {
-    /* Corrupt or unavailable storage does not prevent in-memory saves. */
-  }
+    return [];
+  };
+  const elsewhere = () => stored().filter((write) => !here(write));
+  let entries: EventWrite[] = stored().filter(here);
   function publish() {
     try {
-      storage.setItem(outboxKey(webId), JSON.stringify({ v: 1, webId, writes: entries }));
+      storage.setItem(
+        outboxKey(webId),
+        JSON.stringify({ v: 1, webId, writes: [...elsewhere(), ...entries] }),
+      );
     } catch {
       /* The current tab retains the queue when storage is full. */
     }
@@ -205,7 +214,8 @@ export function createEventOutbox(
         publish();
         return;
       }
-      if (entries.length >= 100 || JSON.stringify([...entries, write]).length > 512000)
+      const queued = [...elsewhere(), ...entries];
+      if (queued.length >= 100 || JSON.stringify([...queued, write]).length > 512000)
         throw new Error("Calendar outbox is full");
       entries.push(write);
       publish();

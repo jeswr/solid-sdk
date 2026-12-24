@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
+import type { StoredProject } from "./store";
 
 export { classifyError, type ErrorCategory };
 
@@ -31,6 +32,21 @@ export class ModelError extends Error {
   }
   get category(): ErrorCategory {
     return classifyError(this);
+  }
+}
+
+/**
+ * A project whose tracker names a task folder other than its own. Everyone with edit access can
+ * write the tracker, so the folder is never followed: nothing is read or saved until it is repaired.
+ */
+export class ProjectFolderError extends ModelError {
+  constructor(
+    readonly project: StoredProject,
+    cause: unknown,
+  ) {
+    super(400, project.url, project.etag, { cause });
+    this.name = "ProjectFolderError";
+    this.message = "This project's task folder was changed. Open the project to repair it.";
   }
 }
 

@@ -5,9 +5,9 @@ import {
   CalendarReadCache,
   calendarCacheKey,
   calendarCacheStorage,
-  clearCalendarCachesFor,
   deviceOffline,
 } from "../src/apps/calendar/state/offline-cache";
+import { clearCopiedKeys } from "../src/lib/session/device-storage";
 
 const ROOT = "https://pod.example/";
 const WEBID = `${ROOT}profile/card#me`;
@@ -98,13 +98,17 @@ it("serves a saved document only for a network failure while the device is offli
   expect(cache.usedCopy).toBe(false);
 });
 
-it("passes refusals through and drops a document the pod no longer has", async () => {
+it("passes refusals through and drops a document that is refused or gone", async () => {
   const storage = new MemoryStorage();
   const { state, cache, read } = reader(storage);
   await read(EVENT);
   state.status = 401;
   const refused = await cache.track((account) => account.fetch(EVENT));
   expect(refused.status).toBe(401);
+  // Someone who is refused the document may not read it offline either.
+  expect(saved(storage)).toEqual([]);
+  state.status = 200;
+  await read(EVENT);
   expect(saved(storage)).toEqual([EVENT]);
   state.status = 404;
   await cache.track((account) => account.fetch(EVENT));
@@ -180,7 +184,7 @@ it("removes every saved copy of one account and nobody else's", () => {
   storage.setItem(calendarCacheKey(WEBID, "https://other.example/"), "[]");
   storage.setItem(calendarCacheKey("https://else.example/#me", ROOT), "[]");
   storage.setItem("suite.tasks.cache.v1.x", "[]");
-  clearCalendarCachesFor(WEBID, storage);
+  clearCopiedKeys([WEBID], storage);
   expect([...storage.items.keys()].sort()).toEqual(
     [calendarCacheKey("https://else.example/#me", ROOT), "suite.tasks.cache.v1.x"].sort(),
   );
@@ -188,7 +192,7 @@ it("removes every saved copy of one account and nobody else's", () => {
   const browser = new MemoryStorage();
   vi.stubGlobal("localStorage", browser);
   browser.setItem(KEY, "[]");
-  clearCalendarCachesFor(WEBID);
+  clearCopiedKeys([WEBID]);
   expect(browser.getItem(KEY)).toBeNull();
   const blocked = {
     get length(): number {
@@ -197,7 +201,7 @@ it("removes every saved copy of one account and nobody else's", () => {
     key: () => null,
     removeItem: () => {},
   };
-  expect(() => clearCalendarCachesFor(WEBID, blocked)).not.toThrow();
+  expect(() => clearCopiedKeys([WEBID], blocked as unknown as Storage)).not.toThrow();
 });
 
 it("keeps no copy for the demo pod, or where storage is blocked", () => {

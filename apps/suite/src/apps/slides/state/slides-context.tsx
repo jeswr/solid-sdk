@@ -15,6 +15,8 @@ import {
 } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { deviceWritesEnded } from "@/lib/session/device-storage";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { SlideSessionContext } from "../components/slide-picture";
@@ -71,8 +73,9 @@ export function SlidesProvider({
     let signedOut = false;
     let store: SlidesStore | undefined;
     let drafts: DraftStorage | undefined;
-    const key = `solid-slides:drafts:${session.mode}:${session.webId}:${session.storageUrl}`;
-    const sharedKey = `${key}:shared`;
+    const account = `${session.mode}:${session.webId}:${session.storageUrl}`;
+    const key = `solid-slides:drafts:${account}`;
+    const sharedKey = `solid-slides:shared:${account}`;
     const device = () => {
       if (signedOut) throw new Error("Signed out");
       return localStorage;
@@ -82,8 +85,8 @@ export function SlidesProvider({
         return;
       signedOut = true;
       try {
-        // A save that settled since the shell cleared them may have put them back.
-        for (const name of [key, sharedKey]) localStorage.removeItem(name);
+        // Opening one since the shell cleared the list may have put it back.
+        localStorage.removeItem(sharedKey);
       } catch {
         /* Browser storage may be blocked. */
       }
@@ -112,13 +115,16 @@ export function SlidesProvider({
       store = new SlidesStore(
         opened,
         listing.decks,
-        // These messages say that edits are kept on this device, which signing out ends.
-        (message) => signedOut || toast.error(message),
-        (value) => signedOut || local.save(value),
+        (message) => toast.error(message),
+        // A save that fails after the person signed out and discarded the drafts must not put
+        // one back. After sign-out alone, or a switch, the drafts stay, so this one is kept.
+        (value) => {
+          if (deviceWritesEnded(session)) return;
+          return local.save(value);
+        },
         listing.broken,
       );
       for (const value of saved) store.restore(value);
-      // Named like a draft, so signing out clears it from this device too.
       setConnection({ store, repository: opened, session, sharedKey, device });
     })().catch(() => {
       if (active) setError(true);
@@ -127,7 +133,6 @@ export function SlidesProvider({
       active = false;
       // The draft lock is held until the last save settles, so a reopened Slides cannot adopt a
       // draft that is still being saved and create its presentation twice.
-      // Signing out meanwhile still has to stop that save from leaving a draft behind.
       void Promise.resolve(store?.dispose()).finally(() => {
         drafts?.dispose();
         stopListening();
@@ -153,11 +158,16 @@ export function SlidesProvider({
         event.preventDefault();
       }
     };
+    // Signing out saves what it can while the session still lets it.
+    const settled = registerOpenCopy(connection.session.webId, () =>
+      connection.store.flush(true, false),
+    );
     addEventListener("pagehide", flush);
     addEventListener("beforeunload", unload);
     addEventListener("online", retry);
     document.addEventListener("visibilitychange", hidden);
     return () => {
+      settled();
       removeEventListener("pagehide", flush);
       removeEventListener("beforeunload", unload);
       removeEventListener("online", retry);

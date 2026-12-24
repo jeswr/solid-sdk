@@ -76,6 +76,8 @@ export function ShareDeck({
       kind="document"
       adapter={adapter}
       caps={wacShareCapabilities}
+      groupSession={session}
+      groupsRemoveOnly
       suiteHref={new URL(deckHref(url), window.location.href).href}
       notice={shareNotice(pictures, elsewhere, deckDrawings(deck, session.storageUrl))}
       {...(pictures.length

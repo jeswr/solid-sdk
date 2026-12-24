@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 //
 // Owner approval keys: listing and safe revocation. Verifiers accept a control only while its
 // signing key is in the owner's profile, so removing a key would silently drop every statement
@@ -16,6 +17,7 @@ import {
   issueControlStatement,
   readControlVerificationMethod,
 } from "@jeswr/agent-mandate/control";
+import { bindingLimits, STANDING_EXPIRY } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { SEC_ASSERTION_METHOD } from "@jeswr/solid-vc";
 import { DataFactory, Store } from "n3";
@@ -34,26 +36,27 @@ const RESTRICTIVE_KINDS: readonly string[] = ["Halt", "RevokeMandate", "Archive"
 /** Kinds whose loss changes standing state. */
 const STATE_KINDS: readonly string[] = [...RESTRICTIVE_KINDS, "Resume", "SetBindingState"];
 
-type Effect = "restrictive" | "permissive" | "mixed";
-const LIMITING_STATES: readonly (string | undefined)[] = [undefined, "disabled", "none"];
-
 /**
- * What a statement does to the agent. A binding change that disables an account or turns an
- * action off restricts; one that connects an account or turns an action on permits. One that does
- * both is mixed: re-signing it would carry its permissive part forward, and letting it lapse would
- * drop its restrictive part, so revocation refuses until it expires.
+ * What re-signing keeps of a statement. A binding change that disables an account or turns actions
+ * off restricts; one that connects an account or turns actions on permits. One that does both is
+ * split: only its limiting part is signed again, so the permissive part lapses with its key.
  */
-function effect(claims: ControlStatementClaims): Effect {
-  if (RESTRICTIVE_KINDS.includes(claims.kind)) return "restrictive";
-  if (claims.kind !== "SetBindingState") return "permissive";
-  const restrictions = Object.values(claims.restrictions ?? {});
-  const permits =
-    !LIMITING_STATES.includes(claims.bindingState) || restrictions.some((on) => on === true);
-  const limits =
-    (claims.bindingState !== undefined && LIMITING_STATES.includes(claims.bindingState)) ||
-    restrictions.some((on) => on !== true);
-  if (!permits) return "restrictive";
-  return limits ? "mixed" : "permissive";
+function effect(claims: ControlStatementClaims, now: number) {
+  const current = Date.parse(claims.expires) > now;
+  if (claims.kind !== "SetBindingState")
+    return current
+      ? RESTRICTIVE_KINDS.includes(claims.kind)
+        ? { keep: claims, lapses: false }
+        : { lapses: true }
+      : undefined;
+  // A limit stands after its expiry, so an old one still counts and its copy is signed to last.
+  const limits = bindingLimits(claims);
+  const lapses =
+    current &&
+    (claims.bindingState !== limits?.bindingState ||
+      Object.values(claims.restrictions ?? {}).includes(true));
+  if (!limits) return lapses ? { lapses } : undefined;
+  return { keep: { ...limits, expires: STANDING_EXPIRY }, lapses };
 }
 
 export interface ApprovalKeyRow {
@@ -103,8 +106,8 @@ interface Signed {
 
 /**
  * In-force, owner-attributed state-bearing controls whose proof names `id`. Fails closed: an
- * incomplete listing, an unreadable document, a statement by this key whose key check couldn't be
- * completed, or a mixed-effect statement all stop revocation before anything is written.
+ * incomplete listing, an unreadable document, or a statement by this key whose key check couldn't be
+ * completed all stop revocation before anything is written.
  */
 async function signedBy(
   client: AgentClient,
@@ -127,11 +130,14 @@ async function signedBy(
       );
     for (const row of rows.filter(isLoaded<DisplayControl>)) {
       const { verification, ...claims } = row.record;
+      const kept = effect(claims, now.getTime());
       if (
+        !kept ||
         !STATE_KINDS.includes(claims.kind) ||
         claims.attributedTo !== session.webId ||
-        Date.parse(claims.createdAt) > now.getTime() ||
-        !(Date.parse(claims.expires) > now.getTime())
+        // A limit from a device whose clock is ahead already counts; nothing else does.
+        (Date.parse(claims.createdAt) > now.getTime() &&
+          !(claims.kind === "SetBindingState" && kept.keep))
       )
         continue;
       const document = await client.graph(row.url);
@@ -144,13 +150,8 @@ async function signedBy(
           "Couldn't check one of your agent's controls signed with this key, so the key was kept. Try again.",
         );
       }
-      const kind = effect(claims);
-      if (kind === "mixed")
-        throw new Error(
-          "This key recently changed an account so that your agent can do some things and not others. Revoke it after that change expires, within a day.",
-        );
-      if (kind === "restrictive") found.push({ url: row.url, claims });
-      else lapsing += 1;
+      if (kept.keep) found.push({ url: row.url, claims: kept.keep });
+      if (kept.lapses) lapsing += 1;
     }
   }
   return { restrictive: found, lapsing };

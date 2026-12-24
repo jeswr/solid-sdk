@@ -56,8 +56,7 @@ an integer from 1 to 2^31-1, default 30 s; other values throw a `RangeError` at 
 reports (`observeEtag`) a validator equal to the supplied write ETag. `checkOwnerOnly` takes an optional
 `signal` (so do `checkOwnerOnlyAuto`, `detectAccessControl`). Rejected `openStorage` promises are never cached.
 For existing resources use `checkOwnerOnly`; `forNewMember: true` judges what one made in `url` would inherit.
-For the items of one listing, share reads with `sweep: createOwnerOnlySweep()` (also on `checkOwnerOnlyAuto`): a new one per listing, never
-kept for a later check. A check that guards a write never shares another check's sweep.
+Share one listing's reads with `sweep: createOwnerOnlySweep()` (also on `checkOwnerOnlyAuto`): new per listing, never kept, and never shared with a check that guards a write.
 
 Use [storage-capabilities](../storage-capabilities/SKILL.md) to inspect access-control models and request/grant
 service features. Availability describes server support, not caller permission.
@@ -144,9 +143,10 @@ not establish safe migration. Run its regression suite when changing the transla
 
 ## Notification delivery and reading
 
-`createNotify({ webId, fetch, clock?, recipientProtocol?, pinningFetch? })` returns
+`createNotify({ webId, fetch, ownStorageRoots, clock?, recipientProtocol?, pinningFetch? })` returns
 `notify(agentWebId, activity)`; supply the pod-auth fetch and session `webId` (a different actor is
-refused). Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
+refused). `ownStorageRoots` is required: the sender's storages, inside which no recipient's inbox is
+accepted. Builders return actorless templates: `shareNotification`, `assignmentAnnounce`,
 `mentionNotification`, `roomInvitation`, `issueAnnounce(issue, recipient, summary)` (Issues'
 recipient target and summary as an Announce draft). Preserve Tasks §5.7's assignment summary
 exactly. Delivery failures return structured values and never throw; never change permissions.
@@ -324,7 +324,7 @@ Validate with `lint`, dependency-first `build`, `typecheck`, `test`, the migrato
 
 The public `./roles` API is documented in README.md: role/mode mapping, neutral AgentRef and RoleGrant types,
 `grantsWithRoles`, `readGrants`, `setGrants`, `addGrant`, `removeGrant`, `removeCopiedGrants` (call it after
-removing a WAC folder role, or the agent keeps the rules copied into items inside it; resume with `resumeFrom:
+removing a WAC folder role for a person, group or the public, or they keep the rules copied into items inside it; resume with `resumeFrom:
 result.next` while `status === 'more'`; the cursor keeps earlier failures so the end is `partial`, never a retry
 loop; limits are validated), and branded `RoleError` classification via `isRoleError`. Export helpers through
 `src/roles/index.ts` only; no mutable reader/error classes may escape. New public API changes must update this

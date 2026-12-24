@@ -11,7 +11,7 @@ import { createMcpSend } from "@jeswr/agent-channels/mcp/send";
 import * as execution from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
 import { AGENT, issueApproval, solidOdrlEngine, verifyApproval } from "@jeswr/agent-mandate";
-import { type ActionProposal, canonicalJson } from "@jeswr/agent-model";
+import { type ActionProposal, canonicalJson, shownProposalDigest } from "@jeswr/agent-model";
 import { CONFIG_ED25519, saveAgent } from "@jeswr/agent-reference";
 import { A2A_BINDING, a2aRequest, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeBytes, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
@@ -414,6 +414,7 @@ async function composed(kind: Kind, answer?: Answer) {
           id: `${entry.proposal.id}#approval`,
           approves: entry.proposal.id,
           termsDigest: entry.proposal.intent.termsDigest,
+          shownDigest: shownProposalDigest(entry.proposal),
           expires: UNTIL,
           decision: "approve",
         },

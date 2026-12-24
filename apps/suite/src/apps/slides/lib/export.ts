@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Downloading a presentation. Each function resolves to what to tell the person, if anything. */
 import { type Deck, deckToMarkdown } from "@jeswr/solid-slides";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { PodSession } from "@/lib/session/pod-session";
 import { isChosen, loadPicture, picturePlace } from "./data/pictures";
 import { collectPptxImages, deckToPptx, PPTX_TYPE, pptxExportWarning } from "./pptx";
@@ -18,7 +19,7 @@ export function fileName(deck: Pick<Deck, "name">, extension: string): string {
   return `${name || UNTITLED}.${extension}`;
 }
 function saveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
+  const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
