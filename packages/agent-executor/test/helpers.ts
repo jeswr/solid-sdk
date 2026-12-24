@@ -4,7 +4,12 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import { signedPayloadJson } from "@jeswr/agent-channels/provider/send";
 import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
-import { type ControlStatement, canonicalJson, digestBytes } from "@jeswr/agent-model";
+import {
+  type ControlStatement,
+  canonicalJson,
+  digestBytes,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { vi } from "vitest";
 import { signed } from "../../agent-channels/test/fixtures/signed.js";
 import { composeApprovalPreview, createExecutor, proposalTermsDigest } from "../src/index.js";
@@ -86,6 +91,7 @@ export function harness(bindingId = "gmail") {
     mandates: { load: vi.fn(async () => state.mandate) },
     policy: solidOdrlEngine,
     controls: stores.controls,
+    accountRecord: stores.accountRecord,
     clock: stores.clock,
     tokens: {
       send: vi.fn(async () => ({ access: "send" as const, accessToken: "synthetic-send-only" })),
@@ -161,6 +167,7 @@ export function harness(bindingId = "gmail") {
       id: `urn:approval:${stores.approvals.length}`,
       approves: entry.proposal.id,
       termsDigest: entry.proposal.intent.termsDigest,
+      shownDigest: shownProposalDigest(entry.proposal),
       expires: UNTIL,
       decision,
     });

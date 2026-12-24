@@ -60,6 +60,7 @@ it("property: all 256 Halt/Resume/file sequences fence the executor using real d
         agentWebId: agent,
         proposals: stores.proposals,
         approvals: stores.approvalStore,
+        accountRecord: stores.accountRecord,
         controls: {
           ...stores.controls,
           haltFileExists: local.halted,

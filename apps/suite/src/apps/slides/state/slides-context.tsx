@@ -14,6 +14,8 @@ import {
 } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { deviceWritesEnded } from "@/lib/session/device-storage";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { SlideSessionContext } from "../components/slide-canvas";
 import { seedSlides } from "../demo/sample";
@@ -82,7 +84,12 @@ export function SlidesProvider({
         opened,
         listing.decks,
         (message) => toast.error(message),
-        (value) => local.save(value),
+        // A save that fails after the person signed out and discarded the drafts must not put
+        // one back. After sign-out alone, or a switch, the drafts stay, so this one is kept.
+        (value) => {
+          if (deviceWritesEnded(session)) return;
+          return local.save(value);
+        },
         listing.broken,
       );
       for (const value of saved) store.restore(value);
@@ -117,11 +124,16 @@ export function SlidesProvider({
         event.preventDefault();
       }
     };
+    // Signing out saves what it can while the session still lets it.
+    const settled = registerOpenCopy(connection.session.webId, () =>
+      connection.store.flush(true, false),
+    );
     addEventListener("pagehide", flush);
     addEventListener("beforeunload", unload);
     addEventListener("online", retry);
     document.addEventListener("visibilitychange", hidden);
     return () => {
+      settled();
       removeEventListener("pagehide", flush);
       removeEventListener("beforeunload", unload);
       removeEventListener("online", retry);

@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
 import { issueControlStatement } from "@jeswr/agent-mandate/control";
-import { recordToTurtle } from "@jeswr/agent-model";
+import { recordToTurtle, shownProposalDigest } from "@jeswr/agent-model";
 import { serialize } from "@jeswr/rdf-serialize";
 import { Store } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
@@ -593,6 +593,10 @@ it("recomputes proposal and approval expiry and the sidebar waiting count withou
         id: approvalUrl,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest({
+          ...proposal,
+          validUntil: new Date(NOW + 20_000).toISOString(),
+        }),
         decision: "approve",
         expires: new Date(NOW + 7000).toISOString(),
       },
@@ -794,6 +798,7 @@ it.each([
         approves: proposalUrl,
         decision: "approve",
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         expires: new Date(NOW + 60000).toISOString(),
       },
       await demoApprovalKey(),

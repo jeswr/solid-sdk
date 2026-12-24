@@ -87,7 +87,7 @@ async function harness(
     throw new Error("Unexpected mocked request");
   });
   const onError = vi.fn();
-  const announcer = new IssueAssignmentAnnouncer({ actorWebId: ACTOR, fetchImpl, onError });
+  const announcer = new IssueAssignmentAnnouncer({ actorWebId: ACTOR, ownStorageRoots: [POD], fetchImpl, onError });
   const store = issuesStore({ podRoot: POD, webId: ACTOR, fetchImpl });
   // Type Index registration is exercised on creation in issues-roundtrip.
   vi.spyOn(store, "ensureRegistered").mockResolvedValue(undefined);

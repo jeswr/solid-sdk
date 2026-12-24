@@ -81,7 +81,7 @@ describe("recipe pictures", () => {
   function setup() {
     const store = {
       ownsPicture: (url: string) => url.startsWith("https://pod.example/"),
-      readPicture: vi.fn(async () => new Blob(["x"])),
+      readPicture: vi.fn(async () => new Blob(["x"], { type: "image/png" })),
     };
     const transport = vi.fn(async () => png());
     return { store, transport, pictures: createPictures(store, transport) };
@@ -110,6 +110,11 @@ describe("recipe pictures", () => {
       web,
       expect.objectContaining({ credentials: "omit", referrerPolicy: "no-referrer" }),
     );
+  });
+  it("shows only pictures, whatever a file in the pod says it is", async () => {
+    const { store, pictures } = setup();
+    store.readPicture.mockResolvedValueOnce(new Blob(["<p>"], { type: "text/html" }));
+    await expect(pictures.show(mine)).rejects.toThrow("Not a pixel image");
   });
   it("never contacts an address on the local network", async () => {
     const { transport, pictures } = setup();

@@ -2,12 +2,23 @@
 // AUTHORED-BY Claude Opus 5.5
 
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import { createNotify, type Notify, shareNotification } from "@jeswr/pod-access/notify";
+import {
+  type CreateNotifyOptions,
+  createNotify,
+  type Notify,
+  shareNotification,
+} from "@jeswr/pod-access/notify";
+import type { AgentRef } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { peopleWac, preserveGroupWac, wacGroupIds } from "@jeswr/suite-groups";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import {
+  clearInside,
+  type InsideAccess,
+  type InsideOptions,
+} from "../../../../shell/share/inside-access";
 import {
   ShareError,
   type ShareRole,
@@ -59,6 +70,8 @@ interface Options {
   trackerUrl: string;
   folderUrl: string;
   projectsContainer?: string | undefined;
+  /** The user's own storage, which holds the project when it is theirs. */
+  storageUrl: string;
   ensurePrivate: (url: string, owner: string) => Promise<boolean>;
   syncMembers: (webId: string, granted: boolean) => Promise<void>;
   /**
@@ -69,18 +82,26 @@ interface Options {
   announce?: {
     publicFetch: typeof fetch;
     senderName: string;
-    notifier?: (options: { webId: string; fetch: typeof fetch }) => Notify;
+    notifier?: (options: CreateNotifyOptions) => Notify;
   };
 }
 /** The longest personal message a share notice carries. */
 export const SHARE_MESSAGE_LIMIT = 500;
-type Reconcile = "none" | "narrow" | "all" | "recover" | "settle";
+/** An array narrows too, then widens the folder for these people alone. */
+type Reconcile = "none" | "narrow" | "settle" | readonly string[];
 type People = SharingState["people"];
-/** Named grants only: narrow folder → tracker → folder; re-read to recover partial writes. */
+/**
+ * Named grants only: narrow folder → tracker → folder; re-read to recover partial writes.
+ * Loading may narrow the folder to the tracker's people but never widens it: someone with less
+ * access to the folder is reported as `behind`, and only `setPerson` for that person or
+ * `matchAccess` gives it back.
+ */
 export class TasksSharingAdapter implements SharingAdapter {
   readonly caps: typeof tasksShareCapabilities;
   readonly supportsCommenter = false;
   readonly supportsGeneralCommenter = false;
+  /** Tasks are in the project's folder, not in the shared tracker itself. */
+  readonly contents: string;
   private readonly fetch: typeof fetch;
   private readonly io: RdfIO;
   private readonly tracker: WacSharingAdapter;
@@ -91,8 +112,10 @@ export class TasksSharingAdapter implements SharingAdapter {
   private pendingPeople: People | undefined;
   // Status of the tracker's last PUT response, to tell a definite rejection from a lost one.
   private lastPutStatus: number | undefined;
+  private folderChanged = false;
   constructor(private readonly options: Options) {
     this.caps = { ...tasksShareCapabilities, notifyAgents: options.announce !== undefined };
+    this.contents = options.folderUrl;
     this.fetch = refuseRedirects(options.fetch);
     this.io = new RdfIO(this.fetch);
     this.tracker = new WacSharingAdapter({
@@ -165,7 +188,7 @@ export class TasksSharingAdapter implements SharingAdapter {
   }
   load(url: string, signal: AbortSignal): Promise<SharingState> {
     return this.enqueue(() =>
-      this.readState(url, signal, this.unconfirmedChange ? "recover" : "all", false, true),
+      this.readState(url, signal, this.unconfirmedChange ? "settle" : "narrow", false, true),
     );
   }
   private async readState(
@@ -179,8 +202,11 @@ export class TasksSharingAdapter implements SharingAdapter {
     try {
       const document = await this.io.read(url);
       const tracker = new TaskTracker(`${url}#this`, document.dataset, DataFactory);
-      if (!tracker.isTracker || tracker.stateStore !== this.options.folderUrl)
-        throw new ShareError("unsupported");
+      if (!tracker.isTracker) throw new ShareError("unsupported");
+      // Access always covers the project's own folder, never one its tracker names instead, so
+      // an owner can take access away while the tracker needs repair. The member list and the
+      // tasks' assignees follow on the first load after the repair.
+      this.folderChanged = tracker.stateStore !== this.options.folderUrl;
       const acl = await this.acl(url, signal);
       const folder = await this.acl(this.options.folderUrl, signal);
       const folderState = folder ? this.state(this.options.folderUrl, folder) : undefined;
@@ -203,28 +229,42 @@ export class TasksSharingAdapter implements SharingAdapter {
         );
       } else this.state(url, acl);
       const state = await this.tracker.load(url, signal);
-      // A newer revision makes the outstanding PUT's If-Match stale. Its grants must
-      // also match the latest intent: an older successful grant cannot confirm a revoke.
-      const stale =
-        (reconcile === "recover" || reconcile === "settle") &&
+      // A newer revision makes the outstanding PUT's If-Match stale, so the marker settles
+      // whatever the people set now is.
+      if (
+        reconcile === "settle" &&
         this.unconfirmedChange &&
-        !!acl?.etag &&
-        acl.etag !== this.pendingEtag;
-      const recovered =
-        stale && !!this.pendingPeople && this.samePeople(state.people, this.pendingPeople);
-      // A moved revision kills the outstanding PUT (its If-Match is stale), so the marker
-      // settles whatever the people set now is. Only a matching set may widen in this pass.
-      if (stale) this.unconfirmedChange = false;
-      if (reconcile === "recover" || reconcile === "settle")
-        reconcile = recovered && reconcile === "recover" ? "all" : "narrow";
+        acl?.etag &&
+        acl.etag !== this.pendingEtag
+      )
+        this.unconfirmedChange = false;
+      if (reconcile === "settle") reconcile = "narrow";
+      let behind: SharingState["behind"];
+      const result = () => ({
+        ...state,
+        ...(behind ? { behind } : {}),
+        pendingAccess: this.unconfirmedChange,
+      });
       if (reconcile !== "none" && state.canManage && !state.readOnly) {
+        const existing = this.intersect(state.people, this.folderState(folder).people);
+        const widen = reconcile === "narrow" ? [] : reconcile;
+        const people = state.people
+          .filter(
+            (person) =>
+              !widen.includes(person.webId) &&
+              !existing.some((entry) => entry.webId === person.webId && entry.role === person.role),
+          )
+          .map((person) => person.webId);
+        // An unconfirmed change is reported as pending, not as something to match.
+        if (people.length && !this.unconfirmedChange)
+          behind = { people, resource: "the project's tasks" };
         try {
           await this.reconcile(
             state,
             folder,
             tracker.groupMembers,
             signal,
-            reconcile,
+            widen,
             forceFolderWrite,
           );
         } catch (error) {
@@ -232,10 +272,10 @@ export class TasksSharingAdapter implements SharingAdapter {
             !(warnOnMembersFailure && error instanceof ShareError && error.code === "members-sync")
           )
             throw error;
-          return { ...state, warning: "members-sync", pendingAccess: this.unconfirmedChange };
+          return { ...result(), warning: "members-sync" };
         }
       }
-      return { ...state, pendingAccess: this.unconfirmedChange };
+      return result();
     } catch (error) {
       throw this.error(error);
     }
@@ -299,7 +339,7 @@ export class TasksSharingAdapter implements SharingAdapter {
     folder: Resource | undefined,
     members: string[],
     signal: AbortSignal,
-    mode: "narrow" | "all",
+    widen: readonly string[],
     forceFolderWrite: boolean,
   ) {
     if (state.general.mode !== "restricted") throw new ShareError("forbidden");
@@ -319,12 +359,17 @@ export class TasksSharingAdapter implements SharingAdapter {
     }
     try {
       // Only an owner reaches this path. A failed change repairs revocations without widening.
-      if (mode === "all" && (forceFolderWrite || !this.samePeople(lower, state.people))) {
+      const people = state.people.flatMap((person) =>
+        widen.includes(person.webId)
+          ? [person]
+          : lower.filter((entry) => entry.webId === person.webId),
+      );
+      if (forceFolderWrite || !this.samePeople(lower, people)) {
         await this.io.write(
           `${folderUrl}.acl`,
           folder
-            ? preserveGroupWac(policy(folderUrl, state.people), folder.dataset)
-            : policy(folderUrl, state.people),
+            ? preserveGroupWac(policy(folderUrl, people), folder.dataset)
+            : policy(folderUrl, people),
           folder ? { etag: folder.etag } : { create: true },
         );
       }
@@ -334,6 +379,7 @@ export class TasksSharingAdapter implements SharingAdapter {
     }
   }
   private async syncMembers(people: People, members: string[]) {
+    if (this.folderChanged) return;
     try {
       const desired = new Set(people.map((person) => person.webId));
       for (const member of members)
@@ -415,7 +461,7 @@ export class TasksSharingAdapter implements SharingAdapter {
           if (etag !== this.pendingEtag) {
             await this.readState(url, signal, "settle");
             if (this.unconfirmedChange) throw new ShareError("network");
-            const settled = await this.readState(url, signal, "all", true);
+            const settled = await this.readState(url, signal, [webId], true);
             if (!settled.canManage || settled.readOnly) throw new ShareError("forbidden");
             return;
           }
@@ -448,7 +494,7 @@ export class TasksSharingAdapter implements SharingAdapter {
           }
           throw error;
         }
-        const confirmed = await this.readState(url, signal, "all", true);
+        const confirmed = await this.readState(url, signal, [webId], true);
         if (!confirmed.canManage || confirmed.readOnly) throw new ShareError("forbidden");
         this.unconfirmedChange = false;
       } catch (error) {
@@ -457,6 +503,23 @@ export class TasksSharingAdapter implements SharingAdapter {
         await this.readState(url, signal, "narrow").catch(() => undefined);
         throw error;
       }
+    });
+  }
+  /** Take copies of the access just removed off tasks that have their own access document. */
+  async clearInside(folder: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess> {
+    const { storageUrl, folderUrl, trackerUrl, webId } = this.options;
+    this.validate(trackerUrl);
+    if (folder !== folderUrl) throw new ShareError("unsupported");
+    return clearInside([folderUrl], agent, { fetch: this.fetch, webId, storageUrl }, opts);
+  }
+  /** Give these people the same access to the task folder as they have to the project. */
+  matchAccess(url: string, webIds: readonly string[]): Promise<void> {
+    return this.enqueue(async () => {
+      const signal = new AbortController().signal;
+      if (this.unconfirmedChange) await this.readState(url, signal, "settle", false, true);
+      if (this.unconfirmedChange) throw new ShareError("network");
+      const state = await this.readState(url, signal, [...webIds]);
+      if (!state.canManage || state.readOnly) throw new ShareError("forbidden");
     });
   }
   /**
@@ -478,6 +541,7 @@ export class TasksSharingAdapter implements SharingAdapter {
     const notify = (announce.notifier ?? createNotify)({
       webId: this.options.webId,
       fetch: announce.publicFetch,
+      ownStorageRoots: [this.options.storageUrl],
     });
     let failed = granted.length < wanted.size;
     for (const person of granted) {

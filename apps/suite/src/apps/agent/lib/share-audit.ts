@@ -19,6 +19,13 @@ import {
   type SharingState,
   wacShareCapabilities,
 } from "../../../shell/share";
+import {
+  type AgentRef,
+  clearInside,
+  type InsideAccess,
+  type InsideOptions,
+  type InsideSession,
+} from "../../../shell/share/inside-access";
 import type { ShareErrorCode, ShareWriteOptions } from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
 import type { agentPaths } from "./paths";
@@ -72,6 +79,7 @@ export class AuditSharingAdapter implements SharingAdapter {
   constructor(
     readonly targets: readonly AuditShareTarget[],
     private readonly inner: SharingAdapter,
+    private readonly session?: InsideSession,
   ) {
     if (!targets.length) throw new ShareError("unsupported");
   }
@@ -219,6 +227,12 @@ export class AuditSharingAdapter implements SharingAdapter {
       kept.length || unknown.length ? "Remove their access and try again." : "Try again.",
     ].join(" ");
   }
+  async clearInside(url: string, agent: AgentRef, opts?: InsideOptions): Promise<InsideAccess> {
+    this.assertUrl(url);
+    if (!this.session) throw new ShareError("unsupported");
+    const urls = this.targets.map((target) => target.url);
+    return clearInside(urls, agent, this.session, opts);
+  }
   private async revoke(webId: string) {
     const kept: AuditShareTarget[] = [];
     let code: ShareErrorCode | undefined;
@@ -267,5 +281,9 @@ export function auditSharingAdapter(
   session: ConstructorParameters<typeof VerifiedWacSharingAdapter>[0],
   paths: Parameters<typeof auditShareTargets>[0],
 ): AuditSharingAdapter {
-  return new AuditSharingAdapter(auditShareTargets(paths), new VerifiedWacSharingAdapter(session));
+  return new AuditSharingAdapter(
+    auditShareTargets(paths),
+    new VerifiedWacSharingAdapter(session),
+    session,
+  );
 }

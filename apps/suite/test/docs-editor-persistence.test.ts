@@ -408,6 +408,33 @@ describe("Docs persistence review regressions", () => {
       late.mockRestore();
     }
   });
+  it("keeps saving a document created here after its saved copies were cleared", async () => {
+    const { runtime, session } = await fixture();
+    runtimes.push(runtime);
+    await runtime.open();
+    const paragraph = new XmlElement("paragraph");
+    const text = new XmlText();
+    text.insert(0, "First");
+    paragraph.insert(0, [text]);
+    runtime.doc.getXmlFragment("prosemirror").insert(0, [paragraph]);
+    runtime.change("<p>First</p>", json("First"));
+    await runtime.flush();
+    const url = runtime.stored?.url as string;
+    const draft = [...mirrors.keys()].find((name) => name.startsWith("suite.docs.draft:"));
+    // "Clear saved copies" in another tab deletes both, which closes them here.
+    const { clearDocument } = await import("y-indexeddb");
+    for (const name of [draft, runtime.local?.name]) await clearDocument(name as string);
+    text.insert(5, " and second");
+    runtime.rename("Named later");
+    runtime.change("<p>First and second</p>", json("First and second"));
+    await runtime.flush();
+    expect(runtime.state).toBe("saved");
+    const saved = await new DocumentPersistence(session).store.read(url);
+    expect(saved?.data.title).toBe("Named later");
+    expect(saved?.data.body).toContain("First and second");
+    // The cleared draft is not made again.
+    expect(mirrors.has(draft as string)).toBe(false);
+  });
   it("preserves another tab's pending rename when a body-only snapshot is saved", async () => {
     const { runtime, session } = await fixture();
     runtimes.push(runtime);

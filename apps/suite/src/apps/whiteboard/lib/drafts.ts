@@ -14,37 +14,12 @@ export interface DraftStorage {
 }
 const PREFIX = "whiteboard.drafts.v1:";
 const OWNER_KEY = "whiteboard.drafts.owner";
-/** Purge only an account that has signed out, even when another account is active. */
-export function purgeDraftOwner(storage: DraftStorage, owner: string): void {
-  const prefix = `${PREFIX}${encodeURIComponent(owner)}:`;
-  const keys: string[] = [];
-  for (let i = 0; i < (storage.length ?? 0); i++) {
-    const name = storage.key?.(i);
-    if (name?.startsWith(prefix)) keys.push(name);
-  }
-  for (const name of keys) storage.removeItem(name);
-  if (storage.getItem(OWNER_KEY) === owner) storage.setItem(OWNER_KEY, "");
-}
-/** Every account with stored drafts, including accounts that signed out while the app was closed. */
-export function draftOwners(storage: DraftStorage): string[] {
-  const owners = new Set<string>();
-  for (let i = 0; i < (storage.length ?? 0); i++) {
-    const name = storage.key?.(i);
-    if (!name?.startsWith(PREFIX)) continue;
-    const end = name.indexOf(":", PREFIX.length);
-    if (end <= PREFIX.length) continue;
-    try {
-      owners.add(decodeURIComponent(name.slice(PREFIX.length, end)));
-    } catch {
-      // A malformed key cannot belong to a signed-in account's write path.
-    }
-  }
-  return [...owners];
-}
-/** Switching accounts changes the write fence without discarding either account's drafts. */
+/**
+ * Switching accounts, or signing out (null), changes who drafts are written for and discards
+ * nobody's: they are the only copy of unsaved boards. The sign-out notice counts them and offers
+ * to discard them (`device-storage.ts`).
+ */
 export function activateDraftOwner(storage: DraftStorage, owner: string | null): void {
-  const previous = storage.getItem(OWNER_KEY);
-  if (owner === null && previous) purgeDraftOwner(storage, previous);
   storage.setItem(OWNER_KEY, owner ?? "");
 }
 const LONGEST = 16 * 1024 * 1024;

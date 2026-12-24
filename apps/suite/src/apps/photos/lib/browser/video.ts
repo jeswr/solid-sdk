@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { Dimensions, ThumbnailPlan } from "../model";
 
 function waitFor(video: HTMLVideoElement, event: string, signal: AbortSignal): Promise<void> {
@@ -31,7 +32,7 @@ async function withVideo<T>(
   use: (video: HTMLVideoElement, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const video = document.createElement("video");
-  const url = URL.createObjectURL(blob);
+  const url = mediaBlobUrl(blob);
   const controller = new AbortController();
   video.muted = true;
   video.preload = "metadata";

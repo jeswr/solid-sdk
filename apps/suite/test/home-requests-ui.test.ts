@@ -210,11 +210,11 @@ it("lists pending requests with requester, data types, purpose, duration and Rev
   const view = await mount(h(RequestsPage));
   const row = view.host.querySelector('[aria-label="Request from MaraCoach"]');
   expect(row?.querySelector("h3")?.textContent).toBe("MaraCoach");
-  expect(row?.textContent).toContain("maracoach.example");
+  // The account that would get access, in full: many people can share one host.
+  expect(row?.textContent).toContain("https://maracoach.example/profile/card#me");
   expect(row?.querySelector(".hm-request-types")?.textContent).toBe("Activity, Vitals");
   expect(row?.textContent).toContain("Build your training plan");
   expect(row?.textContent).toContain("For 1 month");
-  expect(row?.textContent).not.toContain("https://");
   // The unreadable notification can't be answered: it is neither a row nor counted as waiting.
   expect(view.host.querySelectorAll(".hm-request-row")).toHaveLength(1);
   expect(view.host.querySelector(".hm-permission-count")?.textContent).toBe("1 waiting");
@@ -1334,4 +1334,21 @@ it("denies an unreadable item through the injected SDK call after confirmation",
   });
   // A failed denial keeps the confirmation open to try again.
   expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+});
+
+it("names the account that would get access, in full, in the list and the review", async () => {
+  // Two accounts on one host used to read the same when they used one name.
+  const ids = ["alice", "a1ice"].map((id) => `https://pods.example/${id}/profile/card#me`);
+  const entries = ids.map((requester, n) => ({
+    ...request,
+    id: `${ROOT}inbox/same-${n}.ttl`,
+    requester,
+    requesterName: "Alice Smith",
+  }));
+  mocks.list.mockResolvedValue(entries);
+  const list = await mount(h(RequestsPage));
+  const rows = [...list.host.querySelectorAll('[aria-label="Request from Alice Smith"]')];
+  expect(rows.map((row) => row.querySelector(".hm-request-id")?.textContent)).toEqual(ids);
+  await review(vi.fn(), entries[1]);
+  expect(dialog().textContent).toContain(`Request from ${ids[1]}`);
 });

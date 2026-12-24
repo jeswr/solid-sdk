@@ -839,6 +839,25 @@ export class SolidBackend implements SessionBackend {
     );
   }
 
+  /** Every account with a stored grant, this tab's or another's, restorable or not. */
+  async storedAccounts(): Promise<SuiteAccount[]> {
+    if (!this.#options.createManager && typeof window === "undefined") return [];
+    const pointers = (await this.#accounts().remembered?.()) ?? [];
+    return pointers.map(({ webId }) => {
+      const id = accountId(webId);
+      return (
+        this.#live.get(id)?.account ?? {
+          id,
+          webId,
+          name: webId,
+          // The pointer names no storage, and nothing may be read or cleaned up under a guess.
+          storageUrl: webId,
+          kind: "solid",
+        }
+      );
+    });
+  }
+
   async restore(): Promise<SuiteAccount | null> {
     const accounts = await this.restoreAll();
     const active = this.#manager?.active()?.webId;

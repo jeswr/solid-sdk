@@ -256,6 +256,26 @@ function sendMessage(
   });
 }
 
+/** Answer the extension's own sign-in window as the user would; returns the requests shown. */
+function answerLoginWindow(approved: boolean): Array<Record<string, unknown>> {
+  const shown: Array<Record<string, unknown>> = [];
+  const own = { origin: `chrome-extension://${EXTENSION_ID}` };
+  Object.assign(chrome.runtime, { getURL: (path: string) => `${own.origin}/${path}` });
+  Object.assign(chrome, {
+    windows: {
+      create: ({ url }: { url: string }, opened: () => void) => {
+        opened();
+        const loginId = new URL(url).searchParams.get('loginId');
+        void sendMessage({ type: 'SOLID_GET_PENDING_LOGIN', loginId }, own).then((view) => {
+          shown.push(view);
+          return sendMessage({ type: 'SOLID_LOGIN_DECISION', loginId, approved }, own);
+        });
+      },
+    },
+  });
+  return shown;
+}
+
 async function seedSession(overrides: Partial<StoredSession> = {}): Promise<void> {
   const keyPair = await generateDpopKeyPair();
   await seedDpopKeyPair(keyPair);
@@ -654,9 +674,11 @@ describe('login never grants an origin without consent', () => {
 
   it('does NOT grant the requesting origin when initiateLogin fails/cancels', async () => {
     await loadWorker();
+    answerLoginWindow(true);
     const res = await sendMessage(
       {
         type: 'SOLID_LOGIN',
+        userActivated: true,
         webId: 'https://alice.pod.example/card#me',
         origin: 'https://newapp.example',
       },
@@ -676,11 +698,13 @@ describe('login never grants an origin without consent', () => {
     await seedSession(); // a live session already exists
     // No grant for the hostile origin.
     await loadWorker();
+    answerLoginWindow(true);
 
     // Step 1: the hostile page drives a login that fails (no IdP).
     const loginRes = await sendMessage(
       {
         type: 'SOLID_LOGIN',
+        userActivated: true,
         webId: 'https://alice.pod.example/card#me',
         origin: 'https://hostile.example',
       },
@@ -729,10 +753,12 @@ describe('login never grants an origin without consent', () => {
       refreshSession: vi.fn(async (s: StoredSession) => s),
     }));
     await loadWorker();
+    answerLoginWindow(true);
 
     const loginRes = await sendMessage(
       {
         type: 'SOLID_LOGIN',
+        userActivated: true,
         webId: 'https://alice.pod.example/card#me',
         origin: 'https://newapp.example',
       },
@@ -773,10 +799,12 @@ describe('login never grants an origin without consent', () => {
       refreshSession: vi.fn(async (s: StoredSession) => s),
     }));
     await loadWorker();
+    answerLoginWindow(true);
 
     await sendMessage(
       {
         type: 'SOLID_LOGIN',
+        userActivated: true,
         webId: 'https://alice.pod.example/card#me',
         origin: 'https://victim.example', // stamp claims the victim
       },
@@ -787,6 +815,168 @@ describe('login never grants an origin without consent', () => {
     expect(grants).not.toContain('https://victim.example');
     expect(grants).not.toContain('https://attacker.example');
     vi.doUnmock('../src/background/auth-flow');
+  });
+});
+
+describe('sign-in started by a page', () => {
+  const PAGE = { origin: 'https://site.example', url: 'https://site.example/app' };
+  const NEW_ACCOUNT = 'https://other.example/me#me';
+  const login = (extra: Record<string, unknown> = {}, sender: CapturedSender = PAGE) =>
+    sendMessage(
+      {
+        type: 'SOLID_LOGIN',
+        webId: NEW_ACCOUNT,
+        origin: PAGE.origin,
+        userActivated: true,
+        ...extra,
+      },
+      sender,
+    );
+
+  async function withAccount(webId = NEW_ACCOUNT) {
+    const { a } = await twoProfiles();
+    const added = await profileCredentials('new');
+    const initiateLogin = vi.fn(async () => ({
+      session: { ...added.session, webId },
+      keyPair: added.keyPair,
+      name: 'alice',
+      photoUrl: null,
+    }));
+    vi.doMock('../src/background/auth-flow', () => ({ initiateLogin, refreshSession: vi.fn() }));
+    await loadWorker();
+    return { a, initiateLogin };
+  }
+
+  it('shows the site and the account, then adds it without changing the default', async () => {
+    const { a, initiateLogin } = await withAccount();
+    const shown = answerLoginWindow(true);
+    expect(await login()).toEqual({ ok: true, webId: NEW_ACCOUNT });
+    expect(shown).toEqual([{ origin: PAGE.origin, webId: NEW_ACCOUNT, effect: 'added' }]);
+    expect(initiateLogin).toHaveBeenCalledOnce();
+    expect(profileDb.state.records).toHaveLength(3);
+    expect(profileDb.state.defaultProfileId).toBe('1');
+
+    // Signing in again to an account that is not the default leaves the default alone too.
+    expect(await login()).toMatchObject({ ok: true });
+    expect(shown[1]).toMatchObject({ effect: 'known' });
+    expect(profileDb.state.defaultProfileId).toBe('1');
+
+    // The owner's own popup still selects the account it signs in.
+    expect((await profileMessage('SOLID_LOGIN', { webId: NEW_ACCOUNT })).ok).toBe(true);
+    expect(profileDb.state.defaultProfileId).toBe('3');
+    expect(profileDb.state.records[0].session).toEqual(a.session);
+  });
+
+  it('lets the owner sign in while a page sign-in is still waiting for its provider', async () => {
+    const { initiateLogin } = await withAccount();
+    const own = await profileCredentials('own');
+    answerLoginWindow(true);
+    let finish = () => {};
+    const signIn = initiateLogin.getMockImplementation()!;
+    initiateLogin.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return signIn();
+    });
+    const waiting = login();
+    await vi.waitFor(() => expect(initiateLogin).toHaveBeenCalledOnce());
+    initiateLogin.mockResolvedValueOnce({ ...own, name: 'own', photoUrl: null });
+    expect(await profileMessage('SOLID_LOGIN', { webId: own.session.webId })).toMatchObject({
+      ok: true,
+    });
+    const selected = profileDb.state.defaultProfileId;
+    finish();
+    expect(await waiting).toMatchObject({ ok: true });
+    expect(profileDb.state.records).toHaveLength(4);
+    expect(profileDb.state.defaultProfileId).toBe(selected);
+  });
+
+  it('makes the first account the default', async () => {
+    const first = await profileCredentials('new');
+    vi.doMock('../src/background/auth-flow', () => ({
+      initiateLogin: async () => ({ ...first, name: null, photoUrl: null }),
+      refreshSession: vi.fn(),
+    }));
+    await loadWorker();
+    const shown = answerLoginWindow(true);
+    expect(await login({ webId: first.session.webId })).toMatchObject({ ok: true });
+    expect(shown[0]).toMatchObject({ effect: 'first' });
+    expect(profileDb.state.defaultProfileId).toBe('1');
+  });
+
+  it('does nothing without a user action, a verified site or the user agreeing', async () => {
+    const { initiateLogin } = await withAccount();
+    const shown = answerLoginWindow(false);
+    expect((await login({ userActivated: false })).error).toMatch(/click or key press/);
+    expect((await login({ userActivated: undefined })).error).toMatch(/click or key press/);
+    expect((await login({ origin: 'https://else.example' })).error).toMatch(/Could not verify/);
+    expect(shown).toHaveLength(0);
+    expect((await login()).error).toBe('Sign-in was cancelled.');
+    expect(shown).toHaveLength(1);
+    expect(initiateLogin).not.toHaveBeenCalled();
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it('limits how often a site can open the window', async () => {
+    await withAccount();
+    const shown = answerLoginWindow(false);
+    for (let i = 0; i < 3; i++) expect((await login()).error).toBe('Sign-in was cancelled.');
+    expect((await login()).error).toMatch(/Too many/);
+    expect(shown).toHaveLength(3);
+  });
+
+  it('lets only the extension window read or answer a request', async () => {
+    await withAccount();
+    let opened = '';
+    Object.assign(chrome.runtime, { getURL: (path: string) => path });
+    Object.assign(chrome, {
+      windows: {
+        create: ({ url }: { url: string }) => {
+          opened = url;
+        },
+      },
+    });
+    const pending = login();
+    await vi.waitFor(() => expect(opened).not.toBe(''));
+    const loginId = opened.split('loginId=')[1];
+    expect(await sendMessage({ type: 'SOLID_GET_PENDING_LOGIN', loginId }, PAGE)).toBeNull();
+    const decision = { type: 'SOLID_LOGIN_DECISION', loginId, approved: true };
+    expect((await sendMessage(decision, PAGE)).error).toMatch(/extension window/);
+    expect(await sendMessage({ ...decision, approved: false }, PROFILE_OWNER)).toEqual({
+      ok: true,
+    });
+    expect((await pending).error).toBe('Sign-in was cancelled.');
+    expect((await sendMessage(decision, PROFILE_OWNER)).error).toMatch(/expired/);
+  });
+
+  it('gives the page one message for every failure and asks nothing of a cleartext address', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(true);
+    const failures: Array<() => Response> = [
+      () => new Response('missing', { status: 404 }),
+      () => new Response('broken', { status: 500 }),
+      () => new Response('<h1>router</h1>', { headers: { 'Content-Type': 'text/html' } }),
+    ];
+    const errors = [];
+    for (const [i, response] of failures.entries()) {
+      fetchImpl = async () => response();
+      const origin = `https://site${i}.example`;
+      errors.push((await login({ origin }, { origin, url: `${origin}/` })).error);
+    }
+    expect(shown).toHaveLength(3);
+    fetchCalls.length = 0;
+    for (const webId of [
+      'http://192.0.2.1/admin',
+      'file:///etc/hosts',
+      'https://pod.example@other.example/me',
+      5,
+    ])
+      errors.push((await login({ webId })).error);
+    expect(shown).toHaveLength(3);
+    expect(fetchCalls).toHaveLength(0);
+    expect(new Set(errors).size).toBe(1);
+    expect(errors[0]).toBe('Sign-in failed. Check the account address and try again.');
   });
 });
 
@@ -2382,8 +2572,14 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
       await held;
       return login.apply(this, args);
     });
+    answerLoginWindow(true);
     const relogin = sendMessage(
-      { type: 'SOLID_LOGIN', webId: a.session.webId, origin: 'https://relogin.example' },
+      {
+        type: 'SOLID_LOGIN',
+        webId: a.session.webId,
+        origin: 'https://relogin.example',
+        userActivated: true,
+      },
       { origin: 'https://relogin.example', url: 'https://relogin.example/app' },
     );
     await committing;

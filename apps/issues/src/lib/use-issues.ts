@@ -247,17 +247,19 @@ export function useIssues(
     process.env.NODE_ENV !== "production" &&
     typeof location !== "undefined" &&
     isLoopbackHostname(location.hostname);
+  const ownStorageKey = ownStorageUrls.join("\n");
   const announcer = useMemo(
     () =>
       creator
         ? new Announcer({
             actorWebId: creator,
             devLoopback,
+            ownStorageRoots: ownStorageKey ? ownStorageKey.split("\n") : [],
             onError: (message) => toast.error(message),
             fetch: (input, init) => globalThis.fetch(input, init),
           })
         : null,
-    [creator, devLoopback],
+    [creator, devLoopback, ownStorageKey],
   );
 
   // Stable announce-assignment seam for mutation paths that write OUTSIDE the wired
@@ -343,7 +345,6 @@ export function useIssues(
 
   // Stable join of the own-storage roots so the live-sync effect doesn't re-run
   // (and re-subscribe) when the caller passes a fresh array of the same values.
-  const ownStorageKey = ownStorageUrls.join("\n");
   // Content edits keep the same topic set; membership changes add/remove topics.
   const issueUrlsKey = JSON.stringify([...new Set(issues.map((issue) => issue.url))].sort());
   const liveSyncs = useRef(new Map<string, ReturnType<typeof watchContainer>>());

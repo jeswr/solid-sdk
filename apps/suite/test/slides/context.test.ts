@@ -3,6 +3,12 @@
 // AUTHORED-BY Claude Opus 5.5
 import { type DeckRepository, newDeck } from "@jeswr/solid-slides";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  allowDeviceWrites,
+  discardUnsavedKeys,
+  purgeDeviceKeys,
+} from "../../src/lib/session/device-storage";
+import { closeOpenCopies } from "../../src/lib/session/open-copies";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import { act, h, mount } from "../drive-ui-dom";
 
@@ -180,6 +186,18 @@ it("lists broken files beside the decks, and flushes hidden tabs without a teard
   visibility.mockRestore();
   await view.unmount();
 });
+it("saves edits before the account signs out", async () => {
+  const repo = repository();
+  fixtures.connect.mockResolvedValue(repo);
+  const view = await mount(node());
+  await act(async () => {
+    current.store.add(newDeck("Leaving soon"));
+  });
+  await act(() => closeOpenCopies(session.webId));
+  expect(repo.create).toHaveBeenCalledOnce();
+  expect(current.store.getSnapshot().pending).toBe(0);
+  await view.unmount();
+});
 it("keeps another window's crash-recovery drafts when this window saves its own", async () => {
   const repo = repository();
   fixtures.connect.mockResolvedValue(repo);
@@ -275,4 +293,51 @@ it("holds the draft lock after closing until the last save settles", async () =>
   });
   await vi.waitFor(() => expect(held.size).toBe(0));
   Reflect.deleteProperty(navigator, "locks");
+});
+
+it.each([
+  ["keeps the draft of a save that fails after a switch", false],
+  ["does not store the draft of a save that fails after the drafts were discarded", true],
+])("%s", async (_name, discarded) => {
+  const repo = repository();
+  let fail = (_error: Error) => {};
+  vi.mocked(repo.save).mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  fixtures.connect.mockResolvedValue(repo);
+  localStorage.setItem(
+    key,
+    JSON.stringify([
+      { url: "https://pod.example/slides/old.ttl", etag: '"1"', deck: newDeck("Stored") },
+    ]),
+  );
+  const view = await mount(node());
+  await act(async () => {
+    current.store.edit("https://pod.example/slides/old.ttl", newDeck("Unsaved plan"));
+  });
+  const drafts = () =>
+    Object.keys(localStorage)
+      .filter((name) => name.startsWith(key))
+      .map((name) => localStorage.getItem(name))
+      .join("");
+  expect(drafts()).toContain("Unsaved plan");
+  const account = { id: "a", ...session, kind: "demo" as const };
+  // Sign-out alone keeps the draft.
+  purgeDeviceKeys(account);
+  expect(drafts()).toContain("Unsaved plan");
+  if (discarded) {
+    discardUnsavedKeys(account.webId);
+    expect(drafts()).toBe("");
+  }
+  await view.unmount();
+  await act(async () => {
+    fail(new Error("Sign in to continue"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  allowDeviceWrites(account);
+  if (discarded) expect(drafts()).toBe("");
+  else expect(drafts()).toContain("Unsaved plan");
 });

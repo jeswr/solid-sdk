@@ -254,8 +254,12 @@ export function deleteTasks(
       },
       { concurrency: 4 },
     );
+    const repair = refreshed ? [] : tasks.cache.projectsToRepair();
     const description = [
       options.description?.(),
+      repair.length
+        ? `Repair ${new Intl.ListFormat("en").format(repair)} first: ${repair.length === 1 ? "its task folder was" : "their task folders were"} changed`
+        : "",
       skipped.size ? `Kept ${skipped.size} changed ${skipped.size === 1 ? "task" : "tasks"}` : "",
       result.failed.length
         ? `Failed: ${result.failed.map(({ item }) => item.view.title).join(", ")}`

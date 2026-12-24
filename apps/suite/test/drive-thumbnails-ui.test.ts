@@ -58,7 +58,7 @@ it("a picture that scrolls away and back before its turn is still drawn", async 
   const gate = deferred<void>();
   const readLimited = vi.fn(async () => {
     await gate.promise;
-    return new Blob(["x"]);
+    return new Blob(["x"], { type: "image/webp" });
   });
   const client = { readLimited } as unknown as DriveClient;
   await mount(cards(client, 5));
@@ -78,7 +78,7 @@ it("a picture that scrolls away and back before its turn is still drawn", async 
 
 it("a read that failed is tried again when the picture comes back on screen", async () => {
   const readLimited = vi.fn().mockRejectedValueOnce(new Error("offline"));
-  readLimited.mockResolvedValue(new Blob(["x"]));
+  readLimited.mockResolvedValue(new Blob(["x"], { type: "image/webp" }));
   const client = { readLimited } as unknown as DriveClient;
   await mount(cards(client, 1));
   await show("0.jpg", true);
@@ -89,7 +89,9 @@ it("a read that failed is tried again when the picture comes back on screen", as
 });
 
 it("pictures are freed when their account's client goes", async () => {
-  const client = { readLimited: vi.fn(async () => new Blob(["x"])) } as unknown as DriveClient;
+  const client = {
+    readLimited: vi.fn(async () => new Blob(["x"], { type: "image/webp" })),
+  } as unknown as DriveClient;
   await mount(cards(client, 2));
   await show("0.jpg", true);
   await show("1.jpg", true);
@@ -125,8 +127,10 @@ it("a drawing in SVG is kept as pixels, never as the SVG itself", async () => {
     new AbortController().signal,
   );
   expect(made).toMatchObject({ kind: "image", blob: { type: "image/webp" } });
-  // A small drawing is drawn large, and its address is let go.
+  // It is read from an address that is no page of this site.
+  expect(drawImage.mock.calls[0]?.[0].src).toMatch(/^data:image\/svg\+xml;base64,/);
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  // A small drawing is drawn large.
   expect(canvas.width).toBeGreaterThan(24);
   expect(drawImage).toHaveBeenCalledOnce();
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:1");
 });

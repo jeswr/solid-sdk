@@ -218,7 +218,7 @@ for (const keyboardOnly of [false, true]) {
       await test.step("folder sharing explains descendants and leaves Bob denied before a grant", async () => {
         const dialog = await openShare(page, folder, folderName, keyboardOnly);
         await expect(dialog.getByRole("note")).toContainText(
-          "Items inside that have their own sharing won't change. Open an item's sharing to change it.",
+          "Items inside that have their own sharing aren't shared with people you add here. Access given directly on an item stays. Open an item's sharing to change it.",
         );
         await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
         await expect(

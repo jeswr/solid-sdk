@@ -20,7 +20,12 @@ import {
   SharingRefreshError,
   type SharingSession,
 } from "../lib/sharing/adapter";
-import type { SharingPerson, SharingRole, SharingState } from "../lib/sharing/types";
+import type {
+  SharingPerson,
+  SharingRole,
+  SharingSelection,
+  SharingState,
+} from "../lib/sharing/types";
 
 type Scope = "folder" | "contents";
 const TITLES: Record<Scope, string> = { folder: "This folder", contents: "Items inside" };
@@ -46,6 +51,48 @@ const PUBLIC_WARNINGS: Record<Scope, string> = {
 
 const groupRoles = (groups: readonly GroupAccess[]) =>
   groups.map((group) => [group.id, group.role]).sort();
+export interface NarrowedAccess {
+  agent: { type: "webid" | "group"; id: string } | { type: "public" };
+  /** Some access is left. */
+  reduced: boolean;
+}
+const RANK: Record<SharingRole | "none", number> = {
+  none: 0,
+  viewer: 1,
+  commenter: 2,
+  editor: 3,
+  owner: 4,
+};
+/** What a snapshot or a selection gives on the items inside. */
+interface AccessInside {
+  readonly contents: SharingSelection;
+  readonly groups: { readonly contents: readonly GroupChoice[] };
+}
+/** Everyone whose access to the items inside is lower in `after` than it was in `before`. */
+export function narrowedContents(
+  before: ScopedSharingSnapshot,
+  after: AccessInside,
+): NarrowedAccess[] {
+  const lower = (
+    was: readonly { id: string; role: SharingRole }[],
+    now: readonly { id: string; role: SharingRole }[],
+    type: "webid" | "group",
+  ) =>
+    was.flatMap(({ id, role }) => {
+      const left = now.find((entry) => entry.id === id)?.role ?? "none";
+      return RANK[left] < RANK[role] ? [{ agent: { type, id }, reduced: left !== "none" }] : [];
+    });
+  const people = ({ contents }: AccessInside) =>
+    contents.people.map(({ webId, role }) => ({ id: webId, role }));
+  return [
+    ...lower(people(before), people(after), "webid"),
+    ...lower(before.groups.contents, after.groups.contents, "group"),
+    ...(RANK[after.contents.link] < RANK[before.contents.link]
+      ? [{ agent: { type: "public" as const }, reduced: after.contents.link !== "none" }]
+      : []),
+  ];
+}
+
 /** Whether both scopes give everyone the same access, so the ordinary dialog applies again. */
 export function scopesMatch(snapshot: ScopedSharingSnapshot): boolean {
   const roles = (state: SharingState, groups: readonly GroupAccess[]) =>
@@ -356,6 +403,7 @@ export function ScopedSharing({
   resource,
   disabledReason,
   onSaved,
+  onNarrowed,
   onMatched,
   onSavingChange,
 }: {
@@ -363,6 +411,11 @@ export function ScopedSharing({
   resource: string;
   disabledReason?: string | undefined;
   onSaved: () => void;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: access the items inside no longer get, or get less of.
+   * `unclear`: it isn't known whether the change was saved.
+   */
+  onNarrowed?: (narrowed: readonly NarrowedAccess[], unclear?: boolean) => void;
   /** Both scopes now match: the ordinary sharing dialog can take over and announce `message`. */
   onMatched: (message: string) => void;
   /** Lets the dialog keep every dismissal route closed while a save is in flight. */
@@ -439,6 +492,11 @@ export function ScopedSharing({
   ) => {
     if (!snapshot || saving || disabledReason) return;
     const started = generation.current;
+    // Reported even when this editor has moved on to another folder: the change was made.
+    const report = (after: AccessInside, unclear = false) => {
+      const narrowed = narrowedContents(snapshot, after);
+      if (narrowed.length) onNarrowed?.(narrowed, unclear);
+    };
     restore.current = focus;
     setSaving(true);
     onSavingChange(true);
@@ -446,10 +504,18 @@ export function ScopedSharing({
     setAnnouncement("");
     try {
       const { snapshot: fresh, changed } = await applyScopedSharing(session, snapshot, selection);
+      report(fresh);
       if (started !== generation.current) return;
       if (changed) onSaved();
       show(fresh, changed ? "Sharing saved" : "Sharing already up to date");
     } catch (reason) {
+      if (reason instanceof ScopedSharingIncompleteError) report(reason.snapshot);
+      else if (reason instanceof SharingRefreshError)
+        // The access couldn't be read back: go by what was chosen.
+        report(
+          { contents: selection.contents, groups: selection.groups ?? snapshot.groups },
+          !reason.committed,
+        );
       if (started !== generation.current) return;
       setError(reason instanceof Error ? reason.message : "Couldn't save sharing");
       if (reason instanceof ScopedSharingIncompleteError) {

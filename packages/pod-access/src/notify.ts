@@ -46,8 +46,14 @@ export {
 /** A reusable activity template. Supply the authenticated sender's WebID as actor at delivery. */
 export type NotificationDraft = Omit<NotifyActivity, "actor">;
 
-/** Create one notifier per authenticated session, with a ten-minute recipient inbox cache. */
-export function createNotify(options: NotifyOptions): Notify {
+/** `ownStorageRoots` must be stated, so no notifier posts into its sender's own pod by omission. */
+export type CreateNotifyOptions = NotifyOptions & Required<Pick<NotifyOptions, "ownStorageRoots">>;
+
+/**
+ * Create one notifier per authenticated session, with a ten-minute recipient inbox cache. A
+ * recipient's inbox inside `ownStorageRoots`, the sender's own storage, is refused.
+ */
+export function createNotify(options: CreateNotifyOptions): Notify {
   return createNotifyClient(options);
 }
 

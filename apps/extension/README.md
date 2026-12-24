@@ -165,7 +165,20 @@ The worker API accepts the following messages **only from browser-attested exten
 | `SOLID_PROFILE_REMOVE` | `profileId` |
 | `SOLID_PROFILE_SET_DEFAULT` | `profileId` |
 
-A successful legacy `SOLID_LOGIN` selects the logged-in profile as default. Re-login updates
+A successful `SOLID_LOGIN` from the popup or side panel selects the logged-in profile as default.
+`window.solid.login()` from a page never changes an existing default: it needs a user action, is
+limited to three requests per site per minute, and first opens an extension window
+(`src/login/`) naming the site and the full account address. Nothing is fetched until the user
+continues, and the page gets the same message for every later failure. Account addresses and
+provider endpoints must use `https:` (or loopback `http:`). An account is stored only when the
+ID token is signed with a key published by the provider listed in the account's profile, is current,
+and names this client, this sign-in's nonce and the requested account.
+The provider's answer must also name that provider in `iss` (RFC 9207) before its code is sent to
+the token endpoint. An answer with another `iss` is always refused, and one without `iss` is refused
+unless the issuer is on the built-in list in `src/background/core/authorization-response.ts`. That
+list is empty: Community Solid Server, and Node Solid Server with `@solid/oidc-op` 0.12.1 or later,
+send `iss`; no provider has been confirmed to need an entry. Each sign-in request gets 15 seconds
+to finish, and sign-ins don't wait for each other. Re-login updates
 only the same WebID. Removing the default selects the oldest survivor; an empty store has no
 default. Per-origin bindings and the consent profile picker are implemented. `requestAccess`
 requires a click, opens extension-owned consent, and shows the selected profile's pinned class targets.
@@ -252,7 +265,8 @@ document.querySelector('#share-contacts').addEventListener('click', async () => 
 ```
 
 - **`requestAccess`** opens a consent window in extension chrome showing the verified app
-  origin, profile picker, classes, modes, purpose, expiry, and resolved targets. It requires transient user
+  origin, profile picker with account addresses, classes, modes, the site's stated purpose (one
+  line, at most 200 characters), expiry, and resolved targets. It requires transient user
   activation and is limited to three admitted requests per origin per minute (best-effort
   in-memory throttle, reset on worker restart). At least one valid HTTP(S) class IRI and
   recognized mode are required. `duration` is optional in the TypeScript shape but mandatory

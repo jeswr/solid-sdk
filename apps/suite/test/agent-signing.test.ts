@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { issueApproval, verifyApproval } from "@jeswr/agent-mandate/approval";
 import { issueControlStatement } from "@jeswr/agent-mandate/control";
+import { STANDING_EXPIRY } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -906,49 +908,53 @@ describe("approval key revocation", () => {
       await createWebIdKeyResolver({ fetch: session.fetch }).isControlledBy(old, DEMO_WEBID),
     ).toBe(true);
   });
-  it("refuses while the key has a binding change that both allows and limits the agent", async () => {
+  // A limit no longer expires, so refusing until it does would keep a lost key for ever.
+  it("re-signs only the limiting part of a change that both allows and limits the agent", async () => {
     const { session, client, old } = await twoDevices();
+    const device = localStorage.getItem(PREF) as string;
     localStorage.setItem(PREF, old);
-    const signer = createAgentSigner(session, client, () => now);
-    const mixed = await signer.signControl("SetBindingState", {
-      target: `${DEMO_ROOT}agent/accounts/gmail.ttl`,
-      binding: "gmail",
-      bindingState: "connected",
+    const mixed = await createAgentSigner(session, client, () => now).signControl(
+      "SetBindingState",
+      {
+        target: `${DEMO_ROOT}agent/accounts/gmail.ttl`,
+        binding: "gmail",
+        bindingState: "connected",
+        restrictions: { send: false, read: true },
+      },
+    );
+    localStorage.setItem(PREF, device);
+    expect(await revocationImpact(client, session, old, now)).toMatchObject({
+      statements: 5,
+      lapsing: 3,
+    });
+    // A year on, only the limits still count. They are re-signed even though this one expired.
+    const later = new Date(Date.parse(mixed.expires) + 1000);
+    expect(await revokeApprovalKey(client, session, old, () => later)).toEqual({ resigned: 3 });
+    const kept = await verified(client, session, client.paths.control, later);
+    const copy = kept.find((c) => c.id.startsWith(`${mixed.id.replace(/\.trig$/, "")}.resigned-`));
+    expect(copy).toMatchObject({
+      createdAt: mixed.createdAt,
+      expires: STANDING_EXPIRY,
       restrictions: { send: false },
     });
-    // Back to the device key, which stays.
-    const device = (await listApprovalKeys(session)).find((k) => k.id !== old)?.id as string;
-    localStorage.setItem(PREF, device);
-    await expect(revocationImpact(client, session, old, now)).rejects.toThrow(
-      /after that change expires/,
-    );
-    await expect(revokeApprovalKey(client, session, old, () => now)).rejects.toThrow(
-      /after that change expires/,
-    );
-    expect(
-      await createWebIdKeyResolver({ fetch: session.fetch }).isControlledBy(old, DEMO_WEBID),
-    ).toBe(true);
-    // Once it expires (with the other one-day binding changes), revocation goes ahead.
-    const after = new Date(Date.parse(mixed.expires) + 1000);
-    await expect(revocationImpact(client, session, old, after)).resolves.toEqual({
-      statements: 2,
-      lapsing: 1,
-      permissions: false,
-    });
-    // Disabling an account while turning an action on is mixed too.
-    localStorage.setItem(PREF, old);
-    await signer.signControl("SetBindingState", {
-      target: `${DEMO_ROOT}agent/accounts/gmail.ttl`,
-      binding: "gmail",
-      bindingState: "disabled",
-      restrictions: { send: true },
-    });
-    localStorage.setItem(PREF, device);
-    await expect(revocationImpact(client, session, old, now)).rejects.toThrow(
-      /after that change expires/,
-    );
+    expect(copy).not.toHaveProperty("bindingState");
   });
 
+  it("re-signs a limit from a device whose clock is ahead, and no other change dated ahead", async () => {
+    const { session, client, old } = await twoDevices();
+    const device = localStorage.getItem(PREF) as string;
+    localStorage.setItem(PREF, old);
+    const ahead = createAgentSigner(session, client, () => new Date(now.getTime() + 86_400_000));
+    const account = { target: `${DEMO_ROOT}agent/accounts/gmail.ttl`, binding: "gmail" };
+    await ahead.signControl("SetBindingState", { ...account, restrictions: { draft: false } });
+    await ahead.signControl("SetBindingState", { ...account, restrictions: { draft: true } });
+    await ahead.signControl("Halt");
+    localStorage.setItem(PREF, device);
+    expect(await revocationImpact(client, session, old, now)).toMatchObject({
+      statements: 5,
+      lapsing: 2,
+    });
+  });
   it("keeps the key when a control can't be read or its key check can't finish", async () => {
     const { session, client, old, halt, pod } = await twoDevices();
     await client.create(`${client.paths.control}broken.trig`, "not trig", "application/trig");

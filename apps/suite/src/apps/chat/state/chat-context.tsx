@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { appFolderFetch } from "@/lib/app-folder";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
@@ -85,17 +86,22 @@ const Context = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ session, children }: { session: ChatSession; children: ReactNode }) {
   const publicFetch = useMemo(() => publicFetchOf(session), [session]);
   const notify = canNotify(session);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new display name keeps the transport.
+  const folderFetch = useMemo(
+    () => appFolderFetch(session, "chat"),
+    [session.fetch, session.storageUrl, session.webId, session.mode],
+  );
   const client = useMemo(
     () =>
       new ChatClient(
-        session.fetch,
+        folderFetch,
         session.storageUrl,
         session.webId,
         publicFetch,
         session.displayName,
         notify,
       ),
-    [session.fetch, session.storageUrl, session.webId, publicFetch, session.displayName, notify],
+    [folderFetch, session.storageUrl, session.webId, publicFetch, session.displayName, notify],
   );
   const [revision, setRevision] = useState(0);
   const local = useMemo(() => new ChatLocalState(session.webId), [session.webId]);

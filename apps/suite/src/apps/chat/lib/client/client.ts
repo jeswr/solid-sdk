@@ -775,6 +775,7 @@ export class ChatClient {
         this.webId,
         room,
         this.resolvedNames.get(this.webId) ?? this.webId,
+        this.storageUrl,
         signal,
       ),
     };
