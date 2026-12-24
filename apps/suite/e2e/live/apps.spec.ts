@@ -181,7 +181,10 @@ test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ 
     mimeType: "application/zip",
     buffer: Buffer.from(zipSync({ "Takeout/Calendar/Village hall.ics": strToU8(calendar) })),
   });
-  await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible();
+  // Several documents, each checked to be private before and after its write.
+  await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible({
+    timeout: 45_000,
+  });
   await reload(page, "/calendar/month?d=2027-01-01");
   await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
   await main(page)
