@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 /**
  * Global search results (02-suite-shell §5). The query and scope come from the
@@ -7,7 +8,7 @@
 import { type AppSlug, EmptyState, suiteApps } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import type { SearchResult } from "@/shell/lib/search-results";
+import type { SearchCoverage, SearchResult } from "@/shell/lib/search-results";
 import { runSearch } from "@/shell/lib/search-run";
 import { SearchResultsView } from "@/shell/search/results-view";
 import { useShellSearchSource } from "@/shell/search/search-context";
@@ -25,11 +26,13 @@ function SearchPage() {
   const scope = scopeOf(params.get("scope"));
   const { active } = useAccounts();
   const source = useShellSearchSource();
-  const [state, setState] = useState<{
-    results: readonly SearchResult[];
-    loading: boolean;
-    error?: "unknown";
-  }>({ results: [], loading: false });
+  const [state, setState] = useState<
+    {
+      results: readonly SearchResult[];
+      loading: boolean;
+      error?: "unknown";
+    } & SearchCoverage
+  >({ results: [], loading: false });
   const [attempt, setAttempt] = useState(0);
   const shownSource = useRef(source);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt re-runs the search on Retry
@@ -43,21 +46,17 @@ function SearchPage() {
     const same = shownSource.current === source;
     shownSource.current = source;
     setState((current) => ({ results: same ? current.results : [], loading: true }));
-    void runSearch(
-      source,
-      query,
-      { ...(scope ? { scope } : {}), signal: controller.signal },
-      (outcome) =>
-        setState(
-          outcome.kind === "results"
-            ? { results: outcome.results, loading: false }
-            : { results: [], loading: false, error: "unknown" },
-        ),
+    void runSearch(source, query, { signal: controller.signal }, ({ kind, ...outcome }) =>
+      setState(
+        "results" in outcome
+          ? { ...outcome, loading: false }
+          : { results: [], loading: false, error: "unknown" },
+      ),
     );
     return () => controller.abort();
-  }, [query, scope, source, attempt]);
+  }, [query, source, attempt]);
   return (
-    <SuiteShell app={scope ?? "home"} sidebar={null} pageTitle="Search">
+    <SuiteShell app="home" sidebar={null} pageTitle="Search" searchQuery={query}>
       {!query ? (
         <EmptyState
           title="Search your suite"
@@ -68,6 +67,14 @@ function SearchPage() {
           query={query}
           results={state.results}
           loading={state.loading}
+          {...(state.indexing ? { indexing: true } : {})}
+          {...(state.partial ? { partial: true } : {})}
+          {...(scope ? { app: scope } : {})}
+          onAppChange={(app) =>
+            router.replace(
+              `/search?${new URLSearchParams({ q: query, ...(app ? { scope: app } : {}) })}`,
+            )
+          }
           {...(state.error ? { error: state.error } : {})}
           onRetry={() => setAttempt((value) => value + 1)}
           {...(active ? { accountId: active.webId } : {})}

@@ -45,3 +45,6 @@
     margin-left: auto;
   }
 }
+.shared-content:focus {
+  outline: none;
+}

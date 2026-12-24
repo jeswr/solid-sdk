@@ -3,6 +3,8 @@
 
 import { readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import { GROUPS_UNVERIFIED, type GroupDirectory, type UnverifiedFolder } from "@jeswr/suite-groups";
+import { PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
+import { type ComponentProps, useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -15,7 +17,11 @@ import {
 import { groupDirectory } from "../src/shell/groups/client";
 import { familySpaces } from "../src/shell/groups/family-spaces";
 import { foreignFiles, removeForeignFile } from "../src/shell/groups/foreign-files";
-import { GroupRemovalContext, GroupSharing } from "../src/shell/groups/group-sharing";
+import {
+  GroupRemovalContext,
+  GroupSharing,
+  type GroupSharingHandle,
+} from "../src/shell/groups/group-sharing";
 import { GroupsSettings } from "../src/shell/groups/groups-settings";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
@@ -38,6 +44,52 @@ vi.mock("@jeswr/pod-access/roles", () => ({
   removeCopiedGrants: vi.fn(),
 }));
 afterEach(cleanup);
+/** The share dialog's half of group sharing: one picker, one role and one button drive it. */
+function GroupSharingHost(props: ComponentProps<typeof GroupSharing>) {
+  const handle = useRef<GroupSharingHandle>(null);
+  const [groups, setGroups] = useState<SharingPerson[]>([]);
+  const [selected, setSelected] = useState<SharingPerson[]>([]);
+  const [query, setQuery] = useState("");
+  const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  return (
+    <>
+      <fieldset disabled={!groups.length}>
+        <PeoplePicker
+          label="Add groups"
+          contacts={{ people: groups, state: { kind: "ready" } }}
+          value={selected}
+          onChange={setSelected}
+          query={query}
+          onQueryChange={setQuery}
+          useProfile={() => ({ loading: false })}
+        />
+        <label>
+          Group role
+          <select
+            value={role}
+            onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
+          >
+            <option value="viewer">Viewer</option>
+            <option value="editor">Editor</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={!selected.length}
+          onClick={() =>
+            void handle.current?.share(
+              selected.map((group) => group.webId),
+              role,
+            )
+          }
+        >
+          Share with group
+        </button>
+      </fieldset>
+      <GroupSharing {...props} ref={handle} onChoices={setGroups} />
+    </>
+  );
+}
 const root = "https://pod.example/";
 const session = { webId: `${root}profile#me`, storageUrl: root, fetch: vi.fn() };
 const account = { id: "demo", name: "Alice", webId: session.webId, storageUrl: root, kind: "demo" };
@@ -463,7 +515,7 @@ it("shows why ACP group sharing is unavailable", async () => {
   vi.mocked(groupDirectory).mockRejectedValueOnce(
     new Error("Group sharing is available on WAC pods only. ACP is unsupported."),
   );
-  render(<GroupSharing session={session} url={`${root}drive/file.txt`} />);
+  render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
   expect(await screen.findByText(/Group sharing is available on WAC pods only/)).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "Share with group" }) as HTMLButtonElement).disabled,
@@ -471,7 +523,7 @@ it("shows why ACP group sharing is unavailable", async () => {
 });
 it("lists group names and member counts in the recipient picker", async () => {
   setup();
-  render(<GroupSharing session={session} url={`${root}drive/file.txt`} />);
+  render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
   const input = screen.getByRole("combobox", { name: "Add groups" });
   await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
   fireEvent.focus(input);
@@ -482,7 +534,7 @@ it("lists group names and member counts in the recipient picker", async () => {
 it("shares a multi-resource item through one library operation", async () => {
   const directory = setup();
   const targets = [`${root}tracker.ttl`, `${root}tasks/`];
-  render(<GroupSharing session={session} url={targets[0] as string} targets={targets} />);
+  render(<GroupSharingHost session={session} url={targets[0] as string} targets={targets} />);
   const input = screen.getByRole("combobox", { name: "Add groups" });
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
@@ -559,7 +611,7 @@ it("refreshes group grants after a failed sharing write and reports the partial 
   const directory = setup();
   directory.share.mockRejectedValueOnce(new Error("Denied"));
   const onSaved = vi.fn();
-  render(<GroupSharing session={session} url={`${root}drive/file.txt`} onSaved={onSaved} />);
+  render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} onSaved={onSaved} />);
   const input = screen.getByRole("combobox", { name: "Add groups" });
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Family" } });
@@ -692,7 +744,9 @@ it("keeps the dialog's hold past unmount until the group write settles (sst-5446
   );
   const release = vi.fn();
   const hold = vi.fn(() => release);
-  const view = render(<GroupSharing session={session} url={`${root}drive/file.txt`} hold={hold} />);
+  const view = render(
+    <GroupSharingHost session={session} url={`${root}drive/file.txt`} hold={hold} />,
+  );
   await pickFamily();
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
   await waitFor(() => expect(directory.share).toHaveBeenCalledTimes(1));
@@ -771,7 +825,7 @@ it("aborts a group share that times out, releases the hold and refreshes the hos
   const release = vi.fn();
   const onSaved = vi.fn();
   render(
-    <GroupSharing
+    <GroupSharingHost
       session={session}
       url={`${root}drive/file.txt`}
       hold={() => release}
@@ -798,7 +852,7 @@ it("aborts a group share when the dialog unmounts and refreshes the host once it
   const release = vi.fn();
   const onSaved = vi.fn();
   const view = render(
-    <GroupSharing
+    <GroupSharingHost
       session={session}
       url={`${root}drive/file.txt`}
       hold={() => release}
@@ -844,7 +898,7 @@ it("lets a group removal in flight finish after the dialog unmounts (M4)", async
   const release = vi.fn();
   const onSaved = vi.fn();
   const view = render(
-    <GroupSharing session={session} url={target} hold={() => release} onSaved={onSaved} />,
+    <GroupSharingHost session={session} url={target} hold={() => release} onSaved={onSaved} />,
   );
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
@@ -865,7 +919,7 @@ it("lets a group removal in flight finish after the dialog unmounts (M4)", async
 it("shares as Editor and reports members who could not be notified", async () => {
   const directory = setup();
   directory.share.mockResolvedValueOnce([{ delivered: false }] as never);
-  render(<GroupSharing session={session} url={`${root}drive/file.txt`} />);
+  render(<GroupSharingHost session={session} url={`${root}drive/file.txt`} />);
   await pickFamily();
   fireEvent.change(screen.getByLabelText("Group role"), { target: { value: "editor" } });
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
@@ -876,4 +930,44 @@ it("shares as Editor and reports members who could not be notified", async () =>
     "editor",
     { signal: expect.any(AbortSignal) },
   );
+});
+
+it("offers a group again while it has access to only part of the item", async () => {
+  setup();
+  const family = `${root}groups/family.ttl#this`;
+  const other = "https://other.example/groups/a.ttl#this";
+  const targets = [`${root}tracker.ttl`, `${root}tasks/`];
+  const held = new Set([targets[0]]);
+  vi.mocked(readGrants).mockImplementation(async (url) => ({
+    url,
+    version: "test" as never,
+    grants: (held.has(url) ? [family, other] : []).map((id) => ({
+      agent: { type: "group" as const, id },
+      role: "viewer" as const,
+      inherited: false,
+      source: url,
+    })),
+  }));
+  const onChoices = vi.fn();
+  const view = render(
+    <GroupSharing
+      session={session}
+      url={targets[0] as string}
+      targets={targets}
+      onChoices={onChoices}
+    />,
+  );
+  const named = { webId: family, displayName: "Family · 1 members" };
+  await waitFor(() => expect(onChoices).toHaveBeenLastCalledWith([named], [{ webId: other }]));
+  view.unmount();
+  held.add(targets[1]);
+  render(
+    <GroupSharing
+      session={session}
+      url={targets[0] as string}
+      targets={targets}
+      onChoices={onChoices}
+    />,
+  );
+  await waitFor(() => expect(onChoices).toHaveBeenLastCalledWith([], [named, { webId: other }]));
 });

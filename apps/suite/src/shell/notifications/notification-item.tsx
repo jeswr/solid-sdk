@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import {
   type AccessDecision,
   type NotificationKind,
@@ -29,6 +30,7 @@ import {
   UNDATED,
 } from "../lib/notifications-model";
 import { useDisplayPreferences } from "../settings/display";
+import { ShellLink } from "../shell-link";
 import styles from "./notifications.module.css";
 
 const icons = {
@@ -47,6 +49,8 @@ export interface NotificationItemProps {
   onDismiss: (id: string) => void;
   onDecide: (id: string, decision: AccessDecision) => Promise<void>;
   onOpenSync?: (() => void) | undefined;
+  /** The person followed the notification's link, so a popover can close. */
+  onOpen?: (() => void) | undefined;
 }
 /** Shared by the shell tray, notification history and the Permissions requests inbox. */
 export function NotificationItem({
@@ -55,7 +59,9 @@ export function NotificationItem({
   onDismiss,
   onDecide,
   onOpenSync,
+  onOpen,
 }: NotificationItemProps) {
+  const dates = useDateFormat();
   const caps = useCapabilities();
   const { accountIds } = useDisplayPreferences();
   const id = useId();
@@ -66,6 +72,7 @@ export function NotificationItem({
   const lastDecision = useRef<AccessDecision>({ approve: false });
   const submitting = useRef(false);
   const Icon = icons[item.kind];
+  const href = item.kind === "storage" ? "/settings/storage" : item.href;
   const decide = async (decision: AccessDecision) => {
     if (submitting.current) return;
     submitting.current = true;
@@ -122,12 +129,7 @@ export function NotificationItem({
         )}
         {item.createdAt.getTime() !== UNDATED && (
           <time className={styles.muted} dateTime={item.createdAt.toISOString()}>
-            {new Intl.DateTimeFormat(undefined, {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            }).format(item.createdAt)}
+            {dates.formatAge(item.createdAt)}
           </time>
         )}
         {item.request?.purpose && <p className={styles.muted}>{item.request.purpose}</p>}
@@ -213,22 +215,14 @@ export function NotificationItem({
           >
             Open sync details
           </Button>
-        ) : item.kind === "system" ? (
-          <Button
-            variant="outline"
+        ) : href ? (
+          <ShellLink
+            className={styles.open}
+            href={href}
             onClick={() => {
               markRead();
-              window.location.reload();
+              onOpen?.();
             }}
-          >
-            Reload
-          </Button>
-        ) : (
-          <a
-            className={styles.open}
-            href={item.kind === "storage" ? "/settings/storage" : (item.href ?? "/notifications")}
-            rel="noopener noreferrer"
-            onClick={markRead}
           >
             {item.kind === "storage"
               ? "Manage storage"
@@ -236,8 +230,8 @@ export function NotificationItem({
                 ? "Review request"
                 : "Open"}
             <span className="suite-sr-only"> {item.request?.resourceName ?? item.title}</span>
-          </a>
-        )}
+          </ShellLink>
+        ) : null}
       </div>
       <IconButton
         variant="ghost"

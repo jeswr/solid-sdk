@@ -378,7 +378,7 @@ export function DataTable<T>({
               {showSelectionCheckboxes && (
                 <th scope="col">
                   <SelectionCheckbox
-                    label="Select all visible files"
+                    label="Select all"
                     checked={allSelected}
                     mixed={someSelected && !allSelected}
                     onClick={() => selection.toggleAll(keys)}

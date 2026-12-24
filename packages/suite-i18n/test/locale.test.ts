@@ -1,6 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it } from "vitest";
-import { createFormatters, createSuiteI18n, dir, negotiateLocale } from "../src/index.js";
+import {
+  createFormatters,
+  createSuiteI18n,
+  dir,
+  negotiateLocale,
+  resolveDateLocale,
+} from "../src/index.js";
 
 describe("negotiation and direction", () => {
   it.each([
@@ -71,5 +77,24 @@ describe("Intl helpers", () => {
       new Intl.ListFormat(locale, { type: "disjunction" }).format(["A", "B"]),
     );
     expect(createSuiteI18n(locale).number(1234)).toBe(f.number(1234));
+  });
+});
+describe("the locale for dates and times", () => {
+  it.each([
+    ["en", ["fr-FR", "en-GB", "en-US"], undefined, "en-GB"],
+    ["en", ["bad_tag", "en-GB"], "h12", "en-GB-u-hc-h12"],
+    ["fr", ["en-GB"], undefined, "fr"],
+    ["ar", undefined, "h23", "ar-u-hc-h23"],
+    ["bad_tag", [], undefined, "en"],
+  ] as const)("%s with browser languages %j and clock %s gives %s", (locale, languages, clock, tag) =>
+    expect(resolveDateLocale(locale, languages, clock)).toBe(tag));
+  it("applies to dates and times but not to words", () => {
+    const i18n = createSuiteI18n("fr");
+    expect(i18n.dateLocale).toBe("fr");
+    const f = createFormatters("fr", "en-GB-u-hc-h12");
+    const date = new Date("2026-12-24T14:05:00Z");
+    expect(f.time(date, { timeZone: "UTC" })).toMatch(/^2:05\spm$/u);
+    expect(f.date(date, { timeZone: "UTC" })).toBe("24/12/2026");
+    expect(f.relativeTime(-1, "day", { numeric: "auto" })).toBe("hier");
   });
 });

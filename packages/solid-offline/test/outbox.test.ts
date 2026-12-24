@@ -238,10 +238,11 @@ describe('conflict resolution', () => {
     await expect(outbox.resolve(record.id, 'mine')).rejects.toMatchObject({ status: 412 });
     expect(outbox.conflicts()).toHaveLength(1);
     await outbox.resolve(record.id, 'mine');
-    expect(head).toHaveBeenCalledWith(url, { revalidate: true });
+    expect(head).toHaveBeenCalledWith(url, { revalidate: true, signal: expect.any(AbortSignal) });
     expect(write).toHaveBeenLastCalledWith(url, new TextEncoder().encode('local'), {
       contentType: 'application/octet-stream',
       ifMatch: '"latest"',
+      signal: expect.any(AbortSignal),
     });
     expect(outbox.pending()).toEqual([]);
   });
@@ -384,7 +385,10 @@ describe('conflict resolution', () => {
       ReturnType<StorageClient['head']>
     >);
     await outbox.resolve(id, 'mine');
-    expect(remove).toHaveBeenLastCalledWith(url, { ifMatch: '"latest"' });
+    expect(remove).toHaveBeenLastCalledWith(url, {
+      ifMatch: '"latest"',
+      signal: expect.any(AbortSignal),
+    });
   });
 });
 
@@ -727,7 +731,11 @@ describe('queued RDF serialization', () => {
       contentType: 'application/ld+json',
       offline: 'queue',
     });
-    expect(rdf).toHaveBeenCalledWith(url, [], { ifMatch: '*', contentType: 'application/ld+json' });
+    expect(rdf).toHaveBeenCalledWith(url, [], {
+      ifMatch: '*',
+      contentType: 'application/ld+json',
+      signal: expect.any(AbortSignal),
+    });
     expect(
       new TextDecoder().decode(
         (await outbox.localBody(outbox.pending()[0]?.id as string)) as Uint8Array,

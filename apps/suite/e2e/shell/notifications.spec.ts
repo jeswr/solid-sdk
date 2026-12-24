@@ -47,7 +47,7 @@ async function open(page: Page) {
   else await expect(page.getByRole("dialog", { name: "Notifications", exact: true })).toBeVisible();
 }
 
-test("demo tray groups notifications, approves Editor, marks read and dismisses all", async ({
+test("demo tray groups notifications, links to a request, marks read and dismisses all", async ({
   page,
 }, info) => {
   await demo(page);
@@ -55,13 +55,12 @@ test("demo tray groups notifications, approves Editor, marks read and dismisses 
   await expect(page.getByRole("region", { name: "Today", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Earlier", exact: true })).toBeVisible();
   await capture(page, "populated", info.project.name);
-  const row = page.getByRole("listitem").filter({ hasText: "Rowan Vale requested access" });
-  await row.getByRole("combobox", { name: /^Role for / }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await expect(row.getByText("Not available on this storage", { exact: true })).toBeVisible();
-  await row.getByRole("button", { name: /^Approve access to / }).click();
-  await expect(row.getByRole("status")).toHaveText("Approved for Editor");
-  await capture(page, "approved", info.project.name);
+  const row = page.getByRole("listitem").filter({ hasText: "MaraCoach requested access" });
+  await expect(row.getByRole("link", { name: /^Review request/ })).toHaveAttribute(
+    "href",
+    /^\/permissions\/requests\?request=/,
+  );
+  await expect(row.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Mark all read", exact: true }).click();
   const bell = page
     .getByRole((page.viewportSize()?.width ?? 1280) < 768 ? "link" : "button", {
@@ -125,6 +124,8 @@ test("keyboard denial, notification shortcut and 320px reflow", async ({ page },
   await page.keyboard.press("g");
   await page.keyboard.press("n");
   await expect(page).toHaveURL(/\/notifications$/);
+  await page.goto("/dev/components/notifications-tray");
+  await page.getByRole("checkbox", { name: "Show list", exact: true }).check();
   await page.setViewportSize({ width: 320, height: 900 });
   const row = page.getByRole("listitem").filter({ hasText: "Rowan Vale requested access" });
   const deny = row.getByRole("button", { name: /^Deny access to / });

@@ -11,7 +11,7 @@ import { DataFactory } from "n3";
 import { classificationForType, classifySubject, hasProfileContactDetails } from "./classify";
 import { DiscoveryBudget, type DiscoveryBudgetOptions } from "./discovery-budget";
 import { type Classification, type DataCategory, DOMAINS, UNCATEGORISED } from "./domains";
-import { httpUrl, inStorage, primarySubject, subjectOf } from "./rdf";
+import { httpUrl, inStorage, isHidden, primarySubject, subjectOf } from "./rdf";
 import type { DiscoveryFailure, RegisteredLocation } from "./type-index";
 
 export interface DomainItem extends Classification {
@@ -359,12 +359,14 @@ export async function discoverDomainItems(
     } else queue.push({ url: documentUrl, container: false, files: false, parent: storage });
   }
 
+  /** An app's own dot file (never the profile, wherever that is kept). */
+  const hidden = (url: string) => isHidden(url, storage) && url !== (webId && resourceUrl(webId));
   const read = budget.readAhead(fetch);
   /** What the loop below will read next, as far as the queue is known. */
   function* upcoming(from: number) {
     for (const visit of queue.slice(from)) {
       const url = resourceUrl(visit.url);
-      if (seen.has(url) || !inStorage(visit.url, storage)) continue;
+      if (seen.has(url) || !inStorage(visit.url, storage) || hidden(url)) continue;
       if (visit.container || visit.files || !documents.has(url)) yield url;
     }
   }
@@ -381,6 +383,7 @@ export async function discoverDomainItems(
       });
       continue;
     }
+    if (hidden(url)) continue;
     try {
       const cached = documents.get(url);
       if (cached && !visit.container && !visit.files) {
@@ -405,6 +408,7 @@ export async function discoverDomainItems(
       if (isContainer) {
         listings.set(url, new Set(node.contains.map(resourceUrl)));
         for (const childUrl of node.contains) {
+          if (isHidden(childUrl, storage)) continue;
           const child = subjectOf(dataset, childUrl);
           const childContainer =
             childUrl.endsWith("/") ||

@@ -23,12 +23,17 @@ import { useOptionalUndo } from "../undo/provider";
 import { createNotificationsController, type NotificationsController } from "./controller";
 import { demoNotificationDate } from "./demo-digest";
 import { createDemoNotificationSource } from "./demo-source";
+import { storyNotifications } from "./demo-story";
 import { accountPreferences, showDesktopNotification } from "./desktop";
 import { immediateDesktopNotification, notifyImmediately } from "./digest";
 import type { StoredDigest } from "./digest-store";
 import { localNotificationSource } from "./local-store";
 import { createPodNotificationSource } from "./pod-source";
-import { createNotificationReadState } from "./read-state";
+import {
+  changesNotificationState,
+  createNotificationDismissals,
+  createNotificationReadState,
+} from "./read-state";
 import { createAccessRequestSource } from "./request-source";
 import { useDigest } from "./use-digest";
 
@@ -156,6 +161,7 @@ export function NotificationSessionProvider({
             });
         },
         createNotificationReadState(accountId),
+        createNotificationDismissals(accountId),
       ),
     [sources, decider, accountId],
   );
@@ -168,6 +174,13 @@ export function NotificationSessionProvider({
       controller.stop();
     };
   }, [controller, liveUpdates, sources]);
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (changesNotificationState(event, accountId)) controller.sync();
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [controller, accountId]);
   // Register polling first so a visibility wake cannot supersede the digest's fresh listing.
   const digest = useDigest(accountId, controller, saved, digestReady);
   return (
@@ -207,7 +220,9 @@ function AccountNotifications({
   const podSource = pod?.key === sessionKey ? pod.source : null;
   const requestSource = pod?.key === sessionKey ? pod.requests : undefined;
   const [synthetic] = useState(() =>
-    demo ? createDemoNotificationSource(demoNotificationDate(accountId), true) : undefined,
+    demo
+      ? createDemoNotificationSource(demoNotificationDate(accountId), true, storyNotifications)
+      : undefined,
   );
   const configuration = useMemo(() => {
     return {

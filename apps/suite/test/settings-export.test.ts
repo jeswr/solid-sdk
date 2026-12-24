@@ -104,6 +104,53 @@ describe("Settings Takeout", () => {
     await job.start();
     expect(job.snapshot().phase).toBe("error");
   });
+  it("leaves out files that aren't the person's own, unless they changed them meanwhile", async () => {
+    const { pod, urls, blob } = setup();
+    const sample = `${root}images/pixel.bin`;
+    const hello = `${root}notes/hello.txt`;
+    let samples = new Set([sample, hello]);
+    const job = createTakeoutJob(pod.fetch, root, urls, undefined, async () => samples);
+    await job.plan();
+    const files = () =>
+      job
+        .snapshot()
+        .plan?.resources.filter(({ kind }) => kind !== "container")
+        .map(({ url }) => url);
+    expect(files()).toEqual([]);
+    expect(job.snapshot().plan?.estimatedBytes).toBe(0);
+    // The person saves their own notes before starting the export.
+    samples = new Set([sample]);
+    await job.start();
+    expect(files()).toEqual([hello]);
+    expect(job.snapshot().plan?.estimatedBytes).toBe("hello takeout".length);
+    const archive = unzipSync(new Uint8Array(await (blob() as Blob).arrayBuffer()));
+    expect(Object.keys(archive)).toContain("pod/notes/hello.txt");
+    expect(Object.keys(archive)).not.toContain("pod/images/pixel.bin");
+    expect(job.snapshot().manifest?.entries.map(({ url }) => url)).not.toContain(sample);
+  });
+  it("leaves out documents that describe only omitted files", async () => {
+    const { pod, urls } = setup();
+    const linked: typeof globalThis.fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      const url = String(input);
+      if (!url.endsWith("pixel.bin") && !url.endsWith("hello.txt")) return response;
+      const headers = new Headers(response.headers);
+      headers.set("link", `<${url}.meta>; rel="describedby"`);
+      return new Response(response.body, { status: response.status, headers });
+    };
+    for (const name of ["images/pixel.bin", "notes/hello.txt"])
+      await pod.fetch(`${root}${name}.meta`, {
+        method: "PUT",
+        body: "",
+        headers: { "content-type": "text/turtle" },
+      });
+    const omitted = async () => new Set([`${root}images/pixel.bin`]);
+    const job = createTakeoutJob(linked, root, urls, undefined, omitted);
+    await job.plan();
+    const planned = job.snapshot().plan?.resources.map(({ url }) => url);
+    expect(planned).toContain(`${root}notes/hello.txt.meta`);
+    expect(planned).not.toContain(`${root}images/pixel.bin.meta`);
+  });
   it("names archives by UTC date and tolerates malformed encoded folder labels", () => {
     expect(exportFilename(new Date("2026-11-11T00:00:00Z"))).toBe("pod-export-2026-11-11.zip");
     expect(exportFilename()).toMatch(/^pod-export-\d{4}-\d{2}-\d{2}\.zip$/);

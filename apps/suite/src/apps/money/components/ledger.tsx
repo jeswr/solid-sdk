@@ -17,6 +17,7 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useCreateIntent } from "@/shell/create-intent";
 import { type AccountSummary, renameAccount } from "../lib/data/accounts";
 import { isTransfer, lastDayOf, shiftDays, shiftMonth } from "../lib/data/figures";
 import {
@@ -83,6 +84,14 @@ function useListed(count: number) {
 /** Every transaction, across accounts; the address can carry the filters. */
 export function TransactionsScreen() {
   const params = useSearchParams();
+  const add = useAddTransaction();
+  // The sheet belongs to the app, so it stays open when the request leaves the address.
+  useCreateIntent({
+    transaction: () => {
+      add();
+      return true;
+    },
+  });
   // A link here with other filters starts the view again.
   return <Transactions key={params.toString()} params={params} />;
 }

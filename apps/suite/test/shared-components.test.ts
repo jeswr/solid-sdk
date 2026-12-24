@@ -13,10 +13,18 @@ const state = vi.hoisted(() => ({
   remove: vi.fn(),
   restore: vi.fn(),
   refresh: vi.fn(),
+  session: { webId: "alice" } as { webId: string; mode?: string },
 }));
+const toast = vi.hoisted(() => vi.fn());
+const names = vi.hoisted(() => vi.fn(async () => "Bob Meadow"));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast,
+}));
+vi.mock("../src/lib/profile/display-name", () => ({ resolveDisplayName: names }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("app=docs") }));
 vi.mock("../src/apps/home/components/home-app", () => ({
-  useHomeSession: () => ({ webId: "alice" }),
+  useHomeSession: () => state.session,
 }));
 vi.mock("../src/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: string }) => h("h1", {}, children),
@@ -34,6 +42,9 @@ beforeEach(() => {
   state.failure = undefined;
   state.truncated = undefined;
   state.remove.mockReset();
+  state.session = { webId: "alice" };
+  toast.mockReset();
+  names.mockClear();
   state.items = Array.from(
     { length: 6 },
     (_, i): SharedItem => ({
@@ -53,9 +64,12 @@ afterEach(() => vi.restoreAllMocks());
 it("Home shows the latest five with real links and the shared page filters and removes", async () => {
   const card = await mount(h(SharedCard));
   expect(card.host.querySelectorAll("li")).toHaveLength(5);
-  expect(card.host.querySelector("li p")?.textContent).toMatch(/^bob\.example · /);
-  expect(card.host.textContent).toContain("from bob.example");
-  expect(card.host.textContent).toContain("They haven't been checked.");
+  expect(card.host.querySelector("li p")?.textContent).toMatch(
+    /^bob\.example shared a document · \d+ days? ago$/,
+  );
+  expect(card.host.textContent?.split("They haven't been checked.")).toHaveLength(2);
+  // On a real pod a sender is only a claim: nothing is fetched from its address.
+  expect(names).not.toHaveBeenCalled();
   expect(card.host.querySelector('a[href="/shared"]')?.textContent).toBe("View all shared items");
   await card.unmount();
   const view = await mount(h(SharedPage));
@@ -80,7 +94,7 @@ it("Home shows the latest five with real links and the shared page filters and r
       ?.click(),
   );
   expect(state.remove).toHaveBeenCalledWith(state.items[5]?.url);
-  expect(view.host.textContent).toContain("Removed Plan 5 from Shared with me");
+  expect(toast).toHaveBeenCalledWith("Removed Plan 5 from Shared with me", expect.anything());
   await view.unmount();
 });
 
@@ -95,25 +109,22 @@ it("moves focus after Remove, announces each removal and offers Undo for a local
     return true;
   });
   const view = await mount(h(SharedPage));
-  const status = () => view.host.querySelector('.shared-removed [role="status"]');
+  // The usual corner message announces each removal and holds Undo (cross-app finding 23).
+  const message = () => toast.mock.lastCall as [string, { action?: { onClick(): void } }];
   const removeButton = () =>
     [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Remove");
   await act(async () => removeButton()?.click());
   await view.render(h(SharedPage));
-  expect(status()?.textContent).toBe("Removed Plan 0 from Shared with me");
+  expect(message()[0]).toBe("Removed Plan 0 from Shared with me");
   // The row that took the removed one's place has focus, not the page body.
   expect(document.activeElement?.textContent).toBe("Plan 1");
-  const first = status()?.firstElementChild;
   await act(async () => removeButton()?.click());
   await view.render(h(SharedPage));
-  // A new node each time, so a screen reader announces a repeated message too.
-  expect(status()?.firstElementChild).not.toBe(first);
-  expect(status()?.textContent).toBe("Removed Plan 1 from Shared with me");
-  const undo = [...view.host.querySelectorAll("button")].find((b) => b.textContent === "Undo");
-  await act(async () => undo?.click());
+  expect(toast).toHaveBeenCalledTimes(2);
+  expect(message()[0]).toBe("Removed Plan 1 from Shared with me");
+  await act(async () => message()[1].action?.onClick());
   expect(state.restore).toHaveBeenCalledWith("https://bob.example/docs/1.ttl");
-  expect(status()?.textContent).toBe("Restored Plan 1");
-  // A Tasks project removal is not a hide: no Undo. The last row's removal focuses the status.
+  // A Tasks project removal is not a hide: no Undo. The last row's removal keeps focus in place.
   state.items = [state.items[0] as SharedItem];
   state.remove.mockImplementation(() => {
     removeFirst();
@@ -122,10 +133,9 @@ it("moves focus after Remove, announces each removal and offers Undo for a local
   await view.render(h(SharedPage));
   await act(async () => removeButton()?.click());
   await view.render(h(SharedPage));
-  expect([...view.host.querySelectorAll("button")].some((b) => b.textContent === "Undo")).toBe(
-    false,
-  );
-  expect(document.activeElement).toBe(status()?.parentElement);
+  expect(message()[1].action).toBeUndefined();
+  expect(document.activeElement?.className).toBe("shared-content");
+  expect(document.activeElement?.textContent).toContain("No shared items for these apps");
   await view.unmount();
 });
 
@@ -234,9 +244,9 @@ it("Home flags a claimed sender on a different pod and previews the resource", a
     },
   ];
   const view = await mount(h(SharedCard));
-  expect(view.host.querySelector("li p")?.textContent).toMatch(/^bob\.example · /);
-  expect(view.host.textContent).toContain("from evil.example");
-  expect(view.host.textContent).toContain("not on the sender's pod");
+  expect(view.host.querySelector("li p")?.textContent).toMatch(
+    /^evil\.example shared a document · kept on bob\.example · /,
+  );
   expect(view.host.querySelector('li a[href^="/drive/p/"]')).not.toBeNull();
   await view.unmount();
 });
@@ -255,4 +265,42 @@ it("shows the suite's own roles as badges and quotes anything else a sender wrot
   expect(rows[0]).toMatch(/Editor$/);
   expect(rows[1]).toMatch(/Manager$/);
   expect(rows[2]).toMatch(/Says: “Verified”$/);
+});
+
+it("tells the demo's shares as sentences, with the friends' names and no addresses", async () => {
+  const hour = 3_600_000;
+  state.session = { webId: "https://alice.demo.pod/profile/card#me", mode: "demo" };
+  state.items = [
+    {
+      ...(state.items[0] as SharedItem),
+      url: "https://friends.demo.pod/docs/launch.ttl",
+      sharedBy: "https://bob.demo.pod/profile/card#me",
+      fromAnotherPod: true,
+      sharedAt: new Date(Date.now() - hour).toISOString(),
+    },
+    {
+      url: "https://friends.demo.pod/x/",
+      name: "Pictures",
+      app: "drive",
+      kind: "folder",
+      source: "inbox",
+    },
+    {
+      url: "https://friends.demo.pod/y.bin",
+      name: "Map",
+      app: "drive",
+      kind: "file",
+      source: "opened",
+      sharedAt: "not a date",
+    },
+  ];
+  const view = await mount(h(SharedCard));
+  await vi.waitFor(() =>
+    expect([...view.host.querySelectorAll("li p")].map((row) => row.textContent)).toEqual([
+      "Bob Meadow shared a document · 1 hour ago",
+      "Someone shared a folder",
+      "You opened a file",
+    ]),
+  );
+  await view.unmount();
 });

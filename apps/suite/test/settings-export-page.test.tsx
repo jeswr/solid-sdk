@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { assetMarker } from "../src/lib/demo-pod/assets";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { ExportSettings } from "../src/shell/settings/export";
 
@@ -20,6 +21,8 @@ vi.mock("../src/shell/settings/export-apps", () => ({
     { url: "https://pod.example/alice/photos/", label: "photos/" },
   ],
 }));
+const demoPod = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock("../src/lib/demo-pod/browser", () => ({ getDemoPod: async () => demoPod.current }));
 const root = "https://pod.example/alice/";
 let revoke = vi.fn<(url: string) => void>();
 beforeEach(() => {
@@ -79,6 +82,28 @@ it("estimates, selects a folder, exports, shows skipped reasons and clears the d
   expect(screen.queryByRole("link", { name: "Download ZIP" })).toBeNull();
   expect(screen.getByText("Sign in to export your pod.")).toBeDefined();
   expect(revoke).toHaveBeenCalledWith("blob:export");
+});
+it("leaves the demo's own samples out of the estimate, and says so", async () => {
+  const pod = createDemoPod({
+    root,
+    seed: [
+      { path: "docs/hello.txt", body: "hello", contentType: "text/plain" },
+      {
+        path: "photos/sample.jpg",
+        body: assetMarker({ path: "/samples/photos/a.jpg", size: 90_000 }),
+        contentType: "image/jpeg",
+      },
+    ],
+  });
+  demoPod.current = pod;
+  session.current = {
+    ...session.current,
+    active: { ...(session.current.active as object), kind: "demo" },
+    fetch: pod.fetch,
+  };
+  render(<ExportSettings />);
+  await waitFor(() => expect(screen.getByText(/Estimate:/).textContent).toContain("1 files, 5 b"));
+  expect(screen.getByText(/sample photos, songs and files are left out/)).toBeDefined();
 });
 it("allows cancelling a stalled estimate and retrying", async () => {
   session.current.fetch = () => new Promise<Response>(() => {});

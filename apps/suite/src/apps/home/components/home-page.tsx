@@ -54,7 +54,14 @@ import { useItemActions } from "./item/use-item-actions";
 import { HomeAgentPermissions } from "./permissions/home-agent-permissions";
 import { useHomeLabels } from "./use-home-labels";
 
-export function HomePage({ domain }: { domain: string }) {
+/** One domain's records. The /home landing page also shows today, above the Personal records. */
+export function HomePage({
+  domain,
+  landing = domain === "personal",
+}: {
+  domain: string;
+  landing?: boolean;
+}) {
   const t = useT();
   const labels = useHomeLabels();
   const session = useHomeSession();
@@ -98,8 +105,6 @@ export function HomePage({ domain }: { domain: string }) {
     fetch: session.fetch,
   });
   const domainLabel = labels.domain(entry);
-  // The landing page is about today; every other domain is just its own records.
-  const landing = domain === "personal";
   const sections = sectionsFor(entry, found.items, selected, limit).map((section) => ({
     ...section,
     label: labels.type(section),

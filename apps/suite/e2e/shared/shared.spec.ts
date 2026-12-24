@@ -20,7 +20,7 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
   await expect(page).toHaveTitle(/Shared with me/);
   const list = page.getByRole("list", { name: "Shared items" });
   await expect(list.getByRole("listitem")).toHaveCount(4);
-  await expect(list.getByText("friends.demo.pod", { exact: false })).toBeVisible();
+  await expect(list.getByText("Bob Meadow shared a document", { exact: false })).toBeVisible();
   await page
     .getByRole("group", { name: "Filter shared items by app" })
     .getByRole("button", { name: "Sheets", exact: true })

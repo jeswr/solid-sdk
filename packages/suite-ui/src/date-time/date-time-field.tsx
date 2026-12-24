@@ -2,14 +2,15 @@
 // AUTHORED-BY Claude Fable 5.2
 "use client";
 
+import { useDateLocale } from "@jeswr/suite-i18n/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { type DateTimeValue, formatDateTime, parseDateTime } from "./date-value.js";
 import { useLocalTimeZone } from "./use-local-time-zone.js";
 
 export interface DateTimeFieldProps {
   label: string;
-  /** Pass the active account's locale. */
-  locale: string;
+  /** Defaults to the suite's date locale (`useDateLocale`). */
+  locale?: string | undefined;
   value: DateTimeValue | null;
   onChange: (value: DateTimeValue | null) => void;
   referenceDate?: Date;
@@ -25,7 +26,7 @@ export interface DateTimeFieldProps {
 }
 export function DateTimeField({
   label,
-  locale,
+  locale: localeProp,
   value,
   onChange,
   referenceDate,
@@ -34,6 +35,8 @@ export function DateTimeField({
   wallClock = false,
 }: DateTimeFieldProps) {
   const id = useId();
+  const suiteLocale = useDateLocale();
+  const locale = localeProp ?? suiteLocale;
   const hostZone = useLocalTimeZone();
   // Wall-clock values need no host zone: "UTC" reads them back exactly as written.
   const timeZone = wallClock ? "UTC" : hostZone;

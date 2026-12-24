@@ -15,7 +15,7 @@ export const SAMPLE_PHOTOS = [
     title: "Belfry in Ghent",
     width: 1024,
     height: 890,
-    size: 85602,
+    size: 91374,
     thumbnailSize: 21682,
   },
   {
@@ -23,7 +23,7 @@ export const SAMPLE_PHOTOS = [
     title: "View from the belfry",
     width: 1024,
     height: 577,
-    size: 102995,
+    size: 110433,
     thumbnailSize: 28952,
   },
   {
@@ -31,7 +31,7 @@ export const SAMPLE_PHOTOS = [
     title: "Waffle on the way",
     width: 1024,
     height: 834,
-    size: 155020,
+    size: 166636,
     thumbnailSize: 46100,
   },
   {
@@ -39,7 +39,7 @@ export const SAMPLE_PHOTOS = [
     title: "Ice rink at dusk",
     width: 1024,
     height: 650,
-    size: 46780,
+    size: 52641,
     thumbnailSize: 11206,
   },
   {
@@ -47,7 +47,7 @@ export const SAMPLE_PHOTOS = [
     title: "Violas by the pavement",
     width: 1024,
     height: 681,
-    size: 49714,
+    size: 55189,
     thumbnailSize: 13560,
   },
   {
@@ -55,7 +55,7 @@ export const SAMPLE_PHOTOS = [
     title: "Coffee with Carol",
     width: 1024,
     height: 576,
-    size: 49259,
+    size: 53106,
     thumbnailSize: 13858,
   },
   {
@@ -63,7 +63,7 @@ export const SAMPLE_PHOTOS = [
     title: "Two coffees, two juices",
     width: 1024,
     height: 738,
-    size: 60277,
+    size: 66001,
     thumbnailSize: 14276,
   },
   {
@@ -71,7 +71,7 @@ export const SAMPLE_PHOTOS = [
     title: "Pink dahlia",
     width: 1024,
     height: 768,
-    size: 103421,
+    size: 113983,
     thumbnailSize: 29596,
   },
   {
@@ -79,7 +79,7 @@ export const SAMPLE_PHOTOS = [
     title: "Bee on a sunflower",
     width: 1024,
     height: 685,
-    size: 98425,
+    size: 105585,
     thumbnailSize: 27654,
   },
   {
@@ -87,7 +87,7 @@ export const SAMPLE_PHOTOS = [
     title: "Onion rows",
     width: 1024,
     height: 765,
-    size: 117322,
+    size: 125578,
     thumbnailSize: 35676,
   },
   {
@@ -95,7 +95,7 @@ export const SAMPLE_PHOTOS = [
     title: "Poppies in the long grass",
     width: 1024,
     height: 794,
-    size: 109337,
+    size: 116712,
     thumbnailSize: 39690,
   },
   {
@@ -103,7 +103,7 @@ export const SAMPLE_PHOTOS = [
     title: "First tomatoes",
     width: 1024,
     height: 768,
-    size: 107031,
+    size: 115100,
     thumbnailSize: 38588,
   },
   {
@@ -111,7 +111,7 @@ export const SAMPLE_PHOTOS = [
     title: "The greenhouse",
     width: 1024,
     height: 768,
-    size: 140858,
+    size: 149731,
     thumbnailSize: 40750,
   },
   {
@@ -119,7 +119,7 @@ export const SAMPLE_PHOTOS = [
     title: "Butterfly on a poppy",
     width: 1024,
     height: 768,
-    size: 41074,
+    size: 44460,
     thumbnailSize: 10878,
   },
   {
@@ -127,7 +127,7 @@ export const SAMPLE_PHOTOS = [
     title: "The big yellow tree",
     width: 768,
     height: 1024,
-    size: 167023,
+    size: 178604,
     thumbnailSize: 40936,
   },
   {
@@ -135,7 +135,7 @@ export const SAMPLE_PHOTOS = [
     title: "Web in the morning",
     width: 1024,
     height: 683,
-    size: 113012,
+    size: 120789,
     thumbnailSize: 29900,
   },
   {
@@ -143,7 +143,7 @@ export const SAMPLE_PHOTOS = [
     title: "Maple turning",
     width: 1024,
     height: 680,
-    size: 53796,
+    size: 59240,
     thumbnailSize: 13190,
   },
   {
@@ -151,7 +151,7 @@ export const SAMPLE_PHOTOS = [
     title: "Autumn on the pond",
     width: 1024,
     height: 575,
-    size: 117762,
+    size: 126221,
     thumbnailSize: 32822,
   },
   {
@@ -159,7 +159,7 @@ export const SAMPLE_PHOTOS = [
     title: "Blackberries",
     width: 1024,
     height: 683,
-    size: 56458,
+    size: 60705,
     thumbnailSize: 15660,
   },
   {
@@ -167,7 +167,7 @@ export const SAMPLE_PHOTOS = [
     title: "Duck on the pond",
     width: 1024,
     height: 768,
-    size: 45310,
+    size: 50738,
     thumbnailSize: 10764,
   },
   {
@@ -175,7 +175,7 @@ export const SAMPLE_PHOTOS = [
     title: "Canal in autumn",
     width: 768,
     height: 1024,
-    size: 63503,
+    size: 68840,
     thumbnailSize: 16648,
   },
   {
@@ -183,7 +183,7 @@ export const SAMPLE_PHOTOS = [
     title: "Towpath",
     width: 1024,
     height: 768,
-    size: 154392,
+    size: 165286,
     thumbnailSize: 38268,
   },
   {
@@ -191,7 +191,7 @@ export const SAMPLE_PHOTOS = [
     title: "Fog in the park",
     width: 1024,
     height: 682,
-    size: 78305,
+    size: 84701,
     thumbnailSize: 18554,
   },
   {
@@ -199,7 +199,7 @@ export const SAMPLE_PHOTOS = [
     title: "Early walk",
     width: 1024,
     height: 759,
-    size: 36600,
+    size: 40975,
     thumbnailSize: 7156,
   },
   {
@@ -207,7 +207,7 @@ export const SAMPLE_PHOTOS = [
     title: "Cat on the bed",
     width: 1024,
     height: 681,
-    size: 58433,
+    size: 66361,
     thumbnailSize: 11358,
   },
   {
@@ -215,7 +215,7 @@ export const SAMPLE_PHOTOS = [
     title: "Sailing boat",
     width: 768,
     height: 1024,
-    size: 116697,
+    size: 125539,
     thumbnailSize: 29252,
   },
   {
@@ -223,7 +223,7 @@ export const SAMPLE_PHOTOS = [
     title: "Seal in the harbour",
     width: 1024,
     height: 683,
-    size: 28172,
+    size: 34483,
     thumbnailSize: 5166,
   },
   {
@@ -231,7 +231,7 @@ export const SAMPLE_PHOTOS = [
     title: "Turbines at sunset",
     width: 1024,
     height: 682,
-    size: 34992,
+    size: 38131,
     thumbnailSize: 8110,
   },
   {
@@ -239,7 +239,7 @@ export const SAMPLE_PHOTOS = [
     title: "Two gulls",
     width: 1024,
     height: 861,
-    size: 41225,
+    size: 47374,
     thumbnailSize: 8446,
   },
 ] as const satisfies readonly SamplePhoto[];

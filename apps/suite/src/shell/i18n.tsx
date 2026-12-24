@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
+  catalogs,
   DEVICE_LOCALE_KEY,
   dir,
   isLocale,
@@ -11,6 +12,7 @@ import {
   locales,
   negotiateLocale,
   readDeviceLocale,
+  resolveDateLocale,
   writeDeviceLocale,
 } from "@jeswr/suite-i18n";
 import { I18nProvider, useLocale, useT } from "@jeswr/suite-i18n/react";
@@ -24,10 +26,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { setDateLocale } from "@/lib/dates";
 import { ACCOUNTS_KEY, parseAccounts } from "./lib/accounts-store";
 import { useAccounts } from "./session/accounts-provider";
 import { useAllPreferences } from "./settings/preferences";
 
+const hourCycles = { system: undefined, "12": "h12", "24": "h23" } as const;
 type Choice = Locale | "";
 interface LanguageChoice {
   /** The explicit choice in effect ("" follows the browser). */
@@ -179,8 +183,15 @@ export function SuiteI18nProvider({ children }: { children: ReactNode }) {
     update("locale", next || "auto");
   };
   const locale = negotiateLocale(value, languages);
+  // Signed-out pages and an account still loading use the default, "system".
+  const clock = hourCycles[preferences.timeFormat];
+  const dateLocale = resolveDateLocale(locale, languages, clock);
+  // The hydration render's English isn't the reader's language yet, so it is never published.
+  useLayoutEffect(() => {
+    if (resolved) setDateLocale(dateLocale);
+  }, [dateLocale, resolved]);
   return (
-    <I18nProvider locale={locale}>
+    <I18nProvider locale={locale} dateLocale={dateLocale}>
       <DirectionProvider dir={dir(locale)}>
         <LanguageContext.Provider value={{ value, choose }}>
           <DocumentLocale resolved={resolved} />
@@ -214,7 +225,10 @@ export function LanguageSelect(props: {
       <option value="">{t("settings.automatic")}</option>
       {locales.map((locale) => (
         <option key={locale} value={locale} lang={locale}>
-          {localeNames[locale]}
+          {/* Named and described in the language itself, so its readers understand the note. */}
+          {locale === "en"
+            ? localeNames.en
+            : `${localeNames[locale]} (${catalogs[locale].settings?.partlyTranslated})`}
         </option>
       ))}
     </select>

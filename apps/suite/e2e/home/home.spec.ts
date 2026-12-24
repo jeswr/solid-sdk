@@ -131,7 +131,7 @@ test("keys 1–9 navigate domains and ignore modifiers and text inputs", async (
     "socials",
   ].entries()) {
     await page.keyboard.press(String(key + 1));
-    await expect(page).toHaveURL(domain === "personal" ? "/home" : `/home/${domain}`);
+    await expect(page).toHaveURL(`/home/${domain}`);
   }
   await page.keyboard.press("Alt+2");
   await expect(page).toHaveURL("/home/socials");

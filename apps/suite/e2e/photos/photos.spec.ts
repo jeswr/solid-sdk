@@ -711,7 +711,6 @@ test("sharing an album opens its photos too, and removing the person closes them
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await expect(dialog.getByText(/People can view and download the 8 photos/)).toBeVisible();
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add person", exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
@@ -748,7 +747,6 @@ test("deleting a shared album asks first and closes its photos to the person", a
   await page.getByRole("button", { name: "Share album", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add person", exact: true }).click();
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();

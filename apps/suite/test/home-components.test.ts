@@ -10,13 +10,14 @@ import type { HomeSession } from "../src/apps/home/state/use-domain-items";
 import { act, h, mount } from "./drive-ui-dom";
 import { rdf } from "./home-model/fixtures";
 
-const { router, current } = vi.hoisted(() => ({
+const { router, route, current } = vi.hoisted(() => ({
+  route: { path: "/home" },
   router: { push: vi.fn(), replace: vi.fn() },
   current: { session: undefined as HomeSession | undefined },
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
-  usePathname: () => "/home",
+  usePathname: () => route.path,
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({
@@ -26,6 +27,7 @@ vi.mock("../src/apps/home/components/home-app", () => ({
 import { DomainNavigation } from "../src/apps/home/components/domain-navigation";
 import { HomeCard } from "../src/apps/home/components/home-card";
 import { HomePage } from "../src/apps/home/components/home-page";
+import { HomeSidebar } from "../src/apps/home/components/home-sidebar";
 
 const storage = "https://pod.example/alice/";
 beforeEach(() => {
@@ -68,9 +70,7 @@ describe("Home character shortcuts", () => {
     localStorage.removeItem("suite.settings.shortcuts");
     for (const [index, domain] of DOMAINS.entries()) {
       expect((await press(String(index + 1))).defaultPrevented).toBe(true);
-      expect(router.push).toHaveBeenLastCalledWith(
-        domain.id === "personal" ? "/home" : `/home/${domain.id}`,
-      );
+      expect(router.push).toHaveBeenLastCalledWith(`/home/${domain.id}`);
     }
     await view.unmount();
     router.push.mockClear();
@@ -218,6 +218,42 @@ describe("Home image scope", () => {
     );
     await view.unmount();
     expect(revoke).toHaveBeenCalledWith("blob:home-image");
+  });
+});
+
+describe("Home sidebar", () => {
+  it("starts with Home, selected on the landing page, then the categories under Your data", async () => {
+    route.path = "/home";
+    const view = await mount(h(HomeSidebar, { counts: new Map([["personal", 2]]) }));
+    const links = [...view.host.querySelectorAll("a")];
+    expect(links.slice(0, 3).map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Home", "/home"],
+      ["Personal, 2 items", "/home/personal"],
+      ["Documents", "/home/documents"],
+    ]);
+    const selected = () =>
+      [...view.host.querySelectorAll('[aria-current="page"]')].map((link) =>
+        link.getAttribute("href"),
+      );
+    expect(selected()).toEqual(["/home"]);
+    const heading = [...view.host.querySelectorAll("h2")].find(
+      (node) => node.textContent === "Your data",
+    );
+    expect(heading?.closest("nav")?.getAttribute("aria-labelledby")).toBe(heading?.id);
+    expect(heading?.closest("nav")?.contains(links[0] as Node)).toBe(false);
+    route.path = "/home/personal";
+    await view.render(h(HomeSidebar, {}));
+    expect(selected()).toEqual(["/home/personal"]);
+    await view.unmount();
+    route.path = "/home";
+  });
+
+  it("gives Personal a page of its own, without today above it", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    current.session = { ...(current.session as HomeSession), mode: "solid" };
+    const view = await mount(h(HomePage, { domain: "personal", landing: false }));
+    expect(view.host.querySelector("h1")?.textContent).toBe("Personal");
+    await view.unmount();
   });
 });
 

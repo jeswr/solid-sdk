@@ -4,13 +4,22 @@
 "use client";
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { SharedGroup } from "@jeswr/suite-groups";
-import { Button, PeoplePicker, type SharingPerson, toast } from "@jeswr/suite-ui";
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { Button, type SharingPerson, toast } from "@jeswr/suite-ui";
+import {
+  createContext,
+  type Ref,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
+import { useShareNames, useShareSession } from "../share/share-people";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 
-const profile = () => ({ loading: false });
 /**
  * For an app that keeps its own files in step with a group's access: called with the group before
  * its removal is sent. The returned function is called once the removal has settled, also when it
@@ -20,7 +29,17 @@ const profile = () => ({ loading: false });
 export const GroupRemovalContext = createContext<((group: string) => () => void) | undefined>(
   undefined,
 );
-/** Shared by every suite sharing dialog; group identity stays symbolic in the ACL. */
+/** Roles a group can hold. */
+export type GroupRole = "viewer" | "editor";
+/** The dialog's one Add button shares with the groups that were picked through this. */
+export interface GroupSharingHandle {
+  /** Resolves true once every group has access; a failure is shown in the group section. */
+  share(groups: readonly string[], role: GroupRole): Promise<boolean>;
+}
+/**
+ * Shared by every suite sharing dialog; group identity stays symbolic in the ACL. Lists the groups
+ * with access; the dialog's own picker offers the others (`onChoices`) and adds them (`ref`).
+ */
 export function GroupSharing({
   session,
   url,
@@ -31,6 +50,8 @@ export function GroupSharing({
   hold,
   removeOnly = false,
   targets = [url],
+  onChoices,
+  ref,
 }: {
   session: GroupsSession;
   url: string;
@@ -54,14 +75,20 @@ export function GroupSharing({
    */
   removeOnly?: boolean;
   targets?: string[] | undefined;
+  /**
+   * Told which groups can be added, including those that an unfinished save left with access to
+   * only part of the item, and which already have access to all of it. Both are empty until the
+   * list and its grants have loaded.
+   */
+  onChoices?(groups: SharingPerson[], shared: SharingPerson[]): void;
+  ref?: Ref<GroupSharingHandle>;
 }) {
   const connection = useNeedsConnection();
   const onRemoval = useContext(GroupRemovalContext);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [grants, setGrants] = useState<RoleGrant[]>([]);
-  const [selected, setSelected] = useState<SharingPerson[]>([]);
-  const [query, setQuery] = useState("");
-  const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  /** The groups with access to every target. */
+  const [complete, setComplete] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -74,7 +101,7 @@ export function GroupSharing({
     closing.current = controller;
     return () => controller.abort();
   }, []);
-  const id = useId();
+  const writing = useRef(false);
   const [revision, setRevision] = useState(0);
   const targetKey = targets.join("\n");
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision reloads grants after a mutation; targetKey stands for the targets array.
@@ -87,6 +114,9 @@ export function GroupSharing({
       // A group stays listed while ANY backing resource still holds it, so a partly failed
       // removal never hides access that remains on another target.
       const held = new Map<string, RoleGrant>();
+      // Adding a group writes `targets`, so those are what it takes to have access.
+      const wanted = new Set(targets);
+      const counts = new Map<string, number>();
       for (const target of new Set([url, ...targets])) {
         const snapshot = await readGrants(target, {
           fetch: session.fetch,
@@ -94,18 +124,24 @@ export function GroupSharing({
           model: "wac",
           kind: target.endsWith("/") ? "folder" : "resource",
         });
+        const here = new Set<string>();
         for (const grant of snapshot.grants) {
           if (grant.agent.type !== "group") continue;
+          here.add(grant.agent.id);
           const prior = held.get(grant.agent.id);
           held.set(
             grant.agent.id,
             prior ? { ...prior, inherited: prior.inherited || grant.inherited } : grant,
           );
         }
+        if (wanted.has(target)) for (const id of here) counts.set(id, (counts.get(id) ?? 0) + 1);
       }
       if (live) {
         setGroups(groups);
         setGrants([...held.values()]);
+        setComplete(
+          new Set([...counts].flatMap(([id, count]) => (count === wanted.size ? id : []))),
+        );
         setReady(true);
       }
     })().catch((error) => {
@@ -115,35 +151,63 @@ export function GroupSharing({
       live = false;
     };
   }, [session, url, targetKey, revision]);
-  async function save(remove?: string) {
-    if (saving || !ready || disabled || connection.disabled) return;
+  const [choices, shared] = useMemo(() => {
+    if (!ready) return [[], []];
+    const named = groups.map((group) => ({
+      webId: group.id,
+      displayName: `${group.name} · ${group.members.length} members`,
+    }));
+    return [
+      removeOnly ? [] : named.filter((group) => !complete.has(group.webId)),
+      [
+        ...named.filter((group) => complete.has(group.webId)),
+        // Someone else's group: it can't be added here, and is no person either.
+        ...grants.flatMap(({ agent }) =>
+          agent.type === "group" && !groups.some((group) => group.id === agent.id)
+            ? [{ webId: agent.id }]
+            : [],
+        ),
+      ],
+    ];
+  }, [ready, groups, grants, complete, removeOnly]);
+  useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
+  // The dialog checks its own state before calling; `disabled` may be one render behind here.
+  useImperativeHandle(ref, () => ({
+    share: (ids, role) => save((signal) => share(signal, ids, role)),
+  }));
+  /** `removing` is the group that `write` takes access from. */
+  async function save(
+    write: (signal: AbortSignal, onGone: () => void) => Promise<void>,
+    removing?: string,
+  ) {
+    if (writing.current || !ready || connection.disabled) return false;
+    writing.current = true;
     setSaving(true);
     setMessage("");
     const release = hold?.();
-    const cancel = remove ? undefined : closing.current.signal;
-    const removing = remove
-      ? { id: remove, name: groups.find((g) => g.id === remove)?.name ?? remove }
+    const cancel = removing ? undefined : closing.current.signal;
+    const leaving = removing
+      ? { id: removing, name: groups.find((g) => g.id === removing)?.name ?? removing }
       : undefined;
     let removed = false;
-    const settled = remove ? onRemoval?.(remove) : undefined;
+    const settled = removing ? onRemoval?.(removing) : undefined;
     try {
       await bounded(
         (signal) =>
-          write(signal, removing?.id, () => {
+          write(signal, () => {
             // The grant is gone now, whatever becomes of the steps after it.
             removed = true;
-            if (removing) onRemoved?.(removing);
+            if (leaving) onRemoved?.(leaving);
           }),
         SAVE_WRITE_TIMEOUT_MS,
         "Group sharing write",
         cancel,
       ).finally(settled);
-      setSelected([]);
-      setQuery("");
       onSaved?.();
+      return true;
     } catch (error) {
       const unknown = error instanceof ShareTimeoutError;
-      if (unknown && removing && !removed) onRemoved?.(removing, true);
+      if (unknown && leaving && !removed) onRemoved?.(leaving, true);
       setMessage(
         unknown
           ? "Saving group access is taking too long. Review Permissions before retrying."
@@ -152,114 +216,65 @@ export function GroupSharing({
       // A share the dialog stopped (timeout or close) may have landed in part: the host
       // refreshes as for a save. Every request it makes carries the aborted signal, so it stops.
       if (unknown || cancel?.aborted) onSaved?.();
+      return false;
     } finally {
+      writing.current = false;
       release?.();
       setSaving(false);
       setRevision((value) => value + 1);
     }
   }
-  async function write(signal: AbortSignal, remove?: string, onGone?: () => void) {
+  async function share(signal: AbortSignal, ids: readonly string[], role: GroupRole) {
+    const directory = await groupDirectory(session);
+    for (const id of ids) {
+      signal.throwIfAborted();
+      const results = await directory.share(id, targets, role, { signal });
+      onShared?.({ id, name: groups.find((group) => group.id === id)?.name ?? id });
+      if (results.some((result) => !result.delivered)) {
+        const message = "Access saved. Some members could not receive a notification.";
+        setMessage(message);
+        toast.warning(message);
+      }
+    }
+  }
+  async function remove(signal: AbortSignal, id: string, onGone: () => void) {
     // The session fetch, stopped once the dialog gives up on this write.
     const fetch: typeof globalThis.fetch = (input, init) => {
       signal.throwIfAborted();
       return session.fetch(input, { ...init, signal: init?.signal ?? signal });
     };
     const directory = await groupDirectory(session);
-    if (remove) {
-      // Data first, the item last: if a later removal fails, the item still lists the group.
-      for (const target of [...targets].reverse()) {
-        signal.throwIfAborted();
-        const result = await removeGrant(
-          [target],
-          { type: "group", id: remove },
-          {
-            fetch,
-            root: session.storageUrl,
-            webId: session.webId,
-            model: "wac",
-            kind: target.endsWith("/") ? "folder" : "resource",
-          },
-        );
-        if (result.failed.length) throw result.failed[0]?.error;
-      }
-      onGone?.();
-      // An app that follows removals takes back what these contain itself, however much there is.
-      if (onRemoval) return;
-      // What the group could open only because it was in one of these (a shared album's photos).
-      let left = 0;
-      for (const target of new Set([url, ...targets]))
-        left += (await directory.retract(target, { group: remove })).failed.length;
-      if (left) throw new Error("The group may still open some of what this contains.");
-    } else
-      for (const group of selected) {
-        signal.throwIfAborted();
-        const results = await directory.share(group.webId, targets, role, { signal });
-        onShared?.({
-          id: group.webId,
-          name: groups.find((entry) => entry.id === group.webId)?.name ?? group.webId,
-        });
-        if (results.some((result) => !result.delivered)) {
-          const message = "Access saved. Some members could not receive a notification.";
-          setMessage(message);
-          toast.warning(message);
-        }
-      }
+    // Data first, the item last: if a later removal fails, the item still lists the group.
+    for (const target of [...targets].reverse()) {
+      signal.throwIfAborted();
+      const result = await removeGrant(
+        [target],
+        { type: "group", id },
+        {
+          fetch,
+          root: session.storageUrl,
+          webId: session.webId,
+          model: "wac",
+          kind: target.endsWith("/") ? "folder" : "resource",
+        },
+      );
+      if (result.failed.length) throw result.failed[0]?.error;
+    }
+    onGone();
+    // An app that follows removals takes back what these contain itself, however much there is.
+    if (onRemoval) return;
+    // What the group could open only because it was in one of these (a shared album's photos).
+    let left = 0;
+    for (const target of new Set([url, ...targets]))
+      left += (await directory.retract(target, { group: id })).failed.length;
+    if (left) throw new Error("The group may still open some of what this contains.");
   }
   return (
     <section className="su-stack" aria-label="Group sharing">
-      <h3>Groups</h3>
+      {grants.length > 0 && <h3>Groups with access</h3>}
       {connection.disabled && <p role="status">{connection.reason}</p>}
       {message && <p role="status">{message}</p>}
-      {!removeOnly && (
-        <fieldset
-          disabled={!ready || saving || disabled || connection.disabled}
-          className="su-stack"
-        >
-          <legend className="sr-only">Share with a group</legend>
-          <PeoplePicker
-            label="Add groups"
-            addLabel="Add group"
-            contacts={{
-              people: groups
-                .filter(
-                  (group) =>
-                    !grants.some(
-                      (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
-                    ),
-                )
-                .map((group) => ({
-                  webId: group.id,
-                  displayName: `${group.name} · ${group.members.length} members`,
-                })),
-              state: { kind: "ready" },
-            }}
-            value={selected}
-            onChange={setSelected}
-            query={query}
-            onQueryChange={setQuery}
-            useProfile={profile}
-          />
-          <label htmlFor={id}>Group role</label>
-          <select
-            id={id}
-            className="su-input"
-            value={role}
-            onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
-          >
-            <option value="viewer">Viewer</option>
-            <option value="editor">Editor</option>
-          </select>
-          <Button
-            disabled={
-              !selected.length ||
-              !selected.every((person) => groups.some((group) => group.id === person.webId))
-            }
-            onClick={() => void save()}
-          >
-            Share with group
-          </Button>
-        </fieldset>
-      )}
+      {saving && <p role="status">Saving access…</p>}
       {grants.map((grant) => {
         if (grant.agent.type !== "group") return null;
         const groupId = grant.agent.id;
@@ -273,18 +288,14 @@ export function GroupSharing({
             {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
             <details>
               <summary>{group?.members.length ?? "Unknown"} members</summary>
-              <ul>
-                {group?.members.map((member) => (
-                  <li className="su-account-id" key={member}>
-                    {member}
-                  </li>
-                ))}
-              </ul>
+              <GroupMembers members={group?.members ?? []} />
             </details>
             <Button
               variant="ghost"
               disabled={disabled || saving || grant.inherited || connection.disabled}
-              onClick={() => void save(groupId)}
+              onClick={() =>
+                void save((signal, onGone) => remove(signal, groupId, onGone), groupId)
+              }
             >
               Remove group access
             </Button>
@@ -293,5 +304,21 @@ export function GroupSharing({
       })}
       <a href="/settings/groups">Manage groups &amp; family</a>
     </section>
+  );
+}
+
+/** A group's members by name; the address stands in until a name is known. */
+function GroupMembers({ members }: { members: readonly string[] }) {
+  const session = useShareSession();
+  const nameOf = useShareNames(session, members);
+  return (
+    <ul>
+      {members.map((member) => (
+        <li className="su-account-id" key={member} title={member}>
+          {nameOf(member) ?? member}
+          {member === session?.webId && " (you)"}
+        </li>
+      ))}
+    </ul>
   );
 }

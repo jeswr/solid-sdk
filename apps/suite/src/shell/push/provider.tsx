@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { mayLeave } from "../lib/leave-warning";
 import { useAccounts } from "../session/accounts-context";
 import type { AccountsContextValue } from "../session/accounts-provider";
 import { onBeforeSignOut } from "../session/sign-out-cleanup";
@@ -173,6 +174,8 @@ export function PushLaunch({ runtime }: { runtime: PushRuntime | null }) {
   latest.current = accounts;
   const router = useRouter();
   const [destination, setDestination] = useState<PushDestination | null>(null);
+  // Accounts can render again before a switch is done; what was agreed to is not asked twice.
+  const agreed = useRef<PushDestination | null>(null);
   useEffect(() => {
     if (!runtime || accounts.status === "loading") return;
     let live = true;
@@ -210,12 +213,19 @@ export function PushLaunch({ runtime }: { runtime: PushRuntime | null }) {
     const current = accounts;
     if (destination.accountId && signedIn(current, destination.accountId)) {
       if (current.active?.id !== destination.accountId) {
-        current.switchTo(destination.accountId);
+        if (agreed.current === destination || mayLeave()) {
+          agreed.current = destination;
+          current.switchTo(destination.accountId);
+        } else setDestination(null);
         return; // Wait for the account provider to render the selected account.
       }
       if (current.status !== "ready" || !current.isActiveAccount(destination.accountId)) return;
-      router.push(destination.route);
-    } else router.push("/notifications");
+    }
+    const route =
+      destination.accountId && signedIn(current, destination.accountId)
+        ? destination.route
+        : "/notifications";
+    if (agreed.current === destination || mayLeave()) router.push(route);
     setDestination(null);
   }, [destination, accounts, router]);
   return null;

@@ -305,7 +305,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
 
   /** Closing the page would break off work that takes a while, and leave it half done. */
   async function uninterrupted<T>(work: () => Promise<T>): Promise<T> {
-    const release = warnBeforeLeaving();
+    const release = warnBeforeLeaving(undefined, { within: "/music" });
     try {
       return await work();
     } finally {
