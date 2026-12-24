@@ -669,7 +669,10 @@ export function Designer({
   }, []);
   useEffect(() => {
     if (!sectionToName.current) return;
-    document.getElementById(sectionToName.current)?.focus();
+    // Selected, so that its name is typed over "New section".
+    const name = document.getElementById(sectionToName.current) as HTMLInputElement | null;
+    name?.focus();
+    name?.select();
     sectionToName.current = undefined;
   });
   const sensors = useSensors(

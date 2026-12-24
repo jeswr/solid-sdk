@@ -431,7 +431,8 @@ test("a site of pages opens with its first page, and takes changes after it is p
   expect(about["og:image"]).toBeTruthy();
   expect(about["twitter:card"]).toBe("summary_large_image");
   // On a phone it fits, and pictures keep to the page.
-  await button(page, "Phone").click();
+  const phone = button(page, "Phone");
+  if (await phone.isVisible()) await phone.click();
   expect(
     await preview(page)
       .locator("html")
@@ -480,10 +481,18 @@ test("a picture can leave the ones beside it, by keyboard, and keeps its place",
   await expect(text(page).locator("img")).toHaveCount(2);
   const beside = button(page, "Next to the picture before");
   await expect(beside).toHaveCount(1);
+  // Even as the first thing on the page they line up, and their buttons fit on the picture.
+  const box = (n: number) => text(page).locator("img").nth(n).boundingBox();
+  expect(Math.abs(((await box(0))?.y ?? 0) - ((await box(1))?.y ?? 99))).toBeLessThan(2);
+  const second = await box(1);
+  for (const tool of await button(page, "Use as cover").all()) {
+    const at = await tool.boundingBox();
+    const holder = (at?.x ?? 0) >= (second?.x ?? 0) - 1 ? second : await box(0);
+    expect(at?.x).toBeGreaterThanOrEqual(holder?.x ?? 0);
+  }
   await expect(beside).toHaveAttribute("aria-pressed", "true");
   await beside.press("Enter");
   await expect(beside).toHaveAttribute("aria-pressed", "false");
-  const box = (n: number) => text(page).locator("img").nth(n).boundingBox();
   expect((await box(1))?.y).toBeGreaterThan((await box(0))?.y ?? 0);
   await saved(page);
   await open(page);

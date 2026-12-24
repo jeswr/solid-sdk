@@ -181,10 +181,12 @@ export function AnswersView({
     <section className="fm-stack" aria-label="Answers">
       <div className="fm-toolbar">
         <div>
-          <h2 ref={heading} tabIndex={-1}>
-            {plural(pages > 1 ? total : answers.length, "answer")}
+          <div className="fm-actions">
+            <h2 ref={heading} tabIndex={-1}>
+              {plural(pages > 1 ? total : answers.length, "answer")}
+            </h2>
             {fresh > 0 && <Badge className="fm-new">{fresh} new</Badge>}
-          </h2>
+          </div>
           <p className="fm-muted" role="status">
             {status === "failed"
               ? "Couldn't check for new answers. These are the last ones we read."

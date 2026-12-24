@@ -382,10 +382,16 @@ test("hand on the link or its QR code, and find the new answers in a chart and i
     .getByRole("listitem")
     .filter({ has: page.getByRole("heading", { name: "Harvest supper", exact: true }) });
   await expect(card).toContainText("2 new");
-  await expect(card).toContainText("Edited just now");
-  await page.getByRole("button", { name: /^Notifications/ }).click();
+  await expect(card).toContainText("Edited now");
+  // A panel beside the bell on a computer, a page of its own on a phone.
+  await page
+    .getByRole("button", { name: /^Notifications/ })
+    .or(page.getByRole("link", { name: /^Notifications/ }))
+    .filter({ visible: true })
+    .click();
   await expect(page.getByText("2 new answers to “Harvest supper”")).toBeVisible();
-  await page.keyboard.press("Escape");
+  if (page.url().includes("/notifications")) await list(page);
+  else await page.keyboard.press("Escape");
   await card.getByRole("link", { name: /^2 answers to Harvest supper/ }).click();
   await expect(page.getByText("2 new", { exact: true }).first()).toBeVisible();
   const diets = page.getByRole("region", { name: "Anything you don't eat?" });

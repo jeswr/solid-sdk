@@ -120,10 +120,13 @@ function PictureView({
             size="sm"
             variant="secondary"
             aria-pressed={cover === src}
+            title={cover === src ? "Cover picture" : "Use as cover"}
             onClick={() => setCover(cover === src ? "" : src)}
           >
             <Star size={14} aria-hidden="true" fill={cover === src ? "currentColor" : "none"} />
-            {cover === src ? "Cover picture" : "Use as cover"}
+            <span className="pub-cover-words">
+              {cover === src ? "Cover picture" : "Use as cover"}
+            </span>
           </Button>
           {near.after && (
             <IconButton
