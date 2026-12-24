@@ -63,6 +63,39 @@ test("Drive brings files in, files them away, and takes a deletion back", async 
   await expect(row(page, "spring plan.txt")).toBeVisible();
 });
 
+test("Drive finds a file by the words inside it, and a folder by its name", async ({ page }) => {
+  test.slow();
+  await page.goto("/drive/my");
+  const input = page.getByTestId("drive-upload-input");
+  await input.waitFor({ state: "attached", timeout: 25_000 });
+  await input.setInputFiles({
+    name: "letter.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Dear Dana, the greenhouse needs new glass before the frost."),
+  });
+  await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
+  await page.getByRole("button", { name: "New folder", exact: true }).first().click();
+  const naming = page.getByRole("dialog", { name: "New folder" });
+  await naming.getByRole("textbox").fill("House letters");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "House letters")).toBeVisible({ timeout: 30_000 });
+
+  const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
+  await search.fill("glass greenhouse");
+  await search.press("Enter");
+  await expect(row(page, "letter.txt")).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "letter.txt").locator("mark")).toHaveText(["greenhouse", "glass"]);
+
+  await menu(page, "letter.txt", /^Move/);
+  const move = page.getByRole("dialog", { name: /^Move/ });
+  await move.getByRole("combobox", { name: "Find a folder" }).fill("house");
+  await expect(move.getByRole("option", { name: /^House letters/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(move).toBeHidden({ timeout: 30_000 });
+  await expect(row(page, "letter.txt")).toContainText("House letters", { timeout: 30_000 });
+});
+
 test("Drive shows its folders as they were without a connection", async ({ page, context }) => {
   test.slow();
   await page.goto("/drive/my");
