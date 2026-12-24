@@ -381,11 +381,23 @@ test.describe("two people", () => {
       await expect(on.getByRole("main").getByText(title).first()).toBeVisible();
     };
     await add(page, "Mend the fence");
+    // Bob has his notifications open meanwhile.
+    const tray = await bob.context.newPage();
+    await tray.goto("/notifications");
+    await expect(tray.getByRole("heading", { level: 1, name: "Notifications" })).toBeVisible();
+    await settled(tray);
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Share Plot 12", exact: true });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));
     await expect(theirs.getByRole("main").getByText("Mend the fence").first()).toBeVisible();
+    // The news reaches his open page by itself, sooner than its next check once a minute, and
+    // opens the project in Tasks rather than its file in Drive (sst-51df, sst-128c).
+    const news = tray.getByRole("link", { name: /^Open .*Plot 12/ });
+    await expect(news).toBeVisible({ timeout: 30_000 });
+    await news.click();
+    await expect(tray).toHaveURL(/\/tasks\/p\//);
+    await tray.close();
     await add(theirs, "Order gravel");
     await settled(theirs);
     await page.reload();
