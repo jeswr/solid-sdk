@@ -45,7 +45,15 @@ import {
   type ReactionInput,
   type UndoInput,
 } from "./reactions";
-import { accessModel, letsOthersWrite, managedStatement, rulesFor, writers } from "./room-access";
+import {
+  type AccessModel,
+  accessModel,
+  letsOthersWrite,
+  managedStatement,
+  opensBelow,
+  rulesFor,
+  writers,
+} from "./room-access";
 import {
   buildRoomAcl,
   type ChatRoom,
@@ -765,7 +773,17 @@ export async function createRoom(
       if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
     }
   }
-  const model = await accessModel(fetch, base, aclUrl, () => rootRules(fetch, base));
+  let model: AccessModel;
+  try {
+    model = await accessModel(fetch, base, aclUrl, () => rootRules(fetch, base));
+  } catch (error) {
+    // Nothing is in the folder just made: give its name back. A pod deletes only an empty one.
+    if (!resume)
+      await scoped(fetch, base)(room, { method: "DELETE" })
+        .then(checked)
+        .catch(() => undefined);
+    throw error;
+  }
   const rootAcl = await create(
     aclUrl,
     rulesFor(model, room, aclUrl, buildRoomAcl(room, aclUrl, input.creator, input.members, "v2")),
@@ -776,13 +794,19 @@ export async function createRoom(
     // anyone but the owner refuses, typed or not, since some WAC servers honour untyped rules.
     if (letsOthersWrite(model, room, aclUrl, existing.dataset, input.creator))
       throw new ChatModelError("unsafe-acl");
+    if (model === "acp")
+      await syncAcl(fetch, base, room, (acl) =>
+        buildRoomAcl(room, acl, input.creator, input.members, "v2"),
+      );
   }
   await ensureContainer(fetch, base, `${room}members/`);
   for (const member of new Set([input.creator, ...input.members])) {
     const container = await memberContainer(room, member);
     const acl = await claim(container);
     const rules = buildRoomAcl(container, acl, input.creator, input.members, "v2", member);
-    await create(acl, rulesFor(model, container, acl, rules));
+    // What an earlier attempt left may be WAC rules, which an ACP server does not follow.
+    if ((await create(acl, rulesFor(model, container, acl, rules))) === null && model === "acp")
+      await syncAcl(fetch, base, container, () => rules);
   }
   const etag = await create(url, dataset);
   if (etag === null && resume) return loadChat(fetch, base, url);
@@ -832,6 +856,27 @@ async function syncAcl(
   if (!stale && same === built.size) return false;
   await saveChat(fetch, base, acl, new Store([...kept, ...built]), condition);
   return true;
+}
+/**
+ * Whether a folder above the room lets someone in who is not in it. Under WAC a room's own rules
+ * replace those above, so there is nothing to ask.
+ */
+async function openFromAbove(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  owner: string,
+): Promise<boolean> {
+  const own = await advertisedAcl(fetch, base, container);
+  if ((await accessModel(fetch, base, own, () => rootRules(fetch, base))) === "wac") return false;
+  const index = await loadChat(fetch, base, roomIndex(container));
+  const members = new Set((await readRoomLayout(container, index.dataset))?.members);
+  for (const folder of [base, `${base}chat/`, `${base}chat/rooms/`]) {
+    const rules = await advertisedAcl(fetch, base, folder);
+    const { document } = await optionalCondition(fetch, base, rules);
+    if (opensBelow(folder, rules, document.dataset, owner, members)) return true;
+  }
+  return false;
 }
 /** The folder names Chat gives member containers (see `memberContainer`): 32 hex digits. */
 const MEMBER_FOLDER = /^[a-f0-9]{32}\/$/;
@@ -933,6 +978,7 @@ export async function repairRoomAccess(
   if (!layout || layout.memberContainers === undefined) throw new ChatModelError("invalid-input");
   if (layout.creator !== actor) throw new ChatModelError("not-author");
   if (!(await reconcile(fetch, base, container, actor, new Map()))) throw unverified();
+  if (await openFromAbove(fetch, base, container, actor)) throw unverified();
   return loadChat(fetch, base, roomIndex(container));
 }
 /**
@@ -990,6 +1036,7 @@ export async function removeRoomMembers(
       return { document: now, removed };
     }
     if (!(await reconcile(fetch, base, container, actor, granted))) throw unverified();
+    if (await openFromAbove(fetch, base, container, actor).catch(() => true)) throw unverified();
     return { document: { url: index.url, dataset, etag }, removed };
   }
 }

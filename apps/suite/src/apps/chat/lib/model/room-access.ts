@@ -22,6 +22,7 @@ import { ChatModelError } from "./validation";
 const ACP = "http://www.w3.org/ns/solid/acp#";
 /** The rules Chat owns in a room's or member folder's access document. Others are the owner's. */
 const MANAGED_RULES = ["owner", "members", "writer"] as const;
+const ATTACHES = new Set([`${ACP}accessControl`, `${ACP}memberAccessControl`]);
 const policyIri = (document: string, name: string) => `${document}#${name}`;
 const matcherIri = (document: string, name: string) => `${document}#${name}-matcher`;
 const controlIri = (document: string, name: string) => `${document}#${name}-control`;
@@ -65,7 +66,9 @@ export async function accessModel(
   const settled = models.get(base);
   if (settled) return settled;
   const root = await readRoot();
-  const model = root ? modelOf(root.dataset) : "wac";
+  // No rules at the root says nothing for certain, so it is asked again next time.
+  if (!root) return "wac";
+  const model = modelOf(root.dataset);
   models.set(base, model);
   return model;
 }
@@ -106,19 +109,23 @@ export const rulesFor = (
 
 /**
  * Whether Chat owns a statement of an access document: it is about one of Chat's rules, or it
- * attaches one. Every other statement was made by the pod's owner and is kept.
+ * attaches one to the folder. Every other statement was made by the pod's owner and is kept, one
+ * that only refers to a rule of Chat's included: a condition taken out of a rule would widen it.
  */
 export function managedStatement(
   document: string,
-): (quad: { subject: { value: string }; object: { value: string } }) => boolean {
-  const owned = new Set(
-    MANAGED_RULES.flatMap((name) => [
-      policyIri(document, name),
-      matcherIri(document, name),
-      controlIri(document, name),
-    ]),
-  );
-  return ({ subject, object }) => owned.has(subject.value) || owned.has(object.value);
+): (quad: {
+  subject: { value: string };
+  predicate: { value: string };
+  object: { value: string };
+}) => boolean {
+  const controls = new Set(MANAGED_RULES.map((name) => controlIri(document, name)));
+  const owned = new Set([
+    ...controls,
+    ...MANAGED_RULES.flatMap((name) => [policyIri(document, name), matcherIri(document, name)]),
+  ]);
+  return ({ subject, predicate, object }) =>
+    owned.has(subject.value) || (ATTACHES.has(predicate.value) && controls.has(object.value));
 }
 
 /** The people Chat's `#writer` rule names, in either model. */
@@ -136,6 +143,24 @@ class AclRules extends AclResource {
   }
 }
 
+/** Who an ACP document lets in, and to what: `undefined` when it holds rules that cannot be read. */
+function acpGrants(container: string, document: string, dataset: DatasetCore, owner: string) {
+  // A policy that says only whom it leaves out lets in everyone else.
+  for (const { allOf, anyOf } of new AcpRules(dataset, DataFactory).policies)
+    if (!allOf.size && !anyOf.size) return undefined;
+  try {
+    return readAcp(dataset, container, document, "css").grants.map((grant) => ({
+      ...grant,
+      // Everyone in a clause must match at once: one that names the owner lets in no one else.
+      others: grant.who.filter(
+        (clause) => !clause.some((subject) => subject.kind === "agent" && subject.webId === owner),
+      ),
+    }));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether an existing access document lets anyone but `owner` do more than read. */
 export function letsOthersWrite(
   model: AccessModel,
@@ -145,20 +170,12 @@ export function letsOthersWrite(
   owner: string,
 ): boolean {
   if (model === "acp") {
-    try {
-      return readAcp(dataset, container, document, "css").grants.some(
-        ({ modes, who }) =>
-          [...modes].some((mode) => mode !== "read") &&
-          // Everyone in a clause must match at once: one that names the owner lets in no one else.
-          who.some(
-            (clause) =>
-              !clause.some((subject) => subject.kind === "agent" && subject.webId === owner),
-          ),
-      );
-    } catch {
-      // Rules that cannot be read could say anything.
-      return true;
-    }
+    const grants = acpGrants(container, document, dataset, owner);
+    // Rules that cannot be read could say anything.
+    return (
+      !grants ||
+      grants.some(({ modes, others }) => others.length > 0 && [...modes].some((m) => m !== "read"))
+    );
   }
   for (const rule of new AclRules(dataset, DataFactory).rules)
     if (
@@ -169,4 +186,29 @@ export function letsOthersWrite(
     )
       return true;
   return false;
+}
+
+/**
+ * Whether the ACP rules of a folder above a room let someone into the room who is not in it. ACP
+ * adds up the rules of every folder above, so nothing written on the room can keep them out.
+ */
+export function opensBelow(
+  folder: string,
+  document: string,
+  dataset: DatasetCore,
+  owner: string,
+  members: ReadonlySet<string>,
+): boolean {
+  const grants = acpGrants(folder, document, dataset, owner);
+  return (
+    !grants ||
+    grants.some(
+      ({ appliesTo, others }) =>
+        appliesTo !== "resource" &&
+        others.some(
+          (clause) =>
+            !clause.some((subject) => subject.kind === "agent" && members.has(subject.webId)),
+        ),
+    )
+  );
 }

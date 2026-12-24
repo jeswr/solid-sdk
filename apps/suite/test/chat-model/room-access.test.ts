@@ -7,6 +7,7 @@ import {
   createRoom,
   memberContainer,
   removeRoomMembers,
+  repairRoomAccess,
   roomContainer,
 } from "../../src/apps/chat/lib/model";
 import { parseChat, serializeChat } from "../../src/apps/chat/lib/model/rdf";
@@ -164,6 +165,11 @@ it.each([
   ],
   ["others may read", `<#p> <${ACP}allow> <${ACL}Read>. <#m> <${ACP}agent> <${bob}>.`, true],
   ["the owner may write", `<#p> <${ACP}allow> <${ACL}Write>. <#m> <${ACP}agent> <${alice}>.`, true],
+  [
+    "only someone left out is named",
+    `<#p> <${ACP}allow> <${ACL}Read>. <#m> <${ACP}agent> <${alice}>. <#c> <${ACP}apply> <#q>. <#q> <${ACP}allow> <${ACL}Write>; <${ACP}noneOf> <#n>. <#n> <${ACP}agent> <${carol}>.`,
+    false,
+  ],
   ["the rules cannot be read", `<#p> <${ACP}allow> <${ACL}Read>; <${ACP}unheardOf> <#m>.`, false],
 ])("finishes a room only when its existing ACP rules are safe: %s", async (_, rules, safe) => {
   const p = pod(rootAcr());
@@ -178,7 +184,10 @@ it.each([
   const made = createRoom(p.fetch, storage, "team", input, { resume: true });
   if (safe) await made;
   else await expect(made).rejects.toMatchObject({ code: "unsafe-acl" });
-  expect(p.files.get(document)?.etag).toBe('"theirs"');
+  // The owner's rules stay, and the people invited now get in.
+  expect(p.files.get(document)?.body).toContain(`${document}#p`);
+  if (safe) expect(Object.keys(await p.access(room))).toContain(bob);
+  else expect(p.files.get(document)?.etag).toBe('"theirs"');
 });
 
 it("writes no rules when it cannot tell, or cannot write, the kind a pod uses", async () => {
@@ -187,14 +196,23 @@ it("writes no rules when it cannot tell, or cannot write, the kind a pod uses", 
     code: "access-unsupported",
   });
   expect(other.files.has(`${room}.acr`)).toBe(false);
+  expect(other.files.has(room)).toBe(false);
+  // A pod that keeps the empty folder changes nothing about why it failed.
+  const keeps = pod(rootAcr(ACP));
+  const refusing: typeof globalThis.fetch = async (target, init) =>
+    init?.method === "DELETE" ? new Response(null, { status: 403 }) : keeps.fetch(target, init);
+  await expect(createRoom(refusing, storage, "team", input)).rejects.toMatchObject({
+    code: "access-unsupported",
+  });
   const down = pod(rootAcr());
   down.failing.add(`${storage}.acr`);
   await expect(createRoom(down.fetch, storage, "team", input)).rejects.toThrow();
   expect(down.files.has(`${room}.acr`)).toBe(false);
   // Asked again once the pod answers: a failure is not remembered.
   down.failing.clear();
-  await createRoom(down.fetch, storage, "team-two", input);
-  expect(await down.access(`${storage}chat/rooms/team-two/`)).toMatchObject({ [bob]: reads });
+  // The name is free again too.
+  await createRoom(down.fetch, storage, "team", input);
+  expect(await down.access(room)).toMatchObject({ [bob]: reads });
 });
 
 it.each([
@@ -213,4 +231,64 @@ it("passes on a pod that could not be asked", async () => {
   p.failing.add(storage);
   await expect(createRoom(p.fetch, storage, "team", input)).rejects.toThrow();
   expect(p.files.has(`${room}.acr`)).toBe(false);
+});
+
+it("keeps a rule of the owner's that builds on one of Chat's as narrow as it was", async () => {
+  const p = pod(rootAcr());
+  await createRoom(p.fetch, storage, "team", input);
+  const document = `${room}.acr`;
+  const extra = await parseChat(
+    `<${document}> <${ACP}accessControl> <#mine>. <#mine> <${ACP}apply> <#mine-p>.
+     <#mine-p> <${ACP}allOf> <#members-matcher>, <#app>; <${ACP}allow> <${ACL}Append>.
+     <#app> <${ACP}client> <https://app.example/id>.`,
+    document,
+  );
+  p.files.set(document, {
+    body: await serializeChat(new Store([...(await p.dataset(room)), ...extra])),
+    etag: '"mine"',
+  });
+  await repairRoomAccess(p.fetch, storage, room, alice);
+  await addRoomMembers(p.fetch, storage, room, alice, [carol]);
+  const now = await p.dataset(room);
+  for (const quad of extra) expect(now.has(quad)).toBe(true);
+});
+
+it("finishes a room an earlier attempt left with WAC rules on an ACP pod", async () => {
+  const p = pod(rootAcr());
+  await createRoom(p.fetch, storage, "team", input);
+  p.files.delete(`${room}index.ttl`);
+  const own = await memberContainer(room, bob);
+  for (const [folder, writer] of [[room], [own, bob]] as const)
+    p.files.set(`${folder}.acr`, {
+      body: await serializeChat(buildRoomAcl(folder, `${folder}.acr`, alice, [bob], "v2", writer)),
+      etag: '"wac"',
+    });
+  await createRoom(p.fetch, storage, "team", input, { resume: true });
+  expect(await p.access(room)).toEqual({ [alice]: owns, [bob]: reads });
+  expect((await p.access(own))[bob]).toEqual([...reads, ...both("append read write")].sort());
+});
+
+const giving = (folder: string, agent: string, how: string) => `
+  <${folder}.acr#r> <${ACP}resource> <${folder}>; <${ACP}${how}> <${folder}.acr#c>.
+  <${folder}.acr#c> <${ACP}apply> <${folder}.acr#p>. <${folder}.acr#p> <${ACP}anyOf> <${folder}.acr#m>;
+    <${ACP}allow> <${ACL}Read>. <${folder}.acr#m> <${ACP}agent> <${agent}>.`;
+it.each([
+  ["someone removed", bob, "memberAccessControl", false],
+  ["everyone", `${ACP}PublicAgent`, "memberAccessControl", false],
+  ["someone still in the room", carol, "memberAccessControl", true],
+  ["the owner", alice, "memberAccessControl", true],
+  ["everyone, but only to its own listing", `${ACP}PublicAgent`, "accessControl", true],
+])("says so when the folder above a room still lets in %s", async (_, agent, how, confirmed) => {
+  const p = pod(rootAcr());
+  await createRoom(p.fetch, storage, "team", { ...input, members: [bob, carol] });
+  const above = `${storage}chat/rooms/`;
+  p.files.set(`${above}.acr`, { body: giving(above, agent, how), etag: '"above"' });
+  const removal = removeRoomMembers(p.fetch, storage, room, alice, [bob]);
+  if (confirmed) await removal;
+  else await expect(removal).rejects.toMatchObject({ code: "access-unverified" });
+  // What the room itself says is right either way.
+  expect(await p.access(room)).toEqual({ [alice]: owns, [carol]: reads });
+  const check = repairRoomAccess(p.fetch, storage, room, alice);
+  if (confirmed) await check;
+  else await expect(check).rejects.toMatchObject({ code: "access-unverified" });
 });

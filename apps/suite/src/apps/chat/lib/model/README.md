@@ -60,6 +60,10 @@ for AS2 and LongChat messages. No hooks, React, shell or suite-sdk imports.
   invitations. Failed multi-resource creation may leave an empty/partial room;
   errors propagate, and a retry never overwrites that room or an existing ACL.
   WAC ACL URLs are discovered from Link; unsupported/missing ACL links fail closed.
+  On a pod that uses ACP (told by the rules at its root) the same rules are written as ACP
+  policies (`room-access.ts`). ACP adds up the rules of every folder above, so a removal or a
+  recheck there also reads those, and rejects with `access-unverified` when one of them lets
+  in someone who is not in the room.
 - `readMessages` delegates to the interop hub, accepting arbitrary named message
   subjects, sorting by publication and ID, and including tombstones for reconciliation.
   Named graphs cannot override fields in the default graph. LongChat's native
