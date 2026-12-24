@@ -59,6 +59,13 @@ in `DecisionRecordInput.resolvePartyCollection` and the same evaluation clock in
 resolve to the constraints that actually decided the result. Prefer
 `recordEvaluation` to pass the clock and resolver together automatically.
 
+## Times
+
+Temporal constraints compare exact instants through `src/instant.ts`; never compare them with
+`Date.parse`, which drops digits below a millisecond and accepts 30 February. A value that is
+not an instant is indeterminate: it satisfies no operator, including `neq` and `isNoneOf`, and
+an otherwise applicable prohibition denies.
+
 ## Verification
 
 Cover members and non-members, resolver absence/failure, malformed operands,

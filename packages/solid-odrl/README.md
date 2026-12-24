@@ -117,6 +117,18 @@ and recording. When calling `decisionRecord` or `decisionRecordJsonLd` separatel
 pass the same `resolvePartyCollection` in their input so anonymous deciding rules
 are attributed correctly. Records preserve the `isPartOf` constraint and collection IRI.
 
+## Times
+
+`dateTime` constraints, and constraints whose datatype is `xsd:dateTime` or `xsd:date`, compare
+exact instants: every fraction digit counts, offsets are applied, and `Z` equals `+00:00`. The
+evaluation clock is a `Date`, so assert `attributes.dateTime` to evaluate a time below a
+millisecond. A date is its midnight, in UTC unless it has an offset. Give every `dateTime` an
+offset: one without a zone is read in the host's zone.
+
+A value that is not such a date or time (text, a number, 30 February, a leap second) never
+satisfies a constraint, whatever the operator. A prohibition it leaves undecided returns
+`"deny"`, as unavailable membership evidence does.
+
 ## Key API
 
 - Express: `policyToRdf`, `policyToTurtle`, `policyToJsonLd`, `serialize`.
