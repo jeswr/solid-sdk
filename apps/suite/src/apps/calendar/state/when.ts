@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+
+import { asDate, durationMilliseconds } from "@jeswr/solid-scheduling/events";
 import type { CalendarDate, CalendarEvent, Reminder } from "../lib/model";
-import { asDate, durationMilliseconds } from "../lib/model/validation";
 import { fieldDay } from "./time-zone";
 
 /**
