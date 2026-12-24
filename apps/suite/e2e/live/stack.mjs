@@ -5,13 +5,21 @@
 // DPoP, WAC and notification sockets. playwright.live.config.ts runs the journeys against it.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:https";
-import { createServer as createNetServer } from "node:net";
+import { connect, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ID_ORIGIN, LIVE_PORT, POD_ORIGIN, PUBLIC_ENV, podUrl, SUITE_ORIGIN } from "./origins.ts";
+import {
+  ID_ORIGIN,
+  LIVE_PORT,
+  POD_ORIGIN,
+  PROXY_PORT,
+  PUBLIC_ENV,
+  podUrl,
+  SUITE_ORIGIN,
+} from "./origins.ts";
 
 const app = fileURLToPath(new URL("../..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "suite-live-"));
@@ -151,6 +159,28 @@ proxy.on("upgrade", (request, socket, head) => {
   out.end();
 });
 
+// The way in for browsers without Chromium's host rules: a tunnel to the terminator for the
+// harness's own names, and to nowhere else, so a journey cannot reach the internet by accident.
+const tunnel = createHttpServer((_request, response) => response.writeHead(403).end());
+const tunnels = new Set();
+tunnel.on("connect", (request, socket, head) => {
+  socket.on("error", () => socket.destroy());
+  if (!/^([a-z0-9-]+\.)+test:443$/.test(request.url))
+    return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+  tunnels.add(socket);
+  const peer = connect(LIVE_PORT, "127.0.0.1", () => {
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    if (head.length) peer.write(head);
+    peer.pipe(socket).pipe(peer);
+  });
+  peer.on("error", () => socket.destroy());
+  peer.on("close", () => socket.destroy());
+  socket.on("close", () => {
+    tunnels.delete(socket);
+    peer.destroy();
+  });
+});
+
 const children = [];
 let stopping = false;
 function stop(code) {
@@ -159,6 +189,8 @@ function stop(code) {
   for (const child of children) child.kill("SIGTERM");
   proxy.close();
   proxy.closeAllConnections();
+  tunnel.close();
+  for (const socket of tunnels) socket.destroy();
   rmSync(scratch, { recursive: true, force: true });
   setTimeout(() => process.exit(code), 500);
 }
@@ -177,10 +209,14 @@ function start(args, env) {
   });
 }
 
-await new Promise((resolve, reject) => {
-  proxy.once("error", reject);
-  proxy.listen(LIVE_PORT, "127.0.0.1", resolve);
-});
+for (const [server, port] of [
+  [proxy, LIVE_PORT],
+  [tunnel, PROXY_PORT],
+])
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
 // SUITE_LIVE_DEV=1 serves the working tree instead of a build, for trying a change by hand.
 const dev = process.env.SUITE_LIVE_DEV === "1";
 start(

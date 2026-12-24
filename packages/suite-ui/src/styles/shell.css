@@ -484,7 +484,8 @@
     flex-wrap: wrap;
     row-gap: 0;
   }
-  .suite-topbar:has(.suite-topbar-actions > *) > * {
+  /* The line that shows a refresh stays 2px high, or it hides the header. */
+  .suite-topbar:has(.suite-topbar-actions > *) > :where(:not(.suite-refresh-progress)) {
     min-height: var(--topbar-h-mobile);
   }
   .suite-topbar > .suite-topbar-context,

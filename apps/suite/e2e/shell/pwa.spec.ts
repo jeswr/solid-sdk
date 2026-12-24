@@ -49,7 +49,11 @@ test("serves an installable manifest and every icon", async ({ page, context, re
   expect(await page.locator('meta[name="theme-color"]').count()).toBe(2);
   const session = await context.newCDPSession(page);
   await expect
-    .poll(async () => (await session.send("Page.getInstallabilityErrors")).installabilityErrors)
+    .poll(async () => {
+      const { installabilityErrors } = await session.send("Page.getInstallabilityErrors");
+      // Every Playwright context is an incognito one, where Chrome installs nothing.
+      return installabilityErrors.filter(({ errorId }) => errorId !== "in-incognito");
+    })
     .toEqual([]);
   await session.detach();
 });

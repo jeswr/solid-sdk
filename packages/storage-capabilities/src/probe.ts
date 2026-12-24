@@ -10,13 +10,17 @@ type Transport = Pick<ResolveOptions, "fetch" | "signal">;
 
 /** Parse one response's capability headers and release its body. */
 async function observe(url: string, response: Response, now: () => number) {
-  const headers: [string, string][] = [];
-  response.headers.forEach((value, name) => {
-    headers.push([name, value]);
-  });
-  const result = parseProbeHeaders(url, headers, now());
+  const result = observeHeaders(url, response.headers, now);
   await discardBody(response);
   return result;
+}
+
+function observeHeaders(url: string, received: Headers, now: () => number) {
+  const headers: [string, string][] = [];
+  received.forEach((value, name) => {
+    headers.push([name, value]);
+  });
+  return parseProbeHeaders(url, headers, now());
 }
 
 const hasAccessLink = (result: ProbeResult) =>
@@ -69,18 +73,32 @@ async function classifyAclTarget(
  * `rel="acl"` link that only that supplementary HEAD supplied (OPTIONS had no WAC-Allow either)
  * and whose target is `unverified` is dropped again: the OPTIONS observation alone decides.
  * LWS descriptions are authoritative; callers must only invoke this for Solid.
+ *
+ * `head` is the caller's own, just received HEAD response for `root`. It stands in for the
+ * supplementary HEAD, and its `rel="acl"` target is requested beside OPTIONS; the result is the
+ * one the same answers give one after another.
  */
 export async function probe(
   root: string,
   fetch: typeof globalThis.fetch,
-  options: Pick<ResolveOptions, "signal" | "now"> = {},
+  options: Pick<ResolveOptions, "signal" | "now"> & { head?: Headers | undefined } = {},
 ): Promise<ProbeResult> {
   const url = httpUrl(root).href;
   const transport = { fetch, signal: options.signal };
   const now = options.now ?? Date.now;
+  const asking = request(url, transport, { method: "OPTIONS" });
+  const seen = options.head && observeHeaders(url, options.head, now);
+  const rootHead = async () =>
+    seen ?? observe(url, await request(url, transport, { method: "HEAD" }), now);
+  let ahead: { target: string; type: ReturnType<typeof classifyAclTarget> } | undefined;
+  if (seen?.aclLink !== undefined && seen.acpLink === undefined && !seen.aclLinkType) {
+    ahead = { target: seen.aclLink, type: classifyAclTarget(url, seen.aclLink, transport) };
+    // Only an abort rejects it; the walk below reports that.
+    ahead.type.catch(() => {});
+  }
   let response: Response | undefined;
   try {
-    response = await request(url, transport, { method: "OPTIONS" });
+    response = await asking;
   } catch (error) {
     if (options.signal?.aborted) throw error;
   }
@@ -91,7 +109,7 @@ export async function probe(
     result = await observe(url, response, now);
     if (!hasAccessLink(result)) {
       try {
-        const head = await observe(url, await request(url, transport, { method: "HEAD" }), now);
+        const head = await rootHead();
         // HEAD may only add certainty: the OPTIONS observation stands, and only HEAD's
         // access-control links (with their Link evidence) join it. Several distinct rel="acl"
         // targets without an acp:accessControl link add nothing.
@@ -118,12 +136,14 @@ export async function probe(
     }
   } else {
     if (response) await discardBody(response);
-    result = await observe(url, await request(url, transport, { method: "HEAD" }), now);
+    result = await rootHead();
   }
   if (result.aclLink !== undefined && result.acpLink === undefined && !result.aclLinkType) {
     result = {
       ...result,
-      aclLinkType: await classifyAclTarget(url, result.aclLink, transport),
+      aclLinkType: await (ahead?.target === result.aclLink
+        ? ahead.type
+        : classifyAclTarget(url, result.aclLink, transport)),
     };
     // A link only HEAD supplied, after an OPTIONS with no access link and no WAC-Allow, adds
     // certainty only when its target was checked: unverified, the OPTIONS observation decides

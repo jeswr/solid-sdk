@@ -9,7 +9,7 @@ import {
   addTask,
   taskAdded,
 } from "../src/apps/agent/lib/additions";
-import { additionIn, asksReminder } from "../src/apps/agent/lib/demo-additions";
+import { additionIn, asksReminder, asksShopping } from "../src/apps/agent/lib/demo-additions";
 import { setDateLocale } from "../src/lib/dates";
 
 /** A Thursday. */
@@ -23,6 +23,24 @@ describe("a task", () => {
     ["New task: buy eggs today", { title: "Buy eggs", start: "2026-12-24" }],
     ["Add milk to my tasks", { title: "Milk" }],
     ["Add milk to tasks", { title: "Milk" }],
+    ["Add milk to my shopping list", { title: "Buy milk" }],
+    ["Please put eggs and flour on the shopping list", { title: "Buy eggs and flour" }],
+    ["Can you add bread to our grocery list?", { title: "Buy bread" }],
+    ["Add buy stamps to my shopping list", { title: "Buy stamps" }],
+    ["Add some milk to my shopping list", { title: "Buy some milk" }],
+    ["Add washing up liquid to my shopping list", { title: "Buy washing up liquid" }],
+    ["Add pick up milk to my shopping list", { title: "Pick up milk" }],
+    ["Add get well card to my shopping list", { title: "Get well card" }],
+    ["Add dates and photo frames to my shopping list", { title: "Buy dates and photo frames" }],
+    ["Add a label maker to my shopping list", { title: "Buy a label maker" }],
+    // These name the task themselves.
+    ["Add a task to add milk to my shopping list", { title: "Add milk to my shopping list" }],
+    [
+      "Add an urgent task to add milk to my shopping list",
+      { title: "Add milk to my shopping list", priority: "high" },
+    ],
+    ["Add a reminder to put milk on the shopping list", { title: "Put milk on the shopping list" }],
+    ["Add candles to my shopping list for tomorrow", { title: "Buy candles", start: "2026-12-25" }],
     ["Add a task to calendar the visits", { title: "Calendar the visits" }],
     ["Add buy stamps to my to-do list for tomorrow", { title: "Buy stamps", start: "2026-12-25" }],
     [
@@ -159,6 +177,18 @@ describe("a task", () => {
 
 describe("an event", () => {
   it.each<[string, Omit<Addition, "kind">]>([
+    ...[
+      "Book lunch with Bob on Monday at 1pm",
+      "Can you arrange a lunch with Bob on Monday at 1pm?",
+      "Book a one hour lunch with Bob on Monday at 1pm",
+    ].map((text): [string, Omit<Addition, "kind">] => [
+      text,
+      {
+        title: "Lunch with Bob",
+        start: "2026-12-28T13:00:00.000Z",
+        end: "2026-12-28T14:00:00.000Z",
+      },
+    ]),
     [
       "Create an event for lunch with Bob on Monday at 1pm",
       {
@@ -734,6 +764,24 @@ it.each([
   "Add a meeting room booking for Monday",
   "Remind me of the plan",
   "Remind me again tomorrow",
+  "Add a note to my shopping list",
+  "Add it to my shopping list",
+  "Put the bins out and add milk to my shopping list",
+  "Add dentist on Friday at 3pm and milk to my shopping list",
+  "Add milk to tasks and eggs to my shopping list",
+  "Add milk today or tomorrow to my shopping list",
+  "Add wine for dinner at 7 to my shopping list",
+  "Put milk back on my shopping list",
+  "Book lunch with Bob on Tuesday at 1pm and call Amy",
+  "Book lunch with Bob on Tuesday at 1 and dinner with Amy at 7",
+  "Add milk to my shopping list and bread to my shopping list",
+  "Add milk to my shopping list for tomorrow or Friday",
+  "Add tea with lemon to the packing list",
+  "Add a coffee with milk to my order for tomorrow",
+  "Add sun cream to the packing list",
+  "What is on my shopping list?",
+  "Book a table for two on Monday at 1pm",
+  "Book lunch at the harbour on Monday at 1pm",
   `Add a task to ${"dig ".repeat(200)}`,
 ])("leaves “%s” to the rest of what the agent can do", (text) => {
   expect(read(text)).toBeUndefined();
@@ -751,6 +799,10 @@ it("reads a date the same way whatever the reader's settings are", () => {
       setDateLocale(undefined);
     }
   }
+});
+it("knows a request for the shopping list from one for a task", () => {
+  expect(asksShopping("Add milk to my shopping list")).toBe(true);
+  expect(asksShopping("Add a task to buy milk")).toBe(false);
 });
 it.each([
   ["Remind me to call mum", true],

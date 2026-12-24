@@ -105,6 +105,16 @@ const refocus = new WeakSet<object>();
 export const focusNew = (session: object) => void refocus.add(session);
 export const takeFocusNew = (session: object) => refocus.delete(session);
 
+/** The box with an earlier message in it. What it was about comes along, unless other words wait. */
+export function takenBack(
+  { text, about }: ChatState,
+  words: string,
+  request: ActionProposal | undefined,
+): Pick<ChatState, "text" | "about"> {
+  if (!withoutChange(text).trim()) return { text: words, about: request };
+  return { text: backInBox(words, text), about: about ?? request };
+}
+
 /** The time to save a message under: later than any other from here, so each can be told apart. */
 export function turnTime({ pending, saved }: ChatState, now = Date.now()): string {
   const latest = Math.max(
@@ -119,6 +129,8 @@ const CHANGE = /^Change:\s*/;
 /** Ask for a change in front of whatever has been typed already. */
 export const asChange = (text: string) => `Change: ${text.replace(CHANGE, "")}`;
 export const withoutChange = (text: string) => text.replace(CHANGE, "");
-/** Put a message that wasn't sent back in the box, above anything written since. */
-export const backInBox = (words: string, text: string) =>
-  text.trim() ? `${words}\n\n${text}` : words;
+/** Put a message back in the box, once, above anything written since. */
+export const backInBox = (words: string, text: string) => {
+  if (!text.trim()) return words;
+  return text === words || text.startsWith(`${words}\n\n`) ? text : `${words}\n\n${text}`;
+};
