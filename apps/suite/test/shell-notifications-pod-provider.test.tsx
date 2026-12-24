@@ -52,6 +52,12 @@ vi.mock("../src/shell/notifications/request-source", async (original) => ({
   createAccessRequestSource: vi.fn(() => ({ id: "requests-fixture", list: async () => [] })),
 }));
 
+const live = vi.hoisted(() => ({ watch: vi.fn() }));
+vi.mock("../src/lib/live-watch", async (original) => ({
+  ...(await original<typeof import("../src/lib/live-watch")>()),
+  watchLive: live.watch,
+}));
+
 // Agent reader behavior is covered independently; these tests isolate the inbox/session seam.
 vi.mock("../src/shell/notifications/agent-source", () => ({
   createAgentNotificationSource: () => ({ id: "agent-fixture", list: async () => [] }),
@@ -114,6 +120,7 @@ const fencedFetch = (index: number) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  live.watch.mockImplementation(() => () => {});
   readers.length = 0;
   renders.length = 0;
   mounts = 0;
@@ -469,4 +476,44 @@ it("leaves out what a person blocked in Chat sends, as soon as they are blocked 
     .mocked(accounts.current.fetch)
     .mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
   expect(writes).toEqual([]);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const withCaps = (capabilities: { liveUpdates?: boolean }) =>
+  h(CapabilityProvider, { capabilities, children: tree() });
+it("listens to the inbox by default, and to one account at a time (sst-51df)", async () => {
+  const stops: ReturnType<typeof vi.fn>[] = [];
+  live.watch.mockImplementation(() => {
+    const stop = vi.fn();
+    stops.push(stop);
+    return stop;
+  });
+  // No capability is set, as in production.
+  const view = render(tree());
+  await screen.findByText(`Shared with you as ${alice.webId}`);
+  expect(live.watch.mock.calls.at(-1)?.[0]).toMatchObject({ storageUrl: alice.storageUrl });
+  const listed = readers[0]?.list.mock.calls.length ?? 0;
+  // News is read at once, long before the next check.
+  await act(async () => live.watch.mock.calls.at(-1)?.[0].onChange());
+  expect(readers[0]?.list.mock.calls.length).toBeGreaterThan(listed);
+  const watched = live.watch.mock.calls.length;
+  accounts.current = {
+    ...accounts.current,
+    active: { ...bob, storageUrl: "https://bob.example/" },
+  };
+  view.rerender(tree());
+  await screen.findByText(`Shared with you as ${bob.webId}`);
+  for (const stop of stops.slice(0, watched)) expect(stop).toHaveBeenCalledOnce();
+  expect(live.watch.mock.calls.at(-1)?.[0]).toMatchObject({ storageUrl: "https://bob.example/" });
+  const before = live.watch.mock.calls.length;
+  accounts.current = { ...accounts.current, active: null, status: "signed-out" as never };
+  view.rerender(tree());
+  await act(async () => {});
+  for (const stop of stops) expect(stop).toHaveBeenCalledOnce();
+  expect(live.watch.mock.calls).toHaveLength(before);
+});
+it("doesn't listen when live updates are turned off, and still reads the inbox", async () => {
+  render(withCaps({ liveUpdates: false }));
+  await screen.findByText(`Shared with you as ${alice.webId}`);
+  expect(live.watch).not.toHaveBeenCalled();
 });
