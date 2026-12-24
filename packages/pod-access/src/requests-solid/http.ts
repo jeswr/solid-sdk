@@ -150,7 +150,13 @@ export function transport(fetchFn: typeof fetch, signal?: AbortSignal): typeof f
     } finally {
       await reader.cancel();
     }
-    return new Response(new Blob(chunks), { status: response.status, headers: response.headers });
+    // Community Solid Server answers an overwrite with 205, which a browser reports with an empty
+    // body: `Response` refuses any body for that status.
+    const empty = response.status === 204 || response.status === 205;
+    return new Response(empty ? null : new Blob(chunks), {
+      status: response.status,
+      headers: response.headers,
+    });
   };
 }
 

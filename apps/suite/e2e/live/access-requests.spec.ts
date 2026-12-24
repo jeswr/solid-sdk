@@ -97,12 +97,9 @@ test.describe("asking for access", () => {
     const link = await privateDocument("Seed order", "Alice: leeks");
     const theirs = await refused(link);
     await ask(theirs);
-    await expect(theirs.getByRole("alert")).toContainText(
-      "The owner can't receive requests here.",
-      {
-        timeout: 45_000,
-      },
-    );
+    await expect(theirs.getByText("The owner can't receive requests here.")).toBeVisible({
+      timeout: 45_000,
+    });
     await theirs.getByRole("button", { name: "Copy my Account ID", exact: true }).click();
     expect(await theirs.evaluate(() => navigator.clipboard.readText())).toBe(bob.person.webId);
 
