@@ -136,7 +136,7 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
           </DropdownMenuTrigger>
           <DropdownMenuContent
             onCloseAutoFocus={(event) => {
-              // Details opened over the closing menu kept the page's taps switched off.
+              // The details take the focus, so they open once the closed menu has given it up.
               if (!editFromMenu.current) return;
               event.preventDefault();
               editFromMenu.current = false;

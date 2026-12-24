@@ -186,16 +186,12 @@ test.describe("signed in", () => {
     await add(page, "Pay the milkman tomorrow 5pm");
     await row(page, "Pay the milkman").locator(".tsk-task-title").click();
     const date = page.locator(".tsk-detail-date");
-    const shown = () =>
-      date.evaluate((form) => {
-        const { content, display } = getComputedStyle(form, "::after");
-        return display === "none" ? "none" : content;
-      });
-    await expect.poll(shown).toContain('"Tomorrow 17:00"');
+    const short = date.getByText("Tomorrow 17:00", { exact: true });
+    await expect(short).toBeVisible();
     const input = date.getByRole("textbox");
     await expect(input).toHaveValue(/ 17:00$/);
     await input.focus();
-    await expect.poll(shown).toBe("none");
+    await expect(short).toBeHidden();
     await page.goto("/tasks/inbox");
     await page.getByRole("button", { name: "Actions for 'Pay the milkman'" }).click();
     await expect(page.getByRole("menuitem").last()).toHaveText("Delete");

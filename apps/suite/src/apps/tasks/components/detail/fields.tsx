@@ -76,18 +76,15 @@ function CommitDateField({
     setDraft(next);
     if (JSON.stringify(next) !== signature) onCommit(next);
   };
+  const short =
+    draft &&
+    formatDue(
+      draft.kind === "date" ? { allDay: draft.date } : { due: new Date(draft.dateTime) },
+      referenceDate,
+    );
   return (
     <form
       className="tsk-detail-date"
-      // The whole date does not fit beside its label, so at rest the field reads "Today 18:00".
-      data-short={
-        draft
-          ? formatDue(
-              draft.kind === "date" ? { allDay: draft.date } : { due: new Date(draft.dateTime) },
-              referenceDate,
-            )
-          : undefined
-      }
       onInput={() => {
         dirty.current = true;
         setReferenceDate(new Date());
@@ -114,6 +111,12 @@ function CommitDateField({
         }}
         disabled={disabled}
       />
+      {/* The whole date does not fit beside its label, so at rest this reads "Today 18:00". */}
+      {short && (
+        <span className="tsk-detail-date-short" aria-hidden="true">
+          {short}
+        </span>
+      )}
     </form>
   );
 }

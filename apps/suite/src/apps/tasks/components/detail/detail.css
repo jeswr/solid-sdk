@@ -259,20 +259,14 @@
   color: var(--foreground);
 }
 .tsk-detail-date {
+  position: relative;
   min-width: 0;
 }
 .tsk-detail-date input {
   min-width: 0;
   width: 100%;
 }
-.tsk-detail-date[data-short]:not(:focus-within, :has([aria-invalid="true"])) {
-  position: relative;
-}
-.tsk-detail-date[data-short]:not(:focus-within, :has([aria-invalid="true"])) input {
-  color: transparent;
-}
-.tsk-detail-date[data-short]:not(:focus-within, :has([aria-invalid="true"]))::after {
-  content: attr(data-short) / "";
+.tsk-detail-date-short {
   position: absolute;
   inset-block: 0;
   inset-inline: 13px;
@@ -280,9 +274,16 @@
   align-items: center;
   pointer-events: none;
 }
+.tsk-detail-date:focus-within .tsk-detail-date-short,
+.suite-date-field:has([aria-invalid="true"]) + .tsk-detail-date-short {
+  display: none;
+}
+.tsk-detail-date:not(:focus-within):has(.tsk-detail-date-short) input:not([aria-invalid="true"]) {
+  color: transparent;
+}
 @media (forced-colors: active) {
   /* Forced colours show the field's own text. */
-  .tsk-detail-date[data-short]:not(:focus-within, :has([aria-invalid="true"]))::after {
+  .tsk-detail-date .tsk-detail-date-short {
     display: none;
   }
 }

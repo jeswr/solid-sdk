@@ -82,7 +82,7 @@ import { useRowSwipe } from "./use-row-swipe";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./views/views.css";
 import "./selection.css";
-import { pushTask } from "./../lib/route/replace-query";
+import { pushTask } from "../lib/route/replace-query";
 import { TaskLink } from "./task-link";
 export interface TaskRowProps {
   row: Row;
@@ -628,7 +628,7 @@ export function TaskRow({
               <DropdownMenuContent
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
-                  // Details opened over the closing menu kept the page's taps switched off.
+                  // The details take the focus, so they open once the closed menu has given it up.
                   if (editFromMenu.current) {
                     editFromMenu.current = false;
                     pushTask(href);
