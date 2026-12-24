@@ -11,8 +11,10 @@ import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
+import { deviceKey } from "../src/apps/recipes/state/device";
 import { RecipesProvider, useRecipes } from "../src/apps/recipes/state/recipes-context";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import { act, h, mount } from "./drive-ui-dom";
 
 vi.mock("@jeswr/solid-recipe", async (original) => ({
@@ -48,6 +50,11 @@ function fixture() {
     }),
     update: vi.fn(),
     savePlan: vi.fn(),
+    remove: vi.fn(),
+    ownsPicture: () => false,
+    addPicture: vi.fn(),
+    readPicture: vi.fn(),
+    removePicture: vi.fn(),
   };
   return { session, store, stop, notify: () => notify() };
 }
@@ -110,7 +117,7 @@ it("explains privacy refusals and edit conflicts without exposing pod URLs", asy
     return null;
   }
   await mount(h(RecipesProvider, { session, children: h(Consumer) }));
-  for (const message of ["owner-only access", "This recipe changed", "Couldn't save"]) {
+  for (const message of ["owner-only access", "This changed somewhere else", "Couldn't save"]) {
     await act(async () => {
       current?.actions.save(data);
     });
@@ -204,4 +211,17 @@ it("shows recipes before registration settles, then warns only while still open"
     await act(async () => settle());
     expect(toast.error).toHaveBeenCalledTimes(1);
   }
+});
+
+it("leaves no shopping list or timer on the device after signing out", async () => {
+  const { session, store } = fixture();
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  const view = await mount(h(RecipesProvider, { session, children: null }));
+  const key = deviceKey(session.webId, "shopping");
+  localStorage.setItem(key, "{}");
+  const account = { webId: session.webId, storageUrl: session.storageUrl, kind: "demo" };
+  await act(async () => beforeSignOut(account as never));
+  expect(localStorage.getItem(key)).toBeNull();
+  await view.unmount();
+  expect(beforeSignOut(account as never)).toBeUndefined();
 });

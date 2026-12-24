@@ -15,7 +15,7 @@ type Owner = Pick<SuiteAccount, "webId" | "storageUrl" | "kind">;
 
 /** The records of these apps that never outlive a session, of `DEVICE_KEYS`. Drafts do: they
  * are the only copy of unsaved work, so sign-out keeps and counts them and offers Discard. */
-const RECORDS = ["publish:outdated:1:", "events:reply:"];
+const RECORDS = ["publish:outdated:1:", "events:reply:", "recipes:device:"];
 
 /** Whether a device-storage key holds one of these records of this account. */
 export function isAccountRecordKey(key: string, account: Owner): boolean {
@@ -27,7 +27,8 @@ export function isAccountRecordKey(key: string, account: Owner): boolean {
   );
 }
 
-/** Remove this account's outdated-site notes of Publish and reply receipts of Events (sst-j25j). */
+/** Remove this account's outdated-site notes of Publish and reply receipts of Events (sst-j25j), and
+ * Recipes' notes on this device (shopping ticks, running timers). */
 export function purgeAccountRecords(storage: Storage | undefined, account: Owner): void {
   if (!storage) return;
   for (const key of Object.keys(storage))

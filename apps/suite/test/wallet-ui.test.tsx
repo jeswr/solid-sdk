@@ -102,9 +102,11 @@ const fill = (label: string, value: string) =>
   });
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-// jsdom has no scrollIntoView; the form calls it a frame after a failed save.
-Element.prototype.scrollIntoView ??= () => {};
+// jsdom has no layout, so it leaves this out.
+const scrolled = vi.fn();
 beforeEach(async () => {
+  HTMLElement.prototype.scrollIntoView = scrolled;
+  scrolled.mockClear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   replaceState(null, "", "/wallet");
   state = createWalletState(
@@ -293,8 +295,8 @@ it("asks only what a kind needs, and keeps what was typed when the kind changes"
   await press("Add to wallet");
   expect(save.mock.calls[0]?.[0]).toMatchObject({
     name: "Merewick library card",
-    kind: "membership",
-    tags: ["library card"],
+    kind: "library-card",
+    tags: [],
     identifier: "1234 5678",
   });
   expect(close).toHaveBeenCalledOnce();
@@ -314,7 +316,7 @@ it("leaves what is open alone when Back takes the form away during a save", asyn
   await act(async () => saved(passport));
   expect(close).not.toHaveBeenCalled();
 });
-it("keeps details a kind doesn't ask for when a card is edited", async () => {
+it("keeps details a kind doesn't ask for, and moves an old card to its own kind, when it is edited", async () => {
   const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
   const kept: WalletRecord = {
     ...passport,
@@ -331,7 +333,8 @@ it("keeps details a kind doesn't ask for when a card is edited", async () => {
   const { modified: _modified, url: _url, etag: _etag, ...rest } = kept;
   expect(save.mock.calls[0]?.[0]).toMatchObject({
     ...rest,
-    tags: ["town", "loyalty card"],
+    kind: "loyalty-card",
+    tags: ["town"],
     notes: "Ask at the desk",
   });
   expect(save.mock.calls[0]?.[1]).toBe(kept);
@@ -343,6 +346,8 @@ it("keeps the form and what was typed when saving fails", async () => {
   await fill("Notes", "Keep me");
   await press("Save changes");
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't save");
+  // The message is brought into view on the next frame.
+  await vi.waitFor(() => expect(scrolled).toHaveBeenCalled());
   expect(field("Notes").value).toBe("Keep me");
   // Another device got there first: saving again must not overwrite it.
   save.mockRejectedValueOnce(Object.assign(new Error("412"), { code: "precondition-failed" }));
