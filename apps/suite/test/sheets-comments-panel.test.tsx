@@ -622,6 +622,19 @@ it("exposes the Append permission tooltip when its wrapper receives keyboard foc
   );
 });
 
+it("keeps a half-written comment when Comment is pressed again, for the cell now selected", async () => {
+  await mount();
+  fireEvent.click(button("Comment"));
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(box(), { target: { value: "Check this bill" } });
+  act(() => select({ ...anchor, cell: "C5" }));
+  fireEvent.click(button("Comment"));
+  // It used to be wiped without a word.
+  expect(box().value).toBe("Check this bill");
+  fireEvent.click(button("Send"));
+  await waitFor(async () => expect((await store.list())[0]?.root.text).toBe("Check this bill"));
+  expect((await store.list())[0]?.root.anchor?.cell).toBe("C5");
+});
 it("moves an open draft with its cell and prevents sending after that cell is deleted", async () => {
   await mount();
   fireEvent.click(button("Comment"));

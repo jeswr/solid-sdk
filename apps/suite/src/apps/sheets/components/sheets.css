@@ -626,7 +626,7 @@
   color: var(--foreground);
 }
 
-/* Charts sit beside the grid, so their controls do not depend on the grid's own coordinates. */
+/* The panel's list of charts, and their editor. */
 .sht-chart-layout,
 .sht-chart-strip {
   display: grid;
@@ -703,6 +703,85 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* The engine's canvas is at 8 and its cell editor at 10, in the same box. */
+.sht-chart-layer {
+  position: absolute;
+  inset: 0 12px 12px 0;
+  z-index: 9;
+  /* Not hidden, which the browser could still scroll to a chart that takes the keyboard. */
+  overflow: clip;
+  pointer-events: none;
+}
+.sht-chart-box {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  transform-origin: 0 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: move;
+}
+.sht-chart-box[data-fixed] {
+  cursor: default;
+}
+.sht-chart-box:is(:focus, :focus-within) {
+  outline: 2px solid var(--app-sheets);
+  outline-offset: 1px;
+}
+.sht-chart-box .sht-chart-title {
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  padding-inline-end: var(--space-8);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-chart-box .sht-chart-svg {
+  flex: 1;
+  min-height: 0;
+}
+.sht-chart-box .sht-chart-legend {
+  flex: none;
+  max-height: 30%;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.sht-chart-tools {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+}
+.sht-chart-corner {
+  position: absolute;
+  inset-block-end: -6px;
+  inset-inline-end: -6px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--app-sheets);
+  cursor: nwse-resize;
+  opacity: 0;
+}
+/* Easier to hit with a finger than it looks. */
+.sht-chart-corner::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+.sht-chart-box:is(:hover, :focus, :focus-within) > .sht-chart-corner {
+  opacity: 1;
 }
 @media (max-width: 767px) {
   .sht-panel {

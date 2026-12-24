@@ -3,7 +3,7 @@ import type { Snapshot } from "../model/snapshot";
 import { shiftReference } from "../refs/edits";
 import type { StructuralEdit } from "../refs/model";
 import { formatA1, parseA1 } from "../refs/notation";
-import type { ChartSpec } from "./spec";
+import type { ChartPlace, ChartSpec } from "./spec";
 
 /** Rectangular chart references, independent of the rendering budget. */
 export function parseChartRange(text: string) {
@@ -56,14 +56,30 @@ export function chartValues(snapshot: Snapshot, sheetId: string, text: string | 
   );
 }
 
+/** A chart stays beside the cells it lies on. Moving rows or columns about leaves it where it is. */
+function shiftPlace(
+  place: ChartPlace,
+  { axis, kind, index, count }: Omit<StructuralEdit, "sheet">,
+): ChartPlace {
+  const first = index - 1;
+  const at = place[axis];
+  if (kind === "reorder" || at < first) return place;
+  if (kind === "insert") return { ...place, [axis]: at + count };
+  if (at >= first + count) return { ...place, [axis]: at - count };
+  // Its own cell went: the corner moves to the cell that took its place.
+  return { ...place, [axis]: first, [axis === "row" ? "dy" : "dx"]: 0 };
+}
+
 /** Follow structural edits by sheet ID; null retains a fully deleted source for undo. */
 export function shiftChartRanges(
   charts: ChartSpec[],
   sheetId: string,
   edit: Omit<StructuralEdit, "sheet">,
 ): ChartSpec[] {
-  return charts.map((chart) => {
-    if (chart.sheetId !== sheetId || chart.range === null) return chart;
+  return charts.map((spec) => {
+    if (spec.sheetId !== sheetId) return spec;
+    const chart = spec.place ? { ...spec, place: shiftPlace(spec.place, edit) } : spec;
+    if (chart.range === null) return chart;
     const { rows, columns } = parseA1(chart.range);
     // Identity was resolved above. Reference helpers use a local context, never an ID as a name.
     const shifted = shiftReference({ rows, columns }, { ...edit, sheet: "source" }, "source");

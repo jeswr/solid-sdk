@@ -8,6 +8,7 @@ export {
   type ImportedCell,
   importTitle,
   readDelimited,
+  readDelimitedText,
   tableCells,
 } from "./import";
 export { inferColumnTypes } from "./infer";

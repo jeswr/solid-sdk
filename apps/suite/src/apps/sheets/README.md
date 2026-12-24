@@ -13,15 +13,32 @@ The editor has one header (back, name, save state, comments, charts, Share), one
 1024 px the menus fold into one Menu button and the toolbar is hidden; every toolbar action is
 also in a menu. `components/sheet-data-menus.tsx` lists the entries and
 `lib/engine/commands.ts` maps each to a Univer command. An entry runs after its menu has
-closed and focus is back in the grid, so the command sees the person's selection. Charts and
-comments open in one side panel each, never both; on a phone the panel covers the grid.
+closed and focus is back in the grid, so the command sees the person's selection. The list of
+charts and comments open in one side panel each, never both; on a phone the panel covers the grid.
 `lib/engine/theme.ts` gives Univer the suite's colours.
+
+Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
+(`lib/engine/view.ts`) says where the cells are on screen and lends an element between the
+engine's canvas and its cell editor and menus, and `engine.peek()` reads the live cells without
+copying the workbook. A chart's `place` in `workbook.json` is the cell under its corner, the
+offset into that cell, and its size; inserted and deleted rows and columns move it. A chart
+without a place (older workbooks) gets a free one beside its cells, which is saved only when
+somebody moves or sizes it: opening a workbook never writes. Charts scroll under frozen rows and
+columns, move by mouse, finger or arrow keys, resize from the corner or with Shift+arrows, and
+download as a PNG. Someone who can only view a workbook can download charts and no more. Deleting
+a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, and is separate
+from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
+the selected cells, where it extends the selection.
 
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
 focus lands outside the grid, and when the tab is hidden or the editor closes. A reload or
 closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
 saved yet" while a cell holds such text.
+
+Dates typed or pasted as numbers are read in the order of the reader's language and region
+(`lib/engine/date-order.ts`): 12/01/2026 is 12 January in Britain and 1 December in the United
+States. A cell that already shows a date the other way round keeps its own order when edited.
 
 The Data menu sorts by a column, A–Z or Z–A, with an optional header row. The dialog starts on
 the whole table around the selection; "Only these cells" says that the cells beside them stay
@@ -61,8 +78,8 @@ cell, so it is not rewritten on every remote change. Workbook snapshots retain s
 save, reload and copy. CSV exports use link URL text instead of its label when the link
 covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
 followed by the URLs in parentheses. CSV imports never
-evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps visible
-labels but omits hyperlink relationships, as documented in `lib/xlsx/README.md`.
+evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps
+safe web and mail links on text cells, as documented in `lib/xlsx/README.md`.
 Links come from `@univerjs/preset-sheets-hyper-link@1.2.0`; `pnpm run check:packages
 @univerjs/preset-sheets-hyper-link` passed on 2026-12-02 (first published 744 days earlier).
 
@@ -382,8 +399,9 @@ sources stay saved with `range: null` and show “Data range deleted”. Source 
 independent of the rendering budget: ranges above 10,000 cells remain saved and show
 “Range too large to chart” until reduced.
 Chart controls and the adapter also block chart changes while comments load.
-Charts follow the existing guarded autosave and conflict flow. XLSX import/export behavior
-is unchanged: charts are **not exported to XLSX**, and imported Excel charts are not read.
+Charts follow the existing guarded autosave and conflict flow. Excel downloads
+include charts, and an uploaded Excel file's charts are kept when this app can draw them the same
+way (`lib/xlsx/README.md`). File → Import Excel sheets does not add charts.
 
 
 Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
@@ -455,8 +473,9 @@ record has semicolons and every comma sits between two digits (`1,5;2,5`, a head
 with decimal commas), semicolon is the delimiter. A column
 whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
 `true`/`false` becomes number or boolean cells; a text header above such a column stays text.
-Everything else stays text, including dates, formula-looking fields, leading-zero identifiers
-and decimals with trailing zeroes. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
+So does a column of amounts that all have the same decimals (`4.50`, `12.25`), whose zeros stay
+on show. Everything else stays text, including dates, formula-looking fields, leading-zero
+identifiers and a mix such as `1.9` and `1.10`. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
 20 million characters (`DELIMITED_IMPORT_LIMITS`, from the xlsx `LIMITS` through
 `CSV_IMPORT_LIMITS`), and report "This file is too large to import…" beyond that. The csv
 library's own `CSV_LIMITS` (100,000 cells) still bound its other uses.
@@ -474,7 +493,9 @@ rewritten to the new, quoted name (outside string literals), so they keep readin
 imported sheet rather than the open workbook's sheet of the old name. The merged workbook must
 stay within the Excel import limits (200 sheets, 2,000,000 filled cells); otherwise nothing
 is imported and the editor says which limit was reached, so "Download as Excel" always
-writes a file that can be imported again.
+writes a file that can be imported again. The new sheets keep their cells, looks, links and
+hidden parts; names, conditional formatting, data validation, filters and charts belong to the
+workbook and are kept only by Upload on the Sheets list, which lists what it left out.
 
 File → Download all sheets as CSV (.zip) writes one CSV per sheet (`lib/csv/archive.ts`),
 named after the sheet with characters and device names that file systems refuse replaced,

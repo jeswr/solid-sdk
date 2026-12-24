@@ -120,6 +120,11 @@ export function CommentComposer({
           event.stopPropagation();
           if (!busy) cancel();
         }
+        // As in other editors; Enter alone starts a new line.
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          void save();
+        }
       }}
     >
       {quote && <blockquote>{quote}</blockquote>}

@@ -3,7 +3,7 @@
 // The editor itself: what pasted HTML becomes, and what copying gives back.
 import { Editor } from "@tiptap/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { insertPictures } from "../src/apps/publish/lib/body/insert";
+import { insertPictures, writeBelowPicture } from "../src/apps/publish/lib/body/insert";
 import { openBody } from "../src/apps/publish/lib/body/parse";
 import { bodyExtensions } from "../src/apps/publish/lib/body/schema";
 import { closeBody } from "../src/apps/publish/lib/body/serialize";
@@ -73,6 +73,25 @@ describe("several pictures at once", () => {
     insertPictures(editor, [c], 999);
     expect(markdown()).toMatch(/Two\n\n!\[\]\(https:\/\/pod\.example\/c\.png\)$/);
   });
+});
+// A picture stays selected once it is added. The next letter typed took its place without a word.
+it("puts what is written after adding a picture under it", () => {
+  const picture = "![](https://pod.example/a.png)";
+  edit("<p>Words</p>");
+  editor.commands.focus("end");
+  insertPictures(editor, ["https://pod.example/a.png"]);
+  writeBelowPicture(editor.view);
+  editor.commands.insertContent("More");
+  expect(markdown()).toBe(`Words\n\n${picture}\n\nMore`);
+  // With words already there, the new ones get a line of their own.
+  editor.commands.setNodeSelection(7);
+  writeBelowPicture(editor.view);
+  editor.commands.insertContent("Between");
+  expect(markdown()).toBe(`Words\n\n${picture}\n\nBetween\n\nMore`);
+  // Among words it changes nothing.
+  const { state } = editor;
+  writeBelowPicture(editor.view);
+  expect(editor.state).toBe(state);
 });
 describe("pasted pictures", () => {
   const site = "https://pod.example/publish/notes/site.ttl";
