@@ -41,6 +41,9 @@ export function BoardMenu({
         if (event.pointerType !== "mouse" && !pressed.current) event.stopPropagation();
         pressed.current = false;
       }}
+      onPointerCancelCapture={() => {
+        pressed.current = false;
+      }}
       onCloseAutoFocus={onClosed}
     >
       {shown.map((group, i) => (

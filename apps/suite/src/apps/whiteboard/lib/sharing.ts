@@ -13,6 +13,7 @@ type Session = ConstructorParameters<typeof VerifiedWacSharingAdapter>[0];
 
 /** The one canvas that is shared with a board: `<id>.excalidraw` beside its `<id>.ttl`. */
 export const canvasOf = (descriptor: string) => descriptor.replace(/\.ttl$/, ".excalidraw");
+const LINK = "anyone with the link";
 /** Whether a board can be shared: storage that names files itself can't say which are its own. */
 export const canShare = ({ descriptor, blob }: Pick<Board, "descriptor" | "blob">) =>
   descriptor.endsWith(".ttl") && blob === canvasOf(descriptor);
@@ -32,8 +33,8 @@ export const canShare = ({ descriptor, blob }: Pick<Board, "descriptor" | "blob"
 export class BoardSharingAdapter extends DependentSharingAdapter {
   private readonly files: SharingAdapter;
   private readonly board: string;
-  /** Canvases that could not be put back after a change that failed. */
-  private readonly loose = new Set<string>();
+  /** Canvases that could not be put back after a change that failed, by who was let in. */
+  private readonly loose = new Map<string, Set<string>>();
   constructor(
     board: Pick<Board, "descriptor" | "blob">,
     session: Session,
@@ -55,7 +56,7 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
   override async load(...args: Parameters<DependentSharingAdapter["load"]>) {
     const state = await super.load(...args);
     if (!this.loose.size) return state;
-    const warning = `Someone may still be able to change the drawing: ${[...this.loose].join(", ")}`;
+    const warning = `Someone may still be able to change the drawing: ${[...new Set([...this.loose.values()].flatMap((urls) => [...urls]))].join(", ")}`;
     return { ...state, updateWarning: state.updateWarning ?? warning };
   }
   /**
@@ -64,6 +65,7 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
    * the owner sees only the board's people and could not tell that someone may write it.
    */
   private async widenCanvases(
+    who: string,
     needed: (state: SharingState) => boolean,
     widen: (url: string) => Promise<void>,
     restore: (url: string, before: SharingState) => Promise<void>,
@@ -79,7 +81,6 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
     try {
       for (const [url] of widened) await widen(url);
       await share();
-      this.loose.clear();
     } catch (error) {
       // An answer that got lost can hide a change that was made.
       const board = await this.files
@@ -87,7 +88,9 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
         .catch(() => null);
       if (!board || needed(board))
         for (const [url, before] of widened)
-          await restore(url, before).catch(() => this.loose.add(url));
+          await restore(url, before).catch(() =>
+            this.loose.set(who, (this.loose.get(who) ?? new Set()).add(url)),
+          );
       throw error;
     }
   }
@@ -96,7 +99,8 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
     if (role === "editor" && !options?.narrowOnly) {
       // Checked before any write: a board that can't be shared leaves its canvas as it was.
       await this.load(url, options?.signal ?? new AbortController().signal);
-      return this.widenCanvases(
+      await this.widenCanvases(
+        webId,
         ({ people }) => people.find((person) => person.webId === webId)?.role !== "editor",
         (canvas) => this.files.setPerson(canvas, webId, "editor", options),
         (canvas, { people }) => {
@@ -108,21 +112,22 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
         () => super.setPerson(...args),
         options?.signal,
       );
-    }
-    await super.setPerson(...args);
+    } else await super.setPerson(...args);
+    this.loose.delete(webId);
   }
   override async setGeneral(...args: Parameters<DependentSharingAdapter["setGeneral"]>) {
     const [url, general, options] = args;
     if (general.mode === "link" && general.role === "editor" && !options?.narrowOnly) {
       await this.load(url, options?.signal ?? new AbortController().signal);
-      return this.widenCanvases(
+      await this.widenCanvases(
+        LINK,
         (state) => state.general.mode !== "link" || state.general.role !== "editor",
         (canvas) => this.files.setGeneral(canvas, general, options),
         (canvas, before) => this.files.setGeneral(canvas, before.general, { narrowOnly: true }),
         () => super.setGeneral(...args),
         options?.signal,
       );
-    }
-    await super.setGeneral(...args);
+    } else await super.setGeneral(...args);
+    this.loose.delete(LINK);
   }
 }

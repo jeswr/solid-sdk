@@ -34,6 +34,11 @@ export class SharedDraft {
     } else if (!isLarge(board.scene)) this.write();
     else this.timer ??= setTimeout(() => this.write(), COPY_GAP);
   }
+  /** Gives up the copy, once it is kept some other way. */
+  drop() {
+    this.board = null;
+    this.drafts?.remove(this.id);
+  }
   /** Writes a copy that is still waiting its turn. */
   write() {
     clearTimeout(this.timer);

@@ -5,7 +5,7 @@
 import { addElement, emptyScene, rectangle } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BoardList } from "../src/apps/whiteboard/components/board-list";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
@@ -450,6 +450,66 @@ it("brings a deleted board back as it was, and makes a copy once its files have 
   await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
   undo();
   await vi.waitFor(() => expect(repo.create).toHaveBeenCalled());
+});
+
+describe("a deletion that an earlier page announced", () => {
+  const Deleting = `whiteboard.deleting.v1:${JSON.stringify([pod.webId, pod.storageUrl])}`;
+  const { id, etag, descriptorEtag } = board;
+  /** Opens Whiteboard as it is after a reload, with a drawing the pod does not have. */
+  async function reopen(etagThen = etag, at = 0) {
+    const local = storage();
+    const drawn = { ...board, scene: addElement(emptyScene(), rectangle(0, 0, 10, 10)) };
+    writeDrafts(local, pod.webId, pod.storageUrl, [drawn]);
+    local.setItem(Deleting, JSON.stringify([{ id, etag: etagThen, descriptorEtag, at }]));
+    vi.stubGlobal("localStorage", local);
+    const listing = Promise.withResolvers<Board[]>();
+    repo.list.mockReturnValueOnce(listing.promise);
+    const gate = nodes(new Driver().render(WhiteboardApp, {})).find(
+      (n) => typeof n.type === "function" && n.type.name === "SessionGate",
+    ) as Node;
+    const child = new Driver().render(gate.type as () => ReactNode, {}) as Node;
+    const driver = new Driver();
+    const render = () => driver.render(child.type as (props: unknown) => ReactNode, child.props);
+    render();
+    return { local, drawn, render, listing };
+  }
+  it("is finished, and the board is not on offer while the pod is asked", async () => {
+    const { local, render, listing } = await reopen();
+    // With nothing to show yet there is no list at all.
+    const shown = nodes(render()).filter((n) => n.type === BoardList);
+    expect(shown.flatMap((n) => n.props.boards)).toEqual([]);
+    listing.resolve([board]);
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(local.getItem(Deleting)).toBeNull());
+    expect(listOf(render()).boards).toEqual([]);
+    expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([]);
+  });
+  it("gives the board back with its unsent drawing when the pod refuses", async () => {
+    const { drawn, render, listing } = await reopen();
+    repo.remove.mockRejectedValueOnce(new Error("Refused"));
+    listing.resolve([board]);
+    await vi.waitFor(() => expect(listOf(render()).boards).toHaveLength(1));
+    expect(listOf(render()).boards[0]?.scene.elements).toHaveLength(1);
+    expect(readDrafts(localStorage, pod.webId, pod.storageUrl)[0]?.scene).toEqual(drawn.scene);
+  });
+  it("is dropped for a board that has changed since", async () => {
+    const { local, render, listing } = await reopen('"older"');
+    listing.resolve([board]);
+    await vi.waitFor(() => expect(listOf(render()).boards).toHaveLength(1));
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(local.getItem(Deleting)).toBeNull();
+  });
+  it("is finished for a board past the end of the list, and forgotten for one that has gone", async () => {
+    repo.read.mockResolvedValueOnce(board);
+    const past = await reopen();
+    past.listing.resolve([]);
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+    repo.read.mockRejectedValueOnce(notFound());
+    const gone = await reopen();
+    gone.listing.resolve([]);
+    await vi.waitFor(() => expect(gone.local.getItem(Deleting)).toBeNull());
+    expect(repo.remove).toHaveBeenCalledOnce();
+  });
 });
 
 it("warns, without blocking the boards, when Type Index registration failed", async () => {

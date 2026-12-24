@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type Scene, serializeScene } from "@jeswr/excalidraw-scene";
-import { ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { Button, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { registerOpenCopy } from "@/lib/session/open-copies";
@@ -151,10 +151,29 @@ export function SharedBoardView({
       }}
     />
   );
+  // Changes from before the reader lost the right to make them.
+  const stranded =
+    !withAccount && ("error" in opened || !opened.access.canEdit) ? draft.read() : undefined;
+  const rescue = stranded && (
+    <p className="wb-shared-note" role="status">
+      You can no longer change this board, and your last changes to it were not saved.{" "}
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          onCopy(`${stranded.title} — copy`, stranded.scene);
+          draft.drop();
+        }}
+      >
+        Keep them as my own board
+      </Button>
+    </p>
+  );
   if ("error" in opened) {
     const { error } = opened;
     return (
       <div className="wb-page">
+        {error instanceof PrivateBoardError && rescue}
         {error instanceof PrivateBoardError ? (
           <>
             <p role="alert">{error.message}</p>
@@ -172,6 +191,7 @@ export function SharedBoardView({
   const kept = !access.canEdit && !!withAccount && !!draft.read();
   return (
     <>
+      {rescue}
       {!access.canEdit && withAccount && (
         <details className="wb-shared-note">
           <summary>

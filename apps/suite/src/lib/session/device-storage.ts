@@ -217,8 +217,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
   },
 
-  // Boards whose deletion is under way (`whiteboard/lib/deletions.ts`): finished before sign-out.
-  { prefix: "whiteboard.deleting.v1:", owns: byJsonAccount, atSignOut: "delete" },
   {
     prefix: "whiteboard.drafts.v1:",
     owns: byEncodedWebId,
@@ -354,6 +352,11 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.drive.prefs.", byWebId, "Drive view settings"],
       ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
+      [
+        "whiteboard.deleting.v1:",
+        byJsonAccount,
+        "boards deleted but still in the pod, so the next visit finishes it",
+      ],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],

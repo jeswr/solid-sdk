@@ -181,6 +181,10 @@ it("names a canvas it could not put back, until sharing works again", async () =
   offline = false;
   access.setPerson = setPerson;
   expect((await adapter.load(BOARD, signal())).updateWarning).toContain(CANVAS);
+  // Sharing with somebody else says nothing about Bob.
+  await adapter.setPerson(BOARD, "https://carol.example/#me", "editor");
+  await adapter.setGeneral(BOARD, { mode: "link", role: "editor" });
+  expect((await adapter.load(BOARD, signal())).updateWarning).toContain(CANVAS);
   await adapter.setPerson(BOARD, BOB, "editor");
   expect((await adapter.load(BOARD, signal())).updateWarning).toBeUndefined();
 });

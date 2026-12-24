@@ -180,6 +180,8 @@ function Boards({ session }: { session: PodSession }) {
     [session.webId],
   );
   const deleting = useRef(new Set<string>());
+  /** Boards an earlier page was deleting, not looked at yet. */
+  const unfinished = useRef(new Set<string>());
   /** Boards taken off the list whose files are still there, each with what deletes them now. */
   const removals = useRef(new Map<string, () => void>());
   useEffect(
@@ -417,6 +419,12 @@ function Boards({ session }: { session: PodSession }) {
     live.current = true;
     let active = true;
     arrived.current.clear();
+    // Hidden until the pod says whether they are still what was deleted.
+    for (const { id } of deletions?.list() ?? [])
+      if (!deleting.current.has(id)) {
+        deleting.current.add(id);
+        unfinished.current.add(id);
+      }
     for (const b of drafts?.read({
       // An open editor carries on with its own version, not one another tab left.
       has: (id) => dirty.current.has(id) || writers.current.has(id),
@@ -427,7 +435,7 @@ function Boards({ session }: { session: PodSession }) {
         pendingFields.current.get(b.id)?.add("title");
     }
     setBoards((current) => [
-      ...dirty.current.values(),
+      ...[...dirty.current.values()].filter((b) => !deleting.current.has(b.id)),
       ...current.filter((b) => !dirty.current.has(b.id)),
     ]);
     void openWhiteboards(session)
@@ -444,7 +452,7 @@ function Boards({ session }: { session: PodSession }) {
         if (address && !latest.current.some((b) => b.id === address || b.id === asked)) {
           const wanted = await repo.read(address).catch(() => null);
           if (!active) return;
-          if (wanted && !deletions?.due(wanted)) {
+          if (wanted && !unfinished.current.has(address)) {
             noteInPod(wanted);
             setRepository(opened);
             setBoards((current) => [...current.filter((b) => b.id !== wanted.id), wanted]);
@@ -472,10 +480,21 @@ function Boards({ session }: { session: PodSession }) {
             creating.current.delete(id);
           }
         }
-        for (const b of loaded) {
-          noteInPod(b);
-          const due = deletions?.due(b);
-          if (due) finishDeleting.current(opened, b, due.at);
+        for (const b of loaded) noteInPod(b);
+        for (const id of [...unfinished.current]) {
+          // It may be past the end of a long list.
+          const found =
+            loaded.find((b) => b.id === id) ??
+            (await repo.read(id).catch((error) => (isMissing(error) ? null : undefined)));
+          if (found === undefined) continue;
+          unfinished.current.delete(id);
+          const due = found && deletions?.due(found);
+          if (due) finishDeleting.current(opened, found, due.at);
+          else {
+            // Gone already, or changed since by someone who wants it.
+            deletions?.remove(id);
+            deleting.current.delete(id);
+          }
         }
         for (const [id, draft] of dirty.current) {
           if (!draft.awaiting?.length) continue;
@@ -742,12 +761,14 @@ function Boards({ session }: { session: PodSession }) {
       if (!removals.current.delete(id)) return;
       // Leaving early: another tab may still offer Undo, and the next visit takes this up again.
       if (Date.now() < until) return;
-      if (deletions?.due(board)) return erase(pod, board, board, undefined);
+      if (deletions?.due(board))
+        return erase(pod, board, dirty.current.get(id) ?? board, undefined);
       // The tab that asked for it has undone it, or has deleted the board itself.
       pod.read(id).then(
         (found) => {
           deleting.current.delete(id);
-          if (live.current) setBoards((now) => [...now.filter((b) => b.id !== id), found]);
+          const back = dirty.current.get(id) ?? found;
+          if (live.current) setBoards((now) => [...now.filter((b) => b.id !== id), back]);
         },
         () => {},
       );

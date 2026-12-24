@@ -362,6 +362,10 @@ describe("a drawing on someone else's board that could not be sent", () => {
     expect([draft.unsent, draft.atRisk]).toEqual([null, false]);
     draft.write();
     expect(drafts.write).toHaveBeenCalledOnce();
+    draft.keep(board, true);
+    draft.drop();
+    expect(draft.unsent).toBeNull();
+    expect(drafts.remove).toHaveBeenCalledTimes(2);
   });
   it("is known to be at risk when it can't be kept, or not yet", () => {
     vi.useFakeTimers();

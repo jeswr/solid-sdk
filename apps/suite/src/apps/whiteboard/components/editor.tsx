@@ -113,7 +113,7 @@ import {
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
 import type { Board, BoardAccess } from "../lib/repository";
-import { carryStickers, STICKER_DATA, withStickers } from "../lib/stickers";
+import { carryStickers, isSticker, STICKER_DATA, withStickers } from "../lib/stickers";
 import { measureRow } from "../lib/text-metrics";
 import {
   canvasPoint,
@@ -1405,7 +1405,12 @@ export function BoardEditor({
         if (Math.abs(dx) > Math.abs(dy)) dy = 0;
         else dx = 0;
       }
-      g.bounds ??= sceneBounds(g.scene, g.ids);
+      // A sticker over a note's edge has no say in what the note lines up with.
+      if (!g.bounds) {
+        const stickers = new Set(g.scene.elements.filter(isSticker).map((e) => e.id));
+        const others = g.ids.filter((id) => !stickers.has(id));
+        g.bounds = sceneBounds(g.scene, others.length ? others : g.ids);
+      }
       const snapped = lineUp({ ...g.bounds, x: g.bounds.x + dx, y: g.bounds.y + dy });
       if (!event.shiftKey || dx) dx += snapped.dx;
       if (!event.shiftKey || dy) dy += snapped.dy;
