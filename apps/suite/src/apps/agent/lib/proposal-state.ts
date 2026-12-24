@@ -16,26 +16,41 @@ export const DECIDABLE_STATES: readonly ProposalCardState[] = ["pending", "renew
 export const PROPOSAL_STATE_LABELS: Record<ProposalCardState, string> = {
   pending: "Awaiting your approval",
   renew: "Needs a new approval",
-  // Chat and the queue show approvedLabel(action) instead, which names a send.
-  approved: "Approved. Your agent will do it within a minute.",
+  // Chat and the queue show approvedLabel(action, agent) instead, which says when.
+  approved: "Approved",
   sent: "Sent",
   denied: "Declined",
-  failed: "Sending failed or couldn't be confirmed",
+  // Shown when nothing says why. failureLabel(action, problem) names what is known.
+  failed: "This didn't go through",
   expired: "This request has expired",
 };
 
+/** How an attempt ended when it didn't clearly succeed. */
+export type Problem = "not-sent" | "refused" | "uncertain";
+const isProblem = (status: string | undefined): status is Problem =>
+  status === "not-sent" || status === "refused" || status === "uncertain";
+export interface ProposalProgress {
+  state: ProposalCardState;
+  problem?: Problem;
+  /** The agent may still act on it, so what it does next is worth asking about. */
+  unsettled: boolean;
+}
 /** Display state only. Approval verification and send authorization remain in P2/the daemon. */
-export function proposalCardState(
+export function proposalProgress(
   proposal: ActionProposal,
   approvals: readonly DisplayApproval[],
   outbox: readonly Transmission[],
   now: number,
-): ProposalCardState {
+): ProposalProgress {
   const transmissions = outbox
     .filter((t) => t.proposal === proposal.id)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-  if (proposal.state === "sent" || transmissions.some((t) => t.status === "sent")) return "sent";
-  if (proposal.state === "failed" || proposal.state === "denied") return proposal.state;
+  if (proposal.state === "sent" || transmissions.some((t) => t.status === "sent"))
+    return { state: "sent", unsettled: false };
+  const latest = transmissions[0];
+  const problem = isProblem(latest?.status) ? { problem: latest.status } : {};
+  if (proposal.state === "failed") return { state: "failed", ...problem, unsettled: false };
+  if (proposal.state === "denied") return { state: "denied", unsettled: false };
   const verified = approvals
     .filter(
       (a) =>
@@ -51,7 +66,6 @@ export function proposalCardState(
   const approval = verified.find((a) => a.termsDigest === proposal.intent.termsDigest);
   // Approvals exist only for earlier terms: the owner changed the proposal after deciding.
   const renew = !approval && verified.length > 0;
-  const latest = transmissions[0];
   // A failed send stops counting once a newer decision or changed terms supersede it. The
   // daemon links a transmission to its approval; compare clocks only without that link.
   const superseded =
@@ -60,10 +74,17 @@ export function proposalCardState(
       (latest?.underApproval !== undefined
         ? latest.underApproval !== approval.id
         : Date.parse(approval.createdAt) > Date.parse(latest?.startedAt ?? "")));
-  if (latest && ["not-sent", "refused", "uncertain"].includes(latest.status) && !superseded)
-    return "failed";
-  if (approval) return approval.decision === "approve" ? "approved" : "denied";
-  if (proposal.state === "approved" || proposal.state === "expired") return proposal.state;
-  if (Date.parse(proposal.validUntil) <= now) return "expired";
-  return renew ? "renew" : "pending";
+  const open = Date.parse(proposal.validUntil) > now;
+  if (problem.problem && !superseded)
+    return { state: "failed", ...problem, unsettled: open && problem.problem !== "refused" };
+  if (approval)
+    return approval.decision === "approve"
+      ? { state: "approved", unsettled: true }
+      : { state: "denied", unsettled: false };
+  if (proposal.state === "approved") return { state: "approved", unsettled: open };
+  if (proposal.state === "expired" || !open) return { state: "expired", unsettled: false };
+  return { state: renew ? "renew" : "pending", unsettled: false };
 }
+export const proposalCardState = (
+  ...args: Parameters<typeof proposalProgress>
+): ProposalCardState => proposalProgress(...args).state;

@@ -150,19 +150,15 @@ export function archiveView(
 export interface Sender {
   name: string;
   address?: string;
-  /** One of the person's own accounts, matched by its recorded address rather than by a claim. */
-  own: boolean;
 }
 /**
- * Who a message says it is from. Anyone can put any name on a message, so only a match with the
- * person's own account is more than a claim, and callers must say so where it is opened.
+ * Who a message says it is from. Anyone can put any name on a message, and any app can save an
+ * account in the pod, so none of this is ever checked, and callers must say so where it is opened.
  */
 export function messageSender(
   message: Pick<InboundMessage, "channelHandleHash" | "structuredPart">,
   accounts: readonly Account[],
 ): Sender {
-  const own = accounts.find((a) => a.channelHandleHash === message.channelHandleHash);
-  if (own) return { name: own.label ?? "Your own account", own: true };
   for (const part of message.structuredPart) {
     if (!part || typeof part !== "object" || Array.isArray(part)) continue;
     // One line, bounded: a header can't push the rest of the list around.
@@ -170,9 +166,8 @@ export function messageSender(
       typeof part.from === "string" ? part.from.replace(/\s+/g, " ").trim().slice(0, 200) : "";
     if (!claimed) continue;
     const named = /^"?([^"<>]+?)"?\s*<([^<>]+)>$/.exec(claimed);
-    return named
-      ? { name: named[1] as string, address: named[2] as string, own: false }
-      : { name: claimed, own: false };
+    return named ? { name: named[1] as string, address: named[2] as string } : { name: claimed };
   }
-  return { name: "Unknown sender", own: false };
+  const saved = accounts.find((a) => a.channelHandleHash === message.channelHandleHash);
+  return { name: saved?.label ? `Saved as “${saved.label}”` : "Unknown sender" };
 }

@@ -91,32 +91,6 @@ export function editorDefaults(now = new Date(), current?: Mandate): EditorValue
 export function testsTemplate(options: Parameters<typeof defaultMandate>[0]): Mandate {
   return defaultMandate(options);
 }
-export function replyTemplate(
-  options: Parameters<typeof defaultMandate>[0],
-  bindings: readonly string[],
-): Mandate {
-  const m = defaultMandate(options);
-  return {
-    ...m,
-    withApproval: {
-      ...m.withApproval,
-      permissions: [
-        {
-          type: "permission",
-          action: `${AGENT}SendMessage`,
-          constraints: [
-            {
-              leftOperand: `${AGENT}recipientSet`,
-              operator: "isAnyOf",
-              rightOperand: [...options.recipientHashes],
-            },
-            { leftOperand: `${AGENT}binding`, operator: "isAnyOf", rightOperand: [...bindings] },
-          ],
-        },
-      ],
-    },
-  };
-}
 export function buildEditorMandate(
   v: EditorValues,
   options: Parameters<typeof defaultMandate>[0],
@@ -190,6 +164,17 @@ export function buildEditorMandate(
       limitConstraint(`${AGENT}spendPerDay`, v.spend, "hard"),
     ],
   };
+}
+/** The recipients that signed permissions name, which the owner has therefore seen and chosen. */
+export function signedRecipients(m: Mandate | undefined): Set<string> {
+  return new Set(
+    [...(m?.autonomous.permissions ?? []), ...(m?.withApproval.permissions ?? [])]
+      .flatMap((rule) => rule.constraints ?? [])
+      .filter(
+        (c) => c.leftOperand === `${AGENT}recipientSet` && ["eq", "isAnyOf"].includes(c.operator),
+      )
+      .flatMap((c) => [c.rightOperand].flat().map(String)),
+  );
 }
 /**
  * The form's answers for permissions it made. Undefined when the current permissions hold anything

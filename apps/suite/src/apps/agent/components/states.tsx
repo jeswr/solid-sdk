@@ -48,6 +48,7 @@ export function QueryRows<T>({
       : empty;
   return (
     <>
+      <StaleNotice query={query} />
       <CollectionNotice rows={query.data} />
       {failed.length > 0 && (
         <div role="alert" className="agent-notice" data-tone="bad">
@@ -66,6 +67,18 @@ export function QueryRows<T>({
         children(query.data.filter(isLoaded<T>).map((row) => row.record))
       )}
     </>
+  );
+}
+/** What is on screen stays there when it can't be read again, and says so. */
+export function StaleNotice({ query }: { query: Query<unknown> }) {
+  if (query.status !== "ready" || !query.failed) return null;
+  return (
+    <div role="status" className="agent-notice">
+      <p>Couldn't check for anything newer.</p>
+      <Button variant="outline" onClick={query.reload}>
+        Try again
+      </Button>
+    </div>
   );
 }
 export function CollectionNotice({ rows }: { rows: readonly unknown[] }) {

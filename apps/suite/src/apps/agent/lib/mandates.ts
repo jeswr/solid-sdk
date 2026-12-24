@@ -41,7 +41,6 @@ export {
   mandateNamesBinding,
   proposalBadge,
   proposalIntent,
-  replyTemplate,
   testsTemplate,
 } from "./mandate-rules";
 

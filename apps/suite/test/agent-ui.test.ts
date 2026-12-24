@@ -309,10 +309,11 @@ it.each([
       return io(input, init);
     });
     f.emit(id);
-    await until(() => findOpener() !== opener);
+    if (change === "removed") await until(() => !opener.isConnected);
+    // The list, and the reader's place in it, stay while the messages are read again.
+    else expect(opener.isConnected).toBe(true);
     await act(() => reload.resolve());
-    if (change === "reloaded") await until(() => Boolean(findOpener()));
-    expect(opener.isConnected).toBe(false);
+    expect(findOpener()).toBe(change === "removed" ? undefined : opener);
   }
   const close = document.querySelector<HTMLButtonElement>(
     '[role="dialog"] button[aria-label="Close"]',
@@ -495,7 +496,7 @@ it.each([
   await view.unmount();
 });
 
-it("offers a typed-confirmation Resume after a local-only stop and signs it only once confirmed", async () => {
+it("offers a confirmed Resume after a local-only stop and signs it only once confirmed", async () => {
   const f = await fixture();
   await setupApprovalKey(f.session);
   const url = `${BASE}control/heartbeat.ttl`;
@@ -529,19 +530,8 @@ it("offers a typed-confirmation Resume after a local-only stop and signs it only
     ...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
   ].find((button) => button.textContent === "Resume");
   if (!save) throw new Error("Missing confirmation");
-  expect(save.disabled).toBe(true);
-  await click(save);
+  // Opening the question signs nothing. Only answering it does.
   expect(writes).toEqual([]);
-  const input = document.querySelector<HTMLInputElement>("#agent-resume-confirmation");
-  if (!input) throw new Error("Missing confirmation input");
-  await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-      input,
-      "RESUME",
-    );
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await until(() => !save.disabled);
   await click(save);
   await until(() => !document.querySelector('[role="alertdialog"]'));
   expect(writes).toHaveLength(1);

@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import type { ActionProposal, Transmission } from "@jeswr/agent-model";
 import type { ApprovalExplanation } from "./approval-details";
+import { type Problem, proposalProgress } from "./proposal-state";
 import type { DisplayApproval } from "./readers";
 export interface PendingApproval {
   explanation?: ApprovalExplanation;
@@ -11,7 +13,9 @@ export interface PendingApproval {
   expiresIn: number;
   approvedAwaitingSend: boolean;
   needsNewApproval: boolean;
-  state: "pending" | "approved" | "denied" | "sent";
+  /** `failed` is an approved request whose latest attempt didn't clearly succeed. */
+  state: "pending" | "approved" | "denied" | "sent" | "failed";
+  problem?: Problem;
   verification: DisplayApproval["verification"];
 }
 /** Display reducer. Only verified approvals may settle the queue; it never grants send authority. */
@@ -51,18 +55,23 @@ export function pendingApprovals(
           !!current &&
           t.underApproval === current.id,
       );
+      const { state: reached, problem } = proposalProgress(proposal, approvals, transmissions, now);
+      const failed = reached === "failed" && current?.decision === "approve" && problem;
       const state = sent
         ? "sent"
-        : current?.decision === "approve"
-          ? "approved"
-          : current?.decision === "deny"
-            ? "denied"
-            : "pending";
+        : failed
+          ? "failed"
+          : current?.decision === "approve"
+            ? "approved"
+            : current?.decision === "deny"
+              ? "denied"
+              : "pending";
       if (proposal.state !== "proposed" && state === "pending") return [];
       return [
         {
           proposal,
           state,
+          ...(failed ? { problem: failed } : {}),
           reason:
             proposal.intent.parameters.prohibited === true
               ? "Never"

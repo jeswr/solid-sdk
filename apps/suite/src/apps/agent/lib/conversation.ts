@@ -4,7 +4,7 @@
 import { type ConversationTurn, toRdf } from "@jeswr/agent-model";
 import { serialize } from "@jeswr/rdf-serialize";
 import { plainText } from "./chips";
-import { type AgentClient, ConflictError, type Loaded, type Row } from "./client";
+import { type AgentClient, ConflictError, isLoaded, type Loaded, type Row } from "./client";
 import { type Collection, collection, mapBounded, selectMembers } from "./collections";
 import { guardSlug } from "./paths";
 import { newest } from "./readers";
@@ -31,7 +31,23 @@ export function nextTurnNumber(urls: readonly string[], conversation: string): n
   }
   return max + 1;
 }
-/** All writers reserve a numbered immutable resource; a conflict always re-lists. */
+/** What is remembered of the attempts to save one message. */
+export interface TurnAttempt {
+  /** The lowest number it was written under. Its first copy can only be there or later. */
+  from?: number | undefined;
+}
+const turnNumber = (url: string, conversation: string) =>
+  Number(url.slice(conversation.length).replace(/\.ttl$/, ""));
+/** Whether a turn is this very message: the same words from the same person at the same time. */
+export const isSameMessage = (
+  turn: ConversationTurn,
+  message: { text: string; at: string },
+): boolean => turn.role === "owner" && turn.text === message.text && turn.createdAt === message.at;
+/**
+ * All writers reserve a numbered immutable resource; a conflict always re-lists. An answer can be
+ * lost after the message has landed, so any earlier attempt is looked for before it is written
+ * again. If that can't be checked, nothing is written.
+ */
 export async function appendOwnerTurn(
   client: AgentClient,
   id: string,
@@ -40,16 +56,28 @@ export async function appendOwnerTurn(
   now = () => new Date(),
   /** The requests this message is about, such as the draft it changes. */
   refersToProposal: string[] = [],
+  /** Keep this and pass it again to retry the same message, with the same time. */
+  tried: TurnAttempt = {},
 ): Promise<ConversationTurn> {
   if (!text.trim() || text.length > TURN_TEXT_LIMIT)
     throw new Error("Write a message of at most 16,384 characters");
   const conversation = client.paths.resolveSlug("conversations", id);
+  const at = now().toISOString();
   for (let attempt = 0; attempt < 5; attempt++) {
-    const members = await client.list(conversation);
-    const n = nextTurnNumber(
-      members.filter((m) => !m.container).map((m) => m.url),
-      conversation,
-    );
+    const urls = (await client.list(conversation)).filter((m) => !m.container).map((m) => m.url);
+    const n = nextTurnNumber(urls, conversation);
+    const from = tried.from;
+    if (from !== undefined) {
+      const landed = await mapBounded(
+        urls.filter((url) => turnNumber(url, conversation) >= from),
+        (url) => readTurn(client, url),
+      );
+      const copy = landed.find((row) => isLoaded(row) && isSameMessage(row.record, { text, at }));
+      if (copy && isLoaded(copy)) return copy.record;
+      if (landed.some((row) => !isLoaded(row)))
+        throw new Error("Couldn't check whether this message was already saved.");
+    }
+    tried.from ??= n;
     const turn: ConversationTurn = {
       type: "conversation-turn",
       id: `${conversation}${n}.ttl`,
@@ -57,7 +85,7 @@ export async function appendOwnerTurn(
       attributedTo: owner,
       role: "owner",
       text,
-      createdAt: now().toISOString(),
+      createdAt: at,
       refersToProposal,
     };
     const graph = toRdf(turn);

@@ -7,41 +7,37 @@ import type { Row, Unreadable } from "./client";
 import { collection, metadataOf } from "./collections";
 import { type Query, useAgentQuery, useAgentTick, useAgentWorkspace, useSteady } from "./hooks";
 import { type MemoryRequest, memoryRequests, readMemoryRequests } from "./memory";
+import type { ProposalProgress } from "./proposal-state";
 import { type PendingApproval, pendingApprovals } from "./queue";
-import { loadedRecords, readApprovals, readOutbox, readProposals } from "./readers";
-import { createAgentVerifier } from "./verify";
+import { loadedRecords } from "./readers";
+import { type RequestRecords, useRequestRecords } from "./use-requests";
 
 export interface ApprovalWork {
   queue: Query<Row<PendingApproval>[]>;
   memories: Query<Row<MemoryRequest>[]>;
+  /** Keep a decision this screen has just saved on show until it has been read back. */
+  hold: RequestRecords["hold"];
 }
-/** Everything the agent has asked the owner, from one read of the owner's decisions. */
-export function useApprovalWork(): ApprovalWork {
+/** A decision saved here a moment ago counts, although the pod hasn't been read since. */
+const settledHere = (row: PendingApproval, { state }: ProposalProgress): PendingApproval =>
+  row.state === "pending" && (state === "approved" || state === "denied")
+    ? { ...row, state, needsNewApproval: false, approvedAwaitingSend: state === "approved" }
+    : row;
+/**
+ * Everything the agent has asked the owner, from one read of the owner's decisions. `follow` keeps
+ * asking what came of the approved ones, for a screen that shows it.
+ */
+export function useApprovalWork({ follow = false } = {}): ApprovalWork {
   const { client, session } = useAgentWorkspace();
   // A stable tick: Date.now() per render would rebuild the queue and re-run its consumers'
   // effects on every render.
   const now = useAgentTick();
-  // One query per container, so a change reloads only the affected reader.
-  const proposals = useAgentQuery(client.paths.proposals, readProposals, 300);
-  const approvals = useAgentQuery(
-    client.paths.approvals,
-    (c) => readApprovals(c, createAgentVerifier(session)),
-    300,
-  );
-  const outbox = useAgentQuery(client.paths.outbox, readOutbox, 300);
-  // A decision removes one of these, and the rest stay on screen while they are read again.
+  // What is on screen stays there while any of it is read again.
+  const { proposals, approvals, outbox, progress, hold, reload } = useRequestRecords({ follow });
   const staged = useSteady(
     useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
     client.paths.memoryPending,
   );
-  const reloadProposals = proposals.reload;
-  const reloadApprovals = approvals.reload;
-  const reloadOutbox = outbox.reload;
-  const reload = useCallback(() => {
-    reloadProposals();
-    reloadApprovals();
-    reloadOutbox();
-  }, [reloadProposals, reloadApprovals, reloadOutbox]);
   // Memoised so consumers can key effects on the result without re-running every render.
   const queue = useMemo((): Query<Row<PendingApproval>[]> => {
     if (proposals.status !== "ready") return { ...proposals, reload };
@@ -53,6 +49,7 @@ export function useApprovalWork(): ApprovalWork {
     );
     return {
       status: "ready",
+      failed: proposals.failed || approvals.failed || outbox.failed,
       reload,
       data: collection(
         [
@@ -63,12 +60,14 @@ export function useApprovalWork(): ApprovalWork {
             loadedRecords(outbox.data),
             now,
             complete,
-          ).map((record) => ({
-            record,
-            url: record.proposal.id,
-            etag: null,
-            verified: record.verification,
-          })),
+          )
+            .map((record) => settledHere(record, progress(record.proposal)))
+            .map((record) => ({
+              record,
+              url: record.proposal.id,
+              etag: null,
+              verified: record.verification,
+            })),
         ],
         {
           truncated: proposals.data.truncated,
@@ -79,8 +78,9 @@ export function useApprovalWork(): ApprovalWork {
         },
       ),
     };
-  }, [proposals, approvals, outbox, reload, now]);
+  }, [proposals, approvals, outbox, progress, reload, now]);
   const reloadStaged = staged.reload;
+  const reloadApprovals = approvals.reload;
   const reloadMemories = useCallback(() => {
     reloadStaged();
     reloadApprovals();
@@ -92,6 +92,7 @@ export function useApprovalWork(): ApprovalWork {
     const decisions = loadedRecords(approvals.data);
     return {
       status: "ready",
+      failed: staged.failed || approvals.failed,
       reload: reloadMemories,
       data: collection(
         staged.data.map((row) =>
@@ -106,5 +107,5 @@ export function useApprovalWork(): ApprovalWork {
       ),
     };
   }, [staged, approvals, reloadMemories, now]);
-  return { queue, memories };
+  return { queue, memories, hold };
 }

@@ -137,8 +137,10 @@ export function heldRules(m: Mandate): HeldRule[] {
 
 interface Outcome {
   mode: PermissionMode;
-  /** The first moment the answer changes, and what it becomes. */
-  change?: { at: number; mode: PermissionMode };
+  /** Every moment the answer changes, in order, and what it becomes. */
+  changes: readonly { at: number; mode: PermissionMode }[];
+  /** Answers that hold for a single instant only, which only the exact rules spell out. */
+  odd: readonly PermissionMode[];
 }
 const PROBLEMS: Record<string, string> = {
   "mandate-invalid": "These permissions can't be used.",
@@ -185,6 +187,8 @@ export async function permissionSummary(
   const rules = heldRules(m);
   const own = accounts.filter((a) => a.channelHandleHash);
   const bindings = unique(accounts.map(accountBinding));
+  /** Whether anything it does by itself could cost money. */
+  let spends = false;
   const add = (line: PermissionLine) => {
     if (!summary[line.mode].some((other) => other.text === line.text))
       summary[line.mode].push(line);
@@ -251,11 +255,16 @@ export async function permissionSummary(
       };
       const answer = (async (): Promise<Outcome> => {
         const mode = await ask(now.getTime());
-        // Either side of the moment, because "until" may or may not include it.
-        for (const at of probed)
-          for (const next of [await ask(at), await ask(at + 1)])
-            if (next !== mode) return { mode, change: { at, mode: next } };
-        return { mode };
+        const changes: Outcome["changes"][number][] = [];
+        const odd: PermissionMode[] = [];
+        for (const at of probed) {
+          const before = changes.at(-1)?.mode ?? mode;
+          // Either side of the moment, because "until" may or may not include it.
+          const [then, after] = [await ask(at), await ask(at + 1)];
+          if (then !== before && then !== after) odd.push(then);
+          if (after !== before) changes.push({ at, mode: after });
+        }
+        return { mode, changes, odd };
       })();
       answers.set(key, answer);
       return answer;
@@ -302,33 +311,54 @@ export async function permissionSummary(
           shared.set(key, entry);
         }
         for (const { from, to } of shared.values()) {
-          const { mode, change } = group.outcome;
+          const { mode, changes, odd } = group.outcome;
           // The list closes with "anything not listed here asks you first".
           const onlyLater = from.every((value) => value === ANYTHING_ELSE);
-          if (mode === "ask" && !change && onlyLater && froms.length > 1) continue;
+          if (mode === "ask" && !changes.length && !odd.length && onlyLater && froms.length > 1)
+            continue;
           const words = wording(action);
           const sender = fromPhrase(from, froms, accounts);
           const receiver =
             toPhrase(to, tos, own) || (action === `${AGENT}SendMessage` ? "anyone" : "");
+          const when = (at: number) => formatWhen(at, now.getTime());
+          const text = [
+            costPhrase(words, group.costs, costs, thresholds, m.currency),
+            sender && `${words.from} ${sender}`,
+            receiver && `${words.to} ${receiver}`,
+            target !== undefined && "for one particular task you chose",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          const scope = {
+            action,
+            ...(target === undefined ? {} : { target }),
+            from,
+            to,
+            costs: group.costs,
+          };
           add({
             mode,
             text: [
-              costPhrase(words, group.costs, costs, thresholds, m.currency),
-              sender && `${words.from} ${sender}`,
-              receiver && `${words.to} ${receiver}`,
-              target !== undefined && "for one particular task you chose",
-              change && `until ${formatWhen(change.at, now.getTime())}, ${THEN[change.mode]}`,
-            ]
-              .filter(Boolean)
-              .join(" "),
-            scope: {
-              action,
-              ...(target === undefined ? {} : { target }),
-              from,
-              to,
-              costs: group.costs,
-            },
+              text,
+              ...changes.map(({ at, mode: next }) => `until ${when(at)}, ${THEN[next]}`),
+            ].join(" "),
+            scope,
           });
+          // What it will do by itself later belongs with what it does by itself, too.
+          if (mode !== "auto")
+            changes.forEach((change, index) => {
+              const end = changes[index + 1];
+              if (change.mode === "auto")
+                add({
+                  mode: "auto",
+                  text: `${text} from ${when(change.at)}${end ? ` until ${when(end.at)}` : ""}`,
+                  scope,
+                });
+            });
+          for (const instant of odd) add({ mode: instant, text: otherCases(action) });
+          // With no cost in the rules, one question stands for every cost.
+          if ([mode, ...changes.map((change) => change.mode)].includes("auto"))
+            spends ||= costs.length === 1 || group.costs.some((cost) => cost > 0);
         }
       }
     }
@@ -346,15 +376,16 @@ export async function permissionSummary(
       );
       const targeted =
         rule.target === undefined || targets.slice(0, MAX_VALUES).includes(rule.target);
-      if (!known || !targeted || terms.length)
-        add({
-          mode,
-          text: `${wording(action).base}, in some other cases that only the exact rules spell out`,
-        });
+      if (!known || !targeted || terms.length) {
+        add({ mode, text: otherCases(action) });
+        spends ||= mode === "auto";
+      }
     }
   }
-  return summary;
+  return { ...summary, limits: permissionLimits(m, now.getTime(), spends) };
 }
+const otherCases = (action: string) =>
+  `${wording(action).base}, in some other cases that only the exact rules spell out`;
 const THEN: Record<PermissionMode, string> = {
   auto: "then does it by itself",
   ask: "then asks you first",
@@ -432,13 +463,16 @@ function toPhrase(to: readonly string[], all: readonly string[], own: readonly A
     const others = chosen.filter((value) => recipients.includes(value)).length;
     const names = own
       .filter((a) => mine.includes(a.channelHandleHash as string))
-      .map((a) => a.label ?? `${providerName(a.provider)} account`);
+      .map((a) => `“${a.label ?? providerName(a.provider)}”`);
+    // An account in the pod can have been saved by any app, so this never says whose it is.
     return list([
       ...(mine.length
         ? [
             mine.length === hashes.length && mine.length > 1
-              ? "your own accounts"
-              : `your own ${list(names)}`,
+              ? "the accounts saved in your pod"
+              : mine.length > 1
+                ? `the accounts saved as ${list(names)}`
+                : `the account saved as ${list(names)}`,
           ]
         : []),
       ...(others
@@ -456,12 +490,12 @@ function toPhrase(to: readonly string[], all: readonly string[], own: readonly A
   const missing = all.filter((value) => !to.includes(value));
   if (!missing.length) return "";
   return !chosen.length && missing.length === hashes.length
-    ? "anyone outside your accounts"
+    ? "anyone except the accounts saved in your pod"
     : `anyone except ${describe(missing)}`;
 }
 
 /** The limits, end date and memory choice, which hold whatever the lines above say. */
-export function permissionLimits(m: Mandate, now = Date.now()): string[] {
+export function permissionLimits(m: Mandate, now = Date.now(), spends = true): string[] {
   const held = (operand: string) =>
     m.limits.filter((limit) => limit.leftOperand === `${AGENT}${operand}`);
   const limits = m.limits.map((limit) => {
@@ -489,7 +523,8 @@ export function permissionLimits(m: Mandate, now = Date.now()): string[] {
   const unset = [
     ...(held("sendsPerDay").length ? [] : ["messages a day"]),
     ...(held("perRecipientPerDay").length ? [] : ["messages to the same person"]),
-    ...(held("spendPerDay").length || held("spendPerWeek").length ? [] : ["spending"]),
+    // Nothing that costs money happens without the person, so there is no limit to miss.
+    ...(!spends || held("spendPerDay").length || held("spendPerWeek").length ? [] : ["spending"]),
   ];
   return unique([
     ...limits,

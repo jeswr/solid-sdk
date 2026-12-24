@@ -7,16 +7,18 @@ import Link from "next/link";
 import {
   approvalKind,
   approvedLabel,
-  isEmailProposal,
+  failureLabel,
   proposalSentence,
-  readablePreview,
 } from "../lib/approval-details";
 import { resourceSlug } from "../lib/paths";
 import {
   DECIDABLE_STATES,
   PROPOSAL_STATE_LABELS,
   type ProposalCardState,
+  type ProposalProgress,
 } from "../lib/proposal-state";
+import type { AgentStatus } from "../lib/status";
+import { RequestPreview } from "./request-preview";
 
 const STATE_ICONS = {
   pending: Clock,
@@ -32,7 +34,8 @@ const STATE_ICONS = {
 export function ProposalCard({
   proposal,
   accounts,
-  state,
+  progress: { state, problem },
+  agent,
   replaced,
   busy,
   decide,
@@ -40,7 +43,9 @@ export function ProposalCard({
 }: {
   proposal: ActionProposal;
   accounts: Account[];
-  state: ProposalCardState;
+  progress: ProposalProgress;
+  /** What the agent is doing, which decides when it can act on an approval. */
+  agent: AgentStatus["state"];
   /** A newer version of this request stands further down. */
   replaced: boolean;
   busy: boolean;
@@ -51,17 +56,18 @@ export function ProposalCard({
   const kind = approvalKind(proposal.intent.action);
   const forbidden = proposal.intent.parameters.prohibited === true;
   const slug = resourceSlug(proposal.id);
-  const words = readablePreview(proposal.renderedPreview, isEmailProposal(proposal, accounts));
   const decidable = DECIDABLE_STATES.includes(state) && !replaced;
   const Icon = kind === "remember" ? Brain : Mail;
   const StateIcon = STATE_ICONS[state];
   const label = replaced
     ? "Replaced by a newer version"
     : state === "approved"
-      ? approvedLabel(proposal.intent.action)
-      : state === "sent" && kind === "remember"
-        ? "Remembered"
-        : PROPOSAL_STATE_LABELS[state];
+      ? approvedLabel(proposal.intent.action, agent)
+      : state === "failed"
+        ? failureLabel(proposal.intent.action, problem)
+        : state === "sent" && kind === "remember"
+          ? "Remembered"
+          : PROPOSAL_STATE_LABELS[state];
   return (
     <article className="agent-inline-proposal" data-state={replaced ? "expired" : state}>
       <header>
@@ -72,10 +78,7 @@ export function ProposalCard({
         </div>
       </header>
       {kind !== "remember" && !replaced && (
-        <blockquote className="agent-plaintext">
-          {words.text}
-          {words.footer && <small>{words.footer}</small>}
-        </blockquote>
+        <RequestPreview proposal={proposal} accounts={accounts} />
       )}
       {forbidden && (
         <p className="agent-proposal-never">

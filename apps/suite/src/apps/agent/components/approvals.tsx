@@ -26,16 +26,22 @@ import {
   approvalExplanation,
   approvalKind,
   approvedLabel,
+  failureLabel,
   formatMoney,
-  isEmailProposal,
   proposalSentence,
-  readablePreview,
 } from "../lib/approval-details";
 import type { Row } from "../lib/client";
 import { collection, isComplete, metadataOf } from "../lib/collections";
 import { saveTabState, tabState } from "../lib/device-state";
 import { formatRelativeTime } from "../lib/format";
-import { type Query, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import {
+  type Query,
+  useAgentInvalidate,
+  useAgentQuery,
+  useAgentWorkspace,
+  useBackoffPoll,
+  useSteady,
+} from "../lib/hooks";
 import { mandateBoundaries } from "../lib/mandate-rules";
 import {
   activateMandate,
@@ -50,6 +56,7 @@ import { resourceSlug } from "../lib/paths";
 import { canBulkApprove, conservativeReason, type PendingApproval } from "../lib/queue";
 import { loadedRecords, readAccounts } from "../lib/readers";
 import { createAgentSigner } from "../lib/sign";
+import type { AgentStatus } from "../lib/status";
 import { type ApprovalWork, useApprovalWork } from "../lib/use-queue";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
@@ -60,10 +67,15 @@ import {
   MemoryRequestDetail,
   useMemoryDecisions,
 } from "./memories";
+import { RequestPreview } from "./request-preview";
 import { CollectionNotice, DetailScreen, QueryRows, Screen } from "./states";
 import { OfflineBanner, useDaemonStatus } from "./status-pill";
 import { useAgentClock } from "./use-agent-clock";
 
+const UNCHECKED = {
+  reason: "Your permissions couldn't be checked",
+  rule: "Your permissions couldn't be checked",
+};
 /**
  * The shared approval queue (verified records only, complete trust collections) with each
  * row's badge and "allow similar" option evaluated against the verified current mandate.
@@ -72,6 +84,7 @@ import { useAgentClock } from "./use-agent-clock";
 function useQueue(base: ApprovalWork["queue"]): ApprovalWork["queue"] {
   const { session } = useAgentWorkspace();
   const mandate = useAgentQuery(session.storageUrl, (c) => loadVerifiedMandate(c, session));
+  const unchecked = mandate.status === "error";
   const policy = mandate.status === "ready" ? mandate.data : undefined;
   const boundaries = useMemo(() => mandateBoundaries(policy), [policy]);
   const now = useAgentClock(boundaries);
@@ -80,6 +93,7 @@ function useQueue(base: ApprovalWork["queue"]): ApprovalWork["queue"] {
     rows: typeof rows;
     policy: typeof policy;
     now: number;
+    unchecked: boolean;
     data: Row<PendingApproval>[];
   }>();
   useEffect(() => {
@@ -98,22 +112,24 @@ function useQueue(base: ApprovalWork["queue"]): ApprovalWork["queue"] {
                   await proposalBadge(policy, row.record.proposal, new Date(now)),
                 ),
                 similarAllowed: await canAllowSimilar(policy, row.record.proposal, new Date(now)),
-                explanation: await approvalExplanation(policy, row.record.proposal, new Date(now)),
+                explanation: unchecked
+                  ? UNCHECKED
+                  : await approvalExplanation(policy, row.record.proposal, new Date(now)),
               },
             }
           : row,
       ),
     ).then((data) => {
-      if (active) setEvaluated({ rows, policy, now, data });
+      if (active) setEvaluated({ rows, policy, now, unchecked, data });
     });
     return () => {
       active = false;
     };
-  }, [rows, policy, now, mandate.status]);
+  }, [rows, policy, now, mandate.status, unchecked]);
   if (base.status !== "ready") return base;
-  if (mandate.status === "loading" || !evaluated)
-    return { status: "loading", reload: base.reload } as const;
-  if (evaluated.rows === rows && evaluated.policy === policy && evaluated.now === now)
+  if (!evaluated) return { status: "loading", reload: base.reload } as const;
+  const settled = mandate.status !== "loading" && evaluated.unchecked === unchecked;
+  if (settled && evaluated.rows === rows && evaluated.policy === policy && evaluated.now === now)
     return { ...base, data: collection(evaluated.data, metadataOf(base.data)) };
   // While a re-evaluation is in flight, keep the list mounted (typed confirmations, focus and
   // list position survive a clock tick) but never keep showing a stale "Allowed": carry over
@@ -137,7 +153,9 @@ function useQueue(base: ApprovalWork["queue"]): ApprovalWork["queue"] {
         ...row.record,
         reason: reason === "Allowed" ? "Ask first" : reason,
         similarAllowed: false,
-        explanation: (evaluated.policy === policy ? earlier?.explanation : undefined) ?? {
+        explanation: (settled && evaluated.policy === policy
+          ? earlier?.explanation
+          : undefined) ?? {
           reason: "Checking your permissions",
           rule: "Checking your permissions",
         },
@@ -160,59 +178,6 @@ const lapse = (row: PendingApproval) =>
   formatRelativeTime(row.expiresIn, 0, true)
     .replace("Expires", "Lapses")
     .replace("Expired", "Lapsed");
-
-/** Exactly what would be sent or saved, as text. Anything left out of it is one step away. */
-function RequestPreview({ row, accounts }: { row: PendingApproval; accounts: Account[] }) {
-  const [all, setAll] = useState(false);
-  const { proposal } = row;
-  const email = isEmailProposal(proposal, accounts);
-  const preview = readablePreview(proposal.renderedPreview, email);
-  const shown = proposalSentence(proposal, accounts).detail;
-  const long = preview.text.length > 700 || preview.text.split("\n").length > 12;
-  return (
-    <div className="agent-request-preview">
-      <section aria-label="What your agent prepared" data-clamped={(long && !all) || undefined}>
-        {(preview.to || (preview.subject && !shown.includes(preview.subject))) && (
-          <dl>
-            {preview.to && (
-              <div>
-                <dt>To</dt>
-                <dd>{preview.to}</dd>
-              </div>
-            )}
-            {preview.subject && !shown.includes(preview.subject) && (
-              <div>
-                <dt>Subject</dt>
-                <dd>{preview.subject}</dd>
-              </div>
-            )}
-          </dl>
-        )}
-        {preview.destination.length > 0 && (
-          <dl>
-            <div>
-              <dt>Goes to</dt>
-              <dd>{preview.destination.join(", ")}</dd>
-            </div>
-          </dl>
-        )}
-        <p className="agent-plaintext">{preview.text}</p>
-        {preview.footer && <p className="agent-plaintext agent-preview-footer">{preview.footer}</p>}
-      </section>
-      {long && (
-        <Button variant="link" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-          {all ? "Show less" : "Show all of it"}
-        </Button>
-      )}
-      {preview.partial && (
-        <details>
-          <summary>See everything your agent sent with this request</summary>
-          <pre>{proposal.renderedPreview}</pre>
-        </details>
-      )}
-    </div>
-  );
-}
 
 function RequestHeading({
   row,
@@ -255,17 +220,19 @@ function RequestReason({ row }: { row: PendingApproval }) {
   );
 }
 
-function DecisionState({ row }: { row: PendingApproval }) {
+function DecisionState({ row, agent }: { row: PendingApproval; agent: AgentStatus["state"] }) {
   if (row.state === "pending") return null;
   return (
     <div className="agent-decided" data-state={row.state}>
       {row.state === "approved" ? (
         <>
-          <p>{approvedLabel(row.proposal.intent.action)}</p>
-          <AgentControl stopped={false} link />
+          <p>{approvedLabel(row.proposal.intent.action, agent)}</p>
+          {agent !== "stopped" && <AgentControl stopped={false} link />}
         </>
       ) : row.state === "sent" ? (
         <p>{approvalKind(row.proposal.intent.action) === "send" ? "Sent" : "Done"}</p>
+      ) : row.state === "failed" ? (
+        <p>{failureLabel(row.proposal.intent.action, row.problem)}</p>
       ) : (
         <p>Declined. Your agent won't do this.</p>
       )}
@@ -275,12 +242,14 @@ function DecisionState({ row }: { row: PendingApproval }) {
 
 function ApprovalDetail({
   row,
+  agent,
   accounts,
   decide,
   busy,
   similar,
 }: {
   row: PendingApproval;
+  agent: AgentStatus["state"];
   accounts: Account[];
   decide(row: PendingApproval, decision: "approve" | "deny"): void;
   busy: boolean;
@@ -335,10 +304,10 @@ function ApprovalDetail({
   return (
     <article className="agent-card agent-request">
       <RequestHeading row={row} accounts={accounts} heading="h2" />
-      <RequestPreview row={row} accounts={accounts} />
+      <RequestPreview proposal={row.proposal} accounts={accounts} />
       <RequestReason row={row} />
       <div role="status">
-        <DecisionState row={row} />
+        <DecisionState row={row} agent={agent} />
       </div>
       {row.state === "pending" && (
         <>
@@ -473,12 +442,14 @@ function stepThroughRequests(event: ReactKeyboardEvent<HTMLAnchorElement>) {
 }
 function RequestCard({
   row,
+  agent,
   accounts,
   busy,
   decide,
   selection,
 }: {
   row: PendingApproval;
+  agent: AgentStatus["state"];
   accounts: Account[];
   busy: boolean;
   decide(row: PendingApproval, decision: "approve" | "deny"): void;
@@ -511,10 +482,10 @@ function RequestCard({
         </label>
       )}
       <RequestHeading row={row} accounts={accounts} />
-      <RequestPreview row={row} accounts={accounts} />
+      <RequestPreview proposal={row.proposal} accounts={accounts} />
       <RequestReason row={row} />
       <div ref={decided} tabIndex={-1} className="agent-focus-target">
-        <DecisionState row={row} />
+        <DecisionState row={row} agent={agent} />
       </div>
       <div className="agent-request-actions">
         {row.state === "pending" && (
@@ -553,15 +524,19 @@ function RequestCard({
   );
 }
 export function ApprovalsScreen({ id }: { id?: string }) {
-  const work = useApprovalWork();
+  const work = useApprovalWork({ follow: true });
   const query = useQueue(work.queue);
   const remember = useMemoryDecisions(
     work.memories.status === "ready" ? loadedRecords(work.memories.data) : [],
   );
   const status = useDaemonStatus();
   const { client, session } = useAgentWorkspace();
+  const invalidate = useAgentInvalidate();
   const device = useApprovalDevice();
-  const accounts = useAgentQuery(client.paths.accounts, readAccounts);
+  const accounts = useSteady(
+    useAgentQuery(client.paths.accounts, readAccounts),
+    client.paths.accounts,
+  );
   const [selected, setSelected] = useState<Map<string, string>>(new Map());
   const [selectionNotice, setSelectionNotice] = useState("");
   const [optimistic, setOptimistic] = useState<
@@ -676,7 +651,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                 continue;
               }
             }
-            await createAgentSigner(session, client).signApproval(proposal, decision);
+            work.hold(await createAgentSigner(session, client).signApproval(proposal, decision));
           } catch (error) {
             if (error instanceof PendingRevocation) throw error;
             throw new Error("Approval couldn't be saved");
@@ -722,6 +697,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     ["approved", "approved and waiting for the agent"],
     ["denied", "declined"],
     ["sent", "done"],
+    ["failed", "not done"],
   ]
     .flatMap(([state, label]) => {
       const count = [...rows, ...remember.requests].filter((row) => row.state === state).length;
@@ -750,6 +726,14 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     query.reload();
     work.memories.reload();
   };
+  const settling =
+    work.memories.status === "ready"
+      ? loadedRecords(work.memories.data)
+          .filter(({ state }) => state === "approved")
+          .map(({ id }) => id)
+          .join(" ")
+      : "";
+  useBackoffPoll(settling || undefined, () => invalidate(client.paths.memoryPending, true));
   const all: Query<Row<PendingApproval | MemoryRequest>[]> =
     query.status !== "ready"
       ? query
@@ -757,6 +741,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
         ? { status: "loading", reload: reloadAll }
         : {
             status: "ready",
+            failed: query.failed || (work.memories.status === "ready" && work.memories.failed),
             reload: reloadAll,
             data: collection<PendingApproval | MemoryRequest>(
               [
@@ -790,6 +775,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     <RequestCard
       key={row.proposal.id}
       row={row}
+      agent={status.state}
       accounts={own}
       busy={busy}
       decide={decideHere}
@@ -905,6 +891,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
               <ApprovalDetail
                 key={`${row.proposal.id}:${row.proposal.intent.termsDigest}`}
                 row={row}
+                agent={status.state}
                 accounts={own}
                 busy={busy}
                 decide={(row, decision) => decide([row], decision)}
@@ -996,7 +983,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                   {underWay.map((row) => (
                     <li key={row.proposal.id} className="agent-card agent-request">
                       <RequestHeading row={row} accounts={own} />
-                      <DecisionState row={row} />
+                      <DecisionState row={row} agent={status.state} />
                       <Link
                         aria-label={`Details: ${Object.values(proposalSentence(row.proposal, own)).filter(Boolean).join(", ")}`}
                         href={`/agent/approvals/${encodeURIComponent(resourceSlug(row.proposal.id) ?? "")}`}
@@ -1021,7 +1008,10 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           </>
         )}
       </QueryRows>
-      <EarlierRequests accounts={own} hidden={here} />
+      <EarlierRequests
+        accounts={own}
+        hidden={new Set(rows.map(rowKey).filter((key) => here.has(key)))}
+      />
     </Screen>
   );
 }

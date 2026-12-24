@@ -8,8 +8,9 @@ import { accountBinding, providerName } from "./accounts";
 import type { AgentClient } from "./client";
 import { actionNames, proposalIntent } from "./mandate-rules";
 import type { ProfileSession } from "./profile";
-import { proposalCardState } from "./proposal-state";
+import { PROPOSAL_STATE_LABELS, type Problem, proposalCardState } from "./proposal-state";
 import { type DisplayApproval, readApprovals } from "./readers";
+import type { AgentStatus } from "./status";
 import { createAgentVerifier } from "./verify";
 
 /** Presentation aliases only: signed action names always reach the evaluator unchanged. */
@@ -33,11 +34,37 @@ export function approvalKind(action: string): string {
   );
 }
 
-/** What an approved proposal shows until the agent acts on it, in the queue and in chat alike. */
-export function approvedLabel(action: string): string {
-  return approvalKind(action) === "send"
-    ? "Approved. Your agent will send it within a minute."
-    : "Approved. Your agent will do it within a minute.";
+const WHEN: Record<AgentStatus["state"], string | undefined> = {
+  running: "within a minute",
+  paused: "after its break",
+  stopped: "once it is resumed",
+  offline: "once it is running again",
+  unknown: undefined,
+};
+/** What an approved request shows until the agent acts on it, which it can't do while stopped. */
+export function approvedLabel(action: string, agent: AgentStatus["state"]): string {
+  const send = approvalKind(action) === "send";
+  const when = WHEN[agent];
+  if (!when) return `Approved. Your agent hasn't ${send ? "sent" : "done"} it yet.`;
+  return `Approved. Your agent will ${send ? "send" : "do"} it ${when}.`;
+}
+/** Why an approved request didn't go through, as far as the agent's own record says. */
+export function failureLabel(action: string, problem: Problem | undefined): string {
+  const send = approvalKind(action) === "send";
+  switch (problem) {
+    case "not-sent":
+      return send
+        ? "Not sent. Your agent tried, but it didn't go through."
+        : "Not done. Your agent tried, but it didn't work.";
+    case "refused":
+      return `Not ${send ? "sent" : "done"}. Your agent's last check before ${send ? "sending" : "doing"} it said no.`;
+    case "uncertain":
+      return send
+        ? "Your agent tried to send it, but can't tell whether it arrived. Check before you send it again."
+        : "Your agent tried, but can't tell whether it worked. Check before you ask for it again.";
+    default:
+      return PROPOSAL_STATE_LABELS.failed;
+  }
 }
 
 /** Split styling from the stored preview without reconstructing or trimming any text. */
@@ -64,6 +91,8 @@ export interface ReadablePreview {
   subject?: string;
   /** Where a chat message is delivered, as `label: value` lines. */
   destination: string[];
+  /** What the agent's own checks said about sending it, such as what it reveals. */
+  gate?: string;
   /** The words the recipient reads. */
   text: string;
   footer: string;
@@ -79,9 +108,11 @@ export function readablePreview(preview: string, email: boolean): ReadablePrevie
   const whole = { ...previewParts(preview), destination: [], partial: false };
   let rest = preview;
   let partial = false;
+  let gate: { gate?: string } = {};
   if (rest.startsWith(GATE_HEADING)) {
     const end = rest.indexOf("\n\n");
     if (end < 0) return whole;
+    gate = { gate: rest.slice(GATE_HEADING.length, end) };
     rest = rest.slice(end + 2);
     partial = true;
   }
@@ -109,7 +140,7 @@ export function readablePreview(preview: string, email: boolean): ReadablePrevie
     }
     rest = rest.slice(block.length);
   }
-  return { ...headers, destination, ...previewParts(rest), partial };
+  return { ...headers, ...gate, destination, ...previewParts(rest), partial };
 }
 
 const EMAIL_BINDINGS = ["gmail", "graph-mail", "email"];
@@ -163,9 +194,9 @@ export interface ProposalSentence {
   detail: string;
 }
 /**
- * Say what approving a proposal would do. The recipient is one of the owner's accounts only when
- * its recorded address matches the signed terms; otherwise it is read from the email's own To
- * line, never from the agent's summary of the request.
+ * Say what approving a proposal would do. The recipient is read from the email's own To line, or
+ * else from a saved account whose address matches the signed terms, never from the agent's
+ * summary of the request.
  */
 export function proposalSentence(
   proposal: ActionProposal,
@@ -175,12 +206,14 @@ export function proposalSentence(
   const kind = approvalKind(action);
   const email = isEmailProposal(proposal, accounts);
   const preview = readablePreview(proposal.renderedPreview, email);
-  const own = accounts.find((a) => a.channelHandleHash === recipientHash);
+  const saved = accounts.find((a) => a.channelHandleHash === recipientHash);
   const name = preview.to && (/^"?([^"<]+?)"?\s*<[^<>]+>$/.exec(preview.to)?.[1] ?? preview.to);
-  const recipient = own
-    ? `your own ${own.label ?? `${providerName(own.provider)} account`}`
-    : name
-      ? shorten(name, 60)
+  // Any app that can write to the pod can save an account there, so a match says what it is
+  // saved as, never that it belongs to the owner, and the address itself is shown beside it.
+  const recipient = name
+    ? shorten(name, 60)
+    : saved
+      ? `the account saved as “${shorten(saved.label ?? providerName(saved.provider), 60)}”`
       : undefined;
   const summary =
     typeof parameters.summary === "string" ? shorten(parameters.summary.trim()) : undefined;
@@ -212,7 +245,7 @@ export function proposalSentence(
         detail: summary ?? "",
       };
     case "connect":
-      return { title: `Connect ${own?.label ?? "an account"}`, detail: join(summary, cost) };
+      return { title: `Connect ${saved?.label ?? "an account"}`, detail: join(summary, cost) };
     case "sign":
       return { title: "Sign a document for you", detail: join(summary, cost) };
     default:

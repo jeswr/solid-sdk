@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   createContext,
@@ -13,12 +14,20 @@ import {
 } from "react";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { type AgentClient, createAgentClient } from "./client";
+import { replyPollDelay } from "./conversation";
 import { startDemoAgent } from "./demo-agent";
 import { discoverWorkspace } from "./paths";
 
 export type Query<T> =
   | { status: "loading"; data?: undefined; error?: undefined; reload(): void }
-  | { status: "ready"; data: T; error?: undefined; reload(): void }
+  | {
+      status: "ready";
+      data: T;
+      error?: undefined;
+      /** The last attempt to read this again failed, so the data may be out of date. */
+      failed?: boolean | undefined;
+      reload(): void;
+    }
   | { status: "error"; data?: undefined; error: unknown; reload(): void };
 export interface Workspace {
   session: PodSession;
@@ -154,9 +163,12 @@ export function AgentWorkspaceProvider({
   }, [pollClient, session]);
   useEffect(() => {
     if (!pollClient) return;
-    // One poller per workspace; it targets the status key only and skips hidden tabs.
+    // One poller per workspace; it names the exact keys it refreshes and skips hidden tabs. The
+    // demo's own writes announce themselves, so only a real pod is asked about new requests.
+    const { control, proposals, memoryPending } = pollClient.paths;
+    const keys = session.mode === "demo" ? [control] : [control, proposals, memoryPending];
     const poll = () => {
-      if (document.visibilityState !== "hidden") bus.invalidate(pollClient.paths.control, true);
+      if (document.visibilityState !== "hidden") for (const key of keys) bus.invalidate(key, true);
     };
     const timer = setInterval(poll, STATUS_REFRESH_MS);
     // A tab shown again catches up at once instead of waiting for the next tick.
@@ -165,7 +177,7 @@ export function AgentWorkspaceProvider({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [pollClient, bus]);
+  }, [pollClient, bus, session.mode]);
   if (state.status !== "ready") return fallback(state);
   if (state.data.session !== session) return fallback({ status: "loading", reload });
   return createElement(
@@ -178,10 +190,13 @@ export function AgentWorkspaceProvider({
     ),
   );
 }
-/** Loads are fenced on unmount, retry, notifications and account changes. */
+/**
+ * Loads are fenced on unmount, retry, notifications and account changes. A quiet refresh hands
+ * the loader what it returned last, so it can skip what never changes.
+ */
 export function useAgentQuery<T>(
   key: string,
-  loader: (client: AgentClient) => Promise<T>,
+  loader: (client: AgentClient, previous?: T) => Promise<T>,
   debounceMs = 150,
 ): Query<T> {
   const { client, session } = useAgentWorkspace();
@@ -201,14 +216,26 @@ export function useAgentQuery<T>(
     let generation = 0;
     let timer: ReturnType<typeof setTimeout>;
     let pendingQuiet = true;
+    let waiting = false;
+    let reading = false;
+    let again = false;
+    let previous: T | undefined;
     // A quiet notice refreshes in place: ready data stays on screen until the new read settles.
     const run = (refresh = false) => {
       const request = ++generation;
+      reading = true;
+      again = false;
       if (!refresh) setState({ key, client, query: { status: "loading", reload } });
-      void load.current(client).then(
+      const settle = () => {
+        reading = false;
+        if (again) schedule(true);
+      };
+      void load.current(client, refresh ? previous : undefined).then(
         (data) => {
-          if (active && request === generation)
-            setState({ key, client, query: { status: "ready", data, reload } });
+          if (!active || request !== generation) return;
+          previous = data;
+          setState({ key, client, query: { status: "ready", data, reload } });
+          settle();
         },
         (error) => {
           if (!active || request !== generation) return;
@@ -218,26 +245,39 @@ export function useAgentQuery<T>(
             current.key === key &&
             current.client === client &&
             current.query.status === "ready"
-              ? current
+              ? current.query.failed
+                ? current
+                : { key, client, query: { ...current.query, failed: true } }
               : { key, client, query: { status: "error", error, reload } },
           );
+          settle();
         },
       );
+    };
+    const schedule = (quiet: boolean) => {
+      clearTimeout(timer);
+      waiting = true;
+      // A pending loud refresh stays loud if a quiet poll lands inside its debounce.
+      pendingQuiet = pendingQuiet && quiet;
+      timer = setTimeout(() => {
+        const refresh = pendingQuiet;
+        pendingQuiet = true;
+        waiting = false;
+        run(refresh);
+      }, debounceMs);
     };
     run();
     const notice = (url: string, quiet = false) => {
       // URL keys are scope-checked by the client before loading; subscription keys are local.
       // A quiet poll names the exact key it refreshes; it never fans out to ancestors.
-      if (quiet ? url === key : noticeAffects(url, key)) {
+      if (!(quiet ? url === key : noticeAffects(url, key))) return;
+      // A poll never abandons a read that is under way, or a slow pod would never finish one. It
+      // asks for one more afterwards, because that read may have started before the change.
+      if (quiet && reading) again = true;
+      else if (!quiet || !waiting) {
         ++generation;
-        clearTimeout(timer);
-        // A pending loud refresh stays loud if a quiet poll lands inside its debounce.
-        pendingQuiet = pendingQuiet && quiet;
-        timer = setTimeout(() => {
-          const refresh = pendingQuiet;
-          pendingQuiet = true;
-          run(refresh);
-        }, debounceMs);
+        reading = false;
+        schedule(quiet);
       }
     };
     const unsubscribe = session.subscribe(notice);
@@ -255,9 +295,51 @@ export function useAgentQuery<T>(
 
 /** Keep what is on screen while a query for the same thing is read again. */
 export function useSteady<T>(query: Query<T>, key: string): Query<T> {
-  const last = useRef<{ key: string; data: T }>(undefined);
-  if (query.status === "ready") last.current = { key, data: query.data };
-  return query.status !== "ready" && last.current?.key === key
-    ? { status: "ready", data: last.current.data, reload: query.reload }
-    : query;
+  const last = useRef<{ key: string; shown: Query<T> & { status: "ready" } }>(undefined);
+  if (query.status === "ready") last.current = { key, shown: query };
+  const kept = last.current;
+  if (query.status === "ready" || kept?.key !== key) return query;
+  // The same object for as long as nothing changes, so results built from it stay memoised.
+  if (query.status === "error" && !kept.shown.failed)
+    last.current = { key, shown: { ...kept.shown, failed: true } };
+  return (last.current as typeof kept).shown;
+}
+
+/**
+ * Ask again, ever more rarely, for as long as there is a reason to: many pods never announce a
+ * change made elsewhere. A new reason starts over. A hidden page asks nothing, and catches up as
+ * soon as it is shown. The demo announces its own changes, so it is never asked.
+ */
+export function useBackoffPoll(reason: string | undefined, poll: () => void) {
+  const { session } = useAgentWorkspace();
+  const ask = useRef(poll);
+  ask.current = poll;
+  const active = reason !== undefined && session.mode !== "demo";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new reason starts over
+  useEffect(() => {
+    if (!active) return;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      const delay = replyPollDelay(attempt++);
+      if (delay === undefined) return;
+      timer = setTimeout(() => {
+        ask.current();
+        next();
+      }, delay);
+    };
+    const shown = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === "hidden") return;
+      attempt = 0;
+      ask.current();
+      next();
+    };
+    if (document.visibilityState !== "hidden") next();
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [active, reason]);
 }

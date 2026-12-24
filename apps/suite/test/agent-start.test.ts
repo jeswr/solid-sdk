@@ -30,9 +30,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function fixture() {
-  const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(NOW) });
+async function fixture({ history = false } = {}) {
+  // Requests and permissions are proof of an agent, so someone who never had one has neither.
+  const seed = (await buildDemoSeed(NOW)).filter(
+    ({ path }) => history || !/^agent\/(?:proposals|mandates)\//.test(path),
+  );
+  const pod = createDemoPod({ root: DEMO_ROOT, seed });
   await pod.fetch(HEARTBEAT, { method: "DELETE" });
+  const listeners = new Set<(url: string) => void>();
   // A person's own storage, so no demo agent checks in on its own.
   const session: PodSession = {
     mode: "solid",
@@ -41,11 +46,17 @@ async function fixture() {
     storageUrl: DEMO_ROOT,
     fetch: pod.fetch,
     publicFetch: pod.fetch,
-    subscribe: () => () => {},
+    subscribe: (listener: (url: string) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     reset: vi.fn(),
   } as unknown as PodSession;
   return {
     pod,
+    emit: (url: string) => {
+      for (const listener of listeners) listener(url);
+    },
     async checkIn(at = Date.now()) {
       const store = new Store();
       const node = metadataNode(store, HEARTBEAT);
@@ -89,6 +100,29 @@ it("explains the agent until one checks in, then moves on by itself", async () =
   await until(() => text(view.host).includes("The screen itself"));
   expect(text(view.host)).toContain("Your agent is here");
   expect(text(view.host)).not.toContain("Meet your agent");
+  await view.unmount();
+});
+
+it("shows the screens to someone whose agent has been here, though its check-in is missing", async () => {
+  const f = await fixture({ history: true });
+  const view = await mount(f.tree(gate()));
+  await until(() => text(view.host).includes("The screen itself"));
+  expect(text(view.host)).toBe("The screen itself");
+  await view.unmount();
+});
+
+it("never rebuilds the screen in use when the check-in is read again", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(NOW);
+  const f = await fixture();
+  await f.checkIn();
+  const view = await mount(f.tree(h(StartGate, { children: h("input") })));
+  await until(() => Boolean(view.host.querySelector("input")));
+  const field = view.host.querySelector("input");
+  await act(() => f.emit(DEMO_ROOT));
+  await until(() => !view.host.textContent?.includes("Finding"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+  expect(view.host.querySelector("input")).toBe(field);
   await view.unmount();
 });
 

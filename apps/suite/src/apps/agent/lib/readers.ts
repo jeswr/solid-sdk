@@ -1,9 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { type Approval, readApprovalClaims } from "@jeswr/agent-mandate/approval";
 import { type ControlStatementClaims, readControlClaims } from "@jeswr/agent-mandate/control";
-import type { ConversationTurn, InboundMessage, PodRecord, RecordType } from "@jeswr/agent-model";
+import type {
+  ActionProposal,
+  ConversationTurn,
+  InboundMessage,
+  PodRecord,
+  RecordType,
+  Transmission,
+} from "@jeswr/agent-model";
 import { type AgentClient, AgentReadError, isLoaded, type Loaded, type Row } from "./client";
 import {
   type Collection,
@@ -52,6 +60,10 @@ async function records<T extends RecordType>(
   type: T,
   category: "display" | "trust" | "turns" = "display",
   skip: string[] = [],
+  {
+    known = [],
+    wanted = [],
+  }: { known?: Loaded<Extract<PodRecord, { type: T }>>[]; wanted?: readonly string[] } = {},
 ) {
   const all = (await client.list(container)).filter((m) => !m.container && !skip.includes(m.url));
   const selected =
@@ -64,9 +76,18 @@ async function records<T extends RecordType>(
             ? (a, b) => b.url.localeCompare(a.url, "en", { numeric: true })
             : undefined,
         );
+  // A long listing is cut short, but never a record that something on screen points at.
+  const chosen = new Set(selected.members.map((m) => m.url));
+  const members = [
+    ...selected.members,
+    ...all.filter((m) => wanted.includes(m.url) && !chosen.has(m.url)),
+  ];
+  const settled = new Map(known.map((row) => [row.url, row]));
   return collection(
     newest(
-      await mapBounded(selected.members, (m) => attempt(m.url, () => client.read(m.url, type))),
+      await mapBounded(members, (m) =>
+        attempt(m.url, async () => settled.get(m.url) ?? (await client.read(m.url, type))),
+      ),
     ),
     {
       ...selected,
@@ -89,8 +110,25 @@ export const readDescriptors = (client: AgentClient) =>
   records(client, client.paths.descriptors, "channel-capability", "display", [
     client.paths.agentIntroduction,
   ]);
-export const readProposals = (client: AgentClient) =>
-  records(client, client.paths.proposals, "action-proposal");
+/**
+ * What the agent asks to do. A timed refresh passes what it read last, and requests that can no
+ * longer change are not read again. `wanted` requests are read however long the listing is.
+ */
+export const readProposals = (
+  client: AgentClient,
+  previous: Row<ActionProposal>[] = [],
+  wanted: readonly string[] = [],
+) =>
+  records(client, client.paths.proposals, "action-proposal", "display", [], {
+    known: previous
+      .filter(isLoaded<ActionProposal>)
+      .filter(
+        ({ record }) =>
+          ["sent", "denied", "failed", "expired"].includes(record.state) ||
+          Date.parse(record.validUntil) <= Date.now(),
+      ),
+    wanted,
+  });
 export type DisplayApproval = Approval & {
   createdAt: string;
   verification: Verification;
@@ -196,8 +234,11 @@ export async function readControl(
     { ...selected, incompleteMessage: "Too many control records to check" },
   );
 }
-export const readOutbox = (client: AgentClient) =>
-  records(client, client.paths.outbox, "transmission", "trust");
+/** What was sent. A timed refresh reads again only what isn't known to have gone. */
+export const readOutbox = (client: AgentClient, previous: Row<Transmission>[] = []) =>
+  records(client, client.paths.outbox, "transmission", "trust", [], {
+    known: previous.filter(isLoaded<Transmission>).filter(({ record }) => record.status === "sent"),
+  });
 export async function readMandateCurrent(client: AgentClient) {
   const row = await optional(() => client.read(client.paths.mandatesCurrent, "mandate-reference"));
   const rows = row ? [row] : [];

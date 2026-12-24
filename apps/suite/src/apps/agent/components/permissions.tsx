@@ -5,13 +5,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Mandate } from "@jeswr/agent-mandate";
 import { Badge, Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { CalendarCheck, FlaskConical, Reply, SlidersHorizontal } from "lucide-react";
+import { CalendarCheck, FlaskConical, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { accountBinding } from "../lib/accounts";
 import { formatDate, formatWhen } from "../lib/format";
-import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
+import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
+import { signedRecipients } from "../lib/mandate-rules";
 import {
   activateMandate,
   buildEditorMandate,
@@ -26,15 +27,14 @@ import {
   PendingRevocation,
   previewMandate,
   readAgentIdentity,
-  replyTemplate,
   revokeMandate,
   testsTemplate,
 } from "../lib/mandates";
-import { loadedRecords, readAccounts, readOutbox, readProposals } from "../lib/readers";
+import { loadedRecords, readAccounts } from "../lib/readers";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { PermissionEditor } from "./permission-editor";
 import { MandateDescription } from "./permission-summary";
-import { DisabledAction, Screen } from "./states";
+import { DisabledAction, Screen, StaleNotice } from "./states";
 
 export { MandateDescription } from "./permission-summary";
 
@@ -42,14 +42,8 @@ const STARTERS = [
   {
     id: "tests",
     title: "Try it out",
-    body: "It asks you before every message and booking. It can't spend money or sign anything.",
+    body: "It writes replies and suggests bookings, and asks you before every one. It can't spend money or sign anything.",
     Icon: FlaskConical,
-  },
-  {
-    id: "reply",
-    title: "Help with my replies",
-    body: "It writes replies from your email accounts, to anyone. You approve each one.",
-    Icon: Reply,
   },
   {
     id: "meetings",
@@ -65,6 +59,10 @@ const STARTERS = [
   },
 ] as const;
 type Starter = (typeof STARTERS)[number]["id"];
+interface Editing {
+  starter: Starter;
+  note: string;
+}
 const HISTORY: Record<MandateHistory["status"], string> = {
   active: "In use now",
   replaced: "Replaced",
@@ -77,47 +75,34 @@ const HISTORY: Record<MandateHistory["status"], string> = {
 export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
-  const query = useAgentQuery(client.workspace, async (c) => {
-    const [accounts, agent, mandate, outbox, proposals] = await Promise.all([
+  const latest = useAgentQuery(client.workspace, async (c) => {
+    const [accounts, agent, mandate] = await Promise.all([
       readAccounts(c),
       readAgentIdentity(c),
       loadVerifiedMandate(c, session),
-      readOutbox(c),
-      readProposals(c),
     ]);
     if (accounts.some((a) => "error" in a)) throw new Error("An account could not be read");
     // With no current permission, keep the owner's last signed memory choice (e.g. OFF).
     const remembered = mandate ?? (await lastSignedMandate(c, session).catch(() => undefined));
-    const emailBindings = [
-      ...new Set(
-        loadedRecords(accounts)
-          .filter((a) => a.channel === "email")
-          .map(accountBinding),
-      ),
-    ];
-    const sent = new Set(
-      loadedRecords(outbox)
-        .filter((t) => t.status === "sent")
-        .map((t) => t.proposal),
-    );
     return {
       accounts: loadedRecords(accounts),
       agent,
       mandate,
       remembered,
-      emailBindings,
-      sentHashes: loadedRecords(proposals)
-        .filter(
-          (p) =>
-            sent.has(p.id) &&
-            p.intent.action === "https://jeswr.org/ns/agent#SendMessage" &&
-            emailBindings.includes(p.intent.binding),
-        )
-        .map((p) => p.intent.recipientHash),
     };
   });
-  const previous = useAgentQuery(client.paths.mandates, (c) => mandateHistory(c, session));
-  const data = query.status === "ready" ? query.data : undefined;
+  const previous = useSteady(
+    useAgentQuery(client.paths.mandates, (c) => mandateHistory(c, session)),
+    client.paths.mandates,
+  );
+  // What is on screen, and anything half filled in, stays while it is read again. The exception
+  // is what was read before new permissions were signed, which must never pass for the new ones.
+  const query = useSteady(latest, client.workspace);
+  const [replaced, setReplaced] = useState<object>();
+  const outdated = query.status === "ready" && query.data === replaced;
+  const data = query.status === "ready" && !outdated ? query.data : undefined;
+  const shown = useRef<object>(undefined);
+  shown.current = data;
   const form = useForm<EditorValues>({
     resolver: zodResolver(editorSchema),
     defaultValues: editorDefaults(new Date(), data?.remembered),
@@ -129,7 +114,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
         defaultValue: editorDefaults(new Date(), data.remembered).memoryScope,
       });
   }, [data, resetField, getFieldState]);
-  const [editing, setEditing] = useState<{ note: string } | undefined>();
+  const [editing, setEditing] = useState<Editing | undefined>();
   const workspace = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<{ mandate: Mandate; turtle: string } | undefined>();
   const [busy, setBusy] = useState(false);
@@ -139,9 +124,12 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const [pending, setPending] = useState<PendingRevocation | undefined>();
   const accountHashes =
     data?.accounts.flatMap((a) => (a.channelHandleHash ? [a.channelHandleHash] : [])) ?? [];
+  // Any app can save an account in the pod, so only those the owner has signed for are ticked.
+  const signedFor = signedRecipients(data?.remembered);
+  const chosenBefore = accountHashes.filter((hash) => signedFor.has(hash));
   const bindings = [...new Set(data?.accounts.map(accountBinding) ?? [])];
   const focusWorkspace = () => requestAnimationFrame(() => workspace.current?.focus());
-  const show = (next: { note: string } | undefined, review?: typeof preview) => {
+  const show = (next: Editing | undefined, review?: typeof preview) => {
     setEditing(next);
     setPreview(review);
     setSaved(false);
@@ -168,20 +156,17 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const start = (starter: Starter) => {
     if (!data?.agent) return;
     setError("");
-    if (starter === "tests" || starter === "reply") {
-      const recipients = starter === "tests" ? accountHashes : data.sentHashes;
+    if (starter === "tests") {
+      // It asks before every message, so naming an account here lets nothing through by itself.
+      const recipients = chosenBefore.length ? chosenBefore : accountHashes;
       if (!recipients.length) {
-        setError(
-          starter === "tests"
-            ? "Connect one of your accounts first, so your agent has somewhere to write to."
-            : "Your agent hasn't emailed anyone for you yet. Pick another starting point for now.",
-        );
+        setError("Connect one of your accounts first, so your agent has somewhere to write to.");
         return;
       }
-      const chosen = options(data.agent, recipients);
-      void describe(
-        starter === "tests" ? testsTemplate(chosen) : replyTemplate(chosen, data.emailBindings),
-      ).then((review) => show(undefined, review), failed);
+      void describe(testsTemplate(options(data.agent, recipients))).then(
+        (review) => show(undefined, review),
+        failed,
+      );
       return;
     }
     const current = starter === "custom" && data.mandate && editorValues(data.mandate);
@@ -189,11 +174,12 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
       current || {
         ...editorDefaults(new Date(), data.remembered),
         bindings,
-        recipients: accountHashes,
+        recipients: chosenBefore,
         BookAppointment: starter === "meetings" ? "auto" : "ask",
       },
     );
     show({
+      starter,
       note:
         starter === "custom" && data.mandate && !current
           ? "Some of your current permissions can't be shown in this form, so it starts from the usual choices. Signing replaces everything you have now."
@@ -229,6 +215,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
             setSaved(true);
             setPreview(undefined);
             setEditing(undefined);
+            setReplaced(shown.current);
             query.reload();
             previous.reload();
             toast.success(message);
@@ -264,6 +251,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
         {previous.status === "error" && (
           <ErrorState error="unreachable" actions={{ retry: previous.reload }} />
         )}
+        <StaleNotice query={previous} />
         {previous.status === "ready" && !previous.data.length && (
           <EmptyState
             title="No permissions yet"
@@ -308,8 +296,11 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
     );
   return (
     <Screen title="Permissions" lead="What your agent may do, and what it has to ask you about.">
-      {query.status === "loading" && <LoadingSkeleton label="Loading permissions" />}
-      {query.status === "error" && (
+      {(query.status === "loading" || (outdated && !query.failed)) && (
+        <LoadingSkeleton label="Loading permissions" />
+      )}
+      {!outdated && <StaleNotice query={query} />}
+      {(query.status === "error" || (outdated && query.failed)) && (
         <div role="alert" className="agent-notice">
           <p>Couldn't read your permissions.</p>
           <Button variant="outline" onClick={query.reload}>
@@ -435,6 +426,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
                 </section>
               ) : (
                 <PermissionEditor
+                  key={editing?.starter}
                   form={form}
                   accounts={data.accounts}
                   bindings={bindings}

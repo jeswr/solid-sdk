@@ -20,41 +20,61 @@ import {
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { proposalSentence } from "../lib/approval-details";
+import {
+  asChange,
+  backInBox,
+  chatWork,
+  openChatWork,
+  type PendingTurn,
+  turnTime,
+  withoutChange,
+} from "../lib/chat-work";
 import { isLoaded } from "../lib/client";
 import { collection } from "../lib/collections";
 import {
   appendOwnerTurn,
   conversationTitle,
+  isSameMessage,
   knownThread,
   newConversation,
   readConversationList,
   readThread,
-  replyPollDelay,
   TURN_TEXT_LIMIT,
 } from "../lib/conversation";
 import { deviceState, readMarkerKey, saveDeviceState } from "../lib/device-state";
 import { formatWhen } from "../lib/format";
-import { useAgentClock, useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
+import {
+  useAgentClock,
+  useAgentInvalidate,
+  useAgentQuery,
+  useAgentWorkspace,
+  useBackoffPoll,
+  useSteady,
+} from "../lib/hooks";
 import { type KeptMemory, memoryRequests, readMemories, readMemoryRequests } from "../lib/memory";
 import { guardSlug } from "../lib/paths";
-import { proposalCardState } from "../lib/proposal-state";
-import {
-  loadedRecords,
-  readAccounts,
-  readApprovals,
-  readOutbox,
-  readProposals,
-} from "../lib/readers";
+import { loadedRecords, readAccounts } from "../lib/readers";
 import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
+import { useRequestRecords } from "../lib/use-requests";
 import { createAgentVerifier } from "../lib/verify";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { Composer } from "./chat-composer";
 import { ConversationList } from "./chat-list";
-import { type PendingTurn, Thread, type ThreadRequests } from "./chat-thread";
+import { Thread, type ThreadRequests } from "./chat-thread";
 import { useMemoryDecisions } from "./memories";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
@@ -66,9 +86,6 @@ const STARTERS = [
   "Sum up my inbox",
   "What can you do?",
 ];
-/** Set when a first message opens its conversation, so typing can go on in the new screen. */
-let keepTyping = false;
-
 function Offline({ lastSeen, address }: { lastSeen: string | undefined; address: string }) {
   const [open, setOpen] = useState(false);
   return (
@@ -100,15 +117,20 @@ function Chat({ id }: { id?: string | undefined }) {
   const params = useSearchParams();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
-  const [text, setText] = useState("");
-  const [about, setAbout] = useState<ActionProposal>();
-  const [pending, setPending] = useState<PendingTurn[]>([]);
-  /** Messages this screen has saved, shown until the pod's own listing holds them. */
-  const [saved, setSaved] = useState<ConversationTurn[]>([]);
+  const invalidate = useAgentInvalidate();
+  // A link can start a message, but only the owner sends it.
+  const question = params.get("q");
+  const message = params.get("about");
+  const link = message ? `about ${message}` : question ? `q ${question}` : undefined;
+  // What is typed or not saved yet outlives this screen, so it is held outside it.
+  const [work] = useState(() => chatWork(session, id, link));
+  const { text, about, pending, saved } = useSyncExternalStore(work.subscribe, work.get, work.get);
+  const setText = (words: string) => work.set({ text: words });
   const [stopRequest, setStopRequest] = useState(0);
   const [markers, setMarkers] = useState<Record<string, number>>({});
   const [deciding, setDeciding] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const moving = useRef(false);
   const conversationsKey = client.paths.conversations;
   const conversations = useSteady(
     useAgentQuery(conversationsKey, readConversationList, 300),
@@ -123,48 +145,53 @@ function Chat({ id }: { id?: string | undefined }) {
     300,
   );
   const thread = useSteady(threadQuery, threadKey);
-  const proposals = useSteady(
-    useAgentQuery(client.paths.proposals, readProposals, 300),
-    client.paths.proposals,
+  const accounts = useSteady(
+    useAgentQuery(client.paths.accounts, readAccounts, 300),
+    client.paths.accounts,
   );
-  const approvals = useSteady(
-    useAgentQuery(
-      client.paths.approvals,
-      (c) => readApprovals(c, createAgentVerifier(session)),
-      300,
-    ),
-    client.paths.approvals,
-  );
-  const outbox = useSteady(
-    useAgentQuery(client.paths.outbox, readOutbox, 300),
-    client.paths.outbox,
-  );
-  const accounts = useAgentQuery(client.paths.accounts, readAccounts, 300);
   const staged = useSteady(
     useAgentQuery(client.paths.memoryPending, (c) => readMemoryRequests(c, session.webId), 300),
     client.paths.memoryPending,
   );
 
-  // A link can start a message, but only the owner sends it.
-  const question = params.get("q");
-  const message = params.get("about");
   useEffect(() => {
+    if (!link || work.link === link) return;
+    work.link = link;
+    let words = question?.slice(0, TURN_TEXT_LIMIT) ?? "";
     if (message) {
       try {
-        setText(`Please help me reply to message ${guardSlug(message)}. `);
+        words = `Please help me reply to message ${guardSlug(message)}. `;
       } catch {
         toast.error("That link doesn't point to a message.");
         return;
       }
-    } else if (question) setText(question.slice(0, TURN_TEXT_LIMIT));
-    else return;
+    }
+    // Words already in the box are the person's own, and stay.
+    work.set((current) => (current.text.trim() ? {} : { text: words }));
     composer.current?.focus();
-  }, [question, message]);
+  }, [link, question, message, work]);
+  // A first message moves its conversation to its own address. Typing goes on where it was.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const field = composer.current;
+    if (field && work.typing) {
+      field.focus();
+      field.setSelectionRange(work.typing.start, work.typing.end);
+      work.typing = undefined;
+    }
+    return () => {
+      mounted.current = false;
+      if (moving.current && field && document.activeElement === field)
+        work.typing = { start: field.selectionStart, end: field.selectionEnd };
+    };
+  }, [work]);
+
   useEffect(() => {
-    if (!keepTyping) return;
-    keepTyping = false;
-    composer.current?.focus();
-  }, []);
+    if (id || !work.slug || !saved.length || moving.current) return;
+    moving.current = true;
+    router.push(`/agent/chat/c/${work.slug}`);
+  }, [id, saved, work, router]);
 
   const loaded = thread.status === "ready" ? thread.data : undefined;
   const turns = useMemo(() => {
@@ -173,7 +200,27 @@ function Chat({ id }: { id?: string | undefined }) {
     return [...rows, ...saved.filter((turn) => !known.has(turn.id))];
   }, [loaded, id, client, saved]);
   const unreadable = loaded ? loaded.filter((row) => !isLoaded(row)).length : 0;
+  // A message whose answer from the pod was lost may have been saved all the same.
+  const unsent = useMemo(
+    () => pending.filter((turn) => !turns.some((row) => isSameMessage(row, turn))),
+    [pending, turns],
+  );
+  useEffect(() => {
+    const landed = pending.filter((turn) => turn.failed && !unsent.includes(turn));
+    if (landed.length)
+      work.set((current) => ({
+        pending: current.pending.filter((turn) => !landed.includes(turn)),
+      }));
+  }, [unsent, pending, work]);
   const latest = turns.at(-1);
+  const refs = useMemo(
+    () => [
+      ...new Set(turns.flatMap((turn) => (turn.role === "agent" ? turn.refersToProposal : []))),
+    ],
+    [turns],
+  );
+  const records = useRequestRecords({ refs });
+  const { proposals, approvals, progress, lookup, hold } = records;
   // Every memory is checked when it is read, so read them only for a conversation that made one.
   const remembers = turns.some((turn) => turn.role === "owner" && /\bremember\b/i.test(turn.text));
   const memoryKey = remembers ? client.paths.memory : `${client.paths.memory}#none`;
@@ -212,76 +259,70 @@ function Chat({ id }: { id?: string | undefined }) {
   }, [latest, id, threadKey, session.webId]);
 
   // Many pods never announce a change made elsewhere, so ask while an answer is due.
-  const owed = latest?.role === "owner" ? latest.id : undefined;
   const reload = threadQuery.reload;
+  useBackoffPoll(latest?.role === "owner" ? latest.id : undefined, () =>
+    invalidate(threadKey, true),
+  );
+  // An answer to "remember" may come with something to approve.
+  const answer = remembers && latest?.role === "agent" ? latest.id : undefined;
+  const pushed = session.mode === "demo";
   useEffect(() => {
-    if (!owed || session.mode === "demo") return;
-    let attempt = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const next = () => {
-      const delay = replyPollDelay(attempt++);
-      if (delay === undefined) return;
-      timer = setTimeout(() => {
-        if (document.visibilityState === "visible") reload();
-        next();
-      }, delay);
-    };
-    next();
-    return () => clearTimeout(timer);
-  }, [owed, session.mode, reload]);
+    if (answer && !pushed) invalidate(client.paths.memoryPending, true);
+  }, [answer, pushed, invalidate, client]);
 
-  /** Messages are saved in the order they were written, one at a time. */
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const target = useRef(id);
-  target.current = id ?? target.current;
-  const save = (turn: PendingTurn, refs: string[]) => {
-    queue.current = queue.current.then(async () => {
+  const save = (turn: PendingTurn) =>
+    work.queue(async () => {
+      // One record of the attempts, so a retry knows what the earlier ones wrote.
+      const tried = { from: turn.from };
       try {
-        const opening = target.current === undefined;
-        const slug = target.current ?? (await newConversation(client));
-        target.current = slug;
+        const slug = work.slug ?? (await newConversation(client));
+        work.slug = slug;
         const record = await appendOwnerTurn(
           client,
           slug,
           session.webId,
           turn.text,
-          undefined,
-          refs,
+          () => new Date(turn.at),
+          turn.about ? [turn.about.id] : [],
+          tried,
         );
-        setSaved((current) => [...current, record]);
-        setPending((current) => current.filter(({ key }) => key !== turn.key));
-        if (opening) {
-          keepTyping = document.activeElement === composer.current;
-          router.push(`/agent/chat/c/${slug}`);
-        }
+        if (!id) openChatWork(session, work, slug);
+        work.set((current) => ({
+          saved: [...current.saved, record],
+          pending: current.pending.filter(({ key }) => key !== turn.key),
+        }));
       } catch {
-        setPending((current) =>
-          current.map((row) => (row.key === turn.key ? { ...row, failed: true } : row)),
-        );
+        work.set((current) => ({
+          pending: current.pending.map((row) =>
+            row.key === turn.key ? { ...row, ...tried, failed: true } : row,
+          ),
+        }));
+        // It may have been saved although no answer came back.
+        if (id && mounted.current) reload();
       }
     });
-  };
-  const references = useRef(new Map<string, string[]>());
   const send = (words = text) => {
     if (!words.trim() || words.length > TURN_TEXT_LIMIT) return;
+    // A suggestion is sent as it is. Anything typed stays in the box.
+    const typed = words === text;
     if (words.trim().toLowerCase() === "/stop") {
       setText("");
       setStopRequest((count) => count + 1);
       return;
     }
-    const turn = {
+    const turn: PendingTurn = {
       key: crypto.randomUUID(),
       text: words,
-      at: new Date().toISOString(),
+      at: turnTime(work.get()),
       failed: false,
+      about: typed ? about : undefined,
     };
-    const refs = about ? [about.id] : [];
-    references.current.set(turn.key, refs);
-    setPending((current) => [...current, turn]);
-    setText("");
-    setAbout(undefined);
+    work.set((current) => ({
+      pending: [...current.pending, turn],
+      ...(typed ? { text: "", about: undefined } : {}),
+    }));
     composer.current?.focus();
-    save(turn, refs);
+    void save(turn);
   };
 
   const decide = useCallback(
@@ -290,13 +331,10 @@ function Chat({ id }: { id?: string | undefined }) {
         setDeciding(true);
         void createAgentSigner(session, client)
           .signApproval(proposal, decision)
-          .then(
-            () => approvals.reload(),
-            () => toast.error("Your decision wasn't saved. Try again."),
-          )
+          .then(hold, () => toast.error("Your decision wasn't saved. Try again."))
           .finally(() => setDeciding(false));
       }),
-    [device, session, client, approvals.reload],
+    [device, session, client, hold],
   );
   const remember = useMemoryDecisions(
     staged.status === "ready" && approvals.status === "ready"
@@ -309,6 +347,17 @@ function Chat({ id }: { id?: string | undefined }) {
       : [],
   );
   const remembered = kept.status === "ready" ? loadedRecords(kept.data) : [];
+  const saving = remember.requests
+    .filter(
+      ({ state, terms }) =>
+        state === "approved" && !remembered.some((stored) => stored.terms.target === terms.target),
+    )
+    .map(({ id: request }) => request)
+    .join(" ");
+  useBackoffPoll(saving || undefined, () => {
+    invalidate(client.paths.memoryPending, true);
+    invalidate(memoryKey, true);
+  });
   /** Read again on every render: a decision changes it, and there are never many. */
   const memories: ThreadRequests["memories"] = (turn) => [
     ...remembered
@@ -330,38 +379,28 @@ function Chat({ id }: { id?: string | undefined }) {
     if (remember.failed) toast.error("Your decision wasn't saved. Try again.");
   }, [remember.failed]);
   const requests = useMemo((): Omit<ThreadRequests, "memories"> => {
-    const ready =
-      proposals.status === "ready" && approvals.status === "ready" && outbox.status === "ready";
-    const all = ready ? loadedRecords(proposals.data) : [];
-    const decisions = ready ? loadedRecords(approvals.data) : [];
-    const transmissions = ready ? loadedRecords(outbox.data) : [];
+    const all = proposals.status === "ready" ? loadedRecords(proposals.data) : [];
     const newer = new Set(all.map(({ intent }) => intent.parameters.replaces));
     return {
       find: (ref) => {
-        const proposal = all.find((row) => row.id === ref);
-        return (
-          proposal && {
-            proposal,
-            state: proposalCardState(proposal, decisions, transmissions, now),
-          }
-        );
+        const proposal = lookup(ref) === "found" && all.find((row) => row.id === ref);
+        return proposal ? { proposal, progress: progress(proposal) } : undefined;
       },
+      lookup,
+      reload: records.reload,
       replaced: (ref) => newer.has(ref) && all.find((row) => row.id === ref)?.state === "expired",
-      loaded:
-        ready ||
-        [proposals.status, approvals.status, outbox.status].some((state) => state === "error"),
+      agent: status.state,
       accounts: accounts.status === "ready" ? loadedRecords(accounts.data) : [],
       busy: deciding,
       decide,
       change: (proposal) => {
-        setAbout(proposal);
-        setText("Change: ");
+        work.set((current) => ({ about: proposal, text: asChange(current.text) }));
         composer.current?.focus();
       },
     };
-  }, [proposals, approvals, outbox, accounts, now, deciding, decide]);
+  }, [proposals, progress, lookup, records.reload, status.state, accounts, deciding, decide, work]);
 
-  const waiting = latest?.role === "owner" && pending.length === 0;
+  const waiting = latest?.role === "owner" && unsent.length === 0;
   const stopped = status.state === "stopped";
   const quiet = stopped || status.state === "paused";
   let notice: ReactNode = null;
@@ -380,9 +419,9 @@ function Chat({ id }: { id?: string | undefined }) {
         />
       </div>
     );
-  const started = turns.length > 0 || pending.length > 0;
+  const started = turns.length > 0 || unsent.length > 0;
   const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
-  const title = id ? conversationTitle(turns[0]?.text ?? pending[0]?.text) : "New conversation";
+  const title = id ? conversationTitle(turns[0]?.text ?? unsent[0]?.text) : "New conversation";
   const subtitle = {
     running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
     paused: "Paused",
@@ -427,7 +466,7 @@ function Chat({ id }: { id?: string | undefined }) {
             trigger={<MoreHorizontal size={20} aria-hidden="true" />}
           />
         </header>
-        {threadQuery.status === "error" && thread.status === "ready" && (
+        {thread.status === "ready" && thread.failed && (
           <p className="agent-chat-strip" role="status">
             Your pod can't be reached, so newer messages may be missing.{" "}
             <Button size="sm" variant="link" onClick={reload}>
@@ -457,21 +496,26 @@ function Chat({ id }: { id?: string | undefined }) {
           <Thread
             key={threadKey}
             turns={turns}
-            pending={pending}
+            pending={unsent}
             requests={{ ...requests, memories, busy: deciding || remember.busy }}
             storage={session.storageUrl}
             now={now}
             waiting={waiting && status.state === "running"}
             notice={notice}
             retry={(turn) => {
-              setPending((current) =>
-                current.map((row) => (row.key === turn.key ? { ...row, failed: false } : row)),
-              );
-              save(turn, references.current.get(turn.key) ?? []);
+              work.set((current) => ({
+                pending: current.pending.map((row) =>
+                  row.key === turn.key ? { ...row, failed: false } : row,
+                ),
+              }));
+              void save(turn);
             }}
             discard={(turn) => {
-              setPending((current) => current.filter(({ key }) => key !== turn.key));
-              setText((current) => current || turn.text);
+              work.set((current) => ({
+                pending: current.pending.filter(({ key }) => key !== turn.key),
+                text: backInBox(turn.text, current.text),
+                about: current.about ?? turn.about,
+              }));
               composer.current?.focus();
             }}
           />
@@ -500,8 +544,7 @@ function Chat({ id }: { id?: string | undefined }) {
           input={composer}
           about={about && proposalSentence(about, requests.accounts).title}
           clearAbout={() => {
-            setAbout(undefined);
-            setText((current) => current.replace(/^Change:\s*/, ""));
+            work.set((current) => ({ about: undefined, text: withoutChange(current.text) }));
             composer.current?.focus();
           }}
           send={() => send()}

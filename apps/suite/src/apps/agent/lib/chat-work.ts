@@ -1,0 +1,106 @@
+// AUTHORED-BY Claude Opus 5.6
+import type { ActionProposal, ConversationTurn } from "@jeswr/agent-model";
+import type { TurnAttempt } from "./conversation";
+
+/** A message on its way to the pod. */
+export interface PendingTurn extends TurnAttempt {
+  key: string;
+  text: string;
+  /** When it was sent. It is saved with this time, however many tries that takes. */
+  at: string;
+  failed: boolean;
+  /** The request it is about, such as the draft it changes. */
+  about?: ActionProposal | undefined;
+}
+export interface ChatState {
+  text: string;
+  about?: ActionProposal | undefined;
+  pending: readonly PendingTurn[];
+  /** Messages saved from here, shown until the pod's own listing holds them. */
+  saved: readonly ConversationTurn[];
+}
+/**
+ * What the person has written in one conversation but the pod doesn't show yet. It outlives the
+ * screen, so words are never lost when a first message opens its conversation, or on a visit
+ * elsewhere. It is kept in this tab's memory only, and goes when the tab does.
+ */
+export interface ChatWork {
+  get(): ChatState;
+  set(change: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)): void;
+  subscribe(listener: () => void): () => void;
+  /** Run after everything queued before it, so messages are saved in the order they were sent. */
+  queue(job: () => Promise<void>): Promise<void>;
+  /** The conversation in the pod, once a first message has made one. */
+  slug: string | undefined;
+  /** Where typing was when the screen changed under it. */
+  typing: { start: number; end: number } | undefined;
+  /** The link that started it, which fills the box once. */
+  link: string | undefined;
+}
+
+export function createChatWork(slug?: string): ChatWork {
+  let state: ChatState = { text: "", pending: [], saved: [] };
+  let tail = Promise.resolve();
+  const listeners = new Set<() => void>();
+  return {
+    get: () => state,
+    set(change) {
+      state = { ...state, ...(typeof change === "function" ? change(state) : change) };
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    queue(job) {
+      tail = tail.then(job);
+      return tail;
+    },
+    slug,
+    typing: undefined,
+    link: undefined,
+  };
+}
+
+/** Keyed by the signed-in session, so one account never sees what another was writing. */
+const sessions = new WeakMap<object, Map<string, ChatWork>>();
+function works(session: object) {
+  const known = sessions.get(session) ?? new Map<string, ChatWork>();
+  sessions.set(session, known);
+  return known;
+}
+const newKey = (link: string | undefined) => `new ${link ?? ""}`;
+/** A conversation's own work, or that of a new one, kept apart for each link that starts one. */
+export function chatWork(session: object, slug: string | undefined, link?: string): ChatWork {
+  const known = works(session);
+  const key = slug ?? newKey(link);
+  const work = known.get(key) ?? createChatWork(slug);
+  known.set(key, work);
+  return work;
+}
+/** A new conversation now has its place in the pod: its work moves there with it. */
+export function openChatWork(session: object, work: ChatWork, slug: string) {
+  const known = works(session);
+  for (const [key, value] of known) if (value === work) known.delete(key);
+  known.set(slug, work);
+}
+
+/** The time to save a message under: later than any other from here, so each can be told apart. */
+export function turnTime({ pending, saved }: ChatState, now = Date.now()): string {
+  const latest = Math.max(
+    0,
+    ...pending.map(({ at }) => Date.parse(at)),
+    ...saved.map(({ createdAt }) => Date.parse(createdAt)),
+  );
+  return new Date(Math.max(now, latest + 1)).toISOString();
+}
+
+const CHANGE = /^Change:\s*/;
+/** Ask for a change in front of whatever has been typed already. */
+export const asChange = (text: string) => `Change: ${text.replace(CHANGE, "")}`;
+export const withoutChange = (text: string) => text.replace(CHANGE, "");
+/** Put a message that wasn't sent back in the box, above anything written since. */
+export const backInBox = (words: string, text: string) =>
+  text.trim() ? `${words}\n\n${text}` : words;
