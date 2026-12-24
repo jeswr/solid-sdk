@@ -653,14 +653,15 @@ export async function bindAccess(
 ) {
   const resolve = async (url: string) => {
     const creation = access.creationReceipt(url);
-    const state = await access.effective(url, false, true);
+    const [state, defaults] = await Promise.all([
+      access.effective(url, false, true),
+      url.endsWith("/") ? access.effective(`${url}.access-binding`, true, true) : undefined,
+    ]);
     const resolved = {
       resource: requireAccess(state, url),
       own: state.own,
       creation,
-      defaults: url.endsWith("/")
-        ? requireAccess(await access.effective(`${url}.access-binding`, true, true), url)
-        : undefined,
+      defaults: defaults && requireAccess(defaults, url),
     };
     // Own, effective and default policy reads form one capture. A repeated
     // endpoint must carry the same validator throughout that capture.
@@ -792,8 +793,15 @@ export async function bindAccess(
     async recheck(): Promise<void> {
       acceptCreation(from, source);
       acceptCreation(to, destination);
-      const currentSource = retired.has(from) ? undefined : await resolve(from);
-      const currentDestination = retired.has(to) ? undefined : await resolve(to);
+      // `resolve` reads both ends afresh; one resource at both ends is read once. A failure
+      // waits for the other end, so no read is left behind for a rollback to race.
+      const reads = [...new Set([from, to])]
+        .filter((url) => !retired.has(url))
+        .map(async (url) => [url, await resolve(url)] as const);
+      await Promise.allSettled(reads);
+      const current = new Map(await Promise.all(reads));
+      const currentSource = current.get(from);
+      const currentDestination = current.get(to);
       const gains = new Set<string>();
       let changed = false;
       for (const [before, current, isSource] of [

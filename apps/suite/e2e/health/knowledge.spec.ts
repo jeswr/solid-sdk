@@ -262,7 +262,7 @@ test("a local fictional file changes source, reprojects another owner, and disab
     mimeType: "application/trig",
     buffer: Buffer.from("private malformed content"),
   });
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
+  await expect(page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
     "Couldn't open this knowledge graph. Check the file and the owner's HTTP(S) WebID.",
   );
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(

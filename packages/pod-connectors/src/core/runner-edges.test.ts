@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 /** Refusal, limit and bookkeeping paths of the import runners, session and Pod writers. */
+import * as storageClient from "@jeswr/storage-client";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PrivateDestinationError } from "./errors.js";
@@ -26,6 +28,8 @@ import type {
   WrittenDoc,
 } from "./types.js";
 import { CLASSES, MusicRecording } from "./vocab.js";
+
+vi.mock("@jeswr/storage-client", { spy: true });
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -261,10 +265,12 @@ describe("Pod writer mutation guards", () => {
 
 describe("session private-destination checks", () => {
   const target = `${TEST_POD_ROOT}integrations/spotify/music.ttl`;
-  function checks(override: (url: string, init?: RequestInit) => Response | undefined) {
-    const pod = createMemoryPod();
+  function checks(
+    override: (url: string, init?: RequestInit) => Response | undefined,
+    transport: (url: string, init?: RequestInit) => Promise<Response> = createMemoryPod().fetch,
+  ) {
     const fetch = vi.fn<typeof globalThis.fetch>(
-      async (input, init) => override(String(input), init) ?? pod.fetch(input, init),
+      async (input, init) => override(String(input), init) ?? transport(String(input), init),
     );
     const { verifyPrivateDestination } = createSessionPrivateDestinationChecks({
       fetch,
@@ -279,6 +285,53 @@ describe("session private-destination checks", () => {
       (ok) => ok,
       () => false,
     );
+
+  // The check used to refuse every import into a pod kept under a path, because the description
+  // such a server publishes at its origin is outside the pod's folder.
+  it("accepts a pod whose storage is described at the server's origin", async () => {
+    const description = new URL("/.well-known/solid", TEST_POD_ROOT).href;
+    const outside: string[] = [];
+    const memory = createMemoryPod();
+    const { verify } = checks(
+      (url, init) => {
+        if (!url.startsWith(TEST_POD_ROOT)) outside.push(`${init?.method ?? "GET"} ${url}`);
+        if (url === description)
+          return new Response(JSON.stringify({ "@id": description }), {
+            headers: { "content-type": "application/ld+json" },
+          });
+        return undefined;
+      },
+      async (url, init) => {
+        const response = await memory.fetch(url, init);
+        if (url !== TEST_POD_ROOT) return response;
+        const headers = new Headers(response.headers);
+        headers.append(
+          "link",
+          `<${description}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+        );
+        return new Response(init?.method === "HEAD" ? null : response.body, { headers });
+      },
+    );
+    expect(await verify(target)).toBe(true);
+    expect(outside).toEqual([`GET ${description}`]);
+  });
+
+  it.each([
+    "finds the storage",
+    "fails",
+  ])("stays in the pod's folder once discovery %s", async (end) => {
+    const discover = vi.spyOn(storageClient, "createPodClient");
+    let discovery: typeof globalThis.fetch | undefined;
+    discover.mockImplementationOnce(async (options) => {
+      discovery = options.fetch;
+      if (end === "fails") throw new Error("no description");
+      return { storage: createMemoryStorage({ root: TEST_POD_ROOT }) } as storageClient.PodClient;
+    });
+    const { verify } = checks(() => undefined);
+    await refusedOrFalse(verify);
+    const origin = new URL("/.well-known/solid", TEST_POD_ROOT).href;
+    await expect(discovery?.(origin)).rejects.toThrow(/escapes/);
+  });
 
   it("does not treat an unreachable storage root as a legacy WAC pod", async () => {
     const { verify, mutations } = checks((url) => {
