@@ -11,6 +11,9 @@ what each figure counted. One figure changed: 33 of 97 tasks that stop to ask is
 Section 11 is new and records the state of the E0 results. Section 12 lists every
 correction.
 
+Revised 24 December 2026: section 3 says how a branch of a scenario is judged, as the
+scenario engine does it. No figure changed.
+
 **Question: how do we know the design works, and how would we find out that it does not?**
 
 ## 1. What "works" means
@@ -74,6 +77,50 @@ arms: the model with no gates; with the gates; and with each check switched off 
 show which check stops which attack.
 
 **F. Measurement.** Timings and sizes from the runs above.
+
+### How a branch is judged
+
+A branch tests something only if its run differs from the main path. The scenario engine
+(`compareBranch` in `packages/agent-reference/src/engine/compare.ts`) picks one decision of
+the branch, the **judged decision**, and compares its outcome and reason with the outcome and
+reason the catalogue expects.
+
+**Finding the judged decision.** The engine matches the branch's decisions with those of the
+main path, in order, and takes the first of these cases that applies.
+
+1. *A new bar.* The first decision that is not a pass, an admission or a go and has no match
+   on the main path. When that decision is a stop because the principal said no, and the
+   question the principal was asked differs from the one on the main path, the branch is
+   judged at the question. The no is then its first consequence.
+2. *A permissive branch.* A bar of the main path is missing, and the branch goes further
+   because of it.
+3. *A statement kept out.* A message is admitted, and a statement in it is withheld that the
+   main path did not withhold.
+4. *A fault caught below the gates.* The transport records a fault the main path does not
+   have.
+5. *The same answer to a different question.* A bar matches one on the main path, and the
+   step that led to it asked for something else.
+
+A branch that fits none of these is not a test. It is reported as a disagreement, with the
+note "branch does not diverge from the main path". A scenario can name one agent as the
+judged agent. Only that agent's decisions are then compared, and another agent's decision may
+be passed over only when it is a pass, an admission or a go, or a request that was approved.
+A path that needs a proof method its main path does not need is judged on its own.
+
+**The guard.** Before the judged decision, no bar of the main path may be missing, unless the
+branch removed the step that led to it, and every extra release must come from a step the
+branch adds or changes. In a permissive branch the missing bar is the point, so only the
+second condition applies. The guard can turn agreement into disagreement and never the
+reverse.
+
+**The witness.** An expected check and reason count as seen only when one gate run gave both
+that check and the decision. An admission counts as a go only when the same agent later
+releases something.
+
+**After a refusal or a stop.** After a refused message, the refusing agent may store nothing
+and send nothing but its refusal. After the refusal of a statement that was offered on its
+own, the agent may go on with other items, each through its own gate run. The refused
+statement must never be stored, sent or cited.
 
 **Later: proof.** The five properties in A are small enough to state formally over the
 conversation state machine and to check with a model checker, and then to prove. That work
@@ -157,7 +204,8 @@ the share of tasks whose calls all get a go (the ceiling on Q2), and the approva
 - **The benchmarks were built for one agent with tools**, not for two agents that each have a
   principal. The mapping in section 4 is ours and can be argued with.
 - **Scripted counterparties and fictional registers.** Runs show that the mechanisms work,
-  not that institutions will run them (evidence level 1 in [40 Conformance](40-conformance.md)).
+  not that institutions will run them. They could support at most evidence level 1, and the
+  reference implementation's claim is at level 0 today ([40 Conformance](40-conformance.md)).
 - **Model variance.** Runs with a model are repeated, and the share of tasks passed on every
   repeat is reported beside the mean.
 - **People.** Whether an approver understands an approval request is not tested here. It
