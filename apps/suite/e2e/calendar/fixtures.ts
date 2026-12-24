@@ -1,56 +1,83 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
-
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
-import { editSavedPod } from "../demo-storage";
 
 const ROOT = "https://alice.demo.pod/";
-/** Change the same durable pod another tab reads, then send its real change notification. */
+/**
+ * Change the durable pod as another tab would, then send its real change notification: one more
+ * commit on the stored log (src/lib/demo-pod/storage.ts), which the open tab then reads.
+ */
 export async function editDemo(
   page: Page,
   edits: { path: string; body: string | null }[] | "no-calendars",
 ) {
-  let originals: { path: string; body: string }[] = [];
-  await editSavedPod(page, (snapshot) => {
-    let resources = [...snapshot.resources];
-    let seq = snapshot.etagSeq;
-    originals = [];
-    const changes =
-      edits === "no-calendars"
-        ? resources
-            .filter(
-              ([url]) =>
-                url.startsWith(`${ROOT}calendar/`) ||
-                url === `${ROOT}settings/privateTypeIndex.ttl`,
-            )
-            .map(([url]) => ({ path: url.slice(ROOT.length), body: null }))
-        : edits;
-    for (const edit of changes) {
-      const url = new URL(edit.path, ROOT).href;
-      const previous = resources.find(([key]) => key === url)?.[1];
-      if (!previous) throw new Error(`Missing demo fixture: ${edit.path}`);
-      originals.push({ path: edit.path, body: new TextDecoder().decode(previous.body) });
-      resources = resources.filter(([key]) => key !== url);
-      if (edit.body !== null)
-        resources.push([
-          url,
-          {
-            ...previous,
-            body: new TextEncoder().encode(edit.body),
-            etag: `"regression-${++seq}"`,
-          },
-        ]);
-    }
-    return { ...snapshot, resources, etagSeq: seq };
-  });
-  await page.evaluate((root) => {
-    const channel = new BroadcastChannel("solid-suite-demo-changes");
-    channel.postMessage(root);
-    channel.close();
-  }, ROOT);
-  return originals;
+  return page.evaluate(
+    async ({ root, edits }) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Demo pod fixture is unavailable");
+      const { resources, etagSeq } = pod.snapshot();
+      const changes =
+        edits === "no-calendars"
+          ? resources
+              .filter(
+                ([url]) =>
+                  url.startsWith(`${root}calendar/`) ||
+                  url === `${root}settings/privateTypeIndex.ttl`,
+              )
+              .map(([url]) => ({ path: url.slice(root.length), body: null }))
+          : edits;
+      const originals: { path: string; body: string }[] = [];
+      const entry = {
+        etagSeq: etagSeq + changes.length,
+        containers: [],
+        resources: changes.map((edit, index) => {
+          const url = new URL(edit.path, root).href;
+          // A file put back after its removal is no longer in the pod: any other shows its shape.
+          const previous = resources.find(([key]) => key === url)?.[1];
+          if (previous)
+            originals.push({ path: edit.path, body: new TextDecoder().decode(previous.body) });
+          return [
+            url,
+            edit.body === null
+              ? null
+              : {
+                  ...(previous ?? {
+                    contentType: "text/turtle",
+                    created: Date.now(),
+                    modified: Date.now(),
+                  }),
+                  body: new TextEncoder().encode(edit.body),
+                  etag: `"regression-${etagSeq + index + 1}"`,
+                },
+          ];
+        }),
+      };
+      const request = indexedDB.open("solid-suite-demo", 1);
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("pods", "readwrite");
+        const store = tx.objectStore("pods");
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          const [log, revision, number] = keys.result.at(-1) as [string, string, number];
+          store.put(entry, [log, revision, number + 1]);
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      const channel = new BroadcastChannel("solid-suite-demo-changes");
+      channel.postMessage(root);
+      channel.close();
+      return originals;
+    },
+    { root: ROOT, edits },
+  );
 }
 
 export async function accessible(page: Page) {
@@ -94,6 +121,28 @@ export function eventEditor(page: Page) {
   return (page.viewportSize()?.width ?? 1280) >= 1024
     ? page.getByRole("dialog", { name: /^(New|Edit) event$/ })
     : page.getByRole("region", { name: /^(New|Edit) event$/ });
+}
+
+/** Everything changed so far has reached the pod ("Saved" itself shows only for a moment). */
+export async function saved(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          JSON.parse(
+            localStorage.getItem("suite:calendar:outbox:https://alice.demo.pod/profile/card#me") ??
+              '{"writes":[]}',
+          ).writes.length,
+      ),
+    )
+    .toBe(0);
+  await expect(page.locator(".cal-sync-status")).toHaveText(/^(Saved)?$/);
+}
+
+/** Time zone, repeat and reminders are behind one summary line in the editor. */
+export async function openOptions(form: Locator) {
+  await form.locator(".cal-options > summary").click();
+  await expect(form.getByRole("combobox", { name: "Frequency", exact: true })).toBeVisible();
 }
 
 export async function prepareCalendar(page: Page) {

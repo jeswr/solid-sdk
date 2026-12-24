@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
-import { accessible, eventEditor, prepareCalendar } from "./fixtures";
+import { accessible, eventEditor, openOptions, prepareCalendar } from "./fixtures";
 
-// Calendar settings, the tasks strip and event time zones (sst-aupj).
+// Calendar settings, due tasks and event time zones (sst-aupj).
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(({ page }) => prepareCalendar(page));
 
@@ -46,11 +46,12 @@ async function newEventEditor(page: Page, title: string) {
   await open(page, "/calendar/week?d=2026-11-03");
   await page.locator('[data-slot="2026-11-03:20"]').focus();
   await page.keyboard.press("Enter");
-  const quick = page.getByRole("dialog", { name: "Create event", exact: true });
+  const quick = page.getByRole("dialog", { name: "New event", exact: true });
   await quick.getByRole("textbox", { name: "Title", exact: true }).fill(title);
   await quick.getByRole("button", { name: "More options", exact: true }).click();
   const editor = eventEditor(page);
   await expect(editor).toBeVisible();
+  await openOptions(editor);
   return editor;
 }
 
@@ -78,9 +79,9 @@ test("Calendar opens in the default view chosen in settings", async ({ page }) =
 /** Sets the sidebar's tasks switch; a phone shows the sidebar in a drawer, closed again here. */
 async function showTasks(page: Page, show: boolean) {
   const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  if (narrow) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const navigation = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
+    ? page.getByRole("dialog", { name: "Calendar navigation", exact: true })
     : page.getByRole("navigation", { name: "Calendar navigation", exact: true });
   const toggle = navigation.getByRole("checkbox", {
     name: "Show tasks with due dates",
@@ -94,43 +95,42 @@ async function showTasks(page: Page, show: boolean) {
   }
 }
 
-test("the tasks strip lists an open task due in the visible week and links into Tasks", async ({
+test("an open task due in the visible week stands on its day and links into Tasks", async ({
   page,
 }) => {
   await addDueTask(page, "Water the allotment");
   await open(page, "/calendar/week?d=2026-11-02");
-  const strip = page.getByRole("region", { name: "Tasks due", exact: true });
-  const task = strip.getByRole("link", { name: /Water the allotment/ });
-  await expect(task).toHaveText("Mon 2 Nov, 17:00 Water the allotment in Inbox");
+  const task = page.getByRole("link", { name: /Water the allotment/ });
+  await expect(task).toHaveText("Task: 17:00 Water the allotment in Inbox");
   await expect(task).toHaveAttribute("href", /^\/tasks\/p\/[^?]+\?task=/);
-  // Move weeks in the same page: the tasks are loaded, so a missing strip is the week filter.
+  // Move weeks in the same page: the tasks are loaded, so a missing task is the week filter.
   await page.getByRole("button", { name: "Next week", exact: true }).click();
   await expect(page).toHaveURL(/[?&]d=2026-11-09/);
-  await expect(strip).toHaveCount(0);
+  await expect(task).toHaveCount(0);
   await page.getByRole("button", { name: "Previous week", exact: true }).click();
   await expect(task).toBeVisible();
 });
 
-test("turning off Tasks with due dates in settings hides the tasks strip", async ({ page }) => {
+test("turning off Tasks with due dates in settings hides the tasks", async ({ page }) => {
   await addDueTask(page, "Water the allotment");
   await open(page, "/calendar/week?d=2026-11-02");
-  const strip = page.getByRole("region", { name: "Tasks due", exact: true });
-  await expect(strip).toBeVisible();
+  const task = page.getByRole("link", { name: /Water the allotment/ });
+  await expect(task).toBeVisible();
   const section = await settings(page);
   const show = section.getByRole("checkbox", { name: "Show tasks with due dates", exact: true });
   await expect(show).toBeChecked();
   await show.uncheck();
   await open(page, "/calendar/week?d=2026-11-02");
   // The setting reached this page (showTasks checks the switch is off). Turn it on to see the
-  // strip once the tasks have loaded, then off: only then does a missing strip mean "hidden".
+  // task once the tasks have loaded, then off: only then does a missing task mean "hidden".
   await showTasks(page, true);
-  await expect(strip).toBeVisible();
+  await expect(task).toBeVisible();
   await showTasks(page, false);
-  await expect(strip).toHaveCount(0);
+  await expect(task).toHaveCount(0);
   await page.reload();
   await expect(page.getByText(/events loaded/)).toBeAttached();
   await showTasks(page, true);
-  await expect(strip).toBeVisible();
+  await expect(task).toBeVisible();
 });
 
 test("choosing an event time zone keeps the typed time and previews it in the viewer's zone", async ({
@@ -139,11 +139,10 @@ test("choosing an event time zone keeps the typed time and previews it in the vi
   const editor = await newEventEditor(page, "Call with New York");
   const zone = editor.getByLabel("Time zone", { exact: true });
   await expect(zone).toHaveValue("");
-  await expect(zone.locator("option").first()).toHaveText("Your time zone (London (Europe))");
+  await expect(zone.locator("option").first()).toHaveText("Your time zone: London (Europe)");
   await zone.selectOption("America/New_York");
-  await expect(
-    editor.getByText("Tuesday, 3 November 2026 at 10:00", { exact: true }),
-  ).toBeVisible();
+  await expect(editor.getByLabel("Start date", { exact: true })).toHaveValue("2026-11-03");
+  await expect(editor.getByLabel("Start time", { exact: true })).toHaveValue("10:00");
   await expect(editor.getByRole("status").filter({ hasText: "London time" })).toHaveText(
     "Tue 3 Nov, 15:00–16:00 London time (5 hours ahead)",
   );
@@ -158,10 +157,14 @@ test("an event saved in another time zone shows at the viewer's time with its ow
   await expect(editor).toBeHidden();
   const chip = page.getByRole("button", { name: "Call with New York, 15:00–16:00, Personal" });
   await chip.click();
-  await expect(
-    page.getByText("Tue 3 Nov, 10:00–11:00 New York time (5 hours behind)", { exact: true }),
-  ).toBeVisible();
+  const ownClock = page.getByText("Tue 3 Nov, 10:00–11:00 New York time (5 hours behind)", {
+    exact: true,
+  });
+  await expect(ownClock).toBeVisible();
+  // The address keeps the event open; a phone shows it over the week.
   await page.reload();
+  await expect(ownClock).toBeVisible();
+  await page.getByRole("button", { name: "Close event details", exact: true }).click();
   await expect(chip).toBeVisible();
 });
 

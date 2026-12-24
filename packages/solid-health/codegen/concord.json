@@ -38,14 +38,33 @@
     "https://jeswr.org/ns/sectors/health#SleepObservation": {
       "https://jeswr.org/ns/sectors/health#hasUnit": "unit"
     },
-    "https://jeswr.org/ns/core#Person": {}
+    "https://jeswr.org/ns/core#Person": {},
+    "https://schema.org/ConsumeAction": {
+      "http://purl.org/dc/terms/references": {
+        "name": "statement",
+        "separate": true
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "nested": true
+      },
+      "https://jeswr.org/ns/sectors/health#medication": {
+        "name": "medication",
+        "separate": true
+      },
+      "https://schema.org/actionStatus": "status",
+      "https://schema.org/scheduledTime": "scheduledTime",
+      "https://schema.org/startTime": "startTime",
+      "http://purl.org/dc/terms/created": "created"
+    },
+    "https://jeswr.org/ns/sectors/health#Patient": {}
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/health",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "sha256": {
-      "ontology.ttl": "40dcbbf2e8814b68915a82582245bd432298b54d86821684419ed9d396600670",
-      "ontology.shacl.ttl": "0b7c1b65584c1ac4609b3a096acf70c3cfc24439af80cfc306690400eeb4a729"
+      "ontology.ttl": "109fad61e0f102aa7abf71e27c07917d19a8fb5f52d7fd772c96fd08f8364e05",
+      "ontology.shacl.ttl": "01127f246aee29fb0275815597ddc0b9673eae8989ec30de74827a35a562d66d"
     }
   }
 }

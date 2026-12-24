@@ -7,7 +7,7 @@ import { zoneChoices, zoneLabel } from "../state/time-zone";
 import { VIEWS } from "../state/view";
 import { DesktopRemindersButton } from "./calendar-reminders";
 import { DefaultReminderSetting } from "./default-reminder";
-import { ShowTasksSetting } from "./task-due-lane";
+import { ShowTasksSetting } from "./task-chips";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -39,7 +39,11 @@ export function CalendarSettings() {
           aria-label="Week starts on"
           value={prefs.weekStart}
           onChange={(e) =>
-            setPrefs((current) => ({ ...current, weekStart: Number(e.target.value) }))
+            setPrefs((current) => ({
+              ...current,
+              weekStart: Number(e.target.value),
+              weekStartChosen: true,
+            }))
           }
         >
           {DAYS.map((day, index) => (

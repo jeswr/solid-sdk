@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.0.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.1.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -108,6 +108,8 @@
   sh:path <https://schema.org/name>;
   sh:datatype xsd:string
 ].
+<https://jeswr.org/ns/profiles/health/shapes#PatientShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Patient>.
 <https://jeswr.org/ns/profiles/health/shapes#SleepObservationShape> a sh:NodeShape;
     sh:targetClass <https://jeswr.org/ns/sectors/health#SleepObservation>;
     sh:property [
@@ -127,4 +129,47 @@
   sh:nodeKind sh:IRI;
   sh:in (<http://qudt.org/vocab/unit/NUM>);
   sh:minCount 1
+].
+<https://jeswr.org/ns/profiles/health/shapes#ConsumeActionShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/ConsumeAction>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "statement";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/references>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "medication";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/sectors/health#medication>;
+  sh:nodeKind sh:IRI
+], [
+  sh:name "patient";
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/sectors/health#patient>;
+  sh:minCount 1;
+  sh:nodeKind sh:IRI;
+  sh:node <https://jeswr.org/ns/profiles/health/shapes#PatientShape>
+], [
+  sh:name "status";
+  sh:nodeKind sh:IRI;
+  sh:in (<https://schema.org/CompletedActionStatus> <https://schema.org/FailedActionStatus>);
+  sh:maxCount 1;
+  sh:path <https://schema.org/actionStatus>;
+  sh:minCount 1
+], [
+  sh:name "scheduledTime";
+  sh:maxCount 1;
+  sh:path <https://schema.org/scheduledTime>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "startTime";
+  sh:maxCount 1;
+  sh:path <https://schema.org/startTime>;
+  sh:datatype xsd:dateTime
 ].
