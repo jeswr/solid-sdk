@@ -1011,7 +1011,7 @@ export function publishRepository(
       return { page: saved, site: await rebuild(site) };
     } catch (cause) {
       throw new PublicationError(
-        "Unpublishing didn't finish, so some of this page may still be public. Reload and try again.",
+        "Unpublishing didn't finish, so some of this page may still be public. Try again.",
         { cause },
       );
     }

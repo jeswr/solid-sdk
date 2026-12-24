@@ -317,6 +317,9 @@ b
   });
   it("keeps formatting wherever it starts and stops", () => {
     roundTrip(p("a", text('"b"', "bold"), "c"));
+    // An exclamation mark just before a link used to turn it into a picture.
+    roundTrip(p("Read more!", text("here", link("https://example.org/"))));
+    roundTrip(p("\\!", text("here", "bold", link("https://example.org/"))));
     roundTrip(p(text("a", "bold"), text("b", "italic"), text("c", "bold", "italic"), "d"));
     roundTrip(p(text("a", "bold"), text("b", "bold", "italic"), text("c", "italic")));
     roundTrip(p("x", text("y", "strike"), text("z", "code"), text("`", "code", "bold")));

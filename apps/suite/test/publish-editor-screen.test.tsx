@@ -3,7 +3,7 @@
 // The writing screen over a real repository and an in-memory storage: what is typed must be in
 // storage, or on this device, whatever happens to the tab.
 import type { PublishRepository } from "@jeswr/solid-publish";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PageEditor } from "../src/apps/publish/components/page-editor";
@@ -53,6 +53,8 @@ let session: PodSession;
 let repository: PublishRepository;
 let view: Root;
 let host: HTMLElement;
+/** What the session's requests go through, so that a test can make some of them fail. */
+let request: typeof globalThis.fetch;
 function podSession(): PodSession {
   const pod = createDemoPod({
     root,
@@ -69,10 +71,12 @@ function podSession(): PodSession {
       },
     ],
   });
+  request = pod.fetch;
+  const fetch: typeof globalThis.fetch = (...rest) => request(...rest);
   return {
     mode: "solid",
-    fetch: pod.fetch,
-    publicFetch: pod.fetch,
+    fetch,
+    publicFetch: fetch,
     webId: owner,
     displayName: "Robin Fiction",
     storageUrl: root,
@@ -80,11 +84,15 @@ function podSession(): PodSession {
     reset: async () => {},
   } as PodSession;
 }
+let showEditor: (shown: boolean) => void;
 function Screen() {
   const { snapshot, repository: opened } = usePublish();
   repository = opened;
   const site = snapshot.sites[0];
+  const [shown, setShown] = useState(true);
+  showEditor = setShown;
   if (snapshot.status !== "ready" || !site) return <p>loading</p>;
+  if (!shown) return <p>the site</p>;
   const pages = snapshot.pages[site.url] ?? [];
   return (
     <PageEditor
@@ -124,6 +132,16 @@ const button = (name: string) =>
     (entry) => entry.textContent === name || entry.getAttribute("aria-label") === name,
   );
 const press = (name: string) => act(async () => button(name)?.click());
+async function choose(item: string) {
+  await act(async () =>
+    button("More")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+  );
+  const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
+    (entry) => entry.textContent === item,
+  );
+  if (!found) throw new Error(`No “${item}” in the menu`);
+  await act(async () => found.click());
+}
 async function write(words: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
@@ -281,4 +299,134 @@ it("publishes, keeps later edits private until Update, and can drop them", async
     expect(button("Update")?.disabled).toBe(true);
   });
   expect((await storedPage())?.changes).toBeUndefined();
+});
+/** From now on every change to storage that matches fails. */
+function failWrites(match: (url: string, method: string) => boolean) {
+  const real = request;
+  request = async (input, init) => {
+    const address = input instanceof Request ? input.url : String(input);
+    const method = init?.method ?? "GET";
+    if (!["GET", "HEAD"].includes(method) && match(address, method))
+      throw new TypeError("Failed to fetch");
+    return real(input, init);
+  };
+  return () => {
+    request = real;
+  };
+}
+const conflict = () =>
+  vi.waitFor(async () => {
+    await settle();
+    expect(host.querySelector(".pub-conflict")?.textContent).toContain("another device");
+  });
+async function publishNow(words: string) {
+  await write(words);
+  await press("Publish");
+  await press("Publish now");
+  await vi.waitFor(async () => {
+    await settle();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("is live");
+  });
+  await press("Keep writing");
+}
+// A failed Publish used to fetch the other device's version and then save over it.
+it("asks before saving over another device's words after Publish failed", async () => {
+  await open();
+  await write("Mine");
+  await flush();
+  await saved();
+  await changeElsewhere("Theirs");
+  await press("Publish");
+  await press("Publish now");
+  await conflict();
+  await write("Mine, and more");
+  await flush();
+  await settle(20);
+  expect((await storedPage())?.data).toMatchObject({ title: "Theirs", status: "draft" });
+  await press("Keep this version");
+  await saved();
+  expect((await storedPage())?.data.title).toBe("Mine, and more");
+});
+it("asks before Update replaces what another device has published", async () => {
+  await open();
+  await publishNow("First");
+  const [site] = (await repository.listSites()).items;
+  const page = await storedPage();
+  if (!site || !page) throw new Error("Not published");
+  await repository.publish(
+    site,
+    page,
+    { ...page.data, body: "Theirs", modified: new Date() },
+    false,
+  );
+  await write("Mine");
+  await press("Update");
+  await conflict();
+  expect((await storedPage())?.data.body).toBe("Theirs");
+  expect((await storedPage())?.changes).toBeUndefined();
+});
+it("keeps unsaved words when going back to the published version fails", async () => {
+  await open();
+  await publishNow("First");
+  await write("Second");
+  await flush();
+  await saved();
+  const recover = failWrites((address) => address.includes("/changes/"));
+  await write("Third");
+  await choose("Go back to the published version");
+  await press("Drop changes");
+  await flush();
+  await vi.waitFor(async () => {
+    await settle();
+    expect(state()).toBe("Not saved");
+  });
+  expect(title().value).toBe("Third");
+  recover();
+  await flush();
+  await saved();
+  expect((await storedPage())?.changes?.data.title).toBe("Third");
+  await choose("Go back to the published version");
+  await press("Drop changes");
+  await vi.waitFor(() => expect(title().value).toBe("First"));
+  expect((await storedPage())?.changes).toBeUndefined();
+});
+// The words it was still saving looked like another device's.
+it("starts again from its own last words when reopened while they are being saved", async () => {
+  await open();
+  await write("One");
+  await flush();
+  await saved();
+  const real = request;
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  request = async (input, init) => {
+    if (init?.method === "PUT") await held;
+    return real(input, init);
+  };
+  await write("One, two");
+  await flush();
+  await write("One, two, three");
+  await act(async () => showEditor(false));
+  await act(async () => showEditor(true));
+  await settle();
+  expect(host.querySelector(".pub-conflict")).toBeNull();
+  release();
+  await vi.waitFor(async () => {
+    await settle();
+    expect(title()?.value).toBe("One, two, three");
+  });
+  expect(host.querySelector(".pub-conflict")).toBeNull();
+  await saved();
+  expect((await storedPage())?.data.title).toBe("One, two, three");
+});
+it("asks for a title beside the title, until there is one", async () => {
+  await open();
+  await press("Publish");
+  expect(host.querySelector("[role=alert]")?.textContent).toBe("Give it a title first.");
+  expect(document.activeElement).toBe(title());
+  expect(title().getAttribute("aria-describedby")).toBe("pub-title-missing");
+  await write("Tides");
+  expect(host.querySelector("[role=alert]")).toBeNull();
 });

@@ -23,12 +23,16 @@ it("offers sites, posts and pages to search once they have loaded", () => {
   const site = "https://a.example/publish/garden/site.ttl";
   const post = "https://a.example/publish/garden/pages/sunday.ttl";
   const empty = "https://a.example/publish/garden/pages/new.ttl";
+  const made = "https://a.example/publish/just-made/site.ttl";
   state.snapshot = { status: "loading", sites: [], pages: {} };
   render(<Items />);
   expect(state.items).toBeUndefined();
   state.snapshot = {
     status: "ready",
-    sites: [{ url: site, data: { name: "Garden", description: "Slow notes" } }],
+    sites: [
+      { url: site, data: { name: "Garden", description: "Slow notes" } },
+      { url: made, data: { name: "Just made", description: "" } },
+    ],
     pages: {
       [site]: [
         {
@@ -50,5 +54,6 @@ it("offers sites, posts and pages to search once they have loaded", () => {
       href: "/publish?site=garden&page=sunday",
     },
     { id: empty, title: expect.stringMatching(/./) },
+    { id: made, title: "Just made" },
   ]);
 });

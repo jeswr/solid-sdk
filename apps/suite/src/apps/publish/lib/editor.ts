@@ -24,6 +24,9 @@ export const UNTITLED: Record<PageData["kind"], string> = {
   post: "Untitled post",
   page: "Untitled page",
 };
+/** When a new version was written: always after the one it replaces, whatever this clock says. */
+export const versionTime = (page: PageData): Date =>
+  new Date(Math.max(Date.now(), Number(page.modified) + 1));
 /** A page nobody has written in yet. It is stored with its first words. */
 export function freshPage(kind: PageData["kind"], others: readonly StoredPage[]): PageData {
   return {

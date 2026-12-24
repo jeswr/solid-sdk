@@ -55,11 +55,9 @@ export const questions = {
     action: "Unpublish",
     run,
   }),
-  deletePage: (title: string, published: boolean, run: () => void): Question => ({
+  deletePublished: (title: string, run: () => void): Question => ({
     title: `Delete “${title}”?`,
-    body: published
-      ? "It is taken off your public site and deleted for good. To keep the writing, unpublish it instead."
-      : "This draft is deleted for good.",
+    body: "It is taken off your public site and deleted for good. To keep the writing, unpublish it instead.",
     action: "Delete",
     run,
   }),

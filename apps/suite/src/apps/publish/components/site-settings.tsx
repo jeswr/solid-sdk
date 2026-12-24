@@ -19,9 +19,15 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@jeswr/suite-ui";
 import { type FormEvent, useDeferredValue, useMemo, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { languages, ownLanguage } from "../lib/languages";
 import { previewPages } from "../lib/preview";
 import { siteKeyOf, siteUrlFor } from "../lib/route";
 import { usePublish } from "../state/publish-context";
@@ -54,7 +60,7 @@ export function SiteDialog({
         description: "",
         author: session.displayName,
         theme: "paper",
-        inLanguage: "en-GB",
+        inLanguage: ownLanguage(),
         created: now,
         modified: now,
       }
@@ -77,6 +83,7 @@ export function SiteDialog({
           <SiteFields
             initial={initial}
             pages={pages}
+            created={Boolean(site)}
             siteUrl={site?.url ?? siteUrlFor(session.storageUrl, "new-site")}
             label={site ? "Save settings" : "Create site"}
             cancel={close}
@@ -102,7 +109,10 @@ function SiteFields({
   submit,
   label,
   cancel,
+  created,
 }: {
+  /** What can wait is only asked about a site that is there already. */
+  created: boolean;
   initial: SiteData;
   pages: readonly StoredPage[];
   siteUrl: string;
@@ -120,6 +130,10 @@ function SiteFields({
     () => repository.publicUrl({ url: siteUrl, etag: "", data: initial }),
     [repository, siteUrl, initial],
   );
+  const choices = useMemo(
+    () => languages([initial.inLanguage, ownLanguage()]),
+    [initial.inLanguage],
+  );
   const set = (fields: Partial<SiteData>) => {
     setValue((last) => ({ ...last, ...fields }));
     setError("");
@@ -131,15 +145,9 @@ function SiteFields({
       return;
     }
     try {
-      Intl.getCanonicalLocales(value.inLanguage);
-    } catch {
-      setError("Use a language code such as en-GB, fr or cy.");
-      return;
-    }
-    try {
       submit(validateSite({ ...value, name: value.name.trim(), modified: new Date() }));
     } catch {
-      setError("Check the name, author and language, then try again.");
+      setError("Check the name and who it is written by, then try again.");
     }
   }
   const preview = (theme: SiteData["theme"], width: number) => (
@@ -209,17 +217,23 @@ function SiteFields({
               onChange={(event) => set({ author: event.target.value })}
             />
           </div>
-          <div className="pub-field">
-            <Label htmlFor="pub-site-language">Language code</Label>
-            <Input
-              id="pub-site-language"
-              value={value.inLanguage}
-              required
-              autoCapitalize="none"
-              placeholder="en-GB"
-              onChange={(event) => set({ inLanguage: event.target.value })}
-            />
-          </div>
+          {created && (
+            <div className="pub-field">
+              <Label htmlFor="pub-site-language">Language</Label>
+              <Select value={value.inLanguage} onValueChange={(code) => set({ inLanguage: code })}>
+                <SelectTrigger id="pub-site-language">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {choices.map(({ code, name }) => (
+                    <SelectItem key={code} value={code}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         {error && (
           <p role="alert" className="pub-error">

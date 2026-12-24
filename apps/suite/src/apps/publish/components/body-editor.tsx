@@ -54,6 +54,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { insertPictures as insertInto } from "../lib/body/insert";
 import { typedLink } from "../lib/body/links";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
 import { bodyExtensions, Picture } from "../lib/body/schema";
@@ -174,21 +175,11 @@ export function BodyEditor({
   latest.current = { onChange, addPicture };
   const live = useRef<Editor | null>(null);
   async function insertPictures(files: readonly File[], at?: number) {
-    let position = at;
+    const sources: string[] = [];
+    setAdding((count) => count + files.length);
     for (const file of files) {
-      setAdding((count) => count + 1);
       try {
-        const src = await latest.current.addPicture(file);
-        const editor = live.current;
-        // Closed while it was on its way: the picture is kept, but there is nowhere to show it.
-        if (!editor || editor.isDestroyed) return;
-        const picture = { type: "picture", attrs: { src, alt: "", title: "" } };
-        const size = editor.state.doc.content.size;
-        const chain = editor.chain();
-        if (position === undefined) chain.focus().insertContent(picture);
-        else chain.insertContentAt(Math.min(position, size), picture);
-        chain.run();
-        position = undefined;
+        sources.push(await latest.current.addPicture(file));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "That picture couldn't be added.", {
           id: "publish-picture",
@@ -197,6 +188,9 @@ export function BodyEditor({
         setAdding((count) => count - 1);
       }
     }
+    const editor = live.current;
+    // Closed while they were on their way: they are kept, but there is nowhere to show them.
+    if (sources.length && editor && !editor.isDestroyed) insertInto(editor, sources, at);
   }
   const editor = useEditor({
     extensions,

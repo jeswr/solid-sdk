@@ -3,7 +3,14 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { StoredPage, StoredSite } from "@jeswr/solid-publish";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingSkeleton,
+  Toaster,
+} from "@jeswr/suite-ui";
 import { Globe2, LayoutGrid, PenLine, Plus } from "lucide-react";
 import { Suspense, useMemo, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -19,7 +26,7 @@ import { goTo, PlaceLink, usePlace } from "./place";
 import { copyLink } from "./public-link";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
 import { SiteDialog } from "./site-settings";
-import { changed, day, SiteView, siteStatus, startPage } from "./site-view";
+import { changed, dayOf, SiteView, siteStatus, startPage } from "./site-view";
 import "./publish.css";
 
 function Boot({
@@ -71,7 +78,7 @@ function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
             {status === "public" ? "Public" : status === "private" ? "Private" : "Not finished"}
           </span>
           {live} published{drafts > 0 && `, ${drafts} ${drafts === 1 ? "draft" : "drafts"}`} ·
-          Updated {day(updated)}
+          Updated {dayOf(updated)}
         </p>
         <div className="pub-actions">
           <Button size="sm" onClick={() => startPage(site.url, "post")}>
@@ -134,11 +141,28 @@ function Workspace() {
     );
   // An address that names nothing here: deleted, another account's, or mistyped.
   const lost = ready && ((place.site && !site) || pageUrl);
+  /** The one thing to create from here: the sidebar's button, and the round one on phones. */
+  const create =
+    !ready || lost
+      ? undefined
+      : site
+        ? { label: "New post", disabled: false, onClick: () => startPage(site.url, "post") }
+        : {
+            label: "New site",
+            disabled: connection !== "online",
+            onClick: () => setCreating(true),
+          };
   return (
     <AppFrame
       app="publish"
       sidebar={
         <div className="pub-sidebar">
+          {create && (
+            <Button disabled={create.disabled} onClick={create.onClick}>
+              <Plus size={16} aria-hidden="true" />
+              {create.label}
+            </Button>
+          )}
           <nav aria-label="Your sites">
             <PlaceLink to={{}} aria-current={place.site ? undefined : "page"}>
               <LayoutGrid size={16} aria-hidden="true" />
@@ -205,17 +229,7 @@ function Workspace() {
           <SiteView key={site.url} site={site} pages={pages} />
         ) : (
           <>
-            <header className="pub-page-header">
-              <AppHeading>Your sites</AppHeading>
-              {snapshot.sites.length > 0 && (
-                <RequiresOnline>
-                  <Button onClick={() => setCreating(true)}>
-                    <Plus size={16} aria-hidden="true" />
-                    Create site
-                  </Button>
-                </RequiresOnline>
-              )}
-            </header>
+            <AppHeading className="pub-heading">Sites</AppHeading>
             {snapshot.sites.length ? (
               <div className="pub-site-grid">
                 {snapshot.sites.map((entry) => (
@@ -249,6 +263,11 @@ function Workspace() {
           }}
         />
       </div>
+      {create && (
+        <IconButton className="pub-fab" size="icon" {...create}>
+          <Plus aria-hidden="true" />
+        </IconButton>
+      )}
     </AppFrame>
   );
 }

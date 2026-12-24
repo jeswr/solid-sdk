@@ -15,6 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
+  LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, Ellipsis, Eye } from "lucide-react";
@@ -37,6 +38,7 @@ import {
   savable,
   UNTITLED,
   undescribedPictures,
+  versionTime,
   working,
 } from "../lib/editor";
 import { ownPictures } from "../lib/pictures";
@@ -46,6 +48,7 @@ import { type Autosave, createAutosave, type SaveState } from "../state/autosave
 import { usePublish } from "../state/publish-context";
 import { BodyEditor, type BodyEditorHandle } from "./body-editor";
 import { Confirm, type Question, questions } from "./confirm";
+import { deleteDraft } from "./delete-draft";
 import { PageDetails } from "./page-details";
 import { goTo } from "./place";
 import { preparePicture } from "./prepare-picture";
@@ -78,20 +81,29 @@ function useStart(key: string, stored: StoredPage | undefined, blank: PageData) 
     };
   })[0];
 }
-export function PageEditor({
-  site,
-  pages,
-  url,
-  stored,
-  fresh,
-}: {
+interface PageEditorProps {
   site: StoredSite;
   pages: readonly StoredPage[];
   url: string;
   stored: StoredPage | undefined;
   /** What to create with the first words, while nothing is stored. */
   fresh: PageData["kind"];
-}) {
+}
+/** Opens a page once the last words written in it before are saved, so it starts from those. */
+export function PageEditor(props: PageEditorProps) {
+  const { workspace } = usePublish();
+  const [closing, setClosing] = useState(() => workspace.closing.get(props.url));
+  useEffect(() => {
+    void closing?.finally(() => setClosing(undefined));
+  }, [closing]);
+  if (!closing) return <Editor {...props} />;
+  return (
+    <AppFrame app="publish" editor sidebar={null}>
+      <LoadingSkeleton label="Saving your last words" preset="list" />
+    </AppFrame>
+  );
+}
+function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const { session, workspace, repository } = usePublish();
   const online = useConnectionState() === "online";
   const key = draftKey(session.webId, `${session.mode}:${session.storageUrl}`, url);
@@ -109,6 +121,7 @@ export function PageEditor({
   const [preview, setPreview] = useState<PageData[]>();
   const [publishing, setPublishing] = useState<"ask" | "working" | "done">();
   const [question, setQuestion] = useState<Question>();
+  const [untitled, setUntitled] = useState(false);
   const body = useRef<BodyEditorHandle>(null);
 
   const page = stored?.data ?? blank;
@@ -122,17 +135,43 @@ export function PageEditor({
   const siteKey = siteKeyOf(site.url);
 
   // Saving runs on after this screen closes, so it reads everything it needs from here.
-  const now = useRef({ draft, taken, online, conflict, base: start.base });
+  const now = useRef({ draft, taken, online, conflict, base: start.base, epoch: 0 });
   now.current = { ...now.current, taken, online, conflict };
   const autosave = useRef<Autosave<EditorDraft>>(undefined);
   function current(): StoredPage | undefined {
     return workspace.getSnapshot().pages[site.url]?.find((entry) => entry.url === url);
   }
+  /** The stored page when it is no longer the one these words started from: ask before saving. */
+  function changedElsewhere(): boolean {
+    const page = current();
+    if (!page || stamp(page) === now.current.base) return false;
+    now.current.conflict = true;
+    setConflict(true);
+    return true;
+  }
+  /** Publish, unpublish and the like change the stored page themselves, so saving waits. */
+  const acting = useRef<Promise<unknown>>(undefined);
+  async function act(mode: "publish" | "unpublish" | "discard", data: PageData) {
+    const work = workspace.savePage(site.url, url, data, mode, true);
+    acting.current = work;
+    const done = await work;
+    acting.current = undefined;
+    const after = current();
+    // What was sent may have been stored even though the rest of it failed.
+    if (after && (done || stamp(after) === data.modified.toISOString()))
+      now.current.base = stamp(after);
+    if (!done) changedElsewhere();
+    return done;
+  }
   async function save(value: EditorDraft): Promise<boolean> {
-    if (!now.current.online || now.current.conflict) return false;
-    const at = new Date();
+    const { epoch } = now.current;
+    await acting.current;
+    // Dropped on purpose while it waited.
+    if (epoch !== now.current.epoch) return true;
+    if (!now.current.online || now.current.conflict || changedElsewhere()) return false;
     const before = current();
     const from = before ? working(before) : blank;
+    const at = versionTime(from);
     let data: PageData;
     try {
       data = savable(from, value, now.current.taken, at);
@@ -151,7 +190,7 @@ export function PageEditor({
       else keepDraft(deviceStorage(), key, now.current.draft, at);
       return true;
     }
-    if (after && stamp(after) !== now.current.base) setConflict(true);
+    changedElsewhere();
     return false;
   }
   const saver = useRef(save);
@@ -167,7 +206,11 @@ export function PageEditor({
     document.addEventListener("visibilitychange", leaving);
     return () => {
       document.removeEventListener("visibilitychange", leaving);
-      made.dispose();
+      const closed = made.dispose();
+      workspace.closing.set(url, closed);
+      void closed.finally(() => {
+        if (workspace.closing.get(url) === closed) workspace.closing.delete(url);
+      });
     };
   }, []);
   useEffect(() => {
@@ -186,6 +229,8 @@ export function PageEditor({
     if (fields.title !== undefined && !page.published)
       next.slug = followTitle(last, fields.title, page.kind, now.current.taken);
     if (sameDraft(next, last)) return;
+    toast.dismiss("publish-problem");
+    if (next.title.trim()) setUntitled(false);
     now.current.draft = next;
     setDraft(next);
     setOnDevice(keepDraft(deviceStorage(), key, next, new Date(now.current.base || page.modified)));
@@ -196,7 +241,8 @@ export function PageEditor({
     const next = editorDraft(value);
     autosave.current?.settle();
     forgetDraft(deviceStorage(), key);
-    now.current = { ...now.current, draft: next, base, conflict: false };
+    const epoch = now.current.epoch + 1;
+    now.current = { ...now.current, draft: next, base, conflict: false, epoch };
     setConflict(false);
     setDraft(next);
     setOpened((last) => ({ body: openBody(next.body), version: last.version + 1 }));
@@ -223,10 +269,14 @@ export function PageEditor({
   const problem = publishProblem(draft, taken, today);
   const upToDate = published && !stored?.changes && state === "saved" && !conflict;
   function askToPublish() {
+    if (!draft.title.trim()) {
+      setUntitled(true);
+      document.getElementById("pub-title")?.focus();
+      return;
+    }
     if (problem) {
       toast.error(problem, { id: "publish-problem" });
-      if (draft.title.trim()) setDetails(true);
-      else document.getElementById("pub-title")?.focus();
+      setDetails(true);
       return;
     }
     if (published) void publish();
@@ -237,11 +287,15 @@ export function PageEditor({
     const saved = await autosave.current?.flush();
     const latest = current();
     const failed = () => setPublishing(undefined);
-    if (!saved || !latest) return failed();
-    const data = editorPage(working(latest), now.current.draft, new Date());
-    if (!(await workspace.savePage(site.url, url, data, "publish", true))) return failed();
+    if (!saved || !latest || changedElsewhere()) return failed();
+    const from = working(latest);
+    const data = {
+      ...editorPage(from, now.current.draft, versionTime(from)),
+      // Private edits don't know where the page has been moved to since.
+      position: latest.data.position,
+    };
+    if (!(await act("publish", data))) return failed();
     const live = current() as StoredPage;
-    now.current.base = stamp(live);
     // The day it was published is filled in now, unless the author has typed since.
     if (!now.current.draft.published) {
       now.current.draft = { ...now.current.draft, published: editorDraft(live.data).published };
@@ -268,26 +322,26 @@ export function PageEditor({
   const address = (data: PageData) => pageUrl({ ...site.data, publicUrl: root }, data);
   async function unpublish() {
     if (!(await autosave.current?.flush())) return;
-    if (await workspace.savePage(site.url, url, page, "unpublish")) {
-      const draftNow = current();
-      if (draftNow) now.current.base = stamp(draftNow);
-      toast.success("Unpublished. It is a private draft again.");
-    }
+    if (await act("unpublish", page)) toast.success("Unpublished. It is a private draft again.");
   }
   async function discard() {
-    autosave.current?.settle();
-    if (await workspace.savePage(site.url, url, page, "discard")) {
-      show(page, page.modified.toISOString());
-      toast.success("Your changes were dropped.");
-    }
+    if (!(await act("discard", page))) return;
+    show(page, page.modified.toISOString());
+    toast.success("Your changes were dropped.");
   }
   async function remove() {
+    // This device keeps its copy of the last words until the page is really gone.
     autosave.current?.settle();
-    forgetDraft(deviceStorage(), key);
     goTo({ site: siteKey }, "replace");
-    if (!current()) return;
-    // Let a save already on its way finish first, or it would find its page gone.
-    if (await workspace.deletePage(site.url, url)) toast.success("Deleted.");
+    const last = current();
+    const gone =
+      !last ||
+      // Either lets a save already on its way finish first, or it would find its page gone.
+      (last.data.status === "draft"
+        ? await deleteDraft(workspace, site.url, last)
+        : await workspace.deletePage(site.url, url));
+    if (last?.data.status === "published" && gone) toast.success(`Deleted “${last.data.title}”`);
+    if (gone) forgetDraft(deviceStorage(), key);
   }
 
   const status = conflict
@@ -331,7 +385,12 @@ export function PageEditor({
       }
       actions={
         <div className="pub-editor-actions">
-          <IconButton variant="ghost" label="Preview" onClick={() => openPreview()}>
+          <IconButton
+            variant="ghost"
+            label="Preview"
+            className="pub-preview-open"
+            onClick={() => openPreview()}
+          >
             <Eye size={18} aria-hidden="true" />
           </IconButton>
           <DropdownMenu>
@@ -341,6 +400,7 @@ export function PageEditor({
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => openPreview()}>Preview</DropdownMenuItem>
               {published && (
                 <>
                   {session.mode !== "demo" && (
@@ -381,9 +441,9 @@ export function PageEditor({
                 variant="destructive"
                 disabled={!online}
                 onSelect={() =>
-                  setQuestion(
-                    questions.deletePage(draft.title || page.title, published, () => void remove()),
-                  )
+                  published
+                    ? setQuestion(questions.deletePublished(page.title, () => void remove()))
+                    : void remove()
                 }
               >
                 Delete
@@ -464,12 +524,20 @@ export function PageEditor({
           onChange={(text) => change({ body: text })}
           addPicture={addPicture}
           before={
-            <TitleField
-              value={draft.title}
-              kind={page.kind}
-              onChange={(title) => change({ title })}
-              onDone={() => body.current?.focus()}
-            />
+            <>
+              <TitleField
+                value={draft.title}
+                kind={page.kind}
+                missing={untitled}
+                onChange={(title) => change({ title })}
+                onDone={() => body.current?.focus()}
+              />
+              {untitled && (
+                <p id="pub-title-missing" className="pub-error" role="alert">
+                  Give it a title first.
+                </p>
+              )}
+            </>
           }
         />
       </div>
@@ -586,11 +654,13 @@ export function PageEditor({
 function TitleField({
   value,
   kind,
+  missing,
   onChange,
   onDone,
 }: {
   value: string;
   kind: PageData["kind"];
+  missing: boolean;
   onChange: (value: string) => void;
   onDone: () => void;
 }) {
@@ -619,6 +689,8 @@ function TitleField({
       id="pub-title"
       className="pub-title"
       aria-label="Title"
+      aria-invalid={missing || undefined}
+      aria-describedby={missing ? "pub-title-missing" : undefined}
       rows={1}
       maxLength={200}
       placeholder={kind === "post" ? "Post title" : "Page title"}

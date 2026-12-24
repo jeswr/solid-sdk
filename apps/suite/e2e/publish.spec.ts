@@ -27,9 +27,16 @@ async function open(page: Page, path?: string) {
     page.getByRole("main").getByRole("heading", { level: 1 }).or(title(page)).first(),
   ).toBeVisible({ timeout: 30_000 });
 }
+/** Phones keep Preview in the menu, so that the header is one row. */
+async function openPreview(page: Page) {
+  if (!(await button(page, "Preview").isVisible())) {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Preview", exact: true }).click();
+  } else await button(page, "Preview").click();
+}
 async function createSite(page: Page, name: string, look?: string) {
   await open(page, "/publish");
-  await button(page, "Create site").click();
+  await button(page, "New site").click();
   const create = page.getByRole("dialog", { name: "Create a site" });
   await create.getByLabel("Site name", { exact: true }).fill(name);
   if (look) await create.getByRole("radio", { name: new RegExp(look) }).check();
@@ -56,10 +63,10 @@ test("goes from nothing to a published post with a picture, then updates and unp
   page,
 }) => {
   await open(page, "/publish");
-  await expect(site(page, "Your sites")).toBeVisible();
+  await expect(site(page, "Sites")).toBeVisible();
   await expect(page.getByRole("link", { name: "The little field journal" }).last()).toBeVisible();
   await audit(page);
-  await button(page, "Create site").click();
+  await button(page, "New site").click();
   await audit(page);
   await page.keyboard.press("Escape");
   await createSite(page, "A small green notebook", "Garden");
@@ -70,6 +77,9 @@ test("goes from nothing to a published post with a picture, then updates and unp
   await title(page).fill("An autumn walk");
   await title(page).press("Enter");
   await page.keyboard.type("The leaves were ");
+  // A phone's header stays one row, whatever it has to say.
+  if ((page.viewportSize()?.width ?? 0) < 768)
+    expect((await page.locator(".suite-topbar").boundingBox())?.height).toBeLessThan(72);
   await page.keyboard.press("ControlOrMeta+b");
   await page.keyboard.type("golden");
   await page.keyboard.press("ControlOrMeta+b");
@@ -90,7 +100,7 @@ test("goes from nothing to a published post with a picture, then updates and unp
   await expect(shown).toBeVisible();
   expect(await shown.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(2000);
 
-  await button(page, "Preview").click();
+  await openPreview(page);
   await expect(
     preview(page).getByRole("heading", { name: "An autumn walk", exact: true }),
   ).toBeVisible();
@@ -158,7 +168,7 @@ test("the address names the open site and page, so reload, Back and a lost page 
   await expect(site(page, "The little field journal")).toBeVisible();
   await audit(page);
   await page.goBack();
-  await expect(site(page, "Your sites")).toBeVisible();
+  await expect(site(page, "Sites")).toBeVisible();
   await open(page, "/publish?site=field-journal&page=not-here");
   await expect(site(page, "This isn't here")).toBeVisible();
   await button(page, "Go to The little field journal").click();
@@ -175,6 +185,23 @@ test("an empty new post leaves nothing behind", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Drafts" }).getByRole("listitem")).toHaveCount(1);
 });
 
+test("a deleted draft goes at once and can be brought back for a moment", async ({ page }) => {
+  await open(page, "/publish?site=field-journal");
+  const draft = page.getByRole("link", { name: "A winter window box", exact: true });
+  const remove = async () => {
+    await button(page, "More for A winter window box").click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(draft).toHaveCount(0);
+  };
+  await remove();
+  await button(page, "Undo").click();
+  await expect(draft).toBeVisible();
+  await remove();
+  await expect(button(page, "Undo")).toHaveCount(0, { timeout: 15_000 });
+  await open(page);
+  await expect(draft).toHaveCount(0);
+});
+
 test("changes the look, adds and orders pages, and deletes them", async ({ page }) => {
   test.slow();
   await open(page, "/publish?site=field-journal");
@@ -183,6 +210,8 @@ test("changes the look, adds and orders pages, and deletes them", async ({ page 
   await settings.getByRole("radio", { name: /Garden/ }).check();
   await audit(page);
   await settings.getByLabel("Tagline", { exact: true }).fill("Now in green.");
+  await settings.getByRole("combobox", { name: "Language", exact: true }).click();
+  await page.getByRole("option", { name: "Welsh", exact: true }).click();
   await button(settings, "Save settings").click();
   await expect(page.getByText("Now in green.", { exact: true })).toBeVisible();
 
@@ -209,8 +238,8 @@ test("changes the look, adds and orders pages, and deletes them", async ({ page 
   await page.getByRole("menuitem", { name: "Delete site", exact: true }).click();
   await audit(page);
   await button(page.getByRole("alertdialog"), "Delete site").click();
-  await expect(site(page, "Your sites")).toBeVisible();
-  await expect(page.getByText("was deleted", { exact: false })).toBeVisible();
+  await expect(site(page, "Sites")).toBeVisible();
+  await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
   await expect(page.getByRole("link", { name: "The little field journal" })).toHaveCount(0);
 });
 

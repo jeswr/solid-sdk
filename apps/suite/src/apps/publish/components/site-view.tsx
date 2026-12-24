@@ -16,8 +16,9 @@ import {
   Input,
   toast,
 } from "@jeswr/suite-ui";
-import { ArrowDown, ArrowUp, Ellipsis, ExternalLink, Eye, Plus, Settings2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis, ExternalLink, Eye, Settings2 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { working } from "../lib/editor";
@@ -25,6 +26,7 @@ import { previewPages } from "../lib/preview";
 import { pageIdOf, siteKeyOf } from "../lib/route";
 import { usePublish } from "../state/publish-context";
 import { Confirm, type Question, questions } from "./confirm";
+import { deleteDraft } from "./delete-draft";
 import { goTo, PlaceLink } from "./place";
 import { copyLink, PublicLink } from "./public-link";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
@@ -34,10 +36,8 @@ import { SiteDialog } from "./site-settings";
 export function startPage(siteUrl: string, kind: PageData["kind"]) {
   goTo({ site: siteKeyOf(siteUrl), page: crypto.randomUUID(), fresh: kind });
 }
-export const day = (date: Date) =>
-  new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(
-    date,
-  );
+/** The day it was here. Swedish writes a date as `formatDay` takes it. */
+export const dayOf = (date: Date) => formatDay(date.toLocaleDateString("sv"));
 export const changed = (page: StoredPage) => working(page).modified;
 /** Whether readers can reach the site, or publishing it stopped part of the way. */
 export function siteStatus(site: StoredSite, pages: readonly StoredPage[]) {
@@ -66,7 +66,7 @@ function Freshness({ site, pages }: { site: StoredSite; pages: readonly StoredPa
     <div className="pub-notice" role="alert">
       <p>
         {unfinished
-          ? "Publishing didn't finish, so your site isn't public yet."
+          ? "Publishing or deleting this site didn't finish, and some of it may be public. Finish publishing it, or delete it."
           : "Some of your changes haven't reached your public site."}
       </p>
       <Button
@@ -118,11 +118,12 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
       toast.success("Unpublished. It is a private draft again.");
   }
   async function remove(page: StoredPage) {
-    if (await workspace.deletePage(site.url, page.url)) toast.success("Deleted.");
+    if (await workspace.deletePage(site.url, page.url))
+      toast.success(`Deleted “${page.data.title}”`);
   }
   async function removeSite() {
     goTo({}, "replace");
-    if (await workspace.deleteSite(site.url)) toast.success(`“${site.data.name}” was deleted.`);
+    if (await workspace.deleteSite(site.url)) toast.success(`Deleted “${site.data.name}”`);
   }
   const address = (page: StoredPage) => pageUrl({ ...site.data, publicUrl: root }, page.data);
   const row = (page: StoredPage, meta: ReactNode, controls?: ReactNode) => {
@@ -182,7 +183,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
               variant="destructive"
               disabled={offline.disabled}
               onSelect={() =>
-                setQuestion(questions.deletePage(title, published, () => void remove(page)))
+                published
+                  ? setQuestion(questions.deletePublished(title, () => void remove(page)))
+                  : void deleteDraft(workspace, site.url, page)
               }
             >
               Delete
@@ -212,13 +215,11 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
               onPreview={demo ? () => setPreview({}) : undefined}
             />
           ) : (
-            <p className="pub-muted">Only you can see this site. Publish a page to open it up.</p>
+            status === "private" && (
+              <p className="pub-muted">Only you can see this site. Publish a page to open it up.</p>
+            )
           )}
           <div className="pub-actions">
-            <Button onClick={() => startPage(site.url, "post")}>
-              <Plus size={16} aria-hidden="true" />
-              New post
-            </Button>
             <Button variant="outline" onClick={() => startPage(site.url, "page")}>
               New page
             </Button>
@@ -295,7 +296,8 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                 row(
                   page,
                   <>
-                    {page.data.kind === "post" ? "Post" : "Page"}, last changed {day(changed(page))}
+                    {page.data.kind === "post" ? "Post" : "Page"}, last changed{" "}
+                    {dayOf(changed(page))}
                   </>,
                 ),
               )}
@@ -303,7 +305,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
           )}
           {posts.length > 0 && (
             <PageGroup name="Posts">
-              {posts.map((page) => row(page, day(page.data.published as Date)))}
+              {posts.map((page) =>
+                row(page, formatDay((page.data.published as Date).toISOString().slice(0, 10))),
+              )}
             </PageGroup>
           )}
           {menu.length > 0 && (

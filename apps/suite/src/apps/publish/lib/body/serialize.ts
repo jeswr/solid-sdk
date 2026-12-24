@@ -76,7 +76,8 @@ function inline(nodes: readonly JSONContent[], tags: boolean): string {
     if (words) {
       const delimiter = DELIMITERS[type];
       if (!delimiter)
-        output += `[${words}](${destination(mark.attrs?.href)}${mark.attrs?.title ? quoted(mark.attrs.title) : ""})`;
+        // Straight after a "!", a link would become a picture.
+        output = `${output.replace(/!$/, "\\!")}[${words}](${destination(mark.attrs?.href)}${mark.attrs?.title ? quoted(mark.attrs.title) : ""})`;
       else if (tags) output += `<${delimiter[1]}>${words}</${delimiter[1]}>`;
       else output += delimiter[0] + words + delimiter[0];
     }

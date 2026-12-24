@@ -17,21 +17,15 @@
   color: var(--destructive);
   font-size: 0.8125rem;
 }
-.pub-page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin: 0 0 1.5rem;
-  flex-wrap: wrap;
-}
-.pub-page-header h1,
+.pub-heading,
 .pub-site-about h1 {
-  font-size: clamp(1.6rem, 4vw, 2.1rem);
+  font-size: var(--text-2xl);
   font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
+  line-height: 1.25;
   overflow-wrap: anywhere;
+}
+.pub-heading {
+  margin: 0 0 1.5rem;
 }
 .pub-actions {
   display: flex;
@@ -477,6 +471,9 @@
   font: 700 clamp(1.8rem, 5vw, 2.5rem) / 1.2 var(--pub-display);
   letter-spacing: -0.02em;
 }
+.pub-title + .pub-error {
+  margin: -0.75rem 0 1.25rem;
+}
 .pub-title:focus {
   outline: none;
 }
@@ -783,10 +780,17 @@
     var(--shadow-1);
 }
 
+.pub-sidebar {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0.75rem;
+}
 .pub-sidebar nav {
   display: grid;
   gap: 0.15rem;
-  padding: 0.75rem;
+}
+.pub-fab[data-slot] {
+  display: none;
 }
 .pub-sidebar nav a {
   display: flex;
@@ -818,6 +822,56 @@
     display: none;
   }
 }
+@media (max-width: 767px) {
+  .pub-workspace:has(~ .pub-fab) {
+    padding-bottom: 88px;
+  }
+  .pub-fab[data-slot] {
+    position: fixed;
+    right: 16px;
+    bottom: calc(72px + var(--phone-bottom, 0px));
+    z-index: 10;
+    display: inline-flex;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    box-shadow: var(--shadow-2);
+  }
+  /* One header row: back, saved or not, More, Publish. Preview is in the menu, the button's own
+     word says whether there is something to publish, and the bell is a tap away elsewhere. */
+  .suite-shell:has(.pub-editor-actions) {
+    --suite-topbar-size: var(--topbar-h-mobile);
+  }
+  .suite-shell:has(.pub-editor-actions) .suite-topbar {
+    flex-wrap: nowrap;
+    padding-inline: 4px 8px;
+  }
+  .suite-shell:has(.pub-editor-actions) .suite-topbar > .suite-topbar-context {
+    min-width: 0;
+  }
+  .suite-shell:has(.pub-editor-actions) .suite-topbar > .suite-topbar-actions {
+    order: 0;
+    flex: none;
+    align-items: center;
+    padding: 0;
+    overflow: visible;
+  }
+  .suite-shell:has(.pub-editor-actions)
+    .suite-topbar-actions
+    ~ span:has(> .suite-shell-icon-button) {
+    display: none;
+  }
+  .pub-preview-open[data-slot] {
+    display: none;
+  }
+  .pub-editor-context .pub-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 @media (max-width: 640px) {
   .pub-site-header {
     grid-template-columns: 1fr;
@@ -825,13 +879,6 @@
   }
   .pub-tools {
     justify-content: flex-start;
-  }
-  /* The bar gives these a row of their own here, so the main button sits where a thumb is. */
-  .pub-editor-actions {
-    width: 100%;
-  }
-  .pub-editor-actions > :last-child {
-    margin-left: auto;
   }
   .pub-look .pub-muted,
   .pub-preview-widths {

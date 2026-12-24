@@ -6,8 +6,8 @@ export interface Autosave<T> {
   change(value: T): void;
   /** Save now if anything is waiting. True once everything is saved. */
   flush(): Promise<boolean>;
-  /** Stop reporting; whatever is waiting is still sent. */
-  dispose(): void;
+  /** Stop reporting; whatever is waiting is still sent, and this settles once it has been. */
+  dispose(): Promise<boolean>;
   /** Forget what is waiting, because something else has just saved or dropped it. */
   settle(): void;
 }
@@ -70,7 +70,7 @@ export function createAutosave<T>(
     flush,
     dispose() {
       disposed = true;
-      void flush();
+      return flush();
     },
     settle() {
       clearTimeout(timer);

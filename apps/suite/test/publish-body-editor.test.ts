@@ -3,6 +3,7 @@
 // The editor itself: what pasted HTML becomes, and what copying gives back.
 import { Editor } from "@tiptap/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { insertPictures } from "../src/apps/publish/lib/body/insert";
 import { openBody } from "../src/apps/publish/lib/body/parse";
 import { bodyExtensions } from "../src/apps/publish/lib/body/schema";
 import { closeBody } from "../src/apps/publish/lib/body/serialize";
@@ -44,6 +45,33 @@ describe("the editor", () => {
     edit("<p>x</p>");
     editor.chain().selectAll().toggleCode().toggleBold().run();
     expect(markdown()).toBe("**`x`**");
+  });
+});
+describe("several pictures at once", () => {
+  const [a, b, c] = ["a", "b", "c"].map((name) => `https://pod.example/${name}.png`) as [
+    string,
+    string,
+    string,
+  ];
+  // Each used to replace the one before it, which was still selected.
+  it.each([
+    ["an empty text", "<p></p>", `![](${a})\n\n![](${b})`],
+    ["the end of a text", "<p>Words</p>", `Words\n\n![](${a})\n\n![](${b})`],
+  ])("are all kept, in order, in %s", (_name, before, after) => {
+    edit(before);
+    editor.commands.focus("end");
+    insertPictures(editor, [a, b]);
+    expect(markdown()).toBe(after);
+    // And so are they when more are added.
+    insertPictures(editor, [c]);
+    expect(markdown()).toContain(`${after}\n\n![](${c})`);
+  });
+  it("go where they were dropped", () => {
+    edit("<p>One</p><p>Two</p>");
+    insertPictures(editor, [a, b], 5);
+    expect(markdown()).toBe(`One\n\n![](${a})\n\n![](${b})\n\nTwo`);
+    insertPictures(editor, [c], 999);
+    expect(markdown()).toMatch(/Two\n\n!\[\]\(https:\/\/pod\.example\/c\.png\)$/);
   });
 });
 describe("pasted pictures", () => {

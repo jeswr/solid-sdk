@@ -15,6 +15,8 @@ import { mapConcurrent } from "@/lib/parallel";
 
 /** Each site's pages are themselves read a dozen at a time. */
 const SITE_CONCURRENCY = 4;
+/** How long a deleted draft can be brought back. */
+export const UNDO_TIME = 6000;
 
 export interface PublishData {
   sites: StoredSite[];
@@ -56,6 +58,8 @@ export function createPublishWorkspace(
   // needs no memory: whatever a closed tab left unfinished is found when Publish next opens.
   const outdated = new Set<string>();
   const refreshing = new Set<string>();
+  /** Drafts out of sight that are deleted once there has been time to undo that. */
+  const leaving = new Map<string, () => void>();
   let uploads = 0;
   let generation = 0;
   let checking = 0;
@@ -65,7 +69,17 @@ export function createPublishWorkspace(
   const listeners = new Set<() => void>();
   function emit(status = snapshot.status, error = snapshot.error) {
     if (!active) return;
-    const visible = pending.reduce((value, change) => change.preview(value), baseline);
+    let visible = pending.reduce((value, change) => change.preview(value), baseline);
+    if (leaving.size)
+      visible = {
+        ...visible,
+        pages: Object.fromEntries(
+          Object.entries(visible.pages).map(([url, pages]) => [
+            url,
+            pages.filter((entry) => !leaving.has(entry.url)),
+          ]),
+        ),
+      };
     snapshot = { ...visible, status, pending: pending.length, error, outdated: [...outdated] };
     for (const listener of listeners) listener();
   }
@@ -150,11 +164,19 @@ export function createPublishWorkspace(
    */
   async function reread(siteUrl: string) {
     try {
-      const { items } = await repository.listPages(site(siteUrl));
-      baseline = { ...baseline, pages: { ...baseline.pages, [siteUrl]: items } };
+      const { items: sites, invalid } = await repository.listSites();
+      const found = sites.find((entry) => entry.url === siteUrl);
+      if (found) baseline = replaceSite(baseline, found);
+      else if (!invalid.some((entry) => entry.url === siteUrl))
+        baseline = withoutSite(siteUrl)(baseline);
+      await rereadPages(siteUrl);
     } catch {
       // Storage can't be reached at all, so what was last read still stands.
     }
+  }
+  async function rereadPages(siteUrl: string) {
+    const { items } = await repository.listPages(site(siteUrl));
+    baseline = { ...baseline, pages: { ...baseline.pages, [siteUrl]: items } };
   }
   /** Bring the public files up to date after the writes already queued. */
   function refresh(siteUrl: string): Promise<boolean> {
@@ -166,8 +188,11 @@ export function createPublishWorkspace(
       async () => {
         refreshing.delete(siteUrl);
         const current = site(siteUrl);
-        if (current.data.publicUrl)
+        if (current.data.publicUrl) {
           baseline = replaceSite(baseline, await repository.refreshPublic(current));
+          // It also finishes an unpublish that stopped, which makes that page a draft.
+          await rereadPages(siteUrl).catch(() => {});
+        }
         outdated.delete(siteUrl);
       },
     );
@@ -177,19 +202,18 @@ export function createPublishWorkspace(
     event.preventDefault();
     event.returnValue = "";
   }
-  function guardNavigation(on: boolean) {
-    if (on) {
+  /** Ask before the tab closes while anything is on its way. */
+  function guardNavigation() {
+    if (pending.length || uploads || leaving.size)
       navigation?.addEventListener("beforeunload", beforeUnload);
-    } else {
-      navigation?.removeEventListener("beforeunload", beforeUnload);
-    }
+    else navigation?.removeEventListener("beforeunload", beforeUnload);
   }
   function mutate(preview: Change, persist: () => Promise<void>): Promise<boolean> {
     const id = ++nextId;
     const owned = isCurrent();
     ++generation;
     pending = [...pending, { id, preview }];
-    guardNavigation(true);
+    guardNavigation();
     emit("ready", null);
     const task = queue.then(async () => {
       try {
@@ -209,14 +233,43 @@ export function createPublishWorkspace(
         return false;
       } finally {
         pending = pending.filter((item) => item.id !== id);
-        if (!pending.length && !uploads) guardNavigation(false);
+        guardNavigation();
         emit();
       }
     });
     queue = task.then(() => {});
     return task;
   }
+  const withoutSite =
+    (siteUrl: string): Change =>
+    (value) => ({
+      ...value,
+      sites: value.sites.filter((s) => s.url !== siteUrl),
+      pages: Object.fromEntries(Object.entries(value.pages).filter(([url]) => url !== siteUrl)),
+    });
+  function deletePage(siteUrl: string, url: string) {
+    const without: Change = (value) => ({
+      ...value,
+      pages: {
+        ...value.pages,
+        [siteUrl]: (value.pages[siteUrl] ?? []).filter((p) => p.url !== url),
+      },
+    });
+    return mutate(without, async () => {
+      const gone = page(siteUrl, url);
+      try {
+        const saved = await repository.deletePage(site(siteUrl), gone);
+        baseline = without(replaceSite(baseline, saved));
+      } catch (error) {
+        if (gone.data.status === "published") outdated.add(siteUrl);
+        await reread(siteUrl);
+        throw error;
+      }
+    });
+  }
   return {
+    /** Editors that have closed with a save on its way, by page. */
+    closing: new Map<string, Promise<unknown>>(),
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -226,6 +279,8 @@ export function createPublishWorkspace(
     },
     load,
     dispose() {
+      // Nobody is left to undo these.
+      for (const finish of [...leaving.values()]) finish();
       active = false;
       ++generation;
       listeners.clear();
@@ -263,14 +318,14 @@ export function createPublishWorkspace(
     /** Keep a picture privately with the site. Saves already queued are not held up by it. */
     async addPicture(siteUrl: string, picture: Blob): Promise<string> {
       uploads++;
-      guardNavigation(true);
+      guardNavigation();
       try {
         // The site itself may still be on its way.
         await queue;
         return await repository.addPicture(site(siteUrl), picture);
       } finally {
         uploads--;
-        if (!pending.length && !uploads) guardNavigation(false);
+        guardNavigation();
       }
     },
     /**
@@ -330,8 +385,9 @@ export function createPublishWorkspace(
                   : await repository.unpublish(currentSite, currentPage);
               baseline = replaceSite(baseline, result.site);
               store(result.page);
-              // Publishing and unpublishing rebuild the public copy from the saved settings.
-              outdated.delete(siteUrl);
+              // Publishing and unpublishing rebuild the public copy from the saved settings, and
+              // finish another page's unpublish if that stopped.
+              if (outdated.delete(siteUrl)) await rereadPages(siteUrl).catch(() => {});
             }
           } catch (error) {
             if (mode !== "draft") outdated.add(siteUrl);
@@ -341,33 +397,45 @@ export function createPublishWorkspace(
         },
       );
     },
-    deletePage(siteUrl: string, url: string) {
-      const without: Change = (value) => ({
-        ...value,
-        pages: {
-          ...value.pages,
-          [siteUrl]: (value.pages[siteUrl] ?? []).filter((p) => p.url !== url),
-        },
+    deletePage,
+    /** Delete a draft that can still be brought back for a moment. */
+    deleteDraft(siteUrl: string, url: string) {
+      let settle!: (deleted: boolean | Promise<boolean>) => void;
+      const deleted = new Promise<boolean>((done) => {
+        settle = done;
       });
-      return mutate(without, async () => {
+      const end = () => {
+        clearTimeout(timer);
+        return leaving.delete(url);
+      };
+      const finish = () => {
+        end();
+        settle(deletePage(siteUrl, url));
+      };
+      const timer = setTimeout(finish, UNDO_TIME);
+      leaving.set(url, finish);
+      guardNavigation();
+      emit();
+      return {
+        /** Whether it was really deleted, once that is known. */
+        deleted,
+        undo() {
+          if (!end()) return;
+          guardNavigation();
+          emit();
+          settle(false);
+        },
+      };
+    },
+    deleteSite(siteUrl: string) {
+      return mutate(withoutSite(siteUrl), async () => {
         try {
-          const saved = await repository.deletePage(site(siteUrl), page(siteUrl, url));
-          baseline = without(replaceSite(baseline, saved));
+          await repository.deleteSite(site(siteUrl));
+          baseline = withoutSite(siteUrl)(baseline);
         } catch (error) {
           await reread(siteUrl);
           throw error;
         }
-      });
-    },
-    deleteSite(siteUrl: string) {
-      const without: Change = (value) => ({
-        ...value,
-        sites: value.sites.filter((s) => s.url !== siteUrl),
-        pages: Object.fromEntries(Object.entries(value.pages).filter(([url]) => url !== siteUrl)),
-      });
-      return mutate(without, async () => {
-        await repository.deleteSite(site(siteUrl));
-        baseline = without(baseline);
       });
     },
     settings(url: string, data: SiteData) {
