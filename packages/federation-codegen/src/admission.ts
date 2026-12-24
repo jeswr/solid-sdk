@@ -23,7 +23,8 @@ import { literalMapper, VALIDATED_DATATYPES } from "@jeswr/model-runtime";
 import type { NormalizedOntology } from "./adapter.js";
 import { isFailClosedSeverity, isHttpPattern, stringPatternGuard } from "./compile.js";
 import { type CodegenConfig, isCompositeConfig } from "./config.js";
-import { shapeInvariants } from "./invariants.js";
+import { alternatives } from "./either.js";
+import { readsXone, shapeInvariants } from "./invariants.js";
 import { orderedItemTargets } from "./ordered.js";
 import { Graph, RDF, SH } from "./rdf.js";
 import {
@@ -240,7 +241,13 @@ export function admit(
     "node",
     "hasValue",
   ]);
-  const nodeComponents = new Set(["targetClass", "property", "not", "and", "or"]);
+  const nodeComponents = new Set(["targetClass", "property", "not", "and", "or", "xone"]);
+  // The two alternatives of a link-or-text property were read whole by parseShapes.
+  const eitherAlternatives = new Set(
+    [...constraintByIri.values()]
+      .filter((c) => c.either)
+      .flatMap((c) => (alternatives(graph, c.shapeIri) ?? []).map((t) => t.value)),
+  );
   const aliasPathComponents = new Set(["alternativePath"]);
   const subjects = new Map(
     shapes.quads
@@ -253,7 +260,7 @@ export function admit(
       .map((q) => [q.subject.value, q.subject]),
   );
   for (const subject of subjects.values()) {
-    if (invariants.consumed.has(subject.value)) continue;
+    if (invariants.consumed.has(subject.value) || eitherAlternatives.has(subject.value)) continue;
     const isProperty =
       graph.objects(subject, `${SH}path`).length > 0 ||
       graph.has(subject, `${RDF}type`, `${SH}PropertyShape`);
@@ -263,6 +270,11 @@ export function admit(
       if (!q.predicate.value.startsWith(SH)) continue;
       const component = q.predicate.value.slice(SH.length);
       if (metadata.has(component)) continue;
+      if (component === "or" && c?.either) {
+        if (isNested)
+          add("unsupported-constraint", "error", subject.value, "a nested link is never text");
+        continue;
+      }
       const unsupported = (reason: string, severity: AdmissionSeverity = "error") =>
         add("unsupported-constraint", severity, subject.value, `${q.predicate.value}: ${reason}`);
       const components = aliasPathRoots.has(subject.value)
@@ -271,6 +283,10 @@ export function admit(
           ? propertyComponents
           : nodeComponents;
       if (!components.has(component)) {
+        unsupported("no runtime projection");
+        continue;
+      }
+      if (component === "xone" && !(shapeByIri.has(subject.value) && readsXone(graph, subject))) {
         unsupported("no runtime projection");
         continue;
       }
@@ -365,14 +381,22 @@ export function admit(
     if (c.definitions.length === 0)
       add("missing-definition", "error", c.iri, "class has no rdfs:comment / skos:definition");
   }
+  const describedByShapes = new Set(
+    shapes.nodeShapes.flatMap((s) =>
+      s.properties
+        .filter((c) => c.either || (c.kind === "iri" && c.in !== undefined))
+        .map((c) => c.pathIri),
+    ),
+  );
   for (const p of ontology.properties) {
     if (!inNamespace(p.iri, namespace)) continue;
     if (p.labels.length === 0)
       add("missing-label", "error", p.iri, "property has no rdfs:label / skos:prefLabel");
     if (p.definitions.length === 0)
       add("missing-definition", "error", p.iri, "property has no rdfs:comment / skos:definition");
-    // 2. domain + range, or an explicit waiver.
-    if (!(p.domain && p.range) && !p.unconstrainedWaiver) {
+    // 2. domain + range, or an explicit waiver. RDFS has no range for "a link or text",
+    //    nor for "one of these datatypes", so the shapes that say so stand in for it.
+    if (!(p.domain && p.range) && !p.unconstrainedWaiver && !describedByShapes.has(p.iri)) {
       add(
         "missing-domain-range",
         "error",

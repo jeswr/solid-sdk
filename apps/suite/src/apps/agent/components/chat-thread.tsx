@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Account, ActionProposal, ConversationTurn } from "@jeswr/agent-model";
-import { Button } from "@jeswr/suite-ui";
-import { ArrowDown } from "lucide-react";
+import { Button, IconButton, toast } from "@jeswr/suite-ui";
+import { ArrowDown, Copy, Pencil } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import type { PodSession } from "../../../lib/session/pod-session";
 import { additionFor } from "../lib/additions";
 import { type Outlook, proposalSentence } from "../lib/approval-details";
 import type { PendingTurn } from "../lib/chat-work";
+import { plainText } from "../lib/chips";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
 import type { StagedMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
@@ -58,10 +59,12 @@ export function Thread({
   requests,
   session,
   now,
+  at,
   waiting,
   notice,
   retry,
   discard,
+  again,
 }: {
   /** Oldest first. */
   turns: ConversationTurn[];
@@ -69,12 +72,16 @@ export function Thread({
   requests: ThreadRequests;
   session: PodSession;
   now: number;
+  /** The number of the message to open at, when it was looked for. */
+  at?: string | undefined;
   /** The agent is running and owes an answer. */
   waiting: boolean;
   /** Why no answer is coming for now, if that is so. */
   notice: ReactNode;
   retry(turn: PendingTurn): void;
   discard(turn: PendingTurn): void;
+  /** Put a sent message back in the box, to change it and ask again. */
+  again(turn: ConversationTurn): void;
 }) {
   const storage = session.storageUrl;
   const box = useRef<HTMLDivElement>(null);
@@ -95,6 +102,13 @@ export function Thread({
     if (sent) toEnd();
   }, [sent]);
   const opened = useRef(false);
+  const target = at && turns.find(({ id }) => resourceSlug(id) === at)?.id;
+  useLayoutEffect(() => {
+    const row = target && box.current?.querySelector<HTMLElement>("[data-found]");
+    if (!row || !box.current) return;
+    follow.current = false;
+    box.current.scrollTop = row.offsetTop - box.current.clientHeight / 3;
+  }, [target]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each message that arrives
   useLayoutEffect(() => {
     const arrived = opened.current;
@@ -110,7 +124,7 @@ export function Thread({
           box.current.scrollTop = row.offsetTop - 12;
         }
       }
-    } else if (newest?.role === "agent") setBehind(true);
+    } else if (arrived && newest?.role === "agent") setBehind(true);
   }, [newest?.id]);
   // Request cards fill in after their message, and the phone's keyboard shrinks the box.
   useEffect(() => {
@@ -153,7 +167,7 @@ export function Thread({
             {turns.map((turn, index) => (
               <Fragment key={turn.id}>
                 {separator(turn.createdAt)}
-                <li data-role={turn.role}>
+                <li data-role={turn.role} data-found={turn.id === target || undefined}>
                   <span className="sr-only">{turn.role === "owner" ? "You" : "Agent"}</span>
                   <MessageText text={turn.text} storage={storage} />
                   {[...new Set(turn.refersToProposal)].map((ref) => {
@@ -194,9 +208,34 @@ export function Thread({
                         )
                       );
                     })}
-                  <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
-                    {formatTime(turn.createdAt)}
-                  </time>
+                  <div className="agent-turn-foot">
+                    <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
+                      {formatTime(turn.createdAt)}
+                    </time>
+                    {turn.role === "owner" && (
+                      <IconButton
+                        variant="ghost"
+                        size="icon-sm"
+                        label="Edit and send again"
+                        onClick={() => again(turn)}
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                      </IconButton>
+                    )}
+                    <IconButton
+                      variant="ghost"
+                      size="icon-sm"
+                      label="Copy message"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(plainText(turn.text)).then(
+                          () => toast.success("Message copied"),
+                          () => toast.error("The message couldn't be copied. Select it instead."),
+                        )
+                      }
+                    >
+                      <Copy size={14} aria-hidden="true" />
+                    </IconButton>
+                  </div>
                 </li>
               </Fragment>
             ))}

@@ -437,12 +437,18 @@ composite links and fixed-value defaults fail closed. The manifest retains the e
 term and strongest contributing severity. Generated TypeScript retains the base
 scalar/enum type; it does not narrow a fixed value to e.g. `true`.
 
-Node-level `sh:not`, `sh:and` and `sh:or` accept only this grammar:
+Node-level `sh:not`, `sh:and`, `sh:or` and `sh:xone` accept only this grammar:
 
 ```text
 Expr = [ sh:path P; sh:hasValue V ]
      | [ sh:path P; sh:qualifiedMinCount N; sh:qualifiedValueShape Expr ]
      | [ sh:not Expr ] | [ sh:and (Expr ...) ] | [ sh:or (Expr ...) ]
+     | [ sh:xone (Expr Expr ...) ] | [ sh:property Expr, ... ]
+     | [ sh:path P; sh:minCount N; sh:maxCount N; Test ]       (at least one of the three)
+     | [ sh:path P; sh:qualifiedValueShape [ Test ]; sh:qualifiedMinCount N; sh:qualifiedMaxCount N ]
+Test = sh:in (V ...) | sh:datatype D | sh:class C | sh:nodeKind K
+     | sh:minInclusive N; sh:maxInclusive N                    (the same number twice)
+     | sh:or ([ sh:minInclusive N; sh:maxInclusive N ] ...)
 ```
 
 Every path is a single predicate IRI identifying a projected field on the current
@@ -458,9 +464,13 @@ before general blank-node identity refinement.
 
 Expression nodes accept only their operator's predicates. At a logical NodeShape,
 ordinary shape structure plus `sh:message`, `sh:severity`, `rdfs:label` and
-`rdfs:comment` are allowed. Nested annotations, `sh:node` operands, `sh:xone`,
-qualified maxima/disjointness, complex/alternative expression paths and unknown
-predicates remain rejected. Every merged source shape contributes its own invariant,
+`rdfs:comment` are allowed. Nested annotations, `sh:node` operands,
+qualified disjointness, complex/alternative expression paths and unknown
+predicates remain rejected. A property shape that holds only a comparison
+(`sh:lessThan`, `sh:lessThanOrEquals`, `sh:equals`, `sh:disjoint`) or a count of one kind of value is
+such a rule too; one that mixes it with a field's own constraints is refused. `sh:or` of a link and
+`xsd:string` on a property makes a link-or-text field. `decisions/0003` lists the bounds and the
+reasons. Every merged source shape contributes its own invariant,
 source IRI, severity (default Violation) and message, in deterministic shape order.
 Fidelity independently re-reads the graph and checks those trees and fixed values
 exactly. A property-level `sh:hasValue` that is not admissible (no `maxCount 1`, an

@@ -43,6 +43,10 @@ export async function ensureContainer(client: MoneyClient, path: string) {
  * into a Money folder that is not the owner's alone.
  */
 export async function provision(client: MoneyClient) {
-  for (const path of ["", "accounts/", "transactions/", "statements/"])
-    await ensureContainer(client, path);
+  await ensureContainer(client, "");
+  // Each is made, sealed and checked on its own below a folder that is already sealed.
+  const made = await Promise.allSettled(
+    ["accounts/", "transactions/", "statements/"].map((path) => ensureContainer(client, path)),
+  );
+  for (const result of made) if (result.status === "rejected") throw result.reason;
 }

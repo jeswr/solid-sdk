@@ -25,11 +25,17 @@ export function seriousViolations({ violations }: Results) {
 /** Colour contrast can only be measured once a tooltip or panel has finished fading in. */
 export async function fadedIn(page: Page) {
   await page.evaluate(async () => {
-    await Promise.allSettled(
-      document
+    // One fade can start as another ends, so look again until two frames pass without any.
+    for (;;) {
+      await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+      const running = document
         .getAnimations()
-        .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
-        .map((animation) => animation.finished),
-    );
+        .filter(
+          ({ effect, playState }) =>
+            playState === "running" && effect?.getComputedTiming().endTime !== Infinity,
+        );
+      if (!running.length) return;
+      await Promise.allSettled(running.map((animation) => animation.finished));
+    }
   });
 }

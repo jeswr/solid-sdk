@@ -481,9 +481,11 @@ export function createPlacesRepository(
     } catch {
       history?.stop();
       await folder(storage.root, "places");
-      await folder(base, "places");
-      await folder(base, "visits");
-      await folder(base, "journeys");
+      // Each is made, sealed and checked on its own below a folder that is already sealed.
+      const made = await Promise.allSettled(
+        ["places", "visits", "journeys"].map((name) => folder(base, name)),
+      );
+      for (const result of made) if (result.status === "rejected") throw result.reason;
     }
     initialized = true;
     const registered = register();

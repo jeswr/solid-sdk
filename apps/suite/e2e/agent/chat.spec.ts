@@ -14,7 +14,7 @@ import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent } from "./helpers";
 
-test("owner turn gets a canned daemon reply within two seconds and read state persists", async ({
+test("a daemon's reply shows within two seconds of arriving, and read state persists", async ({
   page,
 }, info) => {
   await openAgent(page, "chat/c/welcome");
@@ -33,11 +33,12 @@ test("owner turn gets a canned daemon reply within two seconds and read state pe
   await expect(
     page.getByRole("status", { name: "Your agent is thinking", exact: true }),
   ).toBeVisible();
-  const start = Date.now();
+  // From when the reply is in the pod: writing it is the double's work, not the app's.
   expect(await daemon.answerOwnerTurn("welcome")).toBe(true);
+  const start = Date.now();
   await expect(
     log.getByText("I have read your message. What would you like to do next?", { exact: true }),
-  ).toBeVisible({ timeout: 2000 });
+  ).toBeVisible();
   expect(Date.now() - start).toBeLessThan(2000);
   await expect(
     page.getByRole("status", { name: "Your agent is thinking", exact: true }),
@@ -252,33 +253,156 @@ test("an agent that is away is said in the conversation, with how to start it", 
   await expect(page.getByRole("dialog")).toContainText("awp run");
   await agentScreenshot(page, info, "chat-offline");
 });
+for (const [device, viewport] of [
+  ["a computer", { width: 1280, height: 800 }],
+  ["a phone", { width: 390, height: 780 }],
+] as const)
+  test(`conversations are found, renamed and deleted on ${device}`, async ({ page, context }) => {
+    // They used to be only a list: no search, one fixed title, and no way to remove one.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize(viewport);
+    await openAgent(page, "chat/c/preferences");
+    await sendOwnerTurn(page, "Book the ferry to Barreiro");
+    const list = page.getByRole("complementary", { name: "Conversations" });
+    const mine = conversationRow(page, "Remember: I prefer afternoon meetings");
+    await showList(page);
+
+    // A word from the middle of a conversation finds it, and opens it at that message.
+    const search = list.getByRole("searchbox", { name: "Search conversations" });
+    await search.fill("barreiro ferry");
+    await expect(list.getByRole("status")).toHaveText("1 conversation found");
+    await expect(mine).toContainText("You: Book the ferry to Barreiro");
+    await agentScreenshot(page, test.info(), `chat-search-${viewport.width}`);
+    await mine.getByRole("link").click();
+    const message = page
+      .getByRole("log")
+      .getByRole("listitem")
+      .filter({ hasText: "Book the ferry to Barreiro" })
+      .first();
+    await expect(message).toBeInViewport();
+    await message.hover();
+    await message.getByRole("button", { name: "Copy message" }).click();
+    await expect(page.getByText("Message copied", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "Book the ferry to Barreiro",
+    );
+    // A sent message can be changed and asked again; the first one stays as it was.
+    await message.hover();
+    await message.getByRole("button", { name: "Edit and send again" }).click();
+    const box = page.getByRole("textbox", { name: "Message your agent" });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Book the ferry to Barreiro");
+    await box.press("Control+End");
+    await box.pressSequentially(" tomorrow");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("log")).toContainText("Book the ferry to Barreiro tomorrow");
+    await expect(message).toBeAttached();
+    await expect(box).toHaveValue("");
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("Book the ferry to Barreiro tomorrow");
+    // Words that are in the box stay there, and the message comes back once.
+    await box.fill("Is there a night boat?");
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("Is there a night boat?");
+    await message.hover();
+    for (let press = 0; press < 2; press++)
+      await message.getByRole("button", { name: "Edit and send again" }).click();
+    await expect(box).toHaveValue("Book the ferry to Barreiro\n\nIs there a night boat?");
+    await box.fill("");
+    await showList(page);
+    await search.fill("submarine");
+    await expect(list.getByRole("status")).toHaveText("No conversation has “submarine”");
+    await list.getByRole("button", { name: "Clear search" }).click();
+    await expect(search).toBeFocused();
+
+    await mine.getByRole("button", { name: /^Options for/ }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const name = page.getByRole("textbox", { name: "Name", exact: true });
+    await expect(name).toBeFocused();
+    await page.keyboard.type("Lisbon ferries");
+    await page.keyboard.press("Enter");
+    const renamed = conversationRow(page, "Lisbon ferries");
+    await expect(renamed).toBeVisible();
+    await expect(mine).toHaveCount(0);
+    await renamed.getByRole("link").click();
+    await expect(page.getByRole("heading", { name: "Lisbon ferries" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Lisbon ferries" })).toBeVisible();
+    const address = page.url();
+    await showList(page);
+
+    // Cancel keeps it. Delete removes it, and an old link to it says so.
+    await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const question = page.getByRole("alertdialog");
+    await expect(question).toContainText("can't be brought back");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(renamed.getByRole("button", { name: "Options for Lisbon ferries" })).toBeFocused();
+    await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await question.getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByText("Conversation deleted", { exact: true })).toBeVisible();
+    await expect(renamed).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "New conversation" })).toBeFocused();
+    await expect(conversationRow(page, "Plan my week")).toBeVisible();
+    await page.goto(address);
+    await expect(page.getByRole("heading", { name: "There is nothing here" })).toBeVisible();
+  });
 test("a link can write a message but never send it", async ({ page }) => {
   await openAgent(page, "chat#q=What%20did%20I%20spend%3F");
   const composer = page.getByRole("textbox", { name: "Message your agent" });
   await expect(composer).toHaveValue("What did I spend?");
   await expect(composer).toBeFocused();
   await expect(page.getByRole("log")).toHaveCount(0);
+  // On a phone the message fills the screen, and the list is one tap back.
+  const back = page.getByRole("link", { name: "All conversations", exact: true });
+  if (await back.isVisible()) {
+    await back.click();
+    await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
+    await expect(composer).toBeHidden();
+  }
   await openAgent(page, "chat?about=message-1");
   // The message as the inbox shows it, never the id in the link.
   await expect(composer).toHaveValue(/^Please help me reply to [^“]+ about “[^”]+”\. $/);
   await expect(composer).not.toHaveValue(/message-/);
 });
+test("a change that is sent again stays about the same draft", async ({ page }) => {
+  await openAgent(page, "chat/c/welcome");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.pressSequentially("make it shorter");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText(/^Changing: /)).toHaveCount(0);
+  await expect(page.getByRole("log").getByText("Change: make it shorter")).toBeVisible();
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("Change: make it shorter");
+  await expect(page.getByText(/^Changing: .*Dana Finch/)).toBeVisible();
+});
 test("a message that can't be saved is kept, and sent on a second try", async ({ page }) => {
   await openAgent(page, "chat/c/welcome");
-  await page.evaluate(() => {
-    const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
-    const real = pod.fetch;
-    pod.fetch = async (input, init) => {
-      if (init?.method === "PUT" && String(input).includes("/conversations/")) {
-        pod.fetch = real;
-        return new Response(null, { status: 503 });
-      }
-      return real(input, init);
-    };
-  });
+  const fail = () =>
+    page.evaluate(() => {
+      const pod = window.__suiteDemoPod as unknown as { fetch: typeof fetch };
+      const real = pod.fetch;
+      pod.fetch = async (input, init) => {
+        if (init?.method === "PUT" && String(input).includes("/conversations/")) {
+          pod.fetch = real;
+          return new Response(null, { status: 503 });
+        }
+        return real(input, init);
+      };
+    });
+  await fail();
   await page.getByRole("textbox", { name: "Message your agent" }).fill("Hold on to this");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(page.getByText(/^This may not have been sent\./)).toBeVisible();
+  // The up arrow takes the unsent message itself back, not a copy of it or an older one.
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("Hold on to this");
+  await expect(page.getByText(/^This may not have been sent\./)).toHaveCount(0);
+  await fail();
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByText(/^This may not have been sent\./)).toHaveCount(0);
   await expect(page.getByRole("log").getByText("Hold on to this")).toHaveCount(1);

@@ -95,10 +95,14 @@ export function DropZoneOverlay({
     window.addEventListener("keydown", onEscape);
     window.addEventListener("dragend", clear);
     window.addEventListener("blur", clear);
+    // No pointer moves are sent during a drag, so one means that it ended unseen: React repeats a
+    // "dragenter" from before hydration once it is ready, which can be after the drop.
+    window.addEventListener("pointermove", clear);
     return () => {
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("dragend", clear);
       window.removeEventListener("blur", clear);
+      window.removeEventListener("pointermove", clear);
     };
   }, [dragging, reading]);
   async function accept(read: (signal: AbortSignal) => Promise<DroppedFiles> | DroppedFiles) {

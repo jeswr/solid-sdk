@@ -49,7 +49,8 @@ async function importFromGoogle(page: Page) {
   await expect(page.getByRole("button", { name: /^Choir rehearsal,/ })).toBeVisible();
 }
 const details = (page: Page) => page.locator(".cal-details");
-const phone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 640;
+/** Below 1024 pixels the sidebar is a drawer behind the header's button. */
+const drawer = (page: Page) => (page.viewportSize()?.width ?? 1280) < 1024;
 
 test("events imported from Google are shown, open from their address and can't be changed", async ({
   page,
@@ -67,14 +68,14 @@ test("events imported from Google are shown, open from their address and can't b
 
 test("an imported calendar is listed apart and can be hidden", async ({ page }) => {
   await importFromGoogle(page);
-  if (phone(page)) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+  if (drawer(page)) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Imported from Google" })).toBeVisible();
   // No menu: it can't be renamed, exported to or deleted.
   const sidebar = page.locator(".cal-sidebar");
   await expect(sidebar.getByRole("button", { name: /Work/ })).toHaveCount(1);
   await expect(sidebar.getByRole("button", { name: /Google Calendar/ })).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Show Google Calendar calendar" }).click();
-  if (phone(page)) await page.keyboard.press("Escape");
+  if (drawer(page)) await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: /^Choir rehearsal,/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Team stand-up,/ }).first()).toBeVisible();
 });
@@ -97,7 +98,10 @@ test("an imported event is duplicated into a calendar of one's own", async ({ pa
 });
 
 test("an imported event can't be dragged", async ({ page }) => {
-  test.skip(phone(page), "events are dragged with a mouse on a wide window");
+  test.skip(
+    (page.viewportSize()?.width ?? 1280) < 640,
+    "events are dragged with a mouse on a wide window",
+  );
   await importFromGoogle(page);
   await page.goto("/calendar/week?d=2026-11-01");
   // One that ends as it starts, which Google allows, still has a place in the day.
