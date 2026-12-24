@@ -177,6 +177,7 @@ export {
   type PublishVerificationMethodInput,
   publishVerificationMethod,
   type ResolvedWebIdKey,
+  type ResolveOneWebIdKeyOptions,
   type ResolveWebIdKeyOptions,
   resolveWebIdKey,
   type WebIdKeyResolver,

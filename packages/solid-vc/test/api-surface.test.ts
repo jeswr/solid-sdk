@@ -158,6 +158,7 @@ const TYPE_NAMES: readonly string[] = [
   "PublishVerificationMethodInput",
   "PublishedVerificationMethod",
   "RelatedResource",
+  "ResolveOneWebIdKeyOptions",
   "ResolveWebIdKeyOptions",
   "ResolvedWebIdKey",
   "SuiteKeyType",

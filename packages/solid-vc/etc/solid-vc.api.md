@@ -431,8 +431,11 @@ export interface ResolvedWebIdKey {
     readonly verificationMethod: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "ResolveOneWebIdKeyOptions" needs to be exported by the entry point index.d.ts
-//
+// @public
+export interface ResolveOneWebIdKeyOptions extends ResolveWebIdKeyOptions {
+    readonly proofPurpose?: string;
+}
+
 // @public
 export function resolveWebIdKey(webId: string, keyId: string, options?: ResolveOneWebIdKeyOptions): Promise<ResolvedWebIdKey | undefined>;
 
