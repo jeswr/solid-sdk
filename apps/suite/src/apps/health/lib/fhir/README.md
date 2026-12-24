@@ -24,6 +24,7 @@ metric/unit combinations are accepted:
 | steps | 55423-8 | {steps} | activity |
 | sleepDuration | 93832-4 | h | activity |
 | exerciseDuration | 55411-3 | min | activity |
+| bloodGlucose | 15074-8 | mmol/L | laboratory |
 | bodyTemperature | 8310-5 | Cel | vital-signs |
 | oxygenSaturation | 59408-5 | % | vital-signs |
 | bloodPressure | 85354-9 | mm[Hg] | vital-signs |

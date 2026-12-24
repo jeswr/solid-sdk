@@ -25,21 +25,28 @@ import {
   isUnusual,
   type MetricId,
   startsAsleep,
+  valueIn,
 } from "../lib/data/metrics";
 import { changesTo } from "../lib/data/readings";
 import { isToCome } from "../lib/diary-time";
 import { measuredNumber, wholeNumber } from "../lib/format";
-import type { Measurement, MetricKind } from "../lib/model";
+import { METRICS, type Measurement, type MetricKind } from "../lib/model";
 import { useHealth } from "../state/health-context";
 import { useUnsavedForm } from "./unsaved";
 
 const typedValue = (metric: MetricId, text: string) =>
   metric === "steps" ? wholeNumber(text) : measuredNumber(text);
+/** Units that people give in two parts. The whole amount is kept in the smaller one's. */
+const SPLIT = {
+  ft: { first: "Feet", second: "Inches", per: 12, unit: "in", short: ["ft", "in"] },
+  st: { first: "Stones", second: "Pounds", per: 14, unit: "lb", short: ["st", "lb"] },
+} as const;
+const splitOf = (unit: string) => (Object.hasOwn(SPLIT, unit) ? SPLIT[unit as "ft" | "st"] : null);
 /** `kept` is the time the reading being changed already has, which may stay as it is. */
 const schema = (parts: number, kept: number | undefined) =>
   z
     .object({
-      metric: z.enum(["steps", "heartRate", "sleep", "weight", "blood-pressure"]),
+      metric: z.enum(CATALOGUE.map(({ id }) => id)),
       value: z.string(),
       second: z.string(),
       unit: z.string(),
@@ -72,6 +79,14 @@ const schema = (parts: number, kept: number | undefined) =>
           path: ["second"],
           message: "Enter a positive diastolic value",
         });
+      const split = splitOf(value.unit);
+      const rest = split && value.second.trim() ? measuredNumber(value.second) : 0;
+      if (split && !(rest >= 0 && rest < split.per))
+        context.addIssue({
+          code: "custom",
+          path: ["second"],
+          message: `Enter ${split.second.toLowerCase()} from 0 up to ${split.per}`,
+        });
     });
 type Fields = z.infer<ReturnType<typeof schema>>;
 const UNITS: Record<MetricId, { code: string; label: string }[]> = {
@@ -84,23 +99,66 @@ const UNITS: Record<MetricId, { code: string; label: string }[]> = {
   weight: [
     { code: "kg", label: "kg" },
     { code: "lb", label: "lb" },
+    { code: "st", label: "stones and pounds" },
   ],
   "blood-pressure": [{ code: "mmHg", label: "mmHg" }],
+  glucose: [
+    { code: "mmol/L", label: "mmol/L" },
+    { code: "mg/dL", label: "mg/dL" },
+  ],
+  temperature: [
+    { code: "Cel", label: "°C" },
+    { code: "[degF]", label: "°F" },
+  ],
+  oxygen: [{ code: "%", label: "%" }],
+  height: [
+    { code: "cm", label: "cm" },
+    { code: "ft", label: "feet and inches" },
+  ],
 };
-/** A stored value as the form shows it. Saving it untouched keeps the exact one. */
-const shown = ({ kind, value }: Measurement) =>
-  String(Math.round(displayValue(kind, value) * 100) / 100);
+const tenths = (value: number) => Math.round(value * 10) / 10;
+/** A stored value as the form shows it, in one part or two. Saving it untouched keeps the exact one. */
+function shown({ kind, value }: Measurement, unit: string): [first: string, second: string] {
+  const split = splitOf(unit);
+  if (!split) return [String(Math.round(displayValue(kind, value) * 100) / 100), ""];
+  const whole = tenths(valueIn(kind, value, split.unit));
+  const first = Math.floor(whole / split.per);
+  return [String(first), String(tenths(whole - first * split.per))];
+}
 /** The fields as they start out: empty, or what the reading being changed says. */
 function initial(metric: MetricId, editing: readonly Measurement[] | undefined): Fields {
-  const [first, second] = editing ?? [];
+  const [first, other] = editing ?? [];
+  const unit = UNITS[metric][0]?.code ?? "";
+  const [value, rest] = first ? shown(first, unit) : ["", ""];
   return {
     metric,
-    value: first ? shown(first) : "",
-    second: second ? shown(second) : "",
-    unit: UNITS[metric][0]?.code ?? "",
+    value,
+    second: other ? shown(other, unit)[0] : rest,
+    unit,
     at: (first?.at ?? new Date()).toISOString(),
     note: first?.note ?? "",
   };
+}
+/** The fields as the readings they make, in stored units. `same` ones still say what is stored. */
+function typedReadings(values: Fields, editing: readonly Measurement[] | undefined) {
+  const start = editing && initial(values.metric, editing);
+  const split = splitOf(values.unit);
+  const kinds: readonly MetricKind[] =
+    editing?.map(({ kind }) => kind) ??
+    (CATALOGUE.find(({ id }) => id === values.metric) as (typeof CATALOGUE)[number]).kinds;
+  return kinds.map((kind, index) => {
+    const fields = split ? (["value", "second"] as const) : ([index ? "second" : "value"] as const);
+    const [first, rest] = fields.map((field) =>
+      values[field].trim() ? typedValue(values.metric, values[field]) : 0,
+    ) as [number, number?];
+    return {
+      kind,
+      value: split
+        ? canonicalValue(kind, first * split.per + (rest as number), split.unit)
+        : canonicalValue(kind, first, values.unit),
+      same: values.unit === start?.unit && fields.every((field) => values[field] === start[field]),
+    };
+  });
 }
 const FIELDS = ["value", "second", "unit", "at", "note"] as const;
 /** What the form would lose: what differs from the reading, or what was typed into a new one. */
@@ -180,36 +238,18 @@ export function MeasurementSheet({
   useEffect(() => {
     setValue("unit", UNITS[selected][0]?.code ?? "");
   }, [selected, setValue]);
+  const split = splitOf(fields.unit);
+  const hasSecond = split !== null || (selected === "blood-pressure" && parts > 1);
   const imported = editing?.some(isImported) ?? false;
   const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
-  /** Whether something typed here is outside what such a reading usually says. */
-  const unusual = (values: Fields) => {
-    const start = initial(values.metric, editing);
-    const pressure = values.metric === "blood-pressure";
-    const typed = [
-      [pressure ? (onlyDiastolic ? "diastolic" : "systolic") : values.metric, "value"],
-      ...(pressure && parts > 1 ? [["diastolic", "second"]] : []),
-    ] as [MetricKind, "value" | "second"][];
-    return typed.some(
-      ([kind, field]) =>
-        // A stored value that stays as it is has nothing to ask about.
-        !(editing && values[field] === start[field] && values.unit === start.unit) &&
-        isUnusual(
-          kind,
-          canonicalValue(kind, typedValue(values.metric, values[field]), values.unit),
-        ),
-    );
-  };
+  const unusual = (values: Fields) =>
+    typedReadings(values, editing).some(({ kind, value, same }) => !same && isUnusual(kind, value));
   const change = async (values: Fields, readings: readonly Measurement[]) => {
     const at = new Date(values.at);
-    const start = initial(values.metric, readings);
+    const typed = typedReadings(values, readings);
     const edits = readings.map((from, index) => {
-      const field = index ? "second" : "value";
-      const same = values[field] === start[field] && values.unit === start.unit;
-      const value = same
-        ? from.value
-        : canonicalValue(from.kind, typedValue(values.metric, values[field]), values.unit);
-      return [from, { value, at, note: values.note }] as const;
+      const { value, same } = typed[index] as (typeof typed)[number];
+      return [from, { value: same ? from.value : value, at, note: values.note }] as const;
     });
     await editReading(changesTo(store, edits), copies.current);
   };
@@ -264,16 +304,18 @@ export function MeasurementSheet({
                   typedValue(values.metric, values.second),
                   operationId.current,
                 );
-              } else
+              } else {
+                const [typed] = typedReadings(values, undefined);
                 await add(
                   values.metric,
-                  typedValue(values.metric, values.value),
-                  values.unit,
+                  (typed as { value: number }).value,
+                  METRICS[values.metric].unitCode,
                   new Date(values.at),
                   values.note,
                   undefined,
                   operationId.current,
                 );
+              }
               if (request === generation.current) onClose();
             } catch {
               if (request !== generation.current) return;
@@ -300,7 +342,13 @@ export function MeasurementSheet({
             </>
           )}
           <label htmlFor="hlt-value">
-            {onlyDiastolic ? "Diastolic" : selected === "blood-pressure" ? "Systolic" : "Value"}
+            {split
+              ? split.first
+              : onlyDiastolic
+                ? "Diastolic"
+                : selected === "blood-pressure"
+                  ? "Systolic"
+                  : "Value"}
           </label>
           <Input
             id="hlt-value"
@@ -312,9 +360,9 @@ export function MeasurementSheet({
           <p id="hlt-value-error" role="alert">
             {form.formState.errors.value?.message}
           </p>
-          {selected === "blood-pressure" && parts > 1 && (
+          {hasSecond && (
             <>
-              <label htmlFor="hlt-second">Diastolic</label>
+              <label htmlFor="hlt-second">{split ? split.second : "Diastolic"}</label>
               <Input
                 id="hlt-second"
                 inputMode="decimal"
@@ -370,14 +418,14 @@ export function MeasurementSheet({
           </p>
           {asking && (
             <p role="alert">
-              {[
-                fields.value,
-                ...(selected === "blood-pressure" && parts > 1 ? [fields.second] : []),
-              ]
-                .map((text) => text.trim())
-                .join(" / ")}{" "}
-              {UNITS[selected].find(({ code }) => code === fields.unit)?.label} is unusual. Save
-              anyway?
+              {split
+                ? `${fields.value.trim()} ${split.short[0]} ${fields.second.trim() || 0} ${split.short[1]}`
+                : `${[fields.value, ...(hasSecond ? [fields.second] : [])]
+                    .map((text) => text.trim())
+                    .join(
+                      " / ",
+                    )} ${UNITS[selected].find(({ code }) => code === fields.unit)?.label}`}{" "}
+              is unusual. Save anyway?
             </p>
           )}
           {error && <p role="alert">{error}</p>}

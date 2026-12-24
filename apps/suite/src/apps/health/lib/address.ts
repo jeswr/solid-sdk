@@ -11,6 +11,10 @@ const PAGES: Readonly<Record<string, string>> = {
   weight: "weight",
   systolic: "blood-pressure",
   diastolic: "blood-pressure",
+  glucose: "glucose",
+  temperature: "temperature",
+  oxygen: "oxygen",
+  height: "height",
 };
 export const recordHref = (kind: string, iri: string) => `/health/${kind}?open=${encodeRef(iri)}`;
 export const workoutHref = (iri: string) => `/health/w/${encodeRef(iri)}`;

@@ -102,8 +102,9 @@ export const reachesHours = (hours: number, goal: number) =>
 /** A reading in its stored unit, without the unit's name. Sleep always names its units. */
 export function valueText(kind: MetricKind, value: number): string {
   if (kind === "sleep") return durationText(value);
-  return number(value, kind === "weight" ? 1 : 0);
+  return number(value, TENTHS.has(kind) ? 1 : 0);
 }
+const TENTHS: ReadonlySet<MetricKind> = new Set(["weight", "glucose", "temperature", "height"]);
 const UNIT_NAMES: Record<MetricKind, string> = {
   steps: "steps",
   heartRate: "bpm",
@@ -111,13 +112,18 @@ const UNIT_NAMES: Record<MetricKind, string> = {
   weight: "kg",
   systolic: "mmHg",
   diastolic: "mmHg",
+  glucose: "mmol/L",
+  temperature: "°C",
+  oxygen: "%",
+  height: "cm",
 };
 export function unitText(kind: MetricKind): string {
   return UNIT_NAMES[kind];
 }
-/** A reading with its unit: "73.2 kg", "7 h 12 min". */
+/** A reading with its unit: "73.2 kg", "7 h 12 min", "97%". */
 export function readingText(kind: MetricKind, value: number): string {
-  return [valueText(kind, value), unitText(kind)].filter(Boolean).join(" ");
+  const unit = unitText(kind);
+  return `${valueText(kind, value)}${unit && unit !== "%" ? ` ${unit}` : unit}`;
 }
 /** Chart values are in display units, where sleep is in hours. */
 export function chartValueText(kind: MetricKind, value: number): string {

@@ -34,6 +34,23 @@ export const METRICS = {
     unitCode: "mm[Hg]",
     sum: false,
   },
+  // Glucose in blood, which is what a finger-stick meter gives.
+  glucose: {
+    kind: "Observation",
+    code: "15074-8",
+    unit: "MilliMOL-PER-L",
+    unitCode: "mmol/L",
+    sum: false,
+  },
+  temperature: {
+    kind: "Observation",
+    code: "8310-5",
+    unit: "DEG_C",
+    unitCode: "Cel",
+    sum: false,
+  },
+  oxygen: { kind: "Observation", code: "59408-5", unit: "PERCENT", unitCode: "%", sum: false },
+  height: { kind: "Observation", code: "8302-2", unit: "CentiM", unitCode: "cm", sum: false },
 } as const satisfies Record<
   string,
   { kind: ObservationKind; code: string; unit: string; unitCode: string; sum: boolean }

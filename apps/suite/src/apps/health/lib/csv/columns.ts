@@ -7,7 +7,21 @@ import { hasDate, hasOnlyTime } from "./when";
  * far the reader's clock was ahead of UTC, in a file whose times are in UTC.
  */
 export type ColumnRole = "skip" | "date" | "time" | "offset" | "pressure" | MetricKind;
-export type CsvUnit = "kg" | "lb" | "st" | "h" | "min" | "s";
+export type CsvUnit =
+  | "kg"
+  | "lb"
+  | "st"
+  | "h"
+  | "min"
+  | "s"
+  | "mmol/L"
+  | "mg/dL"
+  | "Cel"
+  | "[degF]"
+  | "cm"
+  | "m"
+  | "ft"
+  | "in";
 export interface ColumnChoice {
   readonly role: ColumnRole;
   /** Unset while nothing says which one it is: a person has to. */
@@ -16,6 +30,10 @@ export interface ColumnChoice {
 export const UNIT_CHOICES: Partial<Record<ColumnRole, readonly CsvUnit[]>> = {
   weight: ["kg", "lb", "st"],
   sleep: ["h", "min", "s"],
+  glucose: ["mmol/L", "mg/dL"],
+  temperature: ["Cel", "[degF]"],
+  // The in of "Height in feet" is no inch, so it is looked for last.
+  height: ["cm", "m", "ft", "in"],
 };
 
 /** "Average heart_rate (bpm)" is "average heart rate"; "com.maker.weight" is "weight". */
@@ -23,6 +41,8 @@ function nameOf(header: string): string {
   const plain = header
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
+    .replace(/₂/g, "2")
+    .replace(/º/g, "°")
     .toLowerCase()
     .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
     .trim();
@@ -44,6 +64,11 @@ const MEASURES: [Exclude<ColumnRole, "skip" | "date" | "time" | "offset">, RegEx
   ["systolic", /systol|sistol|^(?:sys|sbp)\b/],
   ["diastolic", /diastol|^(?:dia|dbp)\b/],
   ["pressure", /^(?:blood pressure|bp|blutdruck|reading|tension arterielle)$/],
+  // Before the pulse, which a pulse oximeter gives as well.
+  [
+    "oxygen",
+    /\bspo ?2\b|\b(?:oxygen|o2) sat|\bblood oxygen\b|\bpulse ox|^oxygen$|^sauerstoffsattigung/,
+  ],
   // The hr of "sleep hr" may as well be hours.
   ["heartRate", /\b(?:pulse|puls|pouls|pulso|heart ?rate|bpm|herzfrequenz)\b|^(?!.*sleep).*\bhr\b/],
   ["weight", /\b(?:weight|gewicht|poids|peso)\b/],
@@ -51,6 +76,13 @@ const MEASURES: [Exclude<ColumnRole, "skip" | "date" | "time" | "offset">, RegEx
     "steps",
     /^(?:(?:total |daily |number of )?steps?(?: ?count| taken)?|schritte|pas|pasos|passi)$/,
   ],
+  ["glucose", /\b(?:glucose|blood sugar|blutzucker|glycemie|glucosa|glucemia|glicemia)\b/],
+  // Of the body: a room and a wrist have temperatures too.
+  [
+    "temperature",
+    /^(?:(?:body|oral|ear|forehead|core) )?temp(?:erature)?(?: ?°?[cf]| celsius| fahrenheit)?$|^(?:korpertemperatur|fieber|temperature corporelle|temperatura corporal)$/,
+  ],
+  ["height", /^(?:body )?height\b|^(?:korper)?gro(?:ss|ß)e$|^(?:taille|altura|estatura|statura)$/],
   ["sleep", /\basleep\b|\bslept\b|^(?:total )?sleep(?: duration| time)?$|^hours of sleep$|^schlaf/],
 ];
 const dateRank = (header: string) => DATES.findIndex((pattern) => pattern.test(nameOf(header)));
@@ -74,10 +106,21 @@ const UNITS: [CsvUnit, RegExp][] = [
   ["h", /^(?:h|hrs?|hours?|stunden|std)$/],
   ["min", /^(?:m|mins?|minutes?|minuten)$/],
   ["s", /^(?:s|secs?|seconds?)$/],
+  ["mmol/L", /^mmol/],
+  ["mg/dL", /^mg/],
+  ["Cel", /^(?:c|celsius|centigrade)$/],
+  ["[degF]", /^(?:f|fahrenheit)$/],
+  ["cm", /^(?:cms?|centimet(?:re|er)s?)$/],
+  ["m", /^(?:m|met(?:re|er)s?)$/],
+  ["ft", /^(?:ft|feet|foot)$/],
+  ["in", /^(?:in|inch(?:es)?)$/],
 ];
 /** The unit some text names, if it is one that this kind of reading can have. */
 export function unitIn(role: ColumnRole, text: string): CsvUnit | undefined {
-  const words = text.toLowerCase().split(/[^\p{L}]+/u);
+  const words = text
+    .toLowerCase()
+    .replace(/º/g, " ")
+    .split(/[^\p{L}]+/u);
   return UNIT_CHOICES[role]?.find((unit) =>
     words.some((word) => UNITS.some(([code, names]) => code === unit && names.test(word))),
   );
@@ -104,8 +147,12 @@ export function guessColumns(
     roles.set(index, role);
     taken.add(role);
   };
+  const measured = new Set(columns.map(({ name }) => measureOf(name)).filter(Boolean)).size;
   for (const { index, name, cells } of columns) {
     const measure = measureOf(name);
+    // A scale's file repeats the height somebody once gave it in every row.
+    if (measure === "height" && measured > 1 && cells.length > 1 && new Set(cells).size === 1)
+      continue;
     const both = cells.filter((cell) => PRESSURE.test(cell)).length;
     // A name is worth more than a cell or two with a slip in it.
     if (measure === "pressure" ? both : measure) give(index, measure as ColumnRole);

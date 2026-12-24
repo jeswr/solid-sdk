@@ -22,6 +22,10 @@ const LABELS: Record<string, string> = {
   sleep: "Sleep",
   systolic: "Systolic blood pressure",
   diastolic: "Diastolic blood pressure",
+  glucose: "Blood glucose",
+  temperature: "Body temperature",
+  oxygen: "Blood oxygen",
+  height: "Height",
 };
 export function ImportView() {
   return (
@@ -102,7 +106,8 @@ function AppleImport() {
       </div>
       <h2>Apple Health</h2>
       <p className="hlt-muted">
-        Import your steps, heart rate, sleep, weight and blood pressure from export.xml.
+        Import your steps, heart rate, sleep, weight, height, blood pressure, blood glucose, blood
+        oxygen and body temperature from export.xml.
       </p>
       <label htmlFor="hlt-apple-file" className="hlt-file-label">
         Choose or drop an XML file

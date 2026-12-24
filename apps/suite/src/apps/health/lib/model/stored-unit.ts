@@ -25,15 +25,28 @@ const CODES = new Map<string, string>(
       ["PER-MIN", "/min"],
       ["NUM", "1"],
       ["UNITLESS", "1"],
+      ["MilliMOL-PER-L", "mmol/L"],
+      ["MilliGM-PER-DeciL", "mg/dL"],
+      ["DEG_C", "Cel"],
+      ["DEG_F", "[degF]"],
+      ["K", "K"],
+      ["PERCENT", "%"],
+      ["CentiM", "cm"],
+      ["M", "m"],
+      ["IN", "[in_i]"],
+      ["FT", "[ft_i]"],
     ] as readonly (readonly [string, string])[]
   ).map(([name, code]) => [`${NS.UNIT}${name}`, code] as const),
 );
-/** Heart rate and steps have one unit each, so nothing is converted. */
-const MEASURES: Partial<Record<MetricKind, Measure>> = {
+/** Heart rate, steps and oxygen have one unit each, so nothing is converted. */
+export const MEASURES: Partial<Record<MetricKind, Measure>> = {
   weight: "mass",
   sleep: "duration",
   systolic: "blood-pressure",
   diastolic: "blood-pressure",
+  glucose: "blood-glucose",
+  temperature: "temperature",
+  height: "length",
 };
 /** UCUM allows a remark in braces, as in "{beats}/min", and "1/min" for "/min". */
 const plain = (code: string) => code.replace(/\{[^{}]*\}/g, "").replace(/^1(?=\/)/, "") || "1";

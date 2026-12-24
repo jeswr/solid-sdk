@@ -11,6 +11,7 @@ import {
   BookOpen,
   BrainCircuit,
   ClipboardList,
+  Droplet,
   Footprints,
   HeartPulse,
   LayoutDashboard,
@@ -19,8 +20,11 @@ import {
   Pill,
   Plus,
   Route,
+  Ruler,
   Scale,
   Syringe,
+  Thermometer,
+  Wind,
 } from "lucide-react";
 import Link from "next/link";
 import { createContext, type ReactNode, useContext, useState } from "react";
@@ -47,6 +51,10 @@ const ICONS: Record<MetricId, typeof Pill> = {
   sleep: Moon,
   weight: Scale,
   "blood-pressure": Activity,
+  glucose: Droplet,
+  temperature: Thermometer,
+  oxygen: Wind,
+  height: Ruler,
 };
 const GROUPS: { label: string; links: readonly NavLink[] }[] = [
   {

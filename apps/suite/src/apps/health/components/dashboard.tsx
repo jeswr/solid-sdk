@@ -14,7 +14,12 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
-import { buildDashboard, type DashboardCard, dashboardRange } from "../lib/data/dashboard";
+import {
+  buildDashboard,
+  cardsToShow,
+  type DashboardCard,
+  dashboardRange,
+} from "../lib/data/dashboard";
 import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
@@ -210,16 +215,23 @@ function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: D
       />
     );
   if (card.id === "blood-pressure") return <PressureBars readings={card.pressure} now={now} />;
-  return <DayLine days={card.id === "weight" ? card.month : card.week} kind={kind} now={now} />;
+  return <DayLine days={card.id === "heartRate" ? card.week : card.month} kind={kind} now={now} />;
 }
+/** A percentage says nothing sensible about a temperature, or about a percentage. */
+const NO_TREND: ReadonlySet<DashboardCard["id"]> = new Set([
+  "blood-pressure",
+  "temperature",
+  "oxygen",
+  "height",
+]);
 function trend(card: DashboardCard) {
-  if (card.id === "weight" || card.id === "blood-pressure") {
+  if (NO_TREND.has(card.id)) return null;
+  if (card.id === "weight" || card.id === "glucose") {
     const { average, previousAverage } = card;
     if (average === null || previousAverage === null) return null;
-    if (card.id === "blood-pressure") return null;
     const difference = Number((average - previousAverage).toFixed(1));
     return difference
-      ? `${chartValueText("weight", Math.abs(difference))} ${difference > 0 ? "higher" : "lower"} than the week before`
+      ? `${chartValueText(card.id, Math.abs(difference))} ${difference > 0 ? "higher" : "lower"} than the week before`
       : "Same as the week before";
   }
   return trendText(card.change);
@@ -362,7 +374,7 @@ export function Dashboard() {
           />
         ) : (
           <div className="hlt-metric-grid">
-            {cards.map((entry) => (
+            {cardsToShow(cards).map((entry) => (
               <TrendCard key={entry.id} card={entry} goals={goals} now={now} />
             ))}
           </div>

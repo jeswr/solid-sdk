@@ -305,7 +305,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                 series={series}
                 unit={unitText(kind)}
                 weekly={weekly}
-                format={(value) => format(value).replace(` ${unitText(kind)}`, "")}
+                format={(value) => format(value).replace(unitText(kind), "").trim()}
               />
             ) : (
               <TrendChart

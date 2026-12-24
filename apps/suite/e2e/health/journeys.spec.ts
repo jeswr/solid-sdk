@@ -509,3 +509,40 @@ test("nothing scrolls sideways at 320 px", async ({ page }) => {
       expect(await days.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   }
 });
+
+test("a blood glucose reading gets a card, a page and a line in the appointment summary", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  // Not everybody measures it, so there is no empty card asking for it.
+  await expect(page.getByTestId("health-card-weight")).toBeVisible();
+  await expect(page.getByTestId("health-card-glucose")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  await sheet.getByLabel("Metric", { exact: true }).selectOption({ label: "Blood glucose" });
+  await sheet.getByLabel("Unit", { exact: true }).selectOption({ label: "mg/dL" });
+  await sheet.getByLabel("Value", { exact: true }).fill("110");
+  await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId("health-card-glucose")).toContainText("6.1 mmol/L");
+  await accessible(page);
+  await page.getByRole("link", { name: "Blood glucose", exact: true }).last().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Blood glucose" })).toBeVisible();
+  await expect(page.locator(".hlt-latest")).toContainText("6.1 mmol/L");
+  await accessible(page);
+  await ready(page, "/health/export", "Export");
+  await expect(page.getByRole("heading", { name: "Other readings", exact: true })).toBeVisible();
+  await noSidewaysScroll(page);
+});
+test("a height is typed in feet and inches", async ({ page }) => {
+  await ready(page, "/health/m/height", "Height");
+  await page.getByRole("button", { name: "Add height", exact: true }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  await sheet.getByLabel("Unit", { exact: true }).selectOption({ label: "feet and inches" });
+  await sheet.getByLabel("Feet", { exact: true }).fill("5");
+  await sheet.getByLabel("Inches", { exact: true }).fill("11");
+  await accessible(page);
+  await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".hlt-latest")).toContainText("180.3 cm");
+});

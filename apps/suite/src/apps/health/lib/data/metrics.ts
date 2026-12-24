@@ -16,12 +16,22 @@ import {
   type Precondition,
   type Range,
 } from "../model";
+import { MEASURES } from "../model/stored-unit";
 import { aggregateObservations } from "../stats";
 import { createBucketer } from "../stats/buckets";
 import { convertUnit } from "../units";
 
 export type HealthStore = ReturnType<typeof createHealthStore>;
-export type MetricId = "steps" | "heartRate" | "sleep" | "weight" | "blood-pressure";
+export type MetricId =
+  | "steps"
+  | "heartRate"
+  | "sleep"
+  | "weight"
+  | "blood-pressure"
+  | "glucose"
+  | "temperature"
+  | "oxygen"
+  | "height";
 export const CATALOGUE = [
   { id: "steps", label: "Steps", unit: "steps", aggregation: "sum", kinds: ["steps"] },
   { id: "heartRate", label: "Heart rate", unit: "bpm", aggregation: "mean", kinds: ["heartRate"] },
@@ -34,6 +44,22 @@ export const CATALOGUE = [
     aggregation: "mean",
     kinds: ["systolic", "diastolic"],
   },
+  {
+    id: "glucose",
+    label: "Blood glucose",
+    unit: "mmol/L",
+    aggregation: "mean",
+    kinds: ["glucose"],
+  },
+  {
+    id: "temperature",
+    label: "Body temperature",
+    unit: "°C",
+    aggregation: "mean",
+    kinds: ["temperature"],
+  },
+  { id: "oxygen", label: "Blood oxygen", unit: "%", aggregation: "mean", kinds: ["oxygen"] },
+  { id: "height", label: "Height", unit: "cm", aggregation: "mean", kinds: ["height"] },
 ] as const;
 export function displayValue(kind: MetricKind, value: number): number {
   return kind === "sleep" ? convertUnit(value, "s", "h", "duration") : value;
@@ -44,12 +70,17 @@ export function formatMetric(kind: MetricKind, value: number): string {
   }).format(displayValue(kind, value));
 }
 export function canonicalValue(kind: MetricKind, value: number, unit: string): number {
-  if (kind === "weight") return convertUnit(value, unit, "kg", "mass");
-  if (kind === "sleep") return convertUnit(value, unit, "s", "duration");
-  if (kind === "systolic" || kind === "diastolic")
-    return convertUnit(value, unit, "mm[Hg]", "blood-pressure");
-  if (unit !== METRICS[kind].unitCode) throw new TypeError("Choose a supported unit");
+  const { unitCode } = METRICS[kind];
+  const measure = MEASURES[kind];
+  if (measure) return convertUnit(value, unit, unitCode, measure);
+  if (unit !== unitCode) throw new TypeError("Choose a supported unit");
   return value;
+}
+/** A stored value in another unit, exactly. */
+export function valueIn(kind: MetricKind, value: number, unit: string): number {
+  const own = METRICS[kind].unitCode;
+  const measure = MEASURES[kind];
+  return measure ? convertUnit(value, own, unit, measure) : value;
 }
 /** Wide limits, in stored units. A reading outside them is more likely a slip than a fact. */
 const USUAL: Record<MetricKind, readonly [number, number]> = {
@@ -59,6 +90,10 @@ const USUAL: Record<MetricKind, readonly [number, number]> = {
   weight: [2, 350],
   systolic: [50, 260],
   diastolic: [25, 180],
+  glucose: [1.5, 35],
+  temperature: [33, 43],
+  oxygen: [60, 100],
+  height: [40, 230],
 };
 export function isUnusual(kind: MetricKind, value: number): boolean {
   const [least, most] = USUAL[kind];

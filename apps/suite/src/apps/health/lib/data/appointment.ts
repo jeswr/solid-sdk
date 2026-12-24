@@ -244,6 +244,26 @@ export function dailySummary(
     overlapping,
   };
 }
+/** Measures that few people take, and each only now and then. */
+const OCCASIONAL = [
+  "glucose",
+  "temperature",
+  "oxygen",
+  "height",
+] as const satisfies readonly MetricKind[];
+export interface OccasionalSummary extends Span {
+  kind: (typeof OCCASIONAL)[number];
+  count: number;
+  last: Measurement;
+}
+export function occasionalSummary(entries: readonly Measurement[]): OccasionalSummary[] {
+  return OCCASIONAL.flatMap((kind) => {
+    const own = entries.filter((entry) => entry.kind === kind);
+    if (!own.length) return [];
+    const last = own.reduce((latest, entry) => (entry.at > latest.at ? entry : latest));
+    return [{ kind, ...span(own.map(({ value }) => value)), count: own.length, last }];
+  });
+}
 export interface SymptomSummary {
   type: string;
   count: number;
@@ -289,6 +309,7 @@ export interface Appointment {
   pressure: PressureSummary | null;
   weight: WeightSummary | null;
   daily: DailySummary[];
+  occasional: OccasionalSummary[];
   /** Readings left out because they are in a unit that Health can't convert. */
   foreign: number;
 }
@@ -317,6 +338,7 @@ export function appointment(records: AppointmentRecords, range: Range, now: Date
     pressure: pressureSummary(entries),
     weight: weightSummary(entries),
     daily: kinds.flatMap((kind) => dailySummary(entries, kind) ?? []),
+    occasional: occasionalSummary(entries),
     foreign: records.foreign.filter(within).length,
   };
 }

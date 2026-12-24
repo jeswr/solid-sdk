@@ -10,7 +10,8 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
 - `HealthDocument`, `parseHealth`, `toTurtle`: mutable typed RDF documents. Turtle writes reject
   named graphs and unsafe IRIs; unknown data, resource identities and literal contents survive.
 - `addMeasurement`, `measurements`, `aggregateMetric`: canonical QUDT/UCUM values for steps,
-  heart rate, sleep duration, weight and systolic/diastolic pressure. Clinical codes use
+  heart rate, sleep duration, weight, systolic/diastolic pressure, blood glucose, body
+  temperature, oxygen saturation and height. Clinical codes use
   `health:CodeableConcept`; effective dates use `time:Instant`. Observation code/time links
   retain RDF terms, including blank nodes; resolution helpers accept terms or IRI strings.
   Dates and shard keys use UTC.

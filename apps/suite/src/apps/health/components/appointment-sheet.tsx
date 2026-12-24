@@ -9,6 +9,7 @@ import {
   EVENING_FROM,
   type MedicineRow,
   NOON,
+  type OccasionalSummary,
   type PressureRow,
   type PressureSummary,
   type Span,
@@ -30,6 +31,7 @@ export const PARTS = [
   ["heartRate", "Heart rate"],
   ["sleep", "Sleep"],
   ["steps", "Steps"],
+  ["occasional", "Blood glucose, temperature, oxygen and height"],
   ["symptoms", "Symptoms from my diary"],
   ["notes", "My notes on medicines, conditions and immunisations"],
 ] as const;
@@ -210,6 +212,28 @@ function Daily({ rows }: { rows: readonly DailySummary[] }) {
     </Block>
   );
 }
+function Occasional({ rows }: { rows: readonly OccasionalSummary[] }) {
+  return (
+    <Block title="Other readings">
+      <Table
+        caption="Averages and ranges of every reading, and the latest one"
+        columns={["Measurement", "Average", "Lowest to highest", "Readings", "Latest"]}
+        rows={rows.map(({ kind, average, least, most, count, last }) => ({
+          key: kind,
+          cells: [
+            CATALOGUE.find(({ id }) => id === kind)?.label,
+            readingText(kind, average),
+            least === most
+              ? readingText(kind, least)
+              : `${readingText(kind, least)} to ${readingText(kind, most)}`,
+            count.toLocaleString(),
+            `${readingText(kind, last.value)} on ${formatDay(last.at)}`,
+          ],
+        }))}
+      />
+    </Block>
+  );
+}
 function Symptoms({ rows }: { rows: readonly SymptomSummary[] }) {
   return (
     <Block title="Symptoms">
@@ -249,6 +273,8 @@ export function emptyParts(
     heartRate: data.daily.some(({ kind }) => kind === "heartRate"),
     sleep: data.daily.some(({ kind }) => kind === "sleep"),
     steps: data.daily.some(({ kind }) => kind === "steps"),
+    // Most people never measure these, so nobody needs telling that they aren't there.
+    occasional: true,
     symptoms: symptoms.length > 0,
     notes: true,
   };
@@ -340,6 +366,9 @@ export function AppointmentSheet({
       {include.has("pressure") && data.pressure && <BloodPressure value={data.pressure} />}
       {include.has("weight") && data.weight && <Weight value={data.weight} />}
       {daily.length > 0 && <Daily rows={daily} />}
+      {include.has("occasional") && data.occasional.length > 0 && (
+        <Occasional rows={data.occasional} />
+      )}
       {data.foreign > 0 && (
         <p>Left out: {plural(data.foreign, "reading")} in a unit that Health doesn't use.</p>
       )}

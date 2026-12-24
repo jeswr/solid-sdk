@@ -52,6 +52,10 @@ const SIMPLE = {
   heartRate: { metric: "heartRate", unit: "/min" },
   steps: { metric: "steps", unit: "{steps}" },
   weight: { metric: "weight", unit: "kg" },
+  glucose: { metric: "bloodGlucose", unit: "mmol/L" },
+  temperature: { metric: "bodyTemperature", unit: "Cel" },
+  oxygen: { metric: "oxygenSaturation", unit: "%" },
+  height: { metric: "height", unit: "cm" },
 } as const;
 
 function schedule(record: ClinicalRecord) {
