@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
+import { durationMilliseconds } from "@jeswr/solid-scheduling/events";
 import { type SuiteToken, tokens } from "@jeswr/suite-ui/tokens";
 import { type MonthCell, monthGrid } from "../lib/layout";
 import type {
@@ -9,8 +11,7 @@ import type {
   Reminder,
   StoredItem,
 } from "../lib/model";
-import { durationMilliseconds } from "../lib/model/validation";
-import type { DueTask } from "./task-due";
+import type { DueTask } from "./due-task";
 
 export const VIEWS = ["month", "week", "day", "agenda"] as const;
 export type CalendarView = (typeof VIEWS)[number];
@@ -260,6 +261,7 @@ export function preferencesKey(webId: string): string {
   return `suite:calendar:${webId}`;
 }
 export function defaultWeekStart(locale?: {
+  region?: string;
   weekInfo?: { firstDay: number };
   getWeekInfo?: () => { firstDay: number };
 }): number {

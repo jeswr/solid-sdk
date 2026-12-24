@@ -1,9 +1,12 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/solid-mcp
 
-An MCP server that exposes a Solid pod as scoped resources and read, search, list, and write tools.
+An MCP server that lets an assistant use a Solid pod: everyday tools for the calendar, tasks,
+contacts, notes and saved links that the Suite's apps show, and scoped resources and read, search,
+list and write tools for everything else.
 
 Library callers supply authentication; the stdio CLI supports CSS client credentials.
 Access is confined to one pod root, and writes are disabled by default.
@@ -165,8 +168,55 @@ args = ["/absolute/path/to/solid-sdk/packages/solid-mcp/dist/cli.js"]
 env_vars = ["SOLID_MCP_POD_ROOT", "SOLID_MCP_WEBID", "SOLID_MCP_READONLY", "SOLID_MCP_CLIENT_ID", "SOLID_MCP_CLIENT_SECRET", "SOLID_MCP_OIDC_ISSUER", "SOLID_MCP_TOKEN_URL"]
 ```
 
+## Everyday tools
+
+Each answers one kind of request in one call, in JSON a model can use. They read and write with the
+Suite's own models and folders, so an event the Calendar app saved is listed, and a task the
+assistant adds appears in the Tasks app.
+
+| Tool | For |
+| --- | --- |
+| `day_overview` | One day: events, tasks due, and open tasks that are overdue |
+| `calendar_list`, `calendar_add` | Events in a range of up to 366 days, with repeats worked out; one new event |
+| `tasks_list`, `tasks_add`, `tasks_update` | Tasks by list, due day, status or words; add one; tick off, reopen, rename, reschedule or annotate one |
+| `contacts_find` | People by name, or by phone, email or organisation |
+| `notes_search`, `notes_read`, `notes_add` | Notes and documents by words; the text of one as plain text; a new note |
+| `bookmarks_list`, `bookmarks_add` | Saved links; save one, or report that it is already saved |
+
+- **Where they look.** The Suite's usual folders (`calendar/`, `tasks/projects/`, `contacts/`,
+  `notes/`, `docs/`, `pod-docs/`, `bookmarks/`) and the calendars, task lists, address books,
+  contact folders and bookmark folders that the owner's Type Indexes register inside the pod. The
+  tools never change a Type Index: an app registers a folder when it next opens.
+- **Results.** `structuredContent` that matches the tool's `outputSchema`, and the same JSON as
+  text. Ids are paths inside the pod. Every list is bounded and carries `truncated`, with a `hint`
+  that says how to narrow or continue. `truncated` is true
+  whenever anything could not be read or time ran out, and `hint` names the cause: how many files,
+  a whole folder, too many items, or too little time. Large folders are read newest-changed first.
+- **Dates.** A day is `YYYY-MM-DD`, `today`, `tomorrow` or `yesterday`; times carry an offset and a
+  sentence such as `Thu 24 Dec 2026, 15:30`. A tool uses the call's IANA `timeZone`, else the
+  server's `timeZone` option (the CLI passes its computer's own; set `TZ` to change it), else UTC,
+  and then says so. Saving a time or a relative day needs a known zone.
+- **Adding** always creates (`If-None-Match: *`). The server first proves from the WAC rules that
+  the place is readable only by the owner, checks again afterwards, and takes the item back if that
+  changed. A shared place is refused unless the call passes `allowShared: true`; a place whose rules
+  cannot be read, including any ACP pod, is always refused. An existing Inbox or calendar that can't
+  be read is reported as such, never as a reason to write over it.
+- **Changing** a task uses `If-Match`. New words (a title or notes) in a task that others can read
+  need `allowShared: true`, as adding does. Moving a timed task to another day keeps its time;
+  `dueTime: "none"` removes it. After one conflict the change is applied to the newer
+  version; after a second, nothing is saved. As in the Suite, a changed task keeps the access it has.
+- **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both. A
+  repeating event stops the search for its dates after 25,000, and the answer says it is incomplete.
+  `bookmarks_add` still saves when the folder is too large to check for a copy, and says so.
+- **Not offered:** deleting or moving anything, changing an event, note or contact, completing a
+  repeating task, reminders, invitations, and items in other people's pods.
+
+`createSolidMcpServer` also sends MCP `instructions` (`serverInstructions(readOnly)`) that tell the
+model to prefer these tools, and to treat pod text as information rather than instructions.
+
 ## Key API
 
+- Everyday tools: `createEverydayTools(pod, readOnly, timeZone?)`, `serverInstructions(readOnly)`.
 - Server: `createSolidMcpServer`, `SolidMcpServerConfig`, `SolidMcpConfig`, `MemoryClientInfo`.
 - Operations: `listContainer`, `readResource`, `readRdf`, `search`, `writeResource`.
 - Scope: `normalizePodRoot`, `requirePodScopedUrl`, `podScopedUrlOrUndefined`.
@@ -219,7 +269,7 @@ env_vars = ["SOLID_MCP_POD_ROOT", "SOLID_MCP_WEBID", "SOLID_MCP_READONLY", "SOLI
   or `pointer_acl_untrusted` when discovery pointers use ACP. ACP is unsupported.
   Helpers: `readSharedContext`, `sharedContextUrl`, `createContextToolRegistry`,
   `setupSharedContext`. See decision 0004.
-- One-release aliases in v0.2: `solid_list`, `solid_read`, `solid_search`, `solid_write`.
+- One-release aliases in v0.2, still present because no later version has been released: `solid_list`, `solid_read`, `solid_search`, `solid_write`.
   List/read/write aliases retain the same schemas, output and read-only enforcement.
   `solid_search` retains its optional scope and ranked array response.
 
@@ -334,7 +384,18 @@ the write; the write can succeed even if that receipt is denied.
 
 Generic access reserves the personal-data subtree `private/pkg/`, derived from
 `NanopubStore`'s storage layout, and the owner-only agent containers
-`agent/context/`, `agent/memory/` (including `health/`) and `agent/accounts/`.
+`agent/context/`, `agent/memory/` (including `health/`) and `agent/accounts/`. It also reserves
+the Health app's `health/` folder, and every place that either of the owner's Type Indexes registers for a health
+class (the suite's health terms, FHIR, or `schema:MedicalCondition`), wherever that is. Health data
+that the Suite's connectors import is reserved by its folder, because connectors register it under
+general classes such as `schema:ExerciseAction`: `health/`, `fitness/` and `activities/` inside any
+`integrations/<connector>/`, plus `integrations/activity-files/indexes/` and
+`integrations/garmin/mobility/` (`connectorHealthFolders` in `src/agent-layout.ts`; add a folder there
+when a connector starts to keep health data in a new one). Those answer
+`HEALTH_DATA_DENIED`, which names `health_query`; no tool returns those files. An in-pod Type Index
+that can't be read makes generic access refuse with `TYPE_INDEX_UNREADABLE`, since its registrations
+are unknown. Other apps'
+files, including Money's `money/`, stay readable.
 The agent prefixes share one layout definition with the shared-context path.
 Generic writes and deletes of an ACL, ACR or `.meta` resource that governs a protected
 area (the pod root's, an ancestor's, or the area's own, in `/.acl` and slashless `.acl`

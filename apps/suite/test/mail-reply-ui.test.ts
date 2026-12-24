@@ -11,6 +11,7 @@ import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
+  session: { mode: "demo" },
   router: { push: vi.fn(), replace: vi.fn() },
   invalidate: vi.fn(),
   toast: vi.fn(),
@@ -28,7 +29,8 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMail: () => ({
     client,
     account: "other",
-    session: { mode: "demo" },
+    settledAccount: () => Promise.resolve("other"),
+    session: mocks.session,
     invalidate: mocks.invalidate,
   }),
 }));
@@ -100,12 +102,12 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string
 
 it("links Reply, Reply all and Forward to a prefilled compose", async () => {
   expect(replyHref(first, "all")).toBe(`/mail/compose?reply=${encodeRef(first)}&mode=all`);
-  const many = await mount(h(ReplyActions, { iri: first, others: 2 }));
+  const many = await mount(h(ReplyActions, { iri: first, others: 2, details: null }));
   const links = [...many.host.querySelectorAll("a")].map((a) => a.textContent);
   expect(links).toEqual(["Reply", "Reply all", "Forward"]);
   expect(many.host.querySelector("nav")?.getAttribute("aria-label")).toBe("Answer this message");
   await many.unmount();
-  const one = await mount(h(ReplyActions, { iri: first, others: 1 }));
+  const one = await mount(h(ReplyActions, { iri: first, others: 1, details: null }));
   expect([...one.host.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
     "Reply",
     "Forward",
@@ -310,10 +312,13 @@ it("suggests people from recent mail and completes the typed address by keyboard
 });
 
 it("moves through suggestions with the arrows and accepts a click", async () => {
-  const people = [
-    { email: "ann@example.org", frequency: 3, lastUsed: 2 },
-    { email: "amy@example.org", name: "Amy", frequency: 1, lastUsed: 1 },
-  ];
+  const people = {
+    contacts: [],
+    recent: [
+      { email: "ann@example.org", frequency: 3, lastUsed: 2 },
+      { email: "amy@example.org", name: "Amy", frequency: 1, lastUsed: 1 },
+    ],
+  };
   let value = "";
   const change = vi.fn((next: string) => {
     value = next;
@@ -357,9 +362,10 @@ it("moves through suggestions with the arrows and accepts a click", async () => 
 it("finds the address being typed and tolerates text the address library refuses", () => {
   expect(currentToken('"Vale, Mira" <m@x.org>; ne')).toEqual({ start: 23, query: "ne" });
   expect(currentToken("a@x.org,\nb")).toEqual({ start: 9, query: "b" });
-  expect(suggestionsFor("", [{ email: "a@x.org", frequency: 1, lastUsed: 1 }])).toEqual([]);
-  expect(suggestionsFor("a\u0007", [{ email: "a@x.org", frequency: 1, lastUsed: 1 }])).toEqual([]);
-  expect(suggestionsFor("a", null as never)).toEqual([]);
+  const people = { contacts: [], recent: [{ email: "a@x.org", frequency: 1, lastUsed: 1 }] };
+  expect(suggestionsFor("", people)).toEqual([]);
+  expect(suggestionsFor("a\u0007", people)).toEqual([]);
+  expect(suggestionsFor("a", { contacts: null as never, recent: [] })).toEqual([]);
 });
 
 it("attaches files to a new message by saving it as a draft, and removes them", async () => {
@@ -443,7 +449,10 @@ it("explains a reply that couldn't load and notes a file left behind on removal"
 });
 
 it("does not accept a suggestion while the field is read-only", async () => {
-  const people = [{ email: "ann@example.org", frequency: 1, lastUsed: 1 }];
+  const people = {
+    contacts: [{ email: "ann@example.org", name: "Ann" }],
+    recent: [],
+  };
   let value = "";
   const change = vi.fn((next: string) => {
     value = next;

@@ -18,12 +18,14 @@ import { requireContainerCreationBody } from "./container-mutation.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
 import {
   contextTypeIndex,
+  NONE_REGISTERED,
   noteRegistrationWrite,
   ProfileUnavailableError,
-  registeredContextCandidates,
+  registeredCandidates,
   registrationWriteCount,
   SHARED_CONTEXT_PATH,
 } from "./context-discovery.js";
+import { EverydayToolError } from "./everyday/error.js";
 import {
   AUXILIARY_MUTATION_DENIED,
   MUTATION_DISCOVERY_UNAVAILABLE,
@@ -35,11 +37,14 @@ import {
 } from "./generic-mutation.js";
 import {
   governingAuxiliaries,
+  HEALTH_DATA_DENIED,
   PERSONAL_DATA_DENIED,
   requireAuxiliaryMutationAccess,
   requireContextMutationAccess,
-  requireContextReadAccess,
   requireGenericPodAccess,
+  requireRegisteredReadAccess,
+  TYPE_INDEX_UNREADABLE,
+  type WithheldPlaces,
 } from "./personal-data.js";
 import type { PodChild, SearchMatch } from "./pod.js";
 import {
@@ -178,7 +183,7 @@ export class PodOutput {
           const identity = this.containerIdentity(dataset);
           if (identity) this.target(identity);
         } catch (error) {
-          if (error instanceof Error && error.message === PERSONAL_DATA_DENIED) throw error;
+          if (isWithheld(error)) throw error;
           // Parsing/output paths own malformed/oversized RDF. A successful raw
           // read can still authorize a filename, as with other non-RDF data.
         }
@@ -218,12 +223,15 @@ export class PodOutput {
   async children(url: string): Promise<PodChild[]> {
     return withPodReadLimits(async () => {
       const target = this.target(url);
+      // Names alone can disclose what a registered place holds, so check before listing it.
+      const places = this.personal ? NONE_REGISTERED : await withheldPlaces(this.pod);
+      requireRegisteredReadAccess(target, places);
       if (!this.authorized.has(documentUrl(target)))
         await this.read(target, { accept: CONTAINER_ACCEPT });
       const children: PodChild[] = [];
       for (const entry of await this.candidates(target)) {
         const scoped = podScopedUrlOrUndefined({ podRoot: this.pod.root }, entry.url);
-        if (!scoped || !(await this.allows(scoped))) continue;
+        if (!scoped || withheld(scoped, places) || !(await this.allows(scoped))) continue;
         children.push({
           url: scoped,
           name: entry.name ?? resourceTitle(scoped),
@@ -300,6 +308,26 @@ export class PodOutput {
     }
   }
 
+  /** Registered health data, and the indexes registering it, can't be changed; returns the places. */
+  private async healthMutation(url: string): Promise<readonly string[]> {
+    if (!this.contextGuard) return [];
+    let places: WithheldPlaces;
+    try {
+      places = await withheldPlaces(this.pod);
+    } catch {
+      // As for the shared context: replacing anything still needs a version from a read, and
+      // reads refuse while the registrations are unknown.
+      return [];
+    }
+    requireContextMutationAccess(this.pod, url, places.healthIndexes);
+    try {
+      requireContextMutationAccess(this.pod, url, places.health);
+    } catch {
+      throw new Error(HEALTH_DATA_DENIED);
+    }
+    return places.health;
+  }
+
   async write(url: string, body: Uint8Array, contentType: string, cond: PodConditions) {
     return this.mutate(url, async (target) => {
       if (!this.personal) {
@@ -333,11 +361,12 @@ export class PodOutput {
     if (this.personal) return this.operation(() => operation(target));
     // Generic mutations must not touch the discovered shared context or its ACL.
     await this.contextMutation(target);
+    const health = await this.healthMutation(target);
     let auxiliaries: ReadonlySet<string>;
     try {
       // Discovery inspects protected metadata internally, without disclosing its contents.
       auxiliaries = await withPodReadLimits(() =>
-        withPodDataAccess(this.pod, true, () => governingAuxiliaries(this.pod)),
+        withPodDataAccess(this.pod, true, () => governingAuxiliaries(this.pod, health)),
       );
     } catch {
       throw new Error(PERSONAL_DATA_DENIED);
@@ -459,22 +488,19 @@ export class PodOutput {
 }
 
 /**
- * Every document the owner's private Type Index registers as the shared context, wherever it
- * lives. The conventional `agent/context/` path is reserved by every generic operation; a
+ * Every document the owner's private Type Index registers as the shared context, and every place
+ * any of their Type Indexes registers for health data, wherever they live. The conventional `agent/context/` path is reserved by every generic operation; a
  * registration elsewhere must not let generic reads bypass context_read's ACL checks and
  * redaction (sst-ofi). Withholding fails closed: it does not depend on strict discovery, which
  * refuses ambiguous, container, malformed or outside-pod registrations and untrusted pointer
  * ACLs, but reads the private Type Index permissively and withholds every instance any
  * SharedContext registration names. When a preferences or private-index document the profile
- * names cannot be read (other than 404/410), this throws the fixed personal-data diagnostic so
+ * names cannot be read (other than 404/410), this throws a fixed diagnostic of its own so
  * the caller refuses. Without an owner WebID, or when the profile itself cannot be read, there is
  * no private Type Index to consult and nothing is withheld beyond the reserved path.
  */
-export async function registeredContextUrls(
-  pod: PodPort,
-  session: object = pod,
-): Promise<readonly string[]> {
-  if (!pod.webId) return [];
+export async function withheldPlaces(pod: PodPort, session: object = pod): Promise<WithheldPlaces> {
+  if (!pod.webId) return NONE_REGISTERED;
   const cached = contextDiscoveryCache.get(session);
   const now = Date.now();
   if (
@@ -485,20 +511,26 @@ export async function registeredContextUrls(
     now >= cached.at &&
     now - cached.at < CONTEXT_DISCOVERY_TTL_MS
   )
-    return cached.urls;
+    return cached.places;
   contextDiscoveryCache.delete(session);
   const writes = registrationWriteCount();
-  let urls: readonly string[];
+  let places: WithheldPlaces;
   try {
-    urls = Object.freeze(await withPodReadLimits(() => registeredContextCandidates(pod)));
+    places = Object.freeze(await withPodReadLimits(() => registeredCandidates(pod)));
   } catch (error) {
-    if (error instanceof ProfileUnavailableError) return [];
-    throw new Error(PERSONAL_DATA_DENIED);
+    if (error instanceof ProfileUnavailableError) return NONE_REGISTERED;
+    throw new Error(TYPE_INDEX_UNREADABLE);
   }
   // A write that landed during discovery may have changed the index after it was read.
   if (writes === registrationWriteCount())
-    contextDiscoveryCache.set(session, { root: pod.root, webId: pod.webId, at: now, writes, urls });
-  return urls;
+    contextDiscoveryCache.set(session, {
+      root: pod.root,
+      webId: pod.webId,
+      at: now,
+      writes,
+      places,
+    });
+  return places;
 }
 
 /**
@@ -512,17 +544,30 @@ export async function registeredContextUrls(
 export const CONTEXT_DISCOVERY_TTL_MS = 10_000;
 const contextDiscoveryCache = new WeakMap<
   object,
-  { root: string; webId: string; at: number; writes: number; urls: readonly string[] }
+  { root: string; webId: string; at: number; writes: number; places: WithheldPlaces }
 >();
 
-/** Refuse generic disclosure of a registered shared context (request or final URL). */
-export async function withholdRegisteredContext(
+const isWithheld = (error: unknown) =>
+  error instanceof Error && [PERSONAL_DATA_DENIED, HEALTH_DATA_DENIED].includes(error.message);
+function withheld(url: string, places: WithheldPlaces): boolean {
+  try {
+    requireRegisteredReadAccess(url, places);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Refuse generic disclosure of a registered place (request or final URL). */
+export async function withholdRegistered(
   pod: PodPort,
   urls: readonly (string | undefined)[],
   session: object = pod,
 ): Promise<void> {
-  const contexts = await registeredContextUrls(pod, session);
-  for (const url of urls) if (url !== undefined) requireContextReadAccess(url, contexts);
+  // What the address alone rules out is refused before anything is requested.
+  for (const url of urls) if (url !== undefined) requireGenericPodAccess(pod, url);
+  const places = await withheldPlaces(pod, session);
+  for (const url of urls) if (url !== undefined) requireRegisteredReadAccess(url, places);
 }
 
 /** Fixed setup diagnostics. They name configuration and fixed pod paths, never values. */
@@ -553,12 +598,15 @@ function chatRepairPendingMessage(error: unknown): string | undefined {
 
 /** Public diagnostics are fixed strings: backend errors may contain rejected values. */
 export function podOutputError(error: unknown): Error {
+  // Composed for the assistant by the everyday tools, never from a backend error.
+  if (error instanceof EverydayToolError) return error;
   const repair = chatRepairPendingMessage(error);
   if (repair) return new Error(repair);
   const message = error instanceof Error ? error.message : String(error);
   if ([CLIENT_IRI_REQUIRED, POLICY_MISSING, CHAT_ACP_UNSUPPORTED].includes(message))
     return new Error(message);
-  if (message === PERSONAL_DATA_DENIED) return new Error(message);
+  if ([PERSONAL_DATA_DENIED, HEALTH_DATA_DENIED, TYPE_INDEX_UNREADABLE].includes(message))
+    return new Error(message);
   if (message === "Audit protection unavailable") return new Error(message);
   if (message === "Memory protection unavailable") return new Error(message);
   if (message === "Chat protection unavailable") return new Error(message);

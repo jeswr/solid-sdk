@@ -10,6 +10,7 @@ import { MailboxDataset, MailStore, serialiseToTurtle } from "../src/apps/mail/l
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
 import { mailboxChunks } from "./fixtures/mail-mbox";
+import { inArchive } from "./mail/helpers";
 
 const account = "imported";
 
@@ -64,7 +65,7 @@ it("archives into one set of folders and writes the Inbox where it already is", 
   const [row] = (await client.threads(account, folder("inbox"))).items;
   const thread = await client.thread(row?.iri as string);
   const iris = thread.messages.map((message) => message.iri);
-  expect((await client.archive(iris)).failed).toEqual([]);
+  expect((await client.file(inArchive(iris))).failed).toEqual([]);
   const folders = await client.folders(account);
   expect(folders.filter((entry) => entry.key === "inbox")).toHaveLength(1);
   expect(folders.find((entry) => entry.key === "inbox")?.total).toBe(12 - iris.length);
@@ -96,7 +97,7 @@ it("does not start a second Inbox when the folders cannot be listed", async () =
   const healthy = new MailClient(pod.fetch, DEMO_ROOT);
   const [row] = (await healthy.threads(account, folder("inbox"))).items;
   const iris = (await healthy.thread(row?.iri as string)).messages.map((message) => message.iri);
-  expect((await failing.archive(iris)).done).toEqual([]);
+  expect((await failing.file(inArchive(iris))).done).toEqual([]);
   const after = await new MailClient(pod.fetch, DEMO_ROOT).folders(account);
   expect(after.find((entry) => entry.key === "inbox")?.total).toBe(12);
 });
@@ -123,7 +124,7 @@ it("joins an Inbox kept under both names, and stays joined", async () => {
   const inboxOf = async (reader: MailClient) =>
     (await reader.folders(account)).filter((entry) => entry.key === "inbox");
   expect(await inboxOf(client)).toMatchObject([{ total: 12, title: "Inbox" }]);
-  expect((await client.archive(iris)).failed).toEqual([]);
+  expect((await client.file(inArchive(iris))).failed).toEqual([]);
   expect((await pod.fetch(older)).status).toBe(404);
   expect(await inboxOf(new MailClient(pod.fetch, DEMO_ROOT))).toMatchObject([
     { total: 12 - iris.length },

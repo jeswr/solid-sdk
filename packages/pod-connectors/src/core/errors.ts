@@ -96,6 +96,18 @@ export class PrivateDestinationError extends IntegrationSyncError {
   }
 }
 
+// AUTHORED-BY Claude Opus 5.6
+/** Sample data was asked for where a person's own data is stored. Nothing was written. */
+export class SampleRefusedError extends IntegrationSyncError {
+  constructor(adapterId: string) {
+    super(
+      adapterId,
+      "You already have your own data from this service, so sample data wasn't added. Nothing was changed.",
+    );
+    this.name = "SampleRefusedError";
+  }
+}
+
 // AUTHORED-BY Claude Opus 5.5
 /** The Pod cannot support a safe conditional update (no strong ETag); retrying cannot help. */
 export class PreconditionUnsupportedError extends IntegrationSyncError {

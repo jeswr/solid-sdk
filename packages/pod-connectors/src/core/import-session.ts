@@ -4,12 +4,13 @@
 
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore } from "@rdfjs/types";
-import { DataFactory } from "n3";
+import { DataFactory, type Store } from "n3";
 import { canonicalizeJeswrDataset } from "./canonical-vocab.js";
 import {
   IntegrationSyncError,
   PreconditionUnsupportedError,
   type PrivateDestinationError,
+  SampleRefusedError,
 } from "./errors.js";
 import { copyDataset, mergeItems } from "./incremental.js";
 import { registrationsFor } from "./pod-writer.js";
@@ -20,6 +21,16 @@ import {
   requiresPrivateDestination,
 } from "./pod-writer-policy.js";
 import { PROV, Provenance } from "./provenance.js";
+import {
+  keepStored,
+  type ReplacementChoice,
+  type ReplacementLoss,
+  replacementLoss,
+  sampleQuestion,
+  solelySample,
+  splitSample,
+  storedDetails,
+} from "./stored-records.js";
 import type {
   BinaryDoc,
   ConnectorRunCounts,
@@ -43,7 +54,33 @@ const active = new Set<string>();
 /** Run provenance is a bounded summary; documents retain every item origin. */
 export const MAX_RUN_SOURCES = 1_000;
 
-export interface ImportSessionOptions extends ConnectorStateOptions {
+/** How a host protects records that earlier runs or a person stored. */
+export interface StoredRecordOptions {
+  /**
+   * Asked before a document is written without some of the records it holds. `"keep"` writes the
+   * new copy beside them and settles the rest of the run; `"replace"` drops them from this
+   * document only; a rejection stops the run before the write. With this set the run also never
+   * deletes a document that holds records, and keeps details no new record supplies.
+   *
+   * Also asked, with `loss.sample` set, before a real run reads a document that holds only sample
+   * data which `isUntouchedSample` does not know: once for the whole run. Sample items never
+   * count as records that would go.
+   */
+  readonly onReplace?: (loss: ReplacementLoss) => Promise<ReplacementChoice>;
+  /**
+   * Whether the host knows this exact version as one its own demo run wrote. A real import then
+   * starts from an empty document, so sample items never mix with real ones.
+   */
+  readonly isUntouchedSample?: (url: string, etag: string | null) => boolean;
+  /**
+   * Demo runs only: throw `SampleRefusedError` before the first write when a document the run
+   * would write or delete holds anything but sample data. Every host that offers sample data to
+   * people must set it; without it a demo run overwrites real records like any other run.
+   */
+  readonly refuseRealData?: boolean;
+}
+
+export interface ImportSessionOptions extends ConnectorStateOptions, StoredRecordOptions {
   readonly signal?: AbortSignal;
   /** Lower the run provenance source ceiling; includes the connector source, minimum 1. */
   readonly maxRunSources?: number;
@@ -152,6 +189,24 @@ export function createImportSession(
     });
     options.signal?.throwIfAborted();
   }
+  /** One answer about examples that somebody may have edited, for the whole run. */
+  let sampleChoice: Promise<ReplacementChoice> | undefined;
+  /** What a real run starts from: never sample data that nobody was asked about. */
+  async function withoutSample(
+    url: string,
+    dataset: DatasetCore,
+    etag: string | null,
+  ): Promise<DatasetCore> {
+    if (attribution || !solelySample(url, connectorRoot, dataset)) return dataset;
+    const { items } = splitSample(url, connectorRoot, dataset);
+    if (!items.size) return dataset;
+    if (options.isUntouchedSample?.(url, etag)) return copyDataset();
+    if (!options.onReplace) return dataset;
+    sampleChoice ??= options.onReplace(sampleQuestion(url, dataset, items));
+    const choice = await sampleChoice;
+    options.signal?.throwIfAborted();
+    return choice === "replace" ? copyDataset() : dataset;
+  }
   const changes = new Map<string, "created" | "updated" | "unchanged">();
   const changesCount = { created: 0, updated: 0, unchanged: 0 };
   const tracking = options.trackChanges === true || options.onRunCounts !== undefined;
@@ -179,12 +234,15 @@ export function createImportSession(
     retainPrecondition = true,
     inspect?: (dataset: DatasetCore) => void,
   ) {
-    const stored = await writer.read(slug);
+    let stored = await writer.read(slug);
+    const url = writer.resolve(slug);
+    if (stored)
+      stored = { ...stored, dataset: await withoutSample(url, stored.dataset, stored.etag) };
     if (stored) inspect?.(stored.dataset);
     const existing = stored
       ? { ...stored, dataset: canonicalizeJeswrDataset(stored.dataset) }
       : undefined;
-    if (retainPrecondition) reads.set(writer.resolve(slug), existing);
+    if (retainPrecondition) reads.set(url, existing);
     return existing ? { ...existing, dataset: copyDataset(existing.dataset) } : undefined;
   }
   async function read(
@@ -192,6 +250,38 @@ export function createImportSession(
     inspect?: (dataset: DatasetCore) => void,
   ): Promise<DatasetCore | undefined> {
     return (await readResource(slug, true, inspect))?.dataset;
+  }
+  const refusesRealData = attribution !== undefined && options.refuseRealData === true;
+  function refuseRealData(url: string, stored: DatasetCore | undefined): void {
+    if (refusesRealData && stored && !solelySample(url, connectorRoot, stored))
+      throw new SampleRefusedError(id);
+  }
+  /** Whether deleting a resource would lose anything. A stored file is not RDF: reading fails. */
+  async function holdsData(slug: string, known: { dataset: DatasetCore } | undefined) {
+    try {
+      const stored = known ?? (await writer.read(slug));
+      return !!stored?.dataset.size;
+    } catch {
+      return true;
+    }
+  }
+  let keepAll = false;
+  /** Settle what happens to stored records the new copy lacks. */
+  async function protect(
+    doc: NormalisedDoc,
+    url: string,
+    previous: DatasetCore,
+    dataset: Store,
+  ): Promise<Store> {
+    const details = storedDetails(previous, dataset, url, connectorRoot);
+    const loss = replacementLoss(doc, url, connectorRoot, previous, dataset);
+    if (loss && loss !== "parts" && !keepAll)
+      keepAll = (await options.onReplace?.(loss)) !== "replace";
+    options.signal?.throwIfAborted();
+    const keep = loss === "parts" || (loss !== undefined && keepAll);
+    const result = keep ? keepStored(previous, dataset, doc.superseded) : dataset;
+    for (const quad of details) result.add(quad);
+    return result;
   }
   function releaseRead(slug: string): void {
     reads.delete(writer.resolve(slug));
@@ -238,7 +328,15 @@ export function createImportSession(
         itemCount++;
     }
     // Only adapter-supplied subjects replace existing descriptions; provenance adds the URL.
-    const dataset = doc.writeMode === "merge" ? mergeItems(previous?.dataset, incoming) : incoming;
+    let dataset = doc.writeMode === "merge" ? mergeItems(previous?.dataset, incoming) : incoming;
+    refuseRealData(url, previous?.dataset);
+    if (options.onReplace && previous && !attribution) {
+      const { rest, sample } = splitSample(url, connectorRoot, previous.dataset);
+      if (!doc.recomputed) dataset = await protect(doc, url, rest, dataset);
+      // Examples that are still here were kept on purpose, or were mixed in before; they are the
+      // person's to remove, and no reason to ask whether real records may go.
+      if (sample.size) dataset = keepStored(sample, dataset, doc.superseded);
+    }
     const fallback = safeIri(input.sourceUrl) ?? source;
     const document = new Provenance(url, dataset, DataFactory);
     document.derivedFrom.add(fallback);
@@ -325,7 +423,7 @@ export function createImportSession(
     const { etag: _writeEtag, ...reported } = registered;
     if (index === -1) written.push(reported);
     else written[index] = reported;
-    writer.onWriteAccepted?.(result.url, output);
+    writer.onWriteAccepted?.(result.url, output, writeEtag ?? result.etag);
     return result;
   }
   /** Binary resources carry no RDF; their metadata documents link to them. */
@@ -346,12 +444,21 @@ export function createImportSession(
       await confirmWrittenDestination(slug, url, writeCreated === true, writeEtag);
     return result;
   }
-  async function remove(slug: string): Promise<void> {
+  async function remove(
+    slug: string,
+    { superseded = false }: { readonly superseded?: boolean } = {},
+  ): Promise<void> {
     if (!writer.remove) throw new IntegrationSyncError(id, "This host cannot delete resources.");
     const url = writer.resolve(slug);
     if (url.split(/[?#]/, 1)[0] === writer.resolve(RUNS))
       throw new Error("Reserved connector provenance slug.");
+    if (refusesRealData && !reads.has(url)) await read(slug);
     const previous = reads.get(url);
+    refuseRealData(url, previous?.dataset);
+    if (options.onReplace && !superseded && (await holdsData(slug, previous))) {
+      reads.delete(url);
+      return;
+    }
     reads.delete(url);
     if (privacyRefused) throw await privacyRefused;
     await writer.remove(slug, previous?.etag ? { ifMatch: previous.etag } : undefined, ...guards);

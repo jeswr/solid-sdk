@@ -551,12 +551,48 @@ importers:
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../packages/fetch-rdf
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../../packages/guarded-fetch
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../../packages/pod-access
+      '@jeswr/pod-auth':
+        specifier: workspace:*
+        version: link:../../packages/pod-auth
+      '@jeswr/rdf-serialize':
+        specifier: workspace:*
+        version: link:../../packages/rdf-serialize
+      '@jeswr/solid-bookmark':
+        specifier: workspace:*
+        version: link:../../packages/solid-bookmark
+      '@jeswr/solid-docs':
+        specifier: workspace:*
+        version: link:../../packages/solid-docs
       '@jeswr/solid-elements':
         specifier: workspace:*
         version: link:../../packages/solid-elements
+      '@jeswr/solid-recipe':
+        specifier: workspace:*
+        version: link:../../packages/solid-recipe
+      '@jeswr/solid-scheduling':
+        specifier: workspace:*
+        version: link:../../packages/solid-scheduling
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
+      '@jeswr/suite-sdk':
+        specifier: workspace:*
+        version: link:../../packages/suite-sdk
+      '@jeswr/suite-ui':
+        specifier: workspace:*
+        version: link:../../packages/suite-ui
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../../packages/suite-vocab
       '@rdfjs/wrapper':
-        specifier: ^0.32.0
-        version: 0.32.0
+        specifier: ^0.34.0
+        version: 0.34.0
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
@@ -824,6 +860,42 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/ldp-container':
+        specifier: workspace:*
+        version: link:../../packages/ldp-container
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../../packages/pod-access
+      '@jeswr/rdf-serialize':
+        specifier: workspace:*
+        version: link:../../packages/rdf-serialize
+      '@jeswr/solid-bookmark':
+        specifier: workspace:*
+        version: link:../../packages/solid-bookmark
+      '@jeswr/solid-docs':
+        specifier: workspace:*
+        version: link:../../packages/solid-docs
+      '@jeswr/solid-scheduling':
+        specifier: workspace:*
+        version: link:../../packages/solid-scheduling
+      '@jeswr/solid-task-model':
+        specifier: workspace:*
+        version: link:../../packages/solid-task-model
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
+      '@jeswr/suite-groups':
+        specifier: workspace:*
+        version: link:../../packages/suite-groups
+      '@jeswr/suite-sdk':
+        specifier: workspace:*
+        version: link:../../packages/suite-sdk
+      '@jeswr/suite-ui':
+        specifier: workspace:*
+        version: link:../../packages/suite-ui
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../../packages/suite-vocab
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
         version: 1.32.2(zod@4.6.6)
@@ -6220,15 +6292,27 @@ importers:
       '@jeswr/rdf-serialize':
         specifier: workspace:*
         version: link:../rdf-serialize
+      '@jeswr/solid-bookmark':
+        specifier: workspace:*
+        version: link:../solid-bookmark
       '@jeswr/solid-chat-interop':
         specifier: workspace:*
         version: link:../solid-chat-interop
+      '@jeswr/solid-docs':
+        specifier: workspace:*
+        version: link:../solid-docs
       '@jeswr/solid-dpop':
         specifier: workspace:*
         version: link:../solid-dpop
       '@jeswr/solid-memory':
         specifier: workspace:*
         version: link:../solid-memory
+      '@jeswr/solid-scheduling':
+        specifier: workspace:*
+        version: link:../solid-scheduling
+      '@jeswr/solid-task-model':
+        specifier: workspace:*
+        version: link:../solid-task-model
       '@jeswr/storage-capabilities':
         specifier: workspace:*
         version: link:../storage-capabilities
@@ -6772,15 +6856,24 @@ importers:
       '@jeswr/model-runtime':
         specifier: workspace:*
         version: link:../model-runtime
+      '@jeswr/rdf-serialize':
+        specifier: workspace:*
+        version: link:../rdf-serialize
       '@jeswr/solid-task-model':
         specifier: workspace:*
         version: link:../solid-task-model
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../suite-vocab
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
+      rrule:
+        specifier: 2.8.1
+        version: 2.8.1
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.0.0
@@ -12736,10 +12829,6 @@ packages:
 
   '@rdfjs/types@2.0.1':
     resolution: {integrity: sha512-uyAzpugX7KekAXAHq26m3JlUIZJOC0uSBhpnefGV5i15bevDyyejoB7I+9MKeUrzXD8OOUI3+4FeV1wwQr5ihA==}
-
-  '@rdfjs/wrapper@0.32.0':
-    resolution: {integrity: sha512-xJdRz/Jk11S9xlqRRBkLWxIxWUuIQqy/BeNvp94m34m1DTEwYMa+wHdznPTEvDEHXRGSFOs1guZ1Z0swW+axcg==}
-    engines: {node: '>=24.0.0'}
 
   '@rdfjs/wrapper@0.34.0':
     resolution: {integrity: sha512-psGw4IAH0E27P7Nlro0SzjqPJJ+aE3MkYKWfNbBk+vwT2Zt+gJJyuznuYg54peZs4rAF9FLoqCe4JdvQNDTzMw==}
@@ -29361,8 +29450,6 @@ snapshots:
   '@rdfjs/types@2.0.1':
     dependencies:
       '@types/node': 22.19.21
-
-  '@rdfjs/wrapper@0.32.0': {}
 
   '@rdfjs/wrapper@0.34.0': {}
 

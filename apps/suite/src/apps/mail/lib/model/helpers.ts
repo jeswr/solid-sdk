@@ -21,6 +21,16 @@ export function hasStoredValue(
       .size > 0
   );
 }
+/**
+ * Whether a message shows in a folder: mail in Trash or Spam shows only there, whatever else it is
+ * filed under, so its labels and Sent are still in place when it is put back.
+ */
+function shownIn(folder: string): (message: Message) => boolean {
+  const container = folder.slice(0, folder.lastIndexOf("/") + 1);
+  const away = ["trash", "spam"].map((key) => `${container}system%3A${key}.ttl#it`);
+  if (away.includes(folder)) return () => true;
+  return (message) => !away.some((iri) => message.folderIris.has(iri));
+}
 /** Counts describe the loaded snapshot; dangling membership is counted but not assumed unread. */
 export function folderCounts(mailbox: MailboxDataset) {
   const index = threadIndex(mailbox);
@@ -34,7 +44,13 @@ export function folderCounts(mailbox: MailboxDataset) {
     index.rows.filter((row) => row.messages.some((m) => !m.isRead)).map((row) => row.id),
   );
   return [...mailbox.folders].map((folder) => {
-    const members = new Set([...folder.messageIris, ...(memberships.get(folder.value) ?? [])]);
+    const shown = shownIn(folder.value);
+    const members = new Set(
+      [...folder.messageIris, ...(memberships.get(folder.value) ?? [])].filter((iri) => {
+        const message = index.messages.get(iri);
+        return !message || shown(message);
+      }),
+    );
     const unreadThreads = new Set<string>();
     let unread = 0;
     for (const iri of members) {
@@ -112,7 +128,8 @@ export function pageThreads(mailbox: MailboxDataset, folder: string, offset = 0,
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1)
     throw new TypeError("Invalid page");
   const members = snapshot(mailbox.findFolder(folder)?.messageIris);
-  const inFolder = (m: Message) => members.has(m.value) || m.folderIris.has(folder);
+  const shown = shownIn(folder);
+  const inFolder = (m: Message) => (members.has(m.value) || m.folderIris.has(folder)) && shown(m);
   const threads = threadIndex(mailbox).rows.filter((row) => row.messages.some(inFolder));
   const dates = new Map<string, number>();
   for (const row of threads) {
@@ -144,15 +161,4 @@ export function setMembership(
     m.folderIris.delete(folder);
     f.removeMessage(message);
   }
-}
-export function archiveMessage(
-  mailbox: MailboxDataset,
-  message: string,
-  inbox: string,
-  archive: string,
-): void {
-  if (!mailbox.findFolder(inbox) || !mailbox.findFolder(archive))
-    throw new TypeError("Missing archive or inbox");
-  setMembership(mailbox, message, archive, true);
-  setMembership(mailbox, message, inbox, false);
 }

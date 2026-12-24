@@ -26,9 +26,16 @@ import { authorizationCode } from './core/authorization-response';
 import { boundedRequest } from './core/bounded-request';
 import { createDpopProof, dpopThumbprint, generateDpopKeyPair } from './core/dpop';
 import { sameIssuer, verifyIdToken } from './core/id-token';
-import { isSecureUrl } from './core/origin-policy';
-import { parseWebIdProfile, selectIssuer } from './core/webid';
+import { isLoopbackHost, isSecureUrl } from './core/origin-policy';
+import { parseWebIdProfile, selectIssuer, type WebIdProfile } from './core/webid';
 import { loadClientIdMode, type StoredSession } from './session-store';
+import {
+  isBareSite,
+  readPublicDocument,
+  SignInError,
+  signInUrl,
+  verifyClaimedAccount,
+} from './sign-in-address';
 
 const SCOPE = CLIENT_ID_SCOPE;
 
@@ -72,9 +79,18 @@ async function fetchOidcConfig(issuer: string): Promise<OidcConfig> {
   if (!sameIssuer(String(config.issuer), issuer)) {
     throw new Error(`Issuer mismatch: requested ${issuer}, discovery returned ${config.issuer}`);
   }
-  assertSecureTransport(config.authorization_endpoint);
-  assertSecureTransport(config.token_endpoint);
-  assertSecureTransport(config.jwks_uri);
+  // The code and tokens go to these addresses, and the keys come from one of them.
+  const local = isLoopbackHost(new URL(issuer).hostname);
+  for (const endpoint of [
+    config.authorization_endpoint,
+    config.token_endpoint,
+    config.jwks_uri,
+    ...(config.registration_endpoint === undefined ? [] : [config.registration_endpoint]),
+  ]) {
+    assertSecureTransport(endpoint);
+    if (!local && isLoopbackHost(new URL(endpoint).hostname))
+      throw new Error(`Refusing a provider endpoint on this computer: ${endpoint}`);
+  }
   return config;
 }
 
@@ -139,13 +155,65 @@ async function pkceChallenge(verifier: string): Promise<string> {
   return jose.base64url.encode(new Uint8Array(digest));
 }
 
-export interface InitiateLoginOptions {
-  readonly webId: string;
+/** What a sign-in starts from. Only an account's own profile gives a `webId` here. */
+interface SignInTarget {
+  readonly config: OidcConfig;
+  readonly account?: { readonly webId: string; readonly profile: WebIdProfile };
+}
+
+type ChooseIssuer = (issuers: string[]) => Promise<string>;
+
+async function accountTarget(
+  webId: string,
+  turtle: string,
+  choose: ChooseIssuer,
+): Promise<SignInTarget> {
+  const profile = parseWebIdProfile(webId, turtle);
+  const issuer = await selectIssuer(profile, webId, choose);
+  return { config: await fetchOidcConfig(issuer), account: { webId, profile } };
+}
+
+/**
+ * A person's own address: a site alone is tried as a provider first, anything longer as an
+ * account first. Nothing is guessed beyond those two readings.
+ */
+async function addressTarget(address: string, choose: ChooseIssuer): Promise<SignInTarget> {
+  const url = signInUrl(address);
+  const provider = async (): Promise<SignInTarget> => {
+    const issuer = new URL(url);
+    issuer.hash = '';
+    issuer.search = '';
+    return { config: await fetchOidcConfig(issuer.href) };
+  };
+  const account = async (): Promise<SignInTarget> => {
+    const { response, text } = await readPublicDocument(url.href, 'text/turtle');
+    if (!response.ok) throw new Error(`No account at ${url.href}`);
+    return accountTarget(url.href, text, choose);
+  };
+  for (const attempt of isBareSite(url) ? [provider, account] : [account, provider]) {
+    try {
+      return await attempt();
+    } catch {
+      // The other reading may still answer.
+    }
+  }
+  throw new SignInError(
+    'We couldn’t find a provider or an account at that address. Check it and try again.',
+  );
+}
+
+export type InitiateLoginOptions = (
+  | { readonly webId: string }
+  | {
+      /** What a person typed or chose: their provider or their own account address. */
+      readonly address: string;
+    }
+) & {
   /** A Client Identifier Document URL to log in as (page-supplied or the extension's own). */
   readonly clientId?: string;
   /** Resolve a multi-issuer ambiguity (the user picks). Defaults to the first issuer. */
   readonly chooseIssuer?: (issuers: string[]) => Promise<string>;
-}
+};
 
 /**
  * Run the interactive authorization-code (DPoP) login for a WebID. The worker commits the
@@ -157,17 +225,12 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   name: string | null;
   photoUrl: string | null;
 }> {
-  const { webId } = options;
   const clientIdMode = await loadClientIdMode();
-  const turtle = await fetchProfile(webId);
-  const profile = parseWebIdProfile(webId, turtle);
-  const issuer = await selectIssuer(
-    profile,
-    webId,
-    options.chooseIssuer ?? (async (issuers) => issuers[0]),
-  );
-
-  const config = await fetchOidcConfig(issuer);
+  const choose = options.chooseIssuer ?? (async (issuers) => issuers[0]);
+  const { config, account } =
+    'webId' in options
+      ? await accountTarget(options.webId, await fetchProfile(options.webId), choose)
+      : await addressTarget(options.address, choose);
   const redirectUri = getRedirectUri();
 
   // A page-declared document keeps precedence. Only the extension's trusted setting can
@@ -176,7 +239,7 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
   if (!clientId) {
     if (clientIdMode === 'document') {
       if (!(await isPublishedClientIdReachable(PUBLISHED_CLIENT_ID_URL))) {
-        throw new Error('The published Client ID Document is unavailable or invalid.');
+        throw new SignInError('The published Client ID Document is unavailable or invalid.');
       }
       clientId = PUBLISHED_CLIENT_ID_URL;
     } else {
@@ -200,7 +263,11 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
     state: signIn.state,
     sendsIssuer: config.authorization_response_iss_parameter_supported === true,
   });
-  const credentials = await redeemCode(code, signIn, webId);
+  const credentials = await redeemCode(code, signIn, account?.webId);
+  // The issuer of a requested account was read from that account's own profile. An account that
+  // only the provider named has to be checked before the caller can store a session for it.
+  const profile =
+    account?.profile ?? (await verifyClaimedAccount(credentials.session.webId, config.issuer));
   return { ...credentials, name: profile.name, photoUrl: profile.photoUrl };
 }
 
@@ -228,11 +295,11 @@ async function openProvider(signIn: SignIn): Promise<string> {
   });
 }
 
-/** Exchange the authorization code for a DPoP-bound token set for `webId`. */
+/** Exchange the authorization code for a DPoP-bound token set, for `webId` if one was requested. */
 async function redeemCode(
   code: string,
   { config, clientId, redirectUri, codeVerifier, nonce }: SignIn,
-  webId: string,
+  webId: string | undefined,
 ): Promise<{ session: StoredSession; keyPair: CryptoKeyPair }> {
   // Generate the keypair EARLY (needed to sign the token-exchange DPoP proof itself), but do
   // return it only after the exchange succeeds. The worker commits it with its token set;
@@ -267,8 +334,8 @@ async function redeemCode(
     };
   });
 
-  // The requested account's profile named this provider, so the account is confirmed only if
-  // the provider vouches for exactly that account.
+  // When an account was requested, its profile named this provider, so the provider has to vouch
+  // for exactly that account. Otherwise the caller checks the account named here.
   const account = await verifyIdToken(tokens.id_token, {
     keys: await fetchKeys(config.jwks_uri),
     issuer: config.issuer,

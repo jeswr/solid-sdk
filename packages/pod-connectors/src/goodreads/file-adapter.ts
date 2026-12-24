@@ -80,11 +80,15 @@ export const goodreadsFileAdapter: FileImportAdapter = {
     }
 
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
+    // Never empty an earlier import: a file with nothing in it is the wrong file.
+    if (!store.size) return;
     await ctx.write({
       slug: "documents/goodreads-library.ttl",
       category: "documents",
       forClass: CLASSES.Book,
       dataset: store,
+      // Another file (an earlier period, another profile) adds to what is stored.
+      writeMode: "merge",
     });
   },
 };

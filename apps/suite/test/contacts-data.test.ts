@@ -546,3 +546,33 @@ describe("an unrelated edit keeps a birthday and photo the model cannot show (re
     ]);
   });
 });
+
+describe("values another app stored that Contacts would not accept", () => {
+  const unusual = () => {
+    const contact = new Contact(`${ALICE}#this`, new Store(), DataFactory);
+    contact.mark();
+    contact.name = "Alice";
+    contact.setPhones(["tel:+12025550123;ext=5"]);
+    contact.setEmails(["mailto:alice@intranet@old"]);
+    contact.setWebId("http://alice.example/#me");
+    return contact;
+  };
+  test("are kept as they are while other fields change", () => {
+    const contact = unusual();
+    const stored = contactData(contact);
+    expect(() => validateContact(stored)).toThrow("Invalid email.");
+    applyContact(contact, { ...stored, name: "Alicia" });
+    expect(contactData(contact)).toEqual({ ...stored, name: "Alicia" });
+  });
+  test("are still refused when newly typed", () => {
+    const contact = unusual();
+    const stored = contactData(contact);
+    expect(() => applyContact(contact, { ...stored, phones: ["tel:+12025550123;ext=6"] })).toThrow(
+      "Invalid phone.",
+    );
+    expect(() => applyContact(contact, { ...stored, emails: ["mailto:b@c@d"] })).toThrow(
+      "Invalid email.",
+    );
+    expect(() => validateContact({ ...stored, webId: "alice" }, stored)).toThrow(TypeError);
+  });
+});

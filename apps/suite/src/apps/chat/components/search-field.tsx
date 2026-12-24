@@ -1,10 +1,21 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input, Label } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
-export function ChatSearchField({ query = "", page = false }: { query?: string; page?: boolean }) {
+export function ChatSearchField({
+  query = "",
+  page = false,
+  main = false,
+}: {
+  query?: string;
+  /** The search page's own field, focused when it opens. */
+  page?: boolean;
+  /** Shown in the page rather than the sidebar, so the search shortcut can always reach it. */
+  main?: boolean;
+}) {
   const router = useRouter();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -22,14 +33,17 @@ export function ChatSearchField({ query = "", page = false }: { query?: string; 
           router.push(`/chat/search?q=${encodeURIComponent(value.trim())}`);
         }}
       >
-        <Label htmlFor={id}>{page ? "Search messages in joined rooms" : "Search messages"}</Label>
+        <Label className="sr-only" htmlFor={id}>
+          {page ? "Search messages in joined rooms" : "Search messages"}
+        </Label>
         <div className="chat-search-controls">
           <Input
             ref={input}
             id={id}
             type="search"
+            placeholder="Search messages"
             value={value}
-            data-chat-search={page ? "page" : "sidebar"}
+            data-chat-search={page || main ? "page" : "sidebar"}
             aria-describedby={page ? `${id}-hint` : undefined}
             onChange={(event) => setValue(event.target.value)}
           />

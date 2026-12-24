@@ -555,7 +555,7 @@ it("lets the room's creator add people from the header, and nobody else", async 
   const form = dialog.querySelector("form") as HTMLFormElement;
   await act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
-    "Add the account ID using the people picker first.",
+    "Choose “Add person” for the account you typed, or clear it.",
   );
   // Pressing Add person keeps focus in the field: a blur would recentre the dialog at phone
   // width before pointerup and the click would miss the button (sst-ig5t).

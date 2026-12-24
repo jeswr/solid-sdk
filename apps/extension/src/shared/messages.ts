@@ -13,6 +13,7 @@
 
 import type { FieldCategory } from '../content/formfill/detect';
 import type { FormFillField, FormFillValue } from './formfill';
+import type { SaveDefaults, SaveRequest } from './save';
 
 /** A namespacing tag on every page↔content postMessage so we ignore unrelated messages. */
 export const CHANNEL = 'solid-browser-ext' as const;
@@ -86,6 +87,17 @@ export interface LoginDecisionMessage {
   readonly approved: boolean;
 }
 
+/**
+ * Sign in from the extension's own form, by provider or account address. A web page can only
+ * send `SOLID_LOGIN`, which names an account.
+ */
+export interface SignInRequest {
+  readonly type: 'SOLID_SIGN_IN';
+  readonly address: string;
+  /** The address is an account used before: sign in to that one or fail. */
+  readonly account?: boolean;
+}
+
 export interface LogoutRequest {
   readonly type: 'SOLID_LOGOUT';
   readonly stampedOrigin?: string;
@@ -116,12 +128,14 @@ export interface Profile {
   readonly avatar?: string;
   readonly sessionState: 'active' | 'signed-out' | 'removing';
   readonly dpopKeyRef: string;
+  /** A web page started this account's first sign-in, and the person hasn't chosen it since. */
+  readonly addedByPage?: boolean;
 }
 
 /** Accepted only from browser-attested popup/side-panel contexts. */
 export type ProfileRequest =
   | { readonly type: 'SOLID_PROFILES_LIST' }
-  | { readonly type: 'SOLID_PROFILE_ADD'; readonly webId: string }
+  | { readonly type: 'SOLID_PROFILE_ADD'; readonly address: string }
   | { readonly type: 'SOLID_PROFILE_RENAME'; readonly profileId: string; readonly label: string }
   | { readonly type: 'SOLID_PROFILE_REMOVE'; readonly profileId: string }
   | { readonly type: 'SOLID_PROFILE_SET_DEFAULT'; readonly profileId: string };
@@ -279,11 +293,16 @@ export type SettingsRequest =
       readonly type: 'SOLID_SETTINGS_SET_CLIENT_ID_MODE';
       /** `dcr` or `document`; the worker validates the value against that closed set. */
       readonly clientIdMode: 'dcr' | 'document';
+    }
+  | {
+      readonly type: 'SOLID_SETTINGS_SET_SAVE_DEFAULTS';
+      readonly saveDefaults: SaveDefaults;
     };
 
 export interface SettingsResponse {
   readonly ok?: boolean;
   readonly clientIdMode?: 'dcr' | 'document';
+  readonly saveDefaults?: SaveDefaults;
   readonly error?: string;
 }
 
@@ -351,6 +370,8 @@ export type WorkerRequest =
   | ProfileRequest
   | FetchRequest
   | LoginRequest
+  | SignInRequest
+  | SaveRequest
   | GetPendingLoginRequest
   | LoginDecisionMessage
   | LogoutRequest
@@ -395,10 +416,7 @@ export interface FetchResponse {
 }
 
 /**
- * The popup's ONLY window into the session — pure display metadata, NO token. This is
- * what the popup's `MessageBridgeLoginController` mirrors to answer the synchronous
- * LoginController getters; `recentAccounts` is mapped to `RecentLoginAccount` consumer-side.
- * No new wire type is needed to adopt `<jeswr-login-panel>`.
+ * The popup's and side panel's only window into the session: display details, never a token.
  */
 export interface SessionState {
   readonly webId: string | null;
@@ -410,6 +428,12 @@ export interface SessionState {
     name: string | null;
     photoUrl: string | null;
   }>;
+  /**
+   * Why the last sign-in from the extension's own form failed. The toolbar popup closes when
+   * the provider's window opens, so it is shown the next time a surface opens. Extension
+   * contexts only.
+   */
+  readonly signInError?: string;
 }
 
 export interface ActionResult {

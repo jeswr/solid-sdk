@@ -3,12 +3,18 @@
   "name": "Solid",
   "version": "0.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAivtuQP2w3AxZ/8dBdOYDSwtknAIMzs1TE2hmiCHXe9Zndt/zrn/MsBybc9E27jwZVn41hNKHI1zsFpIyaKezVBUQrSMzE/i6z3Qto4/oz2TBSWkiaz/f18V6qskPBZASoB3/slTTS+7Yx5JpaUOHbB7pN2lgLlKtyxHJ1H4+4htpPNltseZFPu/ID4yVGuLeGgfNUpM3IxMf6Ttt2syq+s24tCrNZY5YJoYPog2+9wTIOgBPvmar099++gxim84WfTtopyz2252cJRl/nkVk/fygGZFZ1PkbERmUWdgQ8XXl7uprfHAwyObCGdUbLnBEVNVVgburf/CsfI8G/WXK+wIDAQAB",
-  "description": "Sign in to Solid at the browser level — injects window.solid (DPoP-authenticated fetch) and a pinned account menu.",
+  "description": "Save bookmarks, recipes and events from any page to your own Solid pod, and sign in to Solid apps with one account.",
   "permissions": ["storage", "identity", "sidePanel", "contextMenus", "scripting", "alarms"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background/service-worker.js",
     "type": "module"
+  },
+  "commands": {
+    "save-page": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "Save this page to your pod"
+    }
   },
   "options_ui": {
     "page": "options/options.html",
@@ -25,7 +31,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Sign in to Solid",
+    "default_title": "Solid: save this page",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

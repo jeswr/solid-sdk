@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { podScopedUrl } from "@jeswr/guarded-fetch";
+import { asDate, validateEvent } from "@jeswr/solid-scheduling/events";
 import { decodeRef, encodeRef } from "../../../lib/refs";
 import {
   type CalendarDate,
@@ -12,7 +13,6 @@ import {
   type StoredItem,
   wallClock,
 } from "../lib/model";
-import { asDate, validateEvent } from "../lib/model/validation";
 import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
 import { isEntryDocument } from "./add-to-calendar";
 import type { CalendarAccount, EventWrite } from "./repository";

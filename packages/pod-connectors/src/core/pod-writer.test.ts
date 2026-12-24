@@ -372,6 +372,43 @@ describe("fetch-backed PodWriter", () => {
     expect(pod.putCount).toBe(putsBefore);
   });
 
+  describe("for a profile that names no storage", () => {
+    const setUp = async (rest = "") => {
+      const pod = createMemoryPod();
+      await pod.fetch(TEST_PROFILE_DOC, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: `<${TEST_WEBID}> a <http://xmlns.com/foaf/0.1/Person> ${rest}.`,
+      });
+      return { pod, port: writer(pod.fetch) };
+    };
+
+    // Community Solid Server 8 makes such profiles: every import there failed after its writes.
+    it("keeps the index in the pod that the host opened", async () => {
+      const { pod, port } = await setUp();
+      const container = port.resolve("media/");
+      const result = await port.registerType([{ forClass: doc.forClass, container }]);
+      expect(result).toEqual({
+        indexUrl: `${TEST_POD_ROOT}settings/privateTypeIndex.ttl`,
+        added: 1,
+        bootstrapped: true,
+      });
+      expect(pod.get(result.indexUrl)).toContain(container);
+    });
+
+    it.each([
+      "https://outside.test/index.ttl",
+      "https://pod.test/alice-sibling/index.ttl",
+    ])("still rejects an index outside that pod: %s", async (indexUrl) => {
+      const { pod, port } = await setUp(
+        `; <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${indexUrl}> `,
+      );
+      const before = pod.putCount;
+      await expect(port.registerType([])).rejects.toBeInstanceOf(PodScopeError);
+      expect(pod.putCount).toBe(before);
+    });
+  });
+
   it("refuses a profile-linked foreign Type Index before sending Pod credentials", async () => {
     const pod = createMemoryPod();
     const seen: string[] = [];

@@ -369,6 +369,9 @@ test("Markdown and an exactly 1 MiB plain text file can be edited", async () => 
 
 test("Markdown stays readable and editable as plain text when its formatter cannot load", async () => {
   const formatter = "../src/apps/drive/lib/preview/markdown";
+  // The test before may leave the real formatter still loading; a slow runner then handed that
+  // load to this test and never asked for the mock.
+  await import(formatter);
   const load = vi.fn(() => {
     throw new Error("Loading chunk failed");
   });
@@ -379,7 +382,8 @@ test("Markdown stays readable and editable as plain text when its formatter cann
       contentType: "text/markdown",
       body: "# Plans",
     });
-    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    // The formatter is imported on demand, which can take over a second on a busy machine.
+    await vi.waitFor(() => expect(load).toHaveBeenCalled(), 5_000);
     await act(async () => {});
     expect(get.getByText("# Plans")).toBeTruthy();
     expect(get.queryByRole("heading", { name: "Plans" })).toBeNull();
@@ -389,7 +393,7 @@ test("Markdown stays readable and editable as plain text when its formatter cann
     vi.doUnmock(formatter);
   }
   const { view } = await setup({ preview: true, contentType: "text/markdown", body: "# Plans" });
-  await vi.waitFor(() => expect(view.host.querySelector("h1")?.textContent).toBe("Plans"));
+  await vi.waitFor(() => expect(view.host.querySelector("h1")?.textContent).toBe("Plans"), 5_000);
 });
 
 test("Escape and Cancel preserve changed drafts until confirmed, and return focus to Edit", async () => {

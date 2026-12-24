@@ -594,6 +594,11 @@ describe("ChatGPT developer-mode connector / app", () => {
       });
     }
     const writes = new Set([
+      "bookmarks_add",
+      "calendar_add",
+      "notes_add",
+      "tasks_add",
+      "tasks_update",
       "pod_write",
       "solid_write",
       "memory_remember",

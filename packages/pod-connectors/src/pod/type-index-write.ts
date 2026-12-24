@@ -51,15 +51,19 @@ export interface EnsureRegistrationsResult {
 
 const PREFIXES = { solid: "http://www.w3.org/ns/solid/terms#" };
 
-/** Select exactly one profile-linked index (or bootstrap target) inside advertised storage. */
+/**
+ * Select exactly one profile-linked index (or bootstrap target) inside a storage that the profile
+ * advertises, or inside `podRoot` when the profile advertises none.
+ */
 export function validatedTypeIndexTarget(webId: string, profile: DatasetCore, podRoot: string) {
   const links = typeIndexLinks(webId, profile);
   const target =
     links.privateIndex ??
     links.publicIndex ??
     new URL("settings/privateTypeIndex.ttl", podRoot).href;
-  const storageRoots = new Agent(webId, profile, DataFactory).storageUrls;
-  const storageRoot = [...storageRoots].find((root) =>
+  const named = [...new Agent(webId, profile, DataFactory).storageUrls];
+  // Community Solid Server 8 makes profiles that name no storage. The host has opened this pod.
+  const storageRoot = (named.length ? named : [podRoot]).find((root) =>
     isWithinPodScope(root, target, { allowRoot: false }),
   );
   if (!storageRoot) throw new PodScopeError("Type Index is outside every advertised storage root.");
@@ -77,7 +81,8 @@ export function validatedTypeIndexTarget(webId: string, profile: DatasetCore, po
  * under the pod root — and links it from the profile — when neither exists.
  *
  * Connector hosts supply the Pod transport explicitly. Only the profile document and
- * its selected index within an advertised storage are accessible; redirects are refused.
+ * its selected index within an advertised storage (or `podRoot`, when the profile advertises
+ * none) are accessible; redirects are refused.
  */
 export async function ensureTypeRegistrations(opts: {
   webId: string;

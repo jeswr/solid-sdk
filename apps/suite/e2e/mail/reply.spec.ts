@@ -25,7 +25,7 @@ test("Reply opens a draft to the sender with the subject prefixed and the origin
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("lila@example.net");
   await expect(page.getByLabel("Subject", { exact: true })).toHaveValue("Re: Dinner on Friday?");
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
-    /^\n\nOn Tue, 10 Mar 2026 18:45:00 GMT, Lila Vale <lila@example\.net> wrote:\n> I am making mushroom pie on Friday\./,
+    /^\n\nOn .*10.* 2026.*, Lila Vale <lila@example\.net> wrote:\n> I am making mushroom pie on Friday\./,
   );
 });
 

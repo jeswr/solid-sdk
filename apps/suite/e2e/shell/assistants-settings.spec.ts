@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
   await page.clock.setFixedTime(new Date("2026-11-11T10:00:00Z"));
 });
-test("sets up Claude and ChatGPT and reads only audit metadata from the demo pod", async ({
+test("sets up Claude, ChatGPT and Codex and reads only audit metadata from the demo pod", async ({
   page,
   context,
 }) => {
@@ -26,7 +26,10 @@ test("sets up Claude and ChatGPT and reads only audit metadata from the demo pod
   await page.getByRole("button", { name: "Copy assistant server address" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://mcp.example/mcp");
-  await expect(page.getByText("Turn it on from the tools menu in a chat.")).toBeVisible();
+  await expect(page.getByRole("tabpanel")).toContainText("Add custom connector");
+  // A demo pod lives in this browser, so the page says that an assistant can't reach it.
+  await expect(page.getByText("Sign in to your own pod first.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What it can and can't do" })).toBeVisible();
   const reads = page.getByRole("list", { name: "Sensitive data reads, newest first" });
   await expect(reads.getByRole("listitem")).toHaveCount(2);
   await expect(reads.getByRole("listitem").first()).toContainText("Demo assistant");
@@ -37,9 +40,20 @@ test("sets up Claude and ChatGPT and reads only audit metadata from the demo pod
   await expect(page.getByText(/MCP_ACCESS_TOKEN/)).toHaveCount(0);
   await accessible(page);
   await page.getByRole("tab", { name: "ChatGPT", exact: true }).click();
-  await expect(page.getByRole("tabpanel")).toContainText("choose OAuth for authentication");
-  await expect(page.getByRole("tabpanel")).toContainText("Developer mode needs a paid plan");
+  await expect(page.getByRole("tabpanel")).toContainText("Choose OAuth for authentication");
+  await expect(page.getByRole("tabpanel")).toContainText("Add custom MCP server");
   await accessible(page);
+  await page.getByRole("tab", { name: "Codex", exact: true }).click();
+  await page.getByRole("button", { name: "Copy the command that adds your pod" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "codex mcp add my-pod --url https://mcp.example/mcp",
+  );
+  await accessible(page);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
   await context.setOffline(true);
   await expect(
     page.getByText("Reconnect to load sensitive data reads.", { exact: true }),

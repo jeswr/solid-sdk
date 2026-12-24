@@ -171,19 +171,6 @@ function renderClasses(view: PendingConsentView): Map<string, ClassSelection> {
 
 const accountName = (label: string): string => plainText(label, 60);
 
-/** Each account's name and site, or its whole address where that would not tell two apart. */
-function accountOptions(profiles: PendingConsentView['profiles']): string[] {
-  const short = profiles.map(({ label, webId }) => {
-    const site = URL.canParse(webId) ? new URL(webId).host : webId;
-    return `${accountName(label)} (${site})`;
-  });
-  return short.map((text, i) =>
-    short.indexOf(text) === short.lastIndexOf(text)
-      ? text
-      : `${accountName(profiles[i]!.label)} (${profiles[i]!.webId})`,
-  );
-}
-
 function renderRequest(view: PendingConsentView): void {
   document.getElementById('origin')!.textContent = view.origin;
   const purposes = [...new Set(view.classes.map((c) => c.purpose).filter(Boolean))];
@@ -317,9 +304,8 @@ async function main(): Promise<void> {
       renderRequest(view);
       selections = renderClasses(view);
       picker.replaceChildren(
-        ...accountOptions(view.profiles).map((text, i) => {
-          const profile = view.profiles[i]!;
-          const option = el('option', { text });
+        ...view.profiles.map((profile) => {
+          const option = el('option', { text: `${accountName(profile.label)} (${profile.webId})` });
           option.value = profile.id;
           return option;
         }),

@@ -125,6 +125,18 @@ describe("bank CSV syntax caps", () => {
     expect(bankCsvCells(' a ,"b, ""c"""')).toEqual(["a", 'b, "c"']);
   });
 
+  it("tells a host that keeps its own ledger how many rows were left out", () => {
+    const onSkip = vi.fn();
+    const rows = parseBankCsv(
+      "Transaction ID,Date,Time,Type,Name,Amount,Currency\na,01/07/2026,12:00:00,Card,Shop,-1.00,GBP\nb,01/07/2026,12:00:00,,,-2.00,GBP\nc,not a date,,Card,Shop,-3.00,GBP\n",
+      10,
+      {},
+      onSkip,
+    );
+    expect(rows.map(({ amount }) => amount)).toEqual(["-1.00"]);
+    expect(onSkip).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses an oversized header, record or export in the synchronous parser", () => {
     expect(() => parseBankCsv(`${REVOLUT_HEADER},${"x".repeat(64 * 1024)}\n`)).toThrow(
       /header exceeds the 64 KiB/,

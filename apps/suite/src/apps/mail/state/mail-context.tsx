@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -25,19 +26,23 @@ import {
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import {
   folderIriFromKey,
-  isMissing,
+  folderKey,
+  leavesFolder,
   MailClient,
   type MessageView,
   mailErrorMessage,
+  type Placement,
+  placesOf,
   type ThreadPage,
   type ThreadRow,
   type ThreadView,
 } from "../lib/client";
+import type { Place } from "../lib/model";
 
 interface Patch {
   id: number;
   thread: string;
-  fields: Partial<ThreadRow> & { archived?: boolean };
+  fields: Partial<ThreadRow> & { place?: Place | undefined; deleted?: boolean };
   confirmedAt?: number;
 }
 interface MailContextValue {
@@ -45,6 +50,8 @@ interface MailContextValue {
   session: PodSession;
   account: string;
   setAccount: (account: string) => void;
+  /** The chosen account once the pod's accounts are known; `account` is a guess until then. */
+  settledAccount: () => Promise<string>;
   version: number;
   invalidate: () => void;
   patches: Patch[];
@@ -75,6 +82,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
   const versionRef = useRef(0);
   const nextId = useRef(0);
   const accountChoice = useRef(0);
+  const settled = useRef<string | undefined>(undefined);
   const queue = useRef(Promise.resolve());
   const [patches, setPatches] = useState<Patch[]>([]);
   const invalidate = useCallback(() => {
@@ -95,6 +103,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
   const setAccount = useCallback(
     (value: string) => {
       accountChoice.current++;
+      settled.current = value;
       choose(value);
       if (!accountKey) return;
       try {
@@ -111,27 +120,34 @@ export function MailProvider({ session, children }: { session: PodSession; child
     if (toastAccount !== undefined && toastAccount !== identity) toast.dismiss();
     toastAccount = identity;
   }, [session.webId, session.storageUrl]);
+  const settledAccount = useCallback(async () => {
+    if (settled.current !== undefined) return settled.current;
+    const names = await client.accounts();
+    let saved: string | null = null;
+    try {
+      // A WebID-scoped or device-wide choice from an older build moves into this account once.
+      saved = accountId
+        ? readAccountPreference(localStorage, MAIL_ACCOUNT_KEY, accountId, [
+            legacyMailAccountKey(session.webId),
+            MAIL_ACCOUNT_KEY,
+          ])
+        : accountKey
+          ? localStorage.getItem(accountKey)
+          : null;
+    } catch {
+      /* Use the first account. */
+    }
+    return saved && names.includes(saved) ? saved : (names[0] ?? "imported");
+  }, [client, accountKey, accountId, session.webId]);
   useEffect(() => {
     let live = true;
     const choice = accountChoice.current;
-    void client.accounts().then(
-      (accounts) => {
+    settled.current = undefined;
+    void settledAccount().then(
+      (name) => {
         if (!live || accountChoice.current !== choice) return;
-        let saved: string | null = null;
-        try {
-          // A WebID-scoped or device-wide choice from an older build moves into this account once.
-          saved = accountId
-            ? readAccountPreference(localStorage, MAIL_ACCOUNT_KEY, accountId, [
-                legacyMailAccountKey(session.webId),
-                MAIL_ACCOUNT_KEY,
-              ])
-            : accountKey
-              ? localStorage.getItem(accountKey)
-              : null;
-        } catch {
-          /* Use the first account. */
-        }
-        choose(saved && accounts.includes(saved) ? saved : (accounts[0] ?? "imported"));
+        settled.current = name;
+        choose(name);
       },
       () => {
         /* useAccounts exposes a retryable error in the sidebar. */
@@ -140,7 +156,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
     return () => {
       live = false;
     };
-  }, [client, accountKey, accountId, session.webId]);
+  }, [settledAccount]);
   useEffect(() => {
     const root = new URL("mail/", session.storageUrl).href;
     let timer: ReturnType<typeof setTimeout>;
@@ -184,8 +200,18 @@ export function MailProvider({ session, children }: { session: PodSession; child
     [invalidate],
   );
   const value = useMemo(
-    () => ({ client, session, account, setAccount, version, invalidate, patches, mutate }),
-    [client, session, account, setAccount, version, invalidate, patches, mutate],
+    () => ({
+      client,
+      session,
+      account,
+      setAccount,
+      settledAccount,
+      version,
+      invalidate,
+      patches,
+      mutate,
+    }),
+    [client, session, account, setAccount, settledAccount, version, invalidate, patches, mutate],
   );
   return <Context value={value}>{children}</Context>;
 }
@@ -254,8 +280,9 @@ export function useFolders() {
   const { client, account } = useMail();
   return useResource(() => client.folders(account), `folders:${account}`);
 }
-function patched(row: ThreadRow, patches: Patch[], loadedVersion: number) {
-  const value = { ...row, archived: false };
+type PatchedRow = ThreadRow & Patch["fields"];
+function patched(row: ThreadRow, patches: Patch[], loadedVersion: number): PatchedRow {
+  const value: PatchedRow = { ...row };
   for (const patch of patches) {
     if (
       patch.thread === row.iri &&
@@ -265,6 +292,11 @@ function patched(row: ThreadRow, patches: Patch[], loadedVersion: number) {
   }
   return value;
 }
+/** Whether a row still belongs in the open folder (or, with no key, in search) after a move. */
+function stays({ place, deleted }: PatchedRow, key?: string): boolean {
+  return !deleted && (place === undefined || !leavesFolder(place, key));
+}
+const away = (place: Place) => place === "trash" || place === "spam";
 
 export function useThreads(key: string, pageSize = 50) {
   const { client, account, patches } = useMail();
@@ -278,7 +310,7 @@ export function useThreads(key: string, pageSize = 50) {
   );
   const items = result.data?.items
     .map((row) => patched(row, patches, result.loadedVersion))
-    .filter((row) => !(row.archived && key === "inbox"));
+    .filter((row) => stays(row, key));
   return {
     ...result,
     data: result.data && { ...result.data, items: items ?? [] },
@@ -312,11 +344,42 @@ export function useMailSearch(query: string) {
   const result = useResource(() => client.search(account, query), `search:${account}:${query}`);
   return {
     ...result,
-    data: result.data?.map((row) => patched(row, patches, result.loadedVersion)),
+    data: result.data
+      ?.map((row) => patched(row, patches, result.loadedVersion))
+      .filter((row) => stays(row)),
   };
 }
 function checkBatch(result: Awaited<ReturnType<MailClient["markRead"]>>) {
   if (result.failed.length) throw result.failed[0]?.error;
+}
+type Conversation = Pick<ThreadRow, "iri" | "subject">;
+const MOVED: Record<Place, string> = {
+  inbox: "Moved to Inbox",
+  archive: "Archived",
+  spam: "Moved to Spam",
+  trash: "Moved to Trash",
+};
+/**
+ * Where each message of a conversation goes, leaving out those that stay as they are. One that is
+ * `placed` already is still filed again: an interrupted move may have left it on another list.
+ */
+function placement(
+  messages: readonly MessageView[],
+  place: Place,
+  from?: string,
+): (Placement[number] & { placed: boolean })[] {
+  return messages.flatMap(({ iri, draft, labels }) => {
+    const now = placesOf(labels);
+    // Back from Trash, something the reader sent belongs in Sent alone.
+    const sent = labels.some((label) => folderKey(label) === "sent");
+    const places: Place[] = place === "inbox" && sent ? [] : [place];
+    const placed = now.length === places.length && places.every((p) => now.includes(p));
+    // Only the mail in the folder it is taken from goes back to the Inbox, and mail already
+    // deleted stays deleted when the rest of its conversation is archived or spam.
+    const stay =
+      place === "inbox" ? !now.some((p) => p === from) : place !== "trash" && now.some(away);
+    return draft || (stay && !placed) ? [] : [{ iri, places, placed }];
+  });
 }
 export function useMailActions() {
   const { client, mutate, invalidate } = useMail();
@@ -328,71 +391,112 @@ export function useMailActions() {
     mutate(thread, { starred: on }, async () => {
       for (const iri of iris) await client.star(iri, on);
     });
-  const archiveMessages = async (messages: MessageView[], thread: string) => {
-    const changes = messages.flatMap((message) => {
-      const root = message.iri.slice(0, message.iri.indexOf("/messages/") + 1);
-      const inbox = folderIriFromKey(root, "inbox");
-      const archive = folderIriFromKey(root, "archive");
-      const hadInbox = message.labels.includes(inbox);
-      const hadArchive = message.labels.includes(archive);
-      return hadInbox || !hadArchive
-        ? [{ iri: message.iri, inbox, archive, hadInbox, hadArchive }]
-        : [];
-    });
-    if (!changes.length) return;
-    const result = await client.archive(changes.map((change) => change.iri));
-    // Failed cross-document operations may have applied some memberships too.
-    // Retain every original membership so Undo can repair either outcome.
-    toast(result.failed.length ? "Archive incomplete" : "Mail archived", {
-      duration: 8000,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          void mutate(thread, { archived: false }, async () => {
-            for (const change of changes) {
-              if (change.hadInbox) await client.label(change.iri, change.inbox, true);
-              if (!change.hadArchive) {
-                try {
-                  await client.label(change.iri, change.archive, false);
-                } catch (error) {
-                  // The destination may never have been created by the failed archive.
-                  if (!isMissing(error)) throw error;
-                }
-              }
-            }
-          });
-        },
-      },
-    });
-    checkBatch(result);
-  };
-  const archive = (iris: string[], thread: string) =>
-    mutate(thread, { archived: true }, async () => {
-      const view = await client.thread(thread);
-      await archiveMessages(
-        view.messages.filter((message) => iris.includes(message.iri)),
-        thread,
-      );
-    });
-  const forRows = (rows: ThreadRow[], kind: "read" | "star" | "archive", on = true) =>
-    Promise.all(
-      rows.map((row) =>
-        mutate(
-          row.iri,
-          kind === "read"
-            ? { unread: !on }
-            : kind === "star"
-              ? { starred: on }
-              : { archived: true },
-          async () => {
-            const view = await client.thread(row.iri);
-            const iris = view.messages.map((m) => m.iri);
-            if (kind === "read") checkBatch(await client.markRead(iris, on));
-            if (kind === "star") for (const iri of iris) await client.star(iri, on);
-            if (kind === "archive") await archiveMessages(view.messages, row.iri);
-          },
-        ),
+  /**
+   * Moves conversations at once, with one message and one Undo for all of them. `from` is the
+   * folder they are taken from: only its messages go back to the Inbox.
+   */
+  const move = async (conversations: readonly Conversation[], place: Place, from?: string) => {
+    const before = new Map<string, Placement>();
+    const results = await Promise.all(
+      conversations.map(({ iri }) =>
+        mutate(iri, { place }, async () => {
+          const { messages } = await client.thread(iri);
+          const change = placement(messages, place, from);
+          const moving = new Set(change.filter((item) => !item.placed).map((item) => item.iri));
+          // Kept even when the move fails part way, so Undo can repair either outcome.
+          if (moving.size)
+            before.set(
+              iri,
+              messages
+                .filter((message) => moving.has(message.iri))
+                .map((message) => ({ iri: message.iri, places: placesOf(message.labels) })),
+            );
+          checkBatch(await client.file(change));
+        }),
       ),
     );
-  return { markRead, star, archive, forRows, refresh: invalidate };
+    if (before.size)
+      toast(
+        results.includes(false)
+          ? "Some mail couldn't be moved"
+          : before.size === 1
+            ? MOVED[place]
+            : `${MOVED[place]}: ${before.size} conversations`,
+        {
+          duration: 8000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              for (const [iri, places] of before)
+                void mutate(iri, { place: undefined }, async () => {
+                  checkBatch(await client.file(places));
+                });
+            },
+          },
+        },
+      );
+    return results.every(Boolean);
+  };
+  /** Deletes what these conversations have in this place, and nothing else. Can't be undone. */
+  const deleteForever = async (conversations: readonly Conversation[], place: "trash" | "spam") => {
+    let gone = 0;
+    const results = await Promise.all(
+      conversations.map(({ iri }) =>
+        mutate(iri, { deleted: true }, async () => {
+          const { messages } = await client.thread(iri);
+          // Also what the folder still lists after an interrupted move out of it.
+          const listed = new Set(await client.messagesIn(client.accountOf(iri), place));
+          const result = await client.deleteForever(
+            messages
+              .filter((m) => placesOf(m.labels).includes(place) || listed.has(m.iri))
+              .map((m) => m.iri),
+            place,
+          );
+          if (result.deleted) gone++;
+          checkBatch(result);
+        }),
+      ),
+    );
+    const done = results.every(Boolean);
+    if (done)
+      toast(
+        gone === 0
+          ? `Nothing was deleted. This mail isn't in ${place === "trash" ? "Trash" : "Spam"} any more.`
+          : gone === 1
+            ? "Deleted for good"
+            : `${gone} conversations deleted for good`,
+      );
+    return done;
+  };
+  /** Deletes everything in Trash or Spam, also what the list hasn't loaded. Can't be undone. */
+  const empty = async (account: string, place: "trash" | "spam") => {
+    const done = await mutate("", {}, async () => {
+      checkBatch(await client.deleteForever(await client.messagesIn(account, place), place));
+    });
+    if (done) toast(place === "trash" ? "Trash emptied" : "Spam emptied");
+    return done;
+  };
+  const label = async (conversations: readonly Conversation[], folder: string, on: boolean) => {
+    const results = await Promise.all(
+      conversations.map(({ iri }) =>
+        mutate(iri, {}, async () => {
+          const { messages } = await client.thread(iri);
+          for (const message of messages)
+            if (!message.draft) await client.label(message.iri, folder, on);
+        }),
+      ),
+    );
+    return results.every(Boolean);
+  };
+  const forRows = (rows: readonly ThreadRow[], kind: "read" | "star", on = true) =>
+    Promise.all(
+      rows.map((row) =>
+        mutate(row.iri, kind === "read" ? { unread: !on } : { starred: on }, async () => {
+          const iris = (await client.thread(row.iri)).messages.map((m) => m.iri);
+          if (kind === "read") checkBatch(await client.markRead(iris, on));
+          else for (const iri of iris) await client.star(iri, on);
+        }),
+      ),
+    );
+  return { markRead, star, move, deleteForever, empty, label, forRows, refresh: invalidate };
 }

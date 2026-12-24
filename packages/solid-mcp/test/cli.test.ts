@@ -184,6 +184,32 @@ describe("stdio executable", () => {
         url: `${POD}agent/context/shared-context.md`,
         reason: "acl_unverifiable",
       });
+      for (const [name, args, empty] of [
+        ["day_overview", {}, "events"],
+        ["calendar_list", {}, "events"],
+        ["tasks_list", {}, "tasks"],
+        ["contacts_find", { query: "Carol" }, "contacts"],
+        ["notes_search", {}, "results"],
+        ["bookmarks_list", {}, "bookmarks"],
+      ] as const) {
+        const result = await callTool({ name, arguments: args });
+        expect(JSON.parse(text(result))[empty], name).toEqual([]);
+        expect(result.structuredContent).toEqual(JSON.parse(text(result)));
+      }
+      // The same unprovable ACL means that nothing new can be shown to stay private.
+      for (const [name, args, message] of [
+        ["calendar_add", { title: "X", date: "2027-01-05" }, "nothing was saved"],
+        ["tasks_add", { title: "X" }, "nothing was saved"],
+        ["notes_add", { title: "X" }, "nothing was saved"],
+        ["bookmarks_add", { url: "https://example.org/" }, "nothing was saved"],
+        ["tasks_update", { id: "tasks/none.ttl", done: true }, "no such task"],
+        ["notes_read", { id: "note" }, "not a note"],
+      ] as const) {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError, name).toBe(true);
+        expect(text(result), name).toContain(message);
+        calledTools.add(name);
+      }
       // No client IRI is configured here, so personal tools refuse and name the setting.
       // The secret client-credentials id is never used as that identity.
       for (const request of [

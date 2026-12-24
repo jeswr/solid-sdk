@@ -30,6 +30,7 @@ import {
   ConnectAssistant,
   PersonalDataReads,
 } from "../src/shell/settings/assistants/assistants";
+import { hardToReach } from "../src/shell/settings/assistants/copy";
 
 const URL = "https://mcp.example/mcp";
 function session(id = "alice"): PodSession {
@@ -66,15 +67,12 @@ beforeEach(() => {
   mocks.state = { status: "loading" };
   mocks.url = undefined;
 });
-it("shows unset setup text, a server how-to link and the disconnect footnote", async () => {
+it("says plainly that no server is set up, with no steps that cannot work", async () => {
   const { host } = await mount(h(ConnectAssistant, { url: undefined }));
-  expect(host.textContent).toContain(
-    "This suite has no assistant server set up. Ask whoever runs your suite for its MCP address.",
-  );
-  expect(host.textContent).toContain("choose Disconnect under Connected assistants");
-  expect(host.textContent).not.toContain("MCP_ACCESS_TOKEN");
-  expect(host.querySelector("input")).toBeNull();
-  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  expect(host.textContent).toContain("You can't connect an assistant yet.");
+  expect(host.textContent).toContain("this suite doesn't have one");
+  expect(host.textContent).not.toMatch(/MCP_ACCESS_TOKEN|What you can ask/);
+  expect(host.querySelector("input, ol, [role=tablist]")).toBeNull();
   const link = host.querySelector("a");
   expect(link?.textContent).toBe("How to run an assistant server");
   expect(link?.getAttribute("href")).toBe(
@@ -82,30 +80,71 @@ it("shows unset setup text, a server how-to link and the disconnect footnote", a
   );
   expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
 });
-it("copies only the configured read-only URL, handles failure, and switches verbatim setup tabs", async () => {
+it("copies the server address, account ID and commands, handles failure, and switches tabs", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  const { host } = await mount(h(ConnectAssistant, { url: URL }));
-  expect(host.querySelector("input")?.readOnly).toBe(true);
-  expect(host.querySelector("input")?.value).toBe(URL);
-  expect(host.textContent).toContain("Leave Advanced settings empty.");
-  expect(host.textContent).toContain("Turn it on from the tools menu in a chat.");
+  const { host } = await mount(h(ConnectAssistant, { url: URL, account: session() }));
+  const inputs = [...host.querySelectorAll("input")];
+  expect(inputs.map((input) => [input.readOnly, input.value])).toEqual([
+    [true, URL],
+    [true, "https://alice.example/profile#me"],
+  ]);
+  expect(host.querySelector('[role="note"]')).toBeNull();
   await click(button(host, "Copy assistant server address"));
-  expect(writeText).toHaveBeenCalledWith(URL);
+  expect(writeText).toHaveBeenLastCalledWith(URL);
+  await click(button(host, "Copy your account ID"));
+  expect(writeText).toHaveBeenLastCalledWith("https://alice.example/profile#me");
   expect(host.textContent).toContain("Copied");
-  writeText.mockRejectedValue(new Error("private clipboard failure"));
+  writeText.mockRejectedValueOnce(new Error("private clipboard failure"));
   await click(button(host, "Copy assistant server address"));
   expect(host.textContent).toContain("Couldn't copy. Select and copy the text.");
+  const panel = () => host.querySelector('[role="tabpanel"]:not([hidden])')?.textContent;
+  expect(panel()).toContain("Add custom connector");
   await key(button(host, "ChatGPT"), "Enter");
   expect(button(host, "ChatGPT").getAttribute("aria-selected")).toBe("true");
-  expect(host.textContent).toContain(
-    "Developer mode needs a paid plan and isn't in the desktop app. Pick it from the + menu in a chat.",
+  expect(panel()).toContain("Add custom MCP server");
+  expect(panel()).not.toContain("Add custom connector");
+  await key(button(host, "Codex"), "Enter");
+  await click(button(host, "Copy the command that adds your pod"));
+  expect(writeText).toHaveBeenLastCalledWith(`codex mcp add my-pod --url ${URL}`);
+  await click(button(host, "Copy the command that signs in"));
+  expect(writeText).toHaveBeenLastCalledWith("codex mcp login my-pod");
+});
+it("says what an assistant can and can't do", async () => {
+  const { host } = await mount(h(ConnectAssistant, { url: URL }));
+  expect(host.textContent).toContain("What's on my calendar tomorrow?");
+  expect(host.textContent).toContain("Add milk to my shopping list");
+  expect(host.textContent).toContain("only if your assistant server allows changes");
+  expect(host.textContent).toContain("It can't delete your files, change who can see them");
+  expect(host.textContent).toContain("sent to the company that runs the assistant");
+  // Everyday reads reach other apps' files; only the Health app's own files are kept back.
+  expect(host.textContent).toContain("files kept by your other apps, including Money");
+  expect(host.textContent).toContain("It can't open the files your Health app keeps");
+  expect(host.textContent).toContain("goes where other people can see it, if you share that place");
+  expect(host.querySelectorAll("input")).toHaveLength(1);
+});
+it("warns in the demo and when the server is only on this network", async () => {
+  const demo = await mount(
+    h(ConnectAssistant, { url: URL, account: { ...session(), mode: "demo" } }),
   );
-  expect(host.textContent).toContain(
-    `Name it "Solid pod", paste ${URL}, and choose OAuth for authentication.`,
-  );
-  expect(host.textContent).not.toContain("Leave Advanced settings empty.");
-  expect(host.textContent).toContain("Other MCP apps: use this address with OAuth.");
+  expect(demo.host.textContent).toContain("Sign in to your own pod first.");
+  expect(demo.host.textContent).not.toContain("https://alice.example/profile#me");
+  await demo.unmount();
+  const local = await mount(h(ConnectAssistant, { url: "https://localhost:3391/mcp" }));
+  expect(local.host.textContent).toContain("Claude and ChatGPT may not reach this server address");
+});
+it.each([
+  ["https://mcp.example/mcp", false],
+  ["https://10.example.org/mcp", false],
+  ["https://172.32.0.1/mcp", false],
+  ["https://mcp.example:8443/mcp", true],
+  ["https://localhost/mcp", true],
+  ["https://[::1]/mcp", true],
+  ["https://nas.local/mcp", true],
+  ["https://192.168.1.4/mcp", true],
+  ["https://172.16.0.1/mcp", true],
+])("judges whether %s is reachable from outside", (url, expected) => {
+  expect(hardToReach(url)).toBe(expected);
 });
 it("renders loading, whitelisted metadata with labels and a count, empty, and error with Retry", async () => {
   const pending = deferred<PersonalDataRead[]>();
@@ -120,6 +159,11 @@ it("renders loading, whitelisted metadata with labels and a count, empty, and er
     h(PersonalDataReads, { session: account, source: audit, serverUrl: URL }),
   );
   expect(view.host.textContent).toContain("Loading sensitive data reads");
+  // Only remembered facts are audited, so the page must not suggest that files are.
+  expect(view.host.textContent).toContain("a sensitive fact that assistants have saved about you");
+  expect(view.host.textContent).toContain(
+    "Files it reads, such as your calendar, notes and Money, aren't recorded",
+  );
   await act(() =>
     pending.resolve([
       row,

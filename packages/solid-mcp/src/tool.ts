@@ -44,6 +44,8 @@ export interface PodTool {
   description: string;
   /** Zod object schema, emitted as JSON Schema by the MCP SDK. */
   inputSchema: z.ZodObject;
+  /** Shape of `structuredContent` in a successful result, when the tool returns one. */
+  outputSchema?: z.ZodObject;
   /** Whether the handler may run on a read-only server. */
   readOnly: boolean;
   /** MCP tool annotations advertised to hosts. */

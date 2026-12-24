@@ -36,6 +36,7 @@ export {
   setupSharedContext,
   sharedContextUrl,
 } from "./context-tools.js";
+export { createEverydayTools } from "./everyday/index.js";
 export { type FetchResult, fetchDocument } from "./fetch.js";
 export type { MemoryClientInfo } from "./memory-tools.js";
 export {
@@ -60,7 +61,7 @@ export {
   type PodReadResult,
   type PodSource,
 } from "./pod-port.js";
-export { createSolidMcpServer, type SolidMcpServerConfig } from "./server.js";
+export { createSolidMcpServer, type SolidMcpServerConfig, serverInstructions } from "./server.js";
 export { createStoragePodPort } from "./storage-pod-port.js";
 export { AUDITED_READ_HINTS, READ_HINTS, type ToolHints } from "./tool.js";
 export { createPodToolRegistry, type PodTool, registerPodTools } from "./tools.js";

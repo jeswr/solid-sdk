@@ -293,7 +293,7 @@ it('shows signed-out profiles and permits re-login even at capacity', async () =
   expect(get<HTMLButtonElement>('profile-add').disabled).toBe(true);
   action('Sign in to Profile 0').click();
   await flush();
-  expect(requests.at(-1)).toEqual({ type: 'SOLID_PROFILE_ADD', webId: profiles[0].webId });
+  expect(requests.at(-1)).toEqual({ type: 'SOLID_PROFILE_ADD', address: profiles[0].webId });
 });
 
 it('focuses Add after retrying a pending removal frees the eighth slot', async () => {

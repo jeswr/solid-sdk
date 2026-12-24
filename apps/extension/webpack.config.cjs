@@ -8,8 +8,9 @@ module.exports = {
   mode: 'production',
   devtool: 'source-map',
   // Extension bundles load from disk, not the network; the web-oriented 244 KiB hint does not
-  // apply. Keep a ceiling so an accidental heavy dependency still warns.
-  performance: { maxAssetSize: 512 * 1024, maxEntrypointSize: 512 * 1024 },
+  // apply. Keep a ceiling so an accidental heavy dependency still warns. The worker is the
+  // largest: it carries the Suite's own bookmark, recipe and calendar writers.
+  performance: { maxAssetSize: 960 * 1024, maxEntrypointSize: 960 * 1024 },
   entry: {
     'background/service-worker': './src/background/service-worker.ts',
     'popup/popup': './src/popup/popup.ts',
@@ -21,14 +22,21 @@ module.exports = {
     'login/confirm': './src/login/confirm.ts',
     'formfill/preview': './src/formfill/preview.ts',
     'options/options': './src/options/options.ts',
+    'save/save': './src/save/save.ts',
   },
   output: {
     path: path.resolve(__dirname, 'dist'),
     filename: '[name].js',
+    // An MV3 service worker can't load a chunk later, so dynamic imports are bundled in.
+    asyncChunks: false,
     clean: true,
   },
   resolve: {
     extensions: ['.ts', '.js'],
+    // How the Suite's calendar modules import their siblings.
+    alias: { '@': path.resolve(__dirname, '../suite/src') },
+    // The Suite's calendar modules name their TypeScript siblings with a .js extension.
+    extensionAlias: { '.js': ['.js', '.ts'] },
   },
   module: {
     rules: [
@@ -64,6 +72,8 @@ module.exports = {
         { from: 'src/formfill/preview.css', to: 'formfill/preview.css' },
         { from: 'src/options/options.html', to: 'options/options.html' },
         { from: 'src/options/options.css', to: 'options/options.css' },
+        { from: 'src/save/save.html', to: 'save/save.html' },
+        { from: 'src/save/save.css', to: 'save/save.css' },
         { from: 'src/icons', to: 'icons' },
         // Generated from client-id-template.ts and the manifest's pinned public key.
         { from: 'public/clientid.jsonld', to: 'clientid.jsonld' },
