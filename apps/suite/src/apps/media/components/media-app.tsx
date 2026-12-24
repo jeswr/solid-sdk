@@ -77,15 +77,16 @@ async function openFiles(session: PodSession): Promise<MediaFiles> {
   const { storage } = await openPodClient(session);
   return mediaFiles(storage, privateContainerCheck(session, "Media"));
 }
-const phoneQuery = "(max-width: 767px)";
-function usePhone() {
+/** Where the sidebar, with its "Add item", is a closed drawer. */
+const compactQuery = "(max-width: 1023px)";
+function useCompact() {
   return useSyncExternalStore(
     (listener) => {
-      const media = window.matchMedia?.(phoneQuery);
+      const media = window.matchMedia?.(compactQuery);
       media?.addEventListener("change", listener);
       return () => media?.removeEventListener("change", listener);
     },
-    () => window.matchMedia?.(phoneQuery).matches ?? false,
+    () => window.matchMedia?.(compactQuery).matches ?? false,
     () => false,
   );
 }
@@ -167,7 +168,7 @@ function Tracker({ session }: { session: PodSession }) {
   const params = useSearchParams();
   const router = useRouter();
   const undo = useOptionalUndo();
-  const phone = usePhone();
+  const compact = useCompact();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
   const page = pathname.endsWith("/item") ? "item" : pathname.endsWith("/year") ? "year" : "shelf";
@@ -345,8 +346,8 @@ function Tracker({ session }: { session: PodSession }) {
   };
   const job = state.importJob;
   const addButton = (className?: string) =>
-    // Phones have a button within thumb's reach instead.
-    phone ? undefined : (
+    // Small screens have a round button within thumb's reach instead.
+    compact ? undefined : (
       <Button className={className} onClick={add} disabled={!canAdd}>
         <Plus size={16} aria-hidden="true" />
         Add item
@@ -506,7 +507,7 @@ function Tracker({ session }: { session: PodSession }) {
             {state.saving ? "Saving…" : ""}
           </p>
         </div>
-        {phone && page !== "item" && (
+        {compact && page !== "item" && (
           <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
             <Plus size={24} aria-hidden="true" />
             <span className="sr-only">Add item</span>

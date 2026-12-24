@@ -64,6 +64,9 @@ test("previews zoom pictures, format Markdown and list a ZIP", async ({ page }) 
   await openFile(page, "Interview notes.md");
   await expect(dialog.getByRole("heading", { name: "What they said" })).toBeVisible();
   await page.keyboard.press("Escape");
+  // Closing takes the preview's own history entry away, which would cut a page load short.
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => "suiteLayer" in (history.state ?? {}))).toBe(false);
   await openFolder(page, "Little Lantern");
   await openFile(page, "Poster print files.zip");
   await expect(dialog.getByText("Read me.txt")).toBeVisible();

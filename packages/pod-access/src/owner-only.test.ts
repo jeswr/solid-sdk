@@ -43,9 +43,9 @@ function wac(
 
 function acp(
   resource: string,
-  dialect: "css" | "ess",
+  _dialect: "css" | "ess",
   matcher = `acp:agent <${OWNER}>`,
-  modes = `${dialect === "css" ? "acl" : "acp"}:Read`,
+  modes = "acl:Read",
   scope = "acp:accessControl",
 ) {
   return `<> a acp:AccessControlResource; acp:resource <${resource}>;
@@ -313,7 +313,7 @@ describe("WAC effective grants without role projection", () => {
 
 describe.each(["css", "ess"] as const)("ACP %s", (dialect) => {
   test.each(["Read", "Append", "Write"])("owner may hold only %s", async (mode) => {
-    const prefix = dialect === "css" ? "acl" : "acp";
+    const prefix = "acl";
     const { options } = await fixture(
       "acp",
       { [ROOT]: acp(ROOT, dialect, undefined, `${prefix}:${mode}`) },
@@ -363,7 +363,7 @@ describe.each(["css", "ess"] as const)("ACP %s", (dialect) => {
     "Write",
     "Control",
   ])("refuses partial non-owner modes %s", async (raw) => {
-    const prefix = dialect === "css" ? "acl" : "acp";
+    const prefix = "acl";
     const modes = `${prefix}:${raw.replace("PREFIX", prefix)}`;
     const { options } = await fixture(
       "acp",
@@ -381,7 +381,7 @@ describe.each(["css", "ess"] as const)("ACP %s", (dialect) => {
   });
 
   test("denials and exclusions never justify accepting a public grant", async () => {
-    const prefix = dialect === "css" ? "acl" : "acp";
+    const prefix = "acl";
     const text =
       acp(FILE, dialect, "acp:agent acp:PublicAgent") +
       `<#policy> acp:deny ${prefix}:Read; acp:noneOf [acp:agent <${BOB}>].`;
@@ -465,7 +465,7 @@ describe.each(["css", "ess"] as const)("ACP %s", (dialect) => {
   });
 
   test("refuses a matcherless policy beside the owner policy", async () => {
-    const prefix = dialect === "css" ? "acl" : "acp";
+    const prefix = "acl";
     const text = `${acp(FILE, dialect)} <> acp:accessControl <#c2>. <#c2> acp:apply <#p2>.
       <#p2> acp:allow ${prefix}:Read.`;
     const { options } = await fixture("acp", { [FILE]: text }, dialect);
@@ -570,7 +570,7 @@ describe("the storage root must be a real pim:Storage", () => {
 
 test("ESS ACR management by a non-owner fails closed", async () => {
   const text = `<> a acp:AccessControlResource; acp:resource <${ROOT}>; acp:access <#policy>.
-    <#policy> acp:allow acp:Read, acp:Write; acp:allOf [acp:agent acp:PublicAgent].`;
+    <#policy> acp:allow acl:Read, acl:Write; acp:allOf [acp:agent acp:PublicAgent].`;
   const { options } = await fixture("acp", { [ROOT]: text }, "ess", ROOT);
   expect(await checkOwnerOnly(options)).toEqual({
     private: false,
@@ -679,10 +679,14 @@ describe("discovery and transport fail closed", () => {
   });
 
   test("ACP without a stated dialect reads it from the access documents", async () => {
-    const { options } = await fixture("acp", { [FILE]: acp(FILE, "css") });
+    // Only the owner's Control shows a CSS document; the rule for Bob then has its own policy.
+    const mine = acp(FILE, "css", undefined, "acl:Read, acl:Control");
+    const { options } = await fixture("acp", { [FILE]: mine });
     delete options.acpDialect;
     expect(await checkOwnerOnly(options)).toEqual({ private: true });
-    const shared = await fixture("acp", { [FILE]: acp(FILE, "css", `acp:agent <${BOB}>`) });
+    const shared = await fixture("acp", {
+      [FILE]: `${mine} <#control> acp:apply [ acp:allow acl:Read; acp:allOf [ acp:agent <${BOB}> ] ].`,
+    });
     delete shared.options.acpDialect;
     expect(await checkOwnerOnly(shared.options)).toMatchObject({
       private: false,
@@ -1015,7 +1019,7 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
           ? ""
           : `
         <> acp:memberAccessControl <#mc>. <#mc> acp:apply <#mp>.
-        <#mp> acp:allow acp:Read; acp:allOf <#mm>. <#mm> ${member}.`
+        <#mp> acp:allow acl:Read; acp:allOf <#mm>. <#mm> ${member}.`
       }`;
     const ess = async (member: string | undefined, scoped = "acp:agent acp:PublicAgent") => {
       const { options } = await fixture("acp", { [ROOT]: acr(scoped, member) }, "ess", ROOT);

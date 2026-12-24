@@ -125,6 +125,36 @@ it("never lets lists that may miss something replace whole ones", () => {
   expect(readTodayCopy(account)?.events).toEqual([]);
 });
 
+it("lets lists that may miss something replace an earlier day's copy, which misses more", () => {
+  saveTodayCopy(account, copy);
+  const partial = { ...copy, events: [], partial: true, savedAt: at(24, 9).getTime() };
+  saveTodayCopy(account, partial);
+  expect(readTodayCopy(account)).toEqual(partial);
+});
+
+it("never calls the coming week clear from a copy that ends before it does", () => {
+  const show = (now: Date) => {
+    cleanup();
+    render(
+      <HomeToday
+        items={[]}
+        status="offline"
+        partial={false}
+        now={now.getTime()}
+        copy={{ ...copy, events: [], tasks: [] }}
+      />,
+    );
+    return document.body.textContent;
+  };
+  expect(show(NOW)).toContain("Nothing on in the next week.");
+  expect(show(NOW)).toContain("Nothing due today.");
+  // The next day it doesn't know the week's last day, but still knows every task.
+  expect(show(at(24, 9))).not.toContain("Nothing on in the next week.");
+  expect(show(at(24, 9))).toContain("this may be incomplete");
+  expect(show(at(30, 9))).toContain("Nothing due today.");
+  expect(show(at(31, 9))).not.toContain("Nothing due today.");
+});
+
 it("ignores a damaged copy and blocked storage", () => {
   const key = `${HOME_TODAY_PREFIX}${account.webId}\u0000${account.storageUrl}`;
   for (const text of ["{", "null", '{"events":[],"tasks":[]}', '{"savedAt":1}']) {

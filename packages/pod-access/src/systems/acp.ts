@@ -4,7 +4,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { AccessControlResource, type Matcher, Policy } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { ACL, ACP, copyDataset, modeIri, RDF, RdfNode, readModes, serialize } from "../rdf.js";
-import type { EffectivePolicy, Grant, Mode, Subject } from "../types.js";
+import type { EffectivePolicy, Grant, Subject } from "../types.js";
 import { assertUnvalidatedTargetAcp } from "./acp-target.js";
 
 // Refusals are plain Errors branded privately: a caught error exposes no constructor
@@ -23,24 +23,19 @@ export function isPolicyTooComplex(error: unknown): boolean {
 }
 /** Independently established ACP server semantics supported by the migrator. */
 export type AcpDialect = "css" | "ess";
-/** Mode vocabulary for an independently established server dialect. */
-export function acpModeIri(mode: Mode, dialect: AcpDialect): string {
-  return dialect === "css" ? modeIri(mode) : modeIri(mode).replace(ACL, ACP);
-}
+/** The credential type of an Inrupt access grant, in a matcher written by its `setVcAccess`. */
+const ACCESS_GRANT = "http://www.w3.org/ns/solid/vc#SolidAccessGrant";
 /** Canonical vocabulary after the caller has established activation and scope. */
 export function canonicalAcpModeIris(values: Iterable<string>): string[] {
   return [...values].map((value) =>
     value.startsWith(ACP) ? ACL + value.slice(ACP.length) : value,
   );
 }
-/** ESS activates only acp:* source grant modes; editable RDF cannot select a dialect. */
-export function activeAcpGrantModes(values: readonly string[], dialect?: AcpDialect): string[] {
-  return dialect === "ess"
-    ? values.filter((value) =>
-        ["Read", "Write", "Append", "Control"].some((name) => value === ACP + name),
-      )
-    : [...values];
-}
+/**
+ * ESS 2, like the ACP specification, names modes acl:*. Only its much older releases used acp:*,
+ * so those activate no source grant. Editable RDF cannot select a dialect.
+ */
+const ESS_MODES = ["Read", "Write", "Append", "Control"].map((name) => ACL + name);
 function product(left: Subject[][], right: Subject[][]): Subject[][] {
   if (left.length * right.length > 64) throw policyTooComplex("ACP policy exceeds 64 clauses");
   return left.flatMap((a) => right.map((b) => [...a, ...b]));
@@ -90,9 +85,10 @@ function matcherClauses(matcher: Matcher, dialect?: AcpDialect, negative = false
 }
 /**
  * CSS 7.2 AcpReader + AuthAuxiliaryReader use acl:* modes and resource Control.
- * The explicit ESS dialect accepts the separately documented PodSpaces forms:
- * acp:* modes, a typed root without acp:resource, and ACR-self/acp:access Read+Write
- * as Control. Editable RDF is not evidence that a server implements these forms.
+ * The explicit ESS dialect accepts the separately documented PodSpaces forms: a typed root
+ * without acp:resource, and Read+Write on the ACR itself as Control, written as acp:access (and
+ * acp:memberAccess, or its older name acp:accessMembers) on the root, or as acp:access on one of
+ * its access controls. Editable RDF is not evidence that a server implements these forms.
  * Unknown/CSS source grants using them fail closed; denials use their broadest
  * plausible scope. Target reads use the widest plausible permissions: unsupported
  * matchers reject the path rather than silently removing a possible grant.
@@ -103,7 +99,7 @@ export function readAcp(
   url: string,
   dialect?: AcpDialect,
   target = false,
-  onInactive?: (node: string, reason: string) => void,
+  onInactive?: (node: string, reason: string, accessGrant?: boolean) => void,
 ): EffectivePolicy {
   const dataset = copyDataset(input);
   if (target && dialect !== "css") assertUnvalidatedTargetAcp(dataset, resource);
@@ -128,8 +124,29 @@ export function readAcp(
     DataFactory.namedNode(`${ACP}AccessControlResource`),
   ))
     roots.set(key(q.subject), q.subject);
+  const acr = DataFactory.namedNode(url);
+  const essSource = dialect === "ess" && !target;
+  // Inrupt's client types neither the ACR nor what it is for, so its own address has to do.
+  if (essSource && !roots.size && dataset.match(acr).size) roots.set(key(acr), acr);
+  // Rules kept in another document may well apply, and nothing here says what they are.
+  const requireLocal = (node: { value: string }) => {
+    if (
+      essSource &&
+      /^https?:/i.test(node.value) &&
+      node.value.split("#")[0] !== url &&
+      !dataset.match(DataFactory.namedNode(node.value)).size
+    )
+      throw new TypeError("ACP rules in another document are not read");
+  };
   for (const term of roots.values()) {
-    visit(term, ["resource", "accessControl", "memberAccessControl", "access", "memberAccess"]);
+    visit(term, [
+      "resource",
+      "accessControl",
+      "memberAccessControl",
+      "access",
+      "memberAccess",
+      "accessMembers",
+    ]);
     const acr = new AccessControlResource(term, dataset, DataFactory);
     const node = new RdfNode(term, dataset, DataFactory);
     const resources = node.iris(`${ACP}resource`);
@@ -146,6 +163,7 @@ export function readAcp(
       fallback = false,
     ): void {
       visit(policy, ["allow", "deny", "allOf", "anyOf", "noneOf"]);
+      requireLocal(policy);
       // Recorded before any filtering: denial-only, noneOf-only and inactive
       // policies still make the resource's own ACR explicit.
       if (appliesTo !== "members") result.explicit = true;
@@ -153,6 +171,7 @@ export function readAcp(
       const any = [...policy.anyOf];
       for (const matcher of [...all, ...any, ...policy.noneOf]) {
         visit(matcher, ["agent", "client", "issuer", "vc"]);
+        requireLocal(matcher);
         // The source's per-matcher agent requirement is only a narrowing subset.
         // ESS also accepts policy-level client requirements and VC-only policies.
         // No trusted creator metadata is available for existing target resources.
@@ -188,15 +207,15 @@ export function readAcp(
       ] as const) {
         const rawModes = [...values];
         // Establish source activation before normalizing vocabularies: ESS does
-        // not grant acl:* modes. Denials keep both plausible vocabularies.
+        // not grant acp:* modes. Denials keep both plausible vocabularies.
         const establishedModes =
           !target && dialect === "ess" && field === "grants"
-            ? activeAcpGrantModes(rawModes, dialect)
+            ? rawModes.filter((mode) => ESS_MODES.includes(mode))
             : rawModes;
         if (establishedModes.length !== rawModes.length)
           onInactive?.(
             policy.value,
-            "Source grant modes were omitted: only established acp:* modes activate ESS grants.",
+            "Source grant modes were omitted: only established acl:* modes activate ESS grants.",
           );
         const modes = convert(establishedModes);
         const uncertain =
@@ -240,15 +259,19 @@ export function readAcp(
                 ? []
                 : [{ kind: "authenticated" } as const]),
             ]);
-          if (
-            field === "grants" &&
-            modes.size &&
-            (activeWho.length !== who.length ||
-              (dialect === "ess" && (!who.length || who.length !== expand().length)))
-          )
+          const written = dialect === "ess" ? expand() : who;
+          // A matcher without any attribute matches nobody: Inrupt's client leaves one behind
+          // when access is taken away, so nothing is lost.
+          if (field === "grants" && modes.size && activeWho.length !== written.length)
             onInactive?.(
               policy.value,
               "Source grant clauses were omitted: matcher activation or enforcement is not established for the source dialect.",
+              written.filter(
+                (clause) =>
+                  !clause.some(
+                    (subject) => subject.kind === "vc" && subject.vcType === ACCESS_GRANT,
+                  ),
+              ).length === activeWho.length,
             );
         }
         const canonical = rawModes.map((mode) => mode.replace(ACP, ACL));
@@ -316,8 +339,21 @@ export function readAcp(
           });
       }
     }
+    // Inrupt's client links the policies for the ACR itself from an access control.
+    const acrPolicies = (ac: import("@rdfjs/types").Term, scope: Grant["appliesTo"]) => {
+      visit(ac, ["apply", "access"]);
+      requireLocal(ac);
+      for (const policy of new RdfNode(ac, dataset, DataFactory).nodes(`${ACP}access`))
+        addPolicy(
+          new Policy(policy as unknown as import("@rdfjs/types").Term, dataset, DataFactory),
+          scope,
+          true,
+          !own,
+          !resources.length,
+        );
+    };
     for (const ac of acr.accessControl) {
-      visit(ac, ["apply"]);
+      acrPolicies(ac as unknown as import("@rdfjs/types").Term, "resource");
       for (const policy of ac.apply)
         addPolicy(
           policy,
@@ -328,13 +364,14 @@ export function readAcp(
         );
     }
     for (const ac of acr.memberAccessControl) {
-      visit(ac, ["apply"]);
+      acrPolicies(ac as unknown as import("@rdfjs/types").Term, "members");
       for (const policy of ac.apply)
         addPolicy(policy, own ? "members" : "both", false, !own, !resources.length);
     }
     for (const [predicate, scope] of [
       ["access", "resource"],
       ["memberAccess", "members"],
+      ["accessMembers", "members"],
     ] as const)
       for (const policy of node.nodes(ACP + predicate))
         addPolicy(
@@ -347,7 +384,9 @@ export function readAcp(
           !resources.length,
         );
   }
-  for (const quad of dataset)
+  for (const quad of dataset) {
+    // Inrupt's client leaves policies and matchers behind that nothing links to: they do nothing.
+    if (essSource && !semanticNodes.has(key(quad.subject))) continue;
     if (
       (quad.predicate.value.startsWith(ACP) &&
         !visited.has(`${key(quad.subject)}:${quad.predicate.value}`)) ||
@@ -357,11 +396,12 @@ export function readAcp(
         !quad.predicate.value.startsWith(ACP))
     )
       throw new TypeError("Unplaced or unknown ACP construct");
+  }
 
   return result;
 }
 
-/** Serialize ACP rules using the selected dialect, with separate ESS ACR controls. */
+/** Serialize ACP rules with acl:* modes, and separate ACR controls in the ESS dialect. */
 export async function writeAcp(
   policy: EffectivePolicy,
   resource: string,
@@ -429,7 +469,7 @@ export async function writeAcp(
         for (const subject of rule.except) p.add(`${ACP}noneOf`, matcher(subject));
         for (const mode of rule.modes) {
           if (dialect === "ess" && mode === "control") continue;
-          p.add(ACP + field, acpModeIri(mode, dialect));
+          p.add(ACP + field, modeIri(mode));
         }
         if (rule.appliesTo !== "members") acr.add(`${ACP}accessControl`, ac.value);
         if (rule.appliesTo !== "resource") acr.add(`${ACP}memberAccessControl`, ac.value);
@@ -442,8 +482,8 @@ export async function writeAcp(
           );
           for (const subject of clause) controlPolicy.add(`${ACP}allOf`, matcher(subject));
           for (const subject of rule.except) controlPolicy.add(`${ACP}noneOf`, matcher(subject));
-          controlPolicy.add(ACP + field, `${ACP}Read`);
-          controlPolicy.add(ACP + field, `${ACP}Write`);
+          controlPolicy.add(ACP + field, `${ACL}Read`);
+          controlPolicy.add(ACP + field, `${ACL}Write`);
           if (rule.appliesTo !== "members") acr.add(`${ACP}access`, controlPolicy.value);
           if (rule.appliesTo !== "resource") acr.add(`${ACP}memberAccess`, controlPolicy.value);
         }

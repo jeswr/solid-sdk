@@ -16,7 +16,7 @@ import { subjectOf } from "../lib/model/rdf";
 import { itemHref } from "./presentation";
 
 /** Events look a week ahead, so a quiet day still says what comes next. */
-const DAYS_AHEAD = 7;
+export const DAYS_AHEAD = 7;
 const CALENDAR = `${NS.SCHEDULING}Calendar`;
 /** A saved link isn't work begun, and a diary isn't shown unasked. */
 const NOT_WORK = new Set(["bookmarks", "journal"]);
@@ -50,7 +50,7 @@ export interface TodayLists {
   partial: boolean;
 }
 
-function shiftDay(now: Date, days: number): Date {
+export function shiftDay(now: Date, days: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
 }
 

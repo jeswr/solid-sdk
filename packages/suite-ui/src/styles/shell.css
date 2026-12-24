@@ -1,4 +1,10 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* Where a page's content starts, in every app. An app whose page has no frame of its own
+   (flush) pads itself by these. */
+:root {
+  --page-top: var(--space-6);
+  --page-inline: var(--space-6);
+}
 .suite-shell {
   --suite-sidebar-size: 0px;
   --suite-details-size: 0px;
@@ -88,14 +94,21 @@
   min-height: 0;
   padding: 0;
 }
-/* Whatever an app puts in its sidebar, its links look alike and show the current one alike. A row
-   of conversations is no plain link, and keeps its own layout. */
+/* Whatever an app puts in its sidebar, its items look alike and show the current one alike: links,
+   ghost buttons among them, and items marked as such outside a list. A row of conversations is no
+   plain link, and keeps its own layout. */
 .suite-sidebar-nav[data-custom] nav a:not([data-slot="button"]) {
   color: var(--foreground);
   text-decoration: none;
 }
 .suite-nav-section a,
-.suite-sidebar-nav[data-custom] nav a:not([data-slot="button"], .chat-room-link) {
+.suite-sidebar-nav[data-custom]
+  :is(
+    nav a:not([data-slot="button"], .chat-room-link),
+    nav > button[data-variant="ghost"],
+    [class*="-nav-item"],
+    [class*="-nav-link"]
+  ) {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -277,7 +290,7 @@
   overflow: auto;
   min-width: 0;
   min-height: 0;
-  padding: var(--space-5) var(--space-6) var(--space-6);
+  padding: var(--page-top) var(--page-inline) var(--space-6);
   scroll-padding-block: var(--space-4) var(--space-16);
 }
 .suite-main[data-flush] {
@@ -439,6 +452,10 @@
   }
 }
 @media (max-width: 767px) {
+  :root {
+    --page-top: var(--space-4);
+    --page-inline: var(--space-4);
+  }
   .suite-shell {
     --suite-topbar-size: var(--topbar-h-mobile);
     grid-template-columns: minmax(0, 1fr);
@@ -476,7 +493,7 @@
     flex: none;
   }
   .suite-main {
-    padding: var(--space-4);
+    padding-bottom: var(--space-4);
   }
   .suite-main[data-flush] {
     padding: 0;

@@ -14,10 +14,15 @@ import {
   planRevoke,
   type WalkedAccess,
 } from "../src/apps/home/lib/permissions";
+import { isSetUpOnly, isSetUpPlace } from "../src/apps/home/lib/permissions/set-up";
 import {
   accessLeft,
+  consequenceText,
+  dataTypeLabel,
+  keptLines,
   leftOverLines,
   leftText,
+  lineLabels,
   lineRole,
   placesText,
 } from "../src/apps/home/lib/permissions/view";
@@ -65,9 +70,12 @@ function rowsOf(
   nodes: WalkedAccess[],
   type = "docs",
   records?: Parameters<typeof aggregateHoldings>[1]["records"],
+  truncated = false,
 ) {
   return aggregateHoldings(nodes, {
     webId: OWNER,
+    storage: ROOT,
+    truncated,
     classify: (url) =>
       url.endsWith(".ttl") && !url.includes("/chat/") ? classificationForType(type) : undefined,
     nameOf: (url) => (url === DOC ? "Launch plan" : url === ROOM ? "Team chat" : undefined),
@@ -160,6 +168,27 @@ describe("a document and its folder", () => {
     const joined = lines([[at(PARTS), { purpose: { label: "Work" } }]]);
     expect(joined).toHaveLength(1);
     expect(joined[0]?.purpose).toEqual({ label: "Work" });
+    // Two rules on the document itself, one with a purpose, are two shares with a switch each.
+    const both = rowsOf(
+      [
+        {
+          ...place(DOC, read),
+          policy: {
+            grants: [
+              ...place(DOC, read, { rule: "study" }).policy.grants,
+              ...place(DOC, read).policy.grants,
+            ],
+            denials: [],
+          },
+        },
+        place(PARTS, read),
+      ],
+      "docs",
+      records([[`${DOC}.acl#study`, { purpose: { label: "Study" } }]]),
+    ).rows.find((row) => row.id === BOB)?.lines;
+    expect(both).toHaveLength(2);
+    expect(both?.find((line) => line.purpose)?.resources.map((r) => r.url)).toEqual([DOC]);
+    expect(both?.find((line) => !line.purpose)?.resources.map((r) => r.url)).toEqual([DOC, PARTS]);
     // Access through one app only is not access through any.
     const clause: Grant["who"] = [
       [
@@ -168,6 +197,30 @@ describe("a document and its folder", () => {
       ],
     ];
     expect(bob([place(DOC, read), place(PARTS, read, { who: clause })]).lines).toHaveLength(2);
+  });
+
+  it("says what stays when only one of an item's lines is removed", () => {
+    const records = new Map([[`${PARTS}.acl#bob`, { expiresAt: "2099-01-01T00:00:00Z" }]]);
+    const row = rowsOf([place(DOC, read), place(PARTS, read)], "docs", records as never).rows.find(
+      (row) => row.id === BOB,
+    ) as AgentRow;
+    const [doc, parts] = ["document", "parts"].map((kind) =>
+      row.lines.find((line) => (line.item?.kind ?? "document") === kind),
+    ) as [AgentRow["lines"][number], AgentRow["lines"][number]];
+    expect(keptLines(row, doc, {})).toEqual([parts]);
+    expect(consequenceText(doc, "Bob", ROOT, undefined, keptLines(row, doc, {}))).toBe(
+      "This ends one way Bob can open your Documents (Launch plan). Bob still has access to your Documents (the edits, pictures and comments of Launch plan)",
+    );
+    // The folder's line names the document it belongs to, and what stays.
+    expect(consequenceText(parts, "Bob", ROOT, undefined, keptLines(row, parts, {}))).toBe(
+      "This ends one way Bob can open your Documents (the edits, pictures and comments of Launch plan). Bob still has access to your Documents (Launch plan)",
+    );
+    const study = { ...doc, purpose: { label: "Study" } };
+    expect(consequenceText(study, "Bob", ROOT, undefined, [parts])).toContain(
+      "Study will stop working in Bob. Bob still has access to",
+    );
+    // Once the other is removed too, nothing is left.
+    expect(keptLines(row, doc, { [parts.key]: {} })).toEqual([]);
   });
 
   it("leaves a folder further up, which covers more, on a line of its own", () => {
@@ -246,6 +299,22 @@ describe("a chat room", () => {
     expect(given.lines[0]?.item?.inChat).toBeUndefined();
   });
 
+  it("knows a room Chat manages, and claims no less than it may give, when the check stopped early", () => {
+    const row = rowsOf([place(ROOM, read, { rule: "members" })], "docs", undefined, true).rows.find(
+      (row) => row.id === BOB,
+    ) as AgentRow;
+    const [line] = row.lines as [AgentRow["lines"][number]];
+    expect(line.item?.inChat).toBe(true);
+    expect(lineRole(line)).toBe("Can read, and may be able to send messages");
+    const state = { rows: [row], removed: {}, failures: [], truncated: true };
+    expect(leftText("Bob", accessLeft(row, state))).toContain("stays on the member list of");
+    // Found in the member's own folder, it is no guess.
+    const found = rowsOf(room(ROOM, "members"), "docs", undefined, true).rows[0] as AgentRow;
+    expect(lineRole(found.lines[0] as AgentRow["lines"][number])).toBe(
+      "Can read and send messages",
+    );
+  });
+
   it("says after Revoke all that the person is still on the member list", () => {
     const row = { ...bob(room(ROOM, "members")), name: "Bob" };
     const state = { rows: [row], removed: {}, failures: [], truncated: false };
@@ -258,6 +327,82 @@ describe("a chat room", () => {
     const { name: _, ...item } = line.item as NonNullable<typeof line.item>;
     const unnamed = { ...row, lines: [{ ...line, item }] };
     expect(accessLeft(unnamed, { ...state, rows: [unnamed] }).rooms).toEqual(["team"]);
+  });
+});
+
+describe("an account nobody has used yet", () => {
+  const who: Grant["who"] = [[{ kind: "public" }]];
+  const open = (url: string, extra: Extra = {}) => place(url, read, { who, ...extra });
+  const untouched = () => [
+    open(ROOT),
+    open(`${ROOT}README`),
+    open(`${ROOT}profile`),
+    place(`${ROOT}inbox/`, new Set(["append"]), { who }),
+  ];
+  const publicRow = (nodes: WalkedAccess[]) => rowsOf(nodes).rows[0] as AgentRow;
+
+  it("has a public profile and top folder, which is no warning", () => {
+    expect(isSetUpOnly(publicRow(untouched()), ROOT, OWNER)).toBe(true);
+    expect(rowsOf(untouched()).summary).toEqual({
+      apps: 0,
+      people: 0,
+      publicItems: 3,
+      publicSetUp: 3,
+    });
+  });
+
+  it("still warns about anything more", () => {
+    for (const more of [
+      open(DOC),
+      open(ROOT, { appliesTo: "members" }),
+      place(`${ROOT}profile`, write, { who }),
+      open("https://elsewhere.test/card"),
+    ]) {
+      const nodes = [...untouched().filter(({ url }) => url !== more.url), more];
+      expect(isSetUpOnly(publicRow(nodes), ROOT, OWNER), more.url).toBe(false);
+    }
+    // A folder that can only be listed hides nothing public inside it.
+    expect(rowsOf([open(ROOT), open(DOC)]).summary).toMatchObject({
+      publicItems: 2,
+      publicSetUp: 1,
+    });
+    expect(rowsOf([open(ROOT, { appliesTo: "both" }), open(DOC)]).summary.publicItems).toBe(1);
+    const person = bob([place(DOC, read)]);
+    expect(isSetUpOnly(person, ROOT, OWNER)).toBe(false);
+    const elsewhere = { url: "https://other.example/", modes: ["read" as const] };
+    expect(isSetUpPlace(elsewhere, ROOT, OWNER)).toBe(false);
+    const folder = { url: `${ROOT}profile/`, modes: ["read" as const] };
+    expect(isSetUpPlace(folder, ROOT, `${ROOT}profile/card#me`)).toBe(true);
+    expect(isSetUpPlace(folder, ROOT, `${ROOT}me#me`)).toBe(false);
+  });
+
+  it("calls the top folder that, whatever is in it", () => {
+    const presentations = classificationForType("presentations");
+    const label = (appliesTo: Grant["appliesTo"]) => {
+      const { rows } = aggregateHoldings([open(ROOT, { appliesTo })], {
+        webId: OWNER,
+        classify: () => presentations,
+      });
+      const lines = (rows[0] as AgentRow).lines;
+      return [
+        ...lines.map((line) => dataTypeLabel(line, ROOT)),
+        ...lineLabels(lines, ROOT),
+        placesText(lines, ROOT),
+        consequenceText(lines[0] as AgentRow["lines"][number], "Bob", ROOT),
+      ];
+    };
+    expect(label("resource")).toEqual([
+      "Top folder",
+      "Top folder · Your pod's top folder itself",
+      "your top folder",
+      "Bob will lose access to your top folder",
+    ]);
+    expect(label("both")).toEqual([
+      "Whole pod",
+      "Whole pod",
+      "your whole pod",
+      "Bob will lose access to your whole pod",
+    ]);
   });
 });
 

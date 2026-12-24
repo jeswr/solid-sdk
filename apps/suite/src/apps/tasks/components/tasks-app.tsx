@@ -423,7 +423,7 @@ export function TasksApp({ children }: { children: ReactNode }) {
         >
           <SessionGate>{children}</SessionGate>
         </Suspense>
-        <Toaster className="toaster group tsk-toaster" position="bottom-center" />
+        <Toaster className="toaster group tsk-toaster" />
       </PodSessionProvider>
     </AppSessionGuard>
   );

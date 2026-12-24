@@ -29,6 +29,7 @@ import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
 import { BootFrame } from "./boot-frame";
 import { useSuiteEnvironment } from "./environment";
+import { useBackLayer } from "./lib/back-layer";
 import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
 import { withCreateActions } from "./lib/registry";
@@ -160,7 +161,9 @@ function Frame({
           ? t("notifications.title")
           : under("/search")
             ? t("search.label")
-            : undefined;
+            : under("/connect")
+              ? pageTitle
+              : undefined;
   const title = app
     ? [...new Set([pageTitle, ...(area ? [area] : []), "Solid Suite"])].join(" · ")
     : undefined;
@@ -174,6 +177,7 @@ function Frame({
   // never overwrites the saved desktop preference, and a reload never reopens it (#620 F4).
   const desktop = useDesktop();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useBackLayer(!desktop && drawerOpen, () => setDrawerOpen(false));
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;

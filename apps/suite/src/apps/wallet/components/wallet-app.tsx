@@ -49,7 +49,7 @@ export function WalletApp() {
     <AppSessionGuard sidebar={false}>
       <PodSessionProvider>
         <SessionWallet />
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

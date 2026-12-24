@@ -52,6 +52,31 @@ const FOLDER_PER_RECORD = new Set(classAliases(`${NS.SCHEMA}SpreadsheetDigitalDo
 export const isWorkbookIndex = (item: Pick<DomainItem, "dataType" | "url">) =>
   item.dataType?.id === "spreadsheets" && item.url.endsWith("/index.ttl");
 
+const SETTINGS_TYPES = new Set([
+  `${NS.SOLID}TypeIndex`,
+  `${NS.SOLID}ListedDocument`,
+  `${NS.SOLID}UnlistedDocument`,
+  "http://www.w3.org/ns/pim/space#ConfigurationFile",
+]);
+
+/** Settings and type indexes: files that apps keep for themselves, not something a person made. */
+export function isSettingsFile(item: DomainItem, storage: string): boolean {
+  return (
+    (inStorage(item.url, storage) && item.url.slice(storage.length).startsWith("settings/")) ||
+    /\/(?:prefs|preferences|(?:public|private)-?type-?index)(?:\.ttl)?$/i.test(item.url) ||
+    subjectOf(item.dataset, item.subject).types.some((type) => SETTINGS_TYPES.has(type))
+  );
+}
+
+/** Something the person made or added, not what every new account comes with. */
+export function isOwnItem(item: DomainItem, storage: string, webId: string): boolean {
+  return (
+    !isSettingsFile(item, storage) &&
+    resourceUrl(item.url) !== resourceUrl(webId) &&
+    !/^(?:README|robots|favicon)(?:\.\w+)?$/i.test(item.url.slice(storage.length))
+  );
+}
+
 /** Multiple records can share a document; profile views can also share a subject. */
 export function domainItemKey(item: DomainItem): string {
   // Blank-node labels belong to one parse, so these cards keep document/type identity.

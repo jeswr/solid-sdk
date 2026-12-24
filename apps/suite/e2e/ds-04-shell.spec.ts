@@ -109,10 +109,11 @@ test("responsive regions, sidebar groups and drawers", async ({ page }, info) =>
     await page.getByRole("button", { name: "Toggle sidebar" }).click();
     const drawer = page.getByRole("dialog", { name: "Drive sections" });
     await expect(drawer).toBeVisible();
-    await expect(page.getByRole("button", { name: "Close drive sections" })).toBeFocused();
+    const links = drawer.getByRole("link");
+    // The drawer opens at the page the person is on.
+    await expect(links.and(drawer.locator('[aria-current="page"]'))).toBeFocused();
     await capture(page, info, "shell-sidebar-drawer");
     // Radix must trap both directions of the keyboard path.
-    const links = drawer.getByRole("link");
     await links.last().focus();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Close drive sections" })).toBeFocused();

@@ -97,7 +97,7 @@ const VISUAL_INPUTS = [
 
 // The browser and live jobs use the same affected graph as the shards, plus a few
 // inputs outside that graph (including the two CSS harnesses' pinned servers).
-export function deliveryJobs({ full, suite, relay, changed, browser }) {
+export function deliveryJobs({ full, suite, relay, migrator, changed, browser }) {
   const common =
     full ||
     changed([
@@ -107,6 +107,7 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       "scripts/delivery-report.mjs",
     ]);
   const rows = [];
+  if (migrator) rows.push({ name: "migrator-live" });
   if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
   const config = "playwright.config.ts";
   if (!common) {
@@ -322,6 +323,8 @@ function main() {
     suite: suiteBuilds > 0,
     relay:
       full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-notification-relay"])) > 0,
+    // Leaving PodSpaces: the Pod Migrator's journeys, also when the packages it uses change.
+    migrator: full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-pod-migrator"])) > 0,
     changed,
     // Set for pull requests only (see gate.yml).
     ...(process.env.TURBO_SCM_BASE && !full

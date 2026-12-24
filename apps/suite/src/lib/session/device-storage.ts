@@ -13,6 +13,7 @@
  */
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
 import {
   CAPTURE_QUEUE_PREFIX,
@@ -395,6 +396,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
+      [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],
       ["agent.archived:", byWebId, "messages archived"],
       ["suite.insights.off.", byWebId, "apps that Insights was told not to read"],

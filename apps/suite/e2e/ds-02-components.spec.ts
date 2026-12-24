@@ -366,6 +366,8 @@ for (const density of ["comfortable", "compact"] as const) {
   });
   test(`calendar: ${density} keyboard day navigation`, async ({ page }, info) => {
     await page.goto("/dev/components/calendar");
+    // Keys pressed before hydration are dropped.
+    await expect(page.locator("html[data-fixtures-hydrated]")).toHaveCount(1);
     const selected = page
       .getByRole("region", { name: `${density} fixtures`, exact: true })
       .locator('[data-selected-single="true"]');

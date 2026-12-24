@@ -303,7 +303,7 @@ export function ContactsApp({ children }: { children: ReactNode }) {
             <ContactsChrome>{children}</ContactsChrome>
           </UsageProvider>
         </ContactsProvider>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

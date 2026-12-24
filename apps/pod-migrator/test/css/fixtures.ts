@@ -14,7 +14,7 @@ const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
 
 /** Fixture writer is independent of the migrator's readers and serializers. */
-class FixtureNode extends TermWrapper {
+export class FixtureNode extends TermWrapper {
   iri(predicate: string, value: string): void {
     SetFrom.subjectPredicate(this, predicate, NamedNodeAs.string, NamedNodeFrom.string).add(value);
   }
@@ -23,7 +23,7 @@ class FixtureNode extends TermWrapper {
   }
 }
 
-async function turtle(store: Store): Promise<string> {
+export async function turtle(store: Store): Promise<string> {
   const writer = new Writer();
   writer.addQuads([...store]);
   return new Promise((resolve, reject) =>

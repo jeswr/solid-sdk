@@ -197,6 +197,8 @@ export async function loadLwsPermissions(
   return {
     ...aggregateHoldings(nodes, {
       webId: options.webId,
+      storage: storage.root,
+      truncated,
       classify: (url) => classes.get(url),
     }),
     failures: failures.filter(

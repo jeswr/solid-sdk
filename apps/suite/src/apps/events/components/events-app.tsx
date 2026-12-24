@@ -392,7 +392,7 @@ export function EventsApp() {
         <Suspense fallback={<LoadingSkeleton preset="list" />}>
           <SessionGate />
         </Suspense>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

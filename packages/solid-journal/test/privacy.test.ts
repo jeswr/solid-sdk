@@ -381,7 +381,8 @@ describe("ACP pods use the same shared verifier", () => {
   const acpPod = (matcher = ownerMatcher) =>
     pod(
       {
-        [root]: acp(root, ownerMatcher),
+        // The owner's acl:Control is what shows a Community Solid Server; acl:Read alone does not.
+        [root]: acp(root, ownerMatcher).replace("acl:Read", "acl:Read, acl:Control"),
         [container]: acp(container, matcher, "acp:memberAccessControl"),
         [entry]: acp(entry, ownerMatcher),
       },
