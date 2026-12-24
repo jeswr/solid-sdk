@@ -125,6 +125,8 @@ async function setup() {
     put(record.url, { ...(records.get(record.url) ?? record).data, ...change } as Any["data"]);
   return { repo, records, at, failed, busy, lost, controller, leave, elsewhere, within };
 }
+const latest = (controller: Awaited<ReturnType<typeof setup>>["controller"]) =>
+  controller.getSnapshot().snapshot?.visits[0] ?? walk;
 const again = (unsaved: Unsaved | undefined) => {
   if (!unsaved?.retry) throw new Error("There is no way to try again");
   return unsaved.retry();
@@ -328,5 +330,34 @@ it("deletes what the person changed just before, once both are tried again", asy
     for (const unsaved of lost) expect(await again(unsaved)).toBeUndefined();
     expect(records.has(walk.url)).toBe(false);
     expect(records.has(park.url)).toBe(remove === "removeVisit");
+  }
+});
+
+// Some servers name a version by its content. Following such versions once never ended.
+it("deletes on another try after a change that was changed back", async () => {
+  for (const words of [
+    ["A", "B", "A"],
+    ["A", "A"],
+  ]) {
+    const { controller, repo, at, leave, lost, records } = await setup();
+    repo.saveVisit.mockImplementation(async (record: Any, patch: VisitPatch) => {
+      const saved = {
+        ...record,
+        etag: `"${patch.notes}"`,
+        data: { ...record.data, ...patch } as Any["data"],
+      };
+      records.set(record.url, saved);
+      return saved;
+    });
+    for (const notes of words) await controller.saveVisit(latest(controller), { notes });
+    at.mode = "offline";
+    void controller.removeVisit(latest(controller));
+    void controller.removePlace(park);
+    await leave(2);
+    at.mode = "online";
+    expect(await again(lost[0])).toBeUndefined();
+    expect(records.has(walk.url)).toBe(false);
+    expect(await again(lost[1])).toBeUndefined();
+    expect(records.has(park.url)).toBe(false);
   }
 });

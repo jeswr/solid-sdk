@@ -250,7 +250,7 @@ export function placesController(
     const write = async (known: RecordValue<PlaceData> | undefined, change: PlacePatch) => {
       // A refresh can miss a place that a form is open on; the repository checks its version.
       const written = await repository.savePlace(known ?? place, change);
-      replaced.set(`${place.url} ${(known ?? place).etag}`, written.etag);
+      replace(known ?? place, written);
       own.saved(place.url, change, at);
       confirmed = {
         ...confirmed,
@@ -390,7 +390,7 @@ export function placesController(
     const at = own.begin();
     const save = async (on: RecordValue<VisitData>, change: VisitPatch) => {
       const written = await repository.saveVisit(on, change);
-      replaced.set(`${on.url} ${on.etag}`, written.etag);
+      replace(on, written);
       own.saved(visit.url, change, at);
       confirmed = {
         ...confirmed,
@@ -414,6 +414,12 @@ export function placesController(
    * tried again after them is of what the person saw.
    */
   const replaced = new Map<string, string | null | undefined>();
+  const replace = (old: RecordValue<unknown>, now: RecordValue<unknown>) => {
+    // Some servers name a version by its content, so an earlier one can come back. The newest
+    // leads nowhere, which keeps the way to it from going round.
+    replaced.delete(`${now.url} ${now.etag}`);
+    if (old.etag !== now.etag) replaced.set(`${old.url} ${old.etag}`, now.etag);
+  };
   const isSame = (now: RecordValue<unknown>, seen: RecordValue<unknown>) => {
     let { etag } = seen;
     for (let key = `${now.url} ${etag}`; replaced.has(key); key = `${now.url} ${etag}`)
