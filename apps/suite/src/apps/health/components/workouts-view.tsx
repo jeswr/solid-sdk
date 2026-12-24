@@ -2,20 +2,23 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { Trash2, Upload } from "lucide-react";
+import { Dumbbell, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import { deleteOwnWorkout, ownWorkoutId } from "../lib/data/own-workouts";
 import {
   metresOf,
-  paceOf,
   paceText,
   secondsOf,
+  speedOf,
   splits,
   type WeekTotal,
   weeklyTotals,
+  workoutKind,
+  workoutName,
 } from "../lib/data/workout-stats";
 import {
   deleteWorkout,
@@ -30,26 +33,31 @@ import { durationText, momentLabel, spanLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { useSvgWidth } from "./charts";
+import { WorkoutSheet } from "./workout-sheet";
 
 const noWorkouts = (items: WorkoutSummary[]) => items.length === 0;
 const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
 const kilometres = (metres: number) => `${number(metres / 1000)} km`;
-const workoutName = (item: WorkoutSummary) => item.name ?? item.activity ?? "Workout";
 function distance(item: WorkoutSummary) {
   const metres = metresOf(item);
-  return metres === null ? (item.distance ?? "Not recorded") : kilometres(metres);
+  if (metres === null) return item.distance ?? "Not recorded";
+  // What somebody typed is shown as they typed it; a track is only measured so well.
+  if (item.gpx) return kilometres(metres);
+  return metres < 1000
+    ? `${number(metres)} m`
+    : `${(metres / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} km`;
 }
 function duration(item: WorkoutSummary) {
   const seconds = secondsOf(item);
   return seconds === null ? "Not recorded" : durationText(seconds);
 }
-function pace(item: WorkoutSummary) {
-  const value = paceOf(metresOf(item), secondsOf(item));
-  return value === null ? null : paceText(value);
-}
 function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
   const latest = weeks.at(-1) as WeekTotal;
-  const top = Math.max(...weeks.map(({ metres }) => metres)) || 1;
+  // Weeks of yoga and weights have no distance to show, only time.
+  const timed = weeks.every(({ metres }) => !metres) && weeks.some(({ seconds }) => seconds > 0);
+  const amount = ({ metres, seconds }: WeekTotal) => (timed ? seconds : metres);
+  const text = (week: WeekTotal) => (timed ? durationText(week.seconds) : kilometres(week.metres));
+  const top = Math.max(...weeks.map(amount)) || 1;
   const span = (week: string) => {
     const start = new Date(`${week}T12:00:00`);
     return spanLabel(start, shift(start, 6), now);
@@ -58,30 +66,37 @@ function WeeklyDistance({ weeks, now }: { weeks: WeekTotal[]; now: Date }) {
     <section className="hlt-panel hlt-weekly" aria-labelledby="hlt-weekly">
       <div>
         <h2 id="hlt-weekly">This week</h2>
-        <p className="hlt-big-number">{kilometres(latest.metres)}</p>
+        <p className="hlt-big-number">{text(latest)}</p>
         <p className="hlt-muted">
           {latest.count
-            ? `${latest.count} ${latest.count === 1 ? "workout" : "workouts"}, ${durationText(latest.seconds)}`
+            ? `${latest.count} ${latest.count === 1 ? "workout" : "workouts"}${timed ? "" : `, ${durationText(latest.seconds)}`}`
             : "No workouts yet"}
         </p>
       </div>
       <div
         className="hlt-bars"
         role="img"
-        aria-label={`Distance each week: ${weeks.map(({ week, metres }) => `${span(week)} ${kilometres(metres)}`).join(", ")}.`}
+        aria-label={`${timed ? "Time" : "Distance"} each week: ${weeks.map((week) => `${span(week.week)} ${text(week)}`).join(", ")}.`}
       >
         <div className="hlt-bars-plot">
-          {weeks.map(({ week, metres }, index) => (
-            <span key={week} className="hlt-bars-column">
-              {metres > 0 && (
+          {weeks.map((week, index) => (
+            <span key={week.week} className="hlt-bars-column">
+              {amount(week) > 0 && (
                 <span
                   className="hlt-bar"
                   data-partial={index === weeks.length - 1 || undefined}
-                  style={{ height: `${Math.max(2, (metres / top) * 82)}%` }}
+                  style={{ height: `${Math.max(2, (amount(week) / top) * 82)}%` }}
                 />
               )}
-              <span className="hlt-pressure-value" style={{ bottom: `${(metres / top) * 82}%` }}>
-                {metres > 0 ? number(metres / 1000) : ""}
+              <span
+                className="hlt-pressure-value"
+                style={{ bottom: `${(amount(week) / top) * 82}%` }}
+              >
+                {amount(week) > 0
+                  ? timed
+                    ? durationText(week.seconds)
+                    : number(week.metres / 1000)
+                  : ""}
               </span>
             </span>
           ))}
@@ -106,17 +121,25 @@ export function WorkoutsView() {
   const { store, session, invalidate, clock } = useHealth();
   const loader = useCallback(() => listWorkouts(store, session.fetch), [store, session]);
   const state = useHealthResource(loader, noWorkouts);
+  const [adding, setAdding] = useState(false);
   return (
     <div className="hlt-page hlt-narrow">
       <header className="hlt-page-header">
         <h1>Workouts</h1>
-        <Button variant="outline" asChild>
-          <Link href="/health/import">
-            <Upload size={16} aria-hidden="true" />
-            Import GPX
-          </Link>
-        </Button>
+        <div className="hlt-diary-actions">
+          <Button className="hlt-main-action" onClick={() => setAdding(true)}>
+            <Plus size={16} aria-hidden="true" />
+            <span>Add workout</span>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/health/import">
+              <Upload size={16} aria-hidden="true" />
+              Import GPX
+            </Link>
+          </Button>
+        </div>
       </header>
+      {adding && <WorkoutSheet onClose={() => setAdding(false)} />}
       {state.status === "loading" ? (
         <LoadingSkeleton label="Loading workouts" />
       ) : state.status === "error" ? (
@@ -124,9 +147,10 @@ export function WorkoutsView() {
       ) : state.status === "empty" ? (
         <EmptyState
           title="No workouts yet"
-          body="Import a GPX file from a watch or running app to see its route, pace and climb."
-          primaryAction={
-            <Button asChild>
+          body="Add one yourself, or import a GPX file from a watch or running app to see its route, pace and climb."
+          primaryAction={<Button onClick={() => setAdding(true)}>Add workout</Button>}
+          secondaryAction={
+            <Button variant="outline" asChild>
               <Link href="/health/import">Import GPX</Link>
             </Button>
           }
@@ -138,7 +162,11 @@ export function WorkoutsView() {
             {state.data.map((item) => (
               <li key={item.iri} className="hlt-workout">
                 <span className="hlt-workout-route">
-                  {item.segments && <RouteDrawing segments={item.segments} thumbnail />}
+                  {item.segments ? (
+                    <RouteDrawing segments={item.segments} thumbnail />
+                  ) : (
+                    <Dumbbell size={20} aria-hidden="true" />
+                  )}
                 </span>
                 <div>
                   <h2>
@@ -149,15 +177,21 @@ export function WorkoutsView() {
                   <p className="hlt-muted hlt-small">
                     {[
                       item.start ? momentLabel(item.start, clock) : "",
-                      item.name && item.activity ? item.activity : "",
+                      item.name ? workoutKind(item) : "",
                     ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
                   <p className="hlt-workout-figures">
-                    <strong>{distance(item)}</strong>
-                    <span>{duration(item)}</span>
-                    {pace(item) && <span>{pace(item)}</span>}
+                    {item.distance === undefined && secondsOf(item) !== null ? (
+                      <strong>{duration(item)}</strong>
+                    ) : (
+                      <>
+                        <strong>{distance(item)}</strong>
+                        <span>{duration(item)}</span>
+                      </>
+                    )}
+                    {speedOf(item) && <span>{speedOf(item)?.text}</span>}
                     {item.elevationGain !== null && (
                       <span>{Math.round(item.elevationGain)} m climb</span>
                     )}
@@ -217,14 +251,15 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
   const { store, session, mutate } = useHealth();
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
-  const bringBack = async (id: string, xml: string) => {
+  const own = ownWorkoutId(store, workout) !== undefined;
+  const bringBack = async (restore: () => Promise<void>) => {
     try {
-      await mutate(() => restoreWorkout(store, id, xml), `“${workoutName(workout)}” is back`);
+      await mutate(restore, `“${workoutName(workout)}” is back`);
     } catch {
       toast.message("The workout isn't back yet", {
-        // This holds the only copy of the route.
+        // This holds the only copy.
         duration: Number.POSITIVE_INFINITY,
-        action: { label: "Try again", onClick: () => void bringBack(id, xml) },
+        action: { label: "Try again", onClick: () => void bringBack(restore) },
       });
     }
   };
@@ -234,30 +269,32 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
     // deleted, Health's own message says so and the list still has it.
     // It takes this page's place, so that Back doesn't open a workout that isn't there.
     router.replace("/health/workouts");
-    const gone = await mutate(() =>
-      deleteWorkout(store, workout, session.fetch).catch((error: unknown) => {
+    const gone = await mutate(async () => {
+      if (own) return { restore: await deleteOwnWorkout(store, workout) };
+      try {
+        const { id, xml } = await deleteWorkout(store, workout, session.fetch);
+        return { restore: xml === null ? null : () => restoreWorkout(store, id, xml) };
+      } catch (error) {
         // Health's own message would say that everything is as it was.
         if (error instanceof RouteRemovedError) return error;
         throw error;
-      }),
-    ).catch(() => null);
+      }
+    }).catch(() => null);
     if (!gone) return;
     if (gone instanceof RouteRemovedError) {
       toast.error(gone.message, {
         duration: Number.POSITIVE_INFINITY,
         action: {
           label: "Put the route back",
-          onClick: () => void bringBack(gone.id, gone.xml),
+          onClick: () => void bringBack(() => restoreWorkout(store, gone.id, gone.xml)),
         },
       });
       return;
     }
-    const { id, xml } = gone;
+    const { restore } = gone;
     toast.success(`Deleted “${workoutName(workout)}”`, {
       duration: 8000,
-      ...(xml === null
-        ? {}
-        : { action: { label: "Undo", onClick: () => void bringBack(id, xml) } }),
+      ...(restore && { action: { label: "Undo", onClick: () => void bringBack(restore) } }),
     });
   };
   return (
@@ -270,6 +307,7 @@ function DeleteWorkout({ workout }: { workout: WorkoutSummary }) {
 export function WorkoutView({ reference }: { reference: string }) {
   const { store, session, invalidate, clock } = useHealth();
   const [table, setTable] = useState(false);
+  const [editing, setEditing] = useState(false);
   const loader = useCallback(async () => {
     const iri = decodeRef(reference);
     const workout = (await store.loadWorkouts()).find((item) => item.iri === iri);
@@ -278,6 +316,8 @@ export function WorkoutView({ reference }: { reference: string }) {
   }, [reference, store, session]);
   const state = useHealthResource(loader, notEmpty);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const own = loaded !== null && ownWorkoutId(store, loaded.workout) !== undefined;
+  const speed = loaded && speedOf(loaded.workout);
   const climb = loaded?.route?.profile.some((point) => point.elevation !== null)
     ? `${Math.round(loaded.route.elevationGain)} m`
     : "Not recorded";
@@ -317,27 +357,54 @@ export function WorkoutView({ reference }: { reference: string }) {
               <p className="hlt-muted">
                 {[
                   loaded.workout.start ? momentLabel(loaded.workout.start, clock) : "",
-                  loaded.workout.source ? `from ${loaded.workout.source}` : "",
+                  loaded.workout.name ? workoutKind(loaded.workout) : "",
+                  own
+                    ? "added by hand"
+                    : loaded.workout.source
+                      ? `from ${loaded.workout.source}`
+                      : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </p>
             </div>
-            {importedId(store, loaded.workout) && <DeleteWorkout workout={loaded.workout} />}
+            <div className="hlt-diary-actions">
+              {own && (
+                <Button variant="outline" onClick={() => setEditing(true)}>
+                  <Pencil size={16} aria-hidden="true" />
+                  Edit
+                </Button>
+              )}
+              {(own || importedId(store, loaded.workout)) && (
+                <DeleteWorkout workout={loaded.workout} />
+              )}
+            </div>
+            {own && editing && (
+              <WorkoutSheet editing={loaded.workout} onClose={() => setEditing(false)} />
+            )}
           </header>
           <dl className="hlt-stats hlt-workout-stats">
             {[
               ["Distance", distance(loaded.workout)],
               ["Time", duration(loaded.workout)],
-              ["Average pace", pace(loaded.workout) ?? "Not recorded"],
+              [speed?.label ?? "Average pace", speed?.text ?? "Not recorded"],
               ["Climb", climb],
-            ].map(([name, value]) => (
-              <div className="hlt-stat" key={name}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
+            ]
+              // Nothing is missing from a workout somebody described themselves.
+              .filter(([, value]) => !own || value !== "Not recorded")
+              .map(([name, value]) => (
+                <div className="hlt-stat" key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
           </dl>
+          {loaded.workout.note && (
+            <section className="hlt-panel" aria-labelledby="hlt-note-title">
+              <h2 id="hlt-note-title">Note</h2>
+              <p className="hlt-workout-note">{loaded.workout.note}</p>
+            </section>
+          )}
           {loaded.route ? (
             <>
               <section className="hlt-panel" aria-labelledby="hlt-route">
@@ -391,7 +458,7 @@ export function WorkoutView({ reference }: { reference: string }) {
             <ErrorState error="unreachable" actions={{ retry: invalidate }}>
               <p>{loaded.routeError}</p>
             </ErrorState>
-          ) : (
+          ) : own ? null : (
             <EmptyState
               title="No route attached"
               body="This workout has a summary without a recorded route."

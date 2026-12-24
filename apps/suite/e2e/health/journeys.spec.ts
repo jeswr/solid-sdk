@@ -294,6 +294,78 @@ test("a workout is imported, deleted with its route, and brought back", async ({
   await expect(page.getByRole("heading", { level: 1, name: "Import" })).toBeVisible();
 });
 
+test("a workout is added by hand, counted this week, changed, deleted and brought back", async ({
+  page,
+}) => {
+  await ready(page, "/health/workouts", "Workouts");
+  const week = page.getByRole("region", { name: "This week", exact: true });
+  const count = async () => Number(/(\d+) workouts?\b/.exec(await week.innerText())?.[1] ?? 0);
+  const before = await count();
+  await page.getByRole("button", { name: "Add workout", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add workout", exact: true });
+  await add.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(add.getByText("Enter how long it took, up to 24 hours.")).toBeVisible();
+  await add.getByLabel("Kind", { exact: true }).selectOption("Swimming");
+  await add.getByRole("textbox", { name: "Minutes", exact: true }).fill("40");
+  await add.getByLabel("Distance (optional)", { exact: true }).fill("1,500");
+  await add.getByLabel("Note (optional)", { exact: true }).fill("Outdoor pool");
+  await accessible(page);
+  await noSidewaysScroll(page);
+  await add.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(add).toBeHidden();
+  const row = page
+    .getByRole("list", { name: "Workouts", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: "Swimming" });
+  await expect(row).toContainText("1.5 km");
+  await expect(row).toContainText("/100 m");
+  await expect.poll(count).toBe(before + 1);
+  await row.getByRole("link", { name: "Swimming", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Swimming" })).toBeVisible();
+  await expect(page.getByText("Outdoor pool", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not recorded")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit workout", exact: true });
+  await edit.getByLabel("Note (optional)", { exact: true }).fill("Indoor pool");
+  await edit.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect(page.getByText("Indoor pool", { exact: true })).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Workouts" })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await toast(page, "Deleted “Swimming”")
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(row).toHaveCount(1);
+  await saved(page);
+  await page.reload();
+  await expect(row).toHaveCount(1, { timeout: 30000 });
+  await accessible(page);
+});
+
+test("a workout is logged from the summary by keyboard, and Escape keeps what was typed", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  const log = page.getByRole("region", { name: "Log something" });
+  await log.getByRole("button", { name: "Workout", exact: true }).press("Enter");
+  const add = page.getByRole("dialog", { name: "Add workout", exact: true });
+  await add.getByLabel("Kind", { exact: true }).selectOption("Yoga");
+  await expect(add.getByLabel("Distance (optional)")).toHaveCount(0);
+  const hours = add.getByRole("textbox", { name: "Hours", exact: true });
+  await hours.fill("1");
+  await hours.press("Escape");
+  await expect(page.getByText("Discard this workout?")).toBeVisible();
+  await page.getByRole("button", { name: /^Keep/ }).click();
+  await expect(hours).toHaveValue("1");
+  await hours.press("Enter");
+  await expect(add).toBeHidden();
+  await expect(toast(page, "“Yoga” saved")).toBeVisible();
+  await expect(log.getByRole("button", { name: "Workout", exact: true })).toBeFocused();
+  await noSidewaysScroll(page);
+});
+
 test("somebody with coeliac disease isn't told to keep eating gluten", async ({ page }) => {
   const warning = page.getByText(/Don't cut out gluten yet/);
   await ready(page, "/health/diary?mode=coeliac", "Diary");

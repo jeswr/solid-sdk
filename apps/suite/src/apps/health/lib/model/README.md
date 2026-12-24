@@ -19,6 +19,8 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   with names/notes and `sched:Reminder` timestamps. Reminder delivery belongs to HLT-01.
 - `gpxToWorkout`, `workouts`: ordered route points and segment-aware distance; also read
   `schema:ExerciseAction` connector documents. See root `QUESTIONS.md` for the vocabulary choice.
+  A workout added by hand is one document, `workouts/<id>.ttl`, of the same shape without points
+  (`../data/own-workouts.ts`). A kind that `ActivityType` lacks is "Other" with the kind as its name.
 - `importAppleHealth(chunks, iriFor)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. It normalizes Apple dates/units, skips unsupported types and
   in-bed/awake sleep summaries, and throws for malformed supported measurements/XML. It does not

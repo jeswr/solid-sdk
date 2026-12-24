@@ -610,6 +610,11 @@ export class HealthDocument extends DatasetWrapper {
     return new Instant(iri, this, this.factory);
   }
 
+  /** Wrap an existing workout subject IRI. */
+  workout(iri: string): Workout {
+    return new Workout(iri, this, this.factory);
+  }
+
   /** Wrap an existing route-point subject IRI. */
   routePoint(iri: string): RoutePoint {
     return new RoutePoint(iri, this, this.factory);

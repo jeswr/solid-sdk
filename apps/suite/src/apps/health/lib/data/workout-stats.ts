@@ -22,6 +22,26 @@ export function paceText(secondsPerKilometre: number): string {
   const total = Math.round(secondsPerKilometre);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} /km`;
 }
+/** Its own name, or else what kind it was. "Other" is no name for anything. */
+export const workoutKind = ({ activity }: Pick<WorkoutSummary, "activity">) =>
+  activity === "Other" ? undefined : activity;
+export const workoutName = (workout: Pick<WorkoutSummary, "name" | "activity">): string =>
+  workout.name || workoutKind(workout) || "Workout";
+/** How fast, the way people say it for what they did: a ride in km/h, a swim for each 100 m. */
+export function speedOf(workout: WorkoutSummary): { label: string; text: string } | null {
+  const pace = paceOf(metresOf(workout), secondsOf(workout));
+  if (pace === null) return null;
+  if (workout.activity === "Ride")
+    return {
+      label: "Average speed",
+      text: `${(3600 / pace).toLocaleString(undefined, { maximumFractionDigits: 1 })} km/h`,
+    };
+  const swim = workout.activity === "Other" && workout.name === "Swimming";
+  return {
+    label: "Average pace",
+    text: swim ? paceText(pace / 10).replace("/km", "/100 m") : paceText(pace),
+  };
+}
 export interface Split {
   /** Metres covered; a full kilometre except for the last. */
   metres: number;

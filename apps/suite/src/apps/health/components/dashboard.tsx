@@ -2,7 +2,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Activity, ChevronRight, Scale, Target, Thermometer, Utensils } from "lucide-react";
+import {
+  Activity,
+  ChevronRight,
+  Dumbbell,
+  Scale,
+  Target,
+  Thermometer,
+  Utensils,
+} from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
@@ -24,6 +32,7 @@ import { useMeasurement } from "./health-app";
 import { MedicationToday } from "./medication-today";
 import { DayLine, PressureBars, WeekBars } from "./summary-charts";
 import { UnitNote } from "./unit-note";
+import { WorkoutSheet } from "./workout-sheet";
 
 const HOUR = 3600;
 const neverEmpty = () => false;
@@ -122,6 +131,7 @@ function QuickLog() {
   const add = useMeasurement();
   const mode = useDiaryMode();
   const [entry, setEntry] = useState<DiaryDraft["kind"] | null>(null);
+  const [workout, setWorkout] = useState(false);
   return (
     <section className="hlt-quick" aria-label="Log something">
       <Button variant="outline" onClick={() => add("weight")}>
@@ -140,6 +150,11 @@ function QuickLog() {
         <Thermometer size={18} aria-hidden="true" />
         Symptom
       </Button>
+      <Button variant="outline" onClick={() => setWorkout(true)}>
+        <Dumbbell size={18} aria-hidden="true" />
+        Workout
+      </Button>
+      {workout && <WorkoutSheet onClose={() => setWorkout(false)} />}
       {entry && <DiarySheet key={entry} kind={entry} onClose={() => setEntry(null)} />}
     </section>
   );

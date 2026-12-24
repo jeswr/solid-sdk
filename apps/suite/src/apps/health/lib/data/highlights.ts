@@ -5,6 +5,7 @@ import type { WorkoutSummary } from "../model";
 import { average, type DashboardCard, dailyValues } from "./dashboard";
 import type { Goals } from "./goals";
 import type { MetricId } from "./metrics";
+import { secondsOf } from "./workout-stats";
 
 export interface Highlight {
   id: string;
@@ -81,12 +82,15 @@ export function highlights(
       (total, { distance }) => total + (typeof distance === "number" ? distance : 0),
       0,
     );
+    const seconds = recentRuns.reduce((total, run) => total + (secondsOf(run) ?? 0), 0);
     result.push({
       id: "workouts",
       text: `${recentRuns.length} ${recentRuns.length === 1 ? "workout" : "workouts"} in the last 7 days`,
       detail: metres
         ? `${(metres / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} km in total.`
-        : "Open them to see your routes.",
+        : seconds
+          ? `${durationText(seconds)} in total.`
+          : "Open them to see your routes.",
       href: "/health/workouts",
     });
   }

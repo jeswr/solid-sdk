@@ -21,7 +21,7 @@ import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
 import { isUntimed, loadMeasurements, startsAsleep } from "./metrics";
 import { type ClinicalRecord, isRecordDate, loadRecords } from "./records";
-import { metresOf, secondsOf } from "./workout-stats";
+import { metresOf, secondsOf, workoutKind } from "./workout-stats";
 
 /** Why readings or records were left out of an export. */
 export interface ExportSkips {
@@ -122,10 +122,11 @@ function workoutDetail(workout: WorkoutSummary) {
   const metres = metresOf(workout);
   // Another app may have written its distance as text, with a unit of its own.
   const distance = metres === null ? workout.distance : `${Math.round(metres) / 1000} km`;
-  const kind = [workout.name, workout.activity].filter(Boolean).join(", ");
+  const kind = [workout.name, workoutKind(workout)].filter(Boolean).join(", ");
   return [
     `Workout: ${kind || "kind not recorded"}`,
     ...(distance ? [`Distance: ${distance}`] : []),
+    ...(workout.note ? [workout.note] : []),
   ].join("\n");
 }
 

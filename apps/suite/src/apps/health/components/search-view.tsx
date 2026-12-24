@@ -8,6 +8,7 @@ import { encodeRef } from "@/lib/refs";
 import { diaryLabel } from "../lib/data/diary";
 import { CATALOGUE } from "../lib/data/metrics";
 import { loadRecords } from "../lib/data/records";
+import { workoutKind, workoutName } from "../lib/data/workout-stats";
 import { listWorkouts } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
 import { shortDay } from "../lib/format";
@@ -53,7 +54,10 @@ export function SearchView({ query }: { query: string }) {
           href: `/health/${record.kind}?open=${encodeRef(record.iri)}`,
         })),
         ...runs.map((workout) => ({
-          name: workout.name ?? workout.activity ?? "Workout",
+          name: [workoutName(workout), workout.start && shortDay(workout.start, new Date())]
+            .filter(Boolean)
+            .join(" · "),
+          text: `workout exercise ${workoutKind(workout) ?? ""} ${workout.note ?? ""}`,
           key: workout.iri,
           href: `/health/w/${encodeRef(workout.iri)}`,
         })),

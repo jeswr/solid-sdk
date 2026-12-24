@@ -1076,6 +1076,13 @@
   gap: var(--space-2);
   font-weight: 400;
 }
+.hlt-form .hlt-workout-unit {
+  width: auto;
+}
+.hlt-workout-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .hlt-form .hlt-goal-sleep input {
   width: 4.5rem;
 }
@@ -1098,6 +1105,10 @@
   .hlt-quick > button {
     justify-content: flex-start;
     min-height: 48px;
+  }
+  /* The odd one out takes the whole row. */
+  .hlt-quick > button:nth-of-type(odd):last-of-type {
+    grid-column: 1 / -1;
   }
   .hlt-metric-card,
   .hlt-panel {
@@ -1267,6 +1278,7 @@ section > .hlt-records {
   background: var(--surface-2);
 }
 .hlt-workout-route {
+  color: var(--foreground-muted);
   flex: 0 0 112px;
   height: 64px;
   display: grid;
