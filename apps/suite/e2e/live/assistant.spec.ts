@@ -1,0 +1,100 @@
+// AUTHORED-BY Claude Opus 5.6
+// Ask and Agent on a real server: what they read was written by other apps, or by the owner in a
+// conversation, and the demo pod answers all of it from memory.
+import { markKnownGap } from "./known-gaps";
+import { expect, settled, test } from "./people";
+
+test.beforeEach(() => markKnownGap(test.info()));
+
+test("Ask answers from a task that was just added, and goes on from there", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  const input = page.getByPlaceholder(/^Add a task…/);
+  await expect(page.getByRole("main").getByText(/Inbox/).first()).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press("q");
+  await input.fill("Prune the quince tomorrow");
+  await input.press("Enter");
+  await input.press("Escape");
+  await expect(page.getByRole("main").getByText("Prune the quince").first()).toBeVisible();
+  await settled(page);
+
+  await page.goto("/ask");
+  const box = page.getByRole("textbox", { name: "Your question", exact: true });
+  const answer = page.getByRole("region", { name: "Answer", exact: true });
+  await box.fill("Which tasks are due today?");
+  await box.press("Enter");
+  await expect(answer).toContainText("Understood as", { timeout: 45_000 });
+  await expect(answer).not.toContainText("Prune the quince");
+  await box.fill("And tomorrow?");
+  await box.press("Enter");
+  await expect(answer).toContainText("Which tasks are due tomorrow?");
+  await expect(answer).toContainText("Prune the quince");
+});
+
+test("Agent keeps a conversation, its new name, and nothing of it once it is deleted", async ({
+  page,
+}) => {
+  const box = page.getByRole("textbox", { name: "Message your agent" });
+  const list = page.getByRole("complementary", { name: "Conversations" });
+  const start = async (words: string) => {
+    await page.goto("/agent/chat?new=1");
+    await box.fill(words, { timeout: 30_000 });
+    await box.press("Enter");
+    await expect(page).toHaveURL(/\/agent\/chat\/c\/[0-9a-f-]+$/, { timeout: 20_000 });
+    await expect(list.getByRole("link", { name: words })).toBeVisible();
+    await settled(page);
+  };
+  // No agent has ever run on this pod. A conversation can start before one does.
+  await page.goto("/agent/chat");
+  await expect(page.getByRole("heading", { name: "Meet your agent" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "Look around first" }).click();
+  await start("Plan the orchard");
+  await start("Order seed potatoes");
+  await box.fill("Two kilos of Charlotte");
+  await box.press("Enter");
+  await expect(page.getByRole("log").getByText("Sending…")).toHaveCount(0);
+  await settled(page);
+
+  await list.getByRole("button", { name: "Options for Order seed potatoes" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Spring planting");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await settled(page);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Spring planting" })).toBeVisible();
+  await expect(page.getByRole("log").getByText("Two kilos of Charlotte")).toBeVisible();
+
+  await list.getByRole("searchbox", { name: "Search conversations" }).fill("charlotte");
+  await expect(list.getByRole("status")).toHaveText("1 conversation found");
+  await expect(list.getByRole("link", { name: /Spring planting/ })).toBeVisible();
+  await list.getByRole("button", { name: "Clear search" }).click();
+
+  // The same conversation in another tab, with something half written.
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other.getByRole("button", { name: "Look around first" }).click({ timeout: 30_000 });
+  await expect(other.getByRole("log").getByText("Two kilos of Charlotte")).toBeVisible({
+    timeout: 30_000,
+  });
+  const otherBox = other.getByRole("textbox", { name: "Message your agent" });
+  await otherBox.fill("And a bag of grit");
+
+  await list.getByRole("button", { name: "Options for Spring planting" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("Conversation deleted", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/agent\/chat$/);
+  // Sending from the other tab doesn't bring it back, and the words are not lost.
+  const nothing = other.getByRole("heading", { name: "There is nothing here" });
+  if (!(await nothing.isVisible())) await otherBox.press("Enter").catch(() => undefined);
+  await expect(nothing).toBeVisible({ timeout: 20_000 });
+  await other.getByRole("button", { name: "Start a new conversation" }).click();
+  await expect(otherBox).toHaveValue("And a bag of grit");
+  await other.close();
+
+  await page.reload();
+  await expect(list.getByRole("link", { name: /Plan the orchard/ })).toBeVisible();
+  await expect(list.getByRole("link", { name: /Spring planting|Order seed/ })).toHaveCount(0);
+});
