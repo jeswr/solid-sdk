@@ -337,6 +337,8 @@
   margin-bottom: var(--space-4);
 }
 .media-tabs {
+  /* A fieldset is otherwise never narrower than all of its buttons. */
+  min-width: 0;
   display: flex;
   gap: var(--space-1);
   max-width: 100%;
@@ -947,9 +949,6 @@
   }
   .media-continue > div {
     height: 100%;
-  }
-  .media-continue .media-actions {
-    flex-wrap: nowrap;
   }
   .media-continue button {
     flex: 0 1 auto;

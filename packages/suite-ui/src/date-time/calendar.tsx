@@ -5,6 +5,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { DayPicker, type DayPickerProps } from "react-day-picker";
 import { ar, de, enGB, enUS, es, fr, ptBR } from "react-day-picker/locale";
+import { dayName } from "../components/ui/calendar.js";
 import { monthFirst } from "./date-value.js";
 
 const pickerLocales = { ar, de, es, fr, pt: ptBR };
@@ -13,12 +14,6 @@ function pickerLocale(locale: string) {
   if (Object.hasOwn(pickerLocales, language))
     return pickerLocales[language as keyof typeof pickerLocales];
   return monthFirst(locale) ? enUS : enGB;
-}
-
-/** "Tuesday, December 29, 2026": the number on the button is a word of its name, to be said aloud. */
-function dayName(date: Date, { today, selected }: Record<string, unknown>, locale: string) {
-  const day = date.toLocaleDateString(locale, { dateStyle: "full" });
-  return `${today ? "Today, " : ""}${day}${selected ? ", selected" : ""}`;
 }
 
 /** Minimal single-month shadcn Calendar anatomy, backed by React DayPicker. */

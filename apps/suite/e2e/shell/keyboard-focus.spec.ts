@@ -13,7 +13,8 @@ test.beforeEach(async ({ page }) => {
 
 const main = (page: Page) => page.locator("main");
 async function press(control: Locator, key = "Enter") {
-  await control.first().waitFor();
+  // Some buttons wait for the pod's data.
+  await expect(control.first()).toBeEnabled({ timeout: 20_000 });
   await control.first().focus();
   await control.first().press(key);
 }
@@ -36,6 +37,35 @@ test("a dialog that closes gives focus back to what opened it", async ({ page })
   await expect(opener).toBeFocused();
 });
 
+for (const [path, name] of [
+  ["/docs", "From template"],
+  ["/slides", "Import"],
+  ["/mail", "New label"],
+  ["/contacts", "New label"],
+  ["/calendar", "Create calendar"],
+  ["/media", "Add item"],
+  ["/events", "New event"],
+] as const)
+  test(`in ${path} "${name}" has focus again after Escape`, async ({ page }) => {
+    await page.goto(path);
+    const opener = page.getByRole("button", { name }).filter({ visible: true }).first();
+    await press(opener);
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+
+for (const path of ["/slides", "/whiteboard", "/docs"])
+  test(`deleting in ${path} moves to the next one's menu`, async ({ page }) => {
+    await page.goto(path);
+    const menus = main(page).getByRole("button", { name: /^(Options|Actions|More|Menu)\b.* for / });
+    await menus.nth(1).waitFor();
+    const second = (await menus.nth(1).getAttribute("aria-label")) ?? "";
+    await choose(page, menus.first(), /^(Delete|Move to trash)/i);
+    await expect(page.getByRole("button", { name: second, exact: true })).toBeFocused();
+  });
+
 test("and to the menu's button when it was opened from a menu", async ({ page }) => {
   await page.goto("/bookmarks");
   const menu = main(page)
@@ -52,9 +82,9 @@ test("deleting a row moves to the next one, and Ctrl+Z brings it back", async ({
   await page.goto("/bookmarks");
   const menus = main(page).getByRole("button", { name: /^Actions for / });
   await menus.first().waitFor();
-  const [first, second] = await Promise.all(
-    [0, 1].map(async (at) => (await menus.nth(at).getAttribute("aria-label")) as string),
-  );
+  const nameOf = async (at: number) => (await menus.nth(at).getAttribute("aria-label")) ?? "";
+  const first = await nameOf(0);
+  const second = await nameOf(1);
   await choose(page, menus.first(), "Delete");
   await expect(page.getByRole("button", { name: first, exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: second, exact: true })).toBeFocused();

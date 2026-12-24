@@ -99,8 +99,8 @@ for (const path of PAGES)
     await page.setViewportSize({ width: 320, height: 640 });
     const wider = () =>
       page.evaluate(() =>
-        [document.documentElement, document.querySelector("main") as Element].map(
-          (el) => el.scrollWidth - el.clientWidth,
+        [document.documentElement, document.querySelector("main")].map((el) =>
+          el ? el.scrollWidth - el.clientWidth : "missing",
         ),
       );
     await expect.poll(wider).toEqual([0, 0]);
