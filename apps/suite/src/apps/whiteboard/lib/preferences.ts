@@ -3,13 +3,15 @@
 export interface CanvasPreferences {
   grid: boolean;
   snap: boolean;
+  /** Only a pen draws; fingers move the board. */
+  pen: boolean;
 }
 const KEY = "whiteboard.canvas.v1";
-export const DEFAULT_PREFERENCES: CanvasPreferences = { grid: true, snap: true };
+export const DEFAULT_PREFERENCES: CanvasPreferences = { grid: true, snap: true, pen: false };
 export function readPreferences(): CanvasPreferences {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { grid: saved.grid !== false, snap: saved.snap !== false };
+    return { grid: saved.grid !== false, snap: saved.snap !== false, pen: saved.pen === true };
   } catch {
     return DEFAULT_PREFERENCES;
   }

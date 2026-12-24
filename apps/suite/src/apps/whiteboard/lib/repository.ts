@@ -155,7 +155,10 @@ export function isConflict(error: unknown): boolean {
   return error instanceof StorageError && error.code === "precondition-failed";
 }
 
-export type BoardAccess = Pick<WhiteboardRepository, "save" | "read">;
+export type BoardAccess = Pick<WhiteboardRepository, "save" | "read"> & {
+  /** The version of a board's drawing now in the pod, without reading it. */
+  version?: ((board: Board) => Promise<string | null>) | undefined;
+};
 /** Retained drafts remain editable before a disconnected pod can be opened. */
 export const disconnectedBoards: BoardAccess = {
   async save() {

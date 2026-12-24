@@ -13,6 +13,7 @@ import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const session = vi.hoisted(() => ({
   webId: "https://pod.example/me",
+  subscribe: () => () => {},
   storageUrl: "https://pod.example/",
   mode: "solid",
 }));
@@ -279,10 +280,15 @@ it("renames twice in a row without the second meeting the first as someone else'
 });
 
 it("opens the board in the address, follows Back, and says when a board is gone", async () => {
-  pod.list.mockResolvedValue([stored("Plan", emptyScene())]);
+  // It is read by itself, so it opens without waiting for a long list.
+  let listed = (_boards: object[]) => {};
+  pod.list.mockReturnValue(new Promise((resolve) => (listed = resolve)));
+  pod.read.mockResolvedValueOnce(stored("Plan", emptyScene()));
   history.replaceState(null, "", "/?board=https%3A%2F%2Fpod.example%2Fwhiteboards%2FPlan.ttl");
   render(<WhiteboardApp />);
   await act(async () => {});
+  expect(canvas()).toBeTruthy();
+  await act(async () => listed([stored("Plan", emptyScene())]));
   expect(canvas()).toBeTruthy();
   history.replaceState(null, "", "/");
   await act(async () => void fireEvent.popState(window));
@@ -291,7 +297,7 @@ it("opens the board in the address, follows Back, and says when a board is gone"
   await act(async () => void fireEvent.popState(window));
   expect(location.search).toBe("");
   expect(screen.getByText("That board isn't in your pod any more.")).toBeTruthy();
-  expect(pod.read).not.toHaveBeenCalled();
+  expect(pod.read).toHaveBeenCalledTimes(1);
 });
 
 it("opens another board, or the list, when a link is followed while a board is open", async () => {

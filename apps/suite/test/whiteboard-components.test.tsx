@@ -278,7 +278,11 @@ it("copies a remotely deleted board's latest draft into a new board, then forget
   repo.create.mockResolvedValueOnce(copy);
   click(render(), "Keep a copy");
   await vi.waitFor(() => expect(listOf(render()).boards).toEqual([copy]));
-  expect(repo.create).toHaveBeenCalledWith("Local name — copy", board.scene);
+  expect(repo.create).toHaveBeenCalledWith(
+    "Local name — copy",
+    board.scene,
+    expect.stringMatching(/^[0-9a-f-]{36}$/),
+  );
   expect(readDrafts(localStorage, pod.webId, pod.storageUrl)).toEqual([]);
 });
 
@@ -503,7 +507,11 @@ it("keeps copying available when the remote version cannot be read", async () =>
   repo.create.mockResolvedValueOnce({ ...board, id: "copy" });
   (copy.props.onClick as () => void)();
   await vi.waitFor(() =>
-    expect(repo.create).toHaveBeenCalledWith("Local name — copy", board.scene),
+    expect(repo.create).toHaveBeenCalledWith(
+      "Local name — copy",
+      board.scene,
+      expect.stringMatching(/^[0-9a-f-]{36}$/),
+    ),
   );
 });
 
@@ -635,7 +643,7 @@ it("unregisters an unmounted editor after its teardown flush settles", async () 
   driver.render(BoardEditor, props);
   const gate = Promise.withResolvers<Board>();
   repo.save.mockReturnValueOnce(gate.promise);
-  writer?.update(emptyScene());
+  writer?.update({ ...emptyScene(), appState: { viewBackgroundColor: "#ffffff" } });
   driver.unmount();
   expect(unregister).not.toHaveBeenCalled();
   gate.resolve({ ...board, etag: '"saved"' });
@@ -655,7 +663,8 @@ it("unregisters an editor writer when its conflict is resolved before returning 
     onChange() {},
     retain() {},
     onCopy() {},
-    hasDraft: false,
+    // Its unsaved work is from an earlier visit, so the two versions can only be chosen between.
+    hasDraft: true,
     onWriter(_id, value) {
       writer = value;
       return unregister;

@@ -21,7 +21,9 @@ import {
 import { LayoutGrid, Plus, Presentation } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import {
+  lazy,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -30,6 +32,7 @@ import {
   useState,
 } from "react";
 import { lendFirstLoad } from "@/lib/lend-first-load";
+import { changeTouches, reloadOnChange } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -47,8 +50,15 @@ import {
   showInAddress,
 } from "../lib/address";
 import { recentBoards } from "../lib/boards";
-import { activateDraftOwner, BoardDrafts, fillPictures, missingPictures } from "../lib/drafts";
-import { WHITE } from "../lib/palette";
+import {
+  activateDraftOwner,
+  BoardDrafts,
+  fillPictures,
+  isLarge,
+  isSameCopy,
+  missingPictures,
+} from "../lib/drafts";
+import { mergeScenes } from "../lib/merge";
 import {
   type Board,
   type BoardAccess,
@@ -57,12 +67,29 @@ import {
   openWhiteboards,
   type WhiteboardRepository,
 } from "../lib/repository";
-import type { BoardAutosave } from "../state/autosave";
+import { sharedBoardFiles } from "../lib/shared-board";
+import { canShare } from "../lib/sharing";
+import type { Arrival, BoardAutosave } from "../state/autosave";
 import { mergeBoardFields } from "../state/board-fields";
 import { BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
-import { NameDialog } from "./name-dialog";
+import { NewBoardDialog } from "./new-board-dialog";
 
+// Fetched when first wanted: most visits open one's own boards and share none.
+const ShareBoard = lazy(() =>
+  import("./share-board").then(({ ShareBoard }) => ({ default: ShareBoard })),
+);
+const SharedBoardView = lazy(() =>
+  import("./shared-board").then(({ SharedBoardView }) => ({ default: SharedBoardView })),
+);
+/** The least time between copies of a large board in this browser. */
+const COPY_GAP = 1000;
+const LOCAL = "local:";
+/** Runs one tab at a time for each new board. */
+const onlyOnce = <T,>(id: string, run: () => Promise<T>): Promise<T> =>
+  typeof navigator !== "undefined" && navigator.locks
+    ? (navigator.locks.request(`whiteboard-new:${id}`, run) as Promise<T>)
+    : run();
 const isMissing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 function SessionGate() {
   const state = usePodSessionState();
@@ -98,7 +125,8 @@ function Boards({ session }: { session: PodSession }) {
     [boot, setBoot] = useState<"loading" | "error" | "ready">("loading"),
     [attempt, setAttempt] = useState(0),
     [query, setQuery] = useState(searchInAddress),
-    [naming, setNaming] = useState(false);
+    [naming, setNaming] = useState(false),
+    [sharing, setSharing] = useState(false);
   // The open board's name and menus go in the shell's top bar, leaving the page to the canvas.
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const show = useCallback((id: string | null, how: "push" | "replace" = "push") => {
@@ -175,8 +203,8 @@ function Boards({ session }: { session: PodSession }) {
   const dirty = useRef(new Map<string, Board>()),
     queue = useRef(Promise.resolve()),
     live = useRef(true);
-  /** Keeps this browser's copy of a board in step: written while it has unsaved work. */
-  const keep = useCallback(
+  /** Writes this browser's copy of a board, or takes it away once nothing is unsaved. */
+  const store = useCallback(
     (id: string) => {
       const board = dirty.current.get(id);
       const kept = board && drafts?.write(board, podPictures.current.get(id));
@@ -201,6 +229,56 @@ function Boards({ session }: { session: PodSession }) {
     },
     [drafts],
   );
+  /** The copies still to be written, and what was written last for each board. */
+  const waiting = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const written = useRef(new Map<string, Board>());
+  const leaving = useRef(false);
+  /** Keeps this browser's copy in step. A large board's is written once a second at most. */
+  const keep = useCallback(
+    (id: string) => {
+      const board = dirty.current.get(id);
+      const last = written.current.get(id);
+      if (board && last && isSameCopy(board, last)) return;
+      const run = () => {
+        clearTimeout(waiting.current.get(id));
+        waiting.current.delete(id);
+        const now = dirty.current.get(id);
+        if (now) written.current.set(id, now);
+        else written.current.delete(id);
+        store(id);
+        // A copy that could not be stored is tried again with the next change.
+        if (unkept.current.has(id)) written.current.delete(id);
+      };
+      if (!board || leaving.current || !isLarge(board.scene)) return run();
+      if (!waiting.current.has(id)) waiting.current.set(id, setTimeout(run, COPY_GAP));
+      copies.current.set(id, run);
+    },
+    [store],
+  );
+  const copies = useRef(new Map<string, () => void>());
+  useEffect(() => {
+    if (typeof addEventListener === "undefined") return;
+    const flush = () => {
+      for (const id of [...waiting.current.keys()]) copies.current.get(id)?.();
+    };
+    const leave = () => {
+      leaving.current = true;
+      flush();
+    };
+    const back = () => {
+      leaving.current = document.visibilityState === "hidden";
+      if (leaving.current) flush();
+    };
+    addEventListener("pagehide", leave);
+    addEventListener("pageshow", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      flush();
+      removeEventListener("pagehide", leave);
+      removeEventListener("pageshow", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, []);
   const noteInPod = useCallback((board: Board) => {
     podPictures.current.set(board.id, new Set(Object.keys(board.scene.files)));
     return board;
@@ -222,6 +300,7 @@ function Boards({ session }: { session: PodSession }) {
   const access = useMemo((): BoardAccess => {
     const pod = repository ?? disconnectedBoards;
     return {
+      version: repository ? (board) => repository.version(board) : undefined,
       read: async (url) => noteInPod(await pod.read(url)),
       save: async (board, scene, keepalive) => {
         // Without its pictures the board must not be sent, so each try reads them again.
@@ -268,11 +347,22 @@ function Boards({ session }: { session: PodSession }) {
     },
     [keep, noteInPod],
   );
+  /** What another tab had already saved for a new board, for its editor here to take in. */
+  const joined = useRef(new Map<string, Arrival>());
   /** Sends a new board. An open editor sends later strokes itself; without one they go here. */
   const send = useCallback(
     async (id: string, title: string, scene: Scene, pod: WhiteboardRepository) => {
-      let saved = await pod.create(title, scene);
-      let sent = scene;
+      // The board's own id names its files, so two tabs that both hold it make it once.
+      let saved = await onlyOnce(id, () => pod.create(title, scene, id.slice(LOCAL.length)));
+      let sent = saved.scene;
+      if (sent !== scene) {
+        // Another tab made it first, perhaps from an earlier or later drawing: keep both.
+        const theirs = sent;
+        const mine = dirty.current.get(id);
+        joined.current.set(id, { base: emptyScene(), theirs });
+        if (mine)
+          dirty.current.set(id, { ...mine, scene: mergeScenes(emptyScene(), mine.scene, theirs) });
+      }
       try {
         while (!live.current || openId.current !== id) {
           const drawn = dirty.current.get(id)?.scene;
@@ -319,6 +409,18 @@ function Boards({ session }: { session: PodSession }) {
         });
         const { store: repo, take } = lendFirstLoad(opened, "list");
         if (session.mode === "demo") await seedSamples(repo, session.fetch);
+        // The board in the address opens at once, without waiting for every other one.
+        const asked = boardInAddress();
+        const address = asked && boardUrlIn(repo.container, asked);
+        if (address && !latest.current.some((b) => b.id === address)) {
+          const wanted = await repo.read(address).catch(() => null);
+          if (!active) return;
+          if (wanted) {
+            noteInPod(wanted);
+            setRepository(opened);
+            setBoards((current) => [...current.filter((b) => b.id !== wanted.id), wanted]);
+          }
+        }
         const loaded = await take();
         if (active && repo.unreadable.length)
           toast.warning(
@@ -353,6 +455,8 @@ function Boards({ session }: { session: PodSession }) {
         setRepository(opened);
         for (const asked of renames.current.values()) delete asked.saved;
         const merged = new Map(loaded.map((b) => [b.id, b]));
+        // A board opened meanwhile may have been drawn on and saved since it was listed.
+        for (const b of latest.current) if (writers.current.has(b.id)) merged.set(b.id, b);
         for (const b of [...arrived.current.values(), ...dirty.current.values()])
           merged.set(b.id, b);
         setBoards([...merged.values()]);
@@ -471,7 +575,7 @@ function Boards({ session }: { session: PodSession }) {
   };
   const create = (title: string, drawn: Scene, open = false) => {
     const scene = dropDeleted(drawn);
-    const id = `local:${crypto.randomUUID()}`;
+    const id = `${LOCAL}${crypto.randomUUID()}`;
     const optimistic: Board = {
       id,
       title,
@@ -571,7 +675,12 @@ function Boards({ session }: { session: PodSession }) {
   };
   const board = boards.find((b) => b.id === selected);
   const open = board !== undefined;
-  const missing = selected !== null && !open && boot === "ready";
+  /** A link to a board in someone else's pod. */
+  const shared = useMemo(
+    () => (selected ? sharedBoardFiles(selected, session.storageUrl) : null),
+    [selected, session.storageUrl],
+  );
+  const missing = selected !== null && !open && !shared && boot === "ready";
   useEffect(() => {
     if (!missing || !repository) return;
     let active = true;
@@ -625,8 +734,33 @@ function Boards({ session }: { session: PodSession }) {
     searchBoardsInAddress(words);
     setQuery(words);
   };
+  const watch = useCallback(
+    (check: () => void) =>
+      reloadOnChange(
+        session,
+        async () => check(),
+        (url) => {
+          const blob = latest.current.find((b) => b.id === openId.current)?.blob;
+          return !!blob && changeTouches(url, [blob]);
+        },
+      ),
+    [session],
+  );
   let content: ReactNode;
-  if (board)
+  if (shared && !open)
+    content = (
+      <Suspense fallback={<LoadingSkeleton preset="grid" label="Opening board" />}>
+        <SharedBoardView
+          key={selected}
+          files={shared}
+          session={session}
+          headerSlot={headerSlot}
+          onBack={() => show(null)}
+          onCopy={(title, scene) => create(title, scene)}
+        />
+      </Suspense>
+    );
+  else if (board)
     content = (
       <BoardEditor
         key={firstIds.current.get(board.id) ?? board.id}
@@ -635,6 +769,13 @@ function Boards({ session }: { session: PodSession }) {
         onWriter={registerWriter}
         repository={access}
         headerSlot={headerSlot}
+        watch={watch}
+        joined={joined.current.get(firstIds.current.get(board.id) ?? "")}
+        onShare={
+          repository && canShare(board) && session.mode !== "extension"
+            ? () => setSharing(true)
+            : undefined
+        }
         onRename={
           repository && board.descriptor ? (title: string) => rename(board, title) : undefined
         }
@@ -691,10 +832,10 @@ function Boards({ session }: { session: PodSession }) {
     <AppFrame
       app="whiteboard"
       sidebar={sidebar}
-      {...(board
+      {...(board || shared
         ? {
             editor: true,
-            pageTitle: board.title,
+            pageTitle: board?.title ?? "Shared board",
             context: <div className="wb-head-slot" ref={setHeaderSlot} />,
           }
         : {
@@ -708,23 +849,21 @@ function Boards({ session }: { session: PodSession }) {
             },
           })}
     >
-      <div className={board ? "wb-root wb-root-editor" : "wb-root"}>
+      <div className={board || shared ? "wb-root wb-root-editor" : "wb-root"}>
         {connection !== "online" && (
           <p className="wb-offline" role="status">
             You're offline. Changes stay in this browser until you reconnect.
           </p>
         )}
         {content}
+        {sharing && board && (
+          <Suspense>
+            <ShareBoard board={board} session={session} onClose={() => setSharing(false)} />
+          </Suspense>
+        )}
         {naming && (
-          <NameDialog
-            heading="New board"
-            action="Create board"
-            onSave={(title) => {
-              // Light in either theme, so every line colour can be seen and copies look the same.
-              const scene = emptyScene();
-              scene.appState.viewBackgroundColor = WHITE;
-              create(title, scene, true);
-            }}
+          <NewBoardDialog
+            onCreate={(title, scene) => create(title, scene, true)}
             onClose={() => setNaming(false)}
           />
         )}
