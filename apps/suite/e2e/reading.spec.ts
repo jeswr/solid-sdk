@@ -32,7 +32,8 @@ test("reading documents leaves them as they were", async ({ page }) => {
   await seedDemoSession(page, { story: true });
   await page.goto("/docs");
   const links = page.locator('main a[href^="/docs/d/"]');
-  await expect(links.nth(3)).toBeVisible();
+  // The first page of a visit fills the demo first.
+  await expect(links.nth(3)).toBeVisible({ timeout: 20_000 });
   const addresses = await links.evaluateAll((all) =>
     all.map((link) => (link as HTMLAnchorElement).href),
   );
