@@ -40,6 +40,12 @@ const COMMAND =
   /^(?:add|create|make|set up|schedule|put|enter|new(?!\s+\w+s\b)|note down|pencil in|book in)\b\s*(?:(?:me|for me|us)\s+)?/i;
 const REMIND =
   /^(?:remind me|(?:set|give) (?:me )?a reminder)\b(?!\s+(?:what|when|where|who|which|how|why|if|of|again)\b)\s*(?:to\s+|about\s+|for\s+)?/i;
+/** "Add milk to my shopping list": the agent can't open the list, so a task holds what to buy. */
+const SHOPPING =
+  /^(?:add|put)\s+(?!(?:an?\s+)?(?:comment|description|note|link|file|photo|picture|tag|label|title|date)s?\b)(?:(?:buy|get)\s+)?(\S.*?)\s+(?:to|on|onto|in|into)\s+(?:my|the|our)\s+(?:shopping|grocery|groceries)(?:\s+list)?((?:\s+(?:for|on|by|today|tonight|tomorrow)\b.*)?)[\s.!?]*$/i;
+/** "Book lunch with Bob on Tuesday at 1". A table or a taxi is somebody else's to book. */
+const TOGETHER =
+  /^(?:book|arrange|organi[sz]e|add|put in)\s+(?=(?:an?\s+)?(?:(?:quick|short|team|phone|video)\s+)?(?:breakfast|brunch|lunch|dinner|tea|coffee|drinks?|supper|call|catch-?up|walk|chat|meeting)\s+with\s)/i;
 /** "... and an event for lunch": a second thing in one message. */
 const ANOTHER =
   /\band\s+(?:also\s+)?(?:(?:add|create|make|schedule)\s+)?(?:an?|another)\s+(?:new\s+)?(?:task|to-?do|reminder|event|appointment|meeting)\b/i;
@@ -133,6 +139,10 @@ const begin = (text: string) =>
     .replace(ASKING, "")
     .replace(/[\s,]*\b(?:please|thanks|thank you)[\s.!]*$/i, "");
 
+/** Whether a message asks for something on the shopping list, which a task stands in for. */
+export function asksShopping(text: string): boolean {
+  return SHOPPING.test(begin(text));
+}
 /** Whether a message asks to be reminded, which a task does not do. */
 export function asksReminder(text: string): boolean {
   const asked = begin(text);
@@ -148,7 +158,9 @@ export function additionIn(
   tz = Intl.DateTimeFormat().resolvedOptions().timeZone,
 ): Addition | Unclear | undefined {
   if (text.length > LONGEST) return undefined;
-  const asked = begin(text);
+  const asked = begin(text)
+    .replace(SHOPPING, "add a task to buy $1$2")
+    .replace(TOGETHER, "schedule ");
   const remind = REMIND.test(asked);
   if (!remind && !COMMAND.test(asked)) return undefined;
   // "New appointment on Friday?" asks whether there is one.
