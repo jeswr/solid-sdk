@@ -23,7 +23,11 @@ import { OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
 import { money as amountOf } from "../src/apps/money/lib/budget";
-import { createAccount, deleteAccount } from "../src/apps/money/lib/data/accounts";
+import {
+  ACCOUNT_NOT_CHECKED,
+  createAccount,
+  deleteAccount,
+} from "../src/apps/money/lib/data/accounts";
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { reparent, saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
@@ -583,6 +587,18 @@ it("adds up what bills will cost at the price it says they went up to", async ()
   expect(screen.getByText(/^Bills in the next 30 days: £28\.00/)).toBeTruthy();
 });
 
+it("says what a bill counts as while one lower payment hasn't been repeated", async () => {
+  await open(() => <RecurringScreen />, {
+    paid: ["08", "09", "10", "11", "12"].map(
+      (month) => ["Gym", month === "12" ? "-12" : "-20", `2026-${month}-03`] as const,
+    ),
+  });
+  const row = screen.getByRole("link", { name: "Gym" }).closest("li");
+  expect(row?.textContent).toContain("Down £8.00, from £20.00 to £12.00");
+  expect(row?.textContent).toContain("Counted as £20.00 until it repeats.");
+  expect(screen.getByText(/^Bills in the next 30 days: £20\.00/)).toBeTruthy();
+});
+
 it("points out a bill whose price went up, and leads to its payments", async () => {
   const f = await open(() => <RecurringScreen />, {
     paid: ["09", "10", "11", "12"].map(
@@ -625,6 +641,28 @@ it("deletes an account with nothing in it from Rename, with Undo, and not one in
   if (!screen.queryByRole("dialog")) press("Rename account");
   expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
   expect(screen.getByRole("dialog").textContent).toContain("move or delete its 1 transaction.");
+});
+
+it("offers to put an account back until it works when the signal goes during its delete", async () => {
+  const f = await open((id) => <LedgerScreen accountId={id} />);
+  const send = f.session.fetch;
+  let lost = false;
+  vi.spyOn(f.session, "fetch").mockImplementation(async (input, init) => {
+    if (lost) throw new TypeError("Failed to fetch");
+    const response = await send(input, init);
+    if (init?.method === "DELETE") lost = true;
+    return response;
+  });
+  press("Rename account");
+  press("Delete account");
+  await screen.findByText(ACCOUNT_NOT_CHECKED);
+  // Still no signal: the way back stays.
+  fireEvent.click(await screen.findByRole("button", { name: "Put it back" }));
+  const again = await screen.findByRole("button", { name: "Try again" });
+  lost = false;
+  fireEvent.click(again);
+  await waitFor(() => expect(state.accounts.map((row) => row.label)).toEqual(["Main"]));
+  expect((await storeOf(f.session).accounts()).map((row) => row.label)).toEqual(["Main"]);
 });
 
 it("offers no Undo for an account that was already gone", async () => {

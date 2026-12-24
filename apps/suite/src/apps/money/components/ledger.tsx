@@ -4,15 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Transaction } from "@jeswr/solid-money";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  IconButton,
-  Input,
-  toast,
-  useSelection,
-} from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, IconButton, Input, useSelection } from "@jeswr/suite-ui";
 import { DateTimeField } from "@jeswr/suite-ui/date-time";
 import {
   ArrowDownToLine,
@@ -193,6 +185,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const account = money.accounts.find((a) => a.id === accountId);
   const listed = useListed(money.transactions.filter((row) => row.account === accountId).length);
   const router = useRouter();
+  const undoable = useUndoable();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   if (!account)
@@ -238,25 +231,20 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const used = money.transactions.filter((row) =>
     [row.account, row.debitAccount, row.creditAccount].includes(account.id),
   ).length;
-  const remove = async () => {
-    const { session, mutate } = money;
-    let gone: Awaited<ReturnType<typeof deleteAccount>> | undefined;
-    const deleted = await mutate(async () => {
-      gone = await deleteAccount(session, account.id);
-    });
-    const was = gone;
-    if (!deleted) return;
-    router.push("/money/accounts");
-    // Another device was first, and there is nothing here that Undo could bring back.
-    if (!was) return void toast.success(`“${account.label}” was already deleted`);
-    toast.success(`Deleted “${account.label}”`, {
-      duration: 8000,
-      action: {
-        label: "Undo",
-        onClick: () => void mutate(() => restoreAccount(session, was)),
+  const remove = () =>
+    undoable({
+      // Another device may have been first; then Undo has nothing to bring back.
+      message: (gone) =>
+        gone ? `Deleted “${account.label}”` : `“${account.label}” was already deleted`,
+      write: async () => {
+        const gone = await deleteAccount(money.session, account.id);
+        router.push("/money/accounts");
+        return gone;
       },
+      after: (rows) => rows,
+      undo: (gone) => restoreAccount(money.session, gone),
+      before: (rows) => rows,
     });
-  };
   return (
     <>
       <header className="mon-heading">

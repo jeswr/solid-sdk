@@ -25,6 +25,7 @@ import { useRef, useState } from "react";
 import { type CodedItem, showsCode } from "../lib/card-code";
 import { cardType, issuerText, numberTail, ownTags } from "../lib/card-types";
 import { expiryAlert, expiryText, longDate } from "../lib/dates";
+import { whyFileStays } from "../lib/files";
 import { useWallet } from "../state/wallet-context";
 import { AttachedFile } from "./attached-file";
 import { CardCodeView, useCardCode, useWakeLock } from "./card-code-view";
@@ -58,7 +59,7 @@ export function ItemDetail({
   /** Back from the form this opened ("edit" or "renew"): the keyboard carries on from its button. */
   cameFrom?: string | null;
 }) {
-  const { snapshot } = useWallet();
+  const { session, snapshot } = useWallet();
   const { online, reason } = usePodAccess();
   const type = cardType(item);
   useCodesOffline(!!item.code);
@@ -73,6 +74,8 @@ export function ItemDetail({
   const alert = expiryAlert(item, now);
   const expiry = expiryText(item, now);
   const claimed = !!item.credential;
+  const stays =
+    item.file && whyFileStays({ ...item, file: item.file }, snapshot, session.storageUrl);
   const tail = numberTail(item.identifier);
   const fields = [
     ["Valid from", item.validFrom && longDate(item.validFrom)],
@@ -217,7 +220,8 @@ export function ItemDetail({
           </OnlineGate>
           {(item.file || item.credential) && (
             <p className="wallet-muted">
-              Deleting removes the card{item.file && " and its attached file"}.
+              Deleting removes the card{item.file && !stays && " and its attached file"}.
+              {stays && ` Its attached file stays, because ${stays}.`}
               {item.credential &&
                 " The attached credential stays in your Drive, in the wallet folder."}
             </p>

@@ -31,6 +31,7 @@ export function PriceChange({ payment }: { payment: RecurringPayment | undefined
       <Icon size={16} aria-hidden="true" />
       <span>
         {up ? "Up" : "Down"} {size(by)}, from {size(from)} to {size(to)} on {dayText(date, today)}
+        {payment.amount !== to && `. Counted as ${size(payment.amount)} until it repeats.`}
       </span>
     </span>
   );

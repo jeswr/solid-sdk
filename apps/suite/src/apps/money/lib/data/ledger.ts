@@ -518,9 +518,9 @@ export const MAYBE_OFFER = ["If it was deleted, Undo brings it back", "Undo"] as
  * A deletion that stopped part-way, or may have. `deleted` brings back all that went or may have
  * gone: restoring skips what is still there. `offer` and `action` are the words of that offer.
  */
-export class PartlyDeletedError extends Error {
+export class PartlyDeletedError<T = DeletedRecords[]> extends Error {
   constructor(
-    readonly deleted: DeletedRecords[],
+    readonly deleted: T,
     cause: unknown,
     message: string,
     readonly offer = "Only part of this was deleted",

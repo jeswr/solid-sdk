@@ -13,12 +13,13 @@ import {
 } from "@jeswr/solid-money";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { mapConcurrent } from "@/lib/parallel";
 import { MoneyIoError } from "../model";
 import { parseMoney } from "../reports";
 import { type MoneyClient, type MoneyOwnerClient, provision, storeOf } from "./container";
 import { readImportPlan } from "./import";
-import { allTransactions } from "./ledger";
-import { reconcileMutation } from "./mutations";
+import { allTransactions, PartlyDeletedError } from "./ledger";
+import { outcomeOf, reconcileMutation } from "./mutations";
 export const accountTypes = ["current", "savings", "credit card", "cash"] as const;
 export type AccountType = (typeof accountTypes)[number];
 export interface AccountSummary {
@@ -170,35 +171,66 @@ export const ACCOUNT_IN_USE =
   "This account has transactions. Move or delete them first, then delete the account.";
 export const UNFINISHED_IMPORT_HERE =
   "An import into this account hasn't finished. Choose its file again on Import to finish it first.";
-/** Refuses an account that something is recorded in, or that an import still has rows for. */
-async function assertAccountUnused(client: MoneyClient, id: string) {
+export const ACCOUNT_MAYBE_DELETED =
+  "The connection dropped, so Money can't tell whether this account was deleted.";
+export const ACCOUNT_NOT_CHECKED =
+  "This account may be gone. Money couldn't check that nothing was added to it while it was being deleted.";
+export const ACCOUNT_USED_MEANWHILE =
+  "Transactions were added to this account while it was being deleted, and it couldn't be put back yet.";
+const PUT_BACK = ["Putting it back is safe, even if it's still there", "Put it back"] as const;
+/** Refuses an account that something is recorded in. */
+async function assertAccountEmpty(client: MoneyClient, id: string) {
   const rows = await allTransactions(client);
   if (rows.some((row) => [row.account, row.debitAccount, row.creditAccount].includes(id)))
     throw new Error(ACCOUNT_IN_USE);
+}
+/** Refuses an account that an import still has rows for. */
+async function assertNoUnfinishedImport(client: MoneyClient, id: string) {
   const listing = await storeOf(client).read("statements/");
   const { contains } = new Container(listing.url, listing.document.dataset, DataFactory);
-  for (const { value } of contains) {
-    const [, key] = /\/(statement-[a-f0-9]+)\.import\.json$/.exec(value) ?? [];
-    const plan = key && (await readImportPlan(client, key)).previous;
-    if (plan && plan.status === "pending" && plan.account === id)
-      throw new Error(UNFINISHED_IMPORT_HERE);
-  }
+  const keys = [...contains].flatMap(
+    ({ value }) => /\/(statement-[a-f0-9]+)\.import\.json$/.exec(value)?.[1] ?? [],
+  );
+  const plans = await mapConcurrent(keys, async (key) => {
+    try {
+      return (await readImportPlan(client, key)).previous;
+    } catch (cause) {
+      // Not a plan at all, so no import can be finished from it.
+      if (cause instanceof SyntaxError) return undefined;
+      throw cause;
+    }
+  });
+  if (plans.some((plan) => plan?.status === "pending" && plan.account === id))
+    throw new Error(UNFINISHED_IMPORT_HERE);
 }
 /**
  * Deletes an account that nothing is recorded in. Returns what `restoreAccount` needs, or nothing
- * when it was gone already.
+ * when it was gone already. When it may be gone but that can't be made sure of, a
+ * `PartlyDeletedError` holds the same, so that the account can still be put back.
  */
 export async function deleteAccount(client: MoneyClient, id: string) {
   const store = storeOf(client);
   const loaded = await store.read(id.slice(0, id.indexOf("#")));
-  await assertAccountUnused(client, id);
+  await assertAccountEmpty(client, id);
+  await assertNoUnfinishedImport(client, id);
   if (!loaded.exists) return undefined;
-  await store.remove(loaded.url, loaded.condition);
+  const outcome = await outcomeOf(
+    () => store.remove(loaded.url, loaded.condition),
+    () => store.read(loaded.url),
+    ({ exists }) => !exists,
+  );
+  if (outcome.state === "undone") throw outcome.cause;
+  if (outcome.state === "unknown")
+    throw new PartlyDeletedError(loaded, outcome.cause, ACCOUNT_MAYBE_DELETED, ...PUT_BACK);
   try {
     // Transactions are in other documents, so nothing stopped one from being added meanwhile.
-    await assertAccountUnused(client, id);
+    await assertAccountEmpty(client, id);
   } catch (cause) {
-    await restoreAccount(client, loaded);
+    await restoreAccount(client, loaded).catch(() => {
+      const used = cause instanceof Error && cause.message === ACCOUNT_IN_USE;
+      const message = used ? ACCOUNT_USED_MEANWHILE : ACCOUNT_NOT_CHECKED;
+      throw new PartlyDeletedError(loaded, cause, message, ...PUT_BACK);
+    });
     throw cause;
   }
   return loaded;

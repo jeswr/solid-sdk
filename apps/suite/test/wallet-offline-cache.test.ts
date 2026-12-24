@@ -251,6 +251,7 @@ it("tells a pod it couldn't reach from one that answered", async () => {
 function wallet() {
   const { copy, device, storage } = fixture();
   const repository = {
+    read: vi.fn(async () => gym),
     list: vi.fn(async (invalid?: (url: string) => void) => {
       invalid?.(`${FOLDER}broken.ttl`);
       return [gym];

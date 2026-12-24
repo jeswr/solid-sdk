@@ -264,6 +264,30 @@ test("a price rise is pointed out where bills are listed, and leads to the payme
   await expect(rows(page)).toHaveCount(4);
 });
 
+test("one lower payment doesn't lower what a bill is expected to cost", async ({ page }) => {
+  await emptyMoney(page);
+  await page.getByRole("button", { name: "Add an account", exact: true }).click();
+  const account = page.getByRole("dialog", { name: "Add account", exact: true });
+  await account.getByLabel("Account name", { exact: true }).fill("Main");
+  await account.getByRole("button", { name: "Add account", exact: true }).click();
+  await expect(account).toBeHidden();
+  await page.goto("/money/import");
+  await preview(page, [
+    "2026-08-03,Corner Gym,-20",
+    "2026-09-03,Corner Gym,-20",
+    "2026-10-03,Corner Gym,-20",
+    "2026-11-03,Corner Gym,-12",
+  ]);
+  await page.getByRole("button", { name: "Import 4 transactions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/recurring");
+  // The next one used to be shown as £12, which made safe to spend too high.
+  await expect(page.getByText("Bills in the next 30 days: £20.00", { exact: true })).toBeVisible();
+  const bill = page.getByRole("region", { name: "Bills", exact: true }).getByRole("listitem");
+  await expect(bill).toContainText("Down £8.00, from £20.00 to £12.00");
+  await expect(bill).toContainText("Counted as £20.00 until it repeats.");
+});
+
 test("an account made by mistake is renamed, deleted and brought back; one in use says why not", async ({
   page,
 }) => {

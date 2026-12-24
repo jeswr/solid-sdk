@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { money } from "../src/apps/money/lib/budget";
 import {
   ACCOUNT_IN_USE,
+  ACCOUNT_MAYBE_DELETED,
+  ACCOUNT_NOT_CHECKED,
+  ACCOUNT_USED_MEANWHILE,
   createAccount,
   deleteAccount,
   listAccounts,
@@ -28,6 +31,7 @@ import {
   allTransactions,
   bulkCategorise,
   createTransfer,
+  PartlyDeletedError,
 } from "../src/apps/money/lib/data/ledger";
 import {
   CATEGORY_HAS_PLANS,
@@ -439,6 +443,137 @@ it("puts an account back when something is added to it while it is deleted", asy
   await expect(deleteAccount(client, spare.id)).rejects.toThrow();
   state.fail = () => undefined;
   expect((await labels()).sort()).toEqual(["Main", "Spare"]);
+});
+
+/** An account by itself, and a connection that is lost once its DELETE has reached the pod. */
+async function losingSignal(answered: boolean) {
+  const { client } = await setup();
+  const spare = await createAccount(client, "spare", {
+    name: "Spare",
+    type: "savings",
+    currency: "GBP",
+    openingBalance: "120",
+    date: "2026-01-01",
+  });
+  let lost = false;
+  const phone: MoneyClient = {
+    ...client,
+    fetch: async (input, init) => {
+      if (lost) throw new TypeError("Failed to fetch");
+      const response = await client.fetch(input, init);
+      if (init?.method !== "DELETE") return response;
+      lost = true;
+      if (!answered) throw new TypeError("Failed to fetch");
+      return response;
+    },
+  };
+  const labels = async () => (await listAccounts(client, "2026-12-24")).map((row) => row.label);
+  const failed = await deleteAccount(phone, spare.id).then(
+    () => undefined,
+    (cause) => cause as PartlyDeletedError<Awaited<ReturnType<typeof deleteAccount>>>,
+  );
+  return { client, labels, failed };
+}
+it.each([
+  ["just after an account is deleted", true, ACCOUNT_NOT_CHECKED],
+  ["before the pod's answer to the delete arrives", false, ACCOUNT_MAYBE_DELETED],
+] as const)("keeps what brings an account back when the signal goes %s", async (_, answered, says) => {
+  // The account used to be gone for good, with only "Failed to fetch" to say so.
+  const { client, labels, failed } = await losingSignal(answered);
+  expect(await labels()).toEqual(["Main"]);
+  expect(failed).toBeInstanceOf(PartlyDeletedError);
+  expect([failed?.message, failed?.action]).toEqual([says, "Put it back"]);
+  if (!failed?.deleted) throw new Error("Missing what Put it back needs");
+  await restoreAccount(client, failed.deleted);
+  const [back] = (await listAccounts(client, "2026-12-24")).filter((row) => row.label === "Spare");
+  expect(back).toMatchObject({ type: "savings", currentBalance: "120" });
+});
+
+it("goes by what the pod holds when the answer to an account's delete is an error", async () => {
+  const { client, state } = await setup();
+  const make = (key: string) =>
+    createAccount(client, key, {
+      name: key,
+      type: "cash",
+      currency: "GBP",
+      openingBalance: "0",
+      date: "2026-01-01",
+    });
+  const one = await make("one");
+  const late: MoneyClient = {
+    ...client,
+    fetch: async (input, init) => {
+      const response = await client.fetch(input, init);
+      return init?.method === "DELETE" ? new Response(null, { status: 502 }) : response;
+    },
+  };
+  // It did go, so it is a delete like any other, with Undo.
+  expect(await deleteAccount(late, one.id)).toMatchObject({ exists: true });
+  const two = await make("two");
+  state.fail = (_url, method) => (method === "DELETE" ? 503 : undefined);
+  await expect(deleteAccount(client, two.id)).rejects.toMatchObject({ status: 503 });
+});
+
+it("says that an account can be put back when something was added to it and it is gone", async () => {
+  const { client, state, account, add } = await setup();
+  let gone = false;
+  state.fail = (url, method) =>
+    gone && method === "PUT" && url.includes("accounts/") ? 503 : undefined;
+  const racing: MoneyClient = {
+    ...client,
+    fetch: async (input, init) => {
+      if (init?.method === "DELETE") {
+        await add("late");
+        gone = true;
+      }
+      return client.fetch(input, init);
+    },
+  };
+  await expect(deleteAccount(racing, account.id)).rejects.toMatchObject({
+    message: ACCOUNT_USED_MEANWHILE,
+    action: "Put it back",
+    deleted: { exists: true },
+  });
+});
+
+it("reads past imports together, once, and isn't stopped by one that can't be read as a plan", async () => {
+  const { client, account } = await setup();
+  const store = storeOf(client);
+  for (let index = 0; index < 12; index++)
+    await store.put(
+      `statements/statement-${index.toString(16)}.import.json`,
+      index ? JSON.stringify({ status: "completed", account: account.id }) : "{ not JSON",
+      "application/json",
+      { create: true },
+    );
+  let reads = 0;
+  let open = 0;
+  let most = 0;
+  const counting: MoneyClient = {
+    ...client,
+    fetch: async (input, init) => {
+      if (!String(input).endsWith(".import.json")) return client.fetch(input, init);
+      reads++;
+      most = Math.max(most, ++open);
+      const response = await client.fetch(input, init);
+      open--;
+      return response;
+    },
+  };
+  // One after another, and all of them twice, kept the pod busy while the account was at risk.
+  expect(await deleteAccount(counting, account.id)).toBeDefined();
+  expect(reads).toBe(12);
+  expect(most).toBeGreaterThan(1);
+});
+it("keeps an account when a past import can't be read at all", async () => {
+  const { client, state, account } = await setup();
+  await storeOf(client).put("statements/statement-a.import.json", "{}", "application/json", {
+    create: true,
+  });
+  state.fail = (url) => (url.endsWith(".import.json") ? 500 : undefined);
+  await expect(deleteAccount(client, account.id)).rejects.toMatchObject({ status: 500 });
+  state.fail = () => undefined;
+  expect(await listAccounts(client, "2026-12-24")).toHaveLength(1);
 });
 
 it("keeps an account that an unfinished import still has rows for", async () => {

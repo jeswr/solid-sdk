@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { assertWithinPodScope, createGuardedFetch } from "@jeswr/guarded-fetch";
+import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import { createBitstringStatusResolver, createWebIdKeyResolver } from "@jeswr/solid-vc";
 import { createWalletRepository, type WalletRepository } from "@jeswr/solid-wallet";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 import type { PodSession } from "@/lib/session/pod-session";
+import { sameFile, walletFile } from "../files";
 export async function openWallet(session: PodSession) {
   const cache = await sessionCapabilitiesCache(session);
   const { storage } = await createPodClient({
@@ -25,27 +26,23 @@ export async function openWallet(session: PodSession) {
     removeFile: (url: string) => removeFile(storage, repository, url),
   };
 }
-/** Whether a card's link leads to `file`, however the link was written. */
-const leadsTo = (link: string | undefined, file: string) => {
-  const url = link && URL.canParse(link) ? new URL(link) : undefined;
-  if (url) url.hash = "";
-  return url?.href === file;
-};
 /**
  * Deletes the photo or PDF that a card used to have. The cards are read again first, because one
  * added on another device may use it too: then it stays. Fails when it can't be deleted, when a
  * card that can't be read might use it, and for anything but a file straight inside `wallet/files/`.
  */
 async function removeFile(storage: StorageClient, repository: WalletRepository, url: string) {
-  const file = assertWithinPodScope(repository.files, url, { allowRoot: false });
-  if (!/^[^/?#]+$/.test(file.slice(repository.files.length)))
-    throw new TypeError("Not a file that Wallet keeps");
-  let unread = 0;
-  const cards = await repository.list(() => {
-    ++unread;
-  });
-  if (cards.some((card) => leadsTo(card.file, file))) return;
-  if (unread) throw new Error("A card that can't be read may use this file");
+  const file = walletFile(repository.files, url);
+  if (!file) throw new TypeError("Not a file that Wallet keeps");
+  // A card deleted between the list and its read can't be read either, so that is tried again.
+  for (let tries = 2, unread = 1; unread; ) {
+    if (!tries--) throw new Error("A card that can't be read may use this file");
+    unread = 0;
+    const cards = await repository.list(() => {
+      ++unread;
+    });
+    if (cards.some((card) => sameFile(card.file, file))) return;
+  }
   try {
     // Storage deletes only a version it is told. Without one this fails, and the file stays.
     const { etag } = await storage.head(file);
