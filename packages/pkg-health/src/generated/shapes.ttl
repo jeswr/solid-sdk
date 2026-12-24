@@ -3,425 +3,500 @@
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix shapes: <https://jeswr.org/ns/pkg-health/shapes#>.
 
-shapes:0572e9a0d3cfac7b70d5a948f66488a877507a796070ed9487c23eb4d17937f4-SpecificResource-hasSelector sh:maxCount 1;
+shapes:01bcd62a29dda7525dbc3fad50cb12257829b27dee2673d1702d4344216e12a8-StepCountObservation-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
     sh:nodeKind sh:IRI;
-    sh:path <http://www.w3.org/ns/oa#hasSelector>;
+    sh:path health:effectiveTime;
     sh:severity sh:Info.
-shapes:0af03c5a204a47d04e4f56a27aaac1ecd022ddf927a1660023ed5905409a1abc-AssistantDateTimeFields-validThrough sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/validThrough>;
-    sh:severity sh:Info.
-shapes:0c094c988f897b03c56be6a8ba7f9a0b5b4ae4bb4d23c129469fde237b973e62-AssistantTextFields-doseSchedule sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/doseSchedule>;
-    sh:severity sh:Info.
-shapes:15fb6ad35d4af642364f584edd2024acaea3a57678f2d806650adf1d2d028471-Immunization-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:1a2b54cabb3c81ff68662902eda67a07765a872a5aa03d6c3d3659973a459d1d-VitalSign-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:1d9a941f86a57027d3482c7eed1ba371e1ccbff06099a3a54bf055e3d8fc748e-Immunization-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:1f13c533fe23248d2a1a4103deea3721d3c6e65108668814520fc0d90a55969d-Immunization-medication sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:medication;
-    sh:severity sh:Info.
-shapes:22e75c4ab2f31faf302281ecee00250542487c754aeb08e14900a4b35af8c0d8-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> core:value;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:ac70d87ad7b9bb9a4a63e50922212db433159644075f8686df2da3e4eae411ac-n2.
-shapes:248a625b2792e09a753a65a930288b4e74b3f93e6e5656380f28612e77a8f680-Encounter-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:265bb469fd593402d4f0d9cb091a4e06c5e674c382927c0177ff831960791dd7-HeartRateObservation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
+shapes:055bdc60b3709aa5b336d7b969c211e60b7bef4faa4e9db2f29b337e4c20727a-StepCountObservation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
     sh:maxCount 1;
     sh:name "numericValue";
     sh:path health:value;
     sh:severity sh:Info.
-shapes:286218b71d5242f956952655e2b8e13a546e0bfd19b625bcbf0bcb0af507e806-AllergyIntolerance-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
+shapes:07066237f817600879a90af14c7f578be2d8948424e09f9a2481a6fbde1ac9a4-SleepObservation-hasUnit sh:maxCount 1;
+    sh:name "hasUnit";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasUnit;
     sh:severity sh:Info.
-shapes:28e23c1dd18ce72c4cfb3225af8755c61a2f2600e3e58825b3e933790fd0c252-VitalSign-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
+shapes:0716dd4d9fea3f56676b1efbe4b145b7212ccc9e0147f2962cde57dd4fdea225-StepCountObservation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "unitCode";
+    sh:path health:unitCode;
+    sh:severity sh:Info.
+shapes:08265cebfbe8b79098f623a37796d17b8bc293cbc549e1f283cddc8228f20b24-VitalSign-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
     sh:maxCount 1;
     sh:name "numericValue";
     sh:path health:value;
     sh:severity sh:Info.
-shapes:2aaf8beb63d0d51660fc5f7b6816ce781f8712bb74478204d4087639a6a1ea9b-DigitalDocument-about sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path <https://schema.org/about>;
-    sh:severity sh:Info.
-shapes:2f1916e681a948f7af3fe138580fa5ba521d050b27bd32b5ad4fd54b5fd85be5-SleepObservation-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:33e3d0f9a7adf10075a30eb0b50c714b3b1df7e2017f55ce9c777fe7919b8d92-Immunization-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:3a38a1b75b56b419d772fd11e580a92405d3d9a3f77783eda834a5f12ea0ef05-StepCountObservation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path health:unitCode;
-    sh:severity sh:Info.
-shapes:3acd0a37f91e51fd2eb9126fa09c96215e97f9615f6c7450fc47118d554678f2-HeartRateObservation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path health:unitCode;
-    sh:severity sh:Info.
-shapes:403010d5f3eaad5787122a05acfb1954a2a98ccb6040fe00c3ffc1e6537d043f-DigitalDocument-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:446c2d08b530153357b8417a5b06b15c1903baba85142beec2f69b400c560408-Annotation-hasTarget sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path <http://www.w3.org/ns/oa#hasTarget>;
-    sh:severity sh:Info.
-shapes:454147c1c1edf1e001bb058451a7785f0f591812d0141b7e4efbd104836b9b4f-Observation-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:458c367e199404b3d0f0b1f2de8eed67ecbaafa7268e761c11cd2d90132aea33-AssistantSourceMetadata-instrument sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/instrument>;
-    sh:severity sh:Info.
-shapes:4f7cb7f19c23dcabcedf056e3c9da78d141be30d02d6e933ec4c11043a6eef44-Observation-hasUnit sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasUnit;
-    sh:severity sh:Info.
-shapes:50f25bba434a6b0d25ce1fa3f58678ea2cf152d0bba86c48ee458ea3f0014283-SleepObservation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:530693a1b038c1ce0d08cdb93589c8639baed4858121e14e885fb5385902e27a-CodeableConcept-value sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:name "codeValue";
-    sh:path _:path_5a7e7b545e7aa6e1cb1182a03292666c361915310f020d1a6218e1ad11c9ea26;
-    sh:severity sh:Info.
-shapes:540c7d7470faf5eee0a574d54193f521df50a3e7ca4b808ec7a0d8f8c8ae2e74-MedicationStatement-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:54aaeda89eec75be1bd1d2cab30ae57c94629447a03571674f3b4009b8bdb818-SleepObservation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path health:unitCode;
-    sh:severity sh:Info.
-shapes:61cce756d902dd1d09117b8623ea019e9fcc3c26eed72fff4754aa01c0793a2e-VitalSign-hasUnit sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasUnit;
-    sh:severity sh:Info.
-shapes:6211c285c260c7d9d7c9825f607ebbcd25de58bb59f16430b3e1c364c0cd4c74-AssistantTextFields-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/description>;
-    sh:severity sh:Info.
-shapes:62d292b5dd8d7ea814c339645ce1fa5276349484c60a5cd99f9e7db64ad15525-AllergyIntolerance-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:641863c4687dc4808931f54c18c1d537df00994f79af9bff7cc112ea36174234-VitalSign-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:670156866a4923796a991fffb0507ee0c199b1b42fa8556170d81ccad0857021-StepCountObservation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:690ed0651aca919def8bc69391fd78c1310370389b456ed8d84e288457bba8f3-TextQuoteSelector-exact sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <http://www.w3.org/ns/oa#exact>;
-    sh:severity sh:Info.
-shapes:6f6a6cf8f44300d7f0959a593c21d13e9649a569f4aaa37e09f46cb8be26e2b5-Observation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path health:unitCode;
-    sh:severity sh:Info.
-shapes:717d18eb611ad3b3383ede927839be4d2f105998b7e2771cfc5d885b989a1b07-StepCountObservation-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:73c643ab676ec0af6a7de367da23659f5d158dfe8b2a4fafa8abc0f945b0288e-AssistantTextValue-value sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+shapes:0c714fbaa00ec76f3d10a312dfb643f474e871168ef401bb3605c94e0bf1703f-AssistantTextValue-value sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
     sh:name "textValue";
     sh:path health:value;
     sh:severity sh:Info.
-shapes:74f0325e599b0483a4330cb8df406b05c0f21b3d5f7981aefff16a961f0f0d74-StepCountObservation-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:7b7e255009dbcf9415314d97cacd37e8e0aaa9776e1dfc0a20c03120a42ceff2-SleepObservation-hasCode sh:maxCount 1;
+shapes:1001262f41d0580fb82828e1bd5360dcbfb4f1555945d13c3f412707293d4bf2-Condition-hasCode sh:maxCount 1;
+    sh:name "hasCode";
     sh:nodeKind sh:IRI;
     sh:path health:hasCode;
     sh:severity sh:Info.
-shapes:7fba1ce4c00741b7adcb717cc9c4e6898ed8804ae397fc783639e2f4401b0b26-HeartRateObservation-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:8028edb9bee874a58fe7b5952229c5534a506ca7a053d6b3793a23c7b0376c98-AssistantDateTimeFields-validFrom sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+shapes:123f2bee36c0298bc742d52c86a53207eae04cbf53977d1630267ab9b5033e94-VitalSign-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
-    sh:path <https://schema.org/validFrom>;
-    sh:severity sh:Info.
-shapes:872566d8c4c912934c34ab92ec2424f48331ea38e6f1d5023b7fd774fe4fd4d3-HeartRateObservation-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:889c34e83938946c8c3ffbeda857ebd0e998dffe15872fc8ffb07f343960d166-Observation-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:8c9f07fe02d05bb5c99efd6812febef773fedb4ee21da19d690bd2fc1012cde4-AssistantOwner-additionalProperty sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path <https://schema.org/additionalProperty>;
-    sh:severity sh:Info.
-shapes:90f9f449f3004b4568ac3185bd0b02e8e479bb264e874d0283696f9bcec5c507-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <https://w3id.org/jeswr/sectors/health#recordedBy>;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:934e7271bbf1ba27d098477b4521a5725c835653e07e54a2383b4c086dbf73a8-Condition-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:96986d2f2b9c248d8e00f1387890832d5d07d7756bf5d4027c836f1331dcdcaa-AssistantSourceMetadata-dateCreated sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/dateCreated>;
-    sh:severity sh:Info.
-shapes:995fb108b596ad7b0bd3aab8984c5a55bcddcda88184127a75381de17c609e23-Instant-inXSDDateTime sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:path <http://www.w3.org/2006/time#inXSDDateTime>;
-    sh:severity sh:Info.
-shapes:99bda9d824c706ce3b3a78cfc6f80382a950d22d94bf2e615df438a99e906e76-VitalSign-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:9b57394c92e85bd623827cd775f428800f4a0746fbc79fdc5c6ec1bc90017826-CodeableConcept-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
+    sh:name "name";
     sh:path <https://schema.org/name>;
     sh:severity sh:Info.
-shapes:9b7257cb637175e2734ce79b6505be0fa23de62b747083b0d25e383cc09ba2fb-MedicationStatement-patient sh:maxCount 1;
+shapes:12a015f98fd205bca70edd889eb4fa610d8121bd8b068f4129bf62bad1421112-SleepObservation-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
     sh:nodeKind sh:IRI;
-    sh:path health:patient;
+    sh:path health:effectiveTime;
     sh:severity sh:Info.
-shapes:AllergyIntolerance a sh:NodeShape;
-    sh:property shapes:286218b71d5242f956952655e2b8e13a546e0bfd19b625bcbf0bcb0af507e806-AllergyIntolerance-name, shapes:62d292b5dd8d7ea814c339645ce1fa5276349484c60a5cd99f9e7db64ad15525-AllergyIntolerance-hasCode, shapes:bffda30c0b2b74bd9b59cbb87c2b48e3d74dbe5b5680a5363d83133b82879bd9-AllergyIntolerance-patient;
-    sh:targetClass <http://hl7.org/fhir/AllergyIntolerance>.
-shapes:AssistantAnnotation a sh:NodeShape;
-    sh:property shapes:446c2d08b530153357b8417a5b06b15c1903baba85142beec2f69b400c560408-Annotation-hasTarget;
-    sh:targetClass <http://www.w3.org/ns/oa#Annotation>.
-shapes:AssistantDateFields a sh:NodeShape;
-    sh:property shapes:d66457a7df26cadae45bb9126c587083c743dc22f424c9016833e1e3a8276fc5-AssistantDateFields-validFrom, shapes:de12eb7e050741a8c7a929813ffea59e191bef1f484dec18b1235220d13fa9f6-AssistantDateFields-validThrough, shapes:e32901296e713cec0d2016733e9a608ec8b712b5155f85560918b93bdcd2f549-AssistantDateFields-effectiveTime;
-    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateFields>.
-shapes:AssistantDateTimeFields a sh:NodeShape;
-    sh:property shapes:0af03c5a204a47d04e4f56a27aaac1ecd022ddf927a1660023ed5905409a1abc-AssistantDateTimeFields-validThrough, shapes:8028edb9bee874a58fe7b5952229c5534a506ca7a053d6b3793a23c7b0376c98-AssistantDateTimeFields-validFrom, shapes:f57cc6018c39e78a1ee110e6a3f26a394974e4eeb9bc22f53d32cf36be35b857-AssistantDateTimeFields-effectiveTime;
-    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields>.
-shapes:AssistantEvidenceTarget a sh:NodeShape;
-    sh:property shapes:0572e9a0d3cfac7b70d5a948f66488a877507a796070ed9487c23eb4d17937f4-SpecificResource-hasSelector, shapes:c57023408832f7002752903c0e344f45d90ba7f6b4ac1adfc9454836f131c739-SpecificResource-hasSource;
-    sh:targetClass <http://www.w3.org/ns/oa#SpecificResource>.
-shapes:AssistantOwner a sh:NodeShape;
-    sh:property shapes:8c9f07fe02d05bb5c99efd6812febef773fedb4ee21da19d690bd2fc1012cde4-AssistantOwner-additionalProperty;
-    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantOwner>.
-shapes:AssistantQuoteSelector a sh:NodeShape;
-    sh:property shapes:690ed0651aca919def8bc69391fd78c1310370389b456ed8d84e288457bba8f3-TextQuoteSelector-exact;
-    sh:targetClass <http://www.w3.org/ns/oa#TextQuoteSelector>.
-shapes:AssistantSourceMetadata a sh:NodeShape;
-    sh:property shapes:458c367e199404b3d0f0b1f2de8eed67ecbaafa7268e761c11cd2d90132aea33-AssistantSourceMetadata-instrument, shapes:96986d2f2b9c248d8e00f1387890832d5d07d7756bf5d4027c836f1331dcdcaa-AssistantSourceMetadata-dateCreated;
-    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata>.
-shapes:AssistantTextFields a sh:NodeShape;
-    sh:property shapes:0c094c988f897b03c56be6a8ba7f9a0b5b4ae4bb4d23c129469fde237b973e62-AssistantTextFields-doseSchedule, shapes:6211c285c260c7d9d7c9825f607ebbcd25de58bb59f16430b3e1c364c0cd4c74-AssistantTextFields-description, shapes:c045b6429912afbd9a938956c81c72c02e7024feb54226a0a078b26029a08620-AssistantTextFields-name;
-    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextFields>.
-shapes:AssistantTextValue a sh:NodeShape;
-    sh:property shapes:73c643ab676ec0af6a7de367da23659f5d158dfe8b2a4fafa8abc0f945b0288e-AssistantTextValue-value;
-    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextValue>.
-shapes:CodeableConcept a sh:NodeShape;
-    sh:property shapes:530693a1b038c1ce0d08cdb93589c8639baed4858121e14e885fb5385902e27a-CodeableConcept-value, shapes:9b57394c92e85bd623827cd775f428800f4a0746fbc79fdc5c6ec1bc90017826-CodeableConcept-name, shapes:ab3b9489ce64902cf8d5c329dd91f71bdd24ee02f5c1969ea28509dc760679ff-CodeableConcept-exactMatch;
-    sh:targetClass health:CodeableConcept, <https://w3id.org/jeswr/sectors/health#CodeableConcept>.
-shapes:Condition a sh:NodeShape;
-    sh:property shapes:934e7271bbf1ba27d098477b4521a5725c835653e07e54a2383b4c086dbf73a8-Condition-hasCode, shapes:be42c6161ae943c4f6aba8cc7b405fe71032441a797fc2e5b38d793c68edd897-Condition-name, shapes:d7f57a9a8184c3b98ff765f9922656c37545cae1191932ca29826ea876fdbbd0-Condition-patient;
-    sh:targetClass health:Condition, <https://schema.org/MedicalCondition>, <https://w3id.org/jeswr/sectors/health#Condition>.
-shapes:DigitalDocument a sh:NodeShape;
-    sh:property shapes:2aaf8beb63d0d51660fc5f7b6816ce781f8712bb74478204d4087639a6a1ea9b-DigitalDocument-about, shapes:403010d5f3eaad5787122a05acfb1954a2a98ccb6040fe00c3ffc1e6537d043f-DigitalDocument-name, shapes:c3f5cf557ac65e4e17ea481f68b3d5cb125f821ae6d341273624cd290960fe20-DigitalDocument-dateCreated;
-    sh:targetClass <https://schema.org/DigitalDocument>.
-shapes:Encounter a sh:NodeShape;
-    sh:property shapes:248a625b2792e09a753a65a930288b4e74b3f93e6e5656380f28612e77a8f680-Encounter-name, shapes:b3764634cf190a2d3ba92aeca1365e92679b2441b30888d1a57aebfd892d8bbc-Encounter-recordedBy, shapes:c13d9fec2e0a812531c070023da29466e8805cad898d7650fccc5d53285a893c-Encounter-patient, shapes:e14907b8aa9c5c1e85b4a6460f72fa12ce83e3e081f34dfc8c3a89be9e1e7b0e-Encounter-effectiveTime, shapes:f31a21307cad2cfd6c9145d7e62121e0a19235a268330bf7d7a93555bf29c308-Encounter-hasCode;
-    sh:targetClass health:Encounter, <https://w3id.org/jeswr/sectors/health#Encounter>.
-shapes:HeartRateObservation a sh:NodeShape;
-    sh:property shapes:265bb469fd593402d4f0d9cb091a4e06c5e674c382927c0177ff831960791dd7-HeartRateObservation-value, shapes:3acd0a37f91e51fd2eb9126fa09c96215e97f9615f6c7450fc47118d554678f2-HeartRateObservation-unitCode, shapes:7fba1ce4c00741b7adcb717cc9c4e6898ed8804ae397fc783639e2f4401b0b26-HeartRateObservation-effectiveTime, shapes:872566d8c4c912934c34ab92ec2424f48331ea38e6f1d5023b7fd774fe4fd4d3-HeartRateObservation-patient, shapes:b415ca15b3e022cbca3996e8604e84755cc6e02aff6f2aeb11ade85127f61ac7-HeartRateObservation-hasCode, shapes:c2bff167216210160f8a18eb8b058a994b987070d0bc9c4c5a25411587504bdb-HeartRateObservation-hasUnit, shapes:e09780d00d0551dc3ea969f88b7c98d58b20f47674ff7c49f47c39bd55a9dcc0-HeartRateObservation-name;
-    sh:targetClass health:HeartRateObservation, <https://w3id.org/jeswr/sectors/health#HeartRateObservation>.
-shapes:Immunization a sh:NodeShape;
-    sh:property shapes:15fb6ad35d4af642364f584edd2024acaea3a57678f2d806650adf1d2d028471-Immunization-hasCode, shapes:1d9a941f86a57027d3482c7eed1ba371e1ccbff06099a3a54bf055e3d8fc748e-Immunization-patient, shapes:1f13c533fe23248d2a1a4103deea3721d3c6e65108668814520fc0d90a55969d-Immunization-medication, shapes:33e3d0f9a7adf10075a30eb0b50c714b3b1df7e2017f55ce9c777fe7919b8d92-Immunization-name, shapes:d684a300d4dae7a010344f34c76ff76b57a8c426cd528ea0898b21c6c90f9591-Immunization-effectiveTime;
-    sh:targetClass health:Immunization, <https://w3id.org/jeswr/sectors/health#Immunization>.
-shapes:Instant a sh:NodeShape;
-    sh:property shapes:995fb108b596ad7b0bd3aab8984c5a55bcddcda88184127a75381de17c609e23-Instant-inXSDDateTime;
-    sh:targetClass <http://www.w3.org/2006/time#Instant>.
-shapes:MedicationStatement a sh:NodeShape;
-    sh:property shapes:540c7d7470faf5eee0a574d54193f521df50a3e7ca4b808ec7a0d8f8c8ae2e74-MedicationStatement-hasCode, shapes:9b7257cb637175e2734ce79b6505be0fa23de62b747083b0d25e383cc09ba2fb-MedicationStatement-patient, shapes:b53d34464c9a67bfa843b3e0f938e0f81b2536e436c2671ed3220bd6d514911c-MedicationStatement-medication, shapes:e7031c0813f4223851dce9c28a5b9d39f573b14dfb9262442f8e8f22129954af-MedicationStatement-name;
-    sh:targetClass health:MedicationStatement, <https://w3id.org/jeswr/sectors/health#MedicationStatement>.
-shapes:MedicinalProduct a sh:NodeShape;
-    sh:property shapes:cafe27a081b2af2ac5c7426a1d9d83c87d2b23eab8c53ec46ded4ffa36fbac41-MedicinalProduct-name;
-    sh:targetClass health:MedicinalProduct, <https://schema.org/Drug>, <https://w3id.org/jeswr/sectors/health#MedicinalProduct>.
-shapes:Observation a sh:NodeShape;
-    sh:property shapes:454147c1c1edf1e001bb058451a7785f0f591812d0141b7e4efbd104836b9b4f-Observation-hasCode, shapes:4f7cb7f19c23dcabcedf056e3c9da78d141be30d02d6e933ec4c11043a6eef44-Observation-hasUnit, shapes:6f6a6cf8f44300d7f0959a593c21d13e9649a569f4aaa37e09f46cb8be26e2b5-Observation-unitCode, shapes:889c34e83938946c8c3ffbeda857ebd0e998dffe15872fc8ffb07f343960d166-Observation-patient, shapes:d06b519addcafa00ee6b537a6b1172079fe8664aea0e8d39e199905512c3982b-Observation-name, shapes:ec8346b9eda812807cd42d148e0a678cab4131ce62eba845ae33c010a1996bc5-Observation-effectiveTime, shapes:ed588e0eaad172fc25daf35259e91044c164c555290ca0ba5bf84d27297b187b-Observation-value;
-    sh:targetClass <http://hl7.org/fhir/Observation>, health:Observation, <https://schema.org/Observation>, <https://w3id.org/jeswr/sectors/health#Observation>.
-shapes:PropertyValue a sh:NodeShape;
-    sh:property shapes:b64a75ddf0a3822649616b30f1627945e5a464009c999649c780595bfa1871a3-PropertyValue-name, shapes:d0c79a9534ac9c018a25444eb62492ba47282908680ed3acca1fa301b20cda1b-PropertyValue-propertyID, shapes:f1b491aaf11dc401a6ec6b07cba853bacd32307ed8cdde8b3efc1f710be2d2aa-PropertyValue-value;
-    sh:targetClass <https://schema.org/PropertyValue>.
-shapes:SleepObservation a sh:NodeShape;
-    sh:property shapes:2f1916e681a948f7af3fe138580fa5ba521d050b27bd32b5ad4fd54b5fd85be5-SleepObservation-effectiveTime, shapes:50f25bba434a6b0d25ce1fa3f58678ea2cf152d0bba86c48ee458ea3f0014283-SleepObservation-name, shapes:54aaeda89eec75be1bd1d2cab30ae57c94629447a03571674f3b4009b8bdb818-SleepObservation-unitCode, shapes:7b7e255009dbcf9415314d97cacd37e8e0aaa9776e1dfc0a20c03120a42ceff2-SleepObservation-hasCode, shapes:b11b53c6d66637f67e4f0f9c189617a076ca5619caf651416adb29cc9f1f5802-SleepObservation-hasUnit, shapes:c778e14f0c9c30b5c3fc5c3251a7bfaf4a165f45f2835f0e1bb0a9932add5c26-SleepObservation-patient, shapes:ce2e69bda0a41174078c9f31e90bb8a8fd2be460a9e945a5938905f2c479c284-SleepObservation-value;
-    sh:targetClass health:SleepObservation, <https://w3id.org/jeswr/sectors/health#SleepObservation>.
-shapes:StepCountObservation a sh:NodeShape;
-    sh:property shapes:3a38a1b75b56b419d772fd11e580a92405d3d9a3f77783eda834a5f12ea0ef05-StepCountObservation-unitCode, shapes:670156866a4923796a991fffb0507ee0c199b1b42fa8556170d81ccad0857021-StepCountObservation-name, shapes:717d18eb611ad3b3383ede927839be4d2f105998b7e2771cfc5d885b989a1b07-StepCountObservation-patient, shapes:74f0325e599b0483a4330cb8df406b05c0f21b3d5f7981aefff16a961f0f0d74-StepCountObservation-effectiveTime, shapes:b2de8cf08d9b98accb3f5dfee7270ce92f2393999bca1332a36500efa1de7d2f-StepCountObservation-value, shapes:e301d2e68ef64d54cc40476435af5c084fa8e2a257f0fec9d0b399d687a252a8-StepCountObservation-hasUnit, shapes:eccd106765c9240ec842047601f2ac6220aa3abf5a4e568c05b1b43acd5a5f15-StepCountObservation-hasCode;
-    sh:targetClass health:StepCountObservation, <https://w3id.org/jeswr/sectors/health#StepCountObservation>.
-shapes:VitalSign a sh:NodeShape;
-    sh:property shapes:1a2b54cabb3c81ff68662902eda67a07765a872a5aa03d6c3d3659973a459d1d-VitalSign-hasCode, shapes:28e23c1dd18ce72c4cfb3225af8755c61a2f2600e3e58825b3e933790fd0c252-VitalSign-value, shapes:61cce756d902dd1d09117b8623ea019e9fcc3c26eed72fff4754aa01c0793a2e-VitalSign-hasUnit, shapes:641863c4687dc4808931f54c18c1d537df00994f79af9bff7cc112ea36174234-VitalSign-effectiveTime, shapes:99bda9d824c706ce3b3a78cfc6f80382a950d22d94bf2e615df438a99e906e76-VitalSign-patient, shapes:eef425c6f5da8508abd271263a8744a5e96f47f95c9a1982ed0321e116adf45e-VitalSign-name, shapes:f6005082c624124f0ff3d66433b9a46c5222bf827ca60b4015a095631ac3cf5e-VitalSign-unitCode;
-    sh:targetClass health:VitalSign, <https://w3id.org/jeswr/sectors/health#VitalSign>.
-shapes:ab3b9489ce64902cf8d5c329dd91f71bdd24ee02f5c1969ea28509dc760679ff-CodeableConcept-exactMatch sh:maxCount 1;
+shapes:12cc1b20f1669b591d5bbf146339f5d0d9e62de9e0a195e84747e94445111d9e-Encounter-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
     sh:nodeKind sh:IRI;
-    sh:path <http://www.w3.org/2004/02/skos/core#exactMatch>;
+    sh:path health:effectiveTime;
     sh:severity sh:Info.
-shapes:ac70d87ad7b9bb9a4a63e50922212db433159644075f8686df2da3e4eae411ac-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <https://w3id.org/jeswr/core#value>;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:b11b53c6d66637f67e4f0f9c189617a076ca5619caf651416adb29cc9f1f5802-SleepObservation-hasUnit sh:maxCount 1;
+shapes:190b3e20cd1cbc6af3eccdfbe4c88a2357c43ba62ef5d426620caf9d7cff8822-StepCountObservation-hasUnit sh:maxCount 1;
+    sh:name "hasUnit";
     sh:nodeKind sh:IRI;
     sh:path health:hasUnit;
     sh:severity sh:Info.
-shapes:b2de8cf08d9b98accb3f5dfee7270ce92f2393999bca1332a36500efa1de7d2f-StepCountObservation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
-    sh:maxCount 1;
-    sh:name "numericValue";
-    sh:path health:value;
-    sh:severity sh:Info.
-shapes:b3764634cf190a2d3ba92aeca1365e92679b2441b30888d1a57aebfd892d8bbc-Encounter-recordedBy sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path _:path_b7673f022352ecbe31e228c3765fc76885516a10b0447ece426ab9be6e1798dd;
-    sh:severity sh:Info.
-shapes:b415ca15b3e022cbca3996e8604e84755cc6e02aff6f2aeb11ade85127f61ac7-HeartRateObservation-hasCode sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasCode;
-    sh:severity sh:Info.
-shapes:b53d34464c9a67bfa843b3e0f938e0f81b2536e436c2671ed3220bd6d514911c-MedicationStatement-medication sh:maxCount 1;
+shapes:19238f17fd73b37ad48858697ad3b92a464ae24fea0b45cd08c4477e60747849-Immunization-medication sh:maxCount 1;
+    sh:name "medication";
     sh:nodeKind sh:IRI;
     sh:path health:medication;
     sh:severity sh:Info.
-shapes:b64a75ddf0a3822649616b30f1627945e5a464009c999649c780595bfa1871a3-PropertyValue-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:be42c6161ae943c4f6aba8cc7b405fe71032441a797fc2e5b38d793c68edd897-Condition-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:bffda30c0b2b74bd9b59cbb87c2b48e3d74dbe5b5680a5363d83133b82879bd9-AllergyIntolerance-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:c045b6429912afbd9a938956c81c72c02e7024feb54226a0a078b26029a08620-AssistantTextFields-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:c13d9fec2e0a812531c070023da29466e8805cad898d7650fccc5d53285a893c-Encounter-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:c2bff167216210160f8a18eb8b058a994b987070d0bc9c4c5a25411587504bdb-HeartRateObservation-hasUnit sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasUnit;
-    sh:severity sh:Info.
-shapes:c3f5cf557ac65e4e17ea481f68b3d5cb125f821ae6d341273624cd290960fe20-DigitalDocument-dateCreated sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/dateCreated>;
-    sh:severity sh:Info.
-shapes:c57023408832f7002752903c0e344f45d90ba7f6b4ac1adfc9454836f131c739-SpecificResource-hasSource sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path <http://www.w3.org/ns/oa#hasSource>;
-    sh:severity sh:Info.
-shapes:c778e14f0c9c30b5c3fc5c3251a7bfaf4a165f45f2835f0e1bb0a9932add5c26-SleepObservation-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:cafe27a081b2af2ac5c7426a1d9d83c87d2b23eab8c53ec46ded4ffa36fbac41-MedicinalProduct-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:ce2e69bda0a41174078c9f31e90bb8a8fd2be460a9e945a5938905f2c479c284-SleepObservation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
-    sh:maxCount 1;
-    sh:name "numericValue";
-    sh:path health:value;
-    sh:severity sh:Info.
-shapes:d06b519addcafa00ee6b537a6b1172079fe8664aea0e8d39e199905512c3982b-Observation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:d0c79a9534ac9c018a25444eb62492ba47282908680ed3acca1fa301b20cda1b-PropertyValue-propertyID sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/propertyID>;
-    sh:severity sh:Info.
-shapes:d66457a7df26cadae45bb9126c587083c743dc22f424c9016833e1e3a8276fc5-AssistantDateFields-validFrom sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/validFrom>;
-    sh:severity sh:Info.
-shapes:d684a300d4dae7a010344f34c76ff76b57a8c426cd528ea0898b21c6c90f9591-Immunization-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:d7f57a9a8184c3b98ff765f9922656c37545cae1191932ca29826ea876fdbbd0-Condition-patient sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:patient;
-    sh:severity sh:Info.
-shapes:de12eb7e050741a8c7a929813ffea59e191bef1f484dec18b1235220d13fa9f6-AssistantDateFields-validThrough sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/validThrough>;
-    sh:severity sh:Info.
-shapes:e09780d00d0551dc3ea969f88b7c98d58b20f47674ff7c49f47c39bd55a9dcc0-HeartRateObservation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:e14907b8aa9c5c1e85b4a6460f72fa12ce83e3e081f34dfc8c3a89be9e1e7b0e-Encounter-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:e301d2e68ef64d54cc40476435af5c084fa8e2a257f0fec9d0b399d687a252a8-StepCountObservation-hasUnit sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:hasUnit;
-    sh:severity sh:Info.
-shapes:e32901296e713cec0d2016733e9a608ec8b712b5155f85560918b93bdcd2f549-AssistantDateFields-effectiveTime sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
-    sh:maxCount 1;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:e7031c0813f4223851dce9c28a5b9d39f573b14dfb9262442f8e8f22129954af-MedicationStatement-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
-    sh:maxCount 1;
-    sh:path <https://schema.org/name>;
-    sh:severity sh:Info.
-shapes:ec8346b9eda812807cd42d148e0a678cab4131ce62eba845ae33c010a1996bc5-Observation-effectiveTime sh:maxCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path health:effectiveTime;
-    sh:severity sh:Info.
-shapes:eccd106765c9240ec842047601f2ac6220aa3abf5a4e568c05b1b43acd5a5f15-StepCountObservation-hasCode sh:maxCount 1;
+shapes:1bb58261e0a1c9ef235eb37124125feb80596bd5919726bcc2103c35089ad7f6-StepCountObservation-hasCode sh:maxCount 1;
+    sh:name "hasCode";
     sh:nodeKind sh:IRI;
     sh:path health:hasCode;
     sh:severity sh:Info.
-shapes:ed588e0eaad172fc25daf35259e91044c164c555290ca0ba5bf84d27297b187b-Observation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
+shapes:237331f27421138a8051a648144f8080b085ef76a76ac849bd5533e99b5689d3-AssistantDateFields-validFrom sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
+    sh:maxCount 1;
+    sh:name "validFrom";
+    sh:path <https://schema.org/validFrom>;
+    sh:severity sh:Info.
+shapes:24a9806b6f940bc1c4a109d63aaa383aad1f28d29c893314ac4af7a4862d8d22-SleepObservation-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:24c6014c8d564c86ba06ee53166be37b2551053e51167c53e33b6f130cb075a2-CodeableConcept-value sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "codeValue";
+    sh:path _:path_799ce8fe8d3b6ccf83bcd3848387c920a11a458a8d8d3bfa3f0e3d32743105da;
+    sh:severity sh:Info.
+shapes:261d7e916039b2ecf48fb0d77d927d20e9c837763d739c9caf3d93eb6bcb522f-Encounter-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:2856bb7f4c49a81b33a14f9d120f98d978e33cd2538c47c7ec36ab3367d09be6-Instant-inXSDDateTime sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "inXSDDateTime";
+    sh:path <http://www.w3.org/2006/time#inXSDDateTime>;
+    sh:severity sh:Info.
+shapes:2d4bfa516e520cd4a40b79887e8c6a63ce4ac4e5625e332998d12805c7fca6d9-CodeableConcept-exactMatch sh:maxCount 1;
+    sh:name "exactMatch";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/2004/02/skos/core#exactMatch>;
+    sh:severity sh:Info.
+shapes:2f51b033429410aa8a0089dfc2d0a3eca512842784e9557403ddcfdbe23af244-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> core:value;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:9d387f9d0c11c85b75193a6a3da4f26898ae017fef1fa39662ec3ce697e490f6-n5.
+shapes:320718a455dc7cc7bf679f70473dacd8876143fbb668c934b6d888f7992d1d9d-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <https://w3id.org/jeswr/sectors/health#recordedBy>;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:35090576ff4f2bf79d7086f46b34f43de882ad2cc5a8fb91e7c9399b677d0c54-VitalSign-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:3727042069f6781b2f5513aebd7f87b12360357b0c7ebc052c890a4ca9af9ebe-MedicationStatement-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:3c4e4704b453605efcae59c240ff41f844cb9560da845cc112c5b98adcae048a-AssistantTextFields-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:3cf460660b5d62080d7dfa13fc01cb680dc42069df9e15c51a3399352f330ec3-Observation-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
+    sh:nodeKind sh:IRI;
+    sh:path health:effectiveTime;
+    sh:severity sh:Info.
+shapes:400b98af34887981ca78a049c9c84cddb8f80f988a5770a4911a0a64f2fd4306-DigitalDocument-about sh:maxCount 1;
+    sh:name "about";
+    sh:nodeKind sh:IRI;
+    sh:path <https://schema.org/about>;
+    sh:severity sh:Info.
+shapes:4b5988133c8e73ad16230c8f532029daa09aefb6ef5756921edfc1af9c5c018c-AssistantTextFields-doseSchedule sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "doseSchedule";
+    sh:path <https://schema.org/doseSchedule>;
+    sh:severity sh:Info.
+shapes:4cdcb932160f7e185c922a782ead67c3befa630427ab1a0bbc0723a24513d0e7-MedicationStatement-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:4f2d9921c3dedee35b86ed1d011e8c44298d377a90245470224d2e11e7e5bc31-HeartRateObservation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:51907a19acbc8d090f1b17a35e5b56eb223840f13322e7752e60ecb4fe6fa3ca-DigitalDocument-dateCreated sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path <https://schema.org/dateCreated>;
+    sh:severity sh:Info.
+shapes:563a8f64d197ab69a6154620b37c065fbeb5e4676a225c1ba9a293d7c7e971d0-HeartRateObservation-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:567cdf82853156a3559133be9132df560faa80b5d92910ab8d842ec39a4e97c8-Immunization-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:5b90dcc91e38c63021658a527b0af073e6e1cfa75962f39067b2f0aad6e9b759-MedicationStatement-medication sh:maxCount 1;
+    sh:name "medication";
+    sh:nodeKind sh:IRI;
+    sh:path health:medication;
+    sh:severity sh:Info.
+shapes:5c7c3c663d880a1e1ac10c70e1e3cfc1a282b8555d290c5384d794692925c95a-Condition-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:5ce1a3cd2ef86839ff48176f56a2b9c07b67413b9192e2d76ca81cb180bd329a-AssistantDateTimeFields-validFrom sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "validFrom";
+    sh:path <https://schema.org/validFrom>;
+    sh:severity sh:Info.
+shapes:62aa06d2d466b44dceafe88646328240cf6e57ac342beb57c40fe62f835a3ff8-Encounter-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:6783e9ce43dc226582eb4c277611fb669736880928c223939c9445c4ff7a9859-SleepObservation-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:6817da2b02e1a4a48f744cd7b0ca663baa2a9594872d44c67757efced365d982-AssistantDateFields-effectiveTime sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
+    sh:maxCount 1;
+    sh:name "effectiveTime";
+    sh:path health:effectiveTime;
+    sh:severity sh:Info.
+shapes:6c74ce8a3777b4848e46049694f62a9d08f2f892ae6935b419645ee83276909a-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> health:recordedBy;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:320718a455dc7cc7bf679f70473dacd8876143fbb668c934b6d888f7992d1d9d-n1.
+shapes:6deb3b2ef089bb461bee9e5b712eb589d8312af6710ece1472582d14ebe38977-AssistantSourceMetadata-dateCreated sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "dateCreated";
+    sh:path <https://schema.org/dateCreated>;
+    sh:severity sh:Info.
+shapes:7227de50962403cfec1b4d05eaae055f0394670253661991c58c9de4a6e60df5-MedicinalProduct-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:7573a457cdb718804a1a2d64f236b097f7001a75c133567bcff4e30039cab108-StepCountObservation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:796fb61acea2fa39f3e13f974aec182e9599153f3ad85d379dcfb13cb273585f-AllergyIntolerance-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:7c0d15a7ccbfb13a0e9d9e759f7096e26cdf68137953a32ae32955f01582d39c-AssistantDateTimeFields-effectiveTime sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "effectiveTime";
+    sh:path health:effectiveTime;
+    sh:severity sh:Info.
+shapes:7dc3a47427d2a45dd2a270f268276fe8127d99dece7f28b9b491765c8c505028-DigitalDocument-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:7e715300a36bcc3ed364b8c7b86bf7aa46a99d7dd0d75a3439aac9040b9208a5-CodeableConcept-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:80532e8b35080adecab32cf95b3e3c9cd9ae76f0e1b29cd1db0c743cc7ba8686-TextQuoteSelector-exact sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "exact";
+    sh:path <http://www.w3.org/ns/oa#exact>;
+    sh:severity sh:Info.
+shapes:863586c7fa8ea0ba2843e4134cd78ff9aed6045cda67ce789d64f887be698205-AssistantOwner-additionalProperty sh:maxCount 1;
+    sh:name "additionalProperty";
+    sh:nodeKind sh:IRI;
+    sh:path <https://schema.org/additionalProperty>;
+    sh:severity sh:Info.
+shapes:884f74afaae337189b0caab118d930a14a596ec8b77b119ca7de9276190b0739-Observation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "unitCode";
+    sh:path health:unitCode;
+    sh:severity sh:Info.
+shapes:8bc3cd2a297ddaf7376ae09d3adcaadf60ec333ec1e312da288d2920203dad10-SpecificResource-hasSelector sh:maxCount 1;
+    sh:name "hasSelector";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/oa#hasSelector>;
+    sh:severity sh:Info.
+shapes:8d2599cd6a86a86013dee228e3a6397a92653b2b9cebed437595a64f3f5de4cc-MedicationStatement-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:96b9b6d8849d79392b4bd47727afa869fa4b5a7ab929e252146020adba5da0cc-Observation-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:979c2e7e94d7fc4175a0652f4b12ec3ab8e41ea94b01f15443d82a5d376f13c2-Annotation-hasTarget sh:maxCount 1;
+    sh:name "hasTarget";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/oa#hasTarget>;
+    sh:severity sh:Info.
+shapes:996b1ee2036444ebfcb3665167982c3f028bb1cc44967bf37a676c580d8f0bc7-SleepObservation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:99bfc1c075924dddf6e90bb0fd493f716bf049ee27acd934589e51f333eeedc2-Condition-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:9c4f37b672e9c9310e290b5ff63c9d1bdb4a1cfa01977448d65746951f22d171-AllergyIntolerance-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:9d387f9d0c11c85b75193a6a3da4f26898ae017fef1fa39662ec3ce697e490f6-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <https://w3id.org/jeswr/core#value>;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:9faa80f9d78947e2c139585afbb11e71857560d783559e3749053a45bfd86f5d-VitalSign-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "unitCode";
+    sh:path health:unitCode;
+    sh:severity sh:Info.
+shapes:a4a7ace4126f55b7703097b8aff5d05de1ba9f382a8dcfe9e1612a92de9f9110-PropertyValue-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:a5b608d00542a1c8bb6e0b779b818592cec40478e26605bf09fbdbb920b9799a-Encounter-recordedBy sh:maxCount 1;
+    sh:name "recordedBy";
+    sh:nodeKind sh:IRI;
+    sh:path _:path_43034a67be411628b3caea70f22af7c88691b3e674978729ae24805e911a8c5f;
+    sh:severity sh:Info.
+shapes:a5e1db6f5f65bc81c06015416bcfd13a59c290a6b9596d4abace281aeec6031e-StepCountObservation-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:a71e2a259d074819e5cc91eed8397f0003c4caf5e316186a4731d28e88151d2c-VitalSign-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:a77184dcd099959e9ca1599e785092eef8d22f9e1ca21561df89945091a21dcd-Immunization-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
+    sh:nodeKind sh:IRI;
+    sh:path health:effectiveTime;
+    sh:severity sh:Info.
+shapes:a795b2bffe83bc4368f2ae666af884eb2c82a09a26330c77c5a0b5331214e081-Observation-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "name";
+    sh:path <https://schema.org/name>;
+    sh:severity sh:Info.
+shapes:b174bea7129d718cd2e090a7e671c209cb5ad81d3da812f78fb176f2d4ee9331-AssistantDateTimeFields-validThrough sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
+    sh:maxCount 1;
+    sh:name "validThrough";
+    sh:path <https://schema.org/validThrough>;
+    sh:severity sh:Info.
+shapes:bcb4dc7b1b55d751ba7b25d302f8e511e51f96ee2556dd56ef9cc9518c7cbc21-SpecificResource-hasSource sh:maxCount 1;
+    sh:name "hasSource";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/oa#hasSource>;
+    sh:severity sh:Info.
+shapes:bda5e672da37ee07b6df73b29d3fd16243ce6e89ef8143deb843b062eafd2e42-Immunization-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:c4e9097d0ff3d4630c03034f4d380de6b58508b421708b447fedd7610cf3f60b-HeartRateObservation-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
+    sh:nodeKind sh:IRI;
+    sh:path health:effectiveTime;
+    sh:severity sh:Info.
+shapes:c7895a97b2845b0a1d3a2156c57b27897b0cd48e6fa1dc8ba83e8059dd0f2f4c-AssistantDateFields-validThrough sh:datatype <http://www.w3.org/2001/XMLSchema#date>;
+    sh:maxCount 1;
+    sh:name "validThrough";
+    sh:path <https://schema.org/validThrough>;
+    sh:severity sh:Info.
+shapes:c7b3c50aa9529c9bcda238cce72f1c36a0a8abc399ecf91151a2b91307337741-Observation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
     sh:maxCount 1;
     sh:name "numericValue";
     sh:path health:value;
     sh:severity sh:Info.
-shapes:eef425c6f5da8508abd271263a8744a5e96f47f95c9a1982ed0321e116adf45e-VitalSign-name sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+shapes:d3ff558373288d0e9db7244c0b936753f85eb27f547c35178b487d06b10a3976-AssistantTextFields-description sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
-    sh:path <https://schema.org/name>;
+    sh:name "description";
+    sh:path <https://schema.org/description>;
     sh:severity sh:Info.
-shapes:f1b491aaf11dc401a6ec6b07cba853bacd32307ed8cdde8b3efc1f710be2d2aa-PropertyValue-value sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+shapes:d5de5140b60a6f63eade850bac6db01e4ac75d78175305dda39e6b4279f47b57-HeartRateObservation-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:dc0814e7ed23cf896e710ff9183624b7a8d9b296ae5e55dd1019a1bf944dbc48-Observation-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:dc7798c2ac6b4323455ebf8d65c5d3f4a1a3d31e3eb7fe1ec6db043bfd0c7ae9-AllergyIntolerance-patient sh:maxCount 1;
+    sh:name "patient";
+    sh:nodeKind sh:IRI;
+    sh:path health:patient;
+    sh:severity sh:Info.
+shapes:e248a69f398860d329a87858cd6b8525a66c83e9cd91b78bcecf3a453b9204ff-PropertyValue-value sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
     sh:maxCount 1;
     sh:name "textValue";
     sh:path <https://schema.org/value>;
     sh:severity sh:Info.
-shapes:f31a21307cad2cfd6c9145d7e62121e0a19235a268330bf7d7a93555bf29c308-Encounter-hasCode sh:maxCount 1;
+shapes:e2afdcb9f6c987820ddeef9e44511c6c87ece82dff7a443f476ed0aa9b35d6f9-Encounter-hasCode sh:maxCount 1;
+    sh:name "hasCode";
     sh:nodeKind sh:IRI;
     sh:path health:hasCode;
     sh:severity sh:Info.
-shapes:f57cc6018c39e78a1ee110e6a3f26a394974e4eeb9bc22f53d32cf36be35b857-AssistantDateTimeFields-effectiveTime sh:datatype <http://www.w3.org/2001/XMLSchema#dateTime>;
-    sh:maxCount 1;
+shapes:e3f91c8df42f70e795c5c77de5a1cd601bd8d8518880a0be5d384812712c2d95-HeartRateObservation-hasUnit sh:maxCount 1;
+    sh:name "hasUnit";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasUnit;
+    sh:severity sh:Info.
+shapes:eab0920f77279f08a43567949dfe894ae99372ec4300bbc7167c644fa268ea6a-VitalSign-hasUnit sh:maxCount 1;
+    sh:name "hasUnit";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasUnit;
+    sh:severity sh:Info.
+shapes:eba5405da68a5de0998f543265d62507ebd88297811d9db1dcbbd91d7481139b-VitalSign-effectiveTime sh:maxCount 1;
+    sh:name "effectiveTime";
+    sh:nodeKind sh:IRI;
     sh:path health:effectiveTime;
     sh:severity sh:Info.
-shapes:f6005082c624124f0ff3d66433b9a46c5222bf827ca60b4015a095631ac3cf5e-VitalSign-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+shapes:ed0f651f932130e5a2c96d29b2aaf498aec5e61154708d89f0d20f974ad0ed7c-SleepObservation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
     sh:maxCount 1;
+    sh:name "numericValue";
+    sh:path health:value;
+    sh:severity sh:Info.
+shapes:eec2ec5c6e347c4b8c715127414c80c47ca980e2929c9770b8ad1d0855cf1ae8-Observation-hasUnit sh:maxCount 1;
+    sh:name "hasUnit";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasUnit;
+    sh:severity sh:Info.
+shapes:ef75f888d7484d80b8d1af9ef6a6f1970bb1a0cf989ad4ec91d8709595e4fa5f-PropertyValue-propertyID sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "propertyID";
+    sh:path <https://schema.org/propertyID>;
+    sh:severity sh:Info.
+shapes:f1ed3ff6455ef392e037f391cb636d0871a4aacfc7ae5854866e2cb8124820db-AssistantSourceMetadata-instrument sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "instrument";
+    sh:path <https://schema.org/instrument>;
+    sh:severity sh:Info.
+shapes:f5e2f70c224b38b801a85539d3f8769a13737d35498b3dade5de17d3be75c060-HeartRateObservation-value sh:datatype <http://www.w3.org/2001/XMLSchema#decimal>;
+    sh:maxCount 1;
+    sh:name "numericValue";
+    sh:path health:value;
+    sh:severity sh:Info.
+shapes:f7bc0f6f5bcbf05cc3066c9c79f3730e48b36f5790421a424882a3bbe740b4b7-Immunization-hasCode sh:maxCount 1;
+    sh:name "hasCode";
+    sh:nodeKind sh:IRI;
+    sh:path health:hasCode;
+    sh:severity sh:Info.
+shapes:f857e3d4c17432884d72678533e136d3f3918b1e409b4a933d16530fdf790dca-SleepObservation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "unitCode";
     sh:path health:unitCode;
     sh:severity sh:Info.
-shapes:ff7652b95f5da9086470269782d790019055302e3b79337cad79e7e203c8ab14-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> health:recordedBy;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:90f9f449f3004b4568ac3185bd0b02e8e479bb264e874d0283696f9bcec5c507-n5.
-_:path_5a7e7b545e7aa6e1cb1182a03292666c361915310f020d1a6218e1ad11c9ea26 sh:alternativePath shapes:22e75c4ab2f31faf302281ecee00250542487c754aeb08e14900a4b35af8c0d8-n1.
-_:path_b7673f022352ecbe31e228c3765fc76885516a10b0447ece426ab9be6e1798dd sh:alternativePath shapes:ff7652b95f5da9086470269782d790019055302e3b79337cad79e7e203c8ab14-n3.
+shapes:fe418171506bf8f15de1a0be4256570808e069ca67ead3e9778e12f01706bbe9-HeartRateObservation-unitCode sh:datatype <http://www.w3.org/2001/XMLSchema#string>;
+    sh:maxCount 1;
+    sh:name "unitCode";
+    sh:path health:unitCode;
+    sh:severity sh:Info.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AllergyIntoleranceShape> a sh:NodeShape;
+    sh:property shapes:796fb61acea2fa39f3e13f974aec182e9599153f3ad85d379dcfb13cb273585f-AllergyIntolerance-hasCode, shapes:9c4f37b672e9c9310e290b5ff63c9d1bdb4a1cfa01977448d65746951f22d171-AllergyIntolerance-name, shapes:dc7798c2ac6b4323455ebf8d65c5d3f4a1a3d31e3eb7fe1ec6db043bfd0c7ae9-AllergyIntolerance-patient;
+    sh:targetClass <http://hl7.org/fhir/AllergyIntolerance>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AnnotationShape> a sh:NodeShape;
+    sh:property shapes:979c2e7e94d7fc4175a0652f4b12ec3ab8e41ea94b01f15443d82a5d376f13c2-Annotation-hasTarget;
+    sh:targetClass <http://www.w3.org/ns/oa#Annotation>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AssistantDateFieldsShape> a sh:NodeShape;
+    sh:property shapes:237331f27421138a8051a648144f8080b085ef76a76ac849bd5533e99b5689d3-AssistantDateFields-validFrom, shapes:6817da2b02e1a4a48f744cd7b0ca663baa2a9594872d44c67757efced365d982-AssistantDateFields-effectiveTime, shapes:c7895a97b2845b0a1d3a2156c57b27897b0cd48e6fa1dc8ba83e8059dd0f2f4c-AssistantDateFields-validThrough;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateFields>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AssistantDateTimeFieldsShape> a sh:NodeShape;
+    sh:property shapes:5ce1a3cd2ef86839ff48176f56a2b9c07b67413b9192e2d76ca81cb180bd329a-AssistantDateTimeFields-validFrom, shapes:7c0d15a7ccbfb13a0e9d9e759f7096e26cdf68137953a32ae32955f01582d39c-AssistantDateTimeFields-effectiveTime, shapes:b174bea7129d718cd2e090a7e671c209cb5ad81d3da812f78fb176f2d4ee9331-AssistantDateTimeFields-validThrough;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AssistantOwnerShape> a sh:NodeShape;
+    sh:property shapes:863586c7fa8ea0ba2843e4134cd78ff9aed6045cda67ce789d64f887be698205-AssistantOwner-additionalProperty;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantOwner>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AssistantSourceMetadataShape> a sh:NodeShape;
+    sh:property shapes:6deb3b2ef089bb461bee9e5b712eb589d8312af6710ece1472582d14ebe38977-AssistantSourceMetadata-dateCreated, shapes:f1ed3ff6455ef392e037f391cb636d0871a4aacfc7ae5854866e2cb8124820db-AssistantSourceMetadata-instrument;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AssistantTextFieldsShape> a sh:NodeShape;
+    sh:property shapes:3c4e4704b453605efcae59c240ff41f844cb9560da845cc112c5b98adcae048a-AssistantTextFields-name, shapes:4b5988133c8e73ad16230c8f532029daa09aefb6ef5756921edfc1af9c5c018c-AssistantTextFields-doseSchedule, shapes:d3ff558373288d0e9db7244c0b936753f85eb27f547c35178b487d06b10a3976-AssistantTextFields-description;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextFields>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#AssistantTextValueShape> a sh:NodeShape;
+    sh:property shapes:0c714fbaa00ec76f3d10a312dfb643f474e871168ef401bb3605c94e0bf1703f-AssistantTextValue-value;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextValue>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#CodeableConceptShape> a sh:NodeShape;
+    sh:property shapes:24c6014c8d564c86ba06ee53166be37b2551053e51167c53e33b6f130cb075a2-CodeableConcept-value, shapes:2d4bfa516e520cd4a40b79887e8c6a63ce4ac4e5625e332998d12805c7fca6d9-CodeableConcept-exactMatch, shapes:7e715300a36bcc3ed364b8c7b86bf7aa46a99d7dd0d75a3439aac9040b9208a5-CodeableConcept-name;
+    sh:targetClass health:CodeableConcept, <https://w3id.org/jeswr/sectors/health#CodeableConcept>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#ConditionShape> a sh:NodeShape;
+    sh:property shapes:1001262f41d0580fb82828e1bd5360dcbfb4f1555945d13c3f412707293d4bf2-Condition-hasCode, shapes:5c7c3c663d880a1e1ac10c70e1e3cfc1a282b8555d290c5384d794692925c95a-Condition-patient, shapes:99bfc1c075924dddf6e90bb0fd493f716bf049ee27acd934589e51f333eeedc2-Condition-name;
+    sh:targetClass health:Condition, <https://schema.org/MedicalCondition>, <https://w3id.org/jeswr/sectors/health#Condition>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#DigitalDocumentShape> a sh:NodeShape;
+    sh:property shapes:400b98af34887981ca78a049c9c84cddb8f80f988a5770a4911a0a64f2fd4306-DigitalDocument-about, shapes:51907a19acbc8d090f1b17a35e5b56eb223840f13322e7752e60ecb4fe6fa3ca-DigitalDocument-dateCreated, shapes:7dc3a47427d2a45dd2a270f268276fe8127d99dece7f28b9b491765c8c505028-DigitalDocument-name;
+    sh:targetClass <https://schema.org/DigitalDocument>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#EncounterShape> a sh:NodeShape;
+    sh:property shapes:12cc1b20f1669b591d5bbf146339f5d0d9e62de9e0a195e84747e94445111d9e-Encounter-effectiveTime, shapes:261d7e916039b2ecf48fb0d77d927d20e9c837763d739c9caf3d93eb6bcb522f-Encounter-patient, shapes:62aa06d2d466b44dceafe88646328240cf6e57ac342beb57c40fe62f835a3ff8-Encounter-name, shapes:a5b608d00542a1c8bb6e0b779b818592cec40478e26605bf09fbdbb920b9799a-Encounter-recordedBy, shapes:e2afdcb9f6c987820ddeef9e44511c6c87ece82dff7a443f476ed0aa9b35d6f9-Encounter-hasCode;
+    sh:targetClass health:Encounter, <https://w3id.org/jeswr/sectors/health#Encounter>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#HeartRateObservationShape> a sh:NodeShape;
+    sh:property shapes:4f2d9921c3dedee35b86ed1d011e8c44298d377a90245470224d2e11e7e5bc31-HeartRateObservation-name, shapes:563a8f64d197ab69a6154620b37c065fbeb5e4676a225c1ba9a293d7c7e971d0-HeartRateObservation-patient, shapes:c4e9097d0ff3d4630c03034f4d380de6b58508b421708b447fedd7610cf3f60b-HeartRateObservation-effectiveTime, shapes:d5de5140b60a6f63eade850bac6db01e4ac75d78175305dda39e6b4279f47b57-HeartRateObservation-hasCode, shapes:e3f91c8df42f70e795c5c77de5a1cd601bd8d8518880a0be5d384812712c2d95-HeartRateObservation-hasUnit, shapes:f5e2f70c224b38b801a85539d3f8769a13737d35498b3dade5de17d3be75c060-HeartRateObservation-value, shapes:fe418171506bf8f15de1a0be4256570808e069ca67ead3e9778e12f01706bbe9-HeartRateObservation-unitCode;
+    sh:targetClass health:HeartRateObservation, <https://w3id.org/jeswr/sectors/health#HeartRateObservation>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#ImmunizationShape> a sh:NodeShape;
+    sh:property shapes:19238f17fd73b37ad48858697ad3b92a464ae24fea0b45cd08c4477e60747849-Immunization-medication, shapes:567cdf82853156a3559133be9132df560faa80b5d92910ab8d842ec39a4e97c8-Immunization-name, shapes:a77184dcd099959e9ca1599e785092eef8d22f9e1ca21561df89945091a21dcd-Immunization-effectiveTime, shapes:bda5e672da37ee07b6df73b29d3fd16243ce6e89ef8143deb843b062eafd2e42-Immunization-patient, shapes:f7bc0f6f5bcbf05cc3066c9c79f3730e48b36f5790421a424882a3bbe740b4b7-Immunization-hasCode;
+    sh:targetClass health:Immunization, <https://w3id.org/jeswr/sectors/health#Immunization>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#InstantShape> a sh:NodeShape;
+    sh:property shapes:2856bb7f4c49a81b33a14f9d120f98d978e33cd2538c47c7ec36ab3367d09be6-Instant-inXSDDateTime;
+    sh:targetClass <http://www.w3.org/2006/time#Instant>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#MedicationStatementShape> a sh:NodeShape;
+    sh:property shapes:3727042069f6781b2f5513aebd7f87b12360357b0c7ebc052c890a4ca9af9ebe-MedicationStatement-patient, shapes:4cdcb932160f7e185c922a782ead67c3befa630427ab1a0bbc0723a24513d0e7-MedicationStatement-name, shapes:5b90dcc91e38c63021658a527b0af073e6e1cfa75962f39067b2f0aad6e9b759-MedicationStatement-medication, shapes:8d2599cd6a86a86013dee228e3a6397a92653b2b9cebed437595a64f3f5de4cc-MedicationStatement-hasCode;
+    sh:targetClass health:MedicationStatement, <https://w3id.org/jeswr/sectors/health#MedicationStatement>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#MedicinalProductShape> a sh:NodeShape;
+    sh:property shapes:7227de50962403cfec1b4d05eaae055f0394670253661991c58c9de4a6e60df5-MedicinalProduct-name;
+    sh:targetClass health:MedicinalProduct, <https://schema.org/Drug>, <https://w3id.org/jeswr/sectors/health#MedicinalProduct>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#ObservationShape> a sh:NodeShape;
+    sh:property shapes:3cf460660b5d62080d7dfa13fc01cb680dc42069df9e15c51a3399352f330ec3-Observation-effectiveTime, shapes:884f74afaae337189b0caab118d930a14a596ec8b77b119ca7de9276190b0739-Observation-unitCode, shapes:96b9b6d8849d79392b4bd47727afa869fa4b5a7ab929e252146020adba5da0cc-Observation-hasCode, shapes:a795b2bffe83bc4368f2ae666af884eb2c82a09a26330c77c5a0b5331214e081-Observation-name, shapes:c7b3c50aa9529c9bcda238cce72f1c36a0a8abc399ecf91151a2b91307337741-Observation-value, shapes:dc0814e7ed23cf896e710ff9183624b7a8d9b296ae5e55dd1019a1bf944dbc48-Observation-patient, shapes:eec2ec5c6e347c4b8c715127414c80c47ca980e2929c9770b8ad1d0855cf1ae8-Observation-hasUnit;
+    sh:targetClass <http://hl7.org/fhir/Observation>, health:Observation, <https://schema.org/Observation>, <https://w3id.org/jeswr/sectors/health#Observation>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#PropertyValueShape> a sh:NodeShape;
+    sh:property shapes:a4a7ace4126f55b7703097b8aff5d05de1ba9f382a8dcfe9e1612a92de9f9110-PropertyValue-name, shapes:e248a69f398860d329a87858cd6b8525a66c83e9cd91b78bcecf3a453b9204ff-PropertyValue-value, shapes:ef75f888d7484d80b8d1af9ef6a6f1970bb1a0cf989ad4ec91d8709595e4fa5f-PropertyValue-propertyID;
+    sh:targetClass <https://schema.org/PropertyValue>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#SleepObservationShape> a sh:NodeShape;
+    sh:property shapes:07066237f817600879a90af14c7f578be2d8948424e09f9a2481a6fbde1ac9a4-SleepObservation-hasUnit, shapes:12a015f98fd205bca70edd889eb4fa610d8121bd8b068f4129bf62bad1421112-SleepObservation-effectiveTime, shapes:24a9806b6f940bc1c4a109d63aaa383aad1f28d29c893314ac4af7a4862d8d22-SleepObservation-hasCode, shapes:6783e9ce43dc226582eb4c277611fb669736880928c223939c9445c4ff7a9859-SleepObservation-patient, shapes:996b1ee2036444ebfcb3665167982c3f028bb1cc44967bf37a676c580d8f0bc7-SleepObservation-name, shapes:ed0f651f932130e5a2c96d29b2aaf498aec5e61154708d89f0d20f974ad0ed7c-SleepObservation-value, shapes:f857e3d4c17432884d72678533e136d3f3918b1e409b4a933d16530fdf790dca-SleepObservation-unitCode;
+    sh:targetClass health:SleepObservation, <https://w3id.org/jeswr/sectors/health#SleepObservation>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#SpecificResourceShape> a sh:NodeShape;
+    sh:property shapes:8bc3cd2a297ddaf7376ae09d3adcaadf60ec333ec1e312da288d2920203dad10-SpecificResource-hasSelector, shapes:bcb4dc7b1b55d751ba7b25d302f8e511e51f96ee2556dd56ef9cc9518c7cbc21-SpecificResource-hasSource;
+    sh:targetClass <http://www.w3.org/ns/oa#SpecificResource>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#StepCountObservationShape> a sh:NodeShape;
+    sh:property shapes:01bcd62a29dda7525dbc3fad50cb12257829b27dee2673d1702d4344216e12a8-StepCountObservation-effectiveTime, shapes:055bdc60b3709aa5b336d7b969c211e60b7bef4faa4e9db2f29b337e4c20727a-StepCountObservation-value, shapes:0716dd4d9fea3f56676b1efbe4b145b7212ccc9e0147f2962cde57dd4fdea225-StepCountObservation-unitCode, shapes:190b3e20cd1cbc6af3eccdfbe4c88a2357c43ba62ef5d426620caf9d7cff8822-StepCountObservation-hasUnit, shapes:1bb58261e0a1c9ef235eb37124125feb80596bd5919726bcc2103c35089ad7f6-StepCountObservation-hasCode, shapes:7573a457cdb718804a1a2d64f236b097f7001a75c133567bcff4e30039cab108-StepCountObservation-name, shapes:a5e1db6f5f65bc81c06015416bcfd13a59c290a6b9596d4abace281aeec6031e-StepCountObservation-patient;
+    sh:targetClass health:StepCountObservation, <https://w3id.org/jeswr/sectors/health#StepCountObservation>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#TextQuoteSelectorShape> a sh:NodeShape;
+    sh:property shapes:80532e8b35080adecab32cf95b3e3c9cd9ae76f0e1b29cd1db0c743cc7ba8686-TextQuoteSelector-exact;
+    sh:targetClass <http://www.w3.org/ns/oa#TextQuoteSelector>.
+<https://jeswr.org/ns/profiles/pkg-health/shapes#VitalSignShape> a sh:NodeShape;
+    sh:property shapes:08265cebfbe8b79098f623a37796d17b8bc293cbc549e1f283cddc8228f20b24-VitalSign-value, shapes:123f2bee36c0298bc742d52c86a53207eae04cbf53977d1630267ab9b5033e94-VitalSign-name, shapes:35090576ff4f2bf79d7086f46b34f43de882ad2cc5a8fb91e7c9399b677d0c54-VitalSign-hasCode, shapes:9faa80f9d78947e2c139585afbb11e71857560d783559e3749053a45bfd86f5d-VitalSign-unitCode, shapes:a71e2a259d074819e5cc91eed8397f0003c4caf5e316186a4731d28e88151d2c-VitalSign-patient, shapes:eab0920f77279f08a43567949dfe894ae99372ec4300bbc7167c644fa268ea6a-VitalSign-hasUnit, shapes:eba5405da68a5de0998f543265d62507ebd88297811d9db1dcbbd91d7481139b-VitalSign-effectiveTime;
+    sh:targetClass health:VitalSign, <https://w3id.org/jeswr/sectors/health#VitalSign>.
+_:path_43034a67be411628b3caea70f22af7c88691b3e674978729ae24805e911a8c5f sh:alternativePath shapes:6c74ce8a3777b4848e46049694f62a9d08f2f892ae6935b419645ee83276909a-n2.
+_:path_799ce8fe8d3b6ccf83bcd3848387c920a11a458a8d8d3bfa3f0e3d32743105da sh:alternativePath shapes:2f51b033429410aa8a0089dfc2d0a3eca512842784e9557403ddcfdbe23af244-n0.

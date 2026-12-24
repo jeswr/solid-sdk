@@ -428,6 +428,36 @@ Keyword priority is sleep, immune/allergy, mental health, cardiovascular, respir
 digestive, endocrine/metabolic, musculoskeletal, nervous system, skin, eyes/ears,
 kidney/urinary, reproductive/sexual. This prioritization only stabilizes display groups.
 
+The model
+
+The model is a release of the Health records for a personal assistant ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from the health sector and its core, FHIR, OWL-Time, the Web Annotation
+vocabulary, SKOS, schema.org or this package's import vocabulary, and the ontology says only which
+of them a file has, and in what form.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
+
+This reader accepts incomplete and older records, so `codegen/concord.json` treats every rule as
+advice (`severity`) and lists the older types and addresses it still reads. Compared with
+`solid-federation-vocab/sectors/health/health.shacl.ttl`:
+
+- Condition, MedicationStatement, MedicinalProduct, Observation and its four subtypes, Immunization,
+  Encounter and CodeableConcept are included. FHIR AllergyIntolerance, schema.org PropertyValue and
+  DigitalDocument, and OWL-Time Instant are added. HealthRecord, ClinicalEntry, the patient and
+  care-team roles, clinical activities, and the aggregation, custodian and IDMP rules are left out.
+- Every field is optional and holds one value. The sector's required fields and classes of linked
+  things are left out, because the PKG templates don't type patients as `core:Person` or require
+  codes, units or dates. Linked records are read on their own.
+- Condition also accepts `schema:MedicalCondition`, MedicinalProduct accepts `schema:Drug`, and
+  Observation accepts the FHIR and schema.org Observation.
+- `core:value` of a code is text, as the PKG templates write it. `core:inScheme` is left out in
+  favour of the code's address in `skos:exactMatch`.
+- `health:effectiveTime` takes a link or text in the ontology: a link to a moment on a record, and a
+  date or a time on what an assistant imported. Each class allows one of them.
+
 Generator gaps
 
 The generated core has twenty-four assertion/supporting-record shapes, including all four
@@ -437,7 +467,7 @@ bounds/effective times, statement text, source metadata and owner-property links
 the clinical builders. Three OA evidence shapes supply deterministic named provenance
 nodes. PropertyValue adds a name field for imported note labels.
 Canonical and legacy aliases, schema:MedicalCondition/Drug and FHIR/schema Observation
-remain supported. `codegen/pkg-health.shapes.ttl` documents the read/build narrowings:
+remain supported. The read/build narrowings are:
 numeric builds use xsd:decimal; Instant and document creation builds use xsd:dateTime;
 effective-time builds use named Instant links. Mixed imported values remain readable.
 This reader profile accepts incomplete historical records; it is not the sector's
