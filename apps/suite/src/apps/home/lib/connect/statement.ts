@@ -14,7 +14,6 @@ import {
   type PlainCsvQuestions,
   readPlainCsv,
 } from "@jeswr/pod-connectors/bank-statements/plain-csv";
-import { fileText } from "@jeswr/pod-connectors/core/file-stream";
 import { minorUnits, parseMoney } from "@/apps/money/lib/budget/money";
 import { type AccountSummary, createAccount, listAccounts } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
@@ -28,12 +27,15 @@ import {
 } from "@/apps/money/lib/data/import";
 import { importRules, loadRules } from "@/apps/money/lib/data/rules";
 import { importOfx } from "@/apps/money/lib/import";
+import { MAX_STATEMENT_BYTES, readStatementText } from "@/apps/money/lib/import/statement-text";
 import { ReportsError } from "@/apps/money/lib/reports";
 import { alreadyStored } from "./statement-matching";
 
 const ID = "bank-statements";
+
 /** Money's own limit for a statement. */
-export const MAX_STATEMENT_BYTES = 10 * 1024 * 1024;
+export { MAX_STATEMENT_BYTES };
+
 const MAX_ROWS = 100_000;
 export const STATEMENT_CURRENCIES = ["GBP", "EUR", "USD", "CHF", "CAD", "AUD", "JPY"] as const;
 
@@ -120,9 +122,7 @@ export async function readStatement(
 ): Promise<Statement> {
   if (file.size > MAX_STATEMENT_BYTES)
     throw refuse("This statement is larger than 10 MB. Download a shorter date range.");
-  // Banks still write windows-1252 and UTF-16; read as UTF-8 their names would lose every accent.
-  let text = "";
-  for await (const chunk of fileText(file, MAX_STATEMENT_BYTES)) text += chunk;
+  const text = await readStatementText(file);
   const result = /<OFX[>\s]/i.test(text) ? readOfx(text) : readCsv(text, csvFormat, answers);
   if (!result.parts.length && !result.unanswered)
     throw refuse(

@@ -5,9 +5,9 @@
  */
 import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import type { DatasetCore, Quad } from "@rdfjs/types";
-import { DataFactory, type Store } from "n3";
+import type { Store } from "n3";
 import { copyDataset, mergeItems } from "./incremental.js";
-import { PROV, Provenance } from "./provenance.js";
+import { PROV } from "./provenance.js";
 import type { NormalisedDoc } from "./types.js";
 import { SCHEMA } from "./vocab.js";
 
@@ -55,11 +55,27 @@ function named(dataset: DatasetCore): Set<string> {
   return subjects;
 }
 
+/** Whether a subject is attributed to {@link DEMO_CONNECTOR} and nobody else, read in one pass however many items there are. */
+function attributions(dataset: DatasetCore): (subject: string) => boolean {
+  const agents = new Map<string, Set<string>>();
+  for (const { subject, predicate, object } of dataset) {
+    if (predicate.value !== `${PROV}wasAttributedTo`) continue;
+    const known = agents.get(subject.value);
+    if (known) known.add(object.value);
+    else agents.set(subject.value, new Set([object.value]));
+  }
+  return (subject) => {
+    const known = agents.get(subject);
+    return known?.size === 1 && known.has(DEMO_CONNECTOR.iri);
+  };
+}
+
 /**
  * Whether every item in a stored document is attributed to {@link DEMO_CONNECTOR} and to nobody
  * else. `root` is the connector container; the document's own description is not an item.
  */
 export function solelySample(url: string, root: string, dataset: DatasetCore): boolean {
+  const invented = attributions(dataset);
   const linked = new Set<string>();
   for (const { object } of dataset) if (object.termType === "NamedNode") linked.add(object.value);
   for (const subject of named(dataset)) {
@@ -69,8 +85,7 @@ export function solelySample(url: string, root: string, dataset: DatasetCore): b
       if (linked.has(subject)) continue;
       return false;
     }
-    const { attributedTo } = new Provenance(subject, dataset, DataFactory);
-    if (attributedTo.size !== 1 || !attributedTo.has(DEMO_CONNECTOR.iri)) return false;
+    if (!invented(subject)) return false;
   }
   return true;
 }
@@ -86,12 +101,12 @@ export interface SampleSplit {
 }
 
 export function splitSample(url: string, root: string, dataset: DatasetCore): SampleSplit {
+  const isSample = attributions(dataset);
   const items = new Set<string>();
   for (const { subject, object } of dataset) {
     if (object.value !== DEMO_CONNECTOR.iri || items.has(subject.value)) continue;
     if (subject.value === url || !subject.value.startsWith(root)) continue;
-    const { attributedTo } = new Provenance(subject.value, dataset, DataFactory);
-    if (attributedTo.size === 1 && attributedTo.has(DEMO_CONNECTOR.iri)) items.add(subject.value);
+    if (isSample(subject.value)) items.add(subject.value);
   }
   if (!items.size) return { items, sample: copyDataset(), rest: copyDataset(dataset) };
   const nameOf = ({ termType, value }: { termType: string; value: string }) =>

@@ -617,6 +617,38 @@ describe("transactions Money already has", () => {
       part.sample.map((row, index) => ({ row, reference: part.references?.[index] })),
     );
 
+  // Money used to read every file as UTF-8, so a bank's windows-1252 "é" was stored as U+FFFD.
+  // The same file read properly then looked new, and every accented payment counted twice.
+  it("are known when an earlier import lost their accents", async () => {
+    for (const [lost, whole] of [
+      [
+        generic("2026-01-20,Caf\uFFFD Zo\uFFFD,-2.50"),
+        generic("2026-01-20,Café Zoë,-2.50", "2026-01-20,Café Zoé Bar,-2.50"),
+      ],
+      [
+        ofxRows(["20260120", "a", "Caf\uFFFD Zo\uFFFD"]),
+        ofxRows(["20260120", "a", "Café Zoë"], ["20260120", "b", "Café Zoé Bar"]),
+      ],
+    ] as const) {
+      const twice = [
+        [1, 0],
+        [1, 1],
+      ];
+      expect((await adding(lost, whole)).counts).toEqual(twice);
+      expect((await adding(whole, lost)).counts).toEqual([
+        [2, 0],
+        [0, 1],
+      ]);
+    }
+    // Two whole names that differ only in an accent are two payees.
+    expect(
+      (await adding(generic("2026-01-20,Café,-2.50"), generic("2026-01-20,Cafè,-2.50"))).counts,
+    ).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
+  });
+
   it("keep Revolut's own day, and know the day it was given before", async () => {
     const late = (day: string) =>
       `Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance

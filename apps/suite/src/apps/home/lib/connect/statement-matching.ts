@@ -35,8 +35,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (value: string) => Date.parse(`${value.slice(0, 10)}T00:00:00Z`) / DAY_MS;
 const words = (description: string) =>
   description.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+const LOST = "\uFFFD";
+/** Money once read every file as UTF-8 and stored "Caf\uFFFD" for "Café". */
+const folded = (text: string) => text.replace(/[^\p{ASCII}]+/gu, LOST);
+function sameWords(left: string, right: string): boolean {
+  const [a, b] = [words(left), words(right)];
+  return a === b || ((a.includes(LOST) || b.includes(LOST)) && folded(a) === folded(b));
+}
+/** Groups candidates only; `sameWords` still has to agree. */
 const alike = (date: string, amount: string, description: string) =>
-  JSON.stringify([date.slice(0, 10), parseAmount(amount), words(description)]);
+  JSON.stringify([date.slice(0, 10), parseAmount(amount), folded(words(description))]);
 
 /** For each row of a file, whether the account already has it. */
 export async function alreadyStored(
@@ -85,7 +93,7 @@ export async function alreadyStored(
           (known) =>
             left.has(known) &&
             parseAmount(known.stored.amount) === parseAmount(one.row.amount) &&
-            (!renumbers(known) || words(known.stored.description) === words(one.row.description)) &&
+            (!renumbers(known) || sameWords(known.stored.description, one.row.description)) &&
             Math.abs(day(known.stored.postingTime) - day(one.row.date)) <= SAME_PAYMENT_DAYS,
         ),
     );
@@ -104,6 +112,7 @@ export async function alreadyStored(
       byLooks.get(alike(date, one.row.amount, one.row.description))?.find(
         (known) =>
           left.has(known) &&
+          sameWords(known.stored.description, one.row.description) &&
           // Two CSV ids that differ are two payments. Some banks number OFX rows afresh in
           // every download, so there a different id says nothing.
           !(format === "csv" && id && known.reference && known.reference !== id),
