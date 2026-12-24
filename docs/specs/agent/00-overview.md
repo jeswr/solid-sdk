@@ -93,6 +93,7 @@ they are what the explorer site replays.
 | [01 Answerable Core](01-core.md) | Terms, the verifiable message, what an agent must establish before it acts, the record, configurations, reason codes. Normative. | A. Conceptual framework |
 | [06 Answerable Decision Semantics](06-decision-semantics.md) | A standard decision engine: the ten checks, their order, their verdicts and how verdicts become outcomes. Optional. Normative for an implementation that claims it. | A. Conceptual framework |
 | [02 Reference architecture](02-reference-architecture.md) | A guide to building the engine: two gates around a black-box core, what an agent keeps, and the variants. Not normative. | A (informative) |
+| [07 Answerable Threat Model](07-threat-model.md) | The adversaries, what has to be trusted, what is guaranteed when it holds, and which threats remain. Optional. Normative for an implementation that claims it. Draft. | G. Governance |
 | [04 Content that does not fit](04-unstructured-content.md) | Words, pictures and judgement: what an agent may do with content no vocabulary carries, in both directions. Normative. | A. Conceptual framework |
 | [05 The model and the wire](05-model-and-wire.md) | What a message is made of as data: one RDF model, its JSON-LD and Turtle forms, the signed document and attachments. Normative. | A. Conceptual framework |
 | [12 Identity](12-identity.md) | What names a party, and how its key is found | C. Mechanism profiles |
@@ -119,8 +120,9 @@ they are what the explorer site replays.
 Answerable Core, the documents that are part of it (03, 04 and 05), the layer documents (10
 to 19), the baseline, the domain profile and conformance are normative. Answerable Decision
 Semantics is normative only for an implementation that claims it. An agent can conform to
-Answerable Core without it. The reference architecture, the use cases, requirements and
-alignment, and evaluation are not normative.
+Answerable Core without it. The threat model is normative only for a party that claims
+protection under it, and an agent can conform to everything else without it. The reference
+architecture, the use cases, requirements and alignment, and evaluation are not normative.
 
 The property documents follow the paper’s order for identifiers, semantic interoperability,
 mandate, provenance, integrity, trust framework, reliance, conditions of use, commitment,

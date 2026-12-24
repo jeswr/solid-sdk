@@ -528,7 +528,8 @@ that the stated messages, outcomes and reason codes follow from stated inputs. N
 shows that an implementation's keys are well kept, that its core cannot reach the network
 by some other path, or that its rules are wise. Those need review of the implementation.
 The requirements document lists what to look for, and the reference architecture gives the
-recommendations (CORE-C-6, CORE-K-5).
+recommendations (CORE-C-6, CORE-K-5). The [threat model](07-threat-model.md), an optional draft,
+states them as assumptions and says what a claim of protection has to show for each.
 
 ## Open questions
 

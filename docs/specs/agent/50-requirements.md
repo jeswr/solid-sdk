@@ -31,6 +31,10 @@ obligations whatever proposed it (CORE-E-5), and content that was not admitted h
 cannot send anything; it only proposes. Ordinary code at two gates decides what comes in and
 what goes out, on rules the core cannot change.
 
+The [threat model](07-threat-model.md), an optional draft, starts from the same assumption. It
+names the adversaries, what has to be trusted and what remains, and it covers threats that the
+lists below do not name.
+
 ## 2. Known risks and where they are answered
 
 The list is the OWASP Top 10 for Agentic Applications (2026). Each row makes one claim.

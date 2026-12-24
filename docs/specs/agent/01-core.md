@@ -783,7 +783,8 @@ the scheme `https://answerableagents.org/ns/reason-codes/reference` in the same 
 ## 10. Security and privacy considerations
 
 This section is not normative. The requirements document maps the design to published lists
-of risks.
+of risks. The [threat model](07-threat-model.md), an optional draft, names the adversaries, the
+parts that have to be trusted, and what remains unprotected.
 
 The design assumes that the core can be deceived. That is why CORE-E-5 applies to every
 action whatever proposed it, and why CORE-D-6 makes received content data. The reference
