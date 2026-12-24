@@ -611,6 +611,11 @@ export function createTripsState(
         detail: "It is back in your trips. Open it to share it again.",
       });
   }
+  /** Those of `readers` who can't be shown to open any trip that has this booking. */
+  const unlisted = (readers: Readers, item: Reservation, trips: readonly Trip[]) =>
+    trips
+      .filter((trip) => trip.reservations.includes(item.id))
+      .reduce((rest, trip) => without(rest, store.readers(trip.id) ?? NOBODY), readers);
   /**
    * Bookings that have left a trip are closed to the people who could open them there, except
    * those who can open another trip that has them.
@@ -621,10 +626,7 @@ export function createTripsState(
     let failed = 0;
     for (const item of items) {
       if (!store.owns(item)) continue;
-      let gone = left;
-      for (const trip of trips)
-        if (trip.reservations.includes(item.id))
-          gone = without(gone, store.readers(trip.id) ?? NOBODY);
+      const gone = unlisted(left, item, trips);
       const now = store.readers(item.id);
       if (!isShared(gone) || (now && !isShared(both(now, gone)))) continue;
       try {
@@ -1080,11 +1082,9 @@ export function createTripsState(
       changeAccess(tripId, bookingIds, failure, async (_trip, items, access) => {
         await store.look([...confirmed.trips.map(({ id }) => id), ...items.map(({ id }) => id)]);
         for (const item of items) {
-          let gone = store.readers(item.id);
-          if (!gone) throw new Error("Not known who can open it");
-          for (const trip of confirmed.trips)
-            if (trip.reservations.includes(item.id))
-              gone = without(gone, store.readers(trip.id) ?? NOBODY);
+          const readers = store.readers(item.id);
+          if (!readers) throw new Error("Not known who can open it");
+          const gone = unlisted(readers, item, confirmed.trips);
           if (isShared(gone)) await access.take(documentOf(item.id), gone);
         }
       });
