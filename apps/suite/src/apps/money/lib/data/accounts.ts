@@ -7,6 +7,8 @@ import {
   compareAmounts,
   instant,
   MoneyDocument,
+  closeAccount as markClosed,
+  reopenAccount as markOpen,
   putAccount,
   putBalance,
   type Transaction,
@@ -30,6 +32,21 @@ export interface AccountSummary {
   balance: Balance;
   asOf: string;
   currentBalance: string;
+  /** It takes nothing new and is in no total of today; its history stays. */
+  closed?: true;
+  closedOn?: string;
+}
+export const isOpen = (account: Pick<AccountSummary, "closed">) => !account.closed;
+/** What an account is called in a list that also has closed ones. */
+export const nameOf = (account: Pick<AccountSummary, "closed" | "label">) =>
+  account.closed ? `${account.label} (closed)` : account.label;
+/** The transactions of accounts that can still have more. */
+export function inOpenAccounts(
+  transactions: readonly Transaction[],
+  accounts: readonly AccountSummary[],
+): Transaction[] {
+  const closed = new Set(accounts.filter((account) => account.closed).map(({ id }) => id));
+  return transactions.filter((row) => !closed.has(row.account));
 }
 /**
  * The one balance rule: the latest balance snapshot plus every posting for the account after
@@ -165,6 +182,60 @@ export async function correctBalance(client: MoneyClient, was: Balance, amount: 
     read,
   );
 }
+
+/** The latest day until today that something is recorded in an account, if anything is. */
+export const lastRecordIn = (id: string, transactions: readonly Transaction[], today: string) =>
+  transactions
+    .filter((row) => row.account === id)
+    .map((row) => row.postingTime.slice(0, 10))
+    .filter((date) => date <= today)
+    .sort()
+    .at(-1);
+export const CLOSED_IN_FUTURE = "Choose today or an earlier day as the closing date.";
+export const CLOSED_TOO_EARLY =
+  "This account has transactions after that day. Choose the day of the last one, or a later day.";
+/** Why an account can't have been closed on a day, if so. */
+export function closingProblem(
+  id: string,
+  transactions: readonly Transaction[],
+  date: string,
+  today: string,
+): string | undefined {
+  if (date > today) return CLOSED_IN_FUTURE;
+  return date < (lastRecordIn(id, transactions, today) ?? date) ? CLOSED_TOO_EARLY : undefined;
+}
+/** Changes whether an account is closed, over the version that was read. */
+async function saveClosing(client: MoneyClient, id: string, closedOn: string | undefined) {
+  const store = storeOf(client);
+  const read = () => store.read(id.slice(0, id.indexOf("#")));
+  const loaded = await read();
+  await reconcileMutation(
+    loaded,
+    (value) =>
+      value.document
+        .accounts()
+        .some(
+          (row) =>
+            row.id === id && Boolean(row.closed) === Boolean(closedOn) && row.closedOn === closedOn,
+        ),
+    async () => {
+      if (!loaded.document.accounts().some((row) => row.id === id)) throw new MoneyIoError(412);
+      if (closedOn) markClosed(loaded.document, id, closedOn);
+      else markOpen(loaded.document, id);
+      await store.write(loaded.url, loaded.document, loaded.condition);
+    },
+    read,
+  );
+}
+/** Closes an account on a day. All that is recorded in it stays, and it can be opened again. */
+export async function closeAccount(client: MoneyClient, id: string, date: string, today: string) {
+  const problem = closingProblem(id, await allTransactions(client), date, today);
+  if (problem) throw new Error(problem);
+  await assertNoUnfinishedImport(client, id);
+  await saveClosing(client, id, date);
+}
+export const reopenAccount = (client: MoneyClient, id: string) =>
+  saveClosing(client, id, undefined);
 
 /** Its transactions would be left with an account that isn't there. */
 export const ACCOUNT_IN_USE =

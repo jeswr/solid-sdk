@@ -9,7 +9,7 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import type { PodSession } from "@/lib/session/pod-session";
-import type { AccountSummary } from "../lib/data/accounts";
+import { type AccountSummary, isOpen } from "../lib/data/accounts";
 import { isTransfer, matchMerchants, merchants, noteOf, titleOf } from "../lib/data/figures";
 import {
   addTransaction,
@@ -82,14 +82,15 @@ const readAmount = (currency: string, typed: string, transaction: Transaction | 
 const lastAccount = new WeakMap<PodSession, string>();
 function usualAccount(money: ReturnType<typeof useMoney>) {
   const last = lastAccount.get(money.session);
-  if (money.accounts.some((account) => account.id === last)) return last as string;
+  const accounts = money.accounts.filter(isOpen);
+  if (accounts.some((account) => account.id === last)) return last as string;
   const newest = money.transactions
-    .filter((row) => !isTransfer(row) && money.accounts.some((a) => a.id === row.account))
+    .filter((row) => !isTransfer(row) && accounts.some((a) => a.id === row.account))
     .reduce<Transaction | undefined>(
       (latest, row) => (!latest || row.postingTime > latest.postingTime ? row : latest),
       undefined,
     );
-  return newest?.account ?? money.accounts[0]?.id ?? "";
+  return newest?.account ?? accounts[0]?.id ?? "";
 }
 
 /** One sheet to add or edit a payment, or to move money between two accounts. */
@@ -178,16 +179,19 @@ export function TransactionDialog({
   }, [open, transaction, accountId, startKind, reset]);
   const kind = watch("kind") ?? startKind;
   const from = money.accounts.find((row) => row.id === watch("account"));
-  const others = money.accounts.filter(
-    (row) => row.id !== from?.id && row.currency === from?.currency,
-  );
+  const inUse = money.accounts.filter(isOpen);
+  const others = inUse.filter((row) => row.id !== from?.id && row.currency === from?.currency);
   // A payment moves only between accounts in its own currency. A bank wrote an imported one down
   // for its account, where the next statement would bring it back.
   const accounts = !transaction
-    ? money.accounts
+    ? inUse
     : transaction.derivedFrom || !money.accounts.some((row) => row.id === transaction.account)
       ? []
-      : money.accounts.filter((row) => row.currency === transaction.currency);
+      : money.accounts.filter(
+          (row) =>
+            row.currency === transaction.currency &&
+            (isOpen(row) || row.id === transaction.account),
+        );
   const describe = (name: string) => {
     setValue("description", name, { shouldValidate: Boolean(errors.description) });
     // A name used before brings its category, until the person picks one.
@@ -353,7 +357,7 @@ export function TransactionDialog({
                 onChange={() => {
                   setValue("kind", item.id);
                   // Money is usually moved out of a current account, not off a card.
-                  const usual = money.accounts.find((row) => row.type === "current");
+                  const usual = inUse.find((row) => row.type === "current");
                   if (item.id === "transfer" && !accountId && usual) setValue("account", usual.id);
                 }}
               />
@@ -382,7 +386,7 @@ export function TransactionDialog({
                 setValue("account", value);
                 setValue("to", "");
               }}
-              options={money.accounts.map((row) => ({ value: row.id, label: row.label }))}
+              options={inUse.map((row) => ({ value: row.id, label: row.label }))}
             />
             <MoneySelect
               label="To account"

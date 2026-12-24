@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { dateLocale } from "@/lib/dates";
+import type { AccountSummary } from "../lib/data/accounts";
 import { daysBetween } from "../lib/data/figures";
 
 /** Civil dates are read at midday UTC, so no time zone moves them to another day. */
@@ -33,6 +34,9 @@ export function untilText(date: string, today: string) {
 /** "24 Dec 2026". */
 export const dateText = (date: string) =>
   format(date, { day: "numeric", month: "short", year: "numeric" });
+/** "Closed on 24 Dec 2026", or just "Closed" when nothing readable says when. */
+export const closedText = ({ closedOn }: Pick<AccountSummary, "closedOn">) =>
+  closedOn ? `Closed on ${dateText(closedOn)}` : "Closed";
 export const monthName = (month: string) => format(`${month}-01`, { month: "long" });
 export const shortMonth = (month: string) => format(`${month}-01`, { month: "short" });
 /** "December 2026". */

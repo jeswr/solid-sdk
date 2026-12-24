@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
-import type { AccountSummary } from "../lib/data/accounts";
+import { type AccountSummary, isOpen } from "../lib/data/accounts";
 import { useMoney } from "../state/money-context";
 import { AccountDialog } from "./money-forms";
 import { type EntryKind, TransactionDialog } from "./transaction-dialog";
@@ -17,7 +17,7 @@ export function AddTransactionProvider({ children }: { children: ReactNode }) {
   const [start, setStart] = useState<Start>();
   const [first, setFirst] = useState(false);
   const loading = status === "loading";
-  const none = !accounts.length;
+  const none = !accounts.some(isOpen);
   const open = useCallback(
     (value: Start = {}) => {
       // A transaction needs an account, so the first one is asked for instead.

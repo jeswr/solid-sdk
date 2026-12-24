@@ -7,6 +7,7 @@ import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
 import { encodeRef } from "@/lib/refs";
+import { inOpenAccounts } from "../lib/data/accounts";
 import { shiftDays, upcomingPayments } from "../lib/data/figures";
 import {
   describeRecurrence,
@@ -102,8 +103,9 @@ function PaymentList({
 export function RecurringScreen() {
   const money = useMoney();
   const payments = useMemo(
-    () => recurringPayments(money.transactions, money.today),
-    [money.transactions, money.today],
+    // Nothing more is expected in an account that is closed.
+    () => recurringPayments(inOpenAccounts(money.transactions, money.accounts), money.today),
+    [money.transactions, money.accounts, money.today],
   );
   const accounts = useMemo(
     () => new Map(money.accounts.map((account) => [account.id, account.label])),
