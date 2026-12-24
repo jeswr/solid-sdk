@@ -76,7 +76,7 @@ describe("vCard preview and export", () => {
     expect(previewVcards(card(""), [])[0]).toMatchObject({
       valid: false,
       include: false,
-      warnings: ["Enter a full name."],
+      warnings: ["Enter a name or an organisation."],
     });
     expect(() => previewVcards("", [])).toThrow("No contacts");
     expect(() => previewVcards("BEGIN:VCARD", [])).toThrow();
@@ -176,8 +176,12 @@ describe("vCard preview and export", () => {
       ],
     });
     expect(previewVcards(file, [], "US")[1]?.data.phones).toEqual(["tel:+12025550147"]);
-    // Without a country, only the local numbers go.
-    expect(previewVcards(file, [])[0]?.data.phones).toEqual(["tel:+442079460018"]);
+    // Without a country, the local numbers stay as they were written.
+    expect(previewVcards(file, [])[0]?.data.phones).toEqual([
+      "tel:02079460018",
+      "tel:+442079460018",
+      "tel:07911123456",
+    ]);
   });
   it("lists the cards it can read, and counts the ones it can't", () => {
     const old = "BEGIN:VCARD\r\nVERSION:2.1\r\nN:Old;Olga\r\nEND:VCARD\r\n";

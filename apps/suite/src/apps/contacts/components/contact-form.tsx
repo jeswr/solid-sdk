@@ -35,6 +35,7 @@ import {
   contactFormDefaults,
   contactFormSchemaFor,
   emptyAddress,
+  phoneForNote,
   phoneRegion,
   phoneToStore,
 } from "../lib/form-schema";
@@ -395,7 +396,7 @@ function ContactDraft({
           // These are someone else's details: the browser would offer the user's own.
           autoComplete="off"
           {...form.register(name)}
-          aria-required={name === "name"}
+          aria-required={name === "name" && !values.organization.trim()}
           aria-invalid={!!error}
           aria-describedby={error ? `${fieldId}-error` : help ? `${fieldId}-help` : undefined}
         />
@@ -479,22 +480,49 @@ function ContactDraft({
             {phones.fields.map((field, index) => {
               const typed = values.phones[index]?.value.trim() ?? "";
               const stored = phoneToStore(typed, phoneOptions);
-              // A number typed without its country code says how it will be saved.
+              // A number typed without its country code says how it will be saved. A short one, such
+              // as 999, has none.
               const help =
-                stored?.startsWith("+") && !/^(?:tel:)?\+/i.test(typed)
-                  ? `Will be saved as ${displayPhone(stored)}`
-                  : undefined;
+                !stored || /^(?:tel:)?\+/i.test(typed) || phoneOptions.stored.includes(stored)
+                  ? undefined
+                  : stored.startsWith("+")
+                    ? `Will be saved as ${displayPhone(stored)}`
+                    : stored.length > 6
+                      ? "Saved without a country code. To call it from abroad, start with + and the code."
+                      : undefined;
+              const toNote = () => {
+                const { phone, line } = phoneForNote(typed, phoneOptions);
+                const note = form.getValues("note").trimEnd();
+                const options = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
+                form.setValue("note", note ? `${note}\n${line}` : line, options);
+                form.setValue(`phones.${index}.value`, phone, options);
+                form.setFocus(`phones.${index}.value`);
+              };
               return (
-                <div className="con-point-row" key={field.id}>
-                  {input(`phones.${index}.value`, `Phone ${index + 1}`, "tel", help)}
-                  <IconButton
-                    label={`Remove phone ${index + 1}`}
-                    type="button"
-                    variant="ghost"
-                    onClick={(event) => removePoint(phones.remove, index, event.currentTarget)}
-                  >
-                    <X aria-hidden="true" size={16} />
-                  </IconButton>
+                <div key={field.id}>
+                  <div className="con-point-row">
+                    {input(`phones.${index}.value`, `Phone ${index + 1}`, "tel", help)}
+                    <IconButton
+                      label={`Remove phone ${index + 1}`}
+                      type="button"
+                      variant="ghost"
+                      onClick={(event) => removePoint(phones.remove, index, event.currentTarget)}
+                    >
+                      <X aria-hidden="true" size={16} />
+                    </IconButton>
+                  </div>
+                  {typed && !stored && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="con-to-note"
+                      onClick={toNote}
+                    >
+                      Keep it in the note
+                      <span className="sr-only">: phone {index + 1}</span>
+                    </Button>
+                  )}
                 </div>
               );
             })}

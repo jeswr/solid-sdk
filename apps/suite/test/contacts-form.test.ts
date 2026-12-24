@@ -226,14 +226,59 @@ it("takes a number typed the local way, and says how it will be saved", async ()
   );
 });
 
-it("explains the country code only once a number needs it", async () => {
+it("saves a local number whose country it doesn't know, and says it has no country code", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("pt-PT");
   const view = await editor(375);
   await fill(view.field("name"), "Mira");
   await fill(view.field("phones.0.value"), "912 345 678");
+  expect(document.getElementById("con-phones.0.value-help")?.textContent).toMatch(
+    /^Saved without a country code/,
+  );
+  mutations.create.mockResolvedValue(undefined);
   await submit(view.form);
-  expect(view.form.textContent).toContain("Start with + and the country code");
-  expect(mutations.create).not.toHaveBeenCalled();
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({ phones: ["tel:912345678"] }),
+    expect.any(String),
+  );
+});
+
+// The form used to refuse these: a company has no person's name, and 87121 is a real number.
+it("saves a company with a short number and no person's name", async () => {
+  const view = await editor(375);
+  await submit(view.form);
+  expect(view.form.textContent).toContain("Enter a name or an organisation.");
+  expect(document.activeElement).toBe(view.field("name"));
+  await fill(view.field("organization"), "Ace Plumbing");
+  expect(view.field("name").getAttribute("aria-required")).toBe("false");
+  await fill(view.field("phones.0.value"), "87121");
+  mutations.create.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: "Ace Plumbing",
+      organization: "Ace Plumbing",
+      phones: ["tel:87121"],
+    }),
+    expect.any(String),
+  );
+});
+
+it("offers to keep an extension, or anything that isn't a number, in the note", async () => {
+  const view = await editor(375);
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("note"), "Works mornings");
+  await fill(view.field("phones.0.value"), "+44 20 7946 0018 ext 5");
+  await click(view.button("Keep it in the note: phone 1"));
+  expect(document.activeElement).toBe(view.field("phones.0.value"));
+  mutations.create.mockResolvedValue(undefined);
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      phones: ["tel:+442079460018"],
+      note: "Works mornings\nPhone: +44 20 7946 0018 ext 5",
+    }),
+    expect.any(String),
+  );
 });
 
 it("changes labels with plain check boxes", async () => {

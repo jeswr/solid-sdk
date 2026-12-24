@@ -773,6 +773,9 @@
 .con-form fieldset > button {
   justify-self: start;
 }
+.con-to-note {
+  margin-top: 8px;
+}
 .con-point-row .con-field {
   flex: 1;
 }

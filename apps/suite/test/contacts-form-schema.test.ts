@@ -8,6 +8,7 @@ import {
   contactFormSchema,
   contactFormSchemaFor,
   emptyAddress,
+  phoneForNote,
   phoneRegion,
   phoneToStore,
   secureContactUrl,
@@ -216,7 +217,7 @@ describe("contact form validation and normalization", () => {
     expect(contactFormData({ ...defaults, addresses: loaded }, schema).addresses).toHaveLength(17);
     expect(schema.safeParse({ ...defaults, addresses: loaded.slice(1) }).success).toBe(false);
   });
-  it("requires a name, valid email, a parsed international phone without extension and a secure WebID", () => {
+  it("requires a name or organisation, valid email, a phone without extension and a secure WebID", () => {
     const invalid = contactFormSchema.safeParse({
       ...contactFormDefaults(),
       name: " ",
@@ -227,10 +228,10 @@ describe("contact form validation and normalization", () => {
     expect(invalid.success).toBe(false);
     if (!invalid.success)
       expect(invalid.error.issues.map((issue) => issue.path.join("."))).toEqual([
-        "name",
         "emails.0.value",
         "phones.0.value",
         "webId",
+        "name",
       ]);
     expect(
       contactFormSchema.safeParse({
@@ -257,15 +258,17 @@ describe("Phone numbers as people type them", () => {
     ["+32 470 12 34 56", undefined, "+32470123456"],
     ["0032 470 12 34 56", "GB", "+32470123456"],
     ["+44 (0)20 7946 0018", "US", "+442079460018"],
+    // Ordinary numbers that no numbering plan has, or that have no country to be read in.
+    ["87121", "GB", "87121"],
+    ["999", "GB", "999"],
+    ["0207/9460018", "GB", "+442079460018"],
+    ["020 7946 0018", undefined, "02079460018"],
+    ["912 345 678", "GB", "912345678"],
   ] as const)("reads %s in %s as %s", (input, region, stored) =>
     expect(phoneToStore(input, { region })).toBe(stored));
   it.each([
-    ["020 7946 0018", undefined],
-    ["912 345 678", "GB"],
-    ["+1 202 555 012", "US"],
-    ["+44 12", "GB"],
-    ["+32 12", "GB"],
     ["+12025550123 ext. 4", "US"],
+    ["*123#", "GB"],
     ["call me", "GB"],
   ] as const)("refuses %s in %s", (input, region) =>
     expect(phoneToStore(input, { region })).toBeUndefined());
@@ -274,16 +277,37 @@ describe("Phone numbers as people type them", () => {
     const schema = contactFormSchemaFor(undefined, undefined, phone);
     const values = { ...contactFormDefaults({ name: "Mira", phones: ["tel:0123 456"] }) };
     expect(contactFormData(values, schema, phone).phones).toEqual(["tel:0123 456"]);
-    expect(schema.safeParse({ ...values, phones: [{ value: "0123 457" }] }).success).toBe(false);
+    const changed = { ...values, phones: [{ value: "0123 457" }] };
+    expect(contactFormData(changed, schema, phone).phones).toEqual(["tel:0123457"]);
   });
-  it("says what is needed for the reader's country", () => {
-    const message = (region?: "GB") =>
-      contactFormSchemaFor(undefined, undefined, { region }).safeParse({
+  it("says what can't be saved, and how the note can hold it", () => {
+    const message = (value: string) =>
+      contactFormSchemaFor(undefined, undefined, { region: "GB" }).safeParse({
         ...contactFormDefaults({ name: "Mira" }),
-        phones: [{ value: "12" }],
+        phones: [{ value }],
       }).error?.issues[0]?.message;
-    expect(message("GB")).toMatch(/^Enter a full phone number/);
-    expect(message()).toMatch(/^Start with \+/);
+    expect(message("+44 20 7946 0018 ext 5")).toMatch(/^An extension can't be saved/);
+    expect(message("0800 FLOWERS")).toMatch(/^Enter a phone number/);
+    expect(phoneForNote("020 7946 0018 ext 5", { region: "GB" })).toEqual({
+      phone: "+442079460018",
+      line: "Phone: 020 7946 0018 ext 5",
+    });
+    expect(phoneForNote("tel:0800 FLOWERS")).toEqual({ phone: "", line: "Phone: 0800 FLOWERS" });
+  });
+  it("saves a company without a person's name under its own name", () => {
+    // Used to refuse a plumber with a phone number and no name.
+    const company = {
+      ...contactFormDefaults(),
+      organization: "Ace Plumbing",
+      phones: [{ value: "87121" }],
+    };
+    expect(contactFormData(company)).toMatchObject({
+      name: "Ace Plumbing",
+      organization: "Ace Plumbing",
+      phones: ["tel:87121"],
+    });
+  });
+  it("reads local numbers in a country whose plan is known", () => {
     expect(phoneRegion("GB")).toBe("GB");
     expect(phoneRegion("PT")).toBeUndefined();
   });

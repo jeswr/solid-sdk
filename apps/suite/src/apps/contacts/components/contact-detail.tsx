@@ -207,7 +207,9 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                     {failedPhoto === person.data.photo ? "The photo couldn't be loaded." : ""}
                   </p>
                 )}
-                {person.data.organization && <p>{person.data.organization}</p>}
+                {person.data.organization && person.data.organization !== person.data.name && (
+                  <p>{person.data.organization}</p>
+                )}
               </header>
               {(emails[0] || phones[0] || canMessage) && (
                 <div className="con-quick">
