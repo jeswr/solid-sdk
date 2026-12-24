@@ -41,6 +41,8 @@ import {
   durationLabel,
   featureLabel,
   folderScopeLabel,
+  leftOverLines,
+  leftOverText,
   leftText,
   lineLabels,
   type PermissionsView,
@@ -204,6 +206,9 @@ export function PermissionLines({
                 {(scopeLabel || places) && (
                   <p className="hm-permission-places">{scopeLabel || places}</p>
                 )}
+                {!removed && leftOverText([line]) && (
+                  <p className="hm-permission-muted">{leftOverText([line])}</p>
+                )}
                 {!removed && (
                   <ChangeDuration
                     line={line}
@@ -318,6 +323,7 @@ export function PermissionAccessRow({
     : (row.lines.map(removalBlocked).find(Boolean) ?? "");
   const reason = blocked || (binding.busy ? "Saving access changes" : "");
   const active = row.lines.filter((line) => !binding.removed[line.key]);
+  const leftOver = leftOverLines(active);
   const allCopy = revokeCopy(
     { ...row, lines: [...active, ...groups] },
     storage,
@@ -424,6 +430,26 @@ export function PermissionAccessRow({
           />
         </DisabledHint>
         {groups.length > 0 && <GroupsFolderNote />}
+        {leftOver.length > 0 && binding.cleanUp && (
+          <div className="hm-permission-notice">
+            <p>
+              {leftOverText(leftOver)}: access to {placesText(leftOver, storage)}. Keep it if you
+              still want to share{" "}
+              {leftOver.flatMap((l) => l.resources).length === 1 ? "this" : "these"}.
+            </p>
+            <Button
+              variant="outline"
+              disabled={!binding.online}
+              aria-disabled={binding.busy || undefined}
+              aria-label={`Remove left-over access for ${name}`}
+              onClick={() => {
+                if (!binding.busy) void binding.cleanUp?.(row);
+              }}
+            >
+              Remove left-over access
+            </Button>
+          </div>
+        )}
         {slots &&
           createPortal(
             <PermissionLines

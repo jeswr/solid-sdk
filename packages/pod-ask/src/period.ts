@@ -523,7 +523,9 @@ function clockIn(text: string, sure: boolean): Clock | undefined {
 /** A time of day limits a single day, and means today when no day is named. */
 function atTime(text: string, today: string, found: PeriodReading): PeriodReading {
   if (found.period && found.period.from !== found.period.to) return found;
-  const match = clockIn(text, !!found.period || /\b(?:free|busy|available)\b/u.test(text));
+  // The "12-20" of a date in figures is no pair of hours.
+  const undated = text.replace(/\b\d{4}-\d{2}-\d{2}\b/gu, "          ");
+  const match = clockIn(undated, !!found.period || /\b(?:free|busy|available)\b/u.test(text));
   if (!match) return found;
   const { start, length, word, at, until } = match;
   const clock = (total: number) =>

@@ -468,13 +468,20 @@ export const topDay: Answerer = (context) => {
   const { reading, claims } = context;
   const { full, period } = reading;
   const [, unit] =
-    /\b(?:what|which) (day|month) (?:did|do|have) i spen[dt] (?:the )?most\b/u.exec(full) ?? [];
+    /\b(?:what|which) (day|month) (?:did|do|have) i spen[dt] (?:the )?most\b/u.exec(full) ??
+    /\b(?:what|which) (day|month) (?:is|was) (?:my |our |the )?(?:biggest|dearest|most expensive|highest)\b/u.exec(
+      full,
+    ) ??
+    [];
   if (!unit) return undefined;
-  const terms = reading.subject.filter((term) => term !== unit && !MONEY_WORDS.has(term));
+  const terms = reading.subject.filter(
+    (term) =>
+      term !== unit && !MONEY_WORDS.has(term) && !["biggest", "dearest", "highest"].includes(term),
+  );
   const { matches, filedAs } = pick(context, terms, outgoing(context));
   const chosen = matches.filter((entry) => !period || inPeriod(entry.date, period));
   if (!oneCurrency(chosen)) return undefined;
-  claims.says(/\b(?:day|month|spen[dt]|most)\b/gu);
+  claims.says(/\b(?:day|month|spen[dt]|most|biggest|dearest|expensive|highest)\b/gu);
   claims.terms(terms);
   claims.period();
   const days = new Map<string, Entry[]>();

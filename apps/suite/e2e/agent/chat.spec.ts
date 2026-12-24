@@ -253,7 +253,7 @@ test("an agent that is away is said in the conversation, with how to start it", 
   await agentScreenshot(page, info, "chat-offline");
 });
 test("a link can write a message but never send it", async ({ page }) => {
-  await openAgent(page, "chat?q=What%20did%20I%20spend%3F");
+  await openAgent(page, "chat#q=What%20did%20I%20spend%3F");
   const composer = page.getByRole("textbox", { name: "Message your agent" });
   await expect(composer).toHaveValue("What did I spend?");
   await expect(composer).toBeFocused();

@@ -339,6 +339,70 @@ describe("changes the demo can't make", () => {
   });
 });
 
+describe("things to change, and things to send", () => {
+  it.each([
+    "Phone number for Dana",
+    "Book club: when is it?",
+    "Pay day: when is it?",
+    "Order number for the cake",
+  ])("looks “%s” up", async (question) => {
+    expect((await say(question)).text).not.toContain("I can't do that");
+  });
+  it.each([
+    "Send Dana my photos from the party",
+    "Email Dana the notes from today",
+    "Send the launch slides to Dana",
+  ])("says that it can't attach what “%s” asks for", async (wish) => {
+    expect((await say(wish)).text).toContain("I can't attach files in this demo");
+  });
+  it.each([
+    "Mark the poster task as done",
+    "Add sun cream to the packing list",
+    "Move the launch to Friday",
+    "Please cancel my dentist appointment",
+    "Tick off milk",
+    "Can you mark the poster as done?",
+  ])("says that “%s” is for the app itself", async (wish) => {
+    const reply = await say(wish);
+    expect(reply.text).toContain("I can't change what is already in your apps in this demo");
+    expect(reply.draft).toBeUndefined();
+  });
+  it.each([
+    "Check whether the poster is done",
+    "Check my calendar and see if the design is finished",
+    "Update me on the launch",
+    "Update Dana on the launch",
+    "Move-in date?",
+    "Complete list of my tasks?",
+    "Mark said it's done",
+    "Change the locks, when is that due?",
+    "Send Happy birthday",
+    "Tell The Crew we start at nine",
+    "Send Christmas wishes",
+  ])("does not take “%s” for a change or for a stranger's name", async (wish) => {
+    const { text } = await say(wish);
+    expect(text).not.toContain("I can't change what is already");
+    expect(text).not.toContain("I can't write to");
+  });
+  it.each([
+    "Tell Bob thanks for the photos",
+    "Write to Bob about the poster",
+    "Tell Dana yes to the brief",
+  ])("writes “%s”, which only mentions a file", async (wish) => {
+    expect((await say(wish)).draft).toBeDefined();
+  });
+  it("can't attach a file, and says how to write about it", async () => {
+    const reply = await say("Email Bram the launch slides");
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toContain("I can't attach files in this demo. I can write to Bram about it");
+  });
+  it("names the people it can write to when asked for somebody else", async () => {
+    const reply = await say("Tell Tomas I am running late");
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toMatch(/^I can't write to Tomas: .*Those are .*Dana/);
+  });
+});
+
 describe("tasks and events", () => {
   it.each([
     ["Add a task to buy milk tomorrow", "press Add to Tasks"],
