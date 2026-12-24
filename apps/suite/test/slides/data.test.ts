@@ -34,6 +34,12 @@ it("connects to the real demo transport, registers the type and seeds exactly tw
   await first;
   const { decks, broken } = await repo.list();
   expect(broken).toEqual([]);
+  // They look like work from other days, not made as the page opened.
+  const day = 24 * 60 * 60 * 1000;
+  for (const { deck } of decks) {
+    expect(Date.now() - deck.modified.getTime()).toBeGreaterThan(day);
+    expect(deck.created.getTime()).toBeLessThan(deck.modified.getTime());
+  }
   expect(decks.map((entry) => entry.deck.name).sort()).toEqual([
     "A greener neighbourhood",
     "Harbour Map",

@@ -395,24 +395,6 @@
   padding-inline-end: var(--space-8);
   text-align: start;
 }
-/* Suggestions lie over what follows. Were they in the flow, pressing a control below would
-   close them, move the control, and lose the click. */
-.ev-picker {
-  position: relative;
-}
-.ev-picker .su-contact-list {
-  position: absolute;
-  z-index: 1;
-  top: calc(100% + var(--space-1));
-  inset-inline: 0;
-  max-height: 16rem;
-  overflow-y: auto;
-  box-shadow: var(--shadow-2);
-}
-.ev-picker .su-people-picker > .su-muted[role="status"][hidden] {
-  display: block;
-  visibility: hidden;
-}
 .ev-form[hidden] {
   display: none;
 }

@@ -251,6 +251,34 @@ describe("pure SVG models", () => {
       ]),
     );
   });
+  it("leaves a text column out of the series and the legend", () => {
+    const rows = [
+      ["Item", "Paid by", "Cost"],
+      ["Flights", "Ada", 420],
+      ["Hotel", "Sam", 380],
+    ];
+    for (const type of ["column", "line", "bar"] as const) {
+      const model = chartModel({ ...spec, type, legend: true }, rows);
+      expect(model.legend.map(({ name }) => name)).toEqual(["Cost"]);
+      expect(model.description).not.toContain("Paid by");
+    }
+    expect(chartModel({ ...spec, type: "pie" }, rows).marks).toHaveLength(2);
+  });
+
+  it("keeps axis text readable: short numbers, and names that never overlap", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => [`Accommodation ${i}`, i * 12_345]);
+    const texts = (type: "column" | "bar") =>
+      chartModel({ ...spec, type }, rows).labels.map(({ text }) => text);
+    expect(texts("column")).toHaveLength(2 + 6);
+    expect(texts("column")).toContain("481k");
+    expect(texts("column")).toContain("Accom…");
+    expect(texts("bar")).toHaveLength(2 + 8);
+    expect(texts("bar")).toContain("Accommodatio…");
+    const numbers = (value: number) => chartModel({ ...spec, type: "line" }, [["a", value]]);
+    expect(numbers(1234.567).labels[0]?.text).toBe("1235");
+    expect(numbers(1.234e20).labels[0]?.text).toBe("1.23E20");
+  });
+
   it("draws columns and bars across zero and retains independent series", () => {
     const columns = chartModel(spec, values);
     const rects = columns.marks.filter((m) => m.kind === "rect");
@@ -269,7 +297,7 @@ describe("pure SVG models", () => {
     const path = model.marks.find((m) => m.kind === "path");
     expect(path?.kind === "path" && path.d.match(/M/g)).toHaveLength(2);
     expect(path?.kind === "path" && path.d.match(/L/g)).toHaveLength(1);
-    expect(chartModel(spec, [[1, "bad"]]).description).toContain("no numeric values");
+    expect(chartModel(spec, [[1, "bad"]]).legend).toHaveLength(1);
   });
   it("uses only positive first-series pie slices, including a full circle", () => {
     const pie = chartModel({ ...spec, type: "pie" }, [

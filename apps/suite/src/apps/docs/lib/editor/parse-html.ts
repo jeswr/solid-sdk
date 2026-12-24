@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex
-import { DOMParser as SchemaDOMParser } from "@tiptap/pm/model";
+import { type ParseOptions, DOMParser as SchemaDOMParser } from "@tiptap/pm/model";
 import { type Extensions, getSchema, type JSONContent } from "@tiptap/react";
 
 const inertDocuments = new WeakMap<Document, Document>();
@@ -24,7 +24,11 @@ export function parseHtmlDocument(source: string) {
 }
 
 /** Parse the intact DOM: generateJSON strips whitespace-only nodes between marks. */
-export function parseDocumentHtml(source: string, extensions: Extensions): JSONContent {
+export function parseDocumentHtml(
+  source: string,
+  extensions: Extensions,
+  options: ParseOptions = {},
+): JSONContent {
   const dom = parseHtmlDocument(source);
-  return SchemaDOMParser.fromSchema(getSchema(extensions)).parse(dom.body).toJSON();
+  return SchemaDOMParser.fromSchema(getSchema(extensions)).parse(dom.body, options).toJSON();
 }

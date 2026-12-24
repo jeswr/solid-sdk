@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, deferred, h, mount } from "../drive-ui-dom";
@@ -8,30 +9,42 @@ const reads = vi.hoisted(() => ({
   drawing: vi.fn(),
   image: vi.fn(),
 }));
-vi.mock("../../src/apps/slides/lib/data/drawing", () => ({ loadSlideDrawing: reads.drawing }));
+vi.mock("../../src/apps/slides/lib/data/drawing", async (original) => ({
+  ...(await original<typeof import("../../src/apps/slides/lib/data/drawing")>()),
+  loadSlideDrawing: reads.drawing,
+}));
 vi.mock("@jeswr/solid-slides", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-slides")>()),
   readSlideImage: reads.image,
 }));
 
+import { SlideCanvas } from "../../src/apps/slides/components/slide-canvas";
 import {
   DRAWING_ALT,
-  SlideCanvas,
+  SharedDeckContext,
   SlideSessionContext,
-} from "../../src/apps/slides/components/slide-canvas";
+} from "../../src/apps/slides/components/slide-picture";
+import { DrawingError } from "../../src/apps/slides/lib/data/drawing";
 
 const deck = newDeck("Deck", new Date(0));
 const drawing = "https://pod.example/whiteboard/board.ttl";
-const session = { mode: "demo", storageUrl: "https://pod.example/", fetch: vi.fn() };
-const show = (slide: object, thumbnail = false, value: unknown = session) =>
+/** Pictures are remembered per session, so every view here signs in afresh. */
+const signIn = () => ({ mode: "demo", storageUrl: "https://pod.example/", fetch: vi.fn() });
+let session = signIn();
+const show = (slide: object, thumbnail = false, value?: unknown) =>
   mount(
     h(
       SlideSessionContext,
-      { value: value as never },
-      h(SlideCanvas, { slide: { ...newSlide("a"), ...slide }, deck, thumbnail }),
+      { value: (value === undefined ? session : value) as never },
+      h(SlideCanvas, {
+        slide: { ...newSlide("a"), ...slide },
+        deck,
+        mode: thumbnail ? "thumbnail" : "stage",
+      }),
     ),
   );
 beforeEach(() => {
+  session = signIn();
   let count = 0;
   URL.createObjectURL = vi.fn(() => `blob:picture-${++count}`);
   URL.revokeObjectURL = vi.fn();
@@ -62,7 +75,7 @@ it("says when a drawing is loading or unavailable", async () => {
   const view = await show({ drawing });
   expect(view.host.textContent).toContain("Loading drawing…");
   await act(async () => pending.reject(new Error("gone")));
-  expect(view.host.textContent).toContain("Drawing unavailable.");
+  expect(view.host.textContent).toContain("Drawing unavailable. Check that it still exists");
   expect(view.host.querySelector("img")).toBeNull();
   await view.unmount();
 });
@@ -91,7 +104,7 @@ it("keeps loading slide images as before, and loads nothing without a session", 
   await act(async () => {
     picture?.dispatchEvent(new Event("error"));
   });
-  expect(view.host.textContent).toContain("Image unavailable. Check the URL or reconnect.");
+  expect(view.host.textContent).toContain("Picture unavailable. Check that it still exists");
   await view.unmount();
   const signedOut = await show({ drawing }, false, null);
   await act(async () => {});
@@ -162,9 +175,11 @@ it("loads a slide image outside the pod only after a click (sst-lxmv)", async ()
   await act(async () => {});
   expect(reads.image).not.toHaveBeenCalled();
   expect(view.host.querySelector("img")).toBeNull();
-  expect(view.host.textContent).toContain("This image is stored outside your pod.");
+  expect(view.host.textContent).toContain(
+    "This picture is on another website, images.example.org.",
+  );
   const button = [...view.host.querySelectorAll("button")].find(
-    (element) => element.textContent === "Load external image",
+    (element) => element.textContent === "Load picture",
   );
   await act(async () => {
     button?.click();
@@ -173,5 +188,33 @@ it("loads a slide image outside the pod only after a click (sst-lxmv)", async ()
   expect(reads.image).toHaveBeenCalledTimes(1);
   expect(reads.image.mock.calls[0]?.[1]).toBe(image);
   expect(view.host.querySelector("img")?.getAttribute("alt")).toBe("Chart");
+  await view.unmount();
+});
+it("asks for a private picture in someone else's presentation, and again once allowed", async () => {
+  const url = "https://alice.example/slides/plan.ttl";
+  const image = "https://alice.example/slides/plot.png";
+  const onPrivate = vi.fn();
+  const node = (allowed: number) =>
+    h(
+      SlideSessionContext,
+      { value: session as never },
+      h(
+        SharedDeckContext,
+        { value: { url, allowed, onPrivate } },
+        h(SlideCanvas, {
+          slide: { ...newSlide("a"), layout: "image", image, imageAlt: "Plot" },
+          deck,
+        }),
+      ),
+    );
+  reads.image.mockRejectedValueOnce(new DrawingError(401, image));
+  const view = await mount(node(0));
+  await act(async () => {});
+  expect(view.host.textContent).toContain("This picture is private.");
+  expect(onPrivate).toHaveBeenCalledWith(image);
+  reads.image.mockResolvedValue(new Blob(["png"]));
+  await view.render(node(1));
+  await act(async () => {});
+  expect(view.host.querySelector("img")?.getAttribute("alt")).toBe("Plot");
   await view.unmount();
 });

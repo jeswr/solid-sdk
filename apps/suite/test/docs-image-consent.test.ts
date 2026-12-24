@@ -71,6 +71,29 @@ it("loads one image after its button is pressed", async () => {
   expect(authenticated).not.toHaveBeenCalled();
 });
 
+// The hidden picture has no width, so resizing it saved the smallest one for everybody.
+it("offers to resize an image only once it is on screen, and keeps the buttons its own", async () => {
+  const root = open([REMOTE], undefined, true);
+  editor?.commands.setNodeSelection(0);
+  const handle = () => root.querySelector('[role="slider"]');
+  const load = button(root, "Load image from images.example");
+  const owns = (target: Element | null | undefined) => {
+    const event = new Event("mousedown");
+    const view = editor?.view as unknown as { docView: { children: unknown[] } };
+    const [image] = view.docView.children as { stopEvent(event: Event): boolean }[];
+    target?.dispatchEvent(event);
+    return image?.stopEvent(event);
+  };
+  expect(handle()).toBeNull();
+  editor?.commands.updateAttributes("image", { alt: "Sales" });
+  expect(handle()).toBeNull();
+  expect(owns(load)).toBe(true);
+  expect(owns(root.querySelector("img"))).toBe(false);
+  load?.click();
+  await vi.waitFor(() => expect(handle()).not.toBeNull());
+  expect(owns(handle())).toBe(true);
+});
+
 it("loads every image in the document after one choice, and leaves the document unchanged", async () => {
   const root = open([REMOTE, OTHER], undefined, true);
   const before = editor?.getHTML();

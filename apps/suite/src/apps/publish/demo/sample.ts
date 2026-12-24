@@ -32,14 +32,21 @@ async function seed(repository: PublishRepository) {
     modified: at,
   };
   let site = await repository.createSite("field-journal", data);
+  const pictures = await import("./pictures");
+  const [river, hills] = await Promise.all([
+    repository.addPicture(site, pictures.river()),
+    repository.addPicture(site, pictures.hills()),
+  ]);
   const stories = [
     [
       "a-slower-sunday",
       "A slower Sunday",
       "A flask of tea, a riverside path and nowhere to hurry.",
-      "## The long way home\n\nI took the riverside path with a flask of tea. The reeds were full of tiny movements.\n\nSometimes a good day needs very little planning.\n\n- Leave the phone in a pocket\n- Look for something you have never noticed\n- Take the long way home",
+      `## The long way home\n\nI took the riverside path with a flask of tea. The reeds were full of tiny movements.\n\n![A path through green hills](${hills} "The view from the top")\n\nSometimes a good day needs very little planning.\n\n- Leave the phone in a pocket\n- Look for something you have never noticed\n- Take the long way home`,
       "post",
       "published",
+      ["walks", "small things"],
+      river,
     ],
     [
       "bread-and-beginnings",
@@ -48,6 +55,7 @@ async function seed(repository: PublishRepository) {
       "## A small experiment\n\nThe first loaf was rather flat. The second was **much better**.\n\n> Make something, notice what happened, try again.\n\nThat seems a useful recipe for more than bread.",
       "post",
       "published",
+      ["kitchen", "small things"],
     ],
     [
       "winter-window-box",
@@ -56,6 +64,7 @@ async function seed(repository: PublishRepository) {
       "## What I would like to plant\n\nA pot of rosemary, a few hardy flowers and a little patience.\n\nThis is a draft. There is still time to change the plan.",
       "post",
       "draft",
+      ["garden"],
     ],
     [
       "about",
@@ -64,9 +73,13 @@ async function seed(repository: PublishRepository) {
       "Hello, I'm **Alice**. I make maps for a living, help at a community garden, and bake bread that is slowly getting better.\n\nThis sample journal shows how a few words can become a small website. Everything here is made up.\n\nThanks for visiting.",
       "page",
       "published",
+      [],
     ],
   ] as const;
-  for (const [position, [slug, title, summary, body, kind, status]] of stories.entries()) {
+  for (const [
+    position,
+    [slug, title, summary, body, kind, status, keywords, image],
+  ] of stories.entries()) {
     const page: PageData = {
       slug,
       title,
@@ -76,7 +89,8 @@ async function seed(repository: PublishRepository) {
       status: "draft",
       position,
       modified: at,
-      keywords: kind === "post" ? ["small things"] : [],
+      keywords: [...keywords],
+      ...(image ? { image } : {}),
     };
     const saved = await repository.createPage(site, slug, page);
     if (status === "published") {

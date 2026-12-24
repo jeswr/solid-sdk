@@ -8,15 +8,18 @@ import {
   DialogTitle,
   Input,
   Popover,
-  PopoverAnchor,
   toast,
 } from "@jeswr/suite-ui";
-import type { Editor } from "@tiptap/react";
+import type { MarkType } from "@tiptap/pm/model";
+import { type Editor, getMarkRange } from "@tiptap/react";
 import { useId, useRef, useState } from "react";
 import { focusDocument } from "../editor/focus";
 import { normaliseImageLink } from "../editor/image-link";
+import { useDocumentChanges } from "../hooks/use-editor-changes";
 import { normaliseDestination } from "../lib/editor/destination";
 import { wordCount } from "../lib/editor/logic";
+import { DocsSelect } from "./docs-select";
+import { SelectionAnchor } from "./editor-anchor";
 import { EditorPopoverContent } from "./editor-popover-content";
 export function LinkPopover({ editor, close }: { editor: Editor; close: () => void }) {
   const image = editor.isActive("image");
@@ -24,17 +27,20 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
   const [url, setUrl] = useState(
     String(imageLink?.href ?? editor.getAttributes("link").href ?? ""),
   );
-  const [text, setText] = useState("");
   const [error, setError] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const id = useId();
   const empty = editor.state.selection.empty;
+  // The whole link round the caret, whose words can be edited along with its address.
+  const linked =
+    !image && empty
+      ? getMarkRange(editor.state.selection.$from, editor.schema.marks.link as MarkType)
+      : undefined;
+  const words = linked ? editor.state.doc.textBetween(linked.from, linked.to) : "";
+  const [text, setText] = useState(words);
   const destination = normaliseDestination(url.trim());
   return (
     <Popover open onOpenChange={(open) => !open && close()}>
-      <PopoverAnchor asChild>
-        <span className="docs-popover-anchor" />
-      </PopoverAnchor>
+      <SelectionAnchor editor={editor} range={linked || undefined} />
       <EditorPopoverContent editor={editor} aria-label="Insert link">
         <form
           className="docs-form"
@@ -51,13 +57,16 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
                 .focus()
                 .updateAttributes("image", { link: normaliseImageLink({ ...imageLink, href }) })
                 .run();
-            else if (empty && text)
+            else if (linked && (!text || text === words))
+              editor.chain().focus().setTextSelection(linked).setLink({ href }).run();
+            else if (empty)
               editor
                 .chain()
                 .focus()
-                .insertContent({
+                .insertContentAt(linked || editor.state.selection, {
                   type: "text",
-                  text,
+                  // With no words of its own, a link shows its address.
+                  text: text || url.trim(),
                   marks: [{ type: "link", attrs: { href, rel: "noopener noreferrer" } }],
                 })
                 .run();
@@ -97,29 +106,18 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
           )}
           <Button type="submit">Apply link</Button>
           {destination && (
-            <Button variant="outline" onClick={() => setConfirm(true)}>
-              Open link
+            <Button asChild variant="outline">
+              <a href={destination} target="_blank" rel="noopener noreferrer">
+                Open link
+              </a>
             </Button>
-          )}
-          {confirm && destination && (
-            <div className="docs-form">
-              <p>Open {new URL(destination).hostname || "your mail app"}?</p>
-              <Button asChild>
-                <a href={destination} target="_blank" rel="noopener noreferrer">
-                  Open link in new tab
-                </a>
-              </Button>
-              <Button variant="ghost" onClick={() => setConfirm(false)}>
-                Cancel
-              </Button>
-            </div>
           )}
           {(imageLink || editor.isActive("link")) && (
             <Button
               variant="ghost"
               onClick={() => {
                 if (image) editor.chain().focus().updateAttributes("image", { link: null }).run();
-                else editor.chain().focus().unsetLink().run();
+                else editor.chain().focus().extendMarkRange("link").unsetLink().run();
                 close();
               }}
             >
@@ -131,6 +129,20 @@ export function LinkPopover({ editor, close }: { editor: Editor; close: () => vo
     </Popover>
   );
 }
+/** The running count somebody asked to see while they type. */
+export function WordPill({ editor, open }: { editor: Editor; open: () => void }) {
+  useDocumentChanges(editor, 300);
+  const { words } = wordCount(editor.getJSON());
+  return (
+    <Button className="docs-word-pill" variant="secondary" onClick={open}>
+      {words} {words === 1 ? "word" : "words"}
+    </Button>
+  );
+}
+const COUNT_SCOPES = [
+  { value: "document", label: "Whole document" },
+  { value: "selection", label: "Selected text" },
+];
 export function CountPopover({
   editor,
   close,
@@ -142,6 +154,7 @@ export function CountPopover({
   pinned: boolean;
   setPinned: (value: boolean) => void;
 }) {
+  useDocumentChanges(editor, 300);
   const outside = useRef(false);
   const [scope, setScope] = useState(editor.state.selection.empty ? "document" : "selection");
   let stats: ReturnType<typeof wordCount>;
@@ -178,22 +191,20 @@ export function CountPopover({
       >
         <DialogTitle>Word count</DialogTitle>
         <DialogDescription>Statistics for the document or selected text.</DialogDescription>
-        <select
-          aria-label="Count scope"
-          value={scope}
-          onChange={(event) => setScope(event.target.value)}
-        >
-          <option value="document">Document</option>
-          <option value="selection" disabled={editor.state.selection.empty}>
-            Selection
-          </option>
-        </select>
+        {!editor.state.selection.empty && (
+          <DocsSelect
+            label="Count scope"
+            value={scope}
+            options={COUNT_SCOPES}
+            change={(value) => setScope(value as typeof scope)}
+          />
+        )}
         <dl className="docs-statistics">
           <dt>Words</dt>
           <dd>{stats.words}</dd>
           <dt>Characters</dt>
           <dd>{stats.characters}</dd>
-          <dt>Without spaces</dt>
+          <dt>Characters without spaces</dt>
           <dd>{stats.charactersWithoutSpaces}</dd>
           <dt>Reading time</dt>
           <dd>{Math.ceil(stats.readingTimeMinutes)} min</dd>

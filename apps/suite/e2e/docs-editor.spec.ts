@@ -56,9 +56,8 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await mkdir("e2e/screenshots", { recursive: true });
   const suffix = testInfo.project.name;
   await page.goto("/docs");
-  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
   // The demo account already has documents, so the list rather than the empty state shows.
-  await expect(page.getByRole("heading", { name: "All documents", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
   await audit(page);
   await page
     .getByRole("link", { name: "New document", exact: true })
@@ -94,7 +93,8 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   // Click the paragraph itself: the editor reads a keyboard-moved caret from the
   // asynchronous selectionchange event, which can land after the toolbar acts.
   await body.getByText("A clear plan for the launch.", { exact: true }).click();
-  await page.getByRole("combobox", { name: "Block type", exact: true }).selectOption("h1");
+  await page.getByRole("combobox", { name: "Block type", exact: true }).click();
+  await page.getByRole("option", { name: "Heading 1", exact: true }).click();
   await expect(body.locator("h1")).toHaveText("A clear plan for the launch.");
   // TipTap returns focus on the next animation frame; a key pressed before it lands
   // would be undone when the editor re-applies its stored selection.
@@ -141,10 +141,10 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await audit(page);
   await page.screenshot({ path: `e2e/screenshots/docs-list-${suffix}.png`, fullPage: true });
   await page.getByRole("button", { name: "Actions for Editor test plan", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
-  const deleting = page.getByRole("alertdialog", { name: "Move this document to trash?" });
-  await deleting.getByRole("button", { name: "Move to trash", exact: true }).click();
-  await expect(page.getByText("Moved to trash", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “Editor test plan”", { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toHaveCount(0, {
     timeout: 15_000,
   });
@@ -203,7 +203,7 @@ test("find replaces atomically and recovers failed offline writes across an offl
   await body.press("Control+End");
   await body.pressSequentially(" safely offline");
   await expect(
-    page.getByRole("status").filter({ hasText: "Offline — saved on this device" }),
+    page.getByRole("status").filter({ hasText: "Offline. Saved on this device" }),
   ).toBeVisible();
   const stillRemote = await podDocument(page);
   expect(stillRemote.body).not.toContain("safely offline");

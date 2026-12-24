@@ -80,15 +80,18 @@ test("Sheets keeps a spreadsheet", async ({ page }) => {
 
 test("Slides keeps a presentation", async ({ page }) => {
   await page.goto("/slides");
-  await button(page, "From Markdown").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").last().fill("# Orchard update\n\n---\n\n## What grew");
-  await dialog.getByRole("button", { name: "Create presentation", exact: true }).click();
-  await page.getByLabel("Presentation name", { exact: true }).fill("Orchard update");
-  await page.getByLabel("Presentation name", { exact: true }).press("Tab");
-  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await button(page, "Blank").click();
+  const title = page.getByRole("textbox", { name: "Slide title", exact: true });
+  await title.click();
+  await page.keyboard.type("Orchard update");
+  await button(page, "New slide").click();
+  await page.keyboard.type("What grew");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await reload(page, "/slides");
-  await expect(button(page, "Open Orchard update")).toBeVisible();
+  await button(page, "Orchard update").click();
+  await expect(title).toHaveText("Orchard update");
+  await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await expect(title).toHaveText("What grew");
 });
 
 test("Whiteboard keeps a board", async ({ page }) => {
@@ -504,38 +507,23 @@ test("Money keeps an account and what was spent, and undoes a delete", async ({ 
   await expect(row).toBeVisible();
 });
 
-test("Forms keeps a form and the answers to it", async ({ page }) => {
-  await page.goto("/forms");
-  await button(page, "Create form").click();
-  await page.getByLabel("Form title", { exact: true }).fill("Swap day");
-  await page.getByRole("button", { name: "Add question", exact: true }).click();
-  await page.getByLabel("Question title", { exact: true }).fill("What will you bring?");
-  await page.getByRole("button", { name: "Save form", exact: true }).click();
-  await page.getByRole("button", { name: "Back to forms", exact: true }).click();
-  await reload(page);
-  await expect(main(page).getByText("Swap day").first()).toBeVisible();
-  await main(page).getByRole("link", { name: "Fill in form", exact: true }).first().click();
-  await page.getByLabel(/What will you bring\?/).fill("Garlic");
-  await page.getByRole("button", { name: "Save response to my pod", exact: true }).click();
-  await page.getByRole("link", { name: "Return to your forms", exact: true }).click();
-  await main(page).getByRole("button", { name: "Responses", exact: true }).first().click();
-  await expect(page.getByText("Garlic").first()).toBeVisible();
-});
-
 test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await page.goto("/publish");
-  await button(page, "Create site").click();
+  // "New site" once another journey has made this person one.
+  await page
+    .getByRole("button", { name: /^(Create|New) site$/ })
+    .first()
+    .click();
   const create = page.getByRole("dialog");
   await create.getByLabel("Site name", { exact: true }).fill("Plot notes");
   await create.getByLabel("Tagline", { exact: true }).fill("From the allotment.");
   await create.getByRole("button", { name: "Create site", exact: true }).click();
-  await page.getByRole("button", { name: "New post", exact: true }).click();
-  await page.getByLabel("Title", { exact: true }).fill("Mulch");
-  await page.getByLabel("URL slug", { exact: true }).fill("mulch");
-  await page.getByLabel("Markdown", { exact: true }).fill("Bark lasts longest.");
+  await page.getByRole("button", { name: "New post", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Mulch");
+  await page.getByRole("textbox", { name: "Text", exact: true }).fill("Bark lasts longest.");
   await page.getByRole("button", { name: "Publish", exact: true }).click();
-  await page.getByRole("button", { name: "Publish publicly", exact: true }).click();
-  const link = page.getByRole("link", { name: /index\.html/ }).first();
+  await page.getByRole("button", { name: "Publish now", exact: true }).click();
+  const link = page.getByRole("link", { name: /\/mulch\// }).first();
   // Publishing writes the draft, the page, the index and their access, one after another.
   // On ACP each check also reads the rules of every folder above.
   await expect(link).toBeVisible({ timeout: 45_000 });

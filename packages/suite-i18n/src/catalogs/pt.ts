@@ -107,6 +107,8 @@ export const pt = {
     noMore: "Não há mais contactos. Introduza um ID de conta para adicionar alguém.",
     enter: "Introduza um nome, e-mail ou ID de conta",
     noEmail: "Não foi encontrada uma conta para este e-mail. Cole o ID de conta",
+    chooseContact:
+      "Vários dos seus contactos têm este e-mail. Escolha na lista a pessoa pretendida",
     invalid: "Introduza um ID de conta que comece por http:// ou https://",
     saved: "Sem ligação. A mostrar cópias guardadas",
     signIn: "Voltar a iniciar sessão",

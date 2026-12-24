@@ -1,0 +1,513 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import type { Deck, Slide } from "@jeswr/solid-slides";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+  IconButton,
+  Input,
+  Label,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RadioGroup,
+  RadioGroupItem,
+  Separator,
+} from "@jeswr/suite-ui";
+import { type Editor, useEditorState } from "@tiptap/react";
+import {
+  Bold,
+  ChevronDown,
+  ImagePlus,
+  Italic,
+  LayoutTemplate,
+  Link2,
+  List,
+  ListOrdered,
+  type LucideIcon,
+  MoreHorizontal,
+  Palette,
+  Plus,
+  Redo2,
+  Strikethrough,
+  Undo2,
+} from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
+import {
+  linkAddress,
+  setLink,
+  setTextStyle,
+  TEXT_STYLES,
+  type TextStyle,
+  textStyle,
+} from "../lib/text/formatting";
+import type { SlideActions } from "./filmstrip";
+import { shortcutKeys } from "./shortcut-keys";
+import { LayoutChoices, ThemeChoices } from "./slide-choices";
+
+/** Pressing a toolbar button leaves the cursor where it is in the text. */
+const keepCursor = (event: { preventDefault: () => void }) => event.preventDefault();
+
+function Tool({
+  label,
+  icon: Icon,
+  keys,
+  active,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  icon: LucideIcon;
+  keys?: string;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <IconButton
+      label={keys ? `${label} (${shortcutKeys(keys)})` : label}
+      variant="ghost"
+      size="icon-sm"
+      {...(active === undefined ? {} : { "aria-pressed": active })}
+      disabled={!!disabled}
+      onMouseDown={keepCursor}
+      onClick={onClick}
+    >
+      <Icon aria-hidden="true" size={18} />
+    </IconButton>
+  );
+}
+function Choices({
+  label,
+  icon: Icon,
+  disabled,
+  open,
+  setOpen,
+  children,
+  compact,
+}: {
+  label: string;
+  icon: LucideIcon;
+  disabled?: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  children: ReactNode;
+  compact?: boolean;
+}) {
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm" className="sld-tool" disabled={!!disabled}>
+          {compact ? <span className="sr-only">{label}</span> : null}
+          <Icon aria-hidden="true" size={18} />
+          {compact ? null : <span className="sld-tool-label">{label}</span>}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="sld-popover" aria-label={label}>
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+function LinkForm({ editor, done }: { editor: Editor; done: () => void }) {
+  const id = useId();
+  const [value, setValue] = useState(() => String(editor.getAttributes("link").href ?? ""));
+  const [wrong, setWrong] = useState(false);
+  const linked = editor.isActive("link");
+  return (
+    <form
+      className="sld-link-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const address = linkAddress(value);
+        if (!address) {
+          setWrong(true);
+          return;
+        }
+        setLink(editor, address, value.trim());
+        done();
+      }}
+    >
+      <Label htmlFor={id}>Link to</Label>
+      <Input
+        id={id}
+        autoFocus
+        inputMode="url"
+        placeholder="example.org"
+        value={value}
+        aria-invalid={wrong || undefined}
+        aria-describedby={wrong ? `${id}-wrong` : undefined}
+        onChange={(event) => {
+          setValue(event.target.value);
+          setWrong(false);
+        }}
+      />
+      {wrong && (
+        <p id={`${id}-wrong`} role="alert">
+          Enter a web address or an email address.
+        </p>
+      )}
+      <div>
+        {linked && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              editor.chain().focus().extendMarkRange("link").unsetLink().run();
+              done();
+            }}
+          >
+            Remove link
+          </Button>
+        )}
+        <Button type="submit" size="sm">
+          {linked ? "Change link" : "Add link"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+const NOTHING = {
+  style: "paragraph" as TextStyle,
+  bold: false,
+  italic: false,
+  strike: false,
+  link: false,
+  bullets: false,
+  numbers: false,
+};
+function TextTools({
+  editor,
+  linking,
+  setLinking,
+}: {
+  editor: Editor | null;
+  linking: boolean;
+  setLinking: (open: boolean) => void;
+}) {
+  const state =
+    useEditorState({
+      editor,
+      selector: ({ editor }) =>
+        editor && !editor.isDestroyed
+          ? {
+              style: textStyle(editor),
+              bold: editor.isActive("bold"),
+              italic: editor.isActive("italic"),
+              strike: editor.isActive("strike"),
+              link: editor.isActive("link"),
+              bullets: editor.isActive("bulletList"),
+              numbers: editor.isActive("orderedList"),
+            }
+          : NOTHING,
+    }) ?? NOTHING;
+  const off = !editor;
+  const run =
+    (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () =>
+      editor && command(editor.chain().focus()).run();
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={off}>
+            <span className="sr-only">Text style: </span>
+            {TEXT_STYLES[state.style]}
+            <ChevronDown aria-hidden="true" size={14} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            editor?.commands.focus();
+          }}
+        >
+          <DropdownMenuRadioGroup
+            value={state.style}
+            onValueChange={(style) => editor && setTextStyle(editor, style as TextStyle)}
+          >
+            {Object.entries(TEXT_STYLES).map(([style, name]) => (
+              <DropdownMenuRadioItem key={style} value={style} data-sld-style={style}>
+                {name}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Tool
+        label="Bold"
+        keys="Ctrl B"
+        icon={Bold}
+        active={state.bold}
+        disabled={off}
+        onClick={run((chain) => chain.toggleBold())}
+      />
+      <Tool
+        label="Italic"
+        keys="Ctrl I"
+        icon={Italic}
+        active={state.italic}
+        disabled={off}
+        onClick={run((chain) => chain.toggleItalic())}
+      />
+      <Tool
+        label="Strikethrough"
+        keys="Ctrl Shift S"
+        icon={Strikethrough}
+        active={state.strike}
+        disabled={off}
+        onClick={run((chain) => chain.toggleStrike())}
+      />
+      <Popover open={linking && !off} onOpenChange={setLinking}>
+        <PopoverTrigger asChild>
+          <IconButton
+            label={`Link (${shortcutKeys("Ctrl K")})`}
+            variant="ghost"
+            size="icon-sm"
+            aria-pressed={state.link}
+            disabled={off}
+          >
+            <Link2 aria-hidden="true" size={18} />
+          </IconButton>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          aria-label="Link"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            editor?.commands.focus();
+          }}
+        >
+          {editor && <LinkForm editor={editor} done={() => setLinking(false)} />}
+        </PopoverContent>
+      </Popover>
+      <Tool
+        label="Bulleted list"
+        keys="Ctrl Shift 8"
+        icon={List}
+        active={state.bullets}
+        disabled={off}
+        onClick={run((chain) => chain.toggleBulletList())}
+      />
+      <Tool
+        label="Numbered list"
+        keys="Ctrl Shift 7"
+        icon={ListOrdered}
+        active={state.numbers}
+        disabled={off}
+        onClick={run((chain) => chain.toggleOrderedList())}
+      />
+    </>
+  );
+}
+
+export function EditorToolbar({
+  deck,
+  slide,
+  editor,
+  canUndo,
+  canRedo,
+  linking,
+  setLinking,
+  onStep,
+  onNewSlide,
+  onLayout,
+  onTheme,
+  onAspectRatio,
+  onUploadPicture,
+  onLinkPicture,
+  onMarkdown,
+  actions,
+}: {
+  deck: Deck;
+  slide: Slide | undefined;
+  editor: Editor | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  linking: boolean;
+  setLinking: (open: boolean) => void;
+  onStep: (direction: "undo" | "redo") => void;
+  onNewSlide: (layout?: Slide["layout"]) => void;
+  onLayout: (layout: Slide["layout"]) => void;
+  onTheme: (theme: Deck["theme"]) => void;
+  onAspectRatio: (ratio: Deck["aspectRatio"]) => void;
+  onUploadPicture: () => void;
+  onLinkPicture: () => void;
+  onMarkdown: () => void;
+  actions: SlideActions;
+}) {
+  const [open, setOpen] = useState<"new" | "layout" | "theme">();
+  const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
+    setOpen(next ? name : undefined);
+  const id = useId();
+  // A menu gives the focus back to its button before a dialog or file picker takes it.
+  const later = useRef<(() => void) | undefined>(undefined);
+  const afterMenu = () => {
+    const run = later.current;
+    later.current = undefined;
+    run?.();
+  };
+  return (
+    <div className="sld-toolbar" role="toolbar" aria-label="Editing">
+      <Tool
+        label="Undo"
+        keys="Ctrl Z"
+        icon={Undo2}
+        disabled={!canUndo}
+        onClick={() => onStep("undo")}
+      />
+      <Tool
+        label="Redo"
+        keys="Ctrl Shift Z"
+        icon={Redo2}
+        disabled={!canRedo}
+        onClick={() => onStep("redo")}
+      />
+      <Separator orientation="vertical" className="sld-divide" />
+      <div className="sld-split">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="sld-tool"
+          aria-label="New slide"
+          onClick={() => onNewSlide()}
+        >
+          <Plus aria-hidden="true" size={18} />
+          <span className="sld-tool-label">New slide</span>
+        </Button>
+        <Choices
+          label="New slide with a layout"
+          icon={ChevronDown}
+          compact
+          open={open === "new"}
+          setOpen={toggle("new")}
+        >
+          <LayoutChoices
+            label="Layout for the new slide"
+            onChoose={(layout) => {
+              setOpen(undefined);
+              onNewSlide(layout);
+            }}
+          />
+        </Choices>
+      </div>
+      <Choices
+        label="Layout"
+        icon={LayoutTemplate}
+        disabled={!slide}
+        open={open === "layout"}
+        setOpen={toggle("layout")}
+      >
+        <LayoutChoices
+          label="Slide layout"
+          value={slide?.layout}
+          onChoose={(layout) => {
+            onLayout(layout);
+            setOpen(undefined);
+          }}
+        />
+      </Choices>
+      <Choices label="Theme" icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
+        <ThemeChoices value={deck.theme} onChoose={onTheme} />
+        <fieldset className="sld-ratio">
+          <legend>Slide shape</legend>
+          <RadioGroup
+            value={deck.aspectRatio}
+            onValueChange={(ratio) => onAspectRatio(ratio as Deck["aspectRatio"])}
+          >
+            {(["16:9", "4:3"] as const).map((ratio) => (
+              <div key={ratio}>
+                <RadioGroupItem id={`${id}-${ratio}`} value={ratio} />
+                <Label htmlFor={`${id}-${ratio}`}>
+                  {ratio === "16:9" ? "Widescreen (16:9)" : "Standard (4:3)"}
+                </Label>
+              </div>
+            ))}
+          </RadioGroup>
+        </fieldset>
+      </Choices>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="sm" className="sld-tool">
+            <ImagePlus aria-hidden="true" size={18} />
+            <span className="sld-tool-label">Picture</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
+          <DropdownMenuItem
+            onSelect={() => {
+              later.current = onUploadPicture;
+            }}
+          >
+            Upload from this device
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => {
+              later.current = onLinkPicture;
+            }}
+          >
+            Use a picture's web address
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Separator orientation="vertical" className="sld-divide" />
+      <TextTools editor={editor} linking={linking} setLinking={setLinking} />
+      <Separator orientation="vertical" className="sld-divide" />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton label="Slide options" variant="ghost" size="icon-sm" disabled={!slide}>
+            <MoreHorizontal aria-hidden="true" size={18} />
+          </IconButton>
+        </DropdownMenuTrigger>
+        {slide && (
+          <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
+            <DropdownMenuItem onSelect={() => actions.duplicate(slide.id)}>
+              Duplicate slide
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={slide.position === 0}
+              onSelect={() => actions.move(slide.id, slide.position - 1)}
+            >
+              Move earlier
+              <DropdownMenuShortcut>{shortcutKeys("Alt ↑")}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={slide.position === deck.slides.length - 1}
+              onSelect={() => actions.move(slide.id, slide.position + 1)}
+            >
+              Move later
+              <DropdownMenuShortcut>{shortcutKeys("Alt ↓")}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={slide.hidden ?? false}
+              onCheckedChange={(checked) => actions.skip(slide.id, checked === true)}
+            >
+              Skip when presenting
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                later.current = onMarkdown;
+              }}
+            >
+              Edit as Markdown
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(slide.id)}>
+              Delete slide
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        )}
+      </DropdownMenu>
+    </div>
+  );
+}

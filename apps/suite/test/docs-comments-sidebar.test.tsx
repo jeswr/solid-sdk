@@ -26,6 +26,7 @@ import {
   type MentionSearch,
 } from "../src/apps/docs/components/comments-sidebar";
 import { EditorMenubar } from "../src/apps/docs/components/editor-menubar";
+import { CommentButton } from "../src/apps/docs/components/editor-toolbar";
 import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { useDocumentComments } from "../src/apps/docs/hooks/use-document-comments";
@@ -55,6 +56,7 @@ function Harness({ target = editor }: { target?: Editor | null }) {
   return (
     <>
       <EditorContent editor={target} />
+      <CommentButton label="Add comment" run={comments.add} reason={comments.reason} />
       {comments.controls}
       {comments.sidebar}
     </>
@@ -165,11 +167,13 @@ it("creates, highlights and persists a comment on a read-only document; replies,
   const before = runtime.doc.store.clients.size;
   fireEvent.click(button("Add comment"));
   expect(screen.getByRole("complementary", { name: "Comments" })).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getByLabelText("Add comment"));
-  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: "Discuss" } });
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Add comment" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: "Discuss" },
+  });
   fireEvent.click(button("Comment"));
   await screen.findByText("Discuss");
-  expect(screen.queryByLabelText("Add comment")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Add comment" })).toBeNull();
   expect(editor.view.dom.querySelector(".docs-comment-anchor")?.textContent).toBe("word");
   expect(runtime.doc.store.clients.size).toBe(before);
   expect(button("Comments, 1 open")).toBeTruthy();
@@ -224,11 +228,11 @@ it("activates from highlights, follows edits, labels orphan threads, and support
   fireEvent.click(button("Comments, 1 open"));
   expect(document.activeElement).toBe(button("Comments, 1 open"));
   fireEvent.click(button("Add comment"));
-  fireEvent.keyDown(screen.getByLabelText("Add comment"), { key: "Escape" });
-  expect(screen.queryByLabelText("Add comment")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Add comment" }), { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Add comment" })).toBeNull();
   fireEvent.click(button("Add comment"));
   fireEvent.keyDown(screen.getByRole("heading", { name: "Comments" }), { key: "Escape" });
-  expect(screen.queryByLabelText("Add comment")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Add comment" })).toBeNull();
   await act(async () => editor.commands.deleteRange({ from: 8, to: 12 }));
   expect(screen.getByRole("region", { name: "Unanchored" }).textContent).toContain("word");
   fireEvent.click(button("word"));
@@ -267,17 +271,19 @@ it("explains unsaved, offline and empty selection actions; reports permission an
     .spyOn(DocumentCommentStore.prototype, "create")
     .mockRejectedValue(new ResourceWriteError(resource, 403));
   fireEvent.click(button("Add comment"));
-  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: "Discuss" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: "Discuss" },
+  });
   fireEvent.click(button("Comment"));
   expect((await screen.findByRole("alert")).textContent).toBe(
     "You don't have permission to comment on this document.",
   );
-  expect(screen.getByLabelText("Add comment")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Add comment" })).toBeTruthy();
   create.mockRestore();
   fireEvent.click(button("Comment"));
   await screen.findByText("Discuss");
   expect(screen.getByRole("alert").textContent).toContain("Comment saved");
-  expect(screen.queryByLabelText("Add comment")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Add comment" })).toBeNull();
   fireEvent.click(button("Add comment"));
   fireEvent.click(button("Cancel"));
   const binding = vi.spyOn(editor.state.doc, "textBetween").mockImplementationOnce(() => {
@@ -403,17 +409,23 @@ it("manages composer failure, submit, empty text, cancel and duplicate submissio
       cancel={cancel}
     />,
   );
-  fireEvent.submit(screen.getByLabelText("Add comment").closest("form") as HTMLElement);
+  fireEvent.submit(
+    screen.getByRole("textbox", { name: "Add comment" }).closest("form") as HTMLElement,
+  );
   expect(submit).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: " Text " } });
-  fireEvent.keyDown(screen.getByLabelText("Add comment"), { key: "a" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: " Text " },
+  });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Add comment" }), { key: "a" });
   fireEvent.click(button("Comment"));
   await waitFor(() => expect(submit).toHaveBeenCalledWith("Text"));
   expect(cancel).not.toHaveBeenCalled();
   view.rerender(
     <CommentComposer label="Add comment" reason="Reconnect" submit={submit} cancel={cancel} />,
   );
-  fireEvent.submit(screen.getByLabelText("Add comment").closest("form") as HTMLElement);
+  fireEvent.submit(
+    screen.getByRole("textbox", { name: "Add comment" }).closest("form") as HTMLElement,
+  );
   expect(submit).toHaveBeenCalledTimes(1);
   let finish!: (result: boolean) => void;
   submit.mockImplementationOnce(
@@ -426,8 +438,10 @@ it("manages composer failure, submit, empty text, cancel and duplicate submissio
     <CommentComposer label="Add comment" reason={undefined} submit={submit} cancel={cancel} />,
   );
   fireEvent.click(button("Comment"));
-  fireEvent.submit(screen.getByLabelText("Add comment").closest("form") as HTMLElement);
-  fireEvent.keyDown(screen.getByLabelText("Add comment"), { key: "Escape" });
+  fireEvent.submit(
+    screen.getByRole("textbox", { name: "Add comment" }).closest("form") as HTMLElement,
+  );
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Add comment" }), { key: "Escape" });
   expect(cancel).not.toHaveBeenCalled();
   await act(async () => finish(true));
   expect(cancel).toHaveBeenCalledOnce();
@@ -653,7 +667,7 @@ it("opens PeoplePicker on @ and submits the selected WebID exactly once", async 
       search={async () => [{ webId: bob, displayName: "Bob" }]}
     />,
   );
-  const composer = screen.getByLabelText("Add comment") as HTMLTextAreaElement;
+  const composer = screen.getByRole("textbox", { name: "Add comment" }) as HTMLTextAreaElement;
   fireEvent.change(composer, { target: { value: "Please review @" } });
   expect(document.activeElement).toBe(composer);
   expect(composer.value).toBe("Please review @");
@@ -800,7 +814,9 @@ it("marks new overlapping annotations in Yjs and conditionally refreshes edited 
   restoreCommentMarks(editor, [other]);
   const view = render(<Harness />);
   fireEvent.click(button("Add comment"));
-  fireEvent.change(screen.getByLabelText("Add comment"), { target: { value: "First" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Add comment" }), {
+    target: { value: "First" },
+  });
   fireEvent.click(button("Comment"));
   await screen.findByText("First");
   const own = (await store.list()).find(({ root }) => root.creator === webId)?.root;
@@ -862,4 +878,33 @@ it("does not truncate an annotation across a block that disallows comment marks"
   const previous = editor.getJSON();
   restoreCommentMarks(editor, [{ ...root, anchor: spanning }]);
   expect(editor.getJSON()).toEqual(previous);
+});
+
+it("puts the threads back in the order of the text once typing pauses", async () => {
+  const at = (from: number, to: number, url: string, text: string): CommentThread => {
+    editor.commands.setTextSelection({ from, to });
+    return {
+      root: { ...root, url, text, anchor: anchors.captureCommentAnchor(editor.state) },
+      replies: [],
+    };
+  };
+  const first = at(1, 7, "https://pod.example/docs/plan/comments/a.ttl", "About Before");
+  const last = at(13, 18, "https://pod.example/docs/plan/comments/b.ttl", "About after");
+  vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([last, first]);
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Comments, 2 open" }));
+  const order = () =>
+    screen.getAllByRole("article").map((article) => article.textContent?.match(/About \w+/)?.[0]);
+  expect(order()).toEqual(["About Before", "About after"]);
+  act(() => {
+    editor.commands.insertContentAt(1, "Now ");
+    editor.commands.insertContentAt(1, "And ");
+  });
+  await waitFor(() =>
+    expect(
+      [...editor.view.dom.querySelectorAll(".docs-comment-anchor")].map((e) => e.textContent),
+    ).toEqual(["Before", "after"]),
+  );
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 260)));
+  expect(order()).toEqual(["About Before", "About after"]);
 });

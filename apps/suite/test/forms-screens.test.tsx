@@ -1,0 +1,327 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { Toaster } from "@jeswr/suite-ui";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "../../../packages/suite-ui/node_modules/@testing-library/react";
+import { FormsProvider } from "../src/apps/forms/components/forms-context";
+import { FormsHome } from "../src/apps/forms/components/forms-home";
+import { ShareDialog } from "../src/apps/forms/components/share-dialog";
+import { openForms } from "../src/apps/forms/lib/data/open-store";
+import * as storeModule from "../src/apps/forms/lib/data/store";
+import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
+import { asked, type FormModel } from "../src/apps/forms/lib/questions";
+import { buildForm } from "../src/apps/forms/lib/templates";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { SessionContext } from "../src/lib/session/shell-pod-session";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
+import { BOB, createWacPod } from "./forms-pod";
+
+const at = vi.hoisted(() => ({ query: "" }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(at.query),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+const contacts = vi.hoisted(() => vi.fn());
+vi.mock("@/shell/share/contacts", () => ({ readContacts: contacts }));
+beforeEach(() => {
+  at.query = "";
+  contacts.mockImplementation(async function* () {
+    yield [{ webId: BOB, displayName: "Bob Meadow" }, { displayName: "No account" }];
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.scrollIntoView ??= () => {};
+  vi.spyOn(dns, "lookup").mockResolvedValue([{ address: "93.184.215.14", family: 4 }] as never);
+  syncBuiltinESMExports();
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function setup() {
+  const wac = createWacPod();
+  await wac.ready;
+  const session = wac.session();
+  const library = await openForms(session);
+  const form = await library.store.create(
+    buildForm("https://x.example/new.ttl#form", { label: "Tea" }, [["text", "Name"]]),
+  );
+  const answer = async (name: string, words: string, sender?: string) => {
+    const url = `${answersFolder(form.model.shape)}${name}.ttl`;
+    const key = asked(form.model)[0]?.key as string;
+    const { body } = await storeModule.writeAnswer(
+      form.model as FormModel,
+      `${url}#it`,
+      { [key]: [words] },
+      sender,
+    );
+    await wac.pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+  };
+  return { ...wac, session, ...library, form, answer };
+}
+const show = (session: PodSession) =>
+  render(
+    <FormsProvider session={session}>
+      <FormsHome />
+      <Toaster />
+    </FormsProvider>,
+  );
+async function chooseDelete() {
+  const more = await screen.findByRole("button", { name: "More for Tea" });
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+}
+
+it("deletes a form nobody answered at once, and Undo brings it back open", async () => {
+  const { session, access, form, pod } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  show(session);
+  await screen.findByText("0 answers");
+  await chooseDelete();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getByText("Deleted “Tea”")).toBeTruthy();
+  await screen.findByRole("link", { name: "Tea" });
+  await screen.findByText("Open to anyone");
+  expect(pod.has(form.url)).toBe(true);
+  expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
+});
+
+it("finds out who could answer before deleting, and says when it couldn't", async () => {
+  for (const known of [true, false]) {
+    const { session, access, form } = await setup();
+    await access.open(form.model.shape, { kind: "anyone" });
+    const read = access.read;
+    const { useForms } = await import("../src/apps/forms/components/forms-context");
+    const { useDeleteForm } = await import("../src/apps/forms/components/use-delete-form");
+    const Remove = () => {
+      const { library } = useForms();
+      const { remove } = useDeleteForm(() => {});
+      if (library && !known)
+        library.access.read = async () => {
+          throw new Error("offline");
+        };
+      return library ? (
+        <button type="button" onClick={() => remove({ ...form, access: "unknown", answers: 0 })}>
+          Remove it
+        </button>
+      ) : null;
+    };
+    const page = render(
+      <FormsProvider session={session}>
+        <Remove />
+        <Toaster />
+      </FormsProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove it" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText(
+      known ? "“Tea” is back" : "The form is back. Check in Share who can answer it.",
+    );
+    expect((await read(form.model.shape)).status).toBe(known ? "open" : "closed");
+    page.unmount();
+  }
+});
+
+it("asks before deleting a form with answers, and says what is lost", async () => {
+  const { session, access, form, pod, answer } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("a", "Robin");
+  show(session);
+  await screen.findByText("1 answer");
+  await chooseDelete();
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("its 1 answer are deleted");
+  expect(pod.has(form.url)).toBe(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete form" }));
+  await screen.findByText("Deleted “Tea”");
+  expect(pod.has(form.url)).toBe(false);
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("says that a new form is not open yet", async () => {
+  const { session } = await setup();
+  show(session);
+  await screen.findByText("Not open yet");
+});
+
+it("names senders without vouching for them, and deletes several answers at once", async () => {
+  const { session, access, form, answer, store } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  for (const name of ["a", "b", "c"]) await answer(name, `Person ${name}`, BOB);
+  const query = (more: string) =>
+    `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}&view=answers${more}`;
+  at.query = query("");
+  const page = show(session);
+  await screen.findByRole("heading", { name: "3 answers" });
+  page.unmount();
+
+  at.query = query("&show=each");
+  const each = show(session);
+  await screen.findByText("Bob Meadow");
+  expect(screen.getByRole("article").textContent).toContain("This hasn't been checked.");
+  expect(screen.getByRole("article").textContent).toContain(BOB);
+  each.unmount();
+
+  at.query = query("&show=table");
+  show(session);
+  const table = await screen.findByRole("table");
+  // Names from contacts arrive after the answers.
+  await waitFor(() => expect(table.textContent).toContain("Bob Meadow"));
+  expect(table.textContent).not.toContain(BOB);
+  expect(table.textContent).toContain("(not checked)");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all answers on this page" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select answer 2" }));
+  await screen.findByText("2 selected");
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("Delete 2 answers?");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await screen.findByRole("heading", { name: "1 answer" });
+  expect(await store.count(form.model)).toBe(1);
+});
+
+it("never asks the address a sender gave for anything", async () => {
+  const { session, access, form, answer, store } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  const stranger = "https://stranger.example/profile#me";
+  await answer("a", "Robin", stranger);
+  const asking = vi.spyOn(session, "fetch");
+  const outside = vi.spyOn(session as { publicFetch: typeof fetch }, "publicFetch");
+  contacts.mockImplementation(async function* () {
+    yield [];
+    throw new Error("offline");
+  });
+  for (const view of ["each", "table"]) {
+    at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}&view=answers&show=${view}`;
+    const page = show(session);
+    await screen.findByText(stranger);
+    page.unmount();
+  }
+  expect(outside).not.toHaveBeenCalled();
+  expect(asking.mock.calls.map(([input]) => String(input)).join()).not.toContain("stranger");
+});
+
+it("pages through many answers, and explains when there are too many to list", async () => {
+  const { session, access, form, store } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}&view=answers`;
+  const answers = vi.spyOn(store, "answers").mockImplementation(async (_form, page = 0) => ({
+    answers: [
+      {
+        urls: [`u${page}`],
+        sent: undefined,
+        sender: undefined,
+        values: { [asked(form.model)[0]?.key as string]: [`Page ${page}`] },
+      },
+    ],
+    unreadable: [],
+    page,
+    pages: 2,
+    total: 501,
+  }));
+  show(session);
+  await screen.findByRole("heading", { name: "501 answers" });
+  fireEvent.click(screen.getByRole("button", { name: "Older page" }));
+  await screen.findByText("Page 1");
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "Newer page" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  answers.mockRejectedValue(new storeModule.TooManyAnswersError());
+  fireEvent.click(screen.getByRole("button", { name: "Check for new answers" }));
+  await screen.findByRole("heading", { name: "Too much was sent to this form to show it" });
+  expect(screen.getByRole("button", { name: "Close the form" })).toBeTruthy();
+});
+
+// The address was shown as if it were a person's name, and whoever has it could then answer.
+it("warns before opening a form to an account that can't be found, but not to a contact", async () => {
+  const { session, form, access } = await setup();
+  const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+  const ready = {
+    status: "ready",
+    session: { ...session, publicFetch },
+    extension: { status: "absent" } as never,
+    connectExtension: async () => {},
+  } as const;
+  const { useForms } = await import("../src/apps/forms/components/forms-context");
+  const Share = () => (useForms().library ? <ShareDialog form={form} close={vi.fn()} /> : null);
+  render(
+    <SessionContext.Provider value={ready}>
+      <FormsProvider session={session}>
+        <Share />
+      </FormsProvider>
+    </SessionContext.Provider>,
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: /^Only people I name/ }));
+  const picker = await screen.findByRole("combobox");
+  const enter = (webId: string) => {
+    fireEvent.change(picker, { target: { value: webId } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+  };
+  await waitFor(() => expect(contacts).toHaveBeenCalled());
+  await waitFor(() => {
+    enter(BOB);
+    expect(screen.getAllByText("Bob Meadow").length).toBeGreaterThan(0);
+  });
+  const typo = "https://people.example/sage/card#mee";
+  const named = () => screen.queryByRole("button", { name: "Open for answers" });
+  expect((named() as HTMLButtonElement).disabled).toBe(false);
+  enter(typo);
+  expect(await screen.findByText("Couldn't find an account at:")).toBeTruthy();
+  expect(named()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open anyway" }));
+  await screen.findByText("Open to 2 people");
+  expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
+  // Chosen already, so it isn't questioned again.
+  expect(screen.queryByText("Couldn't find an account at:")).toBeNull();
+});
+
+// Another app, Back and an account switch used to drop edits that couldn't be saved, unasked.
+it("asks before leaving Forms with changes it couldn't save", async () => {
+  const { session, form, store } = await setup();
+  let offline = false;
+  const send: typeof fetch = async (...request) => {
+    if (offline) throw new Error("offline");
+    return session.fetch(...request);
+  };
+  at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}`;
+  const page = show({ ...session, fetch: send });
+  const title = await screen.findByDisplayValue("Tea");
+  expect(leavingNeedsWarning()).toBe(false);
+  offline = true;
+  fireEvent.change(title, { target: { value: "Tea and cake" } });
+  // Leaving sends what is still waiting, so that alone is no reason to ask.
+  expect(leavingNeedsWarning()).toBe(false);
+  await screen.findByText(/aren't saved yet/, {}, { timeout: 5000 });
+  expect(leavingNeedsWarning()).toBe(true);
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+  await screen.findByText("Saved");
+  expect(leavingNeedsWarning()).toBe(false);
+  page.unmount();
+});

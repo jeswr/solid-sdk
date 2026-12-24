@@ -54,14 +54,13 @@ export function FileMenu({
               versionReason={versionReason}
             />
           )}
-          <DropdownMenuItem disabled>Details — Coming soon</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={choose(remove)}
             disabled={draft || readOnly}
             variant="destructive"
           >
-            Move to trash
+            Delete
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={choose(shortcuts)}>Keyboard shortcuts</DropdownMenuItem>
         </>

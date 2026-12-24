@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -17,11 +18,8 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   EditableText,
+  IconButton,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -29,7 +27,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { ArrowLeft, ChevronDown, Table2 } from "lucide-react";
+import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -39,8 +37,10 @@ import { SaveTemplateDialog } from "@/components/templates/save-template-dialog"
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame } from "@/shell/app-frame";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
+import { useMedia } from "../hooks/use-media";
 import { useWorkbook } from "../hooks/use-workbook";
 import type { SaveStatus } from "../lib/autosave";
 import {
@@ -53,21 +53,25 @@ import {
 } from "../lib/contract";
 import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
+import { nameButtons } from "../lib/engine/names";
+import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
-import { sharedWorkbookFiles } from "../lib/workbook/layout";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
-import { WorkbookComments } from "./cell-comments";
+import { type CommentActions, WorkbookComments } from "./cell-comments";
+import type { ChartActions } from "./chart-workspace";
 import { ShareWorkbook } from "./share-workbook";
-import { DataMenus } from "./sheet-data-menus";
-import { workbookHref } from "./sheets-sidebar";
+import { DataMenus, type MenuEntry } from "./sheet-data-menus";
+import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
   SheetsAccessNotice,
   SheetsLoadError,
+  type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
+import { trashWithUndo } from "./trash-actions";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
 import "@univerjs/preset-sheets-find-replace/lib/index.css";
@@ -95,12 +99,15 @@ const statusText: Record<SaveStatus, string> = {
   saved: "Saved to your pod",
   saving: "Saving…",
   unsaved: "Unsaved changes",
-  offline: "Offline — changes will save when you reconnect",
+  offline: "Offline. Changes will save when you reconnect",
   conflict: "Unsaved changes",
   error: "Couldn't save",
 };
 
 export { SheetNotFound } from "./sheets-states";
+
+/** Too narrow for the menu bar, or for a panel beside the grid without being asked. */
+const NARROW = "(max-width: 1023px)";
 
 /** Whether a key would change a cell, rather than move around or reach the browser. */
 function editsCell({ key, ctrlKey, metaKey }: KeyboardEvent): boolean {
@@ -114,11 +121,22 @@ function applyLock(engine: SheetEngine, readOnly: boolean, locked: boolean) {
   else engine.setReadOnly(readOnly);
 }
 
+/** What opening the edit log found. */
+interface LogAccess {
+  /** The owner's pod refused the first write. */
+  refused: boolean;
+  /** Edits from an earlier visit that it refused too. */
+  unsent: boolean;
+  /** Someone else's workbook that has no log until it is saved. */
+  unlogged: boolean;
+}
+
 function Grid({
   container,
   snapshot,
   revision,
   onChange,
+  onFollow,
   onSaved,
   engineRef,
   onReady,
@@ -129,17 +147,21 @@ function Grid({
   offlineCopy,
   onMounted,
   onStale,
+  onStored,
+  onAccess,
 }: {
   container: string;
   snapshot: Snapshot;
   revision: string;
   onChange: (read: () => Snapshot) => void;
+  /** How to read what the grid shows, before anything here has changed it. */
+  onFollow: (read: () => Snapshot) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
   onReady: (engine: SheetEngine | null) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
-  /** False for an account read: only the index and snapshot are granted, not the cell log. */
+  /** False when the edit log can't be used: unsaved edits kept after losing access. */
   collaborative: boolean;
   /** A UI-only editing lock (version history). It never changes collaboration access. */
   locked: boolean;
@@ -151,8 +173,12 @@ function Grid({
   onMounted: (instanceId: string | undefined, logged: boolean) => void;
   /** This grid's collaboration was retired: the workbook was restored or deleted elsewhere. */
   onStale: () => void;
+  /** The workbook file changed on the pod; `revision` identifies the new one. */
+  onStored: (revision: string) => void;
+  onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  useEffect(() => (host.current ? nameButtons(host.current).dispose : undefined), []);
   const service = useWorkbookService();
   const latestSnapshot = useRef({ snapshot, revision });
   latestSnapshot.current = { snapshot, revision };
@@ -225,6 +251,7 @@ function Grid({
     setSkippedUpdates(0);
     heldRef.current = false;
     setHeld(false);
+    let unsubscribeStored: (() => void) | undefined;
     let unsubscribeStale: (() => void) | undefined;
     let unsubscribeSkipped: (() => void) | undefined;
     void (async () => {
@@ -236,7 +263,15 @@ function Grid({
           ? await service.collaborate?.(container, latestSnapshot.current.snapshot, viewer)
           : undefined;
       // A superseded mount that resolves late must not overwrite the live mount's value.
-      if (live) builtReadOnly.current = collaboration ? viewer : undefined;
+      const unlogged = collaborative && !viewer && !stored.current && !collaboration;
+      if (live) {
+        builtReadOnly.current = collaboration ? viewer || collaboration.readOnly : undefined;
+        onAccess({
+          refused: !viewer && collaboration?.readOnly === true,
+          unsent: collaboration?.unsent === true,
+          unlogged,
+        });
+      }
       // Write arrived while the viewer's collaboration was opening.
       if (live && viewer && collaboration && !access.current) {
         builtReadOnly.current = undefined;
@@ -246,7 +281,8 @@ function Grid({
         await collaboration?.destroy();
         return;
       }
-      setLocalMirrorUnavailable(collaboration?.localMirrorUnavailable === true);
+      // Without a log, edits have no copy on this device either.
+      setLocalMirrorUnavailable(unlogged || collaboration?.localMirrorUnavailable === true);
       const skipped = collaboration?.skippedUpdates ?? 0;
       setSkippedUpdates(skipped);
       if (skipped > 0 && !access.current) {
@@ -258,6 +294,7 @@ function Grid({
         latestSnapshot.current.snapshot.id as string | undefined,
         collaboration !== undefined,
       );
+      unsubscribeStored = collaboration?.onStored?.(onStored);
       unsubscribeStale = collaboration?.onRetired?.(() => {
         if (live) staleRef.current();
       });
@@ -293,8 +330,9 @@ function Grid({
       unsubscribeSaved = onSaved((data, savedRevision) =>
         active.setWorkbookRevision?.(savedRevision, data),
       );
-      unsubscribe = engine.onChange(() => {
-        if (!viewOnly.current) onChange(() => active.snapshot());
+      onFollow(() => active.snapshot());
+      unsubscribe = engine.onChange((origin) => {
+        if (!viewOnly.current && origin !== "elsewhere") onChange(() => active.snapshot());
       });
       if (process.env.NEXT_PUBLIC_DEV_FIXTURES === "1") window.__sheetsEngine = engine;
       setReady(true);
@@ -307,6 +345,7 @@ function Grid({
       unsubscribe?.();
       unsubscribeSaved?.();
       unsubscribeStale?.();
+      unsubscribeStored?.();
       unsubscribeSkipped?.();
       if (window.__sheetsEngine === engine) delete window.__sheetsEngine;
       engineRef.current = null;
@@ -314,11 +353,24 @@ function Grid({
       engine?.dispose();
       void collaboration?.destroy().catch(() => {});
     };
-  }, [container, service, engineRef, onChange, onSaved, onReady, attempt, collaborative]);
+  }, [
+    container,
+    service,
+    engineRef,
+    onChange,
+    onSaved,
+    onReady,
+    onFollow,
+    onStored,
+    onAccess,
+    attempt,
+    collaborative,
+  ]);
   return (
     <section
       className="sht-grid-region"
       data-undo-scope="native"
+      data-editable={ready && !preparing && !(readOnly || locked || held)}
       aria-label="Spreadsheet grid"
       aria-describedby="sht-grid-note"
     >
@@ -384,8 +436,23 @@ export function SheetEditor({ container }: { container: string }) {
   const input = useRef<HTMLInputElement>(null);
   const excelInput = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<
-    "import" | "delete" | "share" | "template" | "fromTemplate" | "history" | "name-version"
+    "import" | "share" | "template" | "fromTemplate" | "history" | "name-version" | "account"
   >();
+  // One side panel at a time: the grid keeps most of the window.
+  const [panel, setPanel] = useState<"comments" | "charts">();
+  const [commentTools, setCommentTools] = useState<HTMLElement | null>(null);
+  const comments = useRef<CommentActions>(null);
+  const charts = useRef<ChartActions>(null);
+  const chartsToggle = useRef<HTMLButtonElement>(null);
+  const narrow = useMedia(NARROW);
+  const phone = useMedia("(max-width: 639px)");
+  // Charts a workbook already has are shown when it opens, where there is room beside the grid.
+  const chartsOffered = useRef(false);
+  const offerCharts = useCallback((count: number) => {
+    if (count === 0 || chartsOffered.current) return;
+    chartsOffered.current = true;
+    if (!globalThis.matchMedia?.(NARROW).matches) setPanel((open) => open ?? "charts");
+  }, []);
   const [mode, setMode] = useState<"new-sheet" | "replace-active">("new-sheet");
   const [csvFile, setCsvFile] = useState<File>();
   const [importError, setImportError] = useState<string>();
@@ -395,6 +462,20 @@ export function SheetEditor({ container }: { container: string }) {
   const mountedId = useRef<string | undefined>(undefined);
   const mountedLog = useRef(false);
   const [storedId, setStoredId] = useState<string>();
+  // Edits from an earlier visit are on screen, and this workbook no longer takes them.
+  const [unsent, setUnsent] = useState(false);
+  const refuse = useRef(state.refuse);
+  refuse.current = state.refuse;
+  // Someone else's workbook that has no edit log yet, by the version it was opened at.
+  const savedAs = state.version?.snapshotEtag;
+  const revision = useRef(savedAs);
+  revision.current = savedAs;
+  const [unlogged, setUnlogged] = useState<string>();
+  const onAccess = useCallback((found: LogAccess) => {
+    setUnsent(found.unsent);
+    setUnlogged(found.unlogged ? revision.current : undefined);
+    if (found.refused) refuse.current();
+  }, []);
   const history = useMemo(
     () => (state.workbook?.container === container ? service.versions?.(container) : undefined),
     [service, container, state.workbook?.container],
@@ -410,6 +491,14 @@ export function SheetEditor({ container }: { container: string }) {
     }
   }, [returnConflictFocus, busy, state.status]);
   const title = state.metadata?.title ?? "Untitled spreadsheet";
+  const loadedTitle = state.metadata?.title;
+  useEffect(() => {
+    if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
+  }, [loadedTitle]);
+  const account = service.webId;
+  useEffect(() => {
+    if (state.shared && account && loadedTitle) rememberWorkbook(account, container, loadedTitle);
+  }, [state.shared, account, container, loadedTitle]);
   const action = async (work: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -453,15 +542,15 @@ export function SheetEditor({ container }: { container: string }) {
   // The grid's collaboration was retired by a restore (or delete) from another client.
   // With nothing unsaved, reload and remount onto the new instance. With unsaved edits,
   // keep them: their save conflicts and the conflict dialog lets the user choose.
-  const statusRef = useRef(state.status);
-  statusRef.current = state.status;
+  const unsavedRef = useRef(state.isUnsaved);
+  unsavedRef.current = state.isUnsaved;
   const reloadRef = useRef(state.reload);
   reloadRef.current = state.reload;
   // The grid stays locked while it reloads: a cell typed meanwhile would be scheduled on
   // the retired log and then dropped by the reload's reset (sst-yb8x D2).
   const [refreshing, setRefreshing] = useState(false);
   const onStale = useCallback(() => {
-    if (statusRef.current !== "saved") return;
+    if (unsavedRef.current()) return;
     setRefreshing(true);
     void reloadRef
       .current()
@@ -476,12 +565,42 @@ export function SheetEditor({ container }: { container: string }) {
     mountedId.current = id;
     mountedLog.current = logged;
   }, []);
+  // Show someone else's sizes, sheets and formats once nothing here is half done.
+  const { behind, catchUp } = state;
+  useEffect(() => {
+    if (!behind || state.status !== "saved" || !chartEngine?.adopt) return;
+    const show = () => {
+      if (chartEngine.isEditing?.()) return;
+      catchUpRef.current((snapshot, revision) => {
+        chartEngine.adopt?.(snapshot, revision);
+        return chartEngine.snapshot();
+      });
+      setChartRevision((value) => value + 1);
+    };
+    show();
+    const timer = setInterval(show, 1000);
+    return () => clearInterval(timer);
+  }, [behind, state.status, chartEngine]);
+  // The first save here gave it a log. Open the grid on that log before anything more is typed:
+  // someone else's grid would take the log's cells over a later save that is not in it.
+  useEffect(() => {
+    if (!state.shared || !unlogged || savedAs === unlogged || state.status !== "saved") return;
+    const reopen = () => {
+      if (engine.current?.isEditing?.()) return;
+      setUnlogged(undefined);
+      setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
+    };
+    reopen();
+    const timer = setInterval(reopen, 1000);
+    return () => clearInterval(timer);
+  }, [unlogged, savedAs, state.shared, state.status, container]);
+  const catchUpRef = useRef(catchUp);
+  catchUpRef.current = catchUp;
   const conflicted = state.status === "conflict" && !state.readOnly;
   useEffect(() => {
     if (!conflicted) return;
     let live = true;
-    void service
-      .open(container)
+    void (service.latest ?? service.open)(container)
       .then((latest) => live && setStoredId(latest.snapshot.id as string | undefined))
       .catch(() => {});
     return () => {
@@ -594,32 +713,137 @@ export function SheetEditor({ container }: { container: string }) {
     }
   };
   if (state.error instanceof WorkbookNotFoundError && state.error.reason === "missing")
-    return <SheetNotFound />;
+    return (
+      <AppFrame app="sheets" sidebar={<SheetsSidebar />}>
+        <SheetNotFound />
+      </AppFrame>
+    );
   if (state.error)
     return (
-      <SheetsLoadError
-        onRetry={state.retryOpen}
-        offline={offline}
-        category={workbookLoadCategory(state.error, offline)}
-        message={
-          state.error instanceof WorkbookLinkError
-            ? state.error.message
-            : state.error instanceof WorkbookNotFoundError
-              ? "Couldn't open this spreadsheet because your account doesn't have access to it. Ask its owner to share it with you, then retry."
-              : "Couldn't open this spreadsheet. Check your connection and try again."
-        }
-      >
-        {state.error instanceof PrivateWorkbookError &&
-          state.error.reason === "private" &&
-          state.openWithAccount && (
-            <OpenWithAccount
-              url={sharedWorkbookFiles(container)}
-              kind="spreadsheet"
-              open={state.openWithAccount}
-            />
-          )}
-      </SheetsLoadError>
+      <AppFrame app="sheets" sidebar={<SheetsSidebar />}>
+        <SheetsLoadError
+          onRetry={state.retryOpen}
+          offline={offline}
+          category={workbookLoadCategory(state.error, offline)}
+          message={
+            state.error instanceof WorkbookLinkError
+              ? state.error.message
+              : state.error instanceof WorkbookNotFoundError
+                ? "Couldn't open this spreadsheet because your account doesn't have access to it. Ask its owner to share it with you, then retry."
+                : "Couldn't open this spreadsheet. Check your connection and try again."
+          }
+        >
+          {state.error instanceof PrivateWorkbookError &&
+            state.error.reason === "private" &&
+            state.openWithAccount && (
+              <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
+            )}
+        </SheetsLoadError>
+      </AppFrame>
     );
+  const saveCopy = (name: string, leaving = false) =>
+    action(async () => {
+      if (!engine.current) return;
+      const copy = await service.create({ title: name, snapshot: engine.current.snapshot() });
+      if (leaving) {
+        state.discard();
+        // The copy has them now.
+        if (state.shared && state.readOnly) await service.dropUnsent?.(container).catch(() => {});
+      }
+      router.push(workbookHref(copy.container));
+    });
+  const locked = state.readOnly || commentsLoading;
+  const file: MenuEntry[] = [
+    { label: "New spreadsheet", href: "/sheets/new" },
+    { label: "From template…", run: () => setDialog("fromTemplate") },
+    { label: "Make a copy", run: () => saveCopy(`${title} (copy)`) },
+    null,
+    { label: "Import CSV", run: () => setDialog("import"), disabled: locked },
+    {
+      label: "Import Excel sheets (.xlsx)",
+      run: () => excelInput.current?.click(),
+      disabled: locked,
+    },
+    { label: "Download as Excel (.xlsx)", run: downloadExcel },
+    { label: "Download current sheet as CSV", run: download },
+    { label: "Download all sheets as CSV (.zip)", run: downloadAllCsv },
+    null,
+    { label: "Version history", run: () => setDialog("history"), disabled: !history },
+    {
+      label: "Name current version",
+      run: () => setDialog("name-version"),
+      disabled: !history || state.readOnly || state.shared,
+    },
+    { label: "Save as template", run: () => setDialog("template"), disabled: !chartEngine },
+    null,
+    {
+      label: "Delete",
+      run: () =>
+        void action(async () => {
+          const book = { container, title };
+          if (await trashWithUndo(service, book, (restored) => router.push(workbookHref(restored))))
+            router.push("/sheets");
+          // Its edit log was closed, unless edits still had to be saved: open the grid on it again.
+          else if (!state.isUnsaved())
+            setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
+        }),
+      disabled: state.readOnly || state.shared,
+    },
+  ];
+  const view: MenuEntry[] = [
+    {
+      label: panel === "comments" ? "Hide comments" : "Show comments",
+      run: () => setPanel(panel === "comments" ? undefined : "comments"),
+      disabled: state.offlineCopy !== undefined,
+    },
+    {
+      label: panel === "charts" ? "Hide charts" : "Show charts",
+      run: () => setPanel(panel === "charts" ? undefined : "charts"),
+    },
+  ];
+  const insert: MenuEntry[] = [
+    {
+      label: "Chart",
+      after: true,
+      disabled: locked || viewingHistory,
+      run: () => {
+        setPanel("charts");
+        charts.current?.start();
+      },
+    },
+    {
+      label: "Comment",
+      after: true,
+      disabled: commentsLoading || state.offlineCopy !== undefined,
+      keys: "Ctrl+Alt+M",
+      run: () => comments.current?.start(),
+    },
+    {
+      label: "Link",
+      disabled: locked,
+      keys: "Ctrl+K",
+      inGrid: true,
+      run: () => engine.current?.editLink?.(),
+    },
+  ];
+  const viewOnly: ViewOnlyReason =
+    state.readOnly && (state.isUnsaved() || unsent)
+      ? state.openWithAccount
+        ? "unsent"
+        : "lost"
+      : !state.shared
+        ? "own"
+        : state.openWithAccount
+          ? "maybe-editor"
+          : "viewer";
+  const keeping = viewOnly === "lost" || viewOnly === "unsent";
+  const shareReason = sharingConnection.disabled
+    ? sharingConnection.reason
+    : state.shared
+      ? "Only the owner can change who has access"
+      : state.readOnly
+        ? "Your account can't change who has access"
+        : "Share this spreadsheet and all its sheets";
   return (
     <AppFrame
       app="sheets"
@@ -658,96 +882,51 @@ export function SheetEditor({ container }: { container: string }) {
       }
       actions={
         <div className="sht-actions">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button ref={fileTrigger} variant="ghost" disabled={!state.workbook || busy}>
-                File
-                <ChevronDown size={14} aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem asChild>
-                <Link href="/sheets/new">New spreadsheet</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={state.readOnly || commentsLoading}
-                onSelect={() => setDialog("import")}
-              >
-                Import CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={state.readOnly || commentsLoading}
-                onSelect={() => excelInput.current?.click()}
-              >
-                Import Excel sheets (.xlsx)
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setDialog("fromTemplate")}>
-                From template…
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!engine.current} onSelect={() => setDialog("template")}>
-                Save as template
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={download}>Download current sheet as CSV</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void downloadAllCsv()}>
-                Download all sheets as CSV (.zip)
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void downloadExcel()}>
-                Download as Excel (.xlsx)
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() =>
-                  void action(async () => {
-                    if (!engine.current) return;
-                    const copy = await service.create({
-                      title: `${title} (copy)`,
-                      snapshot: engine.current.snapshot(),
-                    });
-                    router.push(workbookHref(copy.container));
-                  })
-                }
-              >
-                Make a copy
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!history} onSelect={() => setDialog("history")}>
-                Version history
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!history || state.readOnly}
-                onSelect={() => setDialog("name-version")}
-              >
-                Name current version
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={state.readOnly} onSelect={() => setDialog("delete")}>
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
           <DataMenus
             engine={chartEngine}
-            locked={state.readOnly || commentsLoading || viewingHistory}
+            locked={locked || viewingHistory}
+            file={file}
+            view={view}
+            insert={insert}
+            compact={narrow}
+            fileDisabled={!state.workbook || busy}
+            fileTrigger={fileTrigger}
           />
+          <div className="sht-comment-slot" ref={setCommentTools} />
+          {!phone && (
+            <IconButton
+              ref={chartsToggle}
+              label={panel === "charts" ? "Hide charts" : "Show charts"}
+              variant="ghost"
+              aria-expanded={panel === "charts"}
+              onClick={() => setPanel(panel === "charts" ? undefined : "charts")}
+            >
+              <BarChart3 aria-hidden="true" />
+            </IconButton>
+          )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
                 {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable wrapper gives keyboard users the disabled control's tooltip */}
                 <span tabIndex={0}>
                   <Button
-                    disabled={!state.workbook || state.readOnly || sharingConnection.disabled}
+                    className="sht-share"
+                    disabled={
+                      !state.workbook ||
+                      state.readOnly ||
+                      state.shared ||
+                      sharingConnection.disabled
+                    }
                     variant="outline"
                     aria-haspopup="dialog"
                     onClick={() => setDialog("share")}
                   >
-                    Share
+                    <UserPlus aria-hidden="true" />
+                    <span>Share</span>
                   </Button>
                 </span>
               </TooltipTrigger>
-              <TooltipContent>
-                {sharingConnection.disabled
-                  ? sharingConnection.reason
-                  : state.readOnly
-                    ? "Ask the owner to change sharing"
-                    : "Share this spreadsheet and all its sheets"}
-              </TooltipContent>
+              <TooltipContent>{shareReason}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         </div>
@@ -804,14 +983,48 @@ export function SheetEditor({ container }: { container: string }) {
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
+          reason={viewOnly}
           offlineCopy={state.offlineCopy}
-        />
+        >
+          {viewOnly !== "own" && (
+            <div className="sht-access-actions">
+              {(viewOnly === "maybe-editor" || viewOnly === "unsent") && (
+                <Button size="sm" onClick={() => setDialog("account")}>
+                  Open with your account
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !chartEngine}
+                onClick={() =>
+                  void saveCopy(keeping ? `${title} (my copy)` : `${title} (copy)`, keeping)
+                }
+              >
+                {keeping ? "Keep my changes as a copy" : "Make a copy"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !chartEngine}
+                onClick={() => void downloadExcel()}
+              >
+                Download
+              </Button>
+            </div>
+          )}
+        </SheetsAccessNotice>
         <div className="sht-editor-content">
           {state.workbook && !state.offlineCopy && (
             <WorkbookComments
               container={container}
+              account={state.workbook.account === true}
               engine={chartEngine}
               onLoadingChange={setCommentsLoading}
+              toolbar={commentTools}
+              open={panel === "comments"}
+              onOpenChange={(open) => setPanel(open ? "comments" : undefined)}
+              actions={comments}
             />
           )}
           {state.workbook ? (
@@ -822,23 +1035,33 @@ export function SheetEditor({ container }: { container: string }) {
                 snapshot={state.workbook.snapshot}
                 revision={state.workbook.version.snapshotEtag}
                 onChange={state.scheduleSave}
+                onFollow={state.follow}
                 onSaved={state.onSaved}
                 engineRef={engine}
                 onReady={setChartEngine}
                 readOnly={state.readOnly}
-                collaborative={state.workbook.account !== true}
+                collaborative={!state.stranded}
                 locked={viewingHistory || refreshing}
                 preparing={commentsLoading && !state.readOnly && !state.offlineCopy}
                 offlineCopy={state.offlineCopy !== undefined}
                 onMounted={onMounted}
                 onStale={onStale}
+                onStored={state.refresh}
+                onAccess={onAccess}
               />
               <Suspense fallback={null}>
                 <ChartWorkspace
                   key={chartRevision}
                   engine={chartEngine}
                   snapshot={state.workbook.snapshot}
-                  readOnly={state.readOnly || commentsLoading || viewingHistory}
+                  readOnly={locked || viewingHistory}
+                  open={panel === "charts"}
+                  onClose={() => {
+                    setPanel(undefined);
+                    chartsToggle.current?.focus();
+                  }}
+                  onCount={offerCharts}
+                  actions={charts}
                 />
               </Suspense>
             </>
@@ -854,7 +1077,7 @@ export function SheetEditor({ container }: { container: string }) {
         <Suspense fallback={<p role="status">Loading version history…</p>}>
           <SheetVersionHistory
             history={history}
-            readOnly={state.readOnly}
+            readOnly={state.readOnly || state.shared}
             namingCurrent={dialog === "name-version"}
             close={() => setDialog(undefined)}
             prepare={async () => {
@@ -873,6 +1096,24 @@ export function SheetEditor({ container }: { container: string }) {
       {dialog === "share" && (
         <ShareWorkbook container={container} title={title} onClose={() => setDialog(undefined)} />
       )}
+      <Dialog
+        open={dialog === "account" && state.openWithAccount !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setDialog(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Open with your account</DialogTitle>
+            <DialogDescription>
+              You can edit this spreadsheet if its owner made you an editor.
+            </DialogDescription>
+          </DialogHeader>
+          {state.openWithAccount && (
+            <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={dialog === "import"}
         onOpenChange={(open) => {
@@ -950,41 +1191,6 @@ export function SheetEditor({ container }: { container: string }) {
           )}
         </DialogContent>
       </Dialog>
-      <AlertDialog
-        open={dialog === "delete"}
-        onOpenChange={(open) => {
-          if (!open && !busy) setDialog(undefined);
-        }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            fileTrigger.current?.focus();
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete spreadsheet?</AlertDialogTitle>
-            <AlertDialogDescription>This removes “{title}” from your pod.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy || state.readOnly}
-              onClick={(event) => {
-                event.preventDefault();
-                void action(async () => {
-                  await state.flush();
-                  await service.remove(container);
-                  pendingSaves.drop(container, service.webId);
-                  router.push("/sheets");
-                });
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <AlertDialog open={state.status === "conflict" && !state.readOnly}>
         <AlertDialogContent
           onOpenAutoFocus={(event) => {
@@ -1020,17 +1226,7 @@ export function SheetEditor({ container }: { container: string }) {
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() =>
-                void action(async () => {
-                  if (!engine.current) return;
-                  const copy = await service.create({
-                    title: `${title} (my copy)`,
-                    snapshot: engine.current.snapshot(),
-                  });
-                  state.discard();
-                  router.push(workbookHref(copy.container));
-                })
-              }
+              onClick={() => void saveCopy(`${title} (my copy)`, true)}
             >
               Save mine as a copy
             </Button>
@@ -1041,7 +1237,7 @@ export function SheetEditor({ container }: { container: string }) {
                   event.preventDefault();
                   void action(async () => {
                     // Forcing a save over a restore elsewhere would undo it for everyone.
-                    const latest = await service.open(container);
+                    const latest = await (service.latest ?? service.open)(container);
                     if (
                       mountedId.current !== undefined &&
                       latest.snapshot.id !== mountedId.current

@@ -1,146 +1,383 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { Button, Checkbox, EmptyState, ErrorState, Label, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { AppHeading } from "@/shell/app-frame";
+import { useEffect, useRef, useState } from "react";
+import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
+import type { Inputs } from "../lib/answers";
 import {
-  DemoSnapshotConflictError,
-  type FormResponse,
-  ResponsePrivacyError,
-  ResponseSaveUncertainError,
-} from "../lib/data/store";
-import { formUrl } from "../lib/form-url";
-import type { FormModel } from "../lib/runtime";
-import { useForms } from "../state/forms-context";
+  FillError,
+  type FillProblem,
+  isOwnForm,
+  type OpenedForm,
+  openForm,
+  sendAnswer,
+} from "../lib/data/fill";
+import { openForms } from "../lib/data/open-store";
+import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
+import { answersFolder, formDocument, formParam } from "../lib/form-url";
+import type { FormValues } from "../lib/questions";
 import { AnswerForm } from "./answer-form";
 
 export function FillView() {
   const shape = useSearchParams().get("form");
-  const { controller } = useForms();
-  let address: URL | undefined;
-  try {
-    if (shape) address = formUrl(shape);
-  } catch {
-    /* Refused below, before any store read. */
-  }
-  const valid = !!address;
-  const [form, setForm] = useState<FormModel>();
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState<FormResponse>();
-  const [saveError, setSaveError] = useState<string>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the read
-  useEffect(() => {
-    let live = true;
-    setForm(undefined);
-    setError(false);
-    setSaved(undefined);
-    setSaveError(undefined);
-    if (shape && valid)
-      void controller.store.loadForm(shape).then(
-        (result) => {
-          if (live) setForm(result);
-        },
-        () => {
-          if (live) setError(true);
-        },
-      );
-    return () => {
-      live = false;
-    };
-  }, [shape, valid, controller, attempt]);
+  const state = usePodSessionState();
+  // Someone with no account, or whose account can't be opened here, can still answer an open form.
+  if (state.status === "loading")
+    return <LoadingSkeleton preset="document" label="Opening form…" />;
+  const session = state.status === "ready" ? state.session : undefined;
   if (!shape)
     return (
       <EmptyState
+        headingLevel={2}
         title="This form link is incomplete"
-        body="Ask the author for a fill link that includes a form address."
-        secondaryAction={<Link href="/forms">Return to your forms</Link>}
+        body="Ask whoever sent it for the whole link."
       />
     );
-  if (!address)
+  try {
+    formDocument(shape);
+  } catch {
     return (
       <EmptyState
-        title="This form address isn't safe to open"
-        body="Ask the author for a complete HTTPS form link without a username or password."
-        secondaryAction={<Link href="/forms">Return to your forms</Link>}
+        headingLevel={2}
+        title="This link doesn't lead to a form"
+        body="Its address isn't one that is safe to open. Ask whoever sent it for a new link."
       />
     );
+  }
+  return <Fill key={`${session?.webId}\n${shape}`} shape={shape} session={session} />;
+}
+
+type Opened = OpenedForm & { closed: boolean };
+function Fill({ shape, session }: { shape: string; session: PodSession | undefined }) {
+  const [opened, setOpened] = useState<Opened>();
+  const [error, setError] = useState<FillError>();
+  const [attempt, setAttempt] = useState(0);
+  const [account, setAccount] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries the read
+  useEffect(() => {
+    let live = true;
+    setError(undefined);
+    const open = async () => {
+      const form = await openForm(shape, session, account);
+      // An author can always reach their own form, so whether it is open has to be asked.
+      const closed =
+        form.route === "own" && session
+          ? (await (await openForms(session)).access.read(shape)).status !== "open"
+          : false;
+      if (live) setOpened({ ...form, closed });
+    };
+    open().catch((cause) => {
+      if (live) setError(cause instanceof FillError ? cause : new FillError("unreachable"));
+    });
+    return () => {
+      live = false;
+    };
+  }, [shape, session, account, attempt]);
+  const title = opened?.model.label;
+  useEffect(() => {
+    if (title) document.title = `${title} · Solid Suite`;
+  }, [title]);
   if (error)
     return (
-      <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }}>
-        <p>The form may be private, unavailable or outside this demo. Ask its author for access.</p>
-      </ErrorState>
+      <Refused
+        problem={error}
+        shape={shape}
+        session={session}
+        retry={() => setAttempt((count) => count + 1)}
+        granted={() => setAccount(true)}
+      />
     );
-  if (!form) return <LoadingSkeleton preset="document" label="Opening form…" />;
-  if (saved)
+  if (!opened) return <LoadingSkeleton preset="document" label="Opening form…" />;
+  return <Answering shape={shape} session={session} opened={opened} />;
+}
+
+function signInLink(shape: string) {
+  return `/signin?next=${encodeURIComponent(`/forms/f?form=${encodeURIComponent(shape)}`)}`;
+}
+
+function Refused({
+  problem,
+  shape,
+  session,
+  retry,
+  granted,
+}: {
+  problem: FillError;
+  shape: string;
+  session: PodSession | undefined;
+  retry: () => void;
+  granted: () => void;
+}) {
+  const document = formDocument(shape);
+  const grant = sharedLinkGrant(session, document, problem);
+  switch (problem.problem) {
+    case "needs-account":
+      return (
+        <section className="fm-stack fm-card">
+          <h1>This form isn't open to everyone</h1>
+          {grant ? (
+            <>
+              <p>
+                It may be open to you. To find out, your account has to be used at the address
+                below. Whoever runs that storage will be able to tell it was you.
+              </p>
+              <OpenSharedLink
+                grant={grant}
+                addresses={[document, answersFolder(shape)]}
+                kind="form"
+                onGranted={granted}
+              />
+            </>
+          ) : session ? (
+            <p>Ask whoever sent it to open it to anyone with the link.</p>
+          ) : (
+            <>
+              <p>
+                It may be closed, or only for people with an account. If you have one, sign in and
+                we'll bring you back here.
+              </p>
+              <div>
+                <Button asChild>
+                  <Link href={signInLink(shape)}>Sign in</Link>
+                </Button>
+              </div>
+            </>
+          )}
+        </section>
+      );
+    case "not-allowed":
+      return (
+        <EmptyState
+          headingLevel={2}
+          variant="no-access"
+          title="This form isn't open to you"
+          body="It may have been closed, or only some people can answer it. Ask whoever sent it."
+        />
+      );
+    case "missing":
+      return (
+        <EmptyState
+          headingLevel={2}
+          title="This form is no longer here"
+          body="It may have been deleted. Ask whoever sent it for a new link."
+        />
+      );
+    case "unreadable":
+      return (
+        <EmptyState
+          headingLevel={2}
+          title="There's no form we can show here"
+          body="The link leads to something else, or to a kind of form this page can't show."
+        />
+      );
+    default:
+      return (
+        <ErrorState error="unreachable" actions={{ retry }}>
+          <p>We couldn't reach this form. Check your connection and try again.</p>
+        </ErrorState>
+      );
+  }
+}
+
+const sendProblems: Partial<Record<FillProblem, string>> = {
+  "not-allowed":
+    "This form isn't taking answers any more. Your answers were not sent. They are still on this device.",
+  "too-long": "Your answers are too long to send. Shorten the longest one and try again.",
+  uncertain:
+    "We couldn't tell whether your answers arrived. Send them again: they will only be counted once.",
+};
+const notSent = "Your answers were not sent. They are still here, so you can try again.";
+
+function Answering({
+  shape,
+  session,
+  opened: { model, route, closed },
+}: {
+  shape: string;
+  session: PodSession | undefined;
+  opened: Opened;
+}) {
+  const person = session?.webId;
+  const [draft, setDraft] = useState(
+    () => loadDraft(person, shape) ?? { id: crypto.randomUUID(), inputs: {} as Inputs },
+  );
+  const [restored, setRestored] = useState(() => Object.keys(draft.inputs).length > 0);
+  const [named, setNamed] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [status, setStatus] = useState<"writing" | "sending" | "sent">("writing");
+  const [problem, setProblem] = useState<string>();
+  const [copyFailed, setCopyFailed] = useState<FormValues>();
+  /** State arrives a render later than a second press; this does not. */
+  const sending = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (status === "sent") heading.current?.focus();
+  }, [status]);
+  const { host } = new URL(shape);
+  const own = isOwnForm(session, shape);
+  const fresh = () => {
+    dropDraft(person, shape);
+    setDraft({ id: crypto.randomUUID(), inputs: {} });
+    setRestored(false);
+    setProblem(undefined);
+  };
+  const keepCopy = async (values: FormValues) => {
+    if (!session) return;
+    setCopyFailed(undefined);
+    try {
+      await (await openForms(session)).store.keepCopy(model, values);
+    } catch {
+      setCopyFailed(values);
+    }
+  };
+  const send = async (values: FormValues) => {
+    if (sending.current) return;
+    if (!navigator.onLine) {
+      setProblem(
+        "You're offline. Your answers are kept on this device. Send them when you're back.",
+      );
+      return;
+    }
+    sending.current = true;
+    setStatus("sending");
+    setProblem(undefined);
+    try {
+      await sendAnswer(model, values, {
+        id: draft.id,
+        route,
+        session,
+        ...(named && person ? { sender: person } : {}),
+      });
+      fresh();
+      setStatus("sent");
+      if (copying) await keepCopy(values);
+    } catch (error) {
+      setStatus("writing");
+      setProblem((error instanceof FillError && sendProblems[error.problem]) || notSent);
+    } finally {
+      sending.current = false;
+    }
+  };
+  if (status === "sent")
     return (
-      <div className="fm-card fm-stack">
-        <AppHeading>Your response is saved</AppHeading>
+      <section className="fm-stack fm-card">
+        <h1 ref={heading} tabIndex={-1}>
+          Your answers were sent
+        </h1>
         <p>
-          It lives in your own pod under forms/responses/. Sending a link to the author's inbox is
-          not connected yet.
+          {own
+            ? "You'll find them with the other answers to this form."
+            : `Whoever made “${model.label ?? "this form"}” can read them now.`}
         </p>
-        <p className="fm-url">{saved.subject}</p>
-        <p>You can copy this address, but the author will also need permission to read it.</p>
-        <Button variant="outline" onClick={() => setSaved(undefined)}>
-          Send another response
-        </Button>
-        <Link href="/forms">Return to your forms</Link>
-      </div>
+        {copyFailed && (
+          <div role="alert" className="fm-notice">
+            <p>We couldn't keep a copy in your own storage.</p>
+            <Button size="sm" variant="outline" onClick={() => void keepCopy(copyFailed)}>
+              Try the copy again
+            </Button>
+          </div>
+        )}
+        <div className="fm-actions">
+          <Button variant="outline" onClick={() => setStatus("writing")}>
+            Send another answer
+          </Button>
+          {session && <Link href="/forms">Go to your forms</Link>}
+        </div>
+      </section>
     );
   return (
-    <section className="fm-fill">
-      {controller.store.isForeign(shape) && (
-        <p className="fm-notice">
-          This form is hosted at {address.origin}. It was opened without your pod credentials.
-        </p>
-      )}
-      <p className="fm-notice">
-        Your answers belong to you. Saving creates a response in your pod; it doesn't send your
-        answers to the author yet.
-      </p>
-      <div aria-busy={saving}>
-        <AnswerForm
-          key={shape}
-          form={form}
-          disabled={saving}
-          validate={controller.store.validate}
-          onSubmit={(values) => {
-            if (saving) return;
-            setSaving(true);
-            setSaveError(undefined);
-            void controller.store
-              .submit(form, values)
-              .then(
-                (response) => {
-                  setSaved(response);
-                },
-                (error: unknown) => {
-                  const message =
-                    error instanceof ResponseSaveUncertainError ||
-                    error instanceof ResponsePrivacyError ||
-                    error instanceof DemoSnapshotConflictError
-                      ? error.message
-                      : "Couldn't save your response. Your answers are still here; try again when connected.";
-                  setSaveError(message);
-                  toast.error(message);
-                },
-              )
-              .finally(() => setSaving(false));
-          }}
-        />
-      </div>
-      {saveError && <p role="alert">{saveError}</p>}
-      {saving && (
-        <div role="status" className="fm-card">
-          <h2>Saving your response…</h2>
-          <p>Your answers are being saved in your pod.</p>
+    <div className="fm-stack">
+      {own && (
+        <div className="fm-notice">
+          <p>
+            {closed
+              ? "Only you can see this form. Open it for answers and other people can fill it in."
+              : "This is your own form, as other people see it."}
+          </p>
+          {session && (
+            <Link
+              href={`/forms?form=${encodeURIComponent(formParam(formDocument(shape), new URL("forms/", session.storageUrl).href))}`}
+            >
+              Go to the form
+            </Link>
+          )}
         </div>
       )}
-    </section>
+      {restored && (
+        <div role="status" className="fm-notice">
+          <p>We kept the answers you had started on this device.</p>
+          <Button size="sm" variant="outline" onClick={fresh}>
+            Start again
+          </Button>
+        </div>
+      )}
+      <div aria-busy={status === "sending"} className="fm-card">
+        <AnswerForm
+          // A new answer starts with nothing marked as wrong.
+          key={draft.id}
+          form={model}
+          inputs={draft.inputs}
+          change={(inputs) => {
+            const next = { ...draft, inputs };
+            setDraft(next);
+            keepDraft(person, shape, next);
+          }}
+          disabled={status === "sending" || closed}
+          submitLabel={status === "sending" ? "Sending…" : "Send answers"}
+          submit={(values) => void send(values)}
+        >
+          {!own && (
+            <section className="fm-who" aria-label="Who sees your answers">
+              <p>
+                <strong>Who sees your answers</strong>
+              </p>
+              <p>
+                They go to whoever made this form, in their storage at <strong>{host}</strong>. That
+                person can read and keep them. Other people who answer can't see them.
+              </p>
+              <p>
+                {route === "account"
+                  ? "They are sent with your account, so that storage can tell who you are."
+                  : "Your name isn't sent unless you add it."}{" "}
+                You can't take answers back after sending, so never put a password or card number in
+                a form.
+              </p>
+              {person && (
+                <>
+                  <Label className="fm-choice" htmlFor="fm-named">
+                    <Checkbox
+                      id="fm-named"
+                      checked={named}
+                      disabled={status === "sending"}
+                      onCheckedChange={(value) => setNamed(value === true)}
+                    />
+                    <span>Tell them who I am, with my account address</span>
+                  </Label>
+                  <Label className="fm-choice" htmlFor="fm-copy">
+                    <Checkbox
+                      id="fm-copy"
+                      checked={copying}
+                      disabled={status === "sending"}
+                      onCheckedChange={(value) => setCopying(value === true)}
+                    />
+                    <span>Keep a private copy in my own storage</span>
+                  </Label>
+                </>
+              )}
+            </section>
+          )}
+          {problem && (
+            <p role="alert" className="fm-problem">
+              {problem}
+            </p>
+          )}
+        </AnswerForm>
+      </div>
+    </div>
   );
 }

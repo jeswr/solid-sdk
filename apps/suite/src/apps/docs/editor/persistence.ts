@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -121,6 +122,10 @@ export class DocumentPersistence {
   private backgroundCleanup: (() => void) | undefined;
   private version = 0;
   private savedVersion = 0;
+  /** The saved edit that version history has been offered. */
+  private offeredVersion = 0;
+  /** How many updates the document held when it opened: the same count means nothing was edited. */
+  private openedUpdates = -1;
   private localVersion = -1;
   private localGeneration = -1;
   private localUpdates = -1;
@@ -344,7 +349,11 @@ export class DocumentPersistence {
         mirror,
         (current) => {
           const edits = pendingEdits(current);
-          const remaining = edits.filter((edit) => edit.title !== title && hasTitleIntent(edit));
+          // This tab's own earlier title was replaced by the one just saved. Left behind, it
+          // came back on the next visit as a clash between the author's own two titles.
+          const remaining = edits.filter(
+            (edit) => edit.title !== title && edit.owner !== this.editOwner && hasTitleIntent(edit),
+          );
           if (remaining.length === edits.length && remaining.length) return undefined;
           return {
             ...pendingEditMetadata(remaining),
@@ -722,6 +731,7 @@ export class DocumentPersistence {
         await mirror.set("activeRecovery", "");
       });
       this.savedVersion = version;
+      this.offeredVersion = version;
       this.pendingEdit = undefined;
     }
   }
@@ -1050,6 +1060,13 @@ export class DocumentPersistence {
       : this.version !== this.savedVersion || (this.provider && !this.provider.synced)
         ? "saving"
         : "saved";
+    if (
+      !this.readOnly &&
+      this.version === this.savedVersion &&
+      this.hasContent(yDocToProsemirrorJSON(this.doc) as JSONContent)
+    )
+      this.automaticVersions.opened(this.doc, this.lastSaved);
+    this.openedUpdates = this.updates;
     this.opened = true;
     void this.confirmSynced();
   }
@@ -1313,8 +1330,38 @@ export class DocumentPersistence {
         this.title = "Untitled document";
       }
     }
+    // The editor reports its first drawing of a document as a change.
+    if (this.matchesStored()) {
+      // The device's copy still has to take in whatever reached the shared document.
+      void this.writePending().catch(() => this.scheduleRetry());
+      return;
+    }
     this.markDirty();
     if (this.creation !== "created") void this.flush();
+  }
+  /** Whether nothing waits to be saved and the words are the ones in the pod: reading is no edit. */
+  private matchesStored(): boolean {
+    if (this.creation !== "created" || !this.stored) return false;
+    if (this.version !== this.savedVersion || this.pendingEdit) return false;
+    if (this.title !== this.stored.data.title) return false;
+    try {
+      const extensions = baseExtensions(this.session.fetch);
+      const schema = getSchema(extensions);
+      const drawn = schema.nodeFromJSON(this.json);
+      const same = (preserveWhitespace: boolean) =>
+        drawn.eq(
+          schema.nodeFromJSON(
+            parseDocumentHtml((this.stored as StoredDocument).data.body, extensions, {
+              preserveWhitespace,
+            }),
+          ),
+        );
+      // HTML shows a run of spaces as one. That reading only counts while nothing was edited:
+      // afterwards it would hide a space added or taken out.
+      return same(true) || (this.updates === this.openedUpdates && same(false));
+    } catch {
+      return false;
+    }
   }
   stageTitle(title: string) {
     if (this.readOnly) return;
@@ -1395,6 +1442,12 @@ export class DocumentPersistence {
       this.tail = undefined;
     });
     return this.tail;
+  }
+  private hasContent(json = this.json) {
+    return (
+      this.doc.getXmlFragment("prosemirror").length > 0 &&
+      (wordCount(json).words > 0 || /<(?:img|hr|table|ul|ol|pre|blockquote)\b/.test(this.body))
+    );
   }
   private snapshot() {
     try {
@@ -1554,16 +1607,17 @@ export class DocumentPersistence {
         }
       }
       this.state = this.conflict ? "failed" : "saved";
-      if (this.state === "saved" && this.stored && !this.stopped) {
+      // Only a save is worth a version: opening a document reaches this point too.
+      const wrote = this.savedVersion !== this.offeredVersion;
+      if (this.state === "saved" && wrote && this.stored && !this.stopped) {
+        this.offeredVersion = this.savedVersion;
         void this.automaticVersions.afterSave(
           new DocumentVersionStore(
             docContainerUrls(this.stored.url).versions,
             documentScopedFetch(this.session, () => this.stored?.url),
           ),
           this.doc,
-          this.doc.getXmlFragment("prosemirror").length > 0 &&
-            (wordCount(this.json).words > 0 ||
-              /<(?:img|hr|table|ul|ol|pre|blockquote)\b/.test(this.body)),
+          this.hasContent(),
           this.session.webId,
         );
       }
@@ -1704,7 +1758,7 @@ export class DocumentPersistence {
     await sync();
     if ((!this.stopped || allowStopped) && provider === this.provider && this.updates !== updates) {
       this.captureDoc();
-      this.markDirty();
+      if (!this.matchesStored()) this.markDirty();
     }
   }
   /**

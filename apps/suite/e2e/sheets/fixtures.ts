@@ -79,16 +79,26 @@ export async function waitForEngine(page: Page, editable = true) {
   await expect
     .poll(() => page.evaluate(() => Boolean(window.__sheetsEngine)), { timeout: 30000 })
     .toBe(true);
-  await expect(page.getByRole("region", { name: "Spreadsheet grid" })).toBeVisible();
   // Initial comment discovery locks edits until its anchors have been registered.
-  const insertChart = page.getByRole("button", { name: "Insert chart", exact: true });
-  if (editable) await expect(insertChart).toBeEnabled();
-  else await expect(insertChart).toBeDisabled();
+  await expect(page.getByRole("region", { name: "Spreadsheet grid" })).toHaveAttribute(
+    "data-editable",
+    String(editable),
+    { timeout: 30000 },
+  );
 }
 
 export async function accessible(page: Page, info: TestInfo, surface: string) {
   // Univer's canvas, ribbon and sheet bar are third-party DOM we cannot fix here (main's
   // spec excluded them too). The app's own chrome, menus, dialogs and states are scanned.
+  // A dialog halfway through fading in has colours that nobody reads.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
   const { violations } = await new AxeBuilder({ page })
     .exclude('[data-testid="univer-container"]')
     .analyze();
@@ -103,7 +113,21 @@ export async function accessible(page: Page, info: TestInfo, surface: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
-export async function fileMenu(page: Page, name: string) {
-  await page.getByRole("button", { name: "File", exact: true }).click();
+/** Open one of the editor's menus: its own button on a wide screen, a section of one on a phone. */
+export async function openMenu(page: Page, menu: string) {
+  const menus = page.getByRole("navigation", { name: "Spreadsheet menus" });
+  const all = page.getByRole("button", { name: "Menu", exact: true });
+  const own = menus.getByRole("button", { name: menu, exact: true });
+  await all.or(own).first().waitFor();
+  if (await all.isVisible()) {
+    await all.click();
+    await page.getByRole("menuitem", { name: menu, exact: true }).click();
+  } else await own.click();
+}
+
+export async function chooseFrom(page: Page, menu: string, name: string) {
+  await openMenu(page, menu);
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
+
+export const fileMenu = (page: Page, name: string) => chooseFrom(page, "File", name);

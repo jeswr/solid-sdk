@@ -8,6 +8,7 @@
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -18,14 +19,18 @@ import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
+import { type AppItems, withAppItems, withoutDocument } from "./app-items";
 import { createLocalSearchSource } from "./local-source";
 import { createPodSearchSource } from "./pod-source";
 
 const SearchSourceContext = createContext<SearchSource | null>(null);
+const AppItemsContext = createContext<((entry: AppItems) => void) | null>(null);
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+type ReportWrite = (url: string, deleted: boolean) => void;
+
 /** Report each address that a successful request through `send` wrote or deleted. */
-function reportWrites(send: typeof fetch, report: (url: string) => void): typeof fetch {
+function reportWrites(send: typeof fetch, report: ReportWrite): typeof fetch {
   return async (input, init) => {
     const request = input instanceof Request ? input : undefined;
     const response = await send(input, init);
@@ -33,7 +38,10 @@ function reportWrites(send: typeof fetch, report: (url: string) => void): typeof
     if (response.ok && !READS.has(method)) {
       const url = request?.url ?? String(input);
       const created = method === "POST" ? response.headers.get("location") : null;
-      report(created && URL.canParse(created, url) ? new URL(created, url).href : url);
+      report(
+        created && URL.canParse(created, url) ? new URL(created, url).href : url,
+        method === "DELETE",
+      );
     }
     return response;
   };
@@ -42,7 +50,7 @@ function reportWrites(send: typeof fetch, report: (url: string) => void): typeof
 /** The apps' accounts, whose requests tell search what they change. */
 function useReportingAccounts(
   accounts: AccountsContextValue,
-  report: (url: string) => void,
+  report: ReportWrite,
 ): AccountsContextValue {
   return useMemo(() => {
     const { fetchFor } = accounts;
@@ -68,8 +76,39 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
     return response;
   };
   const [source, setSource] = useState<SearchSource>(() => createLocalSearchSource([]));
+  // Kept after an app closes, so the results page and other apps still find its items.
+  const [opened, setOpened] = useState<readonly AppItems[]>([]);
+  const register = useCallback(
+    (entry: AppItems) =>
+      setOpened((current) => [
+        ...current.filter(({ app, webId }) => webId === entry.webId && app !== entry.app),
+        entry,
+      ]),
+    [],
+  );
+  const accountWebId = active?.webId;
+  useEffect(() => {
+    setOpened((current) => {
+      const kept = current.filter(({ webId }) => webId === accountWebId);
+      return kept.length === current.length ? current : kept;
+    });
+  }, [accountWebId]);
+  const webId = status === "ready" ? accountWebId : undefined;
+  const combined = useMemo(
+    () =>
+      withAppItems(
+        source,
+        opened.filter((entry) => entry.webId === webId),
+      ),
+    [source, opened, webId],
+  );
   const changed = useRef<(url: string) => void>(() => {});
-  const [report] = useState(() => (url: string) => changed.current(url));
+  const [report] = useState(
+    (): ReportWrite => (url, deleted) => {
+      changed.current(url);
+      if (deleted) setOpened((current) => withoutDocument(current, url));
+    },
+  );
   const reporting = useReportingAccounts(accounts, report);
   // Only the source is rebuilt per account and session state, never the app beneath it:
   // consumers drop displayed results whenever the source changes. AUTHORED-BY Claude Opus 5.5
@@ -84,7 +123,9 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
         onSource={setSource}
       />
       <AccountsContext.Provider value={reporting}>
-        <SearchSourceContext.Provider value={source}>{children}</SearchSourceContext.Provider>
+        <AppItemsContext.Provider value={register}>
+          <SearchSourceContext.Provider value={combined}>{children}</SearchSourceContext.Provider>
+        </AppItemsContext.Provider>
       </AccountsContext.Provider>
     </>
   );
@@ -140,4 +181,23 @@ export function useShellSearchSource(): SearchSource {
 /** Standalone app previews can still offer contacts without creating a second search index. */
 export function useOptionalShellSearchSource(): SearchSource | null {
   return useContext(SearchSourceContext);
+}
+
+/**
+ * Let search find what this app has loaded, by title and by `body`. Pass undefined until all of it
+ * is there: from then on, a search within the app looks only here.
+ */
+export function useAppSearchItems(
+  webId: string,
+  app: AppItems["app"],
+  items: AppItems["items"] | undefined,
+): void {
+  const register = useContext(AppItemsContext);
+  const latest = useRef(items);
+  latest.current = items;
+  // Lists are often rebuilt with nothing new in them, which must not start a search again.
+  const key = items && JSON.stringify(items);
+  useEffect(() => {
+    if (key !== undefined && latest.current) register?.({ webId, app, items: latest.current });
+  }, [register, webId, app, key]);
 }

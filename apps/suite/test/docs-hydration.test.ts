@@ -31,60 +31,12 @@ vi.mock("@tiptap/react", async (original) => ({
 }));
 
 import { DocsSidebar } from "../src/apps/docs/components/common";
-import { DeleteDialog } from "../src/apps/docs/components/delete-dialog";
 import { DocumentEditor } from "../src/apps/docs/components/document-editor";
 import { ModifiedTime } from "../src/apps/docs/components/modified-time";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-});
-it("keeps Moving to trash visible and the confirmation disabled until the operation settles", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const onConfirm = vi.fn();
-  const onOpenChange = vi.fn();
-  const render = (busy: boolean) =>
-    root.render(
-      createElement(DeleteDialog, {
-        open: true,
-        busy,
-        onConfirm,
-        onOpenChange,
-      }),
-    );
-  try {
-    await act(async () => render(false));
-    const dialog = document.querySelector('[role="alertdialog"]');
-    const confirm = Array.from(dialog?.querySelectorAll("button") ?? []).find(
-      (button) => button.textContent === "Move to trash",
-    );
-    expect(confirm).toBeDefined();
-    expect(dialog?.querySelector('[role="status"]')).toBeNull();
-    await act(async () => confirm?.click());
-    expect(onConfirm).toHaveBeenCalledOnce();
-    expect(onOpenChange).not.toHaveBeenCalled();
-    await act(async () => render(true));
-    expect(dialog?.querySelector('[role="status"]')?.textContent).toBe("Moving to trash…");
-    expect(confirm?.disabled).toBe(true);
-    expect(
-      Array.from(dialog?.querySelectorAll("button") ?? []).every((button) => button.disabled),
-    ).toBe(true);
-    await act(async () => {
-      confirm?.click();
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(onConfirm).toHaveBeenCalledOnce();
-    expect(onOpenChange).not.toHaveBeenCalled();
-    await act(async () => render(false));
-    expect(dialog?.querySelector('[role="status"]')).toBeNull();
-    expect(confirm?.disabled).toBe(false);
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-  }
 });
 it("hydrates the Docs editor across a minute boundary without changing its initial text", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -145,7 +97,7 @@ it("renders a working Docs Trash link to Drive's unfiltered trash route", () => 
 it.each([
   ["saved", "Saved on this device"],
   ["saving", "Saving on this device…"],
-  ["retrying", "Not saved — retrying on this device"],
+  ["retrying", "Not saved. Trying again on this device"],
   ["failed", "Couldn't save on this device"],
 ])("round27 offline and trash banners report the actual local %s state", (localState, message) => {
   const doc = new Doc();
@@ -176,8 +128,8 @@ it.each([
     );
     const host = document.createElement("div");
     host.innerHTML = html;
-    expect(host.textContent).toContain(`Moved to trash — ${message}`);
-    expect(host.textContent).toContain(`Offline — ${message}`);
+    expect(host.textContent).toContain(`Moved to trash. ${message}`);
+    expect(host.textContent).toContain(`Offline. ${message}`);
     expect(html).not.toContain("Saved to your pod");
     if (localState !== "saved") expect(host.textContent).not.toContain("Saved on this device");
   } finally {
@@ -188,7 +140,7 @@ it.each([
 it.each([
   ["saved", "Saved on this device"],
   ["saving", "Saving on this device…"],
-  ["retrying", "Not saved — retrying on this device"],
+  ["retrying", "Not saved. Trying again on this device"],
   ["failed", "Couldn't save on this device"],
 ])("round27 save-error and title-conflict dialogs report the local %s state", async (localState, message) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -354,7 +306,7 @@ it("hydrates list timestamps independently of browser clocks and locale formatti
     expect(host.querySelector("time")?.textContent).toBe("1 min ago");
     expect(host.querySelector("time")?.title).toBe(value);
     await act(async () => root.render(createElement(ModifiedTime, { value: undefined })));
-    expect(host.textContent).toBe("—");
+    expect(host.textContent).toBe("Date unknown");
   } finally {
     await act(async () => root.unmount());
   }

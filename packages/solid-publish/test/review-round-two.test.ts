@@ -286,7 +286,8 @@ describe("Publish second review regressions", () => {
       owner,
     );
     await expect(repo.unpublish(published.site, published.page)).rejects.toMatchObject({
-      code: "forbidden",
+      message: expect.stringContaining("may still be public"),
+      cause: { code: "forbidden" },
     });
     expect((await pod.repo.listPages(published.site)).items[0]?.data.status).toBe("published");
     expect(pod.warning).not.toHaveBeenCalled();

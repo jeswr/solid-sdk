@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-class BodyTooLargeError extends Error {
+export class BodyTooLargeError extends Error {
   constructor(max: number) {
     super(`Version body exceeds ${max} bytes`);
   }

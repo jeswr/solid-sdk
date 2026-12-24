@@ -134,7 +134,7 @@ it("toggles the comments pane with ] only when focus is outside editable text", 
   }
 });
 
-it("claims Mod+Alt+N and Mod+Alt+P for comment navigation and shows the collaboration chip", async () => {
+it("claims Mod+Alt+N and Mod+Alt+P for comment navigation and leaves the header quiet", async () => {
   const view = await mount("https://pod.test/docs/plan.ttl");
   try {
     for (const code of ["KeyN", "KeyP"]) {
@@ -142,9 +142,10 @@ it("claims Mod+Alt+N and Mod+Alt+P for comment navigation and shows the collabor
       expect(event.defaultPrevented).toBe(true);
     }
     expect((await press(view.body, { code: "KeyN", key: "n" })).defaultPrevented).toBe(false);
-    const chip = view.host.querySelector<HTMLAnchorElement>("a.docs-collab");
-    expect(chip?.textContent).toBe("Editing alone — changes merge when others reconnect");
-    expect(chip?.getAttribute("href")).toBe("/settings/storage");
+    expect(view.host.querySelector(".docs-collab")).toBeNull();
+    expect(view.host.querySelector(".docs-save")?.getAttribute("title")).toContain(
+      "Other people's changes are merged in",
+    );
   } finally {
     await view.close();
   }

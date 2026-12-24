@@ -1,0 +1,800 @@
+// AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { safeHttpIri } from "@jeswr/rdf-serialize";
+import {
+  type Deck,
+  deleteSlide,
+  duplicateSlide,
+  insertSlide,
+  newSlide,
+  reorderSlides,
+  type Slide,
+  type StoredDeck,
+} from "@jeswr/solid-slides";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+  EmptyState,
+  IconButton,
+  Input,
+  Label,
+  Textarea,
+  toast,
+} from "@jeswr/suite-ui";
+import type { Editor } from "@tiptap/react";
+import { ArrowLeft, Ellipsis, MonitorPlay, Play, Plus, Share2 } from "lucide-react";
+import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { AppFrame } from "@/shell/app-frame";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
+import { choosePicture } from "../lib/data/pictures";
+import { LAYOUT_LABELS } from "../lib/design";
+import { downloadMarkdown, downloadPptx } from "../lib/export";
+import { PICTURE_TYPES, pictureProblem } from "../lib/picture-files";
+import { blankDeck, UNTITLED } from "../lib/templates";
+import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
+import { useSlides } from "../state/slides-context";
+import { DeckPrint } from "./deck-print";
+import { EditorToolbar } from "./editor-toolbar";
+import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
+import { Presenter } from "./presenter";
+import { SaveState } from "./save-state";
+import { ShareDeck } from "./share-deck";
+import { shortcutKeys } from "./shortcut-keys";
+import { SlideSessionContext } from "./slide-picture";
+import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
+import { useCopyDeck } from "./use-copy-deck";
+
+/** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
+const deckField = { [DECK_FIELD]: "" };
+
+function MarkdownDialog({
+  slide,
+  onSave,
+  onClose,
+}: {
+  slide: Slide;
+  onSave: (patch: Partial<Slide>) => void;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const [body, setBody] = useState(slide.body ?? "");
+  const [second, setSecond] = useState(slide.secondBody ?? "");
+  const columns = slide.layout === "two-column";
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit as Markdown</DialogTitle>
+          <DialogDescription>
+            The text of slide {slide.position + 1}, with its formatting written as Markdown.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="sld-field">
+          <Label htmlFor={`${id}-body`}>{columns ? "First column" : "Slide text"}</Label>
+          <Textarea
+            id={`${id}-body`}
+            className="sld-code"
+            rows={columns ? 6 : 10}
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+          />
+        </div>
+        {columns && (
+          <div className="sld-field">
+            <Label htmlFor={`${id}-second`}>Second column</Label>
+            <Textarea
+              id={`${id}-second`}
+              className="sld-code"
+              rows={6}
+              value={second}
+              onChange={(event) => setSecond(event.target.value)}
+            />
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => {
+              onSave({ body, ...(columns ? { secondBody: second } : {}) });
+              onClose();
+            }}
+          >
+            Update slide
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+function PictureAddressDialog({
+  onChoose,
+  onClose,
+}: {
+  onChoose: (url: string) => void;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const [value, setValue] = useState("");
+  const [wrong, setWrong] = useState(false);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <form
+          className="sld-rename"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const url = safeHttpIri(value.trim());
+            if (url) onChoose(url);
+            else setWrong(true);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Use a picture's web address</DialogTitle>
+            <DialogDescription>
+              The picture stays where it is. If it's on another website, that site can tell when the
+              slide is shown.
+            </DialogDescription>
+          </DialogHeader>
+          <Label htmlFor={id}>Picture address</Label>
+          <Input
+            id={id}
+            inputMode="url"
+            placeholder="https://example.org/picture.jpg"
+            value={value}
+            aria-invalid={wrong || undefined}
+            aria-describedby={wrong ? `${id}-wrong` : undefined}
+            onChange={(event) => {
+              setValue(event.target.value);
+              setWrong(false);
+            }}
+          />
+          {wrong && (
+            <p id={`${id}-wrong`} role="alert">
+              Enter a full address that starts with https:// or http://.
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit">Add picture</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function DeckEditor({
+  item,
+  notice,
+  onBack,
+  onOpen,
+}: {
+  item: StoredDeck;
+  /** Shown above the slide: whose presentation this is, and what this account may do. */
+  notice?: ReactNode;
+  onBack: () => void;
+  onOpen: (url: string) => void;
+}) {
+  const { store, session, repository } = useSlides();
+  const { url, deck } = item;
+  const own = repository.isOwn(url);
+  const { copying, copy } = useCopyDeck();
+  const readOnly = item.canWrite === false;
+  const sessionForPictures = useContext(SlideSessionContext);
+  const [selected, setSelected] = useState(deck.slides[0]?.id);
+  const [presenting, setPresenting] = useState<string>();
+  const [dialog, setDialog] = useState<"share" | "markdown" | "picture-address">();
+  const [printing, setPrinting] = useState<"ask" | "browser">();
+  const [exporting, setExporting] = useState(false);
+  const exportingNow = useRef(false);
+  const [adding, setAdding] = useState(0);
+  const [besideOn, setBesideOn] = useState<string>();
+  const [smallText, setSmallText] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const editors = useRef<Partial<Record<SlideField, Editor>>>({});
+  const fileInput = useRef<HTMLInputElement>(null);
+  const name = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const notesId = useId();
+  const altId = useId();
+  // Undo, moving and deleting change the slides silently, so a polite live region says what
+  // happened. Repeating a message toggles a trailing space so it is announced again.
+  const [announcement, setAnnouncement] = useState("");
+  const announce = useCallback(
+    (text: string) => setAnnouncement((previous) => (previous === text ? `${text}\u00a0` : text)),
+    [],
+  );
+  const slide = deck.slides.find((entry) => entry.id === selected) ?? deck.slides[0];
+  const latest = () =>
+    store.getSnapshot().decks.find((entry) => entry.url === store.resolveUrl(url));
+  /** Every edit starts from the store's deck, not this render's: a save may have landed since. */
+  const edit = (change: (deck: Deck) => Partial<Deck>, typing?: string) => {
+    const now = latest()?.deck;
+    if (now && !readOnly) store.edit(url, { ...now, ...change(now) }, typing);
+  };
+  const changeSlide = (id: string, patch: Partial<Slide>, typing?: string) =>
+    edit(
+      ({ slides }) => ({
+        slides: slides.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
+      }),
+      typing && `${id}:${typing}`,
+    );
+  // A presentation that hasn't been named takes the name of its first title.
+  const following = useRef(deck.name === UNTITLED);
+  const update: UpdateSlide = (patch, field) => {
+    if (!slide) return;
+    const { id, position } = slide;
+    edit(
+      ({ slides, name }) => ({
+        slides: slides.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
+        ...(following.current && position === 0 && patch.title !== undefined
+          ? { name: patch.title.replace(/\s+/g, " ").trim().slice(0, 120) || UNTITLED }
+          : { name }),
+      }),
+      field && `${id}:${field}`,
+    );
+  };
+  const focusSlide = (id: string | undefined) =>
+    requestAnimationFrame(() =>
+      root.current?.querySelector<HTMLElement>(`[data-slide="${CSS.escape(id ?? "")}"]`)?.focus(),
+    );
+  const position = (id: string) =>
+    latest()?.deck.slides.findIndex((entry) => entry.id === id) ?? -1;
+  const add = (after: string | undefined, layout?: Slide["layout"], patch?: Partial<Slide>) => {
+    const at = after === undefined ? deck.slides.length : position(after) + 1;
+    const previous = deck.slides[at - 1]?.layout;
+    const added = {
+      ...newSlide(),
+      layout:
+        layout ??
+        // Another of the same, except after an opening, where people start writing.
+        (previous === "two-column" || previous === "image" ? previous : "title-and-body"),
+      ...patch,
+    };
+    edit(({ slides }) => ({ slides: insertSlide(slides, Math.min(at, slides.length), added) }));
+    setSelected(added.id);
+    announce(`Added slide ${at + 1}, ${LAYOUT_LABELS[added.layout].toLowerCase()}`);
+    return added.id;
+  };
+  // On a phone the page may have scrolled past the slide, and focusing its title alone would
+  // bring only that line back.
+  const showSlide = (focusTitle: boolean) =>
+    requestAnimationFrame(() => {
+      const stage = root.current?.querySelector<HTMLElement>(".sld-editing");
+      if (focusTitle) stage?.querySelector("textarea")?.focus({ preventScroll: true });
+      stage?.scrollIntoView?.({ block: "nearest" });
+    });
+  const actions: SlideActions = {
+    select: setSelected,
+    add: (after) => {
+      add(after);
+      showSlide(true);
+    },
+    duplicate: (id) => {
+      const copy = crypto.randomUUID();
+      const at = position(id);
+      edit(({ slides }) => ({ slides: duplicateSlide(slides, at, copy) }));
+      setSelected(copy);
+      announce(`Duplicated slide ${at + 1}`);
+      focusSlide(copy);
+    },
+    remove: (id) => {
+      const at = position(id);
+      const next = (deck.slides[at + 1] ?? deck.slides[at - 1])?.id;
+      edit(({ slides }) => ({ slides: deleteSlide(slides, at) }));
+      setSelected(next);
+      announce(`Deleted slide ${at + 1}`);
+      focusSlide(next);
+    },
+    move: (id, to) => {
+      edit(({ slides }) => ({ slides: reorderSlides(slides, position(id), to) }));
+      setSelected(id);
+      announce(`Moved to position ${to + 1} of ${deck.slides.length}`);
+      focusSlide(id);
+    },
+    skip: (id, hidden) => {
+      changeSlide(id, { hidden });
+      announce(hidden ? "Skipped when presenting" : "Shown when presenting");
+    },
+  };
+  const step = (direction: "undo" | "redo") => {
+    const change = direction === "undo" ? store.undoEdit(url) : store.redoEdit(url);
+    if (!change) {
+      announce(direction === "undo" ? "Nothing to undo" : "Nothing to redo");
+      return;
+    }
+    const shown = changedSlide(change.before, change.after);
+    if (shown) setSelected(shown);
+    const at = change.after.slides.findIndex((entry) => entry.id === shown);
+    const done = direction === "undo" ? "Undid" : "Redid";
+    announce(at < 0 ? `${done} change to the presentation` : `${done} change on slide ${at + 1}`);
+  };
+
+  const addPictures = async (files: File[]) => {
+    const target = slide;
+    if (!own) {
+      toast.error(
+        "Pictures can only be uploaded to your own presentations. Use a picture's web address, or make a copy first.",
+      );
+      return;
+    }
+    const good = files.filter((file) => {
+      const problem = pictureProblem(file);
+      if (problem) toast.error(problem);
+      return !problem;
+    });
+    if (!good.length) return;
+    setAdding((count) => count + 1);
+    let after = target?.id;
+    try {
+      // A picture's file is named after its presentation, so that needs its own address first.
+      const saved = await store.whenSaved(url);
+      if (!saved) throw new Error("The presentation is not saved yet");
+      for (const [index, file] of good.entries()) {
+        const image = await repository.uploadImage(file, file.name, saved);
+        const placed = latest()?.deck.slides.find((entry) => entry.id === after);
+        // The slide being edited takes the first picture when its layout has room for one.
+        const roomy =
+          index === 0 && placed && ["image", "title-and-body", "blank"].includes(placed.layout);
+        if (roomy) changeSlide(placed.id, { image, imageAlt: "", layout: "image" });
+        else {
+          after = add(after, "image", { image });
+          showSlide(false);
+        }
+        announce("Picture added. You can describe it below the slide.");
+      }
+    } catch {
+      toast.error("The picture couldn't be uploaded. Check your connection and try again.");
+    } finally {
+      setAdding((count) => count - 1);
+    }
+  };
+  const print = () => setPrinting("ask");
+  // The listeners are attached once; the ref lets them reach the latest deck and selection.
+  const shortcuts = useRef({ step, idle: true, newSlide: () => {}, print });
+  shortcuts.current = {
+    step,
+    idle: !presenting && !dialog,
+    newSlide: () => {
+      add(slide?.id);
+      showSlide(true);
+    },
+    print,
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const { idle, step, newSlide, print } = shortcuts.current;
+      if (!idle || event.defaultPrevented) return;
+      const action = readOnly ? null : historyShortcut(event);
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+      if (action) step(action);
+      else if (command && event.key === "p") print();
+      else if (event.ctrlKey && command && event.key === "m" && !readOnly) newSlide();
+      else return;
+      event.preventDefault();
+    };
+    // Shaking a phone, or the Edit menu, asks the page to undo without a key press.
+    const onInput = (event: InputEvent) => {
+      if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+      if (!(event.target instanceof Element) || !event.target.closest(`[${DECK_FIELD}]`)) return;
+      event.preventDefault();
+      shortcuts.current.step(event.inputType === "historyUndo" ? "undo" : "redo");
+    };
+    const onPrint = () => flushSync(() => setPrinting((now) => now ?? "browser"));
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("beforeinput", onInput);
+    addEventListener("beforeprint", onPrint);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("beforeinput", onInput);
+      removeEventListener("beforeprint", onPrint);
+    };
+  }, [readOnly]);
+  useEffect(() => {
+    setDocumentTitle(`${deck.name.trim() || UNTITLED} · Slides · Solid Suite`);
+  }, [deck.name]);
+  const onEditor = useCallback((field: SlideField, next: Editor | null, focused: boolean) => {
+    if (next) editors.current[field] = next;
+    else delete editors.current[field];
+    // Before anything has the focus the toolbar works on the slide's main text.
+    if (focused) setEditor(next);
+    else setEditor(editors.current.body ?? null);
+  }, []);
+  const saved = store.isSaved(url);
+  const present = (notes: boolean) => {
+    const id = crypto.randomUUID();
+    if (notes) {
+      if (typeof BroadcastChannel === "undefined") {
+        toast.error("This browser doesn't support presenter view.");
+        return;
+      }
+      const destination = new URL(location.href);
+      destination.search = "";
+      destination.searchParams.set("presenter", id);
+      const opened = window.open(destination.href, "_blank", "popup,width=1100,height=780");
+      if (!opened) {
+        toast.error("Allow pop-ups to open presenter view.");
+        return;
+      }
+      opened.opener = null;
+    }
+    setPresenting(id);
+    void document.documentElement.requestFullscreen?.()?.catch(() => {
+      // Presenting fills the window instead.
+    });
+  };
+  const stopPresenting = useCallback((shown: string | undefined) => {
+    setPresenting(undefined);
+    if (shown) setSelected(shown);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }, []);
+  const exportPptx = () => {
+    // The ref stops a second click that lands before the disabled state renders.
+    if (exportingNow.current) return;
+    exportingNow.current = true;
+    setExporting(true);
+    downloadPptx(deck, session, url)
+      .then(
+        (warning) => warning && toast.warning(warning),
+        () => toast.error("Couldn't make the PowerPoint file. Try again."),
+      )
+      .finally(() => {
+        exportingNow.current = false;
+        setExporting(false);
+      });
+  };
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const openCopy = async () => {
+    const copied = await copy(url, deck);
+    // Copying pictures takes a while: don't take someone away from where they went meanwhile.
+    if (copied && here.current) onOpen(copied);
+  };
+  // A menu gives the focus back to its button before a dialog or field takes it.
+  const later = useRef<(() => void) | undefined>(undefined);
+  const afterMenu = (event: Event) => {
+    const run = later.current;
+    later.current = undefined;
+    if (!run) return;
+    event.preventDefault();
+    run();
+  };
+  const choose = (run: () => void) => () => {
+    later.current = run;
+  };
+  const share = () => {
+    if (saved) setDialog("share");
+    else toast.info("You can share this presentation in a moment, once it has saved.");
+  };
+  const picture = slide?.layout === "image" && slide.image ? slide.image : undefined;
+
+  return (
+    <AppFrame
+      app="slides"
+      editor
+      sidebar={null}
+      context={
+        <div className="sld-name">
+          <IconButton label="All presentations" variant="ghost" size="icon-sm" onClick={onBack}>
+            <ArrowLeft aria-hidden="true" size={20} />
+          </IconButton>
+          <Input
+            ref={name}
+            aria-label="Presentation name"
+            {...deckField}
+            readOnly={readOnly}
+            maxLength={200}
+            placeholder={UNTITLED}
+            title={deck.name}
+            value={deck.name}
+            onFocus={(event) => {
+              if (deck.name === UNTITLED) event.target.select();
+            }}
+            onChange={(event) => {
+              const { value } = event.target;
+              following.current = false;
+              edit(() => ({ name: value }), "name");
+            }}
+            onBlur={() => {
+              if (!deck.name.trim()) edit(() => ({ name: UNTITLED }));
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
+          />
+          {!readOnly && <SaveState />}
+        </div>
+      }
+      actions={
+        <div className="sld-actions">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="sld-file" aria-label="File">
+                <span>File</span>
+                <Ellipsis aria-hidden="true" size={20} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
+              <DropdownMenuItem onSelect={() => onOpen(store.add(blankDeck()))}>
+                New presentation
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
+                Make a copy
+              </DropdownMenuItem>
+              {!readOnly && (
+                <DropdownMenuItem
+                  onSelect={choose(() => {
+                    name.current?.focus();
+                    name.current?.select();
+                  })}
+                >
+                  Rename
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
+              {own && <DropdownMenuItem onSelect={choose(share)}>Share</DropdownMenuItem>}
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>Download</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
+                    PowerPoint (.pptx)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!deck.slides.length}
+                    onSelect={() => downloadMarkdown(deck)}
+                  >
+                    Markdown (.md)
+                  </DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuItem onSelect={choose(print)}>
+                Print or save as PDF
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              {url.startsWith(repository.container) && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => {
+                      const gone = store.resolveUrl(url);
+                      store.remove(gone);
+                      onBack();
+                      toast.success(`Deleted “${deck.name.trim() || UNTITLED}”`, {
+                        action: { label: "Undo", onClick: () => store.undo(gone) },
+                        duration: 6000,
+                      });
+                    }}
+                  >
+                    Delete presentation
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {own && (
+            <Button variant="outline" size="sm" onClick={share}>
+              <Share2 aria-hidden="true" size={16} />
+              <span className="sld-action-label">Share</span>
+            </Button>
+          )}
+          <IconButton
+            label="Presenter view"
+            variant="outline"
+            size="icon-sm"
+            className="sld-wide"
+            onClick={() => present(true)}
+          >
+            <MonitorPlay aria-hidden="true" size={18} />
+          </IconButton>
+          <Button size="sm" onClick={() => present(false)}>
+            <Play aria-hidden="true" size={16} />
+            <span className="sld-action-label">Present</span>
+          </Button>
+        </div>
+      }
+    >
+      <div ref={root} className="sld-editor" data-read-only={readOnly || undefined}>
+        {notice}
+        {!readOnly && (
+          <EditorToolbar
+            deck={deck}
+            slide={slide}
+            editor={editor}
+            canUndo={store.canUndoEdit(url)}
+            canRedo={store.canRedoEdit(url)}
+            linking={linking}
+            setLinking={setLinking}
+            onStep={step}
+            onNewSlide={(layout) => {
+              add(slide?.id, layout);
+              showSlide(true);
+            }}
+            onLayout={(layout) => update({ layout })}
+            onTheme={(theme) => edit(() => ({ theme }))}
+            onAspectRatio={(aspectRatio) => edit(() => ({ aspectRatio }))}
+            onUploadPicture={() => fileInput.current?.click()}
+            onLinkPicture={() => setDialog("picture-address")}
+            onMarkdown={() => setDialog("markdown")}
+            actions={actions}
+          />
+        )}
+        <Filmstrip deck={deck} selected={slide?.id} readOnly={readOnly} actions={actions} />
+        {slide ? (
+          <section className="sld-work" aria-label={slideName(slide)} data-ratio={deck.aspectRatio}>
+            <div className="sld-stage">
+              {readOnly ? (
+                <ViewedSlide slide={slide} deck={deck} />
+              ) : (
+                <SlideStage
+                  key={slide.id}
+                  slide={slide}
+                  deck={deck}
+                  textBeside={besideOn === slide.id}
+                  update={update}
+                  onEditor={onEditor}
+                  onLink={() => setLinking(true)}
+                  onAddPicture={() => fileInput.current?.click()}
+                  onPictures={(files) => void addPictures(files)}
+                  onSmallText={setSmallText}
+                  busy={adding > 0}
+                />
+              )}
+            </div>
+            {!readOnly && (picture || smallText) && (
+              <div className="sld-extras">
+                {smallText && (
+                  <p>
+                    There's a lot of text on this slide, so it is shown small. Two slides may read
+                    better.
+                  </p>
+                )}
+                {picture && (
+                  <>
+                    <Label htmlFor={altId}>Picture description</Label>
+                    <Input
+                      id={altId}
+                      {...deckField}
+                      placeholder="Describe it for people who can't see it"
+                      value={slide.imageAlt ?? ""}
+                      onChange={(event) => update({ imageAlt: event.target.value }, "imageAlt")}
+                    />
+                    {!slide.body?.trim() && besideOn !== slide.id && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setBesideOn(slide.id);
+                          setTimeout(() => editors.current.body?.commands.focus(), 60);
+                        }}
+                      >
+                        <Plus aria-hidden="true" size={16} />
+                        Add text
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm" onClick={() => fileInput.current?.click()}>
+                      Replace
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => update({ image: "", imageAlt: "" })}
+                    >
+                      Remove picture
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="sld-notes">
+              <Label htmlFor={notesId}>Speaker notes</Label>
+              <Textarea
+                id={notesId}
+                rows={3}
+                readOnly={readOnly}
+                placeholder={
+                  readOnly
+                    ? "No notes"
+                    : "What you want to say. Only you see this while presenting."
+                }
+                value={slide.notes ?? ""}
+                {...deckField}
+                onChange={(event) => update({ notes: event.target.value }, "notes")}
+              />
+            </div>
+          </section>
+        ) : (
+          <section className="sld-work" aria-label="Slides">
+            <EmptyState
+              title="No slides yet"
+              body={readOnly ? "This presentation is empty." : "Add a slide to get started."}
+              primaryAction={
+                readOnly ? undefined : <Button onClick={() => add(undefined)}>Add slide</Button>
+              }
+            />
+          </section>
+        )}
+        <p className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </p>
+        <input
+          ref={fileInput}
+          type="file"
+          hidden
+          multiple
+          accept={PICTURE_TYPES.join(",")}
+          aria-label="Upload pictures"
+          onChange={(event) => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = "";
+            void addPictures(files);
+          }}
+        />
+      </div>
+      {printing && (
+        <DeckPrint deck={deck} print={printing === "ask"} onDone={() => setPrinting(undefined)} />
+      )}
+      {presenting && (
+        <Presenter
+          deck={deck}
+          url={url}
+          from={slide?.id}
+          channelId={presenting}
+          onClose={stopPresenting}
+        />
+      )}
+      {dialog === "share" && (
+        <ShareDeck url={url} deck={deck} onClose={() => setDialog(undefined)} />
+      )}
+      {dialog === "markdown" && slide && (
+        <MarkdownDialog
+          slide={slide}
+          onSave={(patch) => update(patch)}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === "picture-address" && (
+        <PictureAddressDialog
+          onChoose={(image) => {
+            // Whoever adds the address has agreed to load it.
+            if (sessionForPictures) choosePicture(sessionForPictures, image);
+            if (slide && ["image", "title-and-body", "blank"].includes(slide.layout))
+              update({ image, imageAlt: "", layout: "image" });
+            else add(slide?.id, "image", { image });
+            setDialog(undefined);
+          }}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+    </AppFrame>
+  );
+}
