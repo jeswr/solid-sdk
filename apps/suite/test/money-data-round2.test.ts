@@ -157,10 +157,7 @@ describe("Money round 2 persistence regressions", () => {
     });
     expect(pod.has(url)).toBe(false);
   });
-  it.each([
-    "read",
-    "write",
-  ])("rejects stale deletion and a race during the model's %s", async (phase) => {
+  it.each(["read", "write"])("rejects stale deletion and a race during its %s", async (phase) => {
     const { client, value } = await setup();
     const row = await addTransaction(client, "purchase", value);
     const edited = await updateTransaction(client, row, { ...row, amount: "-20" });
@@ -168,7 +165,7 @@ describe("Money round 2 persistence regressions", () => {
     let once = true;
     let reads = 0;
     const racing = intercept(client, async (url, init) => {
-      const boundary = phase === "read" ? !init?.method && ++reads === 2 : init?.method === "PUT";
+      const boundary = phase === "read" ? !init?.method && ++reads === 1 : init?.method === "PUT";
       if (once && boundary && url.endsWith("2026-11.ttl")) {
         once = false;
         await updateTransaction(client, edited, { ...edited, description: "Newer edit" });
