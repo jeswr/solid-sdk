@@ -38,7 +38,6 @@ import {
   objectName,
   PADDING,
   SHAPES,
-  type Shape,
   shapeOf,
   strokeOf,
   type ThemeColour,

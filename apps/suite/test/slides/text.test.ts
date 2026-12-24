@@ -346,7 +346,7 @@ describe("writing edited blocks", () => {
     ["<u>x</u>", "x"],
     ["![A map](https://x.example/a.png)", "A map"],
     ["[Plan](plan.html)", "Plan"],
-    ["<script>1</script>", ""],
+    ["Two <script>1</script>", "Two"],
     ["&wibble; to know", "&wibble; to know"],
   ])("shows a table as one, with %j in a cell", (cell, words) => {
     // One symbol or picture used to undo the whole table.

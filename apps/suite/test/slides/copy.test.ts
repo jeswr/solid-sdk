@@ -59,6 +59,10 @@ it("copies pictures kept with the original, and leaves every other one where it 
 it("uploads them to the copy, and counts the ones that couldn't be read", async () => {
   read.mockRejectedValueOnce(new Error("gone"));
   const copied = vi.fn();
+  read.mockRejectedValueOnce(new Error("gone"));
+  await expect(run([beside(3)], copied)).resolves.toBe(1);
+  expect(copied).not.toHaveBeenCalled();
+  store.replacePictures.mockClear();
   await expect(run([beside(1), beside(2)], copied)).resolves.toBe(1);
   expect(copied).toHaveBeenCalledWith(["https://bob.example/slides/1.png"]);
   expect(uploadImage.mock.calls).toEqual([[picture().picture, "picture.png", copy]]);

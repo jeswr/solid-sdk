@@ -95,15 +95,17 @@ it("links the selected words, changes that link, or adds the address where the c
 it("shows what the editor can't change as the slide does, sanitised, and never its scripts", () => {
   const table = "| a | <i>b</i> |\n|---|---|\n| 1 | 2 |";
   const html = '<img src=x onerror="alert(1)">';
-  const markdown = open(`${table}\n\n${html}`);
+  const words = "One <u>under</u>";
+  const markdown = open(`${table}\n\n${html}\n\n${words}`);
   const blocks = [...editor.view.dom.querySelectorAll<HTMLElement>("[data-sld-verbatim]")];
-  expect(blocks).toHaveLength(2);
-  expect(blocks[0]?.textContent).toContain("1");
+  expect(blocks).toHaveLength(3);
+  expect(blocks[0]?.querySelectorAll("tr")).toHaveLength(2);
+  expect(blocks[2]?.textContent?.trim()).toBe("One under");
   expect(blocks[1]?.querySelector("img")).toBeNull();
   // Nothing of it can be shown, so its source is.
   expect(blocks[1]?.textContent).toBe(html);
   expect(blocks[0]?.contentEditable).toBe("false");
-  expect(markdown()).toBe(`${table}\n\n${html}`);
+  expect(markdown()).toBe(`${table}\n\n${html}\n\n${words}`);
   expect(editor.getHTML()).toContain("data-sld-verbatim");
   // Pasted HTML can't make one.
   editor.commands.setContent('<div data-sld-verbatim="">x</div>');

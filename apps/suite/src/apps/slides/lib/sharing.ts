@@ -27,7 +27,7 @@ export class DeckSharingAdapter extends DependentSharingAdapter {
     url: string,
     deck: Deck,
     /** Every picture ever uploaded to the presentation. */
-    private readonly uploads: () => Promise<readonly string[]>,
+    private readonly uploads?: () => Promise<readonly string[]>,
     private readonly files: SharingAdapter = new VerifiedWacSharingAdapter(session),
   ) {
     super(
@@ -56,7 +56,9 @@ export class DeckSharingAdapter extends DependentSharingAdapter {
     };
   }
   private async formerPictures(): Promise<readonly string[]> {
-    this.former ??= (await this.uploads()).filter((picture) => !this.pictures.includes(picture));
+    this.former ??= ((await this.uploads?.()) ?? []).filter(
+      (picture) => !this.pictures.includes(picture),
+    );
     return this.former;
   }
   override async setPerson(...change: Parameters<DependentSharingAdapter["setPerson"]>) {
@@ -109,13 +111,7 @@ export async function shareNewPictures(
   files?: SharingAdapter,
 ): Promise<void> {
   const slides = pictures.map((image) => ({ ...newSlide(), image }));
-  const added = new DeckSharingAdapter(
-    session,
-    url,
-    { ...newDeck(), slides },
-    async () => [],
-    files,
-  );
+  const added = new DeckSharingAdapter(session, url, { ...newDeck(), slides }, undefined, files);
   await added.shareDependents(new AbortController().signal);
 }
 /** Those of these files that are in the signed-in pod, each listed once. */

@@ -301,3 +301,38 @@ test.describe("by touch", () => {
     await accessible(page);
   });
 });
+test("a five-slide talk is made from the keyboard, put in order, and given with its notes", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Blank", exact: true }).click();
+  await title(page).fill("Lantern walk");
+  const slides = ["What it is", "Who comes", "What we need", "Say yes"];
+  for (const [at, words] of slides.entries()) {
+    await page.keyboard.press("Control+m");
+    await expect(title(page)).toBeFocused();
+    await page.keyboard.type(words);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(`Point ${at + 1}`);
+  }
+  await page.getByLabel("Speaker notes", { exact: true }).fill("Ask for a show of hands");
+  await tool(page, "Theme").click();
+  await page.getByRole("button", { name: "Warm", exact: true }).click();
+  await page.keyboard.press("Escape");
+  // The presentation took its name from its first title.
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Lantern walk");
+  await expect(strip(page).getByRole("button")).toHaveCount(5);
+  await strip(page).getByRole("button", { name: "Slide 5: Say yes" }).focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(strip(page).getByRole("button", { name: "Slide 4: Say yes" })).toBeFocused();
+  await saved(page);
+  const second = context.waitForEvent("page");
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Presenter view", exact: true }).click();
+  const view = await second;
+  await expect(view.getByText("Ask for a show of hands")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Presentation", exact: true }).getByText("Say yes"),
+  ).toBeVisible();
+});

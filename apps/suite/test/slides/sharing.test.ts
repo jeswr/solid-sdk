@@ -123,6 +123,8 @@ it("lets the presentation's readers see a picture as soon as it is added, and no
   await shareNewPictures(session, deck, [upload], alone.adapter as never);
   expect(alone.adapter.setPerson).not.toHaveBeenCalled();
   expect(alone.adapter.setGeneral).not.toHaveBeenCalled();
+  const plain = new DeckSharingAdapter(session, deck, newDeck("d", new Date(0)), undefined);
+  await expect(plain.load(deck, signal)).resolves.not.toHaveProperty("updateWarning");
 });
 // A replaced picture kept everyone who could read it, whoever was removed later.
 it("takes a removed person off the pictures that have left the presentation too", async () => {

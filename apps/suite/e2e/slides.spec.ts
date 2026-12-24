@@ -689,6 +689,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await choose(page, "Options for Spring fair", "Delete");
   const deleted = page.getByText("Deleted “Spring fair”");
   await expect(deleted).toBeVisible();
+  // The keyboard goes on from the next presentation, not from the top of the page.
+  await expect(page.locator(":is([data-deck], [data-deck] *):focus")).toHaveCount(1);
   // It moves once it can no longer be undone.
   await expect(deleted).toBeHidden({ timeout: 10_000 });
   const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
@@ -698,6 +700,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   }).toPass();
   await restore.click();
   await expect(page.getByText("Restored Spring fair")).toBeVisible();
+  // Nobody it was shared with before can open it, or its pictures, until it is shared again.
+  await expect(page.getByText("Only you can open it.", { exact: false })).toBeVisible();
   await page.goto("/slides");
   await page.getByRole("button", { name: "Spring fair", exact: true }).click();
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Spring fair");
