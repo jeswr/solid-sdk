@@ -178,6 +178,11 @@
   padding: var(--space-3) var(--space-4);
   min-width: 0;
 }
+/* Rows far from the screen are not laid out or painted, however long the list. */
+.bkm-collection .bkm-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 90px;
+}
 .bkm-list .bkm-item + .bkm-item {
   border-top: 1px solid var(--border);
 }
@@ -266,7 +271,7 @@
   align-items: center;
   gap: 2px;
 }
-.bkm-meta .bkm-tag {
+.bkm-meta :is(.bkm-tag, .bkm-site) {
   position: relative;
   padding: 0;
   border: 0;
@@ -277,8 +282,11 @@
   border-radius: var(--radius-sm);
   text-align: start;
 }
-.bkm-tag:hover,
-.bkm-tag[aria-pressed="true"] {
+.bkm-meta .bkm-site {
+  color: inherit;
+}
+:is(.bkm-tag, .bkm-site):hover,
+:is(.bkm-tag, .bkm-site)[aria-pressed="true"] {
   text-decoration: underline;
 }
 .bkm-description,
@@ -330,7 +338,8 @@
     opacity: 1;
   }
   .bkm-check::after,
-  .bkm-tag::after {
+  .bkm-tag::after,
+  .bkm-site::after {
     content: "";
     position: absolute;
     inset: -10px -4px;
@@ -399,6 +408,21 @@
   .bkm-fab {
     bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 16px);
   }
+}
+.bkm-progress {
+  flex: 1 1 160px;
+  accent-color: var(--app-bookmarks);
+}
+.bkm-save-button {
+  justify-self: start;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--app-bookmarks-soft);
+  color: var(--app-bookmarks);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: grab;
 }
 .bkm-more {
   align-self: center;

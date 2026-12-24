@@ -19,11 +19,25 @@ import {
   protectJournal,
   verifyJournalResource,
 } from "./privacy.js";
+import { createBreather } from "./breather.js";
 import { privateJournalIndex } from "./registration.js";
 
 export interface JournalEntry extends EntryData {
   url: string;
   etag: string | null;
+}
+export interface JournalListOptions {
+  onPrivacySkip?: (url: string) => void;
+  /**
+   * Called each time another entry has been read, which starts with those written last, with a
+   * way to get all of them so far. Never called before the folder has passed its privacy check.
+   */
+  onProgress?: (soFar: () => JournalEntry[]) => void;
+  /**
+   * Take an entry this store has already read when the folder's listing says that it has not
+   * been written since, instead of reading it and checking its access again.
+   */
+  onlyChanged?: boolean;
 }
 export interface JournalStore {
   readonly container: string;
@@ -37,7 +51,7 @@ export interface JournalStore {
   /** Add the initialised folder to the private Type Index, updating `registrationWarning`. */
   register(): Promise<void>;
   makePrivate(): Promise<void>;
-  list(options?: { onPrivacySkip?: (url: string) => void }): Promise<JournalEntry[]>;
+  list(options?: JournalListOptions): Promise<JournalEntry[]>;
   read(url: string): Promise<JournalEntry>;
   save(data: EntryData, existing?: JournalEntry): Promise<JournalEntry>;
   remove(entry: JournalEntry): Promise<void>;
@@ -48,6 +62,21 @@ const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const ENTRY_MAX_BYTES = 16 * 1024 * 1024;
 const LIST_CONCURRENCY = 12;
+/** Photos asked for within this time of each other are on one page: they share policy reads. */
+const PHOTO_SWEEP_MS = 5000;
+/** Times in a listing are to the second: a later write in the same second would look the same. */
+const SETTLED_MS = 2000;
+/** One reading of the folder. */
+interface Observed {
+  checked: Promise<void>;
+  entries: Promise<JournalEntry[]>;
+  /** The entries read so far. */
+  soFar: JournalEntry[];
+  /** Called with each entry read. */
+  progress?: () => void;
+}
+const newestFirst = (entries: JournalEntry[]) =>
+  entries.sort((a, b) => b.created.getTime() - a.created.getTime() || a.url.localeCompare(b.url));
 /** Run `work` over every item, `LIST_CONCURRENCY` at a time; the first failure or an abort ends it. */
 async function forEachConcurrent<T>(
   items: readonly T[],
@@ -93,7 +122,10 @@ export function createJournalStore(
   let container = new URL("journal/", storage.root).href;
   let registrationWarning: string | undefined;
   /** What `initialize({ opening: true })` read; one listing takes it, any write drops it. */
-  let opened: { entries: Promise<JournalEntry[]>; skipped: string[] } | undefined;
+  let opened: { observed: Observed; skipped: string[] } | undefined;
+  /** What the listings read, with the time of writing that the folder gave for each. */
+  const known = new Map<string, { entry: JournalEntry; written: number }>();
+  let photos: { sweep: OwnerOnlySweep; until: number } | undefined;
   const privacy = (seal = false) =>
     protectJournal(storage, container, owner, fetch, seal, acpDialect);
   const owned = (url: string) => {
@@ -121,16 +153,29 @@ export function createJournalStore(
   const readEntries = async (
     sweep: OwnerOnlySweep,
     signal: AbortSignal,
-    onPrivacySkip?: (url: string) => void,
+    entries: JournalEntry[],
+    arrived: () => void,
+    { onPrivacySkip, onlyChanged }: JournalListOptions,
   ): Promise<JournalEntry[]> => {
-    const urls: string[] = [];
+    const started = Date.now();
+    const found: { url: string; written: number }[] = [];
     for await (const item of storage.listAll(container, { maxBytes: 4 * 1024 * 1024 })) {
       if (item.kind === "container" || !new URL(item.url).pathname.endsWith(".ttl")) continue;
       owned(item.url);
-      urls.push(item.url);
+      found.push({ url: item.url, written: item.modified?.getTime() ?? 0 });
     }
-    const entries: JournalEntry[] = [];
-    await forEachConcurrent(urls, signal, async (url) => {
+    // The latest words are what a journal opens on.
+    found.sort((a, b) => b.written - a.written);
+    const seen = new Map(known);
+    known.clear();
+    const breathe = createBreather();
+    await forEachConcurrent(found, signal, async ({ url, written }) => {
+      const before = onlyChanged ? seen.get(url) : undefined;
+      if (before?.written === written) {
+        known.set(url, before);
+        entries.push(before.entry);
+        return;
+      }
       // Read alongside the check, but let nothing out unless the check passes.
       const [checked, read] = await Promise.allSettled([
         verifyJournalResource(storage, url, owner, acpDialect, sweep),
@@ -142,22 +187,34 @@ export function createJournalStore(
           throw checked.reason;
         onPrivacySkip(url);
       } else if (read.status === "rejected") throw read.reason;
-      else if (read.value) entries.push(read.value);
+      else if (read.value) {
+        if (written && written < started - SETTLED_MS)
+          known.set(url, { entry: read.value, written });
+        entries.push(read.value);
+        arrived();
+      }
+      await breathe();
     });
-    return entries.sort(
-      (a, b) => b.created.getTime() - a.created.getTime() || a.url.localeCompare(b.url),
-    );
+    return newestFirst([...entries]);
   };
   /** Check the folder and read its entries together. `entries` is only for after `checked`. */
-  const observe = (onPrivacySkip?: (url: string) => void) => {
+  const observe = (options: JournalListOptions): Observed => {
     const sweep = createOwnerOnlySweep();
     const stop = new AbortController();
-    const entries = readEntries(sweep, stop.signal, onPrivacySkip);
+    const soFar: JournalEntry[] = [];
+    const observed = { soFar } as Observed;
+    const entries = readEntries(sweep, stop.signal, soFar, () => observed.progress?.(), options);
     const checked = protectJournal(storage, container, owner, fetch, false, acpDialect, sweep);
     // Either can be abandoned: a refused folder's entries, or a check of a folder not yet made.
     entries.catch(() => {});
     checked.catch(() => stop.abort());
-    return { checked, entries };
+    return Object.assign(observed, { checked, entries });
+  };
+  /** Report what a checked reading has so far, and then each entry as it arrives. */
+  const follow = (observed: Observed, onProgress: JournalListOptions["onProgress"]) => {
+    if (!onProgress) return;
+    observed.progress = () => onProgress(() => newestFirst([...observed.soFar]));
+    if (observed.soFar.length) observed.progress();
   };
   const register = async () => {
     registrationWarning = undefined;
@@ -184,13 +241,13 @@ export function createJournalStore(
       // An existing folder is checked while it is looked up. Both this verdict and the entries
       // are dropped when the folder is missing: the folder made below gets a check of its own.
       const lookup = storage.head(container);
-      const first = opening ? observe((url) => skipped.push(url)) : undefined;
+      const first = opening ? observe({ onPrivacySkip: (url) => skipped.push(url) }) : undefined;
       const checked = first?.checked ?? privacy();
       checked.catch(() => {});
       try {
         await lookup;
         await checked;
-        if (first) opened = { entries: first.entries, skipped };
+        if (first) opened = { observed: first, skipped };
       } catch (error) {
         if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
         let created = false;
@@ -211,20 +268,25 @@ export function createJournalStore(
     async makePrivate() {
       await privacy(true);
     },
-    async list({ onPrivacySkip } = {}) {
+    async list({ onPrivacySkip, onProgress, onlyChanged } = {}) {
       const first = opened;
       opened = undefined;
       if (first) {
-        const entries = await first.entries;
+        follow(first.observed, onProgress);
+        const entries = await first.observed.entries;
         if (first.skipped.length && !onPrivacySkip)
           throw new JournalPrivacyError("Couldn't verify private journal entry access");
         for (const url of first.skipped) onPrivacySkip?.(url);
         return entries;
       }
       const skipped: string[] = [];
-      const { checked, entries } = observe(onPrivacySkip && ((url) => void skipped.push(url)));
-      await checked;
-      const listed = await entries;
+      const observed = observe({
+        ...(onPrivacySkip && { onPrivacySkip: (url) => void skipped.push(url) }),
+        ...(onlyChanged && { onlyChanged }),
+      });
+      await observed.checked;
+      follow(observed, onProgress);
+      const listed = await observed.entries;
       // Reported only now: a folder that fails its check says nothing about what it holds.
       for (const url of skipped) onPrivacySkip?.(url);
       return listed;
@@ -348,8 +410,11 @@ export function createJournalStore(
     },
     async photo(url) {
       owned(url);
-      await privacy();
-      await verifyJournalResource(storage, url, owner, acpDialect);
+      if (!photos || photos.until < Date.now())
+        photos = { sweep: createOwnerOnlySweep(), until: Date.now() + PHOTO_SWEEP_MS };
+      const { sweep } = photos;
+      await protectJournal(storage, container, owner, fetch, false, acpDialect, sweep);
+      await verifyJournalResource(storage, url, owner, acpDialect, sweep);
       const read = await storage.read(url, { maxBytes: PHOTO_MAX_BYTES });
       if (!PHOTO_TYPES.has(read.contentType?.split(";")[0] ?? "")) {
         void read.body?.cancel().catch(() => {});

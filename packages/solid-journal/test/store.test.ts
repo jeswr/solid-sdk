@@ -153,6 +153,89 @@ it("round-trips and conditionally edits/deletes entries, preserving date order o
   expect(await store.list()).toHaveLength(2);
   await expect(store.remove({ ...next, url: `${root}elsewhere.ttl` })).rejects.toThrow();
 });
+it("reports entries as they arrive, the last written first, once the folder is checked", async () => {
+  let now = Date.parse("2026-11-20T10:00:00Z");
+  const storage = createMemoryStorage({ root, protocol: "solid", clock: () => now });
+  const store = createJournalStore(storage, null, owner, vi.fn());
+  await store.initialize();
+  for (const text of ["First", "Second", "Third"]) {
+    now += 60_000;
+    await store.save({ ...data, text });
+  }
+  const reads = vi.spyOn(storage, "readRdf");
+  const counts: number[] = [];
+  await store.list({ onProgress: (soFar) => counts.push(soFar().length) });
+  expect(counts).toEqual([1, 2, 3]);
+  const [first] = reads.mock.calls;
+  expect((await store.read(first?.[0] as string)).text).toBe("Third");
+
+  // Opening reads ahead: a listing that joins late starts with what is already there.
+  await store.initialize({ opening: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const late: number[] = [];
+  await store.list({ onProgress: (soFar) => late.push(soFar().length) });
+  expect(late).toEqual([3]);
+
+  // A folder that fails its check says nothing about what it holds.
+  vi.mocked(protectJournal).mockRejectedValueOnce(new JournalPrivacyError("shared"));
+  const never = vi.fn();
+  await expect(store.list({ onProgress: never })).rejects.toThrow("shared");
+  expect(never).not.toHaveBeenCalled();
+});
+it("reads only the entries written since it last listed them, when asked", async () => {
+  let now = Date.parse("2026-11-20T10:00:00Z");
+  const storage = createMemoryStorage({ root, protocol: "solid", clock: () => now });
+  const store = createJournalStore(storage, null, owner, vi.fn());
+  await store.initialize();
+  const kept = await store.save({ ...data, text: "Kept" });
+  const edited = await store.save({ ...data, text: "Edited" });
+  const removed = await store.save({ ...data, text: "Removed" });
+  await store.list();
+  now += 60_000;
+  await store.save({ ...data, text: "Edited again" }, edited);
+  await store.remove(removed);
+  const reads = vi.spyOn(storage, "readRdf");
+  const texts = async (options = {}) => (await store.list(options)).map(({ text }) => text).sort();
+  expect(await texts({ onlyChanged: true })).toEqual(["Edited again", "Kept"]);
+  expect(reads.mock.calls.map(([url]) => url)).toEqual([edited.url]);
+  // Without being asked, everything is read and checked again.
+  reads.mockClear();
+  await texts();
+  expect(reads.mock.calls.map(([url]) => url)).toContain(kept.url);
+
+  // Something written within the same second as its listing could change again unseen, and a
+  // folder that gives no times can't say what changed.
+  now = Date.now();
+  await store.save({ ...data, text: "Just now" }, (await store.list())[0]);
+  await store.list();
+  reads.mockClear();
+  await store.list({ onlyChanged: true });
+  expect(reads).toHaveBeenCalledTimes(1);
+  const { listAll } = storage;
+  vi.spyOn(storage, "listAll").mockImplementation(async function* (...args) {
+    for await (const item of listAll(...args)) yield { ...item, modified: null };
+  });
+  await store.list();
+  reads.mockClear();
+  await store.list({ onlyChanged: true });
+  expect(reads).toHaveBeenCalledTimes(2);
+});
+it("shares policy reads between the photos of one page, and not for long", async () => {
+  const { store } = fixture();
+  await store.initialize();
+  const url = await store.attach(new Blob(["photo"], { type: "image/png" }));
+  vi.mocked(verifyJournalResource).mockClear();
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  await store.photo(url);
+  await store.photo(url);
+  now.mockReturnValue(60_000);
+  await store.photo(url);
+  now.mockRestore();
+  const sweeps = vi.mocked(verifyJournalResource).mock.calls.map((call) => call[4]);
+  expect(sweeps[0]).toBeDefined();
+  expect(sweeps[1]).toBe(sweeps[0]);
+  expect(sweeps[2]).not.toBe(sweeps[0]);
+});
 it("rejects invalid records, empty placeholder races, missing validators and partial list failures", async () => {
   const { storage, store } = fixture();
   await store.initialize();

@@ -324,7 +324,9 @@ describe("optimistic bookmark library", () => {
   ])("stops terminal imports and retries only failed and unattempted bookmarks (%s)", async (error) => {
     const { store, repo, failure } = setup();
     await store.load();
-    const batch = ["saved", "failed", "unattempted"].map((id) => ({
+    // Six are sent at once, so four others are on their way when the second is refused.
+    const sent = ["saved", "failed", "third", "fourth", "fifth", "sixth"];
+    const batch = [...sent, "unattempted", "untouched"].map((id) => ({
       id,
       data: { url: `https://example.net/${id}` },
     }));
@@ -341,19 +343,96 @@ describe("optimistic bookmark library", () => {
       data: saved.data,
     });
     await importing;
-    expect(repo.create).toHaveBeenCalledTimes(2);
-    expect(failure).toHaveBeenCalledWith(error, { left: 2, total: 3 });
-    expect(store.getSnapshot().importRemaining).toBe(2);
+    expect(repo.create).toHaveBeenCalledTimes(6);
+    expect(failure).toHaveBeenCalledWith(error, { left: 3, total: 8 });
+    expect(store.getSnapshot().importRemaining).toBe(3);
     expect(store.getSnapshot().items.map(({ data }) => data.url)).toContain(saved.data.url);
     if (initialCreate) vi.mocked(repo.create).mockImplementation(initialCreate);
     await store.retryImport();
     expect(
       vi
         .mocked(repo.create)
-        .mock.calls.slice(2)
+        .mock.calls.slice(6)
         .map(([data]) => data),
-    ).toEqual(batch.slice(1).map(({ data }) => data));
+    ).toEqual([1, 6, 7].map((index) => batch[index]?.data));
     expect(store.getSnapshot().importRemaining).toBe(0);
+  });
+  it("changes many bookmarks six at a time and says how far it has come", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, repo } = setup();
+      const many = Array.from({ length: 30 }, (_, index) => record(`many-${index}`));
+      vi.mocked(repo.list).mockResolvedValue({ items: many, skipped: [] });
+      await store.load();
+      let open = 0;
+      let most = 0;
+      vi.mocked(repo.update).mockImplementation(async (previous, patch) => {
+        most = Math.max(most, ++open);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        open--;
+        return { ...previous, data: { ...previous.data, ...patch } };
+      });
+      const seen: unknown[] = [];
+      let renders = 0;
+      store.subscribe(() => {
+        renders++;
+        const { progress } = store.getSnapshot();
+        if (progress) seen.push(progress);
+      });
+      const saving = store.tag(
+        many.map(({ url }) => url),
+        ["later"],
+      );
+      await vi.advanceTimersByTimeAsync(1500);
+      await saving;
+      expect(most).toBe(6);
+      expect(seen[0]).toEqual({ done: 7, total: 30 });
+      // Not once for each bookmark, which made a long change slower the longer it was.
+      expect(renders).toBeLessThan(10);
+      expect(store.getSnapshot()).toMatchObject({ saving: 0, progress: null });
+      expect(store.getSnapshot().items.every(({ data }) => data.tags?.includes("later"))).toBe(
+        true,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("shows what has arrived while a long list is opening, and only then", async () => {
+    const { store, repo, first } = setup();
+    const rest = deferred<BookmarkListing>();
+    let arrive: ((items: StoredBookmark[]) => void) | undefined;
+    vi.mocked(repo.list).mockImplementation(async (options) => {
+      arrive = options?.onProgress;
+      return rest.promise;
+    });
+    const loading = store.load();
+    arrive?.([]);
+    expect(store.getSnapshot().items).toHaveLength(0);
+    arrive?.([first]);
+    // Straight after: too soon to draw again.
+    arrive?.([first, record("two")]);
+    expect(store.getSnapshot()).toMatchObject({ status: "loading", items: [{ id: first.url }] });
+    expect(store.getSnapshot().items).toHaveLength(1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600);
+    arrive?.([first, record("two")]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    // Each time it waits longer than the last.
+    clock.mockReturnValue(Date.now() + 600);
+    arrive?.([first]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    clock.mockRestore();
+    const item = store.getSnapshot().items[0];
+    rest.resolve({ items: [first, record("two")], skipped: [] });
+    await loading;
+    expect(store.getSnapshot()).toMatchObject({ status: "ready" });
+    expect(store.getSnapshot().items).toHaveLength(2);
+    // The same object, so its row is not drawn again.
+    expect(store.getSnapshot().items[0]).toBe(item);
+    const later = store.reload();
+    expect(repo.list).toHaveBeenLastCalledWith(expect.objectContaining({ onlyChanged: true }));
+    arrive?.([first]);
+    expect(store.getSnapshot().items).toHaveLength(2);
+    await later;
   });
   it("handles partial bulk failures and ignores missing records", async () => {
     const { store, repo, first } = setup();

@@ -1,7 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { highlightParts, matchExcerpt, searchTerms } from "../src/apps/bookmarks/lib/highlight";
-import { findSaved, guessTitle, parseQuickAdd, siteTile } from "../src/apps/bookmarks/lib/links";
+import {
+  findSaved,
+  guessTitle,
+  newBookmarks,
+  parseQuickAdd,
+  saveButtonCode,
+  sharedLink,
+  siteTile,
+} from "../src/apps/bookmarks/lib/links";
 import {
   readFilters,
   readPreferences,
@@ -10,6 +18,54 @@ import {
 } from "../src/apps/bookmarks/lib/view-state";
 
 describe("links", () => {
+  it.each([
+    ["example.org/a #reading", "example.org/a #reading"],
+    ["Look at this (https://example.org/a?b=1).", "https://example.org/a?b=1"],
+    ["Nothing here", "Nothing here"],
+  ])("finds the link in shared words: %s", (text, link) => {
+    expect(sharedLink(text)).toBe(link);
+  });
+  it("sends a page from the browser's bar without putting it where a server would see it", () => {
+    const opened = vi.fn();
+    const code = saveButtonCode("https://suite.example").replace("javascript:", "");
+    new Function("location", "document", "getSelection", "open", code)(
+      { href: "https://example.org/a?b=1#c" },
+      { title: "Bread & butter" },
+      () => "Chosen words",
+      opened,
+    );
+    const [address, target, features] = opened.mock.lastCall ?? [];
+    const { pathname, search, hash } = new URL(address);
+    expect({ pathname, search, target, features }).toEqual({
+      pathname: "/bookmarks",
+      search: "",
+      target: "_blank",
+      features: "noopener",
+    });
+    expect(Object.fromEntries(new URLSearchParams(hash.slice(1)))).toEqual({
+      add: "https://example.org/a?b=1#c",
+      title: "Bread & butter",
+      note: "Chosen words",
+    });
+  });
+  it("puts together the tags of a link imported twice and leaves saved ones alone", () => {
+    const saved = [{ id: "one", data: { url: "https://example.org/saved" } }];
+    const imported = [
+      { url: "https://example.org/new", title: "New", tags: ["b"] },
+      { url: "http://www.example.org/new/", title: "Again", tags: ["a", "b"], notes: "Kept" },
+      { url: "https://example.org/bare" },
+      { url: "https://example.org/bare" },
+      { url: "https://example.org/saved?utm_source=x" },
+    ];
+    expect(newBookmarks(imported, saved)).toEqual({
+      fresh: [
+        { url: "https://example.org/new", title: "New", tags: ["a", "b"], notes: "Kept" },
+        { url: "https://example.org/bare", tags: [] },
+      ],
+      repeated: 2,
+      already: 1,
+    });
+  });
   it.each([
     ["https://example.org/journal/quiet-gardens", "Quiet gardens"],
     ["https://example.org/2026/12/a_slow%20loaf.html?x=1", "A slow loaf"],
