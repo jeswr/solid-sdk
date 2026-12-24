@@ -29,12 +29,12 @@ import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { formParam } from "../lib/form-url";
-import { atAddress } from "../lib/questions";
+import { atAddress, hasClosed } from "../lib/questions";
 import { type FormTemplate, templates } from "../lib/templates";
 import { type AnswerView, answerViews } from "./answers-view";
 import { FormPage, type FormView, formViews } from "./form-page";
 import { type FormEntry, useForms } from "./forms-context";
-import { accessText, copyFillLink, ShareDialog } from "./share-dialog";
+import { accessText, copyFillLink, isOpen, ShareDialog } from "./share-dialog";
 import { useDeleteForm } from "./use-delete-form";
 import { useMakeForm } from "./use-make-form";
 
@@ -150,7 +150,10 @@ function FormsList() {
                     form.url,
                     (shape) => {
                       const label = `Copy of ${form.model.label ?? "untitled form"}`;
-                      return atAddress({ ...form.model, label }, shape);
+                      const { closes, ...model } = form.model;
+                      // A copy of a form whose last day has passed is made to be used again.
+                      const again = hasClosed(form.model) || !closes ? model : { ...model, closes };
+                      return atAddress({ ...again, label }, shape);
                     },
                     false,
                   )
@@ -189,9 +192,9 @@ function Card({
   duplicate: () => void;
   remove: () => void;
 }) {
-  const { model, access, answers, modified } = form;
+  const { model, access, answers, modified, fresh } = form;
   const label = model.label ?? "Untitled form";
-  const open = typeof access === "object" && access.status === "open";
+  const open = isOpen(access) && !hasClosed(model);
   return (
     <li className="fm-card fm-form-card">
       <div className="fm-card-head">
@@ -221,11 +224,12 @@ function Card({
       </div>
       {model.description && <p className="fm-muted fm-clamp">{model.description}</p>}
       <div className="fm-card-foot">
-        <Badge variant={open ? "default" : "outline"}>{accessText(access)}</Badge>
+        <Badge variant={open ? "default" : "outline"}>{accessText(access, model)}</Badge>
         <Link href={href("answers")}>
           {answers === undefined ? "Answers" : `${answers} ${answers === 1 ? "answer" : "answers"}`}
           <span className="sr-only"> to {label}</span>
         </Link>
+        {!!fresh && <Badge>{fresh} new</Badge>}
         {modified && <span className="fm-muted">Edited {formatDay(localDay(modified))}</span>}
       </div>
     </li>

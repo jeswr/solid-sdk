@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { validate as Validate } from "@jeswr/shacl-forms";
+import type { ValidationResult } from "@jeswr/shacl-forms";
 import { formatDay } from "@/lib/dates";
 import {
   asked,
@@ -7,12 +7,52 @@ import {
   type FormModel,
   type FormValue,
   type FormValues,
+  OTHER,
+  otherKey,
   questionType,
   scaleSteps,
+  sections,
 } from "./questions";
 
 /** What is typed or ticked in a form, before it is checked: one text, or the choices ticked. */
 export type Inputs = Record<string, string | string[]>;
+
+type Validate = (form: FormModel, values: FormValues) => ValidationResult;
+const listed = (input: string | string[] | undefined) =>
+  Array.isArray(input) ? input : input ? [input] : [];
+const inputOf = (inputs: Inputs, key: string) =>
+  Object.hasOwn(inputs, key) ? inputs[key] : undefined;
+/** Whether someone chose to write an answer of their own. */
+export const choseOther = (field: FieldDescriptor, inputs: Inputs) =>
+  field.other === true && listed(inputOf(inputs, field.key)).includes(OTHER);
+
+/**
+ * The form as this person has to answer it: without the sections that their answers so far leave
+ * out. A condition counts only when its question was itself asked, and asked earlier.
+ */
+export function formFor(form: FormModel, inputs: Inputs): FormModel {
+  if (!form.groups.some((group) => group.when)) return form;
+  const earlier = new Map<string, FieldDescriptor>();
+  const everyEarlier = new Set<string>();
+  const hidden = new Set<string>();
+  for (const { iri, fields } of sections(form)) {
+    const when = form.groups.find((group) => group.iri === iri)?.when;
+    if (iri !== undefined && when && everyEarlier.has(when.question)) {
+      const question = earlier.get(when.question);
+      const given = question ? listed(inputOf(inputs, question.key)) : [];
+      if (!given.some((answer) => when.answers.includes(answer))) hidden.add(iri);
+    }
+    for (const field of fields) {
+      everyEarlier.add(field.path);
+      if (iri === undefined || !hidden.has(iri)) earlier.set(field.path, field);
+    }
+  }
+  return {
+    ...form,
+    groups: form.groups.filter(({ iri }) => !hidden.has(iri)),
+    fields: form.fields.filter(({ group }) => group === undefined || !hidden.has(group)),
+  };
+}
 
 const NUMBERS = /#(integer|decimal|double|float|long|int|short|byte|.*Integer|unsigned.*)$/;
 /** The value the form stores for one typed text, or the text itself when it is not one. */
@@ -31,10 +71,13 @@ function typed(field: FieldDescriptor, text: string): FormValue {
 export function toValues(form: FormModel, inputs: Inputs): FormValues {
   const values: FormValues = {};
   for (const field of form.fields) {
-    const given = Object.hasOwn(inputs, field.key) ? inputs[field.key] : undefined;
-    const texts = (Array.isArray(given) ? given : [given ?? ""])
+    const texts = listed(inputOf(inputs, field.key))
       .map((text) => text.trim())
       .filter(Boolean);
+    const own = inputOf(inputs, otherKey(field));
+    // Words typed for "Other" stay in view when another choice is made, but are not sent.
+    if (choseOther(field, inputs) && typeof own === "string" && own.trim())
+      values[otherKey(field)] = own.trim();
     const entries = texts.map((text) => typed(field, text));
     if (entries.length)
       values[field.key] =
@@ -74,17 +117,22 @@ function advice(field: FieldDescriptor): string {
 export function problems(
   form: FormModel,
   inputs: Inputs,
-  validate: typeof Validate,
+  validate: Validate,
 ): Record<string, string> {
   const values = toValues(form, inputs);
   const found: Record<string, string> = {};
   for (const issue of validate(form, values).issues) {
-    const field = form.fields.find((item) => item.key === issue.key);
+    const field = form.fields.find(
+      (item) => item.key === issue.key || (item.other && otherKey(item) === issue.key),
+    );
     if (issue.severity !== "violation" || !field || found[field.key]) continue;
     found[field.key] =
       field.message ??
       (values[field.key] === undefined ? "Please answer this question." : advice(field));
   }
+  for (const field of form.fields)
+    if (choseOther(field, inputs) && !values[otherKey(field)])
+      found[field.key] ??= "Write your own answer beside “Other”, or choose another.";
   return found;
 }
 
@@ -119,9 +167,17 @@ function oneText(field: FieldDescriptor, value: FormValue): string {
 export function answerTexts(field: FieldDescriptor, values: FormValues): string[] {
   const value = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
   if (value === undefined) return [];
+  const own = ownWords(field, values);
   return (Array.isArray(value) ? value : [value])
     .slice(0, MAX_VALUES)
-    .map((item) => oneText(field, item));
+    .map((item) => (own && item === OTHER ? own : oneText(field, item)));
+}
+/** What someone wrote beside "Other". */
+function ownWords(field: FieldDescriptor, values: FormValues): string | undefined {
+  const key = otherKey(field);
+  const own = field.other && Object.hasOwn(values, key) ? values[key] : undefined;
+  const text = Array.isArray(own) ? own[0] : own;
+  return typeof text === "string" && text.trim() ? text.slice(0, MAX_TEXT) : undefined;
 }
 
 export interface Bar {
@@ -129,11 +185,19 @@ export interface Bar {
   count: number;
 }
 export type Summary = { field: FieldDescriptor; answered: number } & (
-  | { kind: "bars"; bars: Bar[]; average?: number }
+  | {
+      kind: "bars";
+      bars: Bar[];
+      average?: number;
+      /** What people wrote beside "Other", newest first. */
+      own?: { text: string; sent: Date | undefined }[];
+    }
   | { kind: "numbers"; average: number; low: number; high: number }
   | { kind: "texts"; texts: { text: string; sent: Date | undefined }[] }
 );
 const LATEST = 5;
+/** The most answers of people's own that a summary lists below its bars. */
+export const MAX_OWN = 20;
 
 /** What people said, question by question. `answers` are newest first. */
 export function summarise(form: FormModel, answers: readonly Answer[]): Summary[] {
@@ -150,13 +214,24 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
       field.kind === "boolean"
         ? ["Yes", "No"]
         : field.kind === "choice"
-          ? (field.options ?? []).map((option) => option.label ?? option.value)
+          ? [
+              ...(field.options ?? []).map((option) => option.label ?? option.value),
+              ...(field.other ? [OTHER] : []),
+            ]
           : scaleSteps(field)?.map(String);
     if (labels) {
       const counts = new Map(labels.map((label) => [label, 0]));
       let other = 0;
-      for (const { texts } of given)
-        for (const text of new Set(texts)) {
+      const own = given
+        .flatMap(({ sent, answer }) => {
+          const text = ownWords(field, answer.values);
+          return text ? [{ text, sent }] : [];
+        })
+        .slice(0, MAX_OWN);
+      // The choices themselves, not the words written beside "Other".
+      const { other: _own, ...plain } = field;
+      for (const { answer } of given)
+        for (const text of new Set(answerTexts(plain, answer.values))) {
           const count = counts.get(text);
           if (count === undefined) other++;
           else counts.set(text, count + 1);
@@ -164,7 +239,13 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
       const bars = [...counts].map(([label, count]) => ({ label, count }));
       // Answers to a choice since removed or reworded still count.
       if (other) bars.push({ label: "Something else", count: other });
-      return { ...base, kind: "bars", bars, ...(numbers.length ? { average } : {}) };
+      return {
+        ...base,
+        kind: "bars",
+        bars,
+        ...(numbers.length ? { average } : {}),
+        ...(own.length ? { own } : {}),
+      };
     }
     if (numbers.length)
       return {

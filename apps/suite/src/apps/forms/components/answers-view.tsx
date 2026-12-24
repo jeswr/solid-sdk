@@ -21,13 +21,15 @@ import {
   TabsTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { ChevronLeft, ChevronRight, Download, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Sheet, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
 import {
   type Answer,
   answerTexts,
   type Bar,
+  MAX_OWN,
   type Summary,
   sentText,
   shortNumber,
@@ -37,6 +39,8 @@ import { answersCsv, csvName } from "../lib/csv";
 import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, type FormModel } from "../lib/questions";
+import { markSeen } from "../lib/seen";
+import { answersWorkbook } from "../state/answers-workbook";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
 import { useContactNames } from "./use-contact-names";
 
@@ -65,12 +69,22 @@ function useAnswers(entry: FormEntry, page: number) {
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      put({ ...latest.current, answers: next.pages > 1 ? next.total : next.answers.length });
+      if (next.page === 0)
+        markSeen(
+          session.webId,
+          latest.current.url,
+          next.answers.map(({ sent }) => sent),
+        );
+      put({
+        ...latest.current,
+        answers: next.pages > 1 ? next.total : next.answers.length,
+        fresh: 0,
+      });
     } catch (error) {
       if (read === reads.current)
         setStatus(error instanceof TooManyAnswersError ? "too-many" : "failed");
     }
-  }, [store, put, page]);
+  }, [store, put, page, session]);
   useEffect(() => {
     let soon: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
@@ -201,13 +215,14 @@ export function AnswersView({
           >
             <Download aria-hidden="true" /> Download as CSV
           </Button>
+          <OpenInSheets form={form} answers={answers} />
         </div>
       </div>
       {pages > 1 && (
         <div className="fm-notice">
           <p>
-            Page {page + 1} of {pages}, newest first. The summary, the table and the CSV file cover
-            this page only.
+            Page {page + 1} of {pages}, newest first. The summary, the table, the CSV file and the
+            spreadsheet cover this page only.
           </p>
           <div className="fm-actions">
             <Button
@@ -348,6 +363,30 @@ export function AnswersView({
   );
 }
 
+/** Make a spreadsheet of the answers, and go to it. */
+function OpenInSheets({ form, answers }: { form: FormModel; answers: readonly Answer[] }) {
+  const { session } = useForms();
+  const router = useRouter();
+  const [making, setMaking] = useState(false);
+  return (
+    <Button
+      variant="outline"
+      disabled={!answers.length || making}
+      onClick={async () => {
+        setMaking(true);
+        try {
+          router.push(await answersWorkbook(session, form, answers));
+        } catch {
+          toast.error("Couldn't make the spreadsheet. Check your connection and try again.");
+          setMaking(false);
+        }
+      }}
+    >
+      <Sheet aria-hidden="true" /> {making ? "Making it…" : "Open in Sheets"}
+    </Button>
+  );
+}
+
 /**
  * Nobody checked who sent an answer, so who they are is only ever something the sender said. The
  * name is the one in the reader's own contacts: reading the address would tell its owner, who may
@@ -417,6 +456,27 @@ function Bars({ bars, total }: { bars: readonly Bar[]; total: number }) {
   );
 }
 
+function Texts({
+  texts,
+  children,
+}: {
+  texts: readonly { text: string; sent: Date | undefined }[];
+  children?: ReactNode;
+}) {
+  return (
+    <ul className="fm-texts">
+      {texts.map(({ text, sent }, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two people can write the same thing
+        <li key={index}>
+          <bdi>{text}</bdi>
+          <span className="fm-muted">{sentText(sent)}</span>
+        </li>
+      ))}
+      {children}
+    </ul>
+  );
+}
+
 function SummaryCard({ summary, total }: { summary: Summary; total: number }) {
   const { field, answered } = summary;
   return (
@@ -435,6 +495,15 @@ function SummaryCard({ summary, total }: { summary: Summary; total: number }) {
             </p>
           )}
           <Bars bars={summary.bars} total={answered} />
+          {summary.own && (
+            <div className="fm-stack">
+              <h4 className="fm-label">Their own answers</h4>
+              <Texts texts={summary.own} />
+              {summary.own.length === MAX_OWN && (
+                <p className="fm-muted">All of them are in One by one and Table.</p>
+              )}
+            </div>
+          )}
         </>
       ) : summary.kind === "numbers" ? (
         <dl className="fm-numbers">
@@ -452,20 +521,13 @@ function SummaryCard({ summary, total }: { summary: Summary; total: number }) {
           ))}
         </dl>
       ) : (
-        <ul className="fm-texts">
-          {summary.texts.map(({ text, sent }, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: two people can write the same thing
-            <li key={index}>
-              <bdi>{text}</bdi>
-              <span className="fm-muted">{sentText(sent)}</span>
-            </li>
-          ))}
+        <Texts texts={summary.texts}>
           {answered > summary.texts.length && (
             <li className="fm-muted">
               And {answered - summary.texts.length} more, in One by one and Table.
             </li>
           )}
-        </ul>
+        </Texts>
       )}
     </section>
   );

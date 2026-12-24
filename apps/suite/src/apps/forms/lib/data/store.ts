@@ -1,17 +1,41 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
-import { build, compileForm, formToShapes, parse, serialize, validate } from "@jeswr/shacl-forms";
+import {
+  build,
+  compileForm,
+  formToShapes,
+  parse,
+  serialize,
+  validate as validateShape,
+} from "@jeswr/shacl-forms";
 import { isAuxiliaryResource, type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
 import { answersFolder } from "../form-url";
-import { atAddress, type FormModel, type FormValues, formFrom, storable } from "../questions";
+import {
+  atAddress,
+  type FormModel,
+  type FormValues,
+  formFrom,
+  shapeOf,
+  storable,
+} from "../questions";
 import { addEnvelope, readEnvelope } from "./envelope";
+import { addExtras } from "./extras";
 
-export { validate };
+export const validate = (form: FormModel, values: FormValues) =>
+  validateShape(shapeOf(form), values);
+
+/** The whole document a form is kept in. */
+function documentOf(form: FormModel): Store {
+  const whole = storable(form);
+  const graph = formToShapes(shapeOf(whole));
+  addExtras(graph, whole);
+  return graph;
+}
 
 export interface StoredForm {
   /** The document the form is kept in. */
@@ -75,10 +99,11 @@ const interrupted = (error: unknown) =>
  * The form as it reads answers. A choice reworded, or a limit tightened, after people answered must
  * not make their answers disappear, so only each question's kind of value is held to.
  */
-export function readingModel(form: FormModel): FormModel {
+export function readingModel(form: FormModel) {
+  const shape = shapeOf(form);
   const loose = {
-    ...form,
-    fields: form.fields
+    ...shape,
+    fields: shape.fields
       .filter((field) => field.kind !== "node")
       .map((field) => {
         const {
@@ -109,7 +134,7 @@ export async function writeAnswer(
   values: FormValues,
   sender?: string,
 ): Promise<{ graph: Store; body: string }> {
-  const graph = build(form, subject, values);
+  const graph = build(shapeOf(form), subject, values);
   addEnvelope(graph, subject, { form: form.shape, sender });
   return { graph, body: await serialize(graph) };
 }
@@ -124,6 +149,8 @@ export interface FormsStore {
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
   count(form: FormModel): Promise<number>;
+  /** When each answer in the folder arrived, newest first, without reading them. */
+  arrivals(form: FormModel): Promise<(Date | undefined)[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
@@ -206,8 +233,7 @@ export function createFormsStore(options: {
     read: async (url) => (await readForm(url)).stored,
     async create(draft, name = crypto.randomUUID()) {
       let url = new URL(`${name}.ttl`, formsFolder).href;
-      const graphAt = (address: string) =>
-        formToShapes(storable(atAddress(draft, `${address}#form`)));
+      const graphAt = (address: string) => documentOf(atAddress(draft, `${address}#form`));
       let graph = graphAt(url);
       if (storage.protocol === "solid") {
         try {
@@ -232,7 +258,7 @@ export function createFormsStore(options: {
     },
     async save(stored, model, keepalive = false) {
       const { url } = stored;
-      const graph = formToShapes(storable(model));
+      const graph = documentOf(model);
       const body = await serialize(graph);
       const previous = attempts.get(url);
       attempts.set(url, graph);
@@ -265,6 +291,7 @@ export function createFormsStore(options: {
       await discard(storage, url);
     },
     count: async (form) => (await listAnswers(form)).length,
+    arrivals: async (form) => (await listAnswers(form)).map(({ sent }) => sent),
     async answers(form, asked = 0) {
       const listed = await listAnswers(form);
       const model = readingModel(form);

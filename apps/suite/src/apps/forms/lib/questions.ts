@@ -1,9 +1,91 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
-import { compileForm, type FieldDescriptor, type FormModel } from "@jeswr/shacl-forms";
+import {
+  compileForm,
+  type FieldDescriptor as ShapeField,
+  type FormModel as ShapeForm,
+  type GroupDescriptor as ShapeGroup,
+} from "@jeswr/shacl-forms";
+import { readExtras } from "./data/extras";
 
-export type { FieldDescriptor, FormModel, FormValue, FormValues } from "@jeswr/shacl-forms";
+export type { FormValue, FormValues } from "@jeswr/shacl-forms";
+
+/** A question. What SHACL can say of it is in the shape; the rest is said beside it. */
+export interface FieldDescriptor extends ShapeField {
+  /** People can write an answer of their own beside the choices (`OTHER`). */
+  other?: true;
+}
+/** Show a section only to people who gave one of these answers to an earlier question. */
+export interface Condition {
+  /** The question's predicate, which stays when the question is reworded. */
+  question: string;
+  answers: string[];
+}
+export interface GroupDescriptor extends ShapeGroup {
+  when?: Condition;
+}
+export interface FormModel extends Omit<ShapeForm, "fields" | "groups"> {
+  fields: FieldDescriptor[];
+  groups: GroupDescriptor[];
+  /** What people read once their answers are sent. */
+  thanks?: string;
+  /** The last day the form takes answers, as YYYY-MM-DD. */
+  closes?: string;
+}
+
+/** The choice stored when someone writes their own; their words are the answer to `otherField`. */
+export const OTHER = "Other";
+/**
+ * Where the words of someone's own answer are stored: a question of its own, right after the
+ * choices, so any SHACL tool can read and check it.
+ */
+export function otherField(field: FieldDescriptor): ShapeField {
+  return {
+    path: `${field.path}-other`,
+    key: otherKey(field),
+    label: `${field.label?.trim() || "Question"} (${OTHER})`,
+    kind: "text",
+    datatype: `${XSD}string`,
+    minCount: 0,
+    maxCount: 1,
+    severity: "violation",
+    ...(field.order === undefined ? {} : { order: field.order }),
+    ...(field.group === undefined ? {} : { group: field.group }),
+  };
+}
+export const otherKey = (field: { key: string }) => `${field.key}-other`;
+const literal = (value: string) => ({ value, termType: "Literal" as const });
+
+/** The form as a SHACL shape can hold it. What is left out is written by `addExtras`. */
+export function shapeOf(form: FormModel): ShapeForm {
+  const { thanks: _thanks, closes: _closes, ...rest } = form;
+  return {
+    ...rest,
+    groups: form.groups.map(({ when: _when, ...group }) => group),
+    fields: form.fields.flatMap(({ other, ...field }) =>
+      other
+        ? [{ ...field, options: [...(field.options ?? []), literal(OTHER)] }, otherField(field)]
+        : [field],
+    ),
+  };
+}
+/** The questions of a shape, with each "Other" answer put back beside the choices it belongs to. */
+function fieldsOf(shape: ShapeForm): FieldDescriptor[] {
+  const paths = new Map(shape.fields.map((field) => [field.path, field]));
+  const isOther = (field: ShapeField | undefined) => field?.kind === "text" && !field.minCount;
+  const own = (field: ShapeField) =>
+    field.kind === "choice" &&
+    field.options?.at(-1)?.value === OTHER &&
+    field.options.length > 1 &&
+    isOther(paths.get(`${field.path}-other`));
+  const written = new Set(shape.fields.filter(own).map((field) => `${field.path}-other`));
+  return shape.fields
+    .filter((field) => !written.has(field.path))
+    .map((field) =>
+      own(field) ? { ...field, options: field.options?.slice(0, -1) ?? [], other: true } : field,
+    );
+}
 
 /** What the person building a form chooses from. Each is an existing kind of stored question. */
 export const questionTypes = {
@@ -88,10 +170,21 @@ export function newQuestion(id: string, type: QuestionType = "text"): FieldDescr
  * back as its label: nobody should be shown it, and the question must still count as unfinished.
  */
 export function formFrom(dataset: DatasetCore, shape: string): FormModel {
-  const form = compileForm(dataset, shape);
+  const compiled = compileForm(dataset, shape);
+  const extras = readExtras(
+    dataset,
+    shape,
+    compiled.groups.map(({ iri }) => iri),
+  );
   return {
-    ...form,
-    fields: form.fields.map((field) => {
+    ...compiled,
+    ...(extras.thanks === undefined ? {} : { thanks: extras.thanks }),
+    ...(extras.closes === undefined ? {} : { closes: extras.closes }),
+    groups: compiled.groups.map((group) => {
+      const when = extras.when.get(group.iri);
+      return when ? { ...group, when } : group;
+    }),
+    fields: fieldsOf(compiled).map((field) => {
       const { label, ...wordless } = field;
       return label === newQuestion(field.path.slice(field.path.lastIndexOf("/") + 1)).key
         ? wordless
@@ -102,7 +195,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
 
 /** Another answer type for the same question: its words, place and address stay. */
 export function changeType(field: FieldDescriptor, type: QuestionType): FieldDescriptor {
-  const { path, key, name, label, description, order, group, options } = field;
+  const { path, key, name, label, description, order, group, options, other } = field;
   const next = newQuestion("", type);
   return {
     ...next,
@@ -116,6 +209,7 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(group === undefined ? {} : { group }),
     // Moving between one and several choices keeps the choices.
     ...(next.options && options ? { options } : {}),
+    ...(next.options && other ? { other } : {}),
   };
 }
 
@@ -125,7 +219,30 @@ const numbered = (form: FormModel, fields: FieldDescriptor[]): FormModel => ({
 });
 
 export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormModel {
-  return { ...form, fields: form.fields.map((item) => (item.key === field.key ? field : item)) };
+  const old = form.fields.find((item) => item.key === field.key);
+  return {
+    ...form,
+    fields: form.fields.map((item) => (item === old ? field : item)),
+    ...(old ? { groups: reworded(form.groups, old, field) } : {}),
+  };
+}
+/** A choice that is reworded still decides the sections it decided before. */
+function reworded(groups: GroupDescriptor[], old: FieldDescriptor, field: FieldDescriptor) {
+  if (old.options === field.options || old.options?.length !== field.options?.length) return groups;
+  const names = new Map(
+    old.options?.map((option, index) => [option.value, field.options?.[index]?.value ?? ""]),
+  );
+  return groups.map((group) =>
+    group.when?.question === old.path
+      ? {
+          ...group,
+          when: {
+            ...group.when,
+            answers: group.when.answers.map((answer) => names.get(answer) ?? answer),
+          },
+        }
+      : group,
+  );
 }
 export function removeQuestion(form: FormModel, key: string): FormModel {
   return numbered(
@@ -234,21 +351,78 @@ export function atAddress(form: FormModel, shape: string): FormModel {
   };
 }
 
+export const isDay = (value: string | undefined): value is string =>
+  !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+
+/** The last moment a form takes answers is the end of its day, by the clock of whoever asks. */
+export function hasClosed(form: Pick<FormModel, "closes">, now = new Date()): boolean {
+  if (!isDay(form.closes)) return false;
+  const [year, month, day] = form.closes.split("-").map(Number) as [number, number, number];
+  return now >= new Date(year, month - 1, day + 1);
+}
+
+/** Every answer a question offers, for the kinds that have a fixed set of them. */
+export function offered(field: FieldDescriptor): { value: string; label: string }[] {
+  if (field.kind === "boolean")
+    return [
+      { value: "true", label: "Yes" },
+      { value: "false", label: "No" },
+    ];
+  return (
+    scaleSteps(field)?.map((step) => ({ value: String(step), label: String(step) })) ?? [
+      ...(field.options ?? [])
+        .filter((option) => option.value.trim())
+        .map((option) => ({ value: option.value, label: option.label ?? option.value })),
+      ...(field.other ? [{ value: OTHER, label: OTHER }] : []),
+    ]
+  );
+}
+/** Whether a question can decide which sections people see. */
+export const decides = (field: FieldDescriptor) =>
+  ["choice", "choices", "boolean", "scale"].includes(questionType(field) ?? "");
+/** The questions asked before a section, which are the ones that can decide whether it is shown. */
+export function questionsBefore(form: FormModel, iri: string): FieldDescriptor[] {
+  const all = sections(form);
+  return all
+    .slice(
+      0,
+      all.findIndex((section) => section.iri === iri),
+    )
+    .flatMap((section) => section.fields)
+    .filter(decides);
+}
+/** A section's condition while it still makes sense: an earlier question still has that answer. */
+export function conditionFor(form: FormModel, iri: string): Condition | undefined {
+  const when = form.groups.find((group) => group.iri === iri)?.when;
+  const question = questionsBefore(form, iri).find(({ path }) => path === when?.question);
+  if (!when || !question) return undefined;
+  const answers = offered(question)
+    .filter(({ value }) => when.answers.includes(value))
+    .map(({ value }) => value.trim());
+  return answers.length ? { ...when, answers } : undefined;
+}
+
 const words = (value: string | undefined) => (value?.trim() ? value : undefined);
 /**
  * A form as it can be stored while it is still being written: unfinished parts (an empty title, a
  * blank choice, a lowest number above the highest) are left out rather than stopping the save.
  */
 export function storable(form: FormModel): FormModel {
-  const { label, description, ...rest } = form;
+  const { label, description, thanks, closes, ...rest } = form;
   return {
     ...rest,
+    ...(words(thanks) ? { thanks: thanks as string } : {}),
+    ...(isDay(closes) ? { closes } : {}),
     ...(words(label) ? { label: label as string } : {}),
     ...(words(description) ? { description: description as string } : {}),
-    groups: form.groups.map(({ label: name, ...group }) => ({
-      ...group,
-      ...(words(name) ? { label: name as string } : {}),
-    })),
+    groups: form.groups.map(({ label: name, when: _when, ...group }) => {
+      const when = conditionFor(form, group.iri);
+      return {
+        ...group,
+        ...(words(name) ? { label: name as string } : {}),
+        ...(when ? { when } : {}),
+      };
+    }),
     fields: form.fields.map((field) => {
       const {
         label: title,
@@ -259,7 +433,8 @@ export function storable(form: FormModel): FormModel {
         minLength,
         ...kept
       } = field;
-      const seen = new Set<string>();
+      // "Other" is stored as the last choice, so it can't also be one of the author's own.
+      const seen = new Set<string>(field.other ? [OTHER] : []);
       const choices = options
         ?.map((option) =>
           option.termType === "Literal" ? { ...option, value: option.value.trim() } : option,
@@ -290,10 +465,17 @@ export function unfinished(form: FormModel): { key?: string; message: string }[]
   const issues: { key?: string; message: string }[] = [];
   if (!words(form.label)) issues.push({ message: "Give the form a title." });
   if (!form.fields.length) issues.push({ message: "Add a question." });
+  if (hasClosed(form))
+    issues.push({ message: "The last day for answers has passed. Change it below the questions." });
+  for (const { iri, label, when } of form.groups)
+    if (when && !conditionFor(form, iri))
+      issues.push({ message: `Choose when to show the section “${label || "Untitled section"}”.` });
   for (const field of form.fields) {
     const say = (message: string) => issues.push({ key: field.key, message });
     if (!words(field.label)) say("Write the question.");
     const options = field.options?.map((option) => option.value.trim());
+    if (field.other && options?.some((option) => option === OTHER))
+      say("“Other” is there already. Remove the choice you wrote.");
     if (options?.some((option) => !option)) say("Fill in or remove the empty choice.");
     else if (options && new Set(options).size !== options.length) say("Two choices are the same.");
     if (

@@ -16,11 +16,15 @@ import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
+import { type FormModel, hasClosed } from "../lib/questions";
+import { countNew } from "../lib/seen";
 
 /** A form in the list. Who can answer and how many have arrive after the form itself. */
 export interface FormEntry extends StoredForm {
   access?: FormAccess | "unknown";
   answers?: number;
+  /** How many of them arrived since they were last looked at on this device. */
+  fresh?: number;
 }
 interface FormsState {
   status: "loading" | "ready" | "error";
@@ -39,6 +43,24 @@ interface FormsValue extends FormsState {
   restore(form: FormEntry): void;
 }
 const FormsContext = createContext<FormsValue | undefined>(undefined);
+
+/**
+ * Who can answer a form. After the last day its author chose, a form that is still open is closed
+ * for good, as they asked: until then only the answer page itself turned people away.
+ */
+async function readAccess({ access }: FormsLibrary, model: FormModel) {
+  try {
+    const found = await access.read(model.shape);
+    if (found.status !== "open" || !hasClosed(model)) return found;
+    // When it can't be closed now, it is tried again the next time Forms opens.
+    return await access.close(model.shape).then(
+      () => ({ status: "closed" as const }),
+      () => found,
+    );
+  } catch {
+    return "unknown" as const;
+  }
+}
 
 export function FormsProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const [library, setLibrary] = useState<FormsLibrary>();
@@ -80,16 +102,23 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       }));
       for (const { url, model } of newest) {
         if (!live) return;
-        const [access, answers] = await Promise.all([
-          opened.access.read(model.shape).catch(() => "unknown" as const),
-          opened.store.count(model).catch(() => undefined),
+        const [access, arrivals] = await Promise.all([
+          readAccess(opened, model),
+          opened.store.arrivals(model).catch(() => undefined),
         ]);
         if (!live) return;
         setState((current) => ({
           ...current,
           entries: current.entries.map((entry) =>
             entry.url === url
-              ? { ...entry, access, ...(answers === undefined ? {} : { answers }) }
+              ? {
+                  ...entry,
+                  access,
+                  ...(arrivals && {
+                    answers: arrivals.length,
+                    fresh: countNew(session.webId, url, arrivals),
+                  }),
+                }
               : entry,
           ),
         }));

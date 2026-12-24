@@ -1,19 +1,29 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, Tabs, TabsContent, TabsList, TabsTrigger, toast } from "@jeswr/suite-ui";
-import { ChevronLeft } from "lucide-react";
+import {
+  Badge,
+  Button,
+  IconButton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  toast,
+} from "@jeswr/suite-ui";
+import { ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { reportUnsaved } from "@/shell/lib/unsaved";
+import { shortcutKeys } from "../../slides/components/shortcut-keys";
 import type { Inputs } from "../lib/answers";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
 import { Designer } from "./designer";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
-import { accessText, ShareDialog } from "./share-dialog";
+import { accessText, isOpen, ShareDialog } from "./share-dialog";
 
 export const formViews = ["questions", "preview", "answers"] as const;
 export type FormView = (typeof formViews)[number];
@@ -40,7 +50,11 @@ export function FormPage({
   const { put, session } = useForms();
   const { store } = useLibrary();
   const [draft] = useState(() => openDraft(store, entry, put));
-  const { model, status } = useSyncExternalStore(draft.subscribe, draft.getState, draft.getState);
+  const { model, status, canUndo, canRedo } = useSyncExternalStore(
+    draft.subscribe,
+    draft.getState,
+    draft.getState,
+  );
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [trying, setTrying] = useState<Inputs>({});
@@ -79,7 +93,26 @@ export function FormPage({
   useEffect(() => {
     document.title = `${title} · Forms · Solid Suite`;
   }, [title]);
-  const open = typeof entry.access === "object" && entry.access.status === "open";
+  useEffect(() => {
+    if (view !== "questions" || sharing) return;
+    // One history for the whole form, words being typed included.
+    const keys = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      const redo = (key === "z" && event.shiftKey) || (key === "y" && !event.metaKey);
+      if (!redo && key !== "z") return;
+      // The header search and open dialogs keep their own.
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.matches("input,textarea,[contenteditable]") && !target.closest(".fm-designer"))
+        return;
+      event.preventDefault();
+      if (redo) draft.redo();
+      else draft.undo();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [draft, view, sharing]);
+  const open = isOpen(entry.access);
   const current = { ...entry, model };
   return (
     <section className="fm-stack">
@@ -93,12 +126,34 @@ export function FormPage({
             <p className="fm-muted">
               <span role="status">{saveText[status]}</span>
               {" · "}
-              {accessText(entry.access)}
+              {accessText(entry.access, model)}
             </p>
           </div>
-          <Button ref={shareButton} onClick={() => setSharing(true)}>
-            Share
-          </Button>
+          <div className="fm-actions">
+            {view === "questions" && (
+              <>
+                <IconButton
+                  variant="ghost"
+                  label={`Undo (${shortcutKeys("Ctrl Z")})`}
+                  disabled={!canUndo}
+                  onClick={() => draft.undo()}
+                >
+                  <Undo2 />
+                </IconButton>
+                <IconButton
+                  variant="ghost"
+                  label={`Redo (${shortcutKeys("Ctrl Shift Z")})`}
+                  disabled={!canRedo}
+                  onClick={() => draft.redo()}
+                >
+                  <Redo2 />
+                </IconButton>
+              </>
+            )}
+            <Button ref={shareButton} onClick={() => setSharing(true)}>
+              Share
+            </Button>
+          </div>
         </div>
       </header>
       {status === "failed" && (
@@ -131,6 +186,7 @@ export function FormPage({
           <TabsTrigger value="preview">Preview</TabsTrigger>
           <TabsTrigger value="answers">
             Answers{entry.answers ? ` (${entry.answers})` : ""}
+            {!!entry.fresh && <Badge>{entry.fresh} new</Badge>}
           </TabsTrigger>
         </TabsList>
         <TabsContent value="questions" className="fm-stack fm-narrow">
@@ -155,7 +211,13 @@ export function FormPage({
               inputs={trying}
               change={setTrying}
               submitLabel="Check answers"
-              submit={() => toast.success("These answers could be sent")}
+              submit={() =>
+                toast.success("These answers could be sent", {
+                  description: model.thanks?.trim()
+                    ? `People then read: ${model.thanks.trim()}`
+                    : "People then read that their answers were sent.",
+                })
+              }
             />
           </div>
         </TabsContent>

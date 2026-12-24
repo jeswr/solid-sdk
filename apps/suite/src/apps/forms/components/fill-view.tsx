@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { formatDay } from "@/lib/dates";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import type { Inputs } from "../lib/answers";
 import {
@@ -20,7 +21,7 @@ import {
 import { openForms } from "../lib/data/open-store";
 import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
 import { answersFolder, formDocument, formParam } from "../lib/form-url";
-import type { FormValues } from "../lib/questions";
+import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
 import { AnswerForm } from "./answer-form";
 
 export function FillView() {
@@ -50,6 +51,19 @@ export function FillView() {
     );
   }
   return <Fill key={`${session?.webId}\n${shape}`} shape={shape} session={session} />;
+}
+
+/** The author chose the last day for answers, and it has passed. */
+function Over({ form }: { form: FormModel }) {
+  return (
+    <section className="fm-stack fm-card">
+      <h1>{form.label ?? "Untitled form"}</h1>
+      <p role="status">
+        This form took answers until {formatDay(form.closes as string)}. Ask whoever sent it if you
+        still want to answer.
+      </p>
+    </section>
+  );
 }
 
 type Opened = OpenedForm & { closed: boolean };
@@ -93,6 +107,7 @@ function Fill({ shape, session }: { shape: string; session: PodSession | undefin
       />
     );
   if (!opened) return <LoadingSkeleton preset="document" label="Opening form…" />;
+  if (opened.route !== "own" && hasClosed(opened.model)) return <Over form={opened.model} />;
   return <Answering shape={shape} session={session} opened={opened} />;
 }
 
@@ -211,7 +226,7 @@ function Answering({
   const [copying, setCopying] = useState(false);
   const [status, setStatus] = useState<"writing" | "sending" | "sent">("writing");
   const [problem, setProblem] = useState<string>();
-  const [copyFailed, setCopyFailed] = useState<FormValues>();
+  const [copyFailed, setCopyFailed] = useState<{ values: FormValues; form: FormModel }>();
   /** State arrives a render later than a second press; this does not. */
   const sending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -226,16 +241,17 @@ function Answering({
     setRestored(false);
     setProblem(undefined);
   };
-  const keepCopy = async (values: FormValues) => {
+  const over = hasClosed(model);
+  const keepCopy = async (values: FormValues, form: FormModel) => {
     if (!session) return;
     setCopyFailed(undefined);
     try {
-      await (await openForms(session)).store.keepCopy(model, values);
+      await (await openForms(session)).store.keepCopy(form, values);
     } catch {
-      setCopyFailed(values);
+      setCopyFailed({ values, form });
     }
   };
-  const send = async (values: FormValues) => {
+  const send = async (values: FormValues, form: FormModel) => {
     if (sending.current) return;
     if (!navigator.onLine) {
       setProblem(
@@ -247,7 +263,7 @@ function Answering({
     setStatus("sending");
     setProblem(undefined);
     try {
-      await sendAnswer(model, values, {
+      await sendAnswer(form, values, {
         id: draft.id,
         route,
         session,
@@ -255,7 +271,7 @@ function Answering({
       });
       fresh();
       setStatus("sent");
-      if (copying) await keepCopy(values);
+      if (copying) await keepCopy(values, form);
     } catch (error) {
       setStatus("writing");
       setProblem((error instanceof FillError && sendProblems[error.problem]) || notSent);
@@ -269,7 +285,8 @@ function Answering({
         <h1 ref={heading} tabIndex={-1}>
           Your answers were sent
         </h1>
-        <p>
+        {model.thanks && <p className="fm-thanks">{model.thanks}</p>}
+        <p className={model.thanks ? "fm-muted" : undefined}>
           {own
             ? "You'll find them with the other answers to this form."
             : `Whoever made “${model.label ?? "this form"}” can read them now.`}
@@ -277,7 +294,11 @@ function Answering({
         {copyFailed && (
           <div role="alert" className="fm-notice">
             <p>We couldn't keep a copy in your own storage.</p>
-            <Button size="sm" variant="outline" onClick={() => void keepCopy(copyFailed)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void keepCopy(copyFailed.values, copyFailed.form)}
+            >
               Try the copy again
             </Button>
           </div>
@@ -295,9 +316,11 @@ function Answering({
       {own && (
         <div className="fm-notice">
           <p>
-            {closed
-              ? "Only you can see this form. Open it for answers and other people can fill it in."
-              : "This is your own form, as other people see it."}
+            {over
+              ? "The last day for answers has passed, so other people can't send any. Change the day below the questions."
+              : closed
+                ? "Only you can see this form. Open it for answers and other people can fill it in."
+                : "This is your own form, as other people see it."}
           </p>
           {session && (
             <Link
@@ -327,9 +350,9 @@ function Answering({
             setDraft(next);
             keepDraft(person, shape, next);
           }}
-          disabled={status === "sending" || closed}
+          disabled={status === "sending" || closed || over}
           submitLabel={status === "sending" ? "Sending…" : "Send answers"}
-          submit={(values) => void send(values)}
+          submit={(values, form) => void send(values, form)}
         >
           {!own && (
             <section className="fm-who" aria-label="Who sees your answers">

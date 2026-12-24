@@ -19,6 +19,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Button,
+  Checkbox,
   IconButton,
   Input,
   Label,
@@ -48,15 +49,21 @@ import {
   addSection,
   asked,
   changeType,
+  conditionFor,
   duplicateQuestion,
   type FieldDescriptor,
   type FormModel,
+  type GroupDescriptor,
+  hasClosed,
   inSection,
   MAX_SCALE,
   moveQuestion,
   newQuestion,
+  OTHER,
+  offered,
   placeQuestion,
   type QuestionType,
+  questionsBefore,
   questionType,
   questionTypes,
   removeQuestion,
@@ -83,15 +90,16 @@ function Sketch({ field }: { field: FieldDescriptor }) {
         ))}
       </span>
     );
-  const choices = type === "boolean" ? [{ value: "Yes" }, { value: "No" }] : field.options;
+  const choices: { value: string; label?: string }[] | undefined =
+    type === "boolean" ? [{ value: "Yes" }, { value: "No" }] : field.options;
   if (choices)
     return (
       <span className="fm-sketch">
-        {choices.map((option, index) => (
+        {[...choices, ...(field.other ? [{ value: OTHER }] : [])].map((option, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: two choices can read the same while written
           <span key={index} className="fm-sketch-choice">
             <Mark aria-hidden="true" size={16} />{" "}
-            {("label" in option && option.label) || option.value || "Empty choice"}
+            {option.label || option.value || "Empty choice"}
           </span>
         ))}
       </span>
@@ -185,11 +193,36 @@ function Choices({
             </IconButton>
           </li>
         ))}
+        {field.other && (
+          <li>
+            <Mark aria-hidden="true" size={16} />
+            <span className="fm-other">
+              Other <span className="fm-muted">(people write their own answer)</span>
+            </span>
+            <IconButton
+              variant="ghost"
+              size="icon-sm"
+              label="Remove “Other”"
+              onClick={() => {
+                const { other: _other, ...rest } = field;
+                update(rest);
+                setFocus(options.length - 1);
+              }}
+            >
+              <X />
+            </IconButton>
+          </li>
+        )}
       </ul>
-      <div>
+      <div className="fm-actions">
         <Button size="sm" variant="ghost" onClick={() => add(options.length)}>
           <Plus aria-hidden="true" /> Add choice
         </Button>
+        {!field.other && (
+          <Button size="sm" variant="ghost" onClick={() => update({ ...field, other: true })}>
+            <Plus aria-hidden="true" /> Add “Other”
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -514,6 +547,133 @@ function Question({
   );
 }
 
+/** When people see a section: always, or after giving certain answers to an earlier question. */
+function SectionCondition({
+  form,
+  group,
+  update,
+}: {
+  form: FormModel;
+  group: GroupDescriptor;
+  update: (group: GroupDescriptor) => void;
+}) {
+  const id = useId();
+  const before = questionsBefore(form, group.iri);
+  const { when, ...always } = group;
+  const question = before.find(({ path }) => path === when?.question);
+  // Without an earlier question to go by, there is nothing to choose.
+  if (!before.length && !when) return null;
+  return (
+    <div className="fm-condition">
+      <div className="fm-field">
+        <Label htmlFor={`${id}-when`}>Who sees this section</Label>
+        <Select
+          value={when ? (question?.path ?? "") : "always"}
+          onValueChange={(next) =>
+            update(
+              next === "always" ? always : { ...always, when: { question: next, answers: [] } },
+            )
+          }
+        >
+          <SelectTrigger id={`${id}-when`}>
+            <SelectValue placeholder="That question isn't asked before this section" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="always">Everyone</SelectItem>
+            {before.map((field) => (
+              <SelectItem key={field.key} value={field.path}>
+                By their answer to “{field.label?.trim() || "Untitled question"}”
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {when && question && (
+        <fieldset className="fm-condition-answers">
+          <legend className="fm-label">Show it to people who answer</legend>
+          {offered(question).map(({ value, label }, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two choices can read the same while written
+            <Label key={index} className="fm-choice" htmlFor={`${id}-${index}`}>
+              <Checkbox
+                id={`${id}-${index}`}
+                checked={when.answers.includes(value)}
+                onCheckedChange={(checked) =>
+                  update({
+                    ...group,
+                    when: {
+                      ...when,
+                      answers:
+                        checked === true
+                          ? [...when.answers, value]
+                          : when.answers.filter((answer) => answer !== value),
+                    },
+                  })
+                }
+              />
+              <span>{label}</span>
+            </Label>
+          ))}
+          {!conditionFor(form, group.iri) && (
+            <p className="fm-problem">
+              Choose at least one answer. Until you do, everyone sees this section.
+            </p>
+          )}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
+/** What happens once people have answered, and until when they can. */
+function Afterwards({ form, change }: { form: FormModel; change: Change }) {
+  const over = hasClosed(form);
+  return (
+    <section className="fm-card" aria-labelledby="fm-after">
+      <h2 id="fm-after">After the questions</h2>
+      <div className="fm-field">
+        <Label htmlFor="fm-thanks">Thank-you message (optional)</Label>
+        <Textarea
+          id="fm-thanks"
+          rows={2}
+          placeholder="Thanks! We'll be in touch soon."
+          value={form.thanks ?? ""}
+          onChange={(event) => change({ ...form, thanks: event.target.value })}
+        />
+      </div>
+      <div className="fm-field">
+        <Label htmlFor="fm-closes">Last day for answers (optional)</Label>
+        <div className="fm-actions">
+          <Input
+            id="fm-closes"
+            type="date"
+            className="fm-day"
+            aria-invalid={over}
+            aria-describedby="fm-closes-help"
+            value={form.closes ?? ""}
+            onChange={(event) => change(closing(form, event.target.value))}
+          />
+          {form.closes && (
+            <Button size="sm" variant="ghost" onClick={() => change(closing(form, ""))}>
+              No last day
+            </Button>
+          )}
+        </div>
+        <p id="fm-closes-help" className={over ? "fm-problem" : "fm-muted"}>
+          {over
+            ? "This day has passed, so nobody can answer. Choose a later day to take answers again."
+            : form.closes
+              ? "The form stops taking answers when this day ends."
+              : "Without one, the form takes answers until you close it in Share."}
+        </p>
+      </div>
+    </section>
+  );
+}
+function closing(form: FormModel, day: string): FormModel {
+  const { closes: _closes, ...rest } = form;
+  return day ? { ...rest, closes: day } : rest;
+}
+
 /** Write the questions of a form. The caller saves; `change` receives every edit as it is made. */
 export function Designer({
   form,
@@ -545,6 +705,10 @@ export function Designer({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const order = asked(form);
+  const shown = sections(form).map((section) => ({
+    ...section,
+    group: form.groups.find(({ iri }) => iri === section.iri),
+  }));
   /** Deleting offers the question back, where it was, into whatever the form has become. */
   const changeQuestions: Change = (next) => {
     const gone = form.fields.find((field) => !next.fields.some(({ key }) => key === field.key));
@@ -621,7 +785,7 @@ export function Designer({
         }}
       >
         <SortableContext items={order.map(({ key }) => key)} strategy={verticalListSortingStrategy}>
-          {sections(form).map(({ iri, label, fields }, index) => (
+          {shown.map(({ iri, label, fields, group }, index) => (
             <section
               key={iri ?? "start"}
               className="fm-stack"
@@ -654,6 +818,18 @@ export function Designer({
                     <Trash2 />
                   </IconButton>
                 </div>
+              )}
+              {group && (
+                <SectionCondition
+                  form={form}
+                  group={group}
+                  update={(next) =>
+                    change({
+                      ...form,
+                      groups: form.groups.map((item) => (item.iri === next.iri ? next : item)),
+                    })
+                  }
+                />
               )}
               {fields.length > 0 && (
                 <ol className="fm-stack fm-questions">
@@ -701,7 +877,9 @@ export function Designer({
         >
           Add section
         </Button>
+        <p className="fm-muted">Each section is a page of its own.</p>
       </div>
+      <Afterwards form={form} change={change} />
     </div>
   );
 }
