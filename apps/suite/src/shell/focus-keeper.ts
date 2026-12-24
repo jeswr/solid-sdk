@@ -175,6 +175,8 @@ export function keepFocus(): () => void {
 
   /** The control in `within` that best stands in for the one that was lost. */
   const standIn = (within: Element, place: Place): boolean => {
+    // Such as the place where messages appear, which has a tabindex of its own.
+    if (within.matches("[aria-live]")) return false;
     const controls = [...within.querySelectorAll<HTMLElement>(FOCUSABLE)];
     const own = within instanceof HTMLElement && within.matches(FOCUSABLE) ? [within] : [];
     const { el } = place;
@@ -220,9 +222,13 @@ export function keepFocus(): () => void {
     }
   };
 
-  /** Focus is nowhere, or on the dialog itself, where Radix puts it when a control in it goes. */
-  const adrift = (place: Place | undefined) =>
-    nothingFocused() || (!!place?.overlay && document.activeElement === place.overlay);
+  /**
+   * Focus is nowhere, or on a dialog itself, where Radix puts it when a control in it goes, or
+   * when another dialog over it closes.
+   */
+  const isKnownOverlay = (el: Element | null) =>
+    !!el && places.some(({ overlay }) => overlay === el);
+  const adrift = () => nothingFocused() || isKnownOverlay(document.activeElement);
 
   const toHeading = (): boolean => {
     // Not one that is being written in an editor.
@@ -262,12 +268,7 @@ export function keepFocus(): () => void {
   const recover = () => {
     timer = undefined;
     const place = places.at(-1);
-    if (
-      !place ||
-      letGo ||
-      (place.el.isConnected && !place.el.matches(":disabled")) ||
-      !adrift(place)
-    )
+    if (!place || letGo || (place.el.isConnected && !place.el.matches(":disabled")) || !adrift())
       return;
     noteAddress();
     const here = address();
@@ -284,7 +285,10 @@ export function keepFocus(): () => void {
     if (!place.overlay && focus(twin(place.signature) ?? place.el)) return;
     for (const earlier of [...places].reverse()) {
       if (!isAt(earlier, place.url)) break;
-      if (focus(earlier.el) || beside(earlier)) return;
+      if (focus(earlier.el)) return;
+      // A phone's + button goes while its dialog is open, and is drawn again after.
+      const again = earlier.overlay ? undefined : twin(earlier.signature);
+      if ((again && focus(again)) || beside(earlier)) return;
     }
     if (nothingFocused()) toHeading();
   };
@@ -331,8 +335,7 @@ export function keepFocus(): () => void {
         });
     }
     // Not put off by later changes: a page that never stops changing would never get there.
-    if (!letGo && !current.el.isConnected && adrift(current))
-      timer ??= setTimeout(recover, SETTLE_MS);
+    if (!letGo && !current.el.isConnected && adrift()) timer ??= setTimeout(recover, SETTLE_MS);
   });
 
   const stay = () => {
@@ -342,7 +345,7 @@ export function keepFocus(): () => void {
   const onFocusIn = ({ target }: FocusEvent) => {
     if (!(target instanceof HTMLElement)) return;
     const last = places.at(-1);
-    if (last && !last.el.isConnected && target === last.overlay) return;
+    if (last && !last.el.isConnected && isKnownOverlay(target)) return;
     stay();
     clearTimeout(leaving);
     letGo = false;
@@ -372,7 +375,13 @@ export function keepFocus(): () => void {
     };
     leaving = setTimeout(check, LET_GO_MS);
   };
+  /** The page settled on its full address under an open dialog, which is still being used. */
+  const stillHere = () => {
+    const last = places.at(-1);
+    if (last?.overlay && last.el === document.activeElement) last.later = address();
+  };
   const onPointerDown = (event: PointerEvent) => {
+    stillHere();
     input = event.pointerType === "touch" ? "touch" : "mouse";
     following = false;
     stay();
@@ -385,6 +394,7 @@ export function keepFocus(): () => void {
     popped = address();
   };
   const onKeyDown = ({ key }: KeyboardEvent) => {
+    stillHere();
     // Page Down scrolls on, as a wheel does.
     input = key.startsWith("Page") ? "mouse" : "key";
     following = true;

@@ -213,6 +213,37 @@ it("opens the mobile sheet and returns focus to its Search trigger on Escape", a
   expect(document.activeElement).toBe(trigger);
 });
 
+it("returns from the mobile sheet to where the person was when a key opened it", async () => {
+  // The search key presses the button without moving there first.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })),
+  );
+  render(
+    h(
+      "div",
+      null,
+      h("button", { type: "button" }, "A task"),
+      h(GlobalSearch, { source, onOpen: vi.fn(), onSeeAll: vi.fn() }),
+    ),
+  );
+  const task = screen.getByRole("button", { name: "A task" });
+  const trigger = screen.getByRole("button", { name: "Search" });
+  const openAndClose = async () => {
+    fireEvent.click(trigger);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox")));
+    key("Escape");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  await act(() => task.focus());
+  await openAndClose();
+  expect(document.activeElement).toBe(task);
+  // From nowhere in particular, the button is the place to go on from.
+  await act(() => task.blur());
+  await openAndClose();
+  expect(document.activeElement).toBe(trigger);
+});
+
 it("shows Calendar by default and gates an explicit backlog fixture", async () => {
   render(h(ShellSearchFixture, { component: "command-palette" }));
   const state = screen.getByLabelText("Fixture state");

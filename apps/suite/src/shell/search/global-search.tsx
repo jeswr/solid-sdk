@@ -377,6 +377,8 @@ export function GlobalSearch(props: GlobalSearchProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [scopeEnabled, setScopeEnabled] = useState(true);
   const trigger = useRef<HTMLButtonElement>(null);
+  /** Where the person was: the search key opens the sheet from anywhere on the page. */
+  const cameFrom = useRef<Element | null>(null);
   useEffect(() => {
     const media = matchMedia("(max-width: 767px)");
     const update = () => {
@@ -405,7 +407,13 @@ export function GlobalSearch(props: GlobalSearchProps) {
     />
   );
   return mobile ? (
-    <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+    <Sheet
+      open={sheetOpen}
+      onOpenChange={(open) => {
+        if (open) cameFrom.current = document.activeElement;
+        setSheetOpen(open);
+      }}
+    >
       <SheetTrigger asChild>
         <IconButton ref={trigger} data-global-search label={t("search.label")} variant="ghost">
           <Search aria-hidden="true" />
@@ -424,7 +432,9 @@ export function GlobalSearch(props: GlobalSearchProps) {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          trigger.current?.focus();
+          const place = cameFrom.current;
+          const back = place instanceof HTMLElement && place.isConnected && place !== document.body;
+          (back ? place : trigger.current)?.focus();
         }}
       >
         <SheetTitle>{t("search.placeholder")}</SheetTitle>

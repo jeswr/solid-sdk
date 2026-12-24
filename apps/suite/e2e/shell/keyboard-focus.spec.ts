@@ -48,11 +48,22 @@ for (const [path, name] of [
 ] as const)
   test(`in ${path} "${name}" has focus again after Escape`, async ({ page }) => {
     await page.goto(path);
+    // Below 1024 px the sidebar, where these buttons are, is a drawer.
+    const inDrawer =
+      ["/mail", "/contacts", "/calendar"].includes(path) &&
+      (page.viewportSize()?.width ?? 0) < 1024;
+    if (inDrawer) {
+      // The drawer closes when the address changes, as /calendar does to /calendar/week.
+      await page.waitForLoadState("networkidle");
+      await press(page.getByRole("button", { name: "Toggle sidebar", exact: true }));
+    }
     const opener = page.getByRole("button", { name }).filter({ visible: true }).first();
     await press(opener);
-    await expect(page.getByRole("dialog")).toBeVisible();
+    // The drawer is a dialog too, hidden from everyone while this one is over it.
+    const open = page.getByRole("dialog", { includeHidden: true });
+    await expect(open).toHaveCount(inDrawer ? 2 : 1);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(open).toHaveCount(inDrawer ? 1 : 0);
     await expect(opener).toBeFocused();
   });
 

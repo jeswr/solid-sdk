@@ -523,3 +523,60 @@ it("goes to the next row when a dialog with its own address deletes the item", a
   await settle();
   expect(focused()).toBe("open-c");
 });
+it("gives focus back to a button that was away while its dialog was open", async () => {
+  const plus = `<button id="plus" aria-label="New trip"></button>`;
+  draw(
+    `<h1 id="title">Trips</h1>${plus}<section id="messages" tabindex="-1" aria-live="polite"></section>`,
+  );
+  get("plus").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><input id="name"></div>`,
+  );
+  get("name").focus();
+  get("plus").remove();
+  await settle();
+  get("dialog").remove();
+  get("title").insertAdjacentHTML("afterend", plus);
+  await settle();
+  expect(focused()).toBe("plus");
+  get("plus").remove();
+  await settle();
+  // Never where messages appear.
+  expect(focused()).toBe("title");
+});
+it("returns to the button in a drawer when the dialog it opened closes", async () => {
+  // Radix gives focus to the drawer itself then, and the next Tab began at its top.
+  draw(`<h1>Contacts</h1>`);
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="drawer" tabindex="-1"><a href="/contacts" id="all">All</a><button id="new">New label</button></div>`,
+  );
+  get("all").focus();
+  get("new").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><input id="name"></div>`,
+  );
+  get("name").focus();
+  get("dialog").remove();
+  get("drawer").focus();
+  await settle();
+  expect(focused()).toBe("new");
+});
+it("returns to the button when the page settled on its full address under the dialog", async () => {
+  // As /calendar does on /calendar/week. The heading had focus then.
+  history.replaceState(null, "", "/calendar");
+  draw(`<h1 id="title">Calendar</h1><button id="new">Create calendar</button>`);
+  get("new").focus();
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><input id="name"></div>`,
+  );
+  get("name").focus();
+  history.replaceState(null, "", "/calendar/week");
+  get("name").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  get("dialog").remove();
+  await settle();
+  expect(focused()).toBe("new");
+});
