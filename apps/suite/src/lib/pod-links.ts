@@ -2,19 +2,25 @@
 import type { ChipRef } from "@jeswr/suite-sdk/chips/core";
 import { isOwnPodIri } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import { deckHref } from "@/apps/slides/lib/deck-link";
+import { appItemPage } from "./app-item";
 import { isDemoAddress } from "./demo-pod/constants";
 import { encodeRef } from "./refs";
 
-/** Apps whose items open on the app's own page, by their folder in the pod. */
+/** Apps whose links the shared table answers; the others' addresses are left to `chipHref`. */
 const APP_PAGES = new Set([
   "events",
   "journal",
+  "media",
   "money",
   "places",
   "publish",
+  "recipes",
   "trips",
   "whiteboard",
+  "whiteboards",
 ]);
+/** Apps that let the pod name their records, so an address may have no extension. */
+const NAMED_BY_POD = new Set(["journal", "media", "trips", "whiteboards"]);
 
 /**
  * The page in the suite that shows a chip's target, for the kinds that `chipHref` leaves as the
@@ -32,14 +38,13 @@ export function suitePageFor(ref: ChipRef, storageUrl: string): string | undefin
   target.hash = "";
   const url = target.href;
   const [app = "", section, item] = url.slice(storageUrl.length).split("/");
-  // Media and Trips let the pod name their records, so an address may have no extension.
-  const record = !!section && /\/[^/.]+(?:\.ttl)?$/u.test(url);
-  // Media's items are directly in its folder, and each has a page.
-  if (app === "media" && (!section || (!item && record)))
-    return section ? `/media/item?${new URLSearchParams({ ref: url })}` : "/media";
-  if (app === "trips" && record) return "/trips";
-  // The app's folder and its own records; anything else kept there is an ordinary file.
-  if (APP_PAGES.has(app) && (!section || url.endsWith(".ttl"))) return `/${app}`;
+  // Media's own settings, beside its items, have no page.
+  if (APP_PAGES.has(app) && !(app === "media" && item)) {
+    if (!section) return app === "whiteboards" ? "/whiteboard" : `/${app}`;
+    // The app's own records; anything else kept there is an ordinary file.
+    if (url.endsWith(".ttl") || (NAMED_BY_POD.has(app) && /\/[^/.]+$/u.test(url)))
+      return appItemPage(url, storageUrl)?.href;
+  }
   // A published page is for the web, and its own address shows it. The demo has no web address.
   if (app === "public" && section === "sites" && item && !isDemoAddress(url)) return undefined;
   if (app === "slides" && section) return deckHref(url);

@@ -7,13 +7,13 @@
 import { resolveSuiteResource } from "@jeswr/suite-sdk/shared";
 import { NS } from "@jeswr/suite-vocab";
 import { type CalendarEvent, expandEvent, readEvent } from "@/apps/calendar/lib/model";
-import { deckHref } from "@/apps/slides/lib/deck-link";
 import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { localDayKey } from "@/apps/tasks/lib/views/days";
+import { appItemPage } from "@/lib/app-item";
 import { encodeRef } from "@/lib/refs";
 import { type DomainItem, isWorkbookIndex } from "../lib/model/discovery";
 import { subjectOf } from "../lib/model/rdf";
-import { APP_LINKS, itemHref } from "./presentation";
+import { itemHref } from "./presentation";
 
 /** Events look a week ahead, so a quiet day still says what comes next. */
 const DAYS_AHEAD = 7;
@@ -206,8 +206,8 @@ export function openIn(item: DomainItem, storageUrl: string) {
 function resumeIn(item: DomainItem, storageUrl: string) {
   const found = openIn(item, storageUrl);
   const app = found.app === "home" ? item.dataType?.app : undefined;
-  if (!app || !item.url.startsWith(`${storageUrl}${app}/`)) return found;
-  return { app, href: app === "slides" ? deckHref(item.url) : APP_LINKS[app].href };
+  const page = app && appItemPage(item.url, storageUrl);
+  return page && page.app === app ? { app, href: page.href } : found;
 }
 
 /** Work to pick up again: the latest documents, notes and files. */

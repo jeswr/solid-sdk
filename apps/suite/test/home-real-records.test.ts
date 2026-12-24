@@ -227,3 +227,32 @@ it("keeps a recipe outside Recipes' folder on Home's own page", async () => {
   });
   expect(recentWork(items, DEMO_ROOT).map(({ app }) => app)).toEqual(["home"]);
 });
+
+it("opens a board and a recipe themselves, not the front page of their app", async () => {
+  const types = {
+    "whiteboards/plan.ttl": "<https://jeswr.org/ns/drawing#Scene>",
+    "recipes/soup.ttl": "schema:Recipe",
+  };
+  const pod = createDemoPod({
+    root: DEMO_ROOT,
+    seed: Object.entries(types).map(([path, type]) => ({
+      path,
+      body: `${PREFIXES}<#it> a ${type}; schema:name "One"; dct:modified "2026-12-21T10:00:00Z".`,
+      contentType: "text/turtle",
+    })),
+  });
+  const { items } = await discoverDomainItems("all", {
+    storage: DEMO_ROOT,
+    fetch: pod.fetch,
+    typeIndex: ["whiteboards/", "recipes/"].map((path) => ({
+      forClass: "https://schema.org/Recipe",
+      container: DEMO_ROOT + path,
+    })),
+  });
+  expect(new Set(recentWork(items, DEMO_ROOT).map(({ href }) => href))).toEqual(
+    new Set([
+      `/whiteboard?${new URLSearchParams({ board: `${DEMO_ROOT}whiteboards/plan.ttl` })}`,
+      `/recipes?recipe=${encodeRef(`${DEMO_ROOT}recipes/soup.ttl`)}`,
+    ]),
+  );
+});
