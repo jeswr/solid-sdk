@@ -64,6 +64,9 @@ test("a dropped Spotify archive is recognised, added and shown in Music", async 
   await expect(page.getByRole("heading", { name: /^Added \d+ items? to Music$/ })).toBeVisible();
   await page.getByRole("link", { name: "Open Music" }).click();
   await expect(page).toHaveURL(/\/music/);
+  // Music opens on what was played last; an older listening history is under History.
+  await page.getByRole("main").getByRole("link", { name: "History", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/music\/history/);
   await expect(page.getByText(/Slow Morning/).first()).toBeVisible();
 });
 
