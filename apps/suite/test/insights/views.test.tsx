@@ -668,6 +668,15 @@ describe("earlier weeks", () => {
     expect(document.activeElement).toBe(earlier());
     expect(location.search).toBe("");
   });
+  // Pressing Earlier at the first week kept that week waiting, and a later click brought it back.
+  it("does not return to a week that was asked for where it already was", () => {
+    window.history.replaceState(null, "", "/?week=4");
+    at("4");
+    fireEvent.click(earlier());
+    window.history.replaceState(null, "", "/");
+    fireEvent.click(document.body);
+    expect(location.search).toBe("");
+  });
   it("takes an address that asks for no real week as this one", () => {
     for (const odd of ["-3", "soon", "0.4", "NaN"]) {
       at(odd);

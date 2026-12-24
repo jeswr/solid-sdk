@@ -227,6 +227,23 @@ describe("pass files", () => {
       date: undefined,
     });
   });
+  // The smallest and largest dates of .NET. In local time they were days no date box takes, and the
+  // list of passes crashed on them.
+  it("takes the placeholders for no date and never as no date, wherever the person is", async () => {
+    for (const zone of ["Europe/Paris", "America/New_York"]) {
+      vi.stubEnv("TZ", zone);
+      for (const never of ["9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z", "9999-12-31"]) {
+        const field = { key: "until", label: "Until", value: never, dateStyle: "PKDateStyleShort" };
+        expect(
+          await read({ expirationDate: never, storeCard: { backFields: [field] } }),
+        ).toMatchObject({ date: undefined, notes: undefined });
+        expect(
+          await read({ relevantDate: never, eventTicket: { primaryFields: [field] } }),
+        ).toMatchObject({ date: undefined, notes: undefined });
+      }
+    }
+    vi.unstubAllEnvs();
+  });
   it("tells a time in UTC as the person's own, and any other as it is written", async () => {
     vi.stubEnv("TZ", "Europe/London");
     const at = (start: string) =>

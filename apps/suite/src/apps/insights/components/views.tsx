@@ -350,8 +350,11 @@ function useAddress(asked: { toString(): string } | null) {
     };
   }, []);
   return (next: Record<string, string>, soon = false) => {
-    wanted.current = new URLSearchParams(next).toString();
+    const search = new URLSearchParams(next).toString();
     clearTimeout(timer.current);
+    // Already there. Left wanted, it would come back after the next page, at any click.
+    const there = asked?.toString() === search && window.location.search.slice(1) === search;
+    wanted.current = there ? undefined : search;
     if (soon) timer.current = setTimeout(write.current, 150);
     else write.current();
   };

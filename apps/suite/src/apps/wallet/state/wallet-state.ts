@@ -93,6 +93,10 @@ function sendDelete(url: string, deleted: Promise<void>): Promise<void> {
 const answerLost = (error: unknown) =>
   error instanceof StorageError && ["network", "server", "invalid-response"].includes(error.code);
 
+/** The card isn't as it was: another device may have deleted it first, which is no failure. */
+const changedElsewhere = (error: unknown) =>
+  error instanceof StorageError && ["not-found", "precondition-failed"].includes(error.code);
+
 /** One state object per mounted account. An item has at most one outstanding mutation. */
 export function createWalletState(
   repository: WalletStore,
@@ -301,7 +305,7 @@ export function createWalletState(
         onFailure(error, { action: "delete", item, sessionEnded: !active });
       };
       void sendDelete(item.url, repository.remove(item)).then(gone, (error) => {
-        if (!answerLost(error)) return failed(error);
+        if (!answerLost(error) && !changedElsewhere(error)) return failed(error);
         void reread(item.url).then(
           (card) => {
             if (card) return failed(error);

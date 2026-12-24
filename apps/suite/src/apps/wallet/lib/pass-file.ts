@@ -115,13 +115,16 @@ function wordsFile(names: readonly string[], languages: readonly string[]): stri
 }
 
 const DATED = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::[\d.]+)?(Z)?)?/;
+/** What programs write for "no date" and "never". In another time zone they aren't even real days. */
+const NO_DATE = /^(?:0001|9999)-/;
 /**
  * A date in a pass is written with the time difference of where it is used, so the day and the hour
  * stand in it as they are there. One in UTC says nothing of the place, and is told in the person's
- * own time, as a phone would. Undefined for a day that doesn't exist.
+ * own time, as a phone would. Undefined for a day that doesn't exist, and for none.
  */
 function whenOf(value: unknown): { day: string; clock?: string | undefined } | undefined {
   const [written = "", day = "", clock, utc] = DATED.exec(text(value)) ?? [];
+  if (NO_DATE.test(day)) return undefined;
   const midnight = new Date(`${day}T00:00:00Z`);
   if (!Number.isFinite(midnight.getTime()) || storedDay(midnight) !== day) return undefined;
   const moment = new Date(written);
@@ -133,7 +136,9 @@ const clockOf = (value: unknown) => whenOf(value)?.clock;
 /** A value that is a date is told as a person would: "2027-01-18 14:35". */
 function fieldValue(field: Json, say: (value: string) => string): string {
   const raw = say(text(field.value));
-  const day = field.dateStyle || field.timeStyle ? dayOf(raw) : undefined;
+  const dated = !!(field.dateStyle || field.timeStyle);
+  if (dated && NO_DATE.test(raw)) return "";
+  const day = dated ? dayOf(raw) : undefined;
   if (!day) return [raw, text(field.currencyCode)].filter(Boolean).join(" ");
   const shown = [
     field.dateStyle !== "PKDateStyleNone" && day,
