@@ -160,7 +160,9 @@ function Frame({
           ? t("notifications.title")
           : under("/search")
             ? t("search.label")
-            : undefined;
+            : under("/connect")
+              ? pageTitle
+              : undefined;
   const title = app
     ? [...new Set([pageTitle, ...(area ? [area] : []), "Solid Suite"])].join(" · ")
     : undefined;

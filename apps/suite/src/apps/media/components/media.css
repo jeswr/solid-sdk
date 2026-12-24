@@ -105,11 +105,6 @@
   color: var(--foreground);
   text-decoration: none;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-md);
-  font-weight: 500;
 }
 .media-sidebar a:hover {
   background: var(--surface-2);
@@ -926,9 +921,6 @@
   .media-tabs button {
     display: grid;
     place-content: center;
-    min-height: 44px;
-  }
-  .media-sidebar a {
     min-height: 44px;
   }
   .media-section {

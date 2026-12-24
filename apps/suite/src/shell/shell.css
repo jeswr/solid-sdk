@@ -210,13 +210,64 @@
     line-height: var(--lh-xl);
   }
 }
-/* The main "New" action fills the top of the sidebar wherever an app has it there. */
-.suite-shell
+/* The frame gives a page its edges; these add their own where there is no frame around them. */
+.suite-shell .suite-main:not([data-flush])
+  :is(
+    .drv-page,
+    .fm-page,
+    .hm-page,
+    .ins-page,
+    .mail-page,
+    .media-page,
+    .pub-boot,
+    .pub-workspace,
+    .wallet-page
+  ) {
+  padding-top: 0;
+  padding-inline: 0;
+}
+/* The main "New" action fills the top of the sidebar wherever an app has it there, at one height. */
+.suite-sidebar-nav
 :is(.drv-new, .media-sidebar > [data-slot="button"], .pho-upload-desktop > [data-slot]) {
   width: 100%;
+  height: var(--control-h);
 }
-@media (max-width: 767px) {
-  /* The phone's create button: one round shape, whichever app draws it. */
+/* The round create button stands in for the docked sidebar's, so only where that can't show. One
+   that also covers a closed sidebar (.suite-in-sidebar) hides by itself. */
+@media print, (min-width: 1024px) {
+  .suite-shell.suite-shell
+    :is([class*="-fab"]:not(.suite-in-sidebar), .create-button-phone, .mail-compose-button) {
+    display: none;
+  }
+}
+@media screen and (max-width: 1023px) {
+  /* A page's own "New" steps back for it. */
+  .suite-shell :is(.suite-in-sidebar:not([class*="-fab"]), .sld-new)[data-slot="button"] {
+    display: none;
+  }
+  /* One place: bottom right, above the tab bar (which only phones have) and the music bar, below
+     sheets and dialogs. Music's sits above its own player. */
+  .suite-shell.suite-shell
+  :is(
+    [class*="-fab"]:not([class*="mus-"], [class*="-fab-slot"] > *),
+    .con-new-contact,
+    .create-button-phone,
+    .mail-compose-button,
+    .media-add,
+    .pho-upload-mobile
+  ) {
+    position: fixed;
+    inset: auto var(--space-4)
+      calc(
+        var(--create-tabs, 0px) +
+        var(--space-4) +
+        var(--phone-bottom, env(safe-area-inset-bottom, 0px))
+      )
+      auto;
+    z-index: 30;
+    margin-block-end: var(--music-bar-h, 0px);
+  }
+  /* One round shape, whichever app draws it. */
   .suite-shell.suite-shell
   :is(
     .bkm-fab,
@@ -240,8 +291,40 @@
   ) {
     width: 56px;
     height: 56px;
+    padding: 0;
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-2);
+  }
+}
+/* Phones set the same room aside themselves. */
+@media screen and (min-width: 768px) and (max-width: 1023px) {
+  /* The last row can be scrolled clear of the button. */
+  .suite-shell.suite-shell
+  :is(
+    .con-app,
+    .docs-list,
+    .ev-list,
+    .fm-page,
+    .mail-list,
+    .mus-content,
+    .notes-workspace,
+    .pl-page,
+    .pub-workspace,
+    .recipes-app,
+    .sht-list,
+    .sld-library,
+    .tr-page,
+    .wb-page
+  ) {
+    padding-bottom: 88px;
+  }
+  html .walkthrough-dock {
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 767px) {
+  .suite-shell {
+    --create-tabs: 56px;
   }
   /* Messages stay clear of the tab bar, and of that button where there is one. */
   html:has(.suite-tabbar-slot) [data-sonner-toaster][data-y-position="bottom"] {
@@ -307,5 +390,18 @@
   }
   html:has(.suite-shell) [data-sonner-toaster][data-y-position="bottom"] {
     bottom: var(--space-2);
+  }
+}
+/* High-contrast mode replaces every background, which is all a chart's bars are. */
+@media (forced-colors: active) {
+  .suite-shell :is(.mon-bar-in, .mon-bar-out, .hlt-bar, .hlt-split-bar, .ins-bar) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  /* Hollow beside a full one: money in beside money out, a day that isn't complete. */
+  .suite-shell :is(.mon-bar-in, .hlt-bar[data-partial]) {
+    background: Canvas;
   }
 }
