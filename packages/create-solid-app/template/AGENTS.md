@@ -65,6 +65,11 @@ app uses the vendored **`WebIdDPoPTokenProvider`** (`lib/solid/webid-token-provi
 issuer comes from the user's WebID profile, with `allowInsecureLoopback` (dev-only) so local
 CSS login works. Do not swap it back to the published provider.
 
+`lib/solid/sign-in-answer.ts` checks what the provider answers: the redirect back must name the
+issuer the sign-in was started with in `iss` (RFC 9207), and the access token must be bound to this
+app's DPoP key. Its two short lists of reviewed issuers are the only exceptions. A mock issuer in
+tests must send `iss` and `token_type: "DPoP"`; do not relax the checks for it.
+
 > **Known limitation.** Interactive login over **HTTP/loopback** only works because of
 > `allowInsecureLoopback`, which is gated behind `NEXT_PUBLIC_ALLOW_INSECURE_LOOPBACK=true`
 > (set in `.env.local` for dev). In production, log into **HTTPS** pods (e.g.
