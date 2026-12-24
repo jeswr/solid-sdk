@@ -47,6 +47,8 @@ export interface PodAuthority {
   readonly webIdKeyResolver: ReturnType<typeof createWebIdKeyResolver>;
 }
 
+const tooLarge = (error: unknown) =>
+  error instanceof StorageError && error.code === "payload-too-large";
 const missing = (error: unknown) =>
   error instanceof StorageError && (error.status === 404 || error.status === 410);
 
@@ -93,6 +95,9 @@ export function createPodAuthority(o: PodAuthorityOptions): PodAuthority {
         const text = await readText(url, TRIG).catch((error: unknown) => {
           // Deleted since the listing: the same as never listed.
           if (missing(error)) return undefined;
+          // Too large to be a decision: the Agent app never writes one near this size, and one such
+          // file must not close the owner's memory. A stop is different, so that still throws.
+          if (path === "approvals/" && tooLarge(error)) return undefined;
           throw error;
         });
         if (text === undefined) return undefined;

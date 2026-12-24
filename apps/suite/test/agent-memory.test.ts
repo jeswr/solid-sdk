@@ -413,7 +413,8 @@ describe("forgetting", () => {
         return denied ? { invalid } : verify(document, claims);
       });
     answers("key");
-    expect((await only(f.kept())).refused).toBe(true);
+    // Anyone can write a refusal with a key nobody knows, so it isn't called the owner's.
+    expect(await only(f.kept())).toMatchObject({ refused: true, refusedByOwner: false });
     answers("signature");
     expect(await only(f.kept())).toMatchObject({ approved: true, refused: false });
   });
@@ -428,6 +429,41 @@ describe("forgetting", () => {
     await forgetMemory(f.client, changed, f.verifier, f.sign);
     await restore();
     expect((await only(f.kept())).refused).toBe(true);
+  });
+  it("keeps a memory out for an app that prepared for Forget", async () => {
+    // It used to come back: only the changed words were refused, and nothing in the pod still
+    // named the approved ones when the owner pressed Delete.
+    const f = await fixture();
+    const memory = await only(f.kept());
+    const restore = await copy(f, memory);
+    await f.client.replace(memory.id, `${memory.terms.trig}\n`, memory.etag as string, TRIG);
+    const evidence = approvalEvidenceUrl(memory.id);
+    await f.client.remove(evidence, await etagOf(f, evidence, "application/json"));
+    const changed = await only(f.kept());
+    expect(changed).toMatchObject({ approved: false, refused: false });
+    await forgetMemory(f.client, changed, f.verifier, f.sign);
+    await restore();
+    const back = await only(f.kept());
+    expect(back.termsDigest).toBe(memory.termsDigest);
+    expect(back).toMatchObject({ approved: false, refused: true, refusedByOwner: true });
+    // Asked for again at the same address, it is already answered.
+    await f.client.create(memory.terms.pending, memory.terms.trig, TRIG);
+    const asked = (await f.states()).find(({ id }) => id === memory.terms.pending);
+    expect(asked?.state).toBe("denied");
+    // The same words from the owner are a new memory at a new address.
+    await addMemory(f.client, DEMO_WEBID, memory.memory?.fact as string, f.sign);
+    expect((await f.kept()).filter(({ approved }) => approved)).toHaveLength(1);
+  });
+  it("still reads the memories beside one huge file among the approvals", async () => {
+    const f = await fixture();
+    await f.client.create(`${f.client.paths.approvals}junk.trig`, "#".repeat(1_100_000), TRIG);
+    expect((await only(f.kept())).approved).toBe(true);
+    const stored = f.client.stored;
+    vi.spyOn(f.client, "stored").mockImplementation(async (url, type) => {
+      if (url.endsWith("junk.trig")) throw new Error("offline");
+      return stored(url, type);
+    });
+    expect((await readMemories(f.client, DEMO_WEBID, f.verifier))[0]).toHaveProperty("error");
   });
   it("never refuses another memory because of what an unsigned file names", async () => {
     const f = await fixture();

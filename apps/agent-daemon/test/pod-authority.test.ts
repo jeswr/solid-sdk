@@ -209,10 +209,17 @@ it("lists the memories the owner refused, and throws when it can't check them", 
   await write("removed-device", "d", "deny", strangerKey);
   expect(await h.authority.refusedMemories()).toEqual(
     new Map([
+      [h.workspace.url("memory/pending/forgotten.ttl"), { verified: true }],
       [digest("a"), { verified: true }],
+      [h.workspace.url("memory/pending/removed-device.ttl"), { verified: false }],
       [digest("d"), { verified: false }],
     ]),
   );
+  // One huge file is no decision, and doesn't hide the others. A huge file among the stops does.
+  await h.put(h.workspace.url("approvals/junk.trig"), "#".repeat(300_000));
+  expect((await h.authority.refusedMemories()).has(digest("a"))).toBe(true);
+  await h.put(h.workspace.url("control/junk.trig"), "#".repeat(300_000));
+  await expect(h.authority.controls.listVerified(OWNER)).rejects.toThrow("exceeds");
   h.profile.status = 503;
   await expect(h.authority.refusedMemories()).rejects.toThrow("could not be read");
 });

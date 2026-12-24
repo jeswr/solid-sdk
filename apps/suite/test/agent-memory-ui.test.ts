@@ -327,6 +327,33 @@ it("offers only Delete for a forgotten memory that something put back", async ()
   expect((await f.pod.fetch(target)).status).toBe(404);
 });
 
+it("doesn't say the owner turned something down when anyone could have written that", async () => {
+  const f = await fixture();
+  const { target, trig, pending } = f.request.terms;
+  await f.client.create(target, trig, "application/trig");
+  const id = `${f.client.paths.approvals}forged.trig`;
+  const stranger = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+    "sign",
+    "verify",
+  ]);
+  const document = await issueApproval(
+    {
+      id,
+      approves: pending,
+      termsDigest: f.request.termsDigest,
+      decision: "deny",
+      expires: new Date(Date.now() + 60_000).toISOString(),
+    },
+    { ...stranger, verificationMethod: `${DEMO_ROOT}profile/card#unknown` },
+    new Date(),
+  );
+  await f.client.create(id, document, "application/trig");
+  const host = await f.show(h(MemoryScreen));
+  await says(host, "Something in your pod says you turned this down, but that can't be checked.");
+  expect(host.textContent).not.toContain("You turned this down");
+  expect(named(host, "Approve: I prefer afternoon meetings")).toBeUndefined();
+});
+
 it("says what deleting without a key means, and offers to set the device up first", async () => {
   const f = await fixture();
   device.status = "none";

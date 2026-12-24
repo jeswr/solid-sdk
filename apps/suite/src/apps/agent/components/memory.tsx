@@ -93,7 +93,9 @@ function MemoryLists({
                 {text(row)}
                 <p className="agent-muted">
                   {row.refused
-                    ? "You turned this down or had it forgotten, and something has put it back. If you do want it remembered, type it again above."
+                    ? row.refusedByOwner
+                      ? "You turned this down or had it forgotten, and something has put it back. If you do want it remembered, type it again above."
+                      : "Something in your pod says you turned this down, but that can't be checked. Your agent doesn't use it. If you do want it remembered, type it again above."
                     : unreadable(row) ||
                       `Approve it only if it is true and you want your agent to use it. It would be kept with: ${row.memory?.categories.map(memoryCategoryLabel).join(", ")}.`}
                 </p>
@@ -196,7 +198,7 @@ export function MemoryScreen() {
   };
   // Without a key here, nothing can be signed that would keep a memory from coming back.
   const signed = device.status === "ready";
-  const deleteOnly = !signed && device.status !== "checking" && !forgetting?.refused;
+  const deleteOnly = !signed && device.status !== "checking" && !forgetting?.refusedByOwner;
   const forget = async (memory: KeptMemory) => {
     setBusy(true);
     setForgetError("");

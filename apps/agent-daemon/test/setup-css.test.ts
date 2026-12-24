@@ -402,12 +402,26 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
         return { url, type, body: await response.text() };
       }),
     );
-    await app.forget(kept as SuiteMemory);
+    // Another app prepares for Forget: it adds a line break to the memory, and deletes every
+    // approval that names the words the owner approved. Forget covers the address all the same.
+    const original = copies[0] as (typeof copies)[number];
+    await ownerAuth.fetch(original.url, {
+      method: "PUT",
+      headers: { "content-type": original.type },
+      body: `${original.body}\n`,
+    });
+    await ownerAuth.fetch(evidence, { method: "DELETE" });
+    for await (const { url } of owner.listAll(`${pod}agent/approvals/`))
+      await ownerAuth.fetch(url, { method: "DELETE" });
+    const [changed] = await app.kept();
+    expect(changed).toMatchObject({ id: target, approved: false, refused: false });
+    expect(changed?.termsDigest).not.toBe(kept?.termsDigest);
+    await app.forget(changed as SuiteMemory);
     expect(await app.kept()).toEqual([]);
     for (const url of [target, request.id, `${target}.approval.json`])
       expect((await ownerAuth.fetch(url)).status).toBe(404);
     expect(await asks("after-forgetting")).toBe("I don't remember.");
-    // Another app kept a copy and puts it all back, still signed by the owner.
+    // It puts back the copy it kept, exactly as the owner signed it.
     const restore = async () => {
       for (const { url, type, body } of copies)
         await ownerAuth.fetch(url, { method: "PUT", headers: { "content-type": type }, body });
@@ -419,7 +433,7 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
     await vi.waitFor(
       async () =>
         expect(await readFile(join(home, "memory-approvals/refused.json"), "utf8")).toContain(
-          (kept as SuiteMemory).termsDigest,
+          request.terms.pending,
         ),
       { timeout: 30_000, interval: 250 },
     );

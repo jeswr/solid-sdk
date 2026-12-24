@@ -7,6 +7,7 @@ import {
   approvalEvidenceUrl,
   checkRememberFact,
   decodeMemory,
+  isRefused,
   MAX_REMEMBER_FACT_LENGTH,
   type MemoryTerms,
   memoryApprovalExpiry,
@@ -215,7 +216,23 @@ it("reads which memories were refused, and only from decisions that can count", 
     refusedMemories(documents, CONTAINER, async () => result);
   const digest = item.termsDigest;
   const one = await deny("one");
-  expect([...(await read([one, await deny("two")]))]).toEqual([[digest, { verified: true }]]);
+  expect([...(await read([one, await deny("two")]))]).toEqual([
+    [item.id, { verified: true }],
+    [digest, { verified: true }],
+  ]);
+  // Refused with other words at the same address: it covers the address all the same.
+  const changed = `sha-256:${"c".repeat(64)}`;
+  const other = await read([await deny("four", { termsDigest: changed })]);
+  expect(isRefused(other, item.id, digest)).toBe(true);
+  expect(isRefused(other, `${item.id}x`, digest)).toBe(false);
+  // A checked refusal isn't weakened by one that can't be checked.
+  const mixed = await refusedMemories(
+    [one, await deny("five", { termsDigest: changed })],
+    CONTAINER,
+    async (_, { termsDigest }) => (termsDigest === digest ? "verified" : "key"),
+  );
+  expect(mixed.get(item.id)).toEqual({ verified: true });
+  expect(mixed.get(changed)).toEqual({ verified: false });
   // Its key has gone, or couldn't be read: it still keeps the memory out.
   expect((await read([one], "key")).get(digest)).toEqual({ verified: false });
   for (const result of ["signature", "expired"]) expect((await read([one], result)).size).toBe(0);

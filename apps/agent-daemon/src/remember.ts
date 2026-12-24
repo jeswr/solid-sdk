@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import type { ApprovalContext, ApprovalStore } from "@jeswr/agent-executor";
 import type { AgentMemory, RememberProposal } from "@jeswr/agent-memory";
+import { isRefused } from "@jeswr/agent-memory/contract";
 import { digestBytes, digestOf } from "@jeswr/agent-model";
 import { isIri } from "@jeswr/agent-reference";
 import { readdir } from "fs/promises";
@@ -38,6 +39,11 @@ export interface SettleOptions {
    * written. Return false (or throw) while the agent is stopped.
    */
   readonly proceed?: () => boolean | Promise<boolean>;
+  /**
+   * What the owner has refused (see `createRefusedMemories`). A proposal it covers waits, and no
+   * approval is used up on it: memory would refuse the promotion anyway.
+   */
+  readonly refused?: { has(addressOrDigest: string): boolean };
 }
 
 export interface PendingRemember {
@@ -170,6 +176,7 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
     record: Extract<RememberRecord, { state: "pending" | "settling" }>,
     consumed: { ids: Set<string>; documents: Set<string> },
     proceed: NonNullable<SettleOptions["proceed"]>,
+    refused: SettleOptions["refused"],
   ): Promise<RememberOutcome> {
     const { proposal, target, termsDigest } = record;
     const terms = { proposal, target, termsDigest };
@@ -206,6 +213,8 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
     // including over an approval this proposal already consumed.
     const denial = verified.find(({ decision }) => decision === "deny");
     if (denial) return deny({ approval: denial.id, document: digestBytes(denial.document) });
+    if (refused && isRefused(refused, proposal, termsDigest))
+      return { proposal, status: "pending" };
     const approvals_ = verified.filter(({ decision }) => decision === "approve");
     // Recovery retries the approval it consumed while that approval is still verified: the
     // promotion is idempotent, so a partial write completes under the same authority.
@@ -349,7 +358,7 @@ export function createRememberApprovals(options: RememberApprovalOptions) {
           }
           if (record.state !== "pending" && record.state !== "settling") continue;
           try {
-            outcomes.push(await settleOne(record, consumed, proceed));
+            outcomes.push(await settleOne(record, consumed, proceed, settleOptions.refused));
           } catch {
             // A local state write failed; this record retries next pass, the others continue.
             outcomes.push({

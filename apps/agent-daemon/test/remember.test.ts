@@ -308,6 +308,22 @@ it("finishes an interrupted settlement with the same approval only", async () =>
   expect(other).not.toBe(approval);
 });
 
+it("uses up no approval on a proposal the owner refused under other words", async () => {
+  const f = await fixture();
+  const proposal = await f.h.memory.proposeRemember(claim);
+  const approval = await f.sign(proposal);
+  const refused = new Set([proposal.id]);
+  expect(await f.approvals.settle({ refused })).toEqual([
+    { proposal: proposal.id, status: "pending" },
+  ]);
+  expect(f.approve).not.toHaveBeenCalled();
+  expect((await f.record()).consumed).toBeUndefined();
+  // A refusal that couldn't be checked can go away again, and then the approval still counts.
+  expect(await f.approvals.settle({ refused: new Set() })).toEqual([
+    { proposal: proposal.id, status: "approved", target: proposal.target, approval },
+  ]);
+});
+
 it("refuses to requeue a proposal under different terms", async () => {
   const f = await fixture();
   const proposal = await f.h.memory.proposeRemember(claim);

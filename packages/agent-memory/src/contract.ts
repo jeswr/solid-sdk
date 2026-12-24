@@ -28,8 +28,8 @@ const YEAR_MS = 365.25 * 86_400_000;
  * How long an owner's decision about a memory stays valid. A memory is recalled only while its
  * approval verifies, so this is how long it lasts. The approval covers one exact text, at one
  * address, for one owner and one agent; it can't authorise anything else, so a long validity
- * adds no authority. The owner ends it by forgetting the memory, which signs a refusal of the
- * same terms (see `refusedMemories`), or by removing the signing key. Deleting the files alone
+ * adds no authority. The owner ends it by forgetting the memory, which signs a refusal of that
+ * address (see `refusedMemories`), or by removing the signing key. Deleting the files alone
  * doesn't end it: whoever kept a copy could put them back. A refusal is valid as long.
  */
 export const MEMORY_APPROVAL_YEARS = 100;
@@ -100,15 +100,26 @@ export function parseMemoryEvidence(text: string): MemoryEvidence | undefined {
 export const writeMemoryEvidence = ({ id, document }: MemoryEvidence): string =>
   JSON.stringify({ id, document });
 
-/** The digests of refused terms, each with whether the owner's signature on it was checked. */
+/**
+ * What was refused: the address each refusal names (where the memory waited) and the digest of
+ * the terms it was signed for, each with whether the owner's signature on it was checked.
+ */
 export type RefusedMemories = ReadonlyMap<string, { readonly verified: boolean }>;
+/** Whether a memory was refused, by its address, whatever its text is now, or by its exact terms. */
+export const isRefused = (
+  refused: { has(addressOrDigest: string): boolean },
+  pending: string,
+  termsDigest: string,
+): boolean => refused.has(pending) || refused.has(termsDigest);
 /**
  * Which memories the owner has refused or made the agent forget, from the signed documents in the
- * approvals folder. A refusal ends every approval of the same terms, whichever is newer. `verify`
+ * approvals folder. A refusal ends every approval of anything at the same address, whichever is
+ * newer: each memory has an address of its own, and whoever can write to the pod can change the
+ * text there before the owner refuses it and put the approved text back afterwards. `verify`
  * returns `"verified"`, or why not: a refusal whose key can't be found any more still counts,
  * because an unread or removed key must not bring a memory back. One with a wrong signature or
  * that has run out doesn't count. To remember the same words again takes a new memory, which has
- * a new address and so other terms.
+ * a new address.
  */
 export async function refusedMemories(
   documents: readonly MemoryEvidence[],
@@ -120,10 +131,12 @@ export async function refusedMemories(
     const claims = await readApprovalClaims(document, id);
     if (claims?.decision !== "deny" || !claims.approves.startsWith(pendingContainer(container)))
       continue;
-    if (refused.get(claims.termsDigest)?.verified) continue;
+    const covers = [claims.approves, claims.termsDigest];
+    if (covers.every((key) => refused.get(key)?.verified)) continue;
     const result = await verify(document, claims);
-    if (result === "verified" || result === "key")
-      refused.set(claims.termsDigest, { verified: result === "verified" });
+    if (result !== "verified" && result !== "key") continue;
+    for (const key of covers)
+      refused.set(key, { verified: result === "verified" || refused.get(key)?.verified === true });
   }
   return refused;
 }

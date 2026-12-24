@@ -21,6 +21,7 @@ import { DataFactory as df, type Store } from "n3";
 import {
   approvalEvidenceUrl,
   decodeMemory,
+  isRefused,
   type MemoryEvidence,
   memoryFileName,
   memoryTarget,
@@ -272,7 +273,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         const { trig } = await read(entry.url);
         const url = new URL(filename, pending).href;
         const digest = termsDigest(url, entry.url, trig);
-        if (refused.has(digest)) continue;
+        if (isRefused(refused, url, digest)) continue;
         const result = await verifyEvidence(approval, url, digest);
         if (!result.valid || result.approval.decision !== "approve") continue;
         // Use the signed proposal's base IRI, as promotion does for the same bytes.
@@ -390,7 +391,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           throw new Error("Memory does not conform to SHACL shapes");
         // Validation may take time; do not promote under an approval that expired meanwhile.
         await verify();
-        if ((await options.loadRefused()).has(digest))
+        if (isRefused(await options.loadRefused(), url, digest))
           throw new Error("Memory approval refused: deny");
         if (!alreadyMoved) {
           try {
@@ -415,7 +416,11 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
     importCommunicationRules(input) {
       const snapshot = structuredClone(input);
       return mutate(async () => {
-        const filename = memoryFileName(ownerWebId, "communication-rules");
+        const refused = await options.loadRefused();
+        // A refusal covers an address for good, so an import after one needs an address of its own.
+        let filename = memoryFileName(ownerWebId, "communication-rules");
+        for (let next = 2; refused.has(new URL(filename, pending).href); next++)
+          filename = memoryFileName(ownerWebId, `communication-rules-${next}`);
         const previous = await existing(filename);
         if (previous) return previous;
         if (!/^[a-f0-9]{40}$/i.test(snapshot.commit))
