@@ -1535,6 +1535,11 @@ tr:focus .drv-star {
   }
 }
 @media (max-width: 767px) {
+  /* The buttons are stacked from the last to the first there. */
+  .drv-tree-add {
+    order: 1;
+    margin-inline-end: 0;
+  }
   .drv-page {
     /* The shell's tab-bar row now reserves the bar's height (sst-ig5t); this padding plus
        .suite-main's 16px only keeps the last row clear of the 56px FAB above the bar. */
@@ -1650,6 +1655,10 @@ tr:focus .drv-star {
     width: 44px;
     height: 44px;
   }
+}
+/* Only for a finger: a mouse button is let go over the menu that has just come up, and would
+   choose from it. */
+@media (max-width: 767px) and (pointer: coarse) {
   /* A file's actions come up from the bottom, within reach of the thumb that opened them. */
   [data-radix-popper-content-wrapper]:has(> .drv-menu-sheet) {
     /* biome-ignore lint/complexity/noImportantStyles: Radix places the menu with inline styles. */

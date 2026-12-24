@@ -75,6 +75,7 @@ test("a dropped folder arrives with everything inside it", async ({ page }) => {
 test("a folder is chosen from the New menu, and one name for all clashes", async ({
   page,
 }, info) => {
+  test.skip(!desktop(page), "A phone's file chooser has no folders.");
   await myDrive(page);
   const folder = info.outputPath("Plans");
   await mkdir(folder, { recursive: true });
@@ -231,6 +232,20 @@ test("a selection's actions stay in reach at the end of a long list", async ({
   await expect(bar.getByText("2 selected")).toBeInViewport({ ratio: 1 });
   await expect(bar.getByRole("button", { name: /^Delete/ })).toBeInViewport({ ratio: 1 });
   await context.close();
+});
+
+test("in a narrow window a right-click opens the menu, and choosing is a second press", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await myDrive(page);
+  // The lowest rows are where a phone's menu comes up; letting the button go there chose from it.
+  await row(page, "notes.md").click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: /^Rename/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "More actions for notes.md" }).click();
+  await expect(menu.getByRole("menuitem", { name: /^Rename/ })).toBeVisible();
 });
 
 test("with a thumb: open, close, and act on a file from the bottom of the screen", async ({
