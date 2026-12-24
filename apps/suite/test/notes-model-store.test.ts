@@ -344,6 +344,28 @@ describe("notes store", () => {
     await expect(s.store.save(start, { labels: [] }, start.etag)).rejects.toThrow();
   });
 
+  it("leaves two different reminders to the person, and takes one that both chose", async () => {
+    const s = await fixture();
+    const reminder = "2027-01-01T08:00:00.000Z";
+    const start = await s.store.create({ title: "Bins", body: "" });
+    const theirs = await s.store.save(start, { reminder, repeat: "weekly" }, start.etag);
+    for (const change of [{ reminder: null }, { reminder, repeat: "daily" as const }, { reminder }])
+      await expect(s.store.save(start, change, start.etag)).rejects.toBeInstanceOf(
+        NoteConflictError,
+      );
+    expect(
+      await s.store.save(start, { title: "Out", reminder, repeat: "weekly" }, start.etag),
+    ).toMatchObject({ title: "Out", reminder, repeat: "weekly" });
+    const off = await s.store.save(theirs, { reminder: null }, null).catch(() => undefined);
+    expect(off).toBeUndefined();
+    const latest = (await s.store.read(start.url)) as StoredNote;
+    await s.store.save(latest, { reminder: null }, latest.etag);
+    // Both took the reminder away.
+    const gone = await s.store.save(latest, { reminder: null, title: "Done" }, latest.etag);
+    expect(gone).toMatchObject({ title: "Done" });
+    expect(gone.reminder).toBeUndefined();
+  });
+
   it("does not take its own save, whose answer was lost, for someone else's change", async () => {
     const s = await fixture();
     const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });

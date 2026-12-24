@@ -36,7 +36,9 @@ function update(tr: Transaction, before: Node, after: Node, start: number) {
   )
     tail += 1;
   const places: number[] = [];
-  before.forEach((_child, offset) => places.push(start + offset));
+  before.forEach((_child, offset) => {
+    places.push(start + offset);
+  });
   places.push(start + before.content.size);
   const kept = pairs(before, after, head, tail);
   let [oldEnd, newEnd] = [before.childCount - tail, after.childCount - tail];

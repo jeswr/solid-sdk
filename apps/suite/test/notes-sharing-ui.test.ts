@@ -451,6 +451,22 @@ it("opens a private shared note with the account only after the consent click", 
   expect(nextGrant).toHaveBeenCalledExactlyOnceWith(url);
 });
 
+it("offers to change a public note only to someone with an account to ask with", async () => {
+  const url = "https://pod.example/bob/notes/public.ttl";
+  const body = await serializeTurtle(buildNote(url, { title: "Open", body: "<p>Hi</p>" }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(body, { headers: { "content-type": "text/turtle" } })),
+  );
+  const props = { reference: encodeRef(url), podRoot: session.storageUrl };
+  const ui = await mount(h(SharedNote, props));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Open"));
+  expect(document.querySelector("details")).toBeNull();
+  const account = { id: "alice", fetch: vi.fn(), grant: vi.fn(), session };
+  await ui.render(h(SharedNote, { ...props, account }));
+  expect(document.querySelector("details")?.textContent).toContain("asked to change this note");
+});
+
 it("tells a granted reader without access to ask the owner", async () => {
   const url = "https://pod.example/bob/notes/denied.ttl";
   vi.stubGlobal(

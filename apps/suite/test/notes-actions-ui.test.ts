@@ -400,6 +400,38 @@ it("lists the notes that link to the open one, to go back along the link", async
   ]);
 });
 
+// A chip that finds nothing at the old address links to the bare file, which left the app.
+it("opens the note itself from a chip card that links to where the note was", async () => {
+  const old = note().url;
+  const moved = { ...note(), url: old.replace("/notes/", "/notes/archive/") };
+  const open = note();
+  const openNote = vi.fn();
+  Object.assign(mocks.context, { notes: [open, moved], openNote, opener: { current: null } });
+  await mount(h(NoteDialog, { note: open }));
+  const press = async (
+    href: string,
+    inside = document.querySelector(".notes-dialog"),
+    init = {},
+  ) => {
+    const link = document.createElement("a");
+    link.href = href;
+    inside?.append(link);
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+    link.addEventListener("click", (later) => later.preventDefault());
+    await act(async () => {
+      link.dispatchEvent(event);
+    });
+    link.remove();
+  };
+  await press("https://pod.example/notes/other.ttl");
+  await press(old, undefined, { ctrlKey: true });
+  // In text that is being written, a click only selects the link.
+  await press(old, document.querySelector(".ProseMirror"));
+  expect(openNote).not.toHaveBeenCalled();
+  await press(old);
+  expect(openNote).toHaveBeenCalledExactlyOnceWith(moved, document.body);
+});
+
 it("confirms Move to Docs, holds the snapshot read-only during conversion, then trashes and navigates without Undo", async () => {
   const converting = deferred<{ url: string }>();
   mocks.createDoc.mockReturnValue(converting.promise);

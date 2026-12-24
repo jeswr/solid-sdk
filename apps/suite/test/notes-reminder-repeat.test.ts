@@ -188,3 +188,37 @@ describe("a reminder for the calendar", () => {
     });
   });
 });
+
+it("leaves a missed reminder untold when this browser can't record it", async () => {
+  const notifyMissed = vi.fn();
+  const now = at(2026, 5, 10, 9);
+  const fired = createMemoryFiredStore();
+  vi.spyOn(fired, "claim").mockRejectedValue(new Error("no storage"));
+  const scheduler = createReminderScheduler({
+    fired,
+    notify: vi.fn(),
+    notifyMissed,
+    now: () => now,
+  });
+  await scheduler.tick([note({ reminder: new Date(now - 2 * DAY).toISOString() })], now);
+  expect(notifyMissed).not.toHaveBeenCalled();
+});
+
+it("doesn't tell a round again when the note got its identity while it went to Trash", async () => {
+  const notify = vi.fn();
+  const now = at(2026, 5, 10, 9);
+  const fired = createMemoryFiredStore();
+  const seen = note({ reminder: iso(2026, 5, 10, 8), repeat: "daily" });
+  delete (seen as { reminderId?: string }).reminderId;
+  vi.spyOn(fired, "wasDelivered").mockResolvedValue(true);
+  const kept = vi.spyOn(fired, "markDelivered");
+  const scheduler = createReminderScheduler({
+    fired,
+    notify,
+    identify: async () => ({ ...seen, reminderId: "new", location: "trashed" }),
+    now: () => now,
+  });
+  await scheduler.tick([seen], now);
+  expect(notify).not.toHaveBeenCalled();
+  expect(kept).toHaveBeenCalledOnce();
+});

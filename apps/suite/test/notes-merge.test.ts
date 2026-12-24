@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mergeNotes } from "../src/apps/notes/lib/merge";
 import { checklistItems } from "../src/apps/notes/lib/ui/checklist";
 
@@ -117,6 +117,42 @@ describe("merging a note changed in two places", () => {
   it("leaves the same words changed differently to the person", () => {
     expect(merge("<p>Meet at 5</p>", "<p>Meet at 6</p>", "<p>Meet at 7</p>")).toBeUndefined();
     expect(mergeNotes(note("", "A"), note("", "B"), note("", "C"))).toBeUndefined();
+  });
+
+  it("tells an emptied or shortened item from another one", () => {
+    const three = tasks(task("Milk"), task("Eggs"), task("Bread"));
+    // One item went and another was cut short, so places alone don't say which is which.
+    const mine = tasks(task("Milk"), task("Bre"));
+    expect(
+      rows(merge(three, mine, tasks(task("Milk", true), task("Eggs"), task("Bread")))),
+    ).toEqual(["Milk x", "Bre"]);
+    const emptied = tasks(task("Milk"), task(""));
+    expect(
+      rows(merge(three, emptied, tasks(task("Milk", true), task("Eggs"), task("Bread")))),
+    ).toEqual(["Milk x", ""]);
+    const ended = tasks(task("Milk"), task("Brown bread"));
+    expect(
+      rows(merge(three, ended, tasks(task("Milk", true), task("Eggs"), task("Bread")))),
+    ).toEqual(["Milk x", "Brown bread"]);
+  });
+
+  it("keeps an item added after one that the other side deleted", () => {
+    const without = tasks(task("Milk"), task("Bread"));
+    const added = tasks(task("Milk"), task("Eggs"), task("Tea"), task("Bread"));
+    for (const [mine, theirs] of [
+      [without, added],
+      [added, without],
+    ] as const)
+      expect(rows(merge(base, mine, theirs))).toEqual(["Milk", "Tea", "Bread"]);
+  });
+
+  it("asks the person where there is no page to read the notes with", () => {
+    vi.stubGlobal("window", undefined);
+    try {
+      expect(merge("<p>a</p>", "<p>b</p>", "<p>c</p>")).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not hold up the page over a very large rewrite", () => {

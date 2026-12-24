@@ -39,7 +39,7 @@ import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer } from "../lib/images";
-import { notesLinkingTo } from "../lib/links";
+import { movedNote, notesLinkingTo } from "../lib/links";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
@@ -79,6 +79,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     updatePrefs,
     pin,
     colour,
+    openNote,
     closeNote,
     opener,
     mutations,
@@ -375,6 +376,17 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         aria-hidden={historyOpen || undefined}
         data-note-colour={prefs.colours[note.url] ?? "default"}
         showCloseButton={false}
+        onClickCapture={(event) => {
+          // A chip whose note was archived or deleted finds nothing at the old address and links
+          // to the bare file. The note is still here, under its new address.
+          const link = (event.target as Element).closest("a");
+          if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (editor?.isEditable && editor.view.dom.contains(link)) return;
+          const target = movedNote(notes, link.href);
+          if (!target) return;
+          event.preventDefault();
+          openNote(target, opener.current ?? document.body);
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           // On a phone, focusing the title would cover the note with the keyboard.

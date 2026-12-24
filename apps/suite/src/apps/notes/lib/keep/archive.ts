@@ -37,7 +37,10 @@ export async function readKeepArchive(archive: Blob): Promise<{ path: string; fi
     const parts: Uint8Array<ArrayBuffer>[] = [];
     let size = 0;
     entry.ondata = (error, chunk, final) => {
-      failure ??= error;
+      if (error) {
+        failure = error;
+        return;
+      }
       // One byte over the limit is enough for the reader of the files to refuse it.
       if (size < limit) parts.push(new Uint8Array(chunk.subarray(0, limit - size)));
       size += chunk.length;

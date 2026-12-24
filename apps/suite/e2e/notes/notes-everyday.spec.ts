@@ -33,6 +33,36 @@ test("ticks a list quickly with no connection, and the ticks are there after a r
   for (const name of ["Rice", "Tea"]) await expect(box(name)).not.toBeChecked();
 });
 
+test("ticked items move out of the way, and the list can be used again", async ({ page }) => {
+  await shoppingList(page);
+  const dialog = await openNote(page, "Shopping");
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  const bread = body.getByText("Bread", { exact: true });
+  await dialog.getByRole("checkbox", { name: "Task item checkbox for Bread" }).check();
+  // A tick used to put the caret in the text, which opens a phone's keyboard over the list.
+  await expect(body).not.toBeFocused();
+  await expect(bread).toBeVisible();
+  await expect(bread).toBeHidden({ timeout: 6000 });
+  await body.getByText("Tea", { exact: true }).click();
+  await body.press("End");
+  for (const item of ["Eggs", "Flour"]) {
+    await body.press("Enter");
+    await page.keyboard.type(item);
+  }
+  await expect(body.getByRole("listitem").filter({ visible: true })).toHaveText([
+    /Milk/,
+    /Apples/,
+    /Rice/,
+    /Tea/,
+    /Eggs/,
+    /Flour/,
+  ]);
+  await dialog.getByRole("button", { name: "More note actions", exact: true }).click();
+  await page.getByRole("button", { name: "Untick all items", exact: true }).click();
+  await expect(bread).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
+});
+
 test("ticks made in two tabs at the same time are both kept", async ({ page, context }) => {
   await shoppingList(page);
   const other = await context.newPage();
@@ -55,6 +85,8 @@ test("ticks made in two tabs at the same time are both kept", async ({ page, con
   }
   await other.close();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/notes$/);
   await page.reload();
   await openNote(page, "Shopping");
   await expect(page.getByRole("button", { name: "2 ticked", exact: true })).toBeVisible();
@@ -174,6 +206,41 @@ test("a long text pasted from a page keeps its headings, lists and links, and un
   await body.press("ControlOrMeta+z");
   await expect(body.getByRole("heading", { name: "Method" })).toHaveCount(0);
   await expect(body).toContainText("Start");
+});
+
+test("one note links to another, the link leads there and back, also from the archive", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await capture(page, "Damson jam", "Two kilos of fruit");
+  await capture(page, "Autumn plans", "Make ");
+  const dialog = await openNote(page, "Autumn plans");
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  await body.press("ControlOrMeta+End");
+  await body.pressSequentially(" @");
+  await page.getByRole("combobox", { name: "Mention a person or resource" }).fill("Damson");
+  await page.getByRole("option", { name: /Damson jam/ }).click();
+  const chip = body.locator('a[data-chip-kind="note"]');
+  await expect(chip).toHaveText("Damson jam");
+  await expect(dialog.getByRole("status")).toHaveText("Saved");
+  await chip.click();
+  await page.getByRole("link", { name: "Open Damson jam", exact: true }).click();
+  const title = dialog.getByRole("textbox", { name: "Note title", exact: true });
+  await expect(title).toHaveValue("Damson jam");
+  await dialog
+    .getByRole("navigation", { name: "Notes that link here" })
+    .getByRole("link", { name: "Autumn plans" })
+    .click();
+  await expect(title).toHaveValue("Autumn plans");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await card(page, "Damson jam").hover();
+  await card(page, "Damson jam").getByRole("button", { name: "Archive note", exact: true }).click();
+  await expect(card(page, "Damson jam")).toHaveCount(0);
+  await openNote(page, "Autumn plans");
+  await chip.click();
+  await page.getByRole("link", { name: "Open Damson jam", exact: true }).click();
+  // The address in the link is the one the note had before it was archived.
+  await expect(title).toHaveValue("Damson jam");
 });
 
 test("Shared with me explains itself when nothing was opened yet", async ({ page }) => {

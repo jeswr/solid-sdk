@@ -37,6 +37,22 @@ it("takes the notes and pictures of the Keep folder, whatever else is in the ZIP
   expect(await files[0]?.file.text()).toBe('{"title":"A"}');
 });
 
+it("reads a ZIP that is larger than what it holds in memory at once", async () => {
+  const noise = new Uint8Array(400_000);
+  let seed = 1;
+  for (let index = 0; index < noise.length; index += 1) {
+    seed = (seed * 48271) % 2147483647;
+    noise[index] = seed & 255;
+  }
+  const archive = zip({ "Keep/a.png": noise, "Keep/A.json": strToU8("{}") });
+  expect(archive.size).toBeGreaterThan(300_000);
+  const files = await readKeepArchive(archive);
+  expect(files.map(({ path, file }) => [path, file.size])).toEqual([
+    ["Keep/a.png", 400_000],
+    ["Keep/A.json", 2],
+  ]);
+});
+
 it("looks everywhere when the folder has another language's name", async () => {
   const files = await readKeepArchive(zip({ "Takeout/Notizen/A.json": strToU8("{}") }));
   expect(files.map(({ path }) => path)).toEqual(["Takeout/Notizen/A.json"]);

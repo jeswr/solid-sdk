@@ -62,3 +62,64 @@ it("goes on without copies when the browser refuses them", async () => {
   copies.save([copy("one")], []);
   expect(await copies.load()).toEqual([]);
 });
+
+it("steps aside at once when another tab deletes the copies", async () => {
+  const copies = createNoteCopies(WEBID, POD);
+  copies.save([copy("one")], []);
+  await copies.load();
+  const opened = vi.spyOn(indexedDB, "open");
+  const loading = copies.load();
+  await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+  const request = opened.mock.results[0]?.value as IDBOpenDBRequest;
+  await loading;
+  const close = vi.spyOn(request.result, "close");
+  request.result.onversionchange?.(new Event("versionchange") as IDBVersionChangeEvent);
+  expect(close).toHaveBeenCalled();
+});
+
+it("goes on without copies when the database can't be opened, read or written", async () => {
+  const copies = createNoteCopies(WEBID, POD);
+  copies.save([copy("one")], []);
+  await copies.load();
+  const newer = createNoteCopies(WEBID, POD);
+  // A later release left a newer database behind.
+  await new Promise<void>((resolve) => {
+    const request = indexedDB.open(copiesName(WEBID, POD), 2);
+    request.onsuccess = () => {
+      request.result.close();
+      resolve();
+    };
+  });
+  expect(await newer.load()).toEqual([]);
+  // A copy that can't be stored ends its own write only.
+  const other = createNoteCopies("https://c.example/#me", POD);
+  other.save([{ ...copy("bad"), note: (() => {}) as never }], []);
+  other.save([copy("good")], []);
+  expect(await titles(other)).toEqual(["good"]);
+});
+
+it("goes on without copies when the browser ends a read or a write part way", async () => {
+  const copies = createNoteCopies(WEBID, POD);
+  copies.save([copy("one")], []);
+  await copies.load();
+  const database = await new Promise<IDBDatabase>((resolve) => {
+    const request = indexedDB.open(copiesName(WEBID, POD));
+    request.onsuccess = () => resolve(request.result);
+  });
+  const prototype = Object.getPrototypeOf(database) as IDBDatabase;
+  database.close();
+  const start = prototype.transaction;
+  const cut = vi.spyOn(prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...args
+  ) {
+    const transaction = start.apply(this, args);
+    queueMicrotask(() => transaction.abort());
+    return transaction;
+  });
+  expect(await copies.load()).toEqual([]);
+  copies.save([copy("two")], []);
+  expect(await copies.load()).toEqual([]);
+  cut.mockRestore();
+  expect(await titles(copies)).toEqual(["one"]);
+});
