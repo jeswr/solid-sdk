@@ -8,6 +8,7 @@ import {
   mergeNotifications,
   type NotificationOverlay,
   type NotificationSource,
+  type OlderNotifications,
   reconcileReadIds,
   type SuiteNotification,
   unreadCount,
@@ -20,6 +21,10 @@ export interface NotificationsSnapshot {
   loading: boolean;
   coreReady: boolean;
   error: string | null;
+  /** What the sources hold but don't list; null when that is everything. */
+  older: OlderNotifications | null;
+  /** Whether old notifications can be cleared here. */
+  clearable: boolean;
 }
 /** Tray actions stay undoable from anywhere for a few minutes, not for hours. */
 export const NOTIFICATION_UNDO_MS = 5 * 60_000;
@@ -71,6 +76,8 @@ export function createNotificationsController(
     loading: true,
     coreReady: false,
     error: null,
+    older: null,
+    clearable: sources.some((source) => source.cleaner),
   };
   let coreReady = false;
   let overlay: NotificationOverlay = {
@@ -100,7 +107,21 @@ export function createNotificationsController(
       read: readOverrides.get(item.id)?.value ?? item.read,
       ...(outcomes.has(item.id) ? { outcome: outcomes.get(item.id) ?? "" } : {}),
     }));
-    snapshot = { items, unread: unreadCount(items), loading, coreReady, error };
+    const left = sources.flatMap((source) => source.older?.() ?? []);
+    snapshot = {
+      ...snapshot,
+      items,
+      unread: unreadCount(items),
+      loading,
+      coreReady,
+      error,
+      older: left.length
+        ? {
+            more: left.some(({ more }) => more),
+            overflowing: left.some(({ overflowing }) => overflowing),
+          }
+        : null,
+    };
     for (const listener of listeners) listener();
   };
   /** Takes in one source's listing: local intent it has caught up with is dropped. */
@@ -125,14 +146,27 @@ export function createNotificationsController(
       ),
     };
   };
+  /** Sources whose last listing left some out: the newest it held. Older ones that turn up later
+   * were there all along. */
+  const newest = new Map<string, number>();
   const announce = (source: NotificationSource, items: readonly SuiteNotification[]) => {
     const own = new Set(items.map((item) => item.id));
+    const before = newest.get(source.id) ?? Number.NEGATIVE_INFINITY;
     for (const item of snapshot.items) {
       if (!own.has(item.id)) continue;
-      if (listed.has(source.id) && !seen.has(item.id) && !item.read) onNew(item);
+      if (
+        listed.has(source.id) &&
+        !seen.has(item.id) &&
+        !item.read &&
+        item.createdAt.getTime() >= before
+      )
+        onNew(item);
       seen.add(item.id);
     }
     listed.add(source.id);
+    if (source.older?.())
+      newest.set(source.id, Math.max(before, ...items.map((item) => item.createdAt.getTime())));
+    else newest.delete(source.id);
   };
   /** Returns the completed listing's revision, or false when superseded. */
   const refresh = async (): Promise<number | false> => {
@@ -220,6 +254,41 @@ export function createNotificationsController(
         dismissed: dismissals?.load() ?? overlay.dismissed,
       };
       publish(snapshot.loading, snapshot.error);
+    },
+    /** Lists more of what the sources left out. Returns how many more there are to see. */
+    async showOlder() {
+      const before = snapshot.items.length;
+      for (const source of sources) if (source.older?.()?.more) source.showOlder?.();
+      await refresh();
+      return Math.max(0, snapshot.items.length - before);
+    },
+    /** Finds the notifications `clearOld` may delete: read here, and only news. */
+    async findOld(signal: AbortSignal) {
+      const read = new Set([...(readState?.load() ?? []), ...overlay.read]);
+      for (const [id, { value }] of readOverrides) if (!value) read.delete(id);
+      const found = await Promise.all(
+        sources.map(async (source) => ({
+          source: source.id,
+          ...((await source.cleaner?.find((id) => read.has(id), signal)) ?? {
+            urls: [],
+            truncated: false,
+          }),
+        })),
+      );
+      return found.filter(({ urls, truncated }) => urls.length || truncated);
+    },
+    /** Deletes what `findOld` found, for good, and lists again. */
+    async clearOld(found: readonly { source: string; urls: string[] }[], signal: AbortSignal) {
+      const results = await Promise.all(
+        found.map(({ source, urls }) =>
+          sources.find(({ id }) => id === source)?.cleaner?.clear(urls, signal),
+        ),
+      );
+      void refresh();
+      return {
+        cleared: results.flatMap((result) => result?.cleared ?? []).length,
+        kept: results.flatMap((result) => result?.kept ?? []).length,
+      };
     },
     markRead: (id: string) => markRead([id]),
     markManyRead: (ids: readonly string[]) => markRead([...ids]),

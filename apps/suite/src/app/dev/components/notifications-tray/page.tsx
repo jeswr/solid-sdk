@@ -10,7 +10,16 @@ import { NotificationsBell } from "@/shell/notifications/notifications-bell";
 import { NotificationsTray } from "@/shell/notifications/notifications-tray";
 import { NotificationSessionProvider, useNotifications } from "@/shell/notifications/provider";
 
-type State = "populated" | "loading" | "error" | "empty" | "decision-error";
+type State = "populated" | "loading" | "error" | "empty" | "decision-error" | "older" | "full";
+const STATES: readonly State[] = [
+  "populated",
+  "loading",
+  "error",
+  "empty",
+  "decision-error",
+  "older",
+  "full",
+];
 function Content({ fullPage, onOpenSync }: { fullPage: boolean; onOpenSync: () => void }) {
   const { refresh } = useNotifications();
   return (
@@ -37,8 +46,34 @@ export default function Page() {
   const source = useMemo(() => {
     const demo = createDemoNotificationSource();
     let decisionFailed = false;
+    const paged = state === "older" || state === "full";
+    let shown = 3;
+    let old = 12;
     return {
       ...demo,
+      ...(paged
+        ? {
+            older: () =>
+              state === "full"
+                ? { more: false, overflowing: old > 0 }
+                : shown < 9
+                  ? { more: true, overflowing: false }
+                  : undefined,
+            showOlder: () => {
+              shown += 3;
+            },
+            cleaner: {
+              find: async () => ({
+                urls: Array.from({ length: old }, (_, index) => `fixture-old-${index}`),
+                truncated: false,
+              }),
+              clear: async (urls: readonly string[]) => {
+                old = 0;
+                return { cleared: [...urls], kept: [] };
+              },
+            },
+          }
+        : {}),
       async list(signal) {
         if (state === "loading")
           return new Promise<never>((_resolve, reject) =>
@@ -48,6 +83,14 @@ export default function Page() {
           throw new Error("Fixture failure");
         }
         if (state === "empty") return [];
+        if (paged)
+          return Array.from({ length: shown }, (_, index) => ({
+            id: `fixture-paged-${index}`,
+            kind: "comment" as const,
+            title: `Comment ${index + 1} on the project plan`,
+            createdAt: new Date(Date.now() - (index + 1) * 86_400_000),
+            read: true,
+          }));
         const items = await demo.list(signal);
         return [
           ...items,
@@ -78,7 +121,7 @@ export default function Page() {
         <label>
           Fixture state{" "}
           <select value={state} onChange={(event) => setState(event.target.value as State)}>
-            {["populated", "loading", "error", "empty", "decision-error"].map((value) => (
+            {STATES.map((value) => (
               <option key={value}>{value}</option>
             ))}
           </select>

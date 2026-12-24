@@ -367,3 +367,87 @@ it("follows another tab's read marks and dismissals", async () => {
   for (const key of [...keys, null]) expect(changesNotificationState({ key }, "alice")).toBe(true);
   expect(changesNotificationState({ key: keys[0] as string }, "bob")).toBe(false);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+const news = (id: string, day: number, read = false): SuiteNotification => ({
+  id,
+  kind: "comment",
+  title: id,
+  createdAt: new Date(Date.UTC(2026, 10, day)),
+  read,
+});
+
+it("lists older items when asked, without announcing them as new (sst-8db7)", async () => {
+  const all = [news("c", 3), news("b", 2), news("a", 1)];
+  let shown = 1;
+  const onNew = vi.fn();
+  const controller = createNotificationsController(
+    [
+      {
+        id: "inbox",
+        list: async () => all.slice(0, shown),
+        older: () => (shown < all.length ? { more: true, overflowing: false } : undefined),
+        showOlder: () => {
+          shown += 1;
+        },
+      },
+      { id: "local", list: async () => [], showOlder: vi.fn() },
+    ],
+    undefined,
+    onNew,
+  );
+  expect(controller.getSnapshot()).toMatchObject({ older: null, clearable: false });
+  await controller.refresh();
+  expect(controller.getSnapshot().older).toEqual({ more: true, overflowing: false });
+  expect(await controller.showOlder()).toBe(1);
+  expect(controller.getSnapshot().items.map(({ id }) => id)).toEqual(["c", "b"]);
+  // A really new one is still announced while older ones are left out.
+  all.unshift(news("d", 4));
+  await controller.refresh();
+  expect(onNew.mock.calls.map(([item]) => item.id)).toEqual(["d"]);
+  expect(await controller.showOlder()).toBe(1);
+  expect(await controller.showOlder()).toBe(1);
+  expect(controller.getSnapshot().older).toBeNull();
+  expect(onNew).toHaveBeenCalledOnce();
+  expect(await controller.showOlder()).toBe(0);
+});
+
+it("offers for clearing only what was read on this device, then lists again (sst-7d21)", async () => {
+  const storage = memory();
+  let items = [news("read", 1), news("undone", 2), news("claimed", 3, true), news("unread", 4)];
+  const find = vi.fn(async (isRead: (id: string) => boolean) => ({
+    urls: items.map(({ id }) => id).filter(isRead),
+    truncated: false,
+  }));
+  const clear = vi.fn(async (urls: readonly string[]) => {
+    items = items.filter(({ id }) => !urls.includes(id));
+    return { cleared: [...urls], kept: ["stuck"] };
+  });
+  const controller = createNotificationsController(
+    [
+      { id: "inbox", list: async () => items, cleaner: { find, clear } },
+      { id: "local", list: async () => [] },
+    ],
+    undefined,
+    undefined,
+    createNotificationReadState("clear-old", storage),
+  );
+  expect(controller.getSnapshot().clearable).toBe(true);
+  await controller.refresh();
+  await controller.markRead("read");
+  const undo = vi.fn();
+  await controller.markAllRead(undo, ["undone"]);
+  await undo.mock.calls[0]?.[0].undo(new AbortController().signal);
+  const { signal } = new AbortController();
+  // "claimed" is marked read by its source, which its sender may control.
+  const found = await controller.findOld(signal);
+  expect(found).toEqual([{ source: "inbox", urls: ["read"], truncated: false }]);
+  expect(await controller.clearOld([...found, { source: "gone", urls: ["x"] }], signal)).toEqual({
+    cleared: 1,
+    kept: 1,
+  });
+  await vi.waitFor(() =>
+    expect(controller.getSnapshot().items.map(({ id }) => id)).not.toContain("read"),
+  );
+  expect(await controller.findOld(signal)).toEqual([]);
+});

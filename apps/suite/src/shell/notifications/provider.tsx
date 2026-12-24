@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBlockedListChange } from "../../lib/chat-blocked";
+import { liveUpdatesAllowed } from "../../lib/live-watch";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
 import type { Preferences } from "../lib/settings-preferences";
@@ -59,6 +60,7 @@ function PodNotificationSource({
   account,
   ready,
   accessRequests,
+  live,
   sessionKey,
   latest,
   onSource,
@@ -67,6 +69,8 @@ function PodNotificationSource({
   ready: boolean;
   /** Read real pending access requests for the owner (capability `accessRequests`). */
   accessRequests: boolean;
+  /** Use the storage's live updates, if it offers them. */
+  live: boolean;
   sessionKey: string;
   latest: RefObject<AccountsContextValue>;
   onSource: (source: AccountPodSource) => void;
@@ -96,6 +100,7 @@ function PodNotificationSource({
             storageUrl: account.storageUrl,
             fetch,
             blocked,
+            ...(live ? {} : { live }),
           })
         : undefined;
     onSource({
@@ -129,7 +134,7 @@ function PodNotificationSource({
       disposed = true;
       pod?.dispose();
     };
-  }, [account, ready, accessRequests, sessionKey, latest, onSource]);
+  }, [account, ready, accessRequests, live, sessionKey, latest, onSource]);
   return null;
 }
 
@@ -254,6 +259,7 @@ function AccountNotifications({
         account={accounts.active}
         ready={accounts.status === "ready"}
         accessRequests={capabilities.accessRequests === true}
+        live={liveUpdatesAllowed(capabilities)}
         sessionKey={sessionKey}
         latest={latest}
         onSource={setPod}
@@ -320,6 +326,9 @@ export function useNotifications() {
       if (entry) undo?.pushShell(entry);
     },
     decide: controller.decide,
+    showOlder: controller.showOlder,
+    findOld: controller.findOld,
+    clearOld: controller.clearOld,
   };
 }
 

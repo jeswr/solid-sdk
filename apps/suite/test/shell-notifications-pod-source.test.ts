@@ -3,12 +3,16 @@ import { createInboxReader, type InboxNotification } from "@jeswr/pod-access/not
 import { beforeEach, expect, it, vi } from "vitest";
 import { encodeRef } from "../src/lib/refs";
 import { mergeNotifications, UNDATED } from "../src/shell/lib/notifications-model";
-import { createPodNotificationSource } from "../src/shell/notifications/pod-source";
+import { createPodNotificationSource, TRAY_PAGE } from "../src/shell/notifications/pod-source";
 
+const managed = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("@jeswr/pod-access/notify", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access/notify")>()),
   createInboxReader: vi.fn(),
+  createInboxManager: managed.create,
 }));
+const live = vi.hoisted(() => ({ watch: vi.fn() }));
+vi.mock("../src/lib/live-watch", () => ({ watchLive: live.watch }));
 
 const webId = "https://pod.example/profile/card#me";
 const inboxUrl = "https://pod.example/inbox/";
@@ -398,4 +402,115 @@ it.each([
   const pod = createPodNotificationSource({ webId, storageUrl, fetch });
   const room = `${new URL(target ?? object).origin}/chat/rooms/team/`;
   expect((await pod.list(signal()))[0]?.href).toBe(`/chat/r/${encodeRef(room)}`);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const storageUrl = "https://pod.example/";
+const many = (count: number, fields: Partial<InboxNotification> = {}) =>
+  Array.from({ length: count }, (_, index) => item({ url: `${inboxUrl}${index}`, ...fields }));
+const cutWith = (cut: "items" | "bytes") =>
+  list.mockImplementation(async () => {
+    vi.mocked(createInboxReader).mock.calls[0]?.[0].onTruncated?.(60, 50, cut);
+    return many(50);
+  });
+
+it("opens a shared item in its own app, and everything else in Drive (sst-128c)", async () => {
+  const bob = "https://bob.solidcommunity.net/";
+  const shared = (object: string, summary = "Shared with you as Editor") =>
+    item({ url: `${inboxUrl}${encodeURIComponent(object)}`, type: "Announce", object, summary });
+  list.mockResolvedValue([
+    shared(`${bob}tasks/projects/plan.ttl#it`, "Bob shared 'Plan' with you as editor"),
+    shared(`${bob}documents/drive/notes.pdf`),
+  ]);
+  const [project, file] = await createPodNotificationSource({ webId, storageUrl, fetch }).list(
+    signal(),
+  );
+  expect(project).toMatchObject({ kind: "shared" });
+  expect(project?.href).toMatch(/^\/tasks\/p\//);
+  expect(file?.href).toMatch(/^\/drive\/p\/.*\?from=announced$/);
+});
+
+it("shows when the server received a notice, never the future date its sender claims (sst-8db7)", async () => {
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  list.mockResolvedValue([
+    item({
+      url: `${inboxUrl}a`,
+      published: "2030-01-01T00:00:00Z",
+      received: "2026-11-01T00:00:00Z",
+    }),
+    item({ url: `${inboxUrl}b`, published: "2030-01-01T00:00:00Z" }),
+  ]);
+  const pod = createPodNotificationSource({ webId, fetch, clock: () => now });
+  expect((await pod.list(signal())).map(({ createdAt }) => createdAt.getTime())).toEqual([
+    Date.parse("2026-11-01T00:00:00Z"),
+    now,
+  ]);
+});
+
+it("says when older notices are left out, and lists more when asked (sst-8db7)", async () => {
+  list.mockResolvedValue(many(TRAY_PAGE + 1));
+  const pod = source();
+  expect(pod.older?.()).toBeUndefined();
+  expect(await pod.list(signal())).toHaveLength(TRAY_PAGE);
+  expect(pod.older?.()).toEqual({ more: true, overflowing: false });
+  pod.showOlder?.();
+  expect(await pod.list(signal())).toHaveLength(TRAY_PAGE + 1);
+  expect(pod.older?.()).toBeUndefined();
+});
+
+it.each([
+  ["items", { more: true, overflowing: false }],
+  ["bytes", { more: false, overflowing: true }],
+] as const)("tells a reader cut by %s from a complete one", async (cut, older) => {
+  cutWith(cut);
+  const pod = source();
+  await pod.list(signal());
+  expect(pod.older?.()).toEqual(older);
+  // The next complete listing takes it back.
+  list.mockResolvedValue(many(2));
+  await pod.list(signal());
+  expect(pod.older?.()).toBeUndefined();
+});
+
+it("clears old notices only through the storage's own inbox (sst-7d21)", async () => {
+  const isRead = () => true;
+  const findOld = vi.fn(async () => ({ urls: [`${inboxUrl}old`], truncated: false }));
+  const clear = vi.fn(async () => ({ cleared: [`${inboxUrl}old`], kept: [] }));
+  managed.create.mockResolvedValue({ findOld, clear });
+  expect(source().cleaner).toBeUndefined();
+  const clock = () => 1234;
+  const { cleaner } = createPodNotificationSource({ webId, storageUrl, fetch, clock });
+  const request = signal();
+  expect((await cleaner?.find(isRead, request))?.urls).toEqual([`${inboxUrl}old`]);
+  expect(findOld).toHaveBeenCalledWith({ isRead, now: 1234, signal: request });
+  expect(await cleaner?.clear([`${inboxUrl}old`], request)).toEqual({
+    cleared: [`${inboxUrl}old`],
+    kept: [],
+  });
+  expect(managed.create).toHaveBeenCalledWith(
+    expect.objectContaining({ webId, storageRoots: [storageUrl], clock }),
+  );
+  // No inbox in the storage: nothing to find, and nothing is said to be deleted.
+  managed.create.mockResolvedValue(null);
+  const none = createPodNotificationSource({ webId, storageUrl, fetch }).cleaner;
+  expect(await none?.find(isRead, request)).toEqual({ urls: [], truncated: false });
+  expect(await none?.clear(["https://pod.example/x"], request)).toEqual({
+    cleared: [],
+    kept: ["https://pod.example/x"],
+  });
+});
+
+it("listens to the inbox wherever the storage may have live updates, unless they are off (sst-51df)", async () => {
+  const stop = vi.fn();
+  live.watch.mockReturnValue(stop);
+  const pod = createPodNotificationSource({ webId, storageUrl, fetch });
+  const onChange = vi.fn();
+  expect(pod.live).toBe(true);
+  expect(pod.subscribe?.(onChange)).toBe(stop);
+  const options = live.watch.mock.calls[0]?.[0];
+  expect(options).toMatchObject({ storageUrl, onChange });
+  expect(await options.topic()).toBe(inboxUrl);
+  const off = createPodNotificationSource({ webId, storageUrl, fetch, live: false });
+  expect(off).not.toHaveProperty("subscribe");
+  expect(off).not.toHaveProperty("live");
 });
