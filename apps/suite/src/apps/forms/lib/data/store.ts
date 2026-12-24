@@ -22,6 +22,7 @@ import {
   type FormValues,
   formFrom,
   otherField,
+  rightAnswers,
   shapeOf,
   storable,
   withRight,
@@ -238,7 +239,9 @@ export function createFormsStore(options: {
     const result = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
     const model = formFrom(result.dataset, `${url}#form`);
     const found = model.quiz && (await readKey(url));
-    if (model.quiz && found === "unread") model.quiz = { ...model.quiz, unread: true };
+    // A form that shows people their marks holds the right answers itself.
+    if (model.quiz && found === "unread" && !model.fields.some((one) => rightAnswers(one).length))
+      model.quiz = { ...model.quiz, unread: true };
     const key = found === "unread" ? undefined : found;
     const right =
       key &&
@@ -294,10 +297,10 @@ export function createFormsStore(options: {
   ): Promise<boolean> => {
     const at = keyUrl(url);
     if (model.quiz?.unread) return true;
-    // Turning the quiz off is how to start again when they can't be read.
-    if (before?.quiz?.unread) await discard(storage, at).catch(() => {});
     if (!model.quiz) {
       if (key) await discard(storage, at);
+      // Turning the quiz off is how to start again when they can't be read.
+      else if (before?.quiz?.unread) await discard(storage, at).catch(() => {});
       return true;
     }
     const graph = new Store();
@@ -305,23 +308,28 @@ export function createFormsStore(options: {
     if (key ? same(graph, key.graph) : !graph.size) return true;
     if (key) return putOver(at, key.etag, graph, keepalive);
     const folder = await options.keysFolder();
-    try {
-      await storage.create(folder, await serialize(graph), {
+    const body = await serialize(graph);
+    const create = async () => {
+      await storage.create(folder, body, {
         name: at.slice(folder.length),
         contentType: "text/turtle",
         keepalive,
       });
       attempts.set(at, graph);
       return true;
+    };
+    try {
+      return await create();
     } catch (error) {
       if (!clash(error)) throw error;
       // Its own, from a save whose reply was lost or from before the quiz was turned off.
       const left = await readKey(url);
-      return (
-        !!left &&
-        left !== "unread" &&
-        (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive))
-      );
+      if (left === "unread") {
+        // Nobody can use what is there, and here are the right answers to put in its place.
+        await discard(storage, at);
+        return create();
+      }
+      return !!left && (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive));
     }
   };
   const listAnswers = async (form: FormModel) => {

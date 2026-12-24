@@ -488,6 +488,25 @@ describe("quizzes", () => {
     );
     expect(rightAnswers(first(fresh.model))).toEqual(["Grace"]);
   });
+  it("write the right answers afresh over a damaged file when the form still holds them", async () => {
+    const { store, pod } = await setup();
+    const made = await store.create({
+      ...form(["text", "Who?", { right: ["Ada"], marks: 5 }]),
+      quiz: { shown: true },
+    });
+    const key = made.url.replace("/forms/", "/forms/marks/");
+    await pod.fetch(key, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: "<broken",
+    });
+    const stored = await store.read(made.url);
+    expect(stored.model.quiz).toEqual({ shown: true });
+    // Hiding the marks takes the right answers out of the form, so they have to be saved here.
+    const hidden = await store.save(stored, { ...stored.model, quiz: { shown: false } });
+    expect(first(hidden.model)).toMatchObject({ marks: 5, right: ["Ada"] });
+    expect(await (await pod.fetch(key)).text()).toContain("Ada");
+  });
   it("only take marks and right answers that make sense", () => {
     const field = first(form(["text", "Who?", { right: [" Ada ", ""], marks: 2.6 }]));
     const kept = (one: FieldDescriptor, on = true) =>
