@@ -605,16 +605,19 @@ CORE-OUT-7. A prohibition still stops the action.
   mandate names, or the holder of a role it names. For a role, the gate MUST verify who holds
   it at approval time through the trust framework, using the organization's records. The
   checking code MUST build the request shown to the approver from the action and the rule that
-  requires approval. It MUST NOT be text written by the core. The approval MUST be bound to the
-  exact action by digest, MUST expire, and MUST be usable once. An offer that leaves the other
-  party a choice from a closed list, such as several times for a meeting, is one action.
-  Approving it approves any one of the listed choices, taken once, unless the offer says that
-  more than one may be taken and the request shows that. The request MUST show every choice,
-  and the record of the release MUST keep the approved list. The gate MUST check the choice
-  that comes back against that list, and a choice that is not on it is a new action that this
-  approval does not cover. A payment approval request that includes a task-budget exception
-  MUST state that the exception covers this exact payment once in any action window until the
-  approval expires.
+  requires approval. It MUST NOT be text written by the core. The approver MUST NOT be asked to
+  approve an action that the action stage already stops (CORE-C-1a), or one that rests on a
+  statement the agent's own record does not support. Whether other parts of the accountability
+  check also run before the question is left open, because that would change the order of
+  CORE-C-1c. The approval MUST be bound to the exact action by digest, MUST expire, and MUST be
+  usable once. An offer that leaves the other party a choice from a closed list, such as
+  several times for a meeting, is one action. Approving it approves any one of the listed
+  choices, taken once, unless the offer says that more than one may be taken and the request
+  shows that. The request MUST show every choice, and the record of the release MUST keep the
+  approved list. The gate MUST check the choice that comes back against that list, and a choice
+  that is not on it is a new action that this approval does not cover. A payment approval
+  request that includes a task-budget exception MUST state that the exception covers this exact
+  payment once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
   presented. The agent then asks the approver the mandate authorizes for the action to
   approve it in that form (CORE-OUT-7).
@@ -828,7 +831,9 @@ The draft number stays at 0.1, for the reason given under 14 December.
   give the outcome, that section 5.2 combines the verdicts on items first, and that a hold ends
   the run.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
-- CORE-OUT-7 says what an approval of an offer with several choices covers.
+- CORE-OUT-7 says what an approval of an offer with several choices covers, and that nobody is
+  asked to approve an action that the action stage already stops, or that the agent's own
+  record does not support.
 - In section 5.2, a derived statement assured in a weaker way than the receiver accepts is a
   replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
