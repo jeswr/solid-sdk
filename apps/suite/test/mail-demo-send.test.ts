@@ -194,6 +194,8 @@ describe("demo Send", () => {
     const sent = await client.sendDemo(saved.iri, saved.etag);
     const { messages } = await client.thread(sent.thread);
     expect(messages[0]).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
+    const [row] = await client.search("personal", "to:dee");
+    expect(row).toMatchObject({ subject: "Surprise" });
   });
   it("rejects imported/non-draft messages, no recipients and invalid stored fields without writes", async () => {
     const { client, fetch, root, drafts } = setup();

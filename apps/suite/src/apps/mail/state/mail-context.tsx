@@ -433,8 +433,12 @@ function useResource<T>(load: () => Promise<T>, key: string, requestArgs = ""): 
   };
 }
 export function useAccounts() {
-  const { client, session } = useMail();
-  return useResource(() => client.accounts(), `accounts:${session.webId}`);
+  const { client, session, settledAccount } = useMail();
+  return useResource(async () => {
+    const names = await client.accounts();
+    await settledAccount();
+    return names;
+  }, `accounts:${session.webId}`);
 }
 /**
  * Reads for the shown account once it is the chosen one. Until the pod's accounts are known it is
@@ -443,8 +447,8 @@ export function useAccounts() {
 function useSettled(): <T>(read: () => Promise<T>) => Promise<T> {
   const { account, settledAccount } = useMail();
   return async (read) => {
-    // When the accounts can't be read, the mail itself says why.
-    const chosen = await settledAccount().catch(() => account);
+    // When the accounts can't be read, the reason stands where the mail would.
+    const chosen = await settledAccount();
     return chosen === account ? read() : new Promise(() => undefined);
   };
 }

@@ -506,6 +506,8 @@ it("says where a link goes when its words name another place", () => {
       link("\u200bhttps://bank.exam\u00adple"),
       link("Sign in at (bank.example), today"),
       link("Go:https://bank.example/a"),
+      link("https://bank.example/login?next=https://shop.example/"),
+      link("https://bank.example/?u=://"),
     ].join(""),
   );
   showLinkHosts(doc);
@@ -520,6 +522,8 @@ it("says where a link goes when its words name another place", () => {
     "\u200bhttps://bank.exam\u00adple (opens shop.example)",
     "Sign in at (bank.example), today (opens shop.example)",
     "Go:https://bank.example/a (opens shop.example)",
+    "https://bank.example/login?next=https://shop.example/ (opens shop.example)",
+    "https://bank.example/?u=:// (opens shop.example)",
   ]);
   // The sender's styles for a link don't reach what Mail says about it.
   expect(doc.querySelector("a [data-goes-to]")).toBeNull();

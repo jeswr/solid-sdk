@@ -91,6 +91,13 @@ function person(value: string): { name: string; address?: string } {
 /** Everyone with their address, but for the reader. */
 const recipients = (people: readonly string[]) =>
   people.map((value) => (person(value).name === "me" ? "me" : value)).join(", ");
+/** Who it went to, with those the others don't know of named as such. */
+function addressees({ to, cc, bcc = [] }: MessageView): string {
+  const open = recipients([...to, ...cc]);
+  const hidden = recipients(bcc);
+  if (!hidden) return `to ${open || "undisclosed recipients"}`;
+  return open ? `to ${open}, bcc ${hidden}` : `bcc ${hidden}`;
+}
 
 function MessageCard({
   message,
@@ -141,7 +148,7 @@ function MessageCard({
           </span>
           <span className="mail-message-line mail-message-to mail-muted">
             {visible
-              ? `to ${recipients([...message.to, ...message.cc, ...(message.bcc ?? [])]) || "undisclosed recipients"}`
+              ? addressees(message)
               : (said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
           </span>
         </span>

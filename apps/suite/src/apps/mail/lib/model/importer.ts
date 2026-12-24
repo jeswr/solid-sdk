@@ -172,6 +172,8 @@ export interface ImportedMail {
   renamed: () => Promise<ImportedMail>;
   /** One message saved by itself, which says nothing sure about whose mailbox this is. */
   opened?: true;
+  /** The date the message itself gives; a mailbox file may add another, and not always the same. */
+  sent: Date | undefined;
   /** Bare addresses from the Delivered-To headers the person's own server wrote. */
   deliveredTo: string[];
 }
@@ -201,7 +203,8 @@ export async function parseEmail(
   for (const iri of addresses(email.to ?? [])) message.to.add(iri);
   for (const iri of addresses(email.cc ?? [])) message.cc.add(iri);
   for (const iri of addresses(email.bcc ?? [])) message.bcc.add(iri);
-  message.dateSent = sentDate(email, hints.separator);
+  const sent = sentDate(email);
+  message.dateSent = sent ?? sentDate(email, hints.separator);
   for (const entry of [email.from, ...(email.to ?? []), ...(email.cc ?? [])]) {
     if (!entry) continue;
     for (const contact of entry.group ?? [entry]) {
@@ -278,10 +281,11 @@ export async function parseEmail(
     raw,
     ...(body.truncated ? { bodyTruncated: true as const } : {}),
     attachments,
+    sent,
     deliveredTo,
     ...(hints.opened ? { opened: true as const } : {}),
     renamed: async () =>
-      parseEmail(raw, storage, account, await contentName(message, mailbox), {
+      parseEmail(raw, storage, account, await contentName(message, mailbox, sent), {
         ...hints,
         renamed: true,
       }),
@@ -453,23 +457,48 @@ function identity(message: Message, mailbox: MailboxDataset): string {
     files.sort(),
   ]);
 }
-function sameMessage(
-  one: Message,
-  other: Message,
-  oneMailbox: MailboxDataset,
-  otherMailbox: MailboxDataset,
-): boolean {
-  const [sent, otherSent] = [one.dateSent, other.dateSent];
-  // A message without a date of its own has the one its export gave it, or none.
-  if (sent && otherSent && sent.getTime() !== otherSent.getTime()) return false;
-  return identity(one, oneMailbox) === identity(other, otherMailbox);
+function sameMessage(stored: Message, mailbox: MailboxDataset, item: ImportedMail): boolean {
+  if (item.sent && item.sent.getTime() !== stored.dateSent?.getTime()) return false;
+  const message = item.mailbox.message(item.message);
+  return identity(stored, mailbox) === identity(message, item.mailbox);
+}
+async function sha256(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 /** A name that every export of the same message gives. */
-async function contentName(message: Message, mailbox: MailboxDataset): Promise<string> {
-  const said = [message.identifier, message.dateSent?.toISOString(), identity(message, mailbox)];
-  const bytes = new TextEncoder().encode(JSON.stringify(said));
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+function contentName(
+  message: Message,
+  mailbox: MailboxDataset,
+  sent: Date | undefined,
+): Promise<string> {
+  const said = [message.identifier, sent?.toISOString(), identity(message, mailbox)];
+  return sha256(new TextEncoder().encode(JSON.stringify(said)));
+}
+/** Lines in which an export says what the reader did with a message: read, starred, labelled. */
+const MARKS =
+  /^(?:x-mozilla-(?:status2?|keys)|x-gmail-labels|x-status|status):[^\n]*(?:\n[ \t][^\n]*)*\n/gim;
+const MAX_HEADER_BYTES = 256 * 1024;
+/** A name that the same message always gets, for one that came without a Message-ID. */
+export function contentId(raw: Uint8Array): Promise<string> {
+  // One character for each byte, so that places in the text are places in the file.
+  const start = new TextDecoder("latin1").decode(raw.subarray(0, MAX_HEADER_BYTES));
+  const end = /\n\r?\n/.exec(start);
+  const headers = end ? start.slice(0, end.index + 1) : "";
+  const kept: Uint8Array[] = [];
+  let from = 0;
+  for (const { index, 0: mark } of headers.matchAll(MARKS)) {
+    kept.push(raw.subarray(from, index));
+    from = index + mark.length;
+  }
+  kept.push(raw.subarray(from));
+  const bytes = new Uint8Array(kept.reduce((size, part) => size + part.length, 0));
+  let at = 0;
+  for (const part of kept) {
+    bytes.set(part, at);
+    at += part.length;
+  }
+  return sha256(bytes);
 }
 /** Lists a message in its conversation and folders, where it isn't yet. */
 async function listImported(
@@ -537,11 +566,15 @@ export async function persistImportedMail(store: MailStore, item: ImportedMail):
     const { mailbox } = await store.recall(url, true);
     const stored = mailbox.findMessage(item.message);
     if (stored) {
-      if (!sameMessage(stored, message, mailbox, item.mailbox)) throw new OtherMessageError();
+      if (!sameMessage(stored, mailbox, item)) throw new OtherMessageError();
       const folders = item.folders.filter(({ iri }) => stored.folderIris.has(iri));
       await listImported(store, item, stored.partOfThread, folders);
       throw new AlreadyImportedError();
     }
+    // A file alone is what an interrupted import left, of this message or of another one.
+    const left = await (await store.fetch(String(message.encoding))).arrayBuffer();
+    if ((await contentId(new Uint8Array(left))) !== (await contentId(item.raw)))
+      throw new OtherMessageError();
   }
   for (const a of item.attachments) await createOnce(store, a.url, a.content, a.contentType);
   await store.save({ mailbox: item.mailbox, url, etag: null, exists: false });

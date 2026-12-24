@@ -399,6 +399,40 @@ describe("files", () => {
     expect((await Promise.all(rows.map((row) => count(row.iri)))).sort()).toEqual([1, 3]);
     expect(await add([file(box)])).toMatchObject({ messages: 0, already: 3 });
   });
+  it("knows a message again whatever a later export says around it", async () => {
+    const { add } = setup();
+    const undated = headers("undated");
+    expect(await add([file(mbox(undated))])).toMatchObject({ messages: 1 });
+    const later = mbox(undated).replace("Dec 21", "Dec 22");
+    expect(await add([file(later)])).toMatchObject({ messages: 0, already: 1 });
+    const nameless = headers("nameless", [DATE, "X-Mozilla-Status: 0000"]).slice(1);
+    expect(await add([file(mbox(nameless))])).toMatchObject({ messages: 1 });
+    const read = nameless.map((line) => line.replace(": 0000", ": 0001"));
+    expect(await add([file(mbox(read))])).toMatchObject({ messages: 0, already: 1 });
+  });
+  it("never gives a message the file that another one left when it could not be saved", async () => {
+    const { add, client, fetch, shown } = setup();
+    const same = (subject: string) =>
+      headers("same", [DATE]).map((line) => line.replace(/^Subject: .*/, `Subject: ${subject}`));
+    const document = documentOf(
+      `${mailDocument(client.root(account), "messages", "<same@example.org>")}#it`,
+    );
+    const pod = fetch.getMockImplementation()!;
+    let refused = false;
+    fetch.mockImplementation(async (input, init) => {
+      if (!refused && init?.method === "PUT" && String(input) === document) {
+        refused = true;
+        return new Response(null, { status: 500 });
+      }
+      return pod(input, init);
+    });
+    const box = [file(mbox(same("one"), same("two")))];
+    expect(await add(box)).toMatchObject({ messages: 1, failed: 1 });
+    expect(Object.keys(await shown("inbox"))).toEqual(["two"]);
+    // The next import finishes the one that failed.
+    expect(await add(box)).toMatchObject({ messages: 1, already: 1, failed: 0 });
+    expect(Object.keys(await shown("inbox")).sort()).toEqual(["one", "two"]);
+  });
   it("ends quietly when the person stops the import of a single file", async () => {
     const { client } = setup();
     const stop = new AbortController();

@@ -81,9 +81,9 @@ const ADDRESS = /^((?:[^\s/?#:@.]+\.)+[^\s/?#:@.\d]{2,})(?:[/?#:]\S*)?$/;
 /** The sites that a link's words name. */
 function hostsNamed(words: string): string[] {
   const hosts: string[] = [];
-  for (const word of words.replace(UNSEEN, "").split(/\s+/)) {
-    const start = word.lastIndexOf("://");
-    const bare = (start < 0 ? word : word.slice(start + 3))
+  // An address can hold another one, as in `https://one.example/?next=https://two.example/`.
+  for (const part of words.replace(UNSEEN, "").split(/\s+|:\/\//)) {
+    const bare = part
       .slice(0, 2048)
       .replace(/^[^\p{L}\p{N}]+/u, "")
       .replace(/[.,;:!?'"’”»)\]>]{1,8}$/, "");

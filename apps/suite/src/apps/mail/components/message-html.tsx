@@ -16,7 +16,7 @@ img{max-width:100%;height:auto}img:not([src]){display:none}[data-alt]{font-style
 pre{white-space:pre-wrap}table{max-width:100%}
 blockquote{margin:8px 0;padding-inline-start:12px;border-inline-start:2px solid GrayText}
 summary{cursor:pointer;padding:8px 0;font-size:12px}
-[data-goes-to]{all:initial;font:14px system-ui,sans-serif;color:CanvasText;background:Canvas}`;
+[data-goes-to]{all:initial;unicode-bidi:isolate;direction:ltr;font:14px system-ui,sans-serif;color:CanvasText;background:Canvas}`;
 /** Longer mail scrolls inside its frame. */
 const MAX_HEIGHT = 20_000;
 const NONE: ReadonlyMap<string, string> = new Map();

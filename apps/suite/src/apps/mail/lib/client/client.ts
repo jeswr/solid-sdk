@@ -17,6 +17,7 @@ import {
   changeDocument,
   changeMessage,
   changeMessages,
+  contentId,
   createDraft,
   type Draft,
   type DraftCreation,
@@ -164,7 +165,7 @@ function people(newest: readonly Message[], owner: Own) {
   ];
   const participants = names((m) => (m.sender ? [m.sender] : []));
   return participants.length && newest.every((m) => !m.sender || isOwn(m.sender, owner))
-    ? { participants, recipients: names((m) => [...m.to, ...m.cc]) }
+    ? { participants, recipients: names((m) => [...m.to, ...m.cc, ...m.bcc]) }
     : { participants };
 }
 /** The keys of the folders a message is filed under. */
@@ -211,11 +212,6 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
 }
 function newestFirst(a: Message, b: Message): number {
   return (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0);
-}
-/** A name that the same message always gets, for one that came without a Message-ID. */
-async function contentId(raw: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", raw as Uint8Array<ArrayBuffer>);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 /** How many of an account's newest messages a search looks through. */
 export const SEARCHED_MESSAGES = 5000;
@@ -754,7 +750,7 @@ export class MailClient {
           (everywhere || !putAway(m)) &&
           evaluateQuery(ast, {
             from: m.sender ? searchAddress(m, m.sender) : "",
-            to: [...m.to, ...m.cc].map((iri) => searchAddress(m, iri)),
+            to: [...m.to, ...m.cc, ...m.bcc].map((iri) => searchAddress(m, iri)),
             subject: m.subjectLine ?? "",
             body: m.body ?? "",
             folders: [...keysOf(m), ...[...m.folderIris].flatMap((iri) => titles.get(iri) ?? [])],
