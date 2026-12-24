@@ -39,6 +39,7 @@ import {
   text,
   tidyElements,
   withMembers,
+  withoutLabels,
 } from "../src/index.js";
 
 const sceneOf = (...elements: SceneElement[]): Scene => ({ ...emptyScene(), elements });
@@ -498,4 +499,10 @@ it("goes round a shape that is in an elbow arrow's way, by one corner", () => {
     [50, 330],
     [50, 65],
   ]);
+});
+it("swaps a chosen label for its shape, and chooses nothing for nothing", () => {
+  const scene = setLabel(sceneOf(rectangle(0, 0, 90, 60, { id: "a" })), "a", "Words");
+  const label = scene.elements.find((e) => e.type === "text") as SceneElement;
+  expect(withoutLabels(scene, [label.id, "a", "gone"])).toEqual(["a"]);
+  expect(withoutLabels(scene, [])).toEqual([]);
 });
