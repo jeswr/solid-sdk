@@ -15,7 +15,7 @@ import {
   PopoverTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, isMacOS, useEditor } from "@tiptap/react";
 import {
   Archive,
   ArchiveRestore,
@@ -28,7 +28,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FindBar } from "@/apps/docs/components/find-bar";
 import { ImageUpload } from "@/apps/docs/components/image-upload";
+import { FindDecorations } from "@/apps/docs/editor/find-plugin";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
@@ -117,6 +119,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
   const [linkOpen, setLinkOpen] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+  const openFind = () => {
+    setMoreOpen(false);
+    setFinding(true);
+    findInput.current?.focus();
+  };
   const [now, setNow] = useState(() => Date.now());
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const trashed = note.location === "trashed";
@@ -140,7 +149,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           extension.name === "chip"
             ? suiteChipExtension()
             : extension.name === "taskItem"
-              ? NotesTaskItem.configure({ nested: true })
+              ? NotesTaskItem.configure(extension.options)
               : extension,
         ),
         ChecklistTools.configure({
@@ -148,6 +157,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           onShow: (shown) => ticked.current.show(shown),
           announce,
         }),
+        FindDecorations,
       ],
       content: draft.body,
       editable: !readOnly,
@@ -341,6 +351,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
       Version history
     </Button>
   );
+  const findButton = (
+    <Button variant="ghost" disabled={busy} onClick={openFind}>
+      Find in note
+    </Button>
+  );
   const age = Math.max(0, Math.floor((now - Date.parse(modified ?? "")) / 60_000));
   const ago = new Intl.RelativeTimeFormat(dateLocale());
   const relative =
@@ -376,6 +391,17 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         aria-hidden={historyOpen || undefined}
         data-note-colour={prefs.colours[note.url] ?? "default"}
         showCloseButton={false}
+        onEscapeKeyDown={(event) => {
+          // Escape in the search closes the search, and the note stays open.
+          if ((event.target as Element).closest?.(".notes-find")) event.preventDefault();
+        }}
+        onKeyDown={(event) => {
+          if (event.key.toLowerCase() !== "f" || event.shiftKey || event.altKey) return;
+          if (!(isMacOS() ? event.metaKey : event.ctrlKey) || !editor) return;
+          // The browser's own search can't see the ticked items that are folded away.
+          event.preventDefault();
+          openFind();
+        }}
         onClickCapture={(event) => {
           // A chip whose note was archived or deleted finds nothing at the old address and links
           // to the bare file. The note is still here, under its new address.
@@ -498,6 +524,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           {announcement}
         </p>
         {editor && <LinkPopover editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />}
+        {finding && editor && (
+          <div className="notes-find">
+            <FindBar editor={editor} close={() => setFinding(false)} inputRef={findInput} />
+          </div>
+        )}
         <div className="notes-editor">
           <ChipEditorTools editor={editor} session={session} />
           {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
@@ -578,9 +609,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 className="notes-popover notes-more-menu"
                 aria-label="More note actions"
                 onCloseAutoFocus={(event) => {
-                  if (historyOpen) event.preventDefault();
+                  if (historyOpen || finding) event.preventDefault();
                 }}
               >
+                {findButton}
                 {versionHistoryButton}
               </PopoverContent>
             </Popover>
@@ -668,9 +700,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 onOpenChange={setMoreOpen}
                 triggerRef={moreButton}
                 onCloseAutoFocus={(event) => {
-                  if (historyOpen) event.preventDefault();
+                  if (historyOpen || finding) event.preventDefault();
                 }}
               >
+                {findButton}
                 {hasOpenItems(checklist) && (
                   <Button
                     variant="ghost"

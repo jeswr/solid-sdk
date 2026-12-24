@@ -1029,6 +1029,16 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-card-meta {
     padding-inline: 12px;
   }
+  /* A narrow window used with a mouse: a card is less wide than its actions in one row. */
+  .notes-card-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .notes-card-actions [data-slot="button"][data-slot] {
+    flex: none;
+    min-width: 0;
+    min-height: 0;
+  }
   .notes-capture {
     margin-bottom: 20px;
   }
@@ -1296,6 +1306,40 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-editor .tiptap[data-ticked="folded"] li[data-folded] {
   display: none;
 }
+.notes-find .docs-find-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.notes-find .docs-find-bar input[data-slot] {
+  width: 160px;
+  color: inherit;
+}
+.notes-find .docs-find-count {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+.notes-find .docs-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.notes-find .docs-checkbox input {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  accent-color: var(--primary);
+}
+.notes-editor :is(.docs-find-match, .docs-find-active) {
+  background: var(--primary-soft);
+  color: var(--foreground);
+}
+.notes-editor .docs-find-active {
+  outline: 2px solid var(--primary);
+}
 .notes-ticked-toggle {
   display: inline-flex;
   align-items: center;
@@ -1345,6 +1389,21 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   vertical-align: -2px;
 }
 @media (pointer: coarse) {
+  /* Rows of chips far enough apart that each has a 44 px target of its own. */
+  .notes-card-meta,
+  .notes-dialog-meta,
+  .notes-labels {
+    row-gap: 16px;
+  }
+  .notes-card-meta {
+    padding-block: 8px 12px;
+  }
+  .notes-chip:is(a) {
+    min-height: 28px;
+  }
+  .notes-chip:is(a)::after {
+    inset: -8px 0;
+  }
   :is(.notes-editor, .notes-version-preview, .notes-shared-view) .suite-chip::after {
     content: "";
     position: absolute;

@@ -7,6 +7,7 @@ import {
   ChecklistTools,
   FOLD_AFTER,
   NotesTaskItem,
+  nestItem,
   showCaret,
   stepTask,
 } from "../src/apps/notes/editor/checklist";
@@ -374,5 +375,84 @@ describe("ticked items", () => {
     expect(li("Food").dataset.folded).toBe("true");
     // Folding is a view of the note, not a change to it.
     expect(read()).toEqual(["[Coat]", "[Food]"]);
+  });
+});
+
+describe("Tab in a note's lists", () => {
+  const press = (key: string, init: KeyboardEventInit = {}, target?: Element) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    (target ?? (editor as Editor).view.dom).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const arrive = () => editor?.view.dom.dispatchEvent(new FocusEvent("focus"));
+  const click = () =>
+    editor?.view.dom.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+
+  // It used to nest whatever item the caret was in, and never let go of the keyboard.
+  it("passes through someone who only came by, and through the middle of an item", () => {
+    open(packing);
+    arrive();
+    caret("Food", 0);
+    expect(press("Tab")).toBe(false);
+    expect(press("Tab", { shiftKey: true })).toBe(false);
+    click();
+    caret("Food", 2);
+    expect(press("Tab")).toBe(false);
+    // The keyboard is on an item's box, not in its words.
+    caret("Food", 0);
+    expect(press("Tab", {}, li("Food").querySelector("input") as Element)).toBe(false);
+    expect(press("Tab", { ctrlKey: true })).toBe(false);
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "Food"]);
+  });
+  it("nests an item from its start once the person works in the list, and says so", () => {
+    open(packing);
+    arrive();
+    press("Shift");
+    caret("Food", 0);
+    expect(press("Tab")).toBe(false);
+    press("Home");
+    expect(press("Tab")).toBe(true);
+    expect(announce).toHaveBeenLastCalledWith("Food, level 2");
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "-Food"]);
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+    // At the first level, and on the first item, there is nowhere to go but on.
+    expect(press("Tab", { shiftKey: true })).toBe(false);
+    caret("Clothes", 0);
+    expect(press("Tab")).toBe(false);
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "Food"]);
+  });
+  it("keeps its hands off the first press after a click, which also focuses the note", () => {
+    open(packing);
+    click();
+    arrive();
+    caret("Food", 0);
+    expect(press("Tab")).toBe(true);
+    expect(read()).toEqual(["Clothes", "-Socks", "-Coat", "-Food"]);
+  });
+  it("nests bullets by Tab and by Ctrl+], alone or several at once", () => {
+    open(packing);
+    editor?.commands.setContent("<ul><li>One</li><li>Two</li><li></li></ul><p>End</p>");
+    const html = () => editor?.getHTML().replace(/<\/?p>/g, "");
+    caret("Two", 0);
+    expect(nestItem(editor as Editor, "outdent")).toBe(false);
+    expect(nestItem(editor as Editor, "indent")).toBe("Two, level 2");
+    expect(html()).toContain("<ul><li>One<ul><li>Two</li></ul></li>");
+    click();
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+    expect(html()).toContain("<ul><li>One</li><li>Two</li><li></li></ul>");
+    let from = 0;
+    editor?.state.doc.descendants((node, pos) => {
+      if (node.text === "Two") from = pos;
+    });
+    editor?.commands.setTextSelection({ from, to: from + 5 + 2 });
+    expect(press("Tab")).toBe(true);
+    expect(announce).toHaveBeenLastCalledWith("Selected items, level 2");
+    expect(html()).toContain("<li>One<ul><li>Two</li><li></li></ul></li>");
+    editor?.commands.undo();
+    editor?.commands.setTextSelection({ from: from + 1, to: from + 2 });
+    expect(press("Tab")).toBe(false);
+    caret("End", 0);
+    expect(press("Tab")).toBe(false);
+    expect(nestItem(editor as Editor, "indent")).toBe(false);
   });
 });

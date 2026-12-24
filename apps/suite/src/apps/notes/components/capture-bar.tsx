@@ -14,6 +14,7 @@ import { NoteColour } from "../lib/model/prefs";
 import { type CaptureImage, captureToNote, recoveredNote } from "../lib/ui/capture";
 import { continueList, itemsToText, textToItems } from "../lib/ui/capture-text";
 import { getPendingDrafts, heartbeatLive } from "../state/draft-registry";
+import { OPEN_CAPTURE } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { CaptureList } from "./capture-list";
 import { ColourPicker, LabelChips, LabelPicker } from "./controls";
@@ -427,6 +428,12 @@ export function CaptureBar({ label }: { label?: string }) {
         )
         ?.focus();
   }, [expanded]);
+  useEffect(() => {
+    const box = root.current;
+    const open = () => setExpanded(true);
+    box?.addEventListener(OPEN_CAPTURE, open);
+    return () => box?.removeEventListener(OPEN_CAPTURE, open);
+  }, []);
   const contains = useCallback(
     (target: EventTarget | null) =>
       target instanceof Element &&

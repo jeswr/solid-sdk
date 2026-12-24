@@ -35,6 +35,15 @@ export async function audit(page: Page, state: string) {
   });
   expect(severe, `${state} at ${width}px`).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await noSidewaysScroll(page, state);
+}
+
+/** The page's own scroller, which the document's width says nothing about. */
+export async function noSidewaysScroll(page: Page, state: string) {
+  const spare = await page
+    .getByRole("main")
+    .evaluateAll((all) => all.map((main) => main.scrollWidth - main.clientWidth));
+  expect(Math.max(0, ...spare), `${state} at ${page.viewportSize()?.width}px`).toBe(0);
 }
 
 export async function folders(page: Page) {

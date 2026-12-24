@@ -134,6 +134,8 @@ export function NotesGrid({
       ...value,
       order: keepOrder(urls, value.order, new Set(notes.map((note) => note.url))),
     }));
+  /** What the last move did, for screen readers. */
+  const [placed, setPlaced] = useState("");
   /** Swap a card with its neighbour in the same section, keeping focus on it. */
   const moveBy = (url: string, step: 1 | -1, focus = true) => {
     if (!canReorder) return;
@@ -143,6 +145,9 @@ export function NotesGrid({
     const from = urls?.indexOf(url) ?? -1;
     if (!urls || from + step < 0 || from + step >= urls.length) return;
     arrange(moveCard(urls, from, from + step));
+    const said = `Moved to ${from + step + 1} of ${urls.length}`;
+    // The same words twice are only heard twice when they differ.
+    setPlaced((last) => (last === said ? `${said}\u00a0` : said));
     // From the toolbar, focus stays on the button for the next step; the card is only shown.
     requestAnimationFrame(() => {
       if (focus) focusCard(url);
@@ -256,6 +261,9 @@ export function NotesGrid({
       />
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {bulk.selected.length} selected
+      </p>
+      <p className="sr-only" role="status">
+        {placed}
       </p>
       {bulk.selected.length ? (
         <NotesSelectionToolbar
