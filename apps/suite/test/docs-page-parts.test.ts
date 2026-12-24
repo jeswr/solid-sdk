@@ -53,6 +53,23 @@ afterEach(() => {
 });
 
 describe("page breaks", () => {
+  it("still draws a plain line, and keeps a click in the contents out of the editor", async () => {
+    const editor = open(doc(rule(null), rule("contents"), rule("page-break"), heading(1, "Costs")));
+    const { dom } = editor.view;
+    expect(dom.querySelectorAll("hr")).toHaveLength(1);
+    const before = editor.state.doc;
+    const entry = dom.querySelector<HTMLButtonElement>("nav button");
+    entry?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    entry?.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+    expect(editor.state.doc.eq(before)).toBe(true);
+    // What a browser extension writes into the contents isn't typing either.
+    dom.querySelector("nav")?.append("added");
+    dom.querySelector('[role="separator"]')?.append("added");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(editor.state.doc.eq(before)).toBe(true);
+    expect(entry?.isConnected).toBe(true);
+  });
+
   it("splits the paragraph at the caret with Ctrl+Enter and goes on after the break", () => {
     const editor = open(doc(text("One two")));
     editor.commands.setTextSelection(4);
@@ -61,6 +78,43 @@ describe("page breaks", () => {
     expect(outline(editor.getJSON())).toEqual(["One", "page-break", "and two"]);
     expect(editor.view.dom.querySelector('[role="separator"]')?.getAttribute("aria-label")).toBe(
       "Page break",
+    );
+  });
+
+  it("marks the right line in front of another one", () => {
+    const editor = open(doc(text("One"), rule(null)));
+    editor.commands.setTextSelection(4);
+    expect(insertPagePart(editor, "page-break")).toBe(true);
+    const kinds = () => editor.getJSON().content?.map((node) => node.attrs?.kind ?? node.type);
+    expect(kinds()?.filter((kind) => kind === "page-break")).toHaveLength(1);
+    expect(kinds()?.at(-1)).toMatch(/horizontalRule|paragraph/);
+    expect(contentsAsList(editor.getJSON())).toEqual(editor.getJSON());
+  });
+
+  it("lists a heading of two lines as one", () => {
+    const two = {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [
+        { type: "text", text: "Costs" },
+        { type: "hardBreak" },
+        { type: "text", text: " 2" },
+      ],
+    };
+    expect(
+      JSON.stringify(contentsAsList(doc(rule("contents"), two)).content?.slice(0, 2)),
+    ).toContain('"Costs 2"');
+  });
+
+  it("redraws the contents only when a heading changed", async () => {
+    const editor = open(doc(rule("contents"), heading(1, "Costs"), text("Fares")));
+    const entry = editor.view.dom.querySelector("nav button");
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " and rooms");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(editor.view.dom.querySelector("nav button")).toBe(entry);
+    editor.commands.insertContentAt(2, "All ");
+    await vi.waitFor(() =>
+      expect(editor.view.dom.querySelector("nav button")?.textContent).not.toBe("Costs"),
     );
   });
 

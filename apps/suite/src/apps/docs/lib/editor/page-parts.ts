@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { NodeSelection } from "@tiptap/pm/state";
-import { type Editor, type JSONContent, mergeAttributes, type Node } from "@tiptap/react";
+import type { Editor, JSONContent, Node } from "@tiptap/react";
 import { type DocumentHeading, documentHeadings, goToHeading } from "../../editor/headings";
 
 /**
@@ -92,16 +92,11 @@ export function withPageParts(rule: Node) {
       };
     },
     addNodeView() {
-      return ({ node, editor, HTMLAttributes }) => {
+      return ({ node, editor }) => {
         const kind = ruleKind(node.attrs.kind);
         if (kind === "contents") return contentsView(editor);
         if (kind === "page-break") return pageBreakView();
-        const dom = document.createElement("hr");
-        for (const [name, value] of Object.entries(
-          mergeAttributes(this.options.HTMLAttributes, HTMLAttributes),
-        ))
-          dom.setAttribute(name, String(value));
-        return { dom };
+        return { dom: document.createElement("hr") };
       };
     },
   });
@@ -120,9 +115,10 @@ export function insertPagePart(editor: Editor, kind: RuleKind): boolean {
         selection instanceof NodeSelection
           ? selection.$from
           : tr.doc.resolve(selection.$from.before());
-      if (at.nodeBefore?.type.name !== "horizontalRule") return false;
-      tr.setNodeAttribute(at.pos - 1, "kind", kind);
-      return true;
+      return (
+        at.nodeBefore?.type.name === "horizontalRule" &&
+        !!tr.setNodeAttribute(at.pos - 1, "kind", kind)
+      );
     })
     .run();
 }
@@ -145,7 +141,7 @@ export function contentsAsList(json: JSONContent): JSONContent {
     for (let index = from; index < to; ) {
       const heading = headings[index] as (typeof headings)[number];
       let end = index + 1;
-      while (end < to && (headings[end]?.level ?? 0) > heading.level) end++;
+      while (end < to && Number(headings[end]?.level) > heading.level) end++;
       items.push({
         type: "listItem",
         content: [
