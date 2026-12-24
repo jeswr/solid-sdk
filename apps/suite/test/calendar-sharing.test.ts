@@ -2,6 +2,7 @@
 import { addGrant } from "@jeswr/pod-access/roles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
+import { isPrivateCalendar } from "../src/apps/calendar/state/repository";
 import {
   audienceText,
   CalendarSharingAdapter,
@@ -307,6 +308,32 @@ it("takes removed access off events that have rules of their own", async () => {
   expect(result).toMatchObject({ changed: [FIRST], remaining: [], unchecked: [] });
   expect(await status(BOB, FIRST)).toBe(403);
   expect(await status(CAROL, FIRST)).toBe(200);
+});
+
+it("leaves the calendar as it was when its folder can't be opened as far", async () => {
+  let refusing = false;
+  const { session, adapter, status } = await setup({
+    refuse: (method, url) => refusing && method === "PUT" && url === `${FOLDER}.acl`,
+  });
+  const { VerifiedWacSharingAdapter } = await import("../src/shell/share/verified-wac-adapter");
+  const parts = new VerifiedWacSharingAdapter(session);
+  await parts.load(URL_, signal());
+  await parts.setPerson(URL_, BOB, "viewer");
+  await adapter.load(URL_, signal());
+  refusing = true;
+  await expect(adapter.matchAccess(URL_, [BOB])).rejects.toThrow();
+  expect(await status(BOB, URL_)).toBe(200);
+  expect(await status(BOB, FIRST)).toBe(403);
+});
+it("no longer counts as the owner's alone, so nothing is put there unasked", async () => {
+  const { session, adapter } = await setup();
+  const calendar = { container: FOLDER };
+  expect(await isPrivateCalendar(session, calendar)).toBe(true);
+  await adapter.load(URL_, signal());
+  await adapter.setPerson(URL_, BOB, "viewer");
+  expect(await isPrivateCalendar(session, calendar)).toBe(false);
+  await adapter.setPerson(URL_, BOB, null);
+  expect(await isPrivateCalendar(session, calendar)).toBe(true);
 });
 
 describe("who else sees a calendar", () => {

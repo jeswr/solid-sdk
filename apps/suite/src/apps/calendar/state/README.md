@@ -43,3 +43,41 @@ this/following from replacement recurrence without changing the saved write plan
 Fallback snapshots learn persistent deletions, including those observed after a quota failure,
 without replacing dirty checkpoints with old storage values. An ordinary save queued during
 a compound edit waits for a new recovery-ordered drain after the compound settles.
+
+# Shared calendars
+
+A calendar is a document and a folder with one file per event. `CalendarSharingAdapter`
+(`sharing.ts`) gives both the same access. The folder's rule covers events added later. Access
+that is taken away leaves the folder first, and access that is given reaches it last, so a change
+that stops halfway leaves no events open. An event with rules of its own keeps them; after a
+removal the dialog looks for such events and offers to remove the person there too. Anyone with a
+link can only view: a link that lets anyone write would let anyone fill the pod.
+
+What other apps add by themselves still goes only into a calendar that is the owner's alone
+(`isPrivateCalendar`). By hand, a person may add to any calendar they can write to, and the
+editor says who else sees it.
+
+## Calendars that other people keep
+
+`/calendar/shared?calendar=<ref>` opens one. Nothing there tells the other pod who is reading
+until the person agrees, for that calendar's document and folder.
+
+"Add to my calendars" writes a registration into the person's private Type Index (`added.ts`).
+Calendar reads that index anyway when it opens, only its owner can read it, and it follows them to
+another device. Hiding a calendar and turning its reminders on stay on the device, as for their own.
+
+Each added calendar is opened and read on its own (`shared-calendars.ts`), beside the person's own
+and never before it is shown, with limits on time, events and dates. After a new sign-in one
+button agrees for all of them. The copy kept for offline use is under its own key, so it never
+pushes out the person's own, and it goes at sign-out with theirs.
+
+Changes to someone else's calendar are sent at once or refused, and never wait in the outbox. The
+agreement to use the person's account there ends with the sign-in, and a change that waited could
+arrive long after the owner had taken the access back.
+
+## Undo
+
+Deleting an event reads its document and its access rules first (`deletion.ts`). Undo puts back
+the same document with the same rules, the rules before the contents. When the rules can't be read,
+or the calendar is someone else's, there is no Undo and the message says so. A deletion that is
+still waiting in the outbox is taken out of it instead.

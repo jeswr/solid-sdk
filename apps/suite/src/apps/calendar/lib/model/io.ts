@@ -234,7 +234,7 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
         });
         if (!edit(dataset)) return;
         try {
-          await put(url, dataset, { etag: etag ?? "" });
+          await put(url, dataset, { etag: etag as string });
           return;
         } catch (error) {
           if (!(error instanceof CalendarHttpError && error.status === 412) || attempt >= 3)

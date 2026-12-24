@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
 import { deletedText, deleteEvent } from "../src/apps/calendar/state/deletion";
-import { newEventHref, occurrenceSource } from "../src/apps/calendar/state/editing";
+import { accountHolding, newEventHref, occurrenceSource } from "../src/apps/calendar/state/editing";
 import {
   entrySource,
   isSelected,
@@ -111,6 +111,15 @@ describe("the open event in the address", () => {
   });
 });
 
+it("uses the account of the person whose calendar holds an event, else the reader's own", async () => {
+  const mine = await account();
+  const theirs = { ...mine, storageUrl: "https://alice.example/calendar/" };
+  const shared = { host: "alice.example", canEdit: true, account: theirs, reader: theirs };
+  const team = { ...work, container: "https://alice.example/calendar/team/", shared };
+  expect(accountHolding(mine, [work, team], `${team.container}a.ttl`)).toBe(theirs);
+  expect(accountHolding(mine, [work, team], url)).toBe(mine);
+  expect(accountHolding(mine, [work, team], `${DEMO_ROOT}notes/a.ttl`)).toBe(mine);
+});
 it("builds the address of the editor on a new event", () => {
   expect(newEventHref({ start: "2026-11-02" }, "/calendar/week?d=2026-11-02")).toBe(
     "/calendar/e/new?start=2026-11-02&return=%2Fcalendar%2Fweek%3Fd%3D2026-11-02",
@@ -208,6 +217,17 @@ describe("deleting and undoing", () => {
     // Not even between two requests could anyone else read it.
     expect(wac.exposures).toEqual([]);
   });
+  it("restores access on a pod that sends no version with a write", async () => {
+    const { wac, at, rules, undo } = await narrowerEvent();
+    wac.intercept(async (to, init) => {
+      if (init?.method !== "PUT" || to !== at) return undefined;
+      const { status } = await wac.pod.fetch(to, init);
+      return new Response(null, { status });
+    });
+    await undo?.();
+    expect(await (await wac.pod.fetch(at)).text()).toBe("secret contents");
+    expect(wac.policies.get(`${at}.policy`)).toBe(rules);
+  });
   it("leaves nothing behind when the access rules can't be put back", async () => {
     for (const refuse of ["PUT", "GET"]) {
       const { wac, at, undo } = await narrowerEvent();
@@ -241,6 +261,39 @@ describe("deleting and undoing", () => {
     expect(await deleteEvent(blocked, via, source, single.start, "all", zone)).toBeUndefined();
     expect((await pod.fetch(url)).status).toBe(404);
     expect(via.create).not.toHaveBeenCalled();
+  });
+  it("says so when neither the access rules nor the empty event can be put away", async () => {
+    const { wac, at, undo } = await narrowerEvent();
+    wac.intercept(async (to, init) => {
+      if (to.endsWith(".policy") && init?.method === "PUT")
+        return new Response(null, { status: 403 });
+      if (init?.method === "DELETE") throw new TypeError("network");
+      return undefined;
+    });
+    await expect(undo?.()).rejects.toThrow("403");
+    // What is left says nothing.
+    expect(await (await wac.pod.fetch(at)).text()).toBe("");
+  });
+  it.each([
+    ["the event", (to: string) => !to.endsWith(".acl"), 503],
+    ["the event, which has just gone", (to: string) => !to.endsWith(".acl"), 404],
+    ["its access rules", (to: string) => to.endsWith(".acl"), 403],
+  ])("offers no undo when it can't read %s", async (_, refused, status) => {
+    const pod = await account();
+    const etag = (await calendarIO(pod.fetch, pod.storageUrl).saveEvent(url, single, {
+      create: true,
+    })) as string;
+    const via = { ...mutations(pod), resolve: async () => etag };
+    const blocked = {
+      ...pod,
+      fetch: (async (input, init) =>
+        (init?.method ?? "GET") === "GET" && refused(String(input))
+          ? new Response(null, { status })
+          : pod.fetch(input, init)) as typeof pod.fetch,
+    };
+    const source = { url, etag, data: single };
+    expect(await deleteEvent(blocked, via, source, single.start, "all", zone)).toBeUndefined();
+    expect((await pod.fetch(url)).status).toBe(404);
   });
   it("asks nothing about access in another person's calendar, and offers no undo", async () => {
     const pod = await account();

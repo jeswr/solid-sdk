@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { expect, it, vi } from "vitest";
-import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
+import { type CalendarEvent, calendarIO, malformed } from "../src/apps/calendar/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://pod.example/";
@@ -51,6 +52,26 @@ it("leaves out an event of its own narrower access when asked to", async () => {
   const events = io.eventsInRange(FOLDER, FROM, TO, "UTC", unreadable, { skipRefused: true });
   expect(names(await events)).toEqual(["Other"]);
   expect(unreadable).not.toHaveBeenCalled();
+});
+
+it("still says that a folder is incomplete when an event's answer never came", async () => {
+  const { io } = await pod({
+    [`${FOLDER}a.ttl`]: () => Promise.reject(new TypeError("network")),
+  });
+  await expect(
+    io.eventsInRange(FOLDER, FROM, TO, "UTC", undefined, { skipRefused: true }),
+  ).rejects.toThrow();
+});
+
+it("counts only an answer that came as one that is no event", () => {
+  const failure = (options: ConstructorParameters<typeof RdfFetchError>[1]) =>
+    malformed(new RdfFetchError("", options));
+  expect(failure({ cause: new Error("syntax") })).toBe(true);
+  expect(failure({ code: "REDIRECT" })).toBe(false);
+  expect(failure({ status: 403 })).toBe(false);
+  expect(failure({ cause: new TypeError("network") })).toBe(false);
+  expect(failure({ cause: new DOMException("", "AbortError") })).toBe(false);
+  expect(malformed(new Error("syntax"))).toBe(false);
 });
 
 it("reads no more events than it is told to, and says that some are missing", async () => {

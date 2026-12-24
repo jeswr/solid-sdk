@@ -78,9 +78,9 @@ async function putBack(account: CalendarAccount, url: string, copy: StoredCopy):
   }
   const etag =
     (await put(send, url, { body: "", type: document.type }, NEW)) ??
-    (await send(url, { method: "HEAD" })).headers.get("etag") ??
-    "";
-  const same = { "If-Match": etag };
+    (await send(url, { method: "HEAD" })).headers.get("etag");
+  // Without a version to name, which a pod always gives, nothing more is written.
+  const same = { "If-Match": String(etag) };
   try {
     await put(send, rules.url, rules, NEW);
     if (!(await read(send, rules.url))) throw new Error("The event's access was not restored");

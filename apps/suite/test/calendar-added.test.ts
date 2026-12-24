@@ -67,6 +67,21 @@ it("recolours and removes one calendar and leaves the others", async () => {
   expect((await discoverCalendars(session)).added).toEqual([choir]);
   expect((await discoverCalendars(session)).calendars.length).toBeGreaterThan(0);
 });
+it("starts again from the newer list when another device changed it meanwhile, and not for ever", async () => {
+  const pods = await twoPeople();
+  const session = pods.session();
+  await addCalendar(session, { url: TEAM, title: "Team", colour });
+  const [team] = (await discoverCalendars(session)).added;
+  if (!team) throw new Error("A calendar was added");
+  let conflicts = 2;
+  pods.hooks.intercept = async (method) =>
+    method === "PUT" && conflicts-- > 0 ? new Response(null, { status: 412 }) : undefined;
+  await updateAdded(session, team, { title: "The team" });
+  expect((await discoverCalendars(session)).added).toMatchObject([{ title: "The team" }]);
+  conflicts = 100;
+  await expect(removeAdded(session, team)).rejects.toMatchObject({ status: 412 });
+  expect(conflicts).toBe(96);
+});
 it("reads only named calendars at web addresses outside the person's own pod", async () => {
   const index = `${OWN}settings/privateTypeIndex.ttl`;
   const entry = (instance: string, more = '; rdfs:label "Named"') =>

@@ -161,6 +161,14 @@ describe("opening another person's calendar", () => {
       shared: { owner: "Alice" },
     });
   });
+  it("gives a calendar whose name shows nothing the name it is known by, or a plain one", async () => {
+    const pods = await twoPeople();
+    const blank = await pods.calendar("blank", "\u200b", {}, "link");
+    const title = async (known?: { title: string; colour: string }) =>
+      (await loadSharedCalendar(pods.session(), blank.url, { known })).calendar.title;
+    expect(await title({ title: "Team", colour: "#123456" })).toBe("Team");
+    expect(await title()).toBe("Calendar");
+  });
   it("gives up on a pod that never answers, and passes on the caller's own signal", async () => {
     const waits: AbortSignal[] = [];
     const timeout = vi.spyOn(AbortSignal, "timeout");

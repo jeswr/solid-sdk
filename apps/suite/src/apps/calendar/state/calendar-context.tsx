@@ -19,7 +19,7 @@ import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type CalendarEvent, expandEvent, validateEvent } from "../lib/model";
+import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
 import { calendarHolding, eventDocument } from "./editing";
 import { discoverImports } from "./imported";
@@ -386,20 +386,31 @@ function SessionCalendarProvider({
   const writer = useMemo(() => {
     const isShared = (url: string) => calendarHolding(sharedCalendars.current, url) !== undefined;
     const box = (url: string) => (isShared(url) ? sharedOutbox : outbox);
-    const { compound } = outbox;
+    const compound = outbox.compound as NonNullable<typeof outbox.compound>;
     return {
       mutate: (write: EventWrite, requireConfirmation?: boolean) =>
         box(write.url).save(write, requireConfirmation),
-      resolve: (url: string, etag: string | null, requireConfirmation?: boolean) =>
-        box(url).resolve(url, etag, requireConfirmation),
+      resolve: async (url: string, etag: string | null, requireConfirmation = true) => {
+        try {
+          return await box(url).resolve(url, etag, requireConfirmation);
+        } catch (error) {
+          if (etag !== null) throw error;
+          // Some pods don't name the version they saved: ask for it.
+          const { fetch, storageUrl } =
+            calendarHolding(sharedCalendars.current, url)?.shared?.account ?? session;
+          const saved = await calendarIO(fetch, storageUrl)
+            .loadEvent(url)
+            .catch(() => null);
+          if (!saved?.etag) throw error;
+          return saved.etag;
+        }
+      },
       withdrawal: (url: string) => box(url).withdrawal(url),
       // The journal recovers a change after a crash, within the person's own storage only.
-      compound:
-        compound &&
-        (async (...args: Parameters<typeof compound>) =>
-          isShared(args[0].url) || isShared(args[1].url) ? false : compound(...args)),
+      compound: async (...args: Parameters<typeof compound>) =>
+        isShared(args[0].url) || isShared(args[1].url) ? false : compound(...args),
     };
-  }, [outbox, sharedOutbox]);
+  }, [session, outbox, sharedOutbox]);
   const ready = calendars.status === "ready";
   useEffect(() => {
     if (!ready) return;

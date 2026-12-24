@@ -6,8 +6,10 @@ import {
   calendarCacheKey,
   calendarCacheStorage,
   deviceOffline,
+  sharedCacheKey,
+  unreachable,
 } from "../src/apps/calendar/state/offline-cache";
-import { clearCopiedKeys } from "../src/lib/session/device-storage";
+import { clearCopiedKeys, purgeDeviceKeys } from "../src/lib/session/device-storage";
 
 const ROOT = "https://pod.example/";
 const WEBID = `${ROOT}profile/card#me`;
@@ -96,6 +98,32 @@ it("serves a saved document only for a network failure while the device is offli
   state.down = new Error("session expired");
   await expect(read(EVENT)).rejects.toBe(state.down);
   expect(cache.usedCopy).toBe(false);
+});
+
+it("keeps other people's calendars apart from the person's own, and removes both together", async () => {
+  const storage = new MemoryStorage();
+  const theirs = "https://alice.example/calendar/team.ttl";
+  const { fetch } = pod();
+  const options = { enabled: true, offline: () => false };
+  const account = { webId: WEBID, storageUrl: ROOT, fetch };
+  const shared = new CalendarReadCache(account, storage, options, sharedCacheKey(WEBID, ROOT));
+  await shared.track(async (reading) => (await reading.fetch(theirs)).text());
+  await reader(storage).read(EVENT);
+  expect(storage.items.size).toBe(2);
+  expect(saved(storage)).toEqual([EVENT]);
+  const alice = { id: "a", webId: WEBID, storageUrl: ROOT, kind: "solid" } as const;
+  purgeDeviceKeys(alice, [], [storage]);
+  expect(storage.items.size).toBe(0);
+});
+it("tells an unreachable pod from one that answered", () => {
+  vi.stubGlobal("navigator", { onLine: true });
+  expect(unreachable(new TypeError("Failed to fetch"))).toBe(true);
+  expect(unreachable(new Error("wrapped", { cause: new TypeError("Failed to fetch") }))).toBe(true);
+  expect(unreachable(new DOMException("Too slow", "TimeoutError"))).toBe(true);
+  expect(unreachable(new Error("refused"))).toBe(false);
+  vi.stubGlobal("navigator", { onLine: false });
+  expect(unreachable(new Error("refused"))).toBe(true);
+  vi.unstubAllGlobals();
 });
 
 it("passes refusals through and drops a document that is refused or gone", async () => {

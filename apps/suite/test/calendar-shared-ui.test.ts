@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { OWN, READER, type SolidSession, THEIRS, twoPeople } from "./calendar-shared-pods";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
+import { ALICE } from "./forms-pod";
 
 const mocks = vi.hoisted(() => ({
   session: undefined as PodSession | undefined,
@@ -33,8 +34,9 @@ import { reminderSink } from "../src/apps/calendar/components/calendar-reminders
 import { CalendarScreen } from "../src/apps/calendar/components/calendar-views";
 import { CalendarEditorRoute } from "../src/apps/calendar/components/event-editor";
 import { SharedCalendarPage } from "../src/apps/calendar/components/shared-calendar";
-import type { CalendarEvent } from "../src/apps/calendar/lib/model";
+import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
 import { addCalendar } from "../src/apps/calendar/state/added";
+import { useEventMutations } from "../src/apps/calendar/state/calendar-context";
 import { discoverCalendars } from "../src/apps/calendar/state/repository";
 import { SHARED_REFRESH_MS } from "../src/apps/calendar/state/shared-calendars";
 import { sharedCalendarHref } from "../src/apps/calendar/state/shared-link";
@@ -73,6 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const PERSONAL = `${OWN}calendar/personal.ttl`;
 let slugs = 0;
 /** A calendar of Alice's on the reader's list. Its slug is its own: agreements last for the page. */
 async function added(
@@ -384,7 +387,8 @@ it("changes, moves and deletes an event there", async () => {
   mocks.path = "/calendar/week";
   mocks.extra = {};
   await view.render(screen());
-  const [event] = await until(() => events("Plot meeting").length === 1 && events("Plot meeting"));
+  await until(() => events("Plot meeting").length === 1);
+  const [event] = events("Plot meeting");
   expect(event?.hasAttribute("data-draggable")).toBe(true);
   await click(event as HTMLElement);
   await press("Delete", await until(() => document.querySelector(".cal-details")));
@@ -400,6 +404,87 @@ it("changes, moves and deletes an event there", async () => {
   expect(await names(team.folder)).toEqual([]);
   expect(text()).toContain("Deleted 'Plot meeting'");
   expect(button("Undo")).toBeUndefined();
+});
+it("changes one repeat of a series there, and moves an event from there to the person's own", async () => {
+  const team = await added("Team", "editor", {
+    weekly: { ...meeting, name: "Watering", recurrence: { frequency: "WEEKLY", count: 4 } },
+    dayOut,
+  });
+  const view = await mount(screen());
+  await openAll();
+  await until(() => events("Watering").length === 1);
+  const edit = async (name: string, occurrence: string) => {
+    mocks.router.push.mockReset();
+    const url = `${team.folder}${name}.ttl`;
+    mocks.path = `/calendar/e/${encodeRef(url)}`;
+    mocks.extra = { occurrence, return: "/calendar/week?d=2026-11-01" };
+    await view.render(editor(encodeRef(url)));
+    await until(() => form());
+  };
+  await edit("weekly", new Date(2026, 10, 4, 14).toISOString());
+  await change(labelled("Title", form() as HTMLElement), "Deep watering");
+  await submit(form()?.querySelector("form"));
+  await press("This event");
+  await until(() => mocks.router.push.mock.calls.length > 0);
+  expect(await names(team.folder)).toEqual([
+    "Day out",
+    "Deep watering",
+    "Watering",
+    "Watering",
+    "Watering",
+  ]);
+  await edit("dayOut", "2026-11-05");
+  await change(labelled("Calendar", form() as HTMLElement), `${PERSONAL}#it`);
+  await submit(form()?.querySelector("form"));
+  await until(() => mocks.router.push.mock.calls.length > 0);
+  expect(await names(team.folder)).not.toContain("Day out");
+  const own = calendarIO(session.fetch, OWN);
+  const mine = await own.eventsInRange(
+    PERSONAL.replace(/\.ttl$/, "/"),
+    new Date(2026, 10, 5),
+    new Date(2026, 10, 6),
+  );
+  const moved = mine.find(({ data }) => data.name === "Day out");
+  if (!moved) throw new Error("It is in the person's own calendar now");
+  // And back again: it goes as a new event, which says nothing of where it was.
+  mocks.router.push.mockReset();
+  mocks.path = `/calendar/e/${encodeRef(moved.url)}`;
+  await view.render(editor(encodeRef(moved.url)));
+  await until(() => form());
+  await change(labelled("Calendar", form() as HTMLElement), `${team.url}#it`);
+  await submit(form()?.querySelector("form"));
+  await until(() => mocks.router.push.mock.calls.length > 0);
+  expect((await session.fetch(moved.url)).status).toBe(404);
+  const there = await pods.alice.eventsInRange(
+    team.folder,
+    new Date(2026, 10, 5),
+    new Date(2026, 10, 6),
+  );
+  expect(there.map(({ data }) => data.name)).toEqual(["Day out"]);
+  expect(there[0]?.data.uid).not.toBe(moved.data.uid);
+  expect(await (await pods.theirs.as(ALICE)(there[0]?.url as string)).text()).not.toContain(OWN);
+});
+it("keeps a quick event's text until someone else's pod has saved it", async () => {
+  const { team, view } = await editing();
+  mocks.path = "/calendar/month";
+  await view.render(screen("month"));
+  const day = await until(() =>
+    document.querySelector<HTMLElement>('.cal-month [data-day="2026-11-06"]'),
+  );
+  await act(() => day.focus());
+  await key(day, "Enter");
+  const quick = await until(() => document.querySelector<HTMLElement>(".cal-quick"));
+  await change(labelled("Title", quick), "Seed swap");
+  await change(labelled("Calendar", quick), `${team.url}#it`);
+  pods.hooks.intercept = async (method) =>
+    method === "PUT" ? new Response(null, { status: 500 }) : undefined;
+  await submit(quick.querySelector("form"));
+  await until(() => /pod\.example didn't save the change/.test(quick.textContent ?? ""));
+  expect((labelled("Title", quick) as HTMLInputElement).value).toBe("Seed swap");
+  delete pods.hooks.intercept;
+  await submit(quick.querySelector("form"));
+  await until(() => !document.querySelector(".cal-quick"));
+  expect(await names(team.folder)).toEqual(["Allotment meeting", "Seed swap"]);
 });
 it("keeps what was typed when the save is refused, and says why", async () => {
   const { team, view } = await editing();
@@ -433,6 +518,45 @@ it("needs a connection to change someone else's calendar, and leaves nothing wai
   await settle(300);
   expect(pods.sent.filter(({ method }) => method === "PUT")).toEqual([]);
   expect((await pods.alice.loadEvent(url))?.data.name).toBe("Allotment meeting");
+});
+
+it("refuses a change to a calendar the person may only view, wherever it is asked for", async () => {
+  const team = await added("Team", "link");
+  let write: ReturnType<typeof useEventMutations> | undefined;
+  const Probe = () => {
+    write = useEventMutations();
+    return null;
+  };
+  await mount(
+    h(CalendarApp, {
+      children: [h(CalendarScreen, { view: "week", key: 1 }), h(Probe, { key: 2 })],
+    }),
+  );
+  await until(() => events("Allotment meeting").length === 1);
+  pods.sent.length = 0;
+  await act(async () => {
+    await expect(write?.create(`${team.folder}new.ttl`, dayOut)).rejects.toThrow(
+      "You can only view Team.",
+    );
+  });
+  expect(pods.sent).toEqual([]);
+});
+it("stops opening calendars when the person leaves", async () => {
+  for (let n = 0; n < 8; n++) await added(`Team ${n}`, "link", {});
+  const wait = deferred<undefined>();
+  pods.hooks.intercept = (_method, url) => (url.startsWith(THEIRS) ? wait.promise : undefined);
+  const documents = () =>
+    new Set(
+      pods.sent
+        .map(({ url }) => url)
+        .filter((url) => url.startsWith(THEIRS) && url.endsWith(".ttl")),
+    ).size;
+  const view = await mount(screen());
+  await until(() => documents() === 6);
+  await view.unmount();
+  wait.resolve(undefined);
+  await settle(300);
+  expect(documents()).toBe(6);
 });
 
 // The page a link opens.
@@ -502,7 +626,6 @@ it("lets the person take a calendar off the list from the page of one that is go
 });
 
 // The owner's side.
-const PERSONAL = `${OWN}calendar/personal.ttl`;
 it("shares one of the person's own calendars from its menu, and marks it in the sidebar", async () => {
   const view = await mount(screen());
   await until(() => events("Team stand-up,").length > 0);
