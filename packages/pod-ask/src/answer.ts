@@ -5,40 +5,64 @@
  */
 
 import { type Answerer, about, occurrence, type Question } from "./answers/common.js";
-import { attribute, missingAttribute, reachable, who } from "./answers/facts.js";
+import { compared, comparison } from "./answers/compare.js";
+import { attribute, missingAttribute, owned, reachable, who } from "./answers/facts.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
 import { messages } from "./answers/messages.js";
-import { balances, spending } from "./answers/money.js";
-import { contents, excerpt } from "./answers/text.js";
-import { agenda, around, howLong, next, order, when, where, whole } from "./answers/times.js";
+import { balances, payer, spending } from "./answers/money.js";
+import { contents, excerpt, guide } from "./answers/text.js";
+import {
+  agenda,
+  around,
+  arrival,
+  company,
+  edge,
+  howLong,
+  howOften,
+  next,
+  order,
+  venue,
+  when,
+  where,
+  whole,
+} from "./answers/times.js";
 import { Calendar, daysBetween } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
 import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
+import { measured, measureOf } from "./measures.js";
 import { capital, clean, isOver, join, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
-import { words } from "./words.js";
+import { introduces, isStop, words } from "./words.js";
 
 const MAX_QUESTION = 2000;
 
 /** Most specific first. Each one leaves a question that it does not understand to the next. */
 const ANSWERERS: readonly Answerer[] = [
+  arrival,
   balances,
   attribute,
   missingAttribute,
   reachable,
+  payer,
   spending,
   howLong,
+  howOften,
   who,
   messages,
   next,
-  tasks,
   done,
+  tasks,
+  owned,
+  edge,
   agenda,
+  venue,
+  company,
   when,
   where,
   missingAttribute,
   contents,
+  guide,
   list,
   topic,
   excerpt,
@@ -82,6 +106,32 @@ function solve(question: string, corpus: Corpus): PodAnswer {
     .replace(/\p{Surrogate}/gu, "\ufffd")
     .replace(/\s+/gu, " ")
     .trim();
+  const limit = comparison(asked);
+  const against = limit && compared(limit, solveOne(limit.question, corpus));
+  return against ?? both(asked, corpus) ?? solveOne(asked, corpus);
+}
+
+/** "Did Maya email me or did I email Maya?" is two questions, when each has an answer. */
+function both(asked: string, corpus: Corpus): PodAnswer | undefined {
+  const [, one, two] =
+    /^((did|do|does|have|has|is|are|was|were) .+?),? or ((?:did|do|does|have|has|is|are|was|were) .+)$/iu
+      .exec(asked)
+      ?.filter((_, at) => at !== 2) ?? [];
+  if (!one || !two) return undefined;
+  const answers = [solveOne(one, corpus), solveOne(two, corpus)];
+  const plain = answers.every(
+    ({ kind, unchecked, understood }) => kind !== "excerpt" && !unchecked && understood,
+  );
+  if (!plain || answers[0]?.text === answers[1]?.text) return undefined;
+  return {
+    kind: answers.every(({ kind }) => kind === "not-found") ? "not-found" : "list",
+    text: answers.map(({ text }) => text).join(" "),
+    sources: [...new Set(answers.flatMap(({ sources }) => sources))],
+    understood: answers.map(({ understood }) => understood).join("; "),
+  };
+}
+
+function solveOne(asked: string, corpus: Corpus): PodAnswer {
   if (!/[\p{L}\p{N}]/u.test(asked))
     return { kind: "not-found", text: "Ask a question about something in your pod.", sources: [] };
   if (!corpus.entries.length)
@@ -128,11 +178,14 @@ function solve(question: string, corpus: Corpus): PodAnswer {
     const corrected = reading.corrected
       .map(([from, to]) => ` (reading ${quote(from, 40)} as ${quote(to, 40)})`)
       .join("");
-    return {
-      ...answer,
-      ...(answer.understood ? { understood: `${answer.understood}${corrected}` } : {}),
-      ...(using ? { sources: [...new Set([...answer.sources, using.item])] } : {}),
-    };
+    return measured(
+      {
+        ...answer,
+        ...(answer.understood ? { understood: `${answer.understood}${corrected}` } : {}),
+        ...(using ? { sources: [...new Set([...answer.sources, using.item])] } : {}),
+      },
+      measureOf(found),
+    );
   }
   return closest ?? notFound(reading, corpus);
 }
@@ -187,7 +240,8 @@ function anchor(context: Question):
         dropped(reading.termOf(token)) ||
         (inside && reading.kindStems.has(reading.termOf(token))),
     )
-    .map(({ start, end }) => [start, end] as const);
+    .map(({ start, end }) => [start, end] as const)
+    .concat(reading.taken);
   const { kind, ...others } = reading;
   return {
     item: entry.item,
@@ -207,19 +261,39 @@ function anchor(context: Question):
 }
 
 function notFound(reading: Reading, corpus: Corpus): PodAnswer {
-  const first = reading.said.find(
+  const missing = reading.said.find(
     ({ term }) => !corpus.knows(term) && !reading.kindStems.has(term),
-  )?.word;
+  );
+  const first = missing?.word;
   const topic = about(reading);
   const understood = topic ? `Anything${topic}` : undefined;
   return {
     kind: "not-found",
     text: first
-      ? `Nothing in your pod mentions ${quote(first, 60)}.`
+      ? isThing(reading, missing.term, first)
+        ? `Nothing in your pod mentions ${quote(first, 60)}.`
+        : `I didn't understand ${quote(first, 60)}, so I can't answer that.`
       : "Nothing in your pod answers that.",
     sources: [],
     ...(understood ? { understood } : {}),
   };
+}
+
+/** A name or a thing that somebody could have saved, and not an everyday word of the question. */
+function isThing({ tokens, termOf }: Reading, term: string, typed: string): boolean {
+  const at = tokens.findIndex((token) => termOf(token) === term);
+  const before = tokens[at - 1]?.word;
+  return (
+    // "dentist" alone, or a few words without a question around them.
+    tokens.every(({ word }) => !isStop(word)) ||
+    /^\p{Lu}|\d/u.test(at > 0 ? typed : "") ||
+    (!!before && introduces(before)) ||
+    // "Get to paris" names a place, and "want to skip" does not.
+    (before === "to" &&
+      /^(?:go|going|get|went|been|trip|travel|flight|fly|train|way|sent|send|wrote)$/u.test(
+        tokens[at - 2]?.word ?? "",
+      ))
+  );
 }
 
 /** "my passport" for “Alice's passport”, or the title in quotation marks. */

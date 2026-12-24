@@ -16,6 +16,7 @@ import {
   happening,
   isOver,
   listed,
+  placeOf,
   quote,
   result,
   titleOf,
@@ -35,6 +36,7 @@ import {
   type Question,
   typed,
 } from "./common.js";
+import { attending } from "./facts.js";
 import { spent } from "./money.js";
 
 interface Hit {
@@ -184,13 +186,249 @@ const WENT =
 const DUE = /\b(?:due|deadline|task|todo)\b/u;
 const PAYING = stemmed("pay buy spend");
 
+/** What is so because it is there. A task is only a plan, and a journal only mentions things. */
+const HAPPENS = new Set(["event", "booking", "trip", "place", "transaction"]);
+
+/** "Is the launch at Northbank Studio?" finds the launch by its name, and then looks where it is. */
+export const venue: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const { past, period } = reading;
+  const [, name = "", place = ""] =
+    /^(?:is|are|was|were) ((?:my|our|the|dinner|lunch|breakfast)\b.*?) (?:at|in) (.+)$/u.exec(
+      reading.text,
+    ) ?? [];
+  const inside = (text: string) => {
+    const parts = new Set(stems(text));
+    return [...new Set([...reading.kindStems, ...reading.subject])].filter((term) =>
+      parts.has(term),
+    );
+  };
+  const where = inside(place);
+  const terms = inside(name);
+  if (!where.length || !terms.length) return undefined;
+  // Only for words that are a place somewhere in this pod.
+  const placeOfItem = ({ item }: Entry) =>
+    new Set(
+      stems(
+        [item.location, item.kind === "place" ? item.title : "", fact(item, "to")?.value]
+          .filter(Boolean)
+          .join(" . "),
+      ),
+    );
+  const isAt = (entry: Entry) => {
+    const own = placeOfItem(entry);
+    return where.every((term) => own.has(term));
+  };
+  if (!corpus.entries.some(isAt)) return undefined;
+  const hits = dated(context, terms, past, (_, { item }) => item.kind !== "task", { label: "" });
+  const first = hits.find(({ entry }) => terms.every((term) => entry.title.has(term)));
+  if (!first || hits[0] !== first) return undefined;
+  const { entry } = first;
+  // "The book club at Alex's" has the place in its name.
+  const there = isAt(entry) || where.every((term) => entry.title.has(term));
+  const known = there || placeOfItem(entry).size > 0;
+  // "On Thursday" can be meant of the Thursday after the coming one.
+  const span = !period
+    ? first.span
+    : entry.spans.find(
+        (one) =>
+          overlaps(one, period) ||
+          (period.weekday && weekday(period.from as string) === weekday(one.start.day)),
+      );
+  claims.terms([...terms, ...where]);
+  claims.period();
+  const lead = !known ? "" : there && span ? "Yes. " : "No. ";
+  return result(
+    "fact",
+    `${lead}${sentence({ ...first, span: span ?? first.span }, context)}${known ? "" : " No place is saved with it."}`,
+    [entry],
+    `The place of ${quote(typed(reading, terms), 80)}${during(period)}`,
+    [first],
+  );
+};
+
+/** Check-in and check-out: the times at which a stay begins and ends. */
+export const arrival: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const { full, past, period } = reading;
+  if (!/\bwhen\b|\btimes?\b|\bhow (?:late|early|soon)\b/u.test(full)) return undefined;
+  const out = claims.says(
+    /\bcheck(?:ing)?[- ]?out\b|\b(?:leave|vacate|be out of|get out of) (?:the|our|my) (?:flat|hotel|apartment|airbnb|hostel|room|rooms)\b/gu,
+  );
+  const into =
+    !out &&
+    claims.says(
+      /\bcheck(?:ing)?[- ]?in(?:to)?\b|\b(?:get into|arrive at) (?:the|our|my) (?:flat|hotel|apartment|airbnb|hostel|room|rooms)\b/gu,
+    );
+  if (!out && !into) return undefined;
+  claims.says(/\b(?:times?|late|early|soon|need|earliest|latest)\b/gu);
+  const drop = stemmed(
+    "check checkin checkout checking in out into stay leave vacate room time late early arrive earliest latest",
+  );
+  const terms = reading.subject.filter((term) => !drop.has(term));
+  claims.terms([...terms, "stay", "room"]);
+  claims.period();
+  const [first] = having(corpus, terms, ["booking"])
+    .filter(({ entry }) => bookingType(entry.item) === "stay")
+    .flatMap(({ entry }) => {
+      const span = occurrence(entry, corpus, past, period);
+      return span ? [{ entry, span, score: 1 }] : [];
+    })
+    .sort((a, b) =>
+      // The coming stay, or the one just gone.
+      isOver(a.span, corpus) !== isOver(b.span, corpus)
+        ? Number(isOver(a.span, corpus)) - Number(isOver(b.span, corpus))
+        : (a.span.start.at - b.span.start.at) * (isOver(a.span, corpus) ? -1 : 1),
+    );
+  if (!first) return undefined;
+  const { entry, span } = first;
+  const moment = out ? span.end : span.start;
+  const name = quote(titleOf(entry.item).replace(/\s*\([^)]*\)$/u, ""));
+  const what = out ? "Check-out" : "Check-in";
+  return result(
+    "fact",
+    moment?.time
+      ? `${what} at ${name} ${isOver(span, corpus) ? "was" : "is"} at ${moment.time}${moment.elsewhere ? " (your time)" : ""} ${onDay(moment.day, corpus.calendar.today)}.`
+      : `No ${what.toLowerCase()} time is saved for ${name}. ${sentence(first, context)}`,
+    [entry],
+    `${what} at ${name}`,
+    [first],
+  );
+};
+
+/** "How many piano lessons do I have in January?", "How many times have I been to the library?" */
+export const howOften: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const { full, kind, past, period } = reading;
+  if (kind || !/\bhow (?:many|often)\b/u.test(full)) return undefined;
+  const drop = stemmed("time times often been visit go went visited");
+  const terms = reading.subject.filter((term) => !drop.has(term));
+  if (!terms.length) return undefined;
+  claims.says(/\bhow (?:many(?: times)?|often)\b/gu);
+  claims.terms([...terms, ...drop]);
+  claims.period();
+  const { now } = corpus.calendar;
+  const named = (name: "event" | "place") =>
+    corpus.entries.filter(
+      ({ item, title }) => item.kind === name && terms.every((term) => title.has(term)),
+    );
+  const places = past ? named("place") : [];
+  const found = places.length ? places : named("event");
+  const [first] = found;
+  // Without a period, a repeating event has no number of times.
+  if (!first || new Set(found.map(({ item }) => titleOf(item).toLowerCase())).size > 1)
+    return undefined;
+  if (!period && found.some(({ item }) => item.repeats)) return undefined;
+  const times = found
+    .flatMap(({ spans }) => spans)
+    .filter(
+      (span) =>
+        (!period || overlaps(span, period)) &&
+        (past ? span.start.at <= now.at : !!period || !isOver(span, corpus)),
+    );
+  const name = quote(titleOf(first.item));
+  const when = period ? ` ${period.label}` : past ? " so far" : "";
+  const amount = ["", "once", "twice"][times.length] ?? amountOf(times.length, "time");
+  if (!times.length)
+    return result(
+      "not-found",
+      `${name} is not in your ${places.length ? "Places" : "calendar"}${when}.`,
+      [],
+      `Events called ${name}${during(period)}`,
+    );
+  return result(
+    "total",
+    places.length
+      ? `You were at ${clean(first.item.title, 120)} ${amount}${when}.`
+      : `${name} ${past ? "was" : "is"} in your calendar ${amount}${when}.`,
+    found,
+    `Events called ${name}${during(period)}`,
+  );
+};
+
+/** "What is my first meeting on Monday?" */
+export const edge: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const { period, kind, past, text } = reading;
+  const [, word = ""] =
+    /\b(first|earliest|last|latest|final) (?:(?:calendar )?(?:meeting|appointment|event|thing)|flight|train|booking)s?\b/u.exec(
+      text,
+    ) ?? [];
+  if (!word || !period) return undefined;
+  if (/\b(?:when|what time|what|which|where)\b/u.test(text) === false) return undefined;
+  const last = !/^(?:first|earliest)$/u.test(word);
+  claims.says(new RegExp(`\\b${word}\\b`, "gu"));
+  claims.says(/\b(?:time|thing|day|start\w*|begin\w*)\b/gu);
+  claims.period();
+  const drop = stemmed("first earliest last latest final time thing start begin");
+  const terms = reading.subject.filter((term) => !drop.has(term));
+  claims.terms(terms);
+  const hits = having(corpus, terms, kind?.kinds ?? ["event", "booking"])
+    .flatMap(({ entry }) =>
+      entry.spans
+        .filter((span) => overlaps(span, period) && span.start.time)
+        .map((span) => ({ entry, span, score: 1 })),
+    )
+    .sort((a, b) => (a.span.start.at - b.span.start.at) * (last ? -1 : 1));
+  const [first] = hits;
+  if (!first) return undefined;
+  const over = past || isOver(first.span, corpus);
+  const noun = kind?.one ?? "event";
+  return result(
+    "fact",
+    `Your ${last ? "last" : "first"} ${noun}${about(reading, terms)} ${period.label}${period.label.includes(",") ? "," : ""} ${over ? "was" : "is"} ${quote(titleOf(first.entry.item))} ${
+      period.from === period.to
+        ? `at ${first.span.start.time}`
+        : whenOf(first.span, corpus)
+    }${placeOf(first.entry.item)}.`,
+    [first.entry],
+    `${last ? "Last" : "First"} ${noun}${during(period)}`,
+    [first],
+  );
+};
+
+/** "Does Bob fly home with me?": who is on a booking is seldom saved, but who the trip is with is. */
+export const company: Answerer = (context) => {
+  const { corpus, reading, claims } = context;
+  const { full, mentions, past, period } = reading;
+  const [mention] = mentions;
+  if (!mention || period || !/^(?:is|does|will|did|was) .*\bwith (?:me|us)\b/u.test(full))
+    return undefined;
+  const terms = [...reading.kindStems, ...reading.terms];
+  if (!terms.length) return undefined;
+  const [first] = dated(context, terms, past, (_, { item }) => item.kind !== "task");
+  if (!first) return undefined;
+  const { span } = first;
+  const names = new Set(mention.people.map(({ name }) => name));
+  const shared = corpus.entries.find(
+    (entry) =>
+      ["event", "trip"].includes(entry.item.kind) &&
+      entry.spans.some(
+        ({ start, lastDay }) => start.day <= span.lastDay && lastDay >= span.start.day,
+      ) &&
+      attending(entry, corpus).some((name) => names.has(name)),
+  );
+  if (!shared) return undefined;
+  claims.terms(terms);
+  const name = clean(mention.people[0]?.name ?? "", 80);
+  return result(
+    "excerpt",
+    `${sentence(first, context)} ${name} is in ${quote(titleOf(shared.item))} ${shared === first.entry ? "" : "at that time"}, but your pod doesn't say who travels with you.`.replace(
+      " ,",
+      ",",
+    ),
+    [first.entry, shared],
+    `Whether ${name} is with you`,
+  );
+};
+
 export const when: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full, past } = reading;
   const asked = claims.says(ASKS_WHEN);
   if (
     !asked &&
-    !/^(?:is|are|am|was|were|do|did|have|will) (?:not )?(?:there|i|we|my|our|the|dinner|lunch)\b/u.test(
+    !/^(?:is|are|am|was|were|do|did|have|has|will) (?:not )?(?:there|i|we|my|our|the|dinner|lunch)\b/u.test(
       full,
     )
   )
@@ -227,8 +465,12 @@ export const when: Answerer = (context) => {
   let hits = dated(context, terms, past, suits);
   // Without a day: "Is the open day on Sunday?" is answered by the day that it is on.
   const { period } = reading;
-  const elsewhere = !hits.length && period ? dated(context, terms, past, suits, { label: "" }) : [];
-  if (elsewhere.length) return otherDay(context, terms, elsewhere);
+  const elsewhere = period ? dated(context, terms, past, suits, { label: "" }) : [];
+  // "Is the launch on Friday?" is about the launch, not about what mentions it on that Friday.
+  const [meant] = hits;
+  const other =
+    named && !!meant && !elsewhere.some(({ entry }) => entry === meant.entry) && !DUE.test(full);
+  if (elsewhere.length && (!meant || other)) return otherDay(context, terms, elsewhere);
   if (claims.says(/\b(?:land|lands|landing|arrive|arrives|arriving|arrived)\b/gu)) {
     // Only a journey lands: the last day of a trip is not its answer.
     hits = hits.filter(({ entry: { item } }) => fact(item, "to"));
@@ -237,6 +479,12 @@ export const when: Answerer = (context) => {
   let ending = claims.says(
     /\b(?:end|ends|ending|finish|finishes|finished|over|land|lands|arrive|arrives|landing|close|closes)\b/gu,
   );
+  // "When did I last go to the grocer?": a payment there is the nearest thing to a visit.
+  if (!hits.length && past && asked && WENT.test(full))
+    hits = dated(context, terms, past, (_, { item, title }) => {
+      const paid = item.kind === "transaction" && (item.amount?.value ?? 0) < 0;
+      return paid && terms.every((term) => title.has(term));
+    });
   if (!hits.length && back) {
     // Coming home: the last day of the trip, when no journey back is booked.
     hits = dated(
@@ -291,8 +539,7 @@ export const when: Answerer = (context) => {
   const clash = others.find(
     ({ entry }) =>
       titleOf(entry.item).toLowerCase() === titleOf(item).toLowerCase() &&
-      item.kind !== "booking" &&
-      !paying,
+      !["booking", "transaction"].includes(item.kind),
   );
   if (clash) {
     text.push(`There is also one of the same name ${whenOf(clash.span, corpus)}.`);
@@ -310,11 +557,22 @@ export const when: Answerer = (context) => {
   const over = isOver(first.span, corpus);
   const { now } = corpus.calendar;
   const firm = called(first.entry, terms);
-  if (past && first.span.start.at > now.at)
+  // "Is the map live yet?" asks if it has happened, not if it is planned.
+  const state =
+    !asked &&
+    !period &&
+    (claims.says(/\b(?:yet|already)\b/gu) ||
+      /^(?:is|are|has|have) (?:my|our|the)\b.* (?:launch(?:ed)?|happened|started|begun|been|open)\W*$/u.test(
+        full,
+      ));
+  if (state && firm && HAPPENS.has(item.kind) && !item.occurrences)
+    text.unshift(first.span.start.at > now.at ? "Not yet." : "Yes.");
+  else if (past && first.span.start.at > now.at)
     text.unshift("I found nothing like that before now. Coming up:");
   else if (!asked && !past && over)
     text.unshift("I found nothing like that coming up. The last one:");
-  else if (!asked && firm) text.unshift("Yes.");
+  // A task that is open, or a day in the journal, does not say that something is so.
+  else if (!asked && firm && HAPPENS.has(item.kind)) text.unshift("Yes.");
   return result("fact", text.join(" "), sources, understood, [first]);
 };
 
@@ -346,14 +604,22 @@ function otherDay(context: Context, terms: readonly string[], hits: readonly Hit
   );
 }
 
+const FIRST =
+  /^(?:which|what) (?:happens|comes|is|one is) (first|earlier|sooner|last|later) (.+?) or (.+)$/u;
+/** "Is the launch or the open day first?" in the same order of parts. */
+const FIRST_LAST = /^(?:is|are) (.+?) or (.+?) (first|earlier|sooner|last|later)\W*$/u;
 const ORDER =
   /^(?:is|are|was|were|does|do|did|will) (.+?) (before|after|(?:earlier|later|sooner) than) (.+)$/u;
 /** "Is the launch before the open day?" compares the times of two things. */
 export const order: Answerer = (context) => {
   const { corpus, reading, claims } = context;
+  const plain = reading.full.replace(/[,:]/gu, "");
+  const either = FIRST.exec(plain.replace(FIRST_LAST, "which is $3 $1 or $2"));
   const match = ORDER.exec(reading.full);
-  if (!match || reading.period) return undefined;
-  const [, one = "", word = "", two = ""] = match;
+  const [, one = "", word = "", two = ""] = either
+    ? ["", either[2], either[1], either[3]]
+    : (match ?? []);
+  if (!word || reading.period) return undefined;
   const find = (part: string): Hit | undefined => {
     const parts = new Set(stems(part));
     const drop = new Set([...ENDS, ...STARTS]);
@@ -370,6 +636,19 @@ export const order: Answerer = (context) => {
   const first = find(one);
   const second = find(two);
   if (!first || !second || first.entry === second.entry) return undefined;
+  if (either) {
+    claims.says(/\b(?:happens|comes|one|or|first|earlier|sooner|last|later)\b/gu);
+    const sorted = [first, second].sort((a, b) => a.span.start.at - b.span.start.at);
+    const end = /^la/u.test(word);
+    const [chosen, other] = (end ? sorted.reverse() : sorted) as [Hit, Hit];
+    return result(
+      "fact",
+      `${quote(titleOf(chosen.entry.item))} is ${end ? "last" : "first"}, ${whenOf(chosen.span, corpus)}. ${sentence(other, context)}`,
+      [chosen.entry, other.entry],
+      `Which is ${end ? "last" : "first"}`,
+      [chosen, other],
+    );
+  }
   claims.says(/\b(?:before|after|earlier than|later than|sooner than)\b/gu);
   const earlier = /^(?:before|earlier|sooner)/u.test(word);
   const [low, high] = earlier ? [first, second] : [second, first];
@@ -778,7 +1057,7 @@ export const agenda: Answerer = (context) => {
     const was = past || (period.to !== undefined && period.to < today);
     const lead = free ? "Not completely free: you have " : was ? "You had " : "You have ";
     text.push(
-      `${lead}${amountOf(shown.length, meetings ? "event" : "thing")} ${day}: ${listed(parts, single ? 6 : 5)}.`,
+      `${lead}${amountOf(shown.length, meetings ? "event" : "thing")}${about(reading, terms)} ${day}: ${listed(parts, single ? 6 : 5)}.`,
     );
   } else if (free) text.push(`You have nothing in your calendar ${day}.`);
   if (tasks.length)
@@ -803,18 +1082,17 @@ export const agenda: Answerer = (context) => {
 /** The period up to, during or after something in the calendar: "before the launch". */
 export function around(
   context: Question,
-): { from?: string; to?: string; label: string; entry: Entry; word: string } | undefined {
+): (Period & { entry: Entry; word: string }) | undefined {
   const { corpus, reading } = context;
   const match =
     /\b(before|after|since|until|till|by|during|while (?:i am|we are) (?:in|at))\b (?:the |my |our |we (?:go to|fly to|leave for) )?(.+)$/u.exec(
       reading.text,
     );
-  if (!match || reading.period) return undefined;
+  if (!match) return undefined;
   const { today } = corpus.calendar;
-  const terms = reading.subject.filter(
-    (term) => context.reading.text.length && match[2] !== undefined && inPhrase(term, match[2]),
-  );
+  const terms = reading.subject.filter((term) => inPhrase(term, match[2] as string));
   if (!terms.length) return undefined;
+  if (reading.period) return besides(context, reading.period, terms, match[1] as string);
   const past = match[1] === "since";
   const best = dated(context, terms, past || reading.past).filter(
     ({ entry }) => entry.item.kind !== "task",
@@ -851,6 +1129,38 @@ export function around(
     word,
   };
 }
+/** "After the dentist on Wednesday": the rest of that day. */
+function besides({ corpus }: Question, period: Period, terms: readonly string[], word: string) {
+  const { from, to, fromTime, label } = period;
+  if (!from || from !== to || fromTime || !/^(?:before|after)$/u.test(word)) return undefined;
+  const [first] = having(corpus, terms, ["event", "booking"]).flatMap(({ entry }) => {
+    const span = entry.spans.find(({ start }) => start.day === from && start.time);
+    return span && called(entry, terms) ? [{ entry, span }] : [];
+  });
+  if (!first) return undefined;
+  const { entry, span } = first;
+  const start = span.start.time as string;
+  const end = span.end && span.end.at > span.start.at ? span.end : undefined;
+  // Something that ends on another day leaves nothing of this one.
+  const over = !end ? minutesOn(start, 1) : end.day === from ? (end.time as string) : "23:59";
+  const name = quote(titleOf(entry.item), 60);
+  return {
+    from,
+    to,
+    entry,
+    word,
+    ...(word === "after"
+      ? { fromTime: over, toTime: "23:59", label: `${label}, after ${name} (${start})` }
+      : { fromTime: "00:00", toTime: minutesOn(start, -1), label: `${label}, before ${name} (${start})` }),
+  };
+}
+const minutesOn = (time: string, minutes: number) => {
+  const at = Math.min(
+    Math.max(Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + minutes, 0),
+    23 * 60 + 59,
+  );
+  return `${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`;
+};
 function inPhrase(term: string, phrase: string): boolean {
   return phrase
     .split(/[^a-z0-9]+/u)

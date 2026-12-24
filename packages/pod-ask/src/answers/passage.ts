@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The part of a text that answers best, and who wrote it. */
 import { onDay } from "../calendar.js";
-import { type Corpus, type Entry, passages } from "../corpus.js";
+import { type Corpus, type Entry, isDraft, passages } from "../corpus.js";
 import { clean, quote, titleOf } from "../phrases.js";
 import { fold, stem, stems, words } from "../words.js";
 
@@ -9,8 +9,8 @@ export const LIMIT = 300;
 const GREETING = /^(?:hi|hello|hey|dear)\b.{0,40}$/iu;
 
 /** The name at the end of a letter: "Bram", "M" or "Dana Finch". */
-function signature(line: string, { item }: Entry): boolean {
-  const name = words(fold(item.from ?? ""));
+function signature(line: string, { item }: Entry, author = item.from): boolean {
+  const name = words(fold(author ?? ""));
   const signed = words(fold(line));
   return (
     name.length > 0 &&
@@ -20,8 +20,10 @@ function signature(line: string, { item }: Entry): boolean {
   );
 }
 /** The readable lines of an entry, without the greeting and the signature of a letter. */
-export const linesOf = (entry: Entry): string[] =>
-  passages(entry.item.text ?? "").filter((line) => !GREETING.test(line) && !signature(line, entry));
+export const linesOf = (entry: Entry, author?: string): string[] =>
+  passages(entry.item.text ?? "").filter(
+    (line) => !GREETING.test(line) && !signature(line, entry, author),
+  );
 
 /** How much a set of words has of what was asked, with the words of the title counting less. */
 const weigh = (
@@ -44,7 +46,7 @@ export const prose = (lines: readonly string[]): string =>
 
 const isRow = (line: string) => /^[^:]{1,80}, [^:,]{1,60}: /u.test(line);
 /** "Maya, Paid: 13.5, Left: 245" as "Maya: Paid 13.5, Left 245". */
-const rowOf = (line: string) =>
+export const rowOf = (line: string) =>
   line.replace(/, ([^:,]{1,60}): /u, ": $1 ").replace(/, ([^:,]{1,60}): /gu, ", $1 ");
 /** One row of a table, with the name of the table that it is in. */
 function bestRow(entry: Entry, terms: readonly string[], corpus: Corpus) {
@@ -70,7 +72,7 @@ function bestRow(entry: Entry, terms: readonly string[], corpus: Corpus) {
 
 /** The lines of an entry that answer best: the closest match, with the next lines when it is short. */
 export function bestPassage(entry: Entry, terms: readonly string[], corpus: Corpus): string {
-  const lines = linesOf(entry);
+  const lines = linesOf(entry, isDraft(entry) ? corpus.owner : undefined);
   if (!lines.length) return "";
   let best = 0;
   let top = 0;
@@ -97,7 +99,7 @@ const ended = (text: string) => (/[^.!?…]”$/u.test(text) ? `${text}.` : text
 
 export function excerptOf(entry: Entry, terms: readonly string[], corpus: Corpus): string {
   const { item } = entry;
-  const title = quote(titleOf(item));
+  const title = `${isDraft(entry) ? "Your draft " : ""}${quote(titleOf(item))}`;
   if (item.kind === "sheet") {
     const row = bestRow(entry, terms, corpus);
     if (row)

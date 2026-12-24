@@ -1,14 +1,22 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Totals of what was paid and received. Currencies are never added together. */
-import { longDay, onDay } from "../calendar.js";
+import { endOfMonth, longDay, onDay, startOfMonth } from "../calendar.js";
 import { type Corpus, type Entry, fact, passages } from "../corpus.js";
+import { amountIn, type Measure, measured } from "../measures.js";
 import type { Period } from "../period.js";
 import { amountOf, clean, join, listed, money, quote, result, titleOf } from "../phrases.js";
-import { isStop, normalise, stem, stemmed, stems, words } from "../words.js";
+import { fold, isStop, normalise, stem, stemmed, stems, words } from "../words.js";
 import { type Answerer, about, during, having, inPeriod, typed } from "./common.js";
+import { rowOf } from "./passage.js";
 
 const isTransfer = ({ item }: Entry) => /^transfers?$/iu.test(item.group ?? "");
 const value = ({ item }: Entry) => item.amount?.value ?? 0;
+
+/** A sum in a single currency, to compare with another one. */
+function sumOf(entries: readonly Entry[], exact: boolean): Measure | undefined {
+  const [[currency, amount] = [], other] = totals(entries);
+  return currency && amount !== undefined && !other ? { amount, currency, exact } : undefined;
+}
 
 /** Sums per currency, in ten-thousandths so that pennies add up exactly. */
 function totals(entries: readonly Entry[]): Map<string, number> {
@@ -32,18 +40,36 @@ export function spent(entry: Entry, corpus: Corpus): string {
 /** "How much is left in my groceries budget?" and "What is my bank balance?" */
 export const balances: Answerer = ({ corpus, reading, claims }) => {
   const { full } = reading;
-  const budget = /\bbudgets?\b/u.test(full);
+  // "How much have I got left for eating out?" is about a budget, when there is one of that name.
+  const remaining =
+    /\bhow much\b.*\b(?:left|remaining)\b|\bhow much (?:more )?can (?:i|we) (?:still )?spend\b/u.test(
+      full,
+    );
+  const drop = stemmed(
+    "budget balance bank money account left amount total current remain spend still",
+  );
+  const kept = reading.subject.filter((term) => !drop.has(term));
+  const { period } = reading;
+  const { today } = corpus.calendar;
+  const budget =
+    /\bbudgets?\b/u.test(full) ||
+    (remaining &&
+      kept.length > 0 &&
+      corpus.entries.some(
+        ({ item, title }) => fact(item, "budget") && kept.every((term) => title.has(term)),
+      ));
   const balance =
     /\bbalances?\b|\bhow much (?:money )?(?:do i have|have i got|is there|is) (?:in|left in|saved)\b|\bhow much (?:money )?(?:do i have|have i got)\b(?! (?:to|spent|paid))|\b(?:what|how much) (?:is|are) (?:in )?my .*\b(?:savings|account)\b/u.test(
       full,
     );
-  if (reading.period?.to && reading.period.to < corpus.calendar.today) return undefined;
+  if (period?.to && period.to < today) return undefined;
   if (!budget && !balance) return undefined;
+  // A budget is for this month, and for no other time.
+  if (budget && period?.from === startOfMonth(today) && period.to === endOfMonth(period.from))
+    claims.period();
   claims.says(
-    /\b(?:budgets?|balances?|bank|money|accounts?|left|amounts?|total|over|now|currently|current|saved|still)\b/gu,
+    /\b(?:remaining|spend|budgets?|balances?|bank|money|accounts?|left|amounts?|total|over|now|currently|current|saved|still)\b/gu,
   );
-  const drop = stemmed("budget balance bank money account left amount total current");
-  const kept = reading.subject.filter((term) => !drop.has(term));
   const label = budget ? "budget" : "balance";
   const all = corpus.entries.filter(({ item }) => fact(item, label));
   // "Current account" is a name as well as a common word.
@@ -51,7 +77,7 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
   const found = (named.length && !kept.length ? named : all).filter(({ title }) =>
     kept.every((term) => title.has(term)),
   );
-  if (!found.length || (!kept.length && budget && !/\bbudgets?\b/u.test(full))) return undefined;
+  if (!found.length) return undefined;
   const text = found.map(({ item }) => {
     const title = quote(titleOf(item));
     const planned = clean(fact(item, "budget")?.value ?? "", 40);
@@ -62,12 +88,17 @@ export const balances: Answerer = ({ corpus, reading, claims }) => {
       ? `${title} is ${left.slice(1)} over the ${planned} planned`
       : `${title} has ${left} left of ${planned}`;
   });
-  return result(
+  const answer = result(
     found.length > 1 ? "list" : "fact",
     `${listed(text, 8)}.`,
     found,
     `${budget ? "Budgets" : "Account balances"}${about(reading, kept)}`,
   );
+  const [only, ...others] = found as [Entry];
+  const stated = fact(only.item, budget ? "left" : "balance")?.value ?? "";
+  const sum = amountIn(stated);
+  const amount = (sum?.amount ?? 0) * (stated.startsWith("-") ? -1 : 1);
+  return measured(answer, sum && !others.length ? { ...sum, amount, exact: true } : undefined);
 };
 
 const WITHOUT =
@@ -240,11 +271,20 @@ export const spending: Answerer = (context) => {
     claims.terms(terms);
     const [last] = byDate as [Entry];
     const { amount } = last.item;
-    return result(
-      "fact",
-      `Your last payment for ${quote(topic, 60)} was ${money(Math.abs(value(last)), amount?.currency ?? "")}${last.date ? ` ${onDay(last.date.day, today)}` : ""}.`,
-      byDate,
-      `The last payment for ${quote(topic, 60)}`,
+    // "The electricity bill" can be found under another word, so say what it was paid to.
+    const literal = new Set(words(fold(last.item.title)));
+    const known = reading.said.some(({ word }) => literal.has(fold(word)));
+    const filed = [last.item.group, fact(last.item, "part of")?.value].some((name) =>
+      terms.every((term) => stems(name ?? "").includes(term)),
+    );
+    return measured(
+      result(
+        "fact",
+        `Your last payment for ${quote(topic, 60)} was ${money(Math.abs(value(last)), amount?.currency ?? "")}${last.date ? ` ${onDay(last.date.day, today)}` : ""}${known || filed ? "" : `, to ${quote(titleOf(last.item), 80)}`}.`,
+        byDate,
+        `The last payment for ${quote(topic, 60)}`,
+      ),
+      sumOf([last], false),
     );
   }
   if (most && !income) {
@@ -302,11 +342,14 @@ export const spending: Answerer = (context) => {
         ? ` ${onDay(first, today)}`
         : "";
   if (/\bhow many\b/u.test(full))
-    return result(
-      "total",
-      `You ${income ? "received" : "made"} ${amountOf(chosen.length, "payment")}${on}${range}, ${written(totals(chosen))} in all.`,
-      byDate,
-      understood,
+    return measured(
+      result(
+        "total",
+        `You ${income ? "received" : "made"} ${amountOf(chosen.length, "payment")}${on}${range}, ${written(totals(chosen))} in all.`,
+        byDate,
+        understood,
+      ),
+      { amount: chosen.length, exact: true },
     );
   const text = [
     `You ${income ? "received" : "spent"} ${written(totals(chosen))}${on}${range}${chosen.length > 1 ? `, in ${amountOf(chosen.length, "payment")}` : `: ${quote(titleOf(chosen[0]?.item ?? ({ title: "" } as Entry["item"])))}`}.`,
@@ -326,7 +369,7 @@ export const spending: Answerer = (context) => {
     );
   if (!income && !outside && terms.length && back.length)
     text.push(`You also got ${written(totals(back))} back.`);
-  return result("total", text.join(" "), byDate, understood);
+  return measured(result("total", text.join(" "), byDate, understood), sumOf(chosen, !cost));
 };
 function say(period: Period | undefined): string {
   if (!period) return "";
@@ -358,10 +401,41 @@ const priceInText: Answerer = ({ corpus, reading }) => {
     .sort((a, b) => b.score - a.score || (b.entry.date?.at ?? 0) - (a.entry.date?.at ?? 0));
   const [first] = found;
   if (!first) return undefined;
+  const sum = amountIn(first.line);
+  return measured(
+    result(
+      "excerpt",
+      `${quote(titleOf(first.entry.item))} says ${quote(first.line)}`,
+      found.slice(0, 5).map(({ entry }) => entry),
+      `What something cost${about(reading, terms)}`,
+    ),
+    sum && { ...sum, exact: false },
+  );
+};
+
+/** "Who paid for the flights?" is in a table that has a column for it. */
+export const payer: Answerer = ({ corpus, reading }) => {
+  if (!/\bwho (?:has |have )?(?:paid|pays?|bought)\b/u.test(reading.full)) return undefined;
+  const terms = reading.subject.filter((term) => !["pay", "buy"].includes(term));
+  if (!terms.length || reading.period) return undefined;
+  const found = corpus.entries
+    .filter(({ item }) => item.kind === "sheet")
+    .flatMap((entry) => {
+      const line = passages(entry.item.text ?? "").find((row) => {
+        const [thing = "", ...cells] = row.split(", ");
+        const name = new Set(stems(thing));
+        return (
+          terms.every((term) => name.has(term)) && cells.some((cell) => /^(?:who )?paid\b[^:]*: \D/iu.test(cell))
+        );
+      });
+      return line ? [{ entry, line }] : [];
+    });
+  const [first] = found;
+  if (!first) return undefined;
   return result(
     "excerpt",
-    `${quote(titleOf(first.entry.item))} says ${quote(first.line)}`,
-    found.slice(0, 5).map(({ entry }) => entry),
-    `What something cost${about(reading, terms)}`,
+    `${quote(titleOf(first.entry.item))} says: ${quote(rowOf(first.line))}.`,
+    found.map(({ entry }) => entry),
+    `Who paid${about(reading, terms).replace(/^ about/u, " for")}`,
   );
 };

@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Ranked excerpts, for questions that none of the structured answers understand. */
+import type { Entry } from "../corpus.js";
 import { quote, result, titleOf } from "../phrases.js";
-import { stemmed } from "../words.js";
+import { stem, stemmed, stems } from "../words.js";
 import { type Answerer, during, inPeriod, nameWords, typed } from "./common.js";
 import { excerptOf, LIMIT, linesOf, prose } from "./passage.js";
 
@@ -44,6 +45,49 @@ export const contents: Answerer = ({ corpus, reading }) => {
   );
 };
 
+const WRITTEN = ["note", "document", "sheet", "slides", "recipe"];
+/**
+ * "How do I fix the boiler?" and "What books was I going to look for?": a text that is called after
+ * the thing itself. The verb is what the owner wants to do, so the text need not say it.
+ */
+export const guide: Answerer = ({ corpus, reading }) => {
+  const { full, subject, mentions, period, tokens } = reading;
+  const how = /^how (?:do|can|should|would) (?:i|we|you) ([a-z]+)\b/u.exec(full);
+  const which = /^(?:what|which) (?:\w+ ){1,3}(?:do|did|was|were|have|had|can|could|should|am|are) (?:i|we)\b/u.test(full);
+  // "Which notes do I have" asks for a list, and the way to a place is in no text called after it.
+  if (period || !(how || (which && !reading.kind)) || how?.[1] === "get") return undefined;
+  const verb = stem(how?.[1] ?? "");
+  const names = new Set(mentions.flatMap(({ stems }) => stems));
+  const terms = subject.filter((term) => term !== verb);
+  const things = terms.filter((term) => !names.has(term));
+  if (!things.length) return undefined;
+  const asked = new Set(tokens.map(({ word }) => stem(word)));
+  // How much of the title is in the question: "Books to look for", before "Things to book".
+  const share = ({ title }: Entry) => [...title].filter((term) => asked.has(term)).length / title.size;
+  const [first, ...others] = corpus.entries
+    .filter(
+      ({ item, title, side, body }) =>
+        WRITTEN.includes(item.kind) &&
+        item.text &&
+        things.every((term) => title.has(term)) &&
+        [...names].every((term) => title.has(term) || side.has(term) || body.has(term)),
+    )
+    .sort((a, b) => share(b) - share(a));
+  if (!first) return undefined;
+  const found = excerptOf(first, terms, corpus);
+  const lines = linesOf(first).filter((line) => !same(line, first.item.title));
+  const text = first.item.kind === "sheet" ? "" : prose(lines);
+  return result(
+    "excerpt",
+    text
+      ? `${quote(titleOf(first.item))} ${text.length > LIMIT ? "starts" : "says"}: ${quote(text, LIMIT)}`
+      : found,
+    [first, ...others.slice(0, 3)],
+    `What is written about ${quote(typed(reading, terms), 80)}`,
+  );
+};
+const same = (line: string, title: string) => stems(line).join(" ") === stems(title).join(" ");
+
 export const excerpt: Answerer = ({ corpus, reading }) => {
   const { period, kind, mentions } = reading;
   // The verbs dropped as filler can still find the right line ("bring", "agree").
@@ -53,6 +97,10 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     ? kind?.kinds
     : undefined;
   if (!terms.length) return undefined;
+  // Nor is one about Ghent answered by a text about Lisbon.
+  const places = reading.said.flatMap(({ word, term }, at) =>
+    at > 0 && /^\p{Lu}\p{Ll}/u.test(word) && terms.includes(term) ? [term] : [],
+  );
   const counted = /\bhow (?:much|many)\b/u.test(reading.full);
   const ranked = corpus.entries
     .filter(
@@ -73,7 +121,8 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
       ({ entry, coverage }) =>
         coverage >= ENOUGH &&
         (entry.item.kind !== "contact" || !!entry.item.text) &&
-        mentions.every(({ stems }) => corpus.relevance(entry, stems).all),
+        mentions.every(({ stems }) => corpus.relevance(entry, stems).all) &&
+        corpus.relevance(entry, places).all,
     )
     .sort((a, b) => b.score * b.coverage ** 2 - a.score * a.coverage ** 2);
   const spoken = ranked.filter(({ entry }) => entry.item.text);

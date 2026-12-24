@@ -14,6 +14,7 @@ import {
 import { personLabel } from "@/apps/chat/lib/text";
 import { type ContactData, ContactGroup, parsePerson } from "@/apps/contacts/lib/model";
 import { encodeContactRef } from "@/apps/contacts/state/data";
+import { folderKey } from "@/apps/mail/lib/client/keys";
 import { mailAddressName } from "@/apps/mail/lib/model/client-support";
 import { mailBodyText } from "@/apps/mail/lib/model/htmlText";
 import { splitQuotedText } from "@/apps/mail/lib/quotes";
@@ -134,25 +135,32 @@ export async function chats(source: PodSource): Promise<PodItem[]> {
   return found;
 }
 
-const SKIPPED_FOLDERS = /\/folders\/system:(?:trash|spam|junk)\.ttl$/;
+/** What Mail calls this folder. An address that Mail would not accept is no folder of its own. */
+function mailFolder(iri: string): string {
+  try {
+    return folderKey(iri);
+  } catch {
+    return "";
+  }
+}
 export const email: ItemReader = ({ url, dataset, modified }, source) => {
   const message = new Message(`${url}#it`, dataset, DataFactory);
   if (!message.types.has("http://schema.org/EmailMessage")) return [];
-  const folders = [...message.folderIris].map(documentOf);
-  if (folders.some((folder) => SKIPPED_FOLDERS.test(folder))) return [];
+  const folders = new Map([...message.folderIris].map((iri) => [mailFolder(iri), iri]));
+  if (folders.has("trash") || folders.has("spam")) return [];
   const { owner } = source;
   // A draft was never sent, so nobody "wrote" it to anyone yet.
-  const draft = folders.some((folder) => folder.endsWith("/folders/system:drafts.ttl"));
-  const sent = folders.some((folder) => folder.endsWith("/folders/system:sent.ttl"));
+  const draft = folders.has("drafts");
+  const sent = folders.has("sent");
   const nameOf = (iri: string) =>
     source.person(mailbox(iri)) ?? mailAddressName(message, iri) ?? schemeless(iri);
   const { body } = mailBodyText(message.body, message.bodyHtml);
   const date = isoOf(message.dateSent ?? message.dateReceived);
   const thread = message.partOfThread;
-  const names = folders.flatMap((folder) => {
+  const names = [...folders].flatMap(([key, folder]) => {
     const dataset = source.dataset(folder);
-    return dataset && !folder.includes("/system:")
-      ? (new Folder(`${folder}#it`, dataset, DataFactory).title ?? [])
+    return dataset && key.startsWith("label:")
+      ? (new Folder(folder, dataset, DataFactory).title ?? [])
       : [];
   });
   return [

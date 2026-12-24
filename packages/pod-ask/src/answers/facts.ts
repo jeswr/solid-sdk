@@ -5,6 +5,7 @@ import { type Corpus, type Entry, fact, type Mention } from "../corpus.js";
 import type { PodFact } from "../items.js";
 import {
   amountOf,
+  appName,
   assignee,
   bookingType,
   capital,
@@ -301,7 +302,7 @@ export const attribute: Answerer = (context) => {
 function statement(
   entry: Entry,
   value: string,
-  { labels, noun }: Attribute,
+  { labels, noun }: Pick<Attribute, "labels" | "noun">,
   corpus: Corpus,
 ): string {
   const title = quote(titleOf(entry.item));
@@ -316,6 +317,48 @@ function statement(
   if (labels[0] === "issued by") return `${title} was issued by ${value}.`;
   return `The ${noun} of ${title} is ${value}.`;
 }
+
+/** "Have I got travel insurance?" is about the thing itself, not about a task to renew it. */
+export const owned: Answerer = ({ corpus, reading, claims }) => {
+  const { full, subject, period, kind } = reading;
+  if (
+    !/^(?:have (?:i|we) (?:still )?got|do (?:i|we) (?:still )?(?:have|own)|have (?:i|we)|is there) (?:an?|any|my|the|some)?\b/u.test(
+      full,
+    ) ||
+    !subject.length ||
+    period ||
+    kind
+  )
+    return undefined;
+  const found = corpus.entries
+    .filter(
+      ({ item, title }) =>
+        fact(item, "expires", "number") &&
+        subject.every((term) => title.has(term)) &&
+        // "Alice's passport" is a passport, and "Flight to Lisbon" is not a Lisbon.
+        title.size <= subject.length + 1,
+    )
+    .sort((a, b) => a.title.size - b.title.size);
+  const [first] = found;
+  if (!first) return undefined;
+  claims.says(/\b(?:got|own|still)\b/gu);
+  const { item } = first;
+  const day = corpus.calendar.read(fact(item, "expires")?.value)?.day;
+  const over = day !== undefined && day < corpus.calendar.today;
+  const until = fact(item, "expires");
+  const title = quote(titleOf(item));
+  const rest = until
+    ? statement(first, written(until, corpus), { labels: ["expires"], noun: "" }, corpus).slice(
+        title.length,
+      )
+    : ".";
+  return result(
+    "fact",
+    `${over ? "" : "Yes. "}${title} is in ${appName(item.app)}${until ? `${over ? ", but it" : ". It"}${rest}` : rest}`,
+    found,
+    `Whether you have ${quote(typed(reading, subject), 80)}`,
+  );
+};
 
 /** The place saved with something, when no person is meant: "the address of The Blue Door". */
 function addressOf(terms: readonly string[], corpus: Corpus, understood: string) {

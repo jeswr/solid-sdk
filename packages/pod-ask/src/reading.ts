@@ -101,8 +101,33 @@ function withoutNames(text: string, mentions: readonly Mention[]): string {
   return result;
 }
 
+/** Words that steer how a question is read, so that a slip in one is put right before that. */
+const STEERING =
+  "today tomorrow yesterday tonight weekend monday tuesday wednesday thursday friday saturday sunday january february september october november december morning afternoon evening flight flights meeting meetings overdue".split(
+    " ",
+  );
+function steered(full: string, question: string, corpus: Corpus): [string, [string, string][]] {
+  const slips: [string, string][] = [];
+  for (const word of new Set(words(full))) {
+    if (word.length < 4 || isStop(word) || STEERING.includes(word) || corpus.knows(stem(word)))
+      continue;
+    // A capital makes it a name.
+    if (new RegExp(`\\S\\s+${word.charAt(0).toUpperCase()}${word.slice(1)}\\b`, "u").test(question))
+      continue;
+    const meant = STEERING.filter((right) => right[0] === word[0] && oneSlip(word, right));
+    if (meant.length === 1) slips.push([word, meant[0] as string]);
+  }
+  return [
+    slips.reduce(
+      (text, [from, to]) => text.replaceAll(new RegExp(`\\b${from}\\b`, "gu"), to),
+      full,
+    ),
+    slips,
+  ];
+}
+
 export function read(question: string, corpus: Corpus): Reading {
-  const full = normalise(question);
+  const [full, slips] = steered(normalise(question), question, corpus);
   const all = corpus.mentions(question);
   const masked = withoutNames(full, all);
   const spokenPast = PAST.test(full) && !/\bhad better\b/u.test(full);
@@ -127,7 +152,7 @@ export function read(question: string, corpus: Corpus): Reading {
     spokenPast ||
     (LAST.test(rest) && !PRESENT.test(rest) && !!found?.word.kinds.some((name) => TIMED.has(name)));
   const names = new Set(mentions.flatMap(({ stems }) => stems));
-  const corrected: [string, string][] = [];
+  const corrected = slips;
   const respelled = new Map<string, string>();
   const terms: string[] = [];
   const said: { word: string; term: string }[] = [];

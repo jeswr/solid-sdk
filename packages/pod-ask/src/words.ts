@@ -34,10 +34,19 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   ],
   [/\b([a-z]+-)ups\b/gu, "$1up"],
   [/\bwen\b/gu, "when"],
+  // How people type these on a phone.
+  [/\btme\b/gu, "time"],
+  [/\b(?:tmrw|tmr|tmw|tmoro|2moro|2morrow)\b/gu, "tomorrow"],
+  [/\b(?:tonite|2nite|2night)\b/gu, "tonight"],
+  [/\b(?:yday|yest)\b/gu, "yesterday"],
+  [/\bwknd\b/gu, "weekend"],
+  [/\bmtg(s?)\b/gu, "meeting$1"],
+  [/\bappt(s?)\b/gu, "appointment$1"],
   [/\bfood shop(?:s|ping)?\b/gu, "groceries"],
   [/\be-mail(s?)\b/gu, "email$1"],
   // One act under several names: a website, shop or map that opens to the public.
   [/\b(?:go|goes|going|went|gone) live\b/gu, "launch"],
+  [/^((?:is|are|was|were) .+?) live(?=(?: yet| already| now)?\W*$)/gu, "$1 launch"],
   [/\bto-?dos?\b/gu, "todo"],
   [/\bget togethers?\b/gu, "meeting"],
   [/\bdate of birth\b/gu, "birthday"],
@@ -139,6 +148,9 @@ const IRREGULAR: Record<string, string> = {
   holidays: "holiday",
   xmas: "christmas",
   cafes: "cafe",
+  gift: "present",
+  electricity: "energy",
+  electric: "energy",
 };
 
 const cache = new Map<string, string>();
@@ -203,6 +215,14 @@ const TURNS = new Set(
   mention mentioned talk talked talking plan plans planned planning made make put use want wants
   like need needs left say said saying told`.split(/\s+/u),
 );
+/** Words that a name or a thing follows: "my umbrella", "in Paris", "do I have insurance". */
+const INTRODUCES = new Set(
+  "a an the my our your his her their this that these those any some no in on at for of from with about by near under over have has had got which what called mention mentions and or".split(
+    " ",
+  ),
+);
+export const introduces = (word: string): boolean => INTRODUCES.has(word);
+
 /** A word that can be passed over without changing the meaning of a question. */
 export const isFiller = (word: string): boolean => isStop(word) && !TURNS.has(word);
 

@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Lists and counts of one kind of thing, whether something is done, and all about a topic. */
 import { longDay, onDay } from "../calendar.js";
-import { type Corpus, type Entry, fact } from "../corpus.js";
+import { type Corpus, type Entry, fact, type Span } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
+import { measured } from "../measures.js";
 import {
   amountOf,
   appName,
@@ -18,7 +19,7 @@ import {
   result,
   titleOf,
 } from "../phrases.js";
-import { stem, stemmed, words } from "../words.js";
+import { stem, stemmed, stems, words } from "../words.js";
 import {
   type Answerer,
   about,
@@ -48,7 +49,7 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   if (!TASK_TALK.test(full) || (reading.kind && reading.kind.one !== "task")) return undefined;
   if (/\bwhen\b|\bwhere\b|\bwhat time\b|\bhow long\b/u.test(full)) return undefined;
   const drop = stemmed(
-    "task todo overdue due chore complet finish outstand open priority high urgent important low medium assign unfinish incomplet deadlin late list suppos job date tick clos",
+    "task todo overdue due chore complet finish outstand open priority high urgent important low medium assign unfinish incomplet deadlin late list supposed job date tick clos",
   );
   const { now, today } = corpus.calendar;
   const notLate = claims.says(/\bnot (?:yet )?(?:overdue|late|past due)\b/gu);
@@ -64,7 +65,9 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
     /\b(?:tasks?|todos?|chores?|due|jobs?|list|deadlines?|supposed|open|assigned|my|make|or|and|(?<=an? |have |by )date)\b/gu,
   );
   claims.period();
-  const undated = claims.says(/\b(?:no|without a?n?) ?(?:due )?(?:date|deadline)s?\b/gu);
+  const undated = claims.says(
+    /\b(?:no|without a?n?|(?:do|does|have) not (?:have|got) (?:an? |any )?) ?(?:due )?(?:date|deadline)s?\b/gu,
+  );
   const withDate =
     !undated && claims.says(/\b(?:have|has|with) an? (?:due )?(?:date|deadline)\b/gu);
   const level = claims.says(/\b(?:high(?:est)? priority|urgent|important|top priority)\b/gu)
@@ -95,8 +98,12 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const subject = forThem ? terms : reading.subject.filter(kept);
   claims.terms(subject);
   if (forThem) claims.terms(mentions.flatMap(({ stems }) => stems));
-  const found = having(corpus, subject, ["task"])
-    .map(({ entry }) => entry)
+  const related = having(corpus, subject, ["task"]).map(({ entry }) => entry);
+  // Tasks of that name or project come before those that only have the words in their notes.
+  const filed = /\bmention/u.test(full)
+    ? []
+    : related.filter(({ title, side }) => subject.every((term) => title.has(term) || side.has(term)));
+  const found = (filed.length ? filed : related)
     .filter((entry) => !!entry.item.done === done)
     .filter((entry) => !forThem || isTheirs(entry) !== notTheirs)
     .filter((entry) => !personal || forThem || !assignee(entry.item, corpus))
@@ -123,7 +130,7 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const kind = level ? `${level}-priority ` : "";
   const understood = `${capital(state)} ${kind}tasks${whose}${topic}${overdue ? ", due before now" : ""}${notLate ? ", not overdue" : ""}${undated ? ", with no date" : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
   if (!found.length) {
-    if (subject.length && !having(corpus, subject, ["task"]).length) return undefined;
+    if (!related.length && subject.length) return undefined;
     return result(
       "not-found",
       overdue
@@ -156,11 +163,14 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
     : overdue
       ? `${capital(amount)}${whose}${topic} ${verb} overdue`
       : `${capital(amount)}${whose}${topic} ${verb} ${period ? `due${during}` : notLate ? "still to do and not overdue" : "still to do"}`;
-  return result(
-    /\bhow many\b/u.test(full) ? "total" : "list",
-    `${whether ? "Not yet. " : ""}${lead}: ${listed(parts, 5)}.`,
-    found,
-    understood,
+  return measured(
+    result(
+      /\bhow many\b/u.test(full) ? "total" : "list",
+      `${whether ? "Not yet. " : ""}${lead}: ${listed(parts, 5)}.`,
+      found,
+      understood,
+    ),
+    { amount: found.length, exact: true },
   );
 };
 
@@ -184,12 +194,27 @@ export const done: Answerer = ({ corpus, reading, claims }) => {
       (word) =>
         !AUXILIARY.has(word) && !["done", "finished", "still", "need", "sorted"].includes(word),
     )
-    .map(stem);
-  if ((terms.length < 2 && !finished) || !terms.length) return undefined;
+    .map((word) => stem(word === "got" ? "get" : word));
+  if (!terms.length) return undefined;
   const last = terms.at(-1);
   const names = new Set(mentions.flatMap(({ stems }) => stems));
   const found = having(corpus, terms, ["task"])
-    .filter(({ score }) => score > 0.85)
+    // Named by its title. One word is only a name when it is the whole of it: "Pack".
+    .filter(
+      ({ entry: { title }, score }) =>
+        score > 0.85 &&
+        terms.some((term) => title.has(term) && !names.has(term)) &&
+        (terms.length > 1 || finished || title.size === 1),
+    )
+    // "Has the map launched?" is not about the cake for the launch, in the project of that map.
+    .filter(({ entry: { item, title } }) => {
+      const project = new Set(stems(item.group ?? ""));
+      return (
+        finished ||
+        terms.includes([...title][0] as string) ||
+        !terms.some((term) => !title.has(term) && project.has(term))
+      );
+    })
     // "Is the open day on Sunday?" is not about a task that has "open day" in it.
     .filter(
       ({ entry: { title } }) =>
@@ -299,9 +324,16 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
   const upcoming = time && !past && !period && !many;
   const before = time && past && !period;
   if (before) claims.says(/\b(?:last|previous|recent|most recent|recently)\b/gu);
+  /** The times that it takes place in the period, and for the past only those that have begun. */
+  const held = ({ spans }: Entry) =>
+    spans.filter(
+      (span) =>
+        (!period || overlaps(span, period)) && (!past || span.start.at <= corpus.calendar.now.at),
+    );
   const found = having(corpus, terms, kind.kinds)
     .map(({ entry }) => entry)
     .filter((entry) => {
+      if (period && time) return held(entry).length > 0;
       if (period)
         return entry.spans.length
           ? entry.spans.some((span) => overlaps(span, period))
@@ -351,21 +383,30 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
     );
   }
   const { today } = corpus.calendar;
-  const parts = unique.map((entry) => {
-    const span = period
-      ? entry.spans.find((candidate) => overlaps(candidate, period))
-      : occurrence(entry, corpus, past);
+  // A stand-up on three days of a week is three meetings.
+  const times = unique
+    .flatMap((entry): { entry: Entry; span?: Span }[] => {
+      const spans = time && period ? held(entry) : [occurrence(entry, corpus, past)];
+      return spans.map((span) => ({ entry, ...(span ? { span } : {}) }));
+    })
+    .sort((a, b) =>
+      time && period ? (a.span as Span).start.at - (b.span as Span).start.at : 0,
+    );
+  const parts = times.map(({ entry, span }) => {
     if (span && time)
       return briefly(entry, span, period?.from !== undefined && period.from === period.to, today);
     return kind.one === "contact" ? clean(entry.item.title, 80) : quote(titleOf(entry.item), 80);
   });
-  const total = amountOf(unique.length, kind.one, kind.many);
+  const total = amountOf(times.length, kind.one, kind.many);
   const lead = `${yes ? "Yes. " : ""}${yes || many || !subject ? "You have " : ""}${yes || many || !subject ? total : capital(total)}${upcoming ? " coming up" : ""}${subject ? (yes || many ? subject : ` ${unique.length === 1 ? "mentions" : "mention"} ${about(reading, topical).replace(/^ about /u, "")}`) : ""}${during(period).replace(/^, /u, " ")}`;
-  return result(
-    many ? "total" : "list",
-    unique.length > 30 && many ? `${lead}.` : `${lead}: ${listed(parts, 5)}.`,
-    unique,
-    understood,
+  return measured(
+    result(
+      many ? "total" : "list",
+      times.length > 30 && many ? `${lead}.` : `${lead}: ${listed(parts, 5)}.`,
+      unique,
+      understood,
+    ),
+    { amount: times.length, exact: true },
   );
 };
 

@@ -373,31 +373,92 @@ export interface PeriodReading {
 
 const CLOCK =
   /\b(?:(at|after|before|from|by|until|till|since|around) )?(?:(\d{1,2})(?:[:.](\d{2}))? ?(am|pm)\b|(\d{1,2}):(\d{2})\b|(noon|midday)\b)/u;
+/** "Before 9 on Wednesday": an hour, because no month or thing follows the number. */
+const HOUR = new RegExp(
+  `\\b(at|after|before|from|by|until|till|since) (\\d{1,2})(?=\\s*(?:[?.!,]|$|(?:on|today|tomorrow|tonight|this|in the|${DAY_WORDS})\\b))`,
+  "u",
+);
+const TIME = "(?:(\\d{1,2})(?:[:.](\\d{2}))? ?(am|pm)?|(noon|midday))";
+/** "From 1pm to 4pm", "between 9 and 11". */
+const HOURS = new RegExp(
+  `(?<![\\d:.])\\b(?:(?:from|between) )?${TIME} ?(?:to|and|until|till|-) ?${TIME}(?![\\w:/])(?! (?:${MONTH_WORDS})\\b)`,
+  "u",
+);
+const minutesOf = (hour: string, minute = "0", half?: string) =>
+  (half ? (Number(hour) % 12) + (half === "pm" ? 12 : 0) : Number(hour)) * 60 + Number(minute);
+/** The minutes of the day that a time can mean: "9" is in the morning or in the evening. */
+function readings(hour = "12", minute = "0", half?: string): number[] {
+  if (Number(hour) > 24 || Number(minute) > 59) return [];
+  if (half === "am" || half === "pm") return [minutesOf(hour, minute, half)];
+  const written = minutesOf(hour, minute);
+  return half || Number(hour) > 12 || hour.startsWith("0") ? [written] : [written, written + 12 * 60];
+}
+/** Nobody asks about four in the morning without saying so. */
+const likely = (hour: string) => (Number(hour) > 0 && Number(hour) < 7 ? "pm" : undefined);
+
+interface Clock {
+  readonly start: number;
+  readonly length: number;
+  readonly word: string;
+  readonly at: number;
+  readonly until?: number;
+}
+/** `sure` is when a number without "am" or a colon can only be an hour. */
+function clockIn(text: string, sure: boolean): Clock | undefined {
+  const range = HOURS.exec(text);
+  if (range) {
+    const [all, one, past, half, noon, two, late, other, midday] = range;
+    const pairs = readings(one, past, half ?? noon).flatMap((at) =>
+      readings(two, late, other ?? midday).flatMap((until) =>
+        until > at ? [{ at, until, odd: Number(at < 7 * 60 || at >= 19 * 60) }] : [],
+      ),
+    );
+    // "9 to 5" is a working day, and "1 to 4" is in the afternoon.
+    const [best] = pairs.sort((a, b) => a.until - a.at - (b.until - b.at) || a.odd - b.odd);
+    if (best && (sure || past || half || noon || late || other || midday))
+      return { start: range.index, length: all.length, word: "from", ...best };
+  }
+  const match = CLOCK.exec(text);
+  if (match) {
+    const [all, word = "at", twelve, past, half, hour, minute, noon] = match;
+    const at = noon ? 12 * 60 : half ? minutesOf(twelve as string, past, half) : minutesOf(hour as string, minute);
+    if (at >= 24 * 60 || Number(past ?? minute ?? 0) > 59 || Number(twelve ?? 0) > 12) return undefined;
+    return { start: match.index, length: all.length, word, at };
+  }
+  const bare = sure ? HOUR.exec(text) : null;
+  if (!bare || Number(bare[2]) > 23) return undefined;
+  const [all, word, hour] = bare as unknown as [string, string, string];
+  return { start: bare.index, length: all.length, word, at: minutesOf(hour, "0", likely(hour)) };
+}
 /** A time of day limits a single day, and means today when no day is named. */
 function atTime(text: string, today: string, found: PeriodReading): PeriodReading {
-  const match = CLOCK.exec(text);
-  if (!match || (found.period && found.period.from !== found.period.to)) return found;
-  const [all, word = "at", twelve, past = "00", half, hour, minute = "00", noon] = match;
-  const hours = noon ? 12 : half ? (Number(twelve) % 12) + (half === "pm" ? 12 : 0) : Number(hour);
-  const minutes = Number(half ? past : minute);
-  if (hours > 23 || minutes > 59 || Number(twelve) > 12) return found;
+  if (found.period && found.period.from !== found.period.to) return found;
+  const match = clockIn(text, !!found.period || /\b(?:free|busy|available)\b/u.test(text));
+  if (!match) return found;
+  const { start, length, word, at, until } = match;
   const clock = (total: number) =>
     `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
-  const at = hours * 60 + minutes;
   const day = found.period?.from ?? today;
   const label = found.period?.label ?? `today, ${longDay(today, today)}`;
   const early = /^(?:before|by|until|till)$/u.test(word);
   const late = /^(?:after|from|since)$/u.test(word);
+  const said = until === undefined ? clock(at) : `${clock(at)} to ${clock(until % (24 * 60))}`;
   return {
     period: {
       from: day,
       to: day,
       fromTime: early ? "00:00" : clock(at),
-      toTime: early ? clock(Math.max(at - 1, 0)) : late ? "23:59" : clock(at),
-      label: `${label}, ${early || late ? word : "at"} ${clock(at)}`,
+      toTime: early
+        ? clock(Math.max(at - 1, 0))
+        : until !== undefined
+          ? clock(until - 1)
+          : late
+            ? "23:59"
+            : clock(at),
+      label: `${label}, ${early || late ? word : "at"} ${said}`,
     },
-    rest: found.rest.replace(all, " ").replace(/\s+/gu, " ").trim(),
-    taken: [...found.taken, [match.index, match.index + all.length]],
+    rest: found.rest.replace(text.slice(start, start + length), " ").replace(/\s+/gu, " ").trim(),
+    taken: [...found.taken, [start, start + length]],
   };
 }
 

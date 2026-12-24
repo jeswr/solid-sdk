@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { type PodDocument, podItems } from "../../src/apps/ask/lib/items";
 import { duration } from "../../src/apps/ask/lib/items/writing";
 import { buildRoomV2, memberContainer } from "../../src/apps/chat/lib/model";
+import { folderIriFromKey } from "../../src/apps/mail/lib/client/keys";
 
 const ROOT = "https://alice.pod.example/";
 const ALICE = `${ROOT}profile/card#me`;
@@ -451,14 +452,35 @@ describe("email", () => {
       modified: "2026-12-22T00:00:00.000Z",
     });
   });
-  it("leaves out rubbish and spam, and says when an email was never sent", async () => {
-    expect(await read(mail(`; schema:headline "Win"; ${folder("system:spam")}`))).toEqual([]);
-    const draft = await one(mail(`; schema:headline "Later"; ${folder("system:drafts")}`));
+  const filed = (key: string) =>
+    `sioc:has_container <${folderIriFromKey(`${ROOT}mail/alice/`, key)}>`;
+  // As Mail writes them now, and as it wrote them before the colon was encoded.
+  it.each([
+    ["encoded", filed],
+    ["literal", (key: string) => folder(`system:${key}`)],
+  ])("leaves out spam and the bin, and says when an email was never sent (%s)", async (_, at) => {
+    expect(at("spam")).toContain(at === filed ? "system%3Aspam.ttl#it" : "system:spam.ttl#it");
+    for (const key of ["spam", "trash"])
+      expect(await read(mail(`; schema:headline "Win"; ${at(key)}`))).toEqual([]);
+    const draft = await one(
+      mail(
+        `; schema:headline "Later"; schema:dateSent "2026-12-21T08:00:00Z"^^xsd:dateTime; ${at("drafts")}`,
+      ),
+    );
     expect(facts(draft)).toEqual({ status: "draft" });
     expect(draft).not.toHaveProperty("from");
-    const sent = await one(mail(`; schema:headline "Done"; ${folder("system:sent")}`));
+    expect(draft).not.toHaveProperty("date");
+    const sent = await one(mail(`; schema:headline "Done"; ${at("sent")}`));
     expect(sent.from).toBe("Alice Wilder");
     expect(sent.facts).toBeUndefined();
+  });
+  it("does not name a system folder as if the owner had made it", async () => {
+    const found = await one(
+      mail(`; schema:headline "Hi"; ${filed("inbox")}, <../folders/nested/%20.ttl#it>`),
+      rdf("mail/alice/folders/system%3Ainbox.ttl", `<#it> a schema:Collection; dct:title "Inbox".`),
+    );
+    expect(found).not.toHaveProperty("group");
+    expect(facts(found)).toEqual({ status: "unread" });
   });
   it("keeps the whole text when the quoted part cannot be told apart", async () => {
     const found = await one(mail('; schema:headline "Odd"; schema:text "Tea\\u0000 at four"'));

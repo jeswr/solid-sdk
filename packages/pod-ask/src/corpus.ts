@@ -19,6 +19,8 @@ export interface Entry {
   /** Group, place, people and facts: what someone would file or describe it by. */
   readonly side: ReadonlySet<string>;
   readonly body: ReadonlyMap<string, number>;
+  /** The names of its fields, such as "labels". They say nothing about this item. */
+  readonly fields: ReadonlySet<string>;
   readonly length: number;
   readonly spans: readonly Span[];
   readonly due?: Moment;
@@ -47,6 +49,9 @@ export interface Relevance {
 export function fact(item: PodItem, ...labels: string[]): PodFact | undefined {
   return item.facts?.find(({ label }) => labels.includes(label.toLowerCase()));
 }
+/** An email that is being written: it was never sent, and nobody has it. */
+export const isDraft = ({ item }: Entry): boolean =>
+  item.kind === "email" && fact(item, "status")?.value.toLowerCase() === "draft";
 /** Words that can follow a name without being a part of it. */
 const NOT_NAMES = new Set(
   `email emails phone number address birthday message messages text texts call calls mail task tasks
@@ -60,6 +65,7 @@ export class Corpus {
   readonly entries: readonly Entry[];
   readonly people: readonly Person[];
   readonly #frequency: Map<string, number>;
+  readonly #fields: Set<string>;
   readonly #averageLength: number;
   readonly #byItem: ReadonlyMap<PodItem, Entry>;
 
@@ -74,6 +80,7 @@ export class Corpus {
       this.entries = known.entries;
       this.people = known.people;
       this.#frequency = known.#frequency;
+      this.#fields = known.#fields;
       this.#averageLength = known.#averageLength;
       this.#byItem = known.#byItem;
       return;
@@ -87,6 +94,7 @@ export class Corpus {
     for (const { title, side, body } of this.entries)
       for (const term of new Set([...title, ...side, ...body.keys()]))
         this.#frequency.set(term, (this.#frequency.get(term) ?? 0) + 1);
+    this.#fields = new Set(this.entries.flatMap(({ fields }) => [...fields]));
     this.people = this.#names();
     this.#byItem = new Map(this.entries.map((entry) => [entry.item, entry]));
   }
@@ -122,14 +130,13 @@ export class Corpus {
           item.location,
           item.from,
           ...(item.people ?? []),
-          ...(item.facts ?? []).flatMap(({ kind, label, value }) =>
-            kind === "date" ? [label] : [label, value],
-          ),
+          ...(item.facts ?? []).flatMap(({ kind, value }) => (kind === "date" ? [] : [value])),
         ]
           .filter(Boolean)
           .join(" . "),
       ),
     );
+    const fields = new Set(stems((item.facts ?? []).map(({ label }) => label).join(" . ")));
     // The way home: the same kind of journey, the other way round, after the way out.
     const from = fact(item, "from")?.value;
     const to = fact(item, "to")?.value;
@@ -148,7 +155,7 @@ export class Corpus {
       for (const word of ["return", "home", "back"]) side.add(stem(word));
     const body = new Map<string, number>();
     const text = (item.text ?? "").slice(0, MAX_TEXT);
-    let length = title.size + side.size;
+    let length = title.size + new Set([...side, ...fields]).size;
     for (const term of stems(text)) {
       body.set(term, (body.get(term) ?? 0) + 1);
       length++;
@@ -180,6 +187,7 @@ export class Corpus {
       title,
       side,
       body,
+      fields,
       length,
       spans: spans.sort((a, b) => a.start.at - b.start.at),
       ...(due ? { due } : {}),
@@ -301,7 +309,7 @@ export class Corpus {
     return stems(text);
   }
   knows(term: string): boolean {
-    return this.#frequency.has(term);
+    return this.#frequency.has(term) || this.#fields.has(term);
   }
   get vocabulary(): Iterable<string> {
     return this.#frequency.keys();
@@ -355,6 +363,7 @@ export function passages(text: string): string[] {
     .flatMap((line) =>
       line.length > 220 ? [...sentences.segment(line)].map(({ segment }) => segment) : [line],
     )
-    .map((line) => line.replace(/\s+/gu, " ").trim())
+    // Bold text in a document is written with stars around it.
+    .map((line) => line.replace(/\*\*(\S[^*]*)\*\*/gu, "$1").replace(/\s+/gu, " ").trim())
     .filter((line) => /[\p{L}\p{N}]/u.test(line));
 }

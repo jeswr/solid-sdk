@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Who wrote what: chats, email and what was agreed with someone. */
-import { type Corpus, type Entry, fact, type Mention } from "../corpus.js";
+import { type Corpus, type Entry, fact, isDraft, type Mention } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
+import { measured } from "../measures.js";
 import { amountOf, capital, clean, join, listed, quote, result, titleOf } from "../phrases.js";
 import { stem, stemmed } from "../words.js";
 import { type Answerer, about, type Context, during, inPeriod } from "./common.js";
-import { wrote } from "./passage.js";
+import { bestPassage, wrote } from "./passage.js";
 
 const SAID =
   /\b(?:say|said|saying|tell|told|ask|asks|asked|mention|mentioned|write|wrote|written|message|messaged|messages|text|texted|email|emailed|emails|answer|answered|hear|heard|suggest|suggested|think|thought|want|wants|wanted|agree|agreed|discuss|discussed|talk|talked|chat|chats|sent|send)\b/gu;
@@ -56,7 +57,8 @@ export const messages: Answerer = (context) => {
   const talk = claims.says(SAID) || full.search(REPLY) >= 0;
   // "Anything from Dana?" is about what she sent.
   const anything = !kind && /\b(?:anything|something) from\b/u.test(full);
-  if (!(byKind || whoWrote || anything || (mentions.length && talk))) return undefined;
+  const drafts = claims.says(/\bdrafts\b|\bunsent\b/gu);
+  if (!(byKind || drafts || whoWrote || anything || (mentions.length && talk))) return undefined;
   if (/\bwhen (?:is|are|do|does|will)\b/u.test(full)) return undefined;
   const counting = /\bhow many\b/u.test(full);
   if (counting && !byKind) return undefined;
@@ -91,22 +93,28 @@ export const messages: Answerer = (context) => {
     claims.says(/\b(?:agree|agreed|discuss|discussed|talk|talked|chat|decided?|between)\b/gu) ||
     (mentions.length > 0 && claims.says(/\bwith\b/gu));
   const drop = stemmed(
-    "message messag chat email text answer hear heard suggest think thought agree discuss agreed send unread latest told read receiv open anyth contact",
+    "message messag chat email text answer hear heard suggest think thought agree discuss agreed send unread latest told read receiv open anyth contact draft unsent",
   );
   // Whether a message is a reply to another one is not known.
   const replied = /^(?:did|have|has|had)\b.*\brepl(?:y|ied)\b|\bwho\b.*\brepl(?:y|ied)\b/u.test(
     full,
   );
   let terms = [
-    ...reading.terms.filter((term) => !drop.has(term) && term !== "reply"),
-    ...topics.flatMap(({ stems }) => stems),
+    ...new Set([
+      ...reading.terms.filter((term) => !drop.has(term) && term !== "reply"),
+      ...topics.flatMap(({ stems }) => stems),
+    ]),
   ];
   const isOne = (name: string | undefined, of: readonly Mention[]) => {
     const person = name ? corpus.person(name)?.tokens.join(" ") : undefined;
     return of.some(({ people }) => people.some(({ tokens }) => tokens.join(" ") === person));
   };
   const from = () =>
-    corpus.entries.filter(({ item, date }) => {
+    corpus.entries.filter((entry) => {
+      const { item, date } = entry;
+      // What was never sent is not one of anybody's emails.
+      if (isDraft(entry) !== drafts) return false;
+      if (drafts) return !mentions.length || (item.people ?? []).some((name) => isOne(name, mentions));
       if (
         !kinds.includes(item.kind) ||
         (unread && item.kind !== "email") ||
@@ -149,14 +157,35 @@ export const messages: Answerer = (context) => {
   const by = join(senders.map(nameOf));
   const to = join(recipients.map(nameOf));
   const person = mutual ? join([...senders, ...recipients].map(nameOf)) : mine ? to : by;
-  const party = mutual
+  const party = drafts
+    ? mentions.length
+      ? ` to ${join(mentions.map(nameOf))}`
+      : ""
+    : mutual
     ? person && ` between you and ${person}`
     : `${mine ? " from you" : by ? ` from ${by}` : incoming ? " to you" : ""}${to ? ` to ${to}` : ""}`;
-  const noun = unread || (kinds.length === 1 && kinds[0] === "email") ? "email" : "message";
+  const noun = drafts ? "draft" : unread || (kinds.length === 1 && kinds[0] === "email") ? "email" : "message";
   const subject = about(reading, terms);
   const when = during(period).replace(/^, /u, " ");
   const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${party}${subject}${during(period)}`;
   if (!matches.length) {
+    // "Have I sent the slides to Bram?" when the email with them is still a draft.
+    const waiting =
+      mine && !drafts && kinds.includes("email")
+        ? matching(corpus.entries.filter(isDraft)).find(
+            ({ entry: { item } }) =>
+              !recipients.length || (item.people ?? []).some((name) => isOne(name, recipients)),
+          )?.entry
+        : undefined;
+    if (waiting) {
+      const words = bestPassage(waiting, terms, corpus);
+      return result(
+        "fact",
+        `Your pod has no ${noun}${party}${subject}${when}. Your draft ${quote(titleOf(waiting.item), 100)} has not been sent${words ? `. It says: ${quote(words, 320)}` : "."}`,
+        [waiting],
+        understood,
+      );
+    }
     // Someone may have been asked about in words the messages do not use: leave that to the text.
     if (terms.length && !byKind && terms.every((term) => corpus.knows(term))) return undefined;
     if (!mentions.length && terms.length) return undefined;
@@ -210,13 +239,17 @@ export const messages: Answerer = (context) => {
       );
   }
   const [first] = shown as [Entry];
-  if (/\b(?:last|latest|newest|most recent)\b/u.test(full) || (all.length === 1 && !counting))
+  if (
+    !drafts &&
+    (/\b(?:last|latest|newest|most recent)\b/u.test(full) || (all.length === 1 && !counting))
+  )
     return result("fact", wrote(first, asked, corpus), [first], understood);
-  if (byKind || counting || !mentions.length) {
+  if (byKind || drafts || counting || !mentions.length) {
     const names = shown
       .slice(0, 3)
       .map((entry) => summary(entry, corpus, !by || senders.length > 1 || mine || mutual));
-    const lead = unread
+    const lead =
+      unread || drafts
       ? "You have"
       : mutual && person
         ? `You and ${person} have`
@@ -227,12 +260,12 @@ export const messages: Answerer = (context) => {
             : incoming
               ? "You received"
               : "Your pod has";
-    return result(
+    return measured(result(
       counting ? "total" : "list",
-      `${lead} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${unread && by ? ` from ${by}` : ""}${to && !mutual ? ` to ${to}` : ""}${subject}${when}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
+      `${lead} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${unread && by ? ` from ${by}` : ""}${drafts ? party : to && !mutual ? ` to ${to}` : ""}${subject}${when}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
       all,
       understood,
-    );
+    ), { amount: all.length, exact: true });
   }
   // The latest of each person who was asked about, or the latest two of the only one.
   const each = senders.flatMap(

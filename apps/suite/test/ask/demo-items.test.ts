@@ -87,6 +87,13 @@ it.each([
   ["What is my bank balance?", "£1,406.45"],
   ["How much is left in my groceries budget?", "£100.86"],
   ["Where did we stay in Ghent?", "Canal House Rooms"],
+  // An email to Bram is still a draft in this story.
+  ["How many emails did I send Bram?", "You sent two emails to Bram Kerst"],
+  ["What was the last email I sent?", "Sync service: one question"],
+  ["Have I sent the slides to Bram?", "Your draft “Re: Harbour Map"],
+  ["What books was I going to look for?", "The Clockwork Orchard"],
+  ["How do I fix the boiler?", "look at the dial first"],
+  ["What time can we check in?", "is at 15:00 on Friday 8 January"],
 ])("answers “%s” from it", (question, part) => {
   expect(ask(question).text).toContain(part);
 });
