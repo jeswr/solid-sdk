@@ -336,9 +336,17 @@ describe("permission copy and navigation", () => {
         { ...resource, inherited: true, inheritedFrom: root },
         { ...resource, inherited: true, url: `${root}My%20Photos/` },
         { ...resource, inherited: true, inheritedFrom: `${root}bad%ZZ/` },
+        // Only an invisible character: the address says more than an empty name.
+        { ...resource, inherited: true, inheritedFrom: `${root}%E2%80%8B/` },
       ],
     };
-    expect(parentNames(inherited)).toEqual(["Work", "your pod", "My Photos", "bad%ZZ"]);
+    expect(parentNames(inherited)).toEqual([
+      "Work",
+      "your pod",
+      "My Photos",
+      "bad%ZZ",
+      "%E2%80%8B",
+    ]);
   });
   it("names the folder a scoped line covers", () => {
     expect(folderScopeLabel(line, root)).toBeUndefined();

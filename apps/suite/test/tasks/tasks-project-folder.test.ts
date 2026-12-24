@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
 import { ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
-import type { StoredProject, StoredTask, TaskStore } from "../../src/apps/tasks/lib/model/store";
+import {
+  type StoredProject,
+  type StoredTask,
+  TaskStore,
+} from "../../src/apps/tasks/lib/model/store";
 import { TasksSharingAdapter } from "../../src/apps/tasks/lib/share/adapter";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { now, Pod, storage, webId } from "./pod";
@@ -271,5 +275,22 @@ describe("a project whose tracker names another task folder", () => {
     });
     await expect(store.bootstrapInbox()).rejects.toThrow();
     expect(pod.files.has(own)).toBe(true);
+  });
+
+  it("is left out of a plain listing, and only the app's own projects can be repaired", async () => {
+    const { pod, store, project, other } = await setup(TaskStore);
+    await repoint(pod, project.url, elsewhere);
+    const listed = (await store.listProjects()).map(({ url }) => url);
+    expect(listed).toContain(other.url);
+    expect(listed).not.toContain(project.url);
+    expect(store.canRepairProjectFolder(project.url)).toBe(true);
+    expect(store.canRepairProjectFolder(`${own}tracker.ttl`)).toBe(false);
+  });
+
+  it("is not rewritten when its folder is already right", async () => {
+    const { pod, store, project } = await setup();
+    pod.requests.length = 0;
+    expect((await store.repairProjectFolder(project.url)).url).toBe(project.url);
+    expect(pod.mutations()).toEqual([]);
   });
 });
