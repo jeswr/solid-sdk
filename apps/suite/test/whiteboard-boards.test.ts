@@ -285,18 +285,18 @@ describe("two people's changes to one board", () => {
     expect(ids(mergeScenes(base, deleted, without(base, "a")))).toEqual(["b", "c"]);
   });
   it("keeps both changes to one shape, and mine where they are the same change", () => {
-    const mine = change(base, "a", { x: 10, strokeColor: "#e03131" });
-    const theirs = change(base, "a", { x: 99, y: 99, backgroundColor: "#ffc9c9" });
+    const mine = change(base, "a", { x: 10, strokeColor: "red" });
+    const theirs = change(base, "a", { x: 99, y: 99, backgroundColor: "pink" });
     const merged = one(mergeScenes(base, mine, theirs), "a");
     expect(merged).toMatchObject({
       x: 10,
       y: 0,
-      strokeColor: "#e03131",
-      backgroundColor: "#ffc9c9",
+      strokeColor: "red",
+      backgroundColor: "pink",
     });
     expect(merged.version).toBeGreaterThan(one(theirs, "a").version);
     // Only its colour changed here, so it goes where they put it.
-    const coloured = change(base, "a", { strokeColor: "#e03131" });
+    const coloured = change(base, "a", { strokeColor: "red" });
     expect(one(mergeScenes(base, coloured, theirs), "a")).toMatchObject({ x: 99, y: 99 });
   });
   it("keeps the newer of a shape both hold that was not there before", () => {
@@ -338,7 +338,7 @@ describe("two people's changes to one board", () => {
         ],
       }),
     );
-    const mine = change(start, "k", { strokeColor: "#e03131" });
+    const mine = change(start, "k", { strokeColor: "red" });
     expect(one(mergeScenes(start, mine, without(start, "a")), "k")).toMatchObject({
       frameId: "s",
       containerId: null,
@@ -380,13 +380,13 @@ describe("two people's changes to one board", () => {
       ...base,
       appState: viewBackgroundColor ? { viewBackgroundColor } : {},
     });
-    expect(mergeScenes(paint("#ffffff"), paint("#ffffff"), paint("#000000")).appState).toEqual({
-      viewBackgroundColor: "#000000",
+    expect(mergeScenes(paint("white"), paint("white"), paint("black")).appState).toEqual({
+      viewBackgroundColor: "black",
     });
-    expect(mergeScenes(paint("#ffffff"), paint("#111111"), paint("#000000")).appState).toEqual({
-      viewBackgroundColor: "#111111",
+    expect(mergeScenes(paint("white"), paint("navy"), paint("black")).appState).toEqual({
+      viewBackgroundColor: "navy",
     });
-    expect(mergeScenes(paint("#ffffff"), paint("#ffffff"), paint()).appState).toEqual({});
+    expect(mergeScenes(paint("white"), paint("white"), paint()).appState).toEqual({});
   });
 });
 

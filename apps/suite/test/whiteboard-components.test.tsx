@@ -643,7 +643,7 @@ it("unregisters an unmounted editor after its teardown flush settles", async () 
   driver.render(BoardEditor, props);
   const gate = Promise.withResolvers<Board>();
   repo.save.mockReturnValueOnce(gate.promise);
-  writer?.update({ ...emptyScene(), appState: { viewBackgroundColor: "#ffffff" } });
+  writer?.update({ ...emptyScene(), appState: { viewBackgroundColor: "white" } });
   driver.unmount();
   expect(unregister).not.toHaveBeenCalled();
   gate.resolve({ ...board, etag: '"saved"' });
