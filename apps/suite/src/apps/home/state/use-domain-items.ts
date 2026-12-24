@@ -8,6 +8,7 @@ import type { TypedViewData } from "@jeswr/suite-ui";
 import type { DatasetCore } from "@rdfjs/types";
 import { Store } from "n3";
 import { useEffect, useSyncExternalStore } from "react";
+import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { typedViewData } from "../../../components/typed-view-data";
 import type { PodSession } from "../../../lib/session/pod-session";
 import {
@@ -28,6 +29,7 @@ import {
   type RegisteredLocation,
   readTypeIndexes,
 } from "../lib/model/type-index";
+import { demoStorageUsage } from "./demo-usage";
 import { cardView } from "./presentation";
 import { onStorageChange, REVALIDATE_MS } from "./storage-changes";
 import { storageUsage } from "./storage-usage";
@@ -224,11 +226,16 @@ function createDomainStore(session: HomeSession) {
         });
         // Usage is a separate, complete walk; it runs alongside discovery.
         // A newer refresh counts afresh, so this count stops asking.
-        const usage = storageUsage(
-          (input, init) =>
-            current === round ? fetch(input, init) : Promise.reject(new Error("Superseded")),
-          session.storageUrl,
-        );
+        const walk = () =>
+          storageUsage(
+            (input, init) =>
+              current === round ? fetch(input, init) : Promise.reject(new Error("Superseded")),
+            session.storageUrl,
+          );
+        const usage =
+          session.mode === "demo" && isDemoAddress(session.storageUrl)
+            ? demoStorageUsage().then((used) => used ?? walk())
+            : walk();
         // Independent budgets keep a large domain from starving every other domain.
         const scanned = [...DOMAINS, UNCATEGORISED];
         const documentCache: NonNullable<DiscoveryOptions["documentCache"]> = new Map();

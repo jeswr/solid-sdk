@@ -104,17 +104,10 @@ export function HomePod({
                   Retry
                 </Button>
               </>
+            ) : used === undefined ? (
+              <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
             ) : (
-              <>
-                {used === undefined ? (
-                  <p>{measuring ? "Checking storage usage…" : "Storage usage unavailable"}</p>
-                ) : (
-                  <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
-                )}
-                {used !== undefined && quota === undefined ? (
-                  <p className="hm-muted">Your storage doesn't report a limit</p>
-                ) : null}
-              </>
+              <PodMeter used={used} {...(quota === undefined ? {} : { quota })} />
             )}
           </div>
           <div className="hm-access">

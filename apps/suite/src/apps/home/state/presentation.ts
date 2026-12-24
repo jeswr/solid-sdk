@@ -4,7 +4,7 @@ import { type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import { encodeRef } from "../../../lib/refs";
 import { type DomainItem, nameFromUrl, sortItems } from "../lib/model/discovery";
-import type { DataCategory } from "../lib/model/domains";
+import type { DataCategory, HomeApp } from "../lib/model/domains";
 import { CONNECTORS, connectorForUrl, provenanceOf } from "../lib/model/provenance";
 import { httpUrl, inStorage, primarySubject, subjectOf } from "../lib/model/rdf";
 import { protectedDocument } from "./protected-document";
@@ -31,13 +31,22 @@ export function serializeTypes(value: readonly string[], domain: DataCategory): 
   return selected.length === domain.dataTypes.length ? null : selected.join(",");
 }
 
-export const APP_LINKS = {
+export const APP_LINKS: Readonly<Record<HomeApp, { label: string; href: string }>> = {
   drive: { label: "Drive", href: "/drive" },
   docs: { label: "Docs", href: "/docs" },
+  sheets: { label: "Sheets", href: "/sheets" },
+  slides: { label: "Slides", href: "/slides" },
+  whiteboard: { label: "Whiteboard", href: "/whiteboard" },
+  publish: { label: "Publish", href: "/publish" },
+  journal: { label: "Journal", href: "/journal" },
   recipes: { label: "Recipes", href: "/recipes" },
   tasks: { label: "Tasks", href: "/tasks" },
   calendar: { label: "Calendar", href: "/calendar" },
-} as const;
+  media: { label: "Media", href: "/media" },
+  places: { label: "Places", href: "/places" },
+  trips: { label: "Trips", href: "/trips" },
+  wallet: { label: "Wallet", href: "/wallet" },
+};
 
 export function sectionsFor(
   domain: DataCategory,
@@ -174,6 +183,11 @@ export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
       .map((property) => ({
         ...property,
         values: property.values.filter((value) => value !== "Linked item"),
+      }))
+      // The heading already says it.
+      .map((property) => ({
+        ...property,
+        values: property.values.filter((value) => value.trim() !== itemTitle(item).trim()),
       }))
       .filter((property) => property.values.length)
       .slice(0, 3),

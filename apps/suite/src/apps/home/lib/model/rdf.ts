@@ -41,9 +41,15 @@ export class HomeSubject extends TermWrapper {
       `${NS.FOAF}name`,
       `${NS.RDFS}label`,
       `${NS.CAL}summary`,
+      `${NS.SCHEMA}headline`,
     ]
       .flatMap((predicate) => this.texts(predicate))
       .find((name) => name.trim().length > 0);
+  }
+  get created(): string | undefined {
+    return [`${NS.SCHEMA}dateCreated`, `${NS.DCT}created`]
+      .flatMap((predicate) => this.texts(predicate))
+      .find((date) => Number.isFinite(Date.parse(date)));
   }
   get sourceUrls(): string[] {
     return this.iris(`${NS.SCHEMA}url`);

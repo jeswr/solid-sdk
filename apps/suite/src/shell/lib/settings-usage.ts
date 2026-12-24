@@ -31,6 +31,22 @@ export function largestItems(root: string) {
   return { items, add };
 }
 
+/** The folders a file is in, such as "money › transactions", or "" at the top of the storage. */
+export function folderTrail(url: string, root: string): string {
+  return url
+    .slice(root.length)
+    .split("/")
+    .slice(0, -1)
+    .map((name) => {
+      try {
+        return decodeURIComponent(name);
+      } catch {
+        return name;
+      }
+    })
+    .join(" › ");
+}
+
 /** The demo pod is measured from its saved copy. Samples shipped with the app use no storage. */
 export function demoUsage(
   resources: Parameters<typeof sampleUrls>[0],

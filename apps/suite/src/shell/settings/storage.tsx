@@ -12,6 +12,7 @@ import { getDemoPod } from "../../lib/demo-pod/browser";
 import { capabilityRows } from "../lib/settings-capabilities";
 import {
   demoUsage,
+  folderTrail,
   type LargestItem,
   largestItems,
   measureUsage,
@@ -141,8 +142,11 @@ export function StorageSettings() {
             <ol>
               {usage.largest.map(({ url, size }) => (
                 <li key={url} style={{ overflowWrap: "anywhere" }}>
-                  <Link href={hrefFor({ url, kind: "file" })}>{nameOf(url)}</Link> ·{" "}
-                  {formatBytes(size)}
+                  <Link href={hrefFor({ url, kind: "file" })}>{nameOf(url)}</Link>{" "}
+                  {active && folderTrail(url, active.storageUrl)
+                    ? `in ${folderTrail(url, active.storageUrl)} `
+                    : ""}
+                  · {formatBytes(size)}
                 </li>
               ))}
             </ol>

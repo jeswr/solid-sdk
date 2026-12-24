@@ -11,7 +11,7 @@ import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
 import { classificationForType, classifySubject } from "../../lib/model/classify";
-import { type DomainItem, nameFromUrl } from "../../lib/model/discovery";
+import { type DomainItem, nameFromUrl, recordTitle } from "../../lib/model/discovery";
 import {
   inStorage,
   JSON_LD_MAX_BYTES,
@@ -94,14 +94,17 @@ export async function readItem(
       : primarySubject(dataset, target);
   if (!node || ![...dataset].some((quad) => quad.subject.equals(TermAs.term(node))))
     throw new ItemReadError(404);
+  const classification = binary
+    ? classificationForType("files")
+    : classifySubject(node, session.webId);
   return {
     item: {
-      ...(binary ? classificationForType("files") : classifySubject(node, session.webId)),
+      ...classification,
       url: target,
       subject: TermAs.term(node),
       dataset,
       etag: response.headers.get("etag"),
-      title: node.name ?? nameFromUrl(target),
+      title: recordTitle(node, classification, target),
       containerUrl: new URL(".", target).href,
       ...(node.modified ? { modified: node.modified } : {}),
     },

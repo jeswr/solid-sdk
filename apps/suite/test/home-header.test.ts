@@ -20,7 +20,6 @@ describe("Home header access seam", () => {
     expect(html).toContain("Couldn&#x27;t check who has access.");
     expect(html).not.toContain("Checking who has access");
     expect(html).toContain("Storage usage unavailable");
-    expect(html).not.toContain("Your storage doesn&#x27;t report a limit");
   });
   it("uses interim copy while access counts are unavailable", () => {
     const html = render();
@@ -28,7 +27,8 @@ describe("Home header access seam", () => {
     expect(html).toContain("Checking who has access…");
     expect(html).toContain('href="/permissions"');
     expect(html).toContain("No changes yet");
-    expect(html).toContain("Your storage doesn&#x27;t report a limit");
+    // The meter says once that no limit is reported.
+    expect(html.match(/limit/g)).toHaveLength(1);
   });
   it("pluralises app, person and public-item counts", () => {
     const single = render({ access: { apps: 1, people: 1, publicItems: 1 } });

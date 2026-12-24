@@ -90,7 +90,18 @@ describe("Home presentation", () => {
     expect(firstName("  ")).toBe("");
   });
   it("parses and serializes URL filters in taxonomy order, preserving an empty selection", () => {
-    expect(parseTypes(null, documents)).toEqual(["files", "docs", "notes", "bookmarks", "recipes"]);
+    expect(parseTypes(null, documents)).toEqual([
+      "files",
+      "docs",
+      "spreadsheets",
+      "presentations",
+      "whiteboards",
+      "notes",
+      "bookmarks",
+      "recipes",
+      "journal",
+      "websites",
+    ]);
     expect(parseTypes("notes,docs,docs,unknown", documents)).toEqual(["docs", "notes"]);
     expect(parseTypes("", documents)).toEqual([]);
     expect(serializeTypes(["notes", "docs", "unknown"], documents)).toBe("docs,notes");

@@ -54,8 +54,8 @@ it("discovers the Home acceptance fixtures through the actual demo pod", async (
     expect.arrayContaining(["Contacts", "Pax Orchard", "Tess Harbor"]),
   );
   expect(inDomain("socials")).toHaveLength(3);
-  // Every event from the two registered calendars (3 work, 9 personal).
-  expect(inDomain("calendar")).toHaveLength(12);
+  // The two registered calendars and every event in them (3 work, 9 personal).
+  expect(inDomain("calendar")).toHaveLength(14);
   expect(inDomain("calendar").every((item) => item.dataType?.id === "agenda")).toBe(true);
   expect(inDomain("mobility")).toEqual([]);
 });

@@ -65,8 +65,10 @@ export function classifySubject(subject: HomeSubject, webId?: string): Classific
   ) {
     return classificationForType("personality-test");
   }
+  const inWallet = subject.objects("https://jeswr.org/ns/wallet#itemKind").length > 0;
   for (const type of types) {
     if (type === `${NS.SCHEMA}CreativeWork`) continue;
+    if (type === `${NS.SCHEMA}DigitalDocument` && !inWallet) continue;
     const classification = classificationForClass(type);
     if (classification.dataType) return classification;
   }

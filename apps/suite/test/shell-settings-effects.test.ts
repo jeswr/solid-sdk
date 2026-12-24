@@ -18,6 +18,7 @@ import {
 } from "../src/shell/lib/settings-preferences";
 import {
   demoUsage,
+  folderTrail,
   measureUsage,
   type UsageMeasurement,
   type UsageStorage,
@@ -334,4 +335,11 @@ describe("recent searches sign-out cleanup", () => {
     clearRecentSearches(all);
     expect([...all.entries]).toEqual(["suite.recentSearches.v10", "suite.recent.v1.a"]);
   });
+});
+
+it("says which folders a file is in", () => {
+  const root = "https://pod.example/alice/";
+  expect(folderTrail(`${root}notes.md`, root)).toBe("");
+  expect(folderTrail(`${root}money/transactions/2026-08.ttl`, root)).toBe("money › transactions");
+  expect(folderTrail(`${root}My%20files/100%/a.txt`, root)).toBe("My files › 100%");
 });

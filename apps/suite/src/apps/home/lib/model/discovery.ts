@@ -8,10 +8,11 @@ import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
+import { formatDay } from "@/lib/dates";
 import { classificationForType, classifySubject, hasProfileContactDetails } from "./classify";
 import { DiscoveryBudget, type DiscoveryBudgetOptions } from "./discovery-budget";
 import { type Classification, type DataCategory, DOMAINS, UNCATEGORISED } from "./domains";
-import { httpUrl, inStorage, isHidden, primarySubject, subjectOf } from "./rdf";
+import { type HomeSubject, httpUrl, inStorage, isHidden, primarySubject, subjectOf } from "./rdf";
 import type { DiscoveryFailure, RegisteredLocation } from "./type-index";
 
 export interface DomainItem extends Classification {
@@ -24,6 +25,9 @@ export interface DomainItem extends Classification {
   dataset: DatasetCore;
   etag: string | null;
 }
+
+/** The name lists and account settings that Contacts, Mail and Chat keep beside their records. */
+const isBookkeeping = (path: string) => /^(?:contacts|mail|chat)\//.test(path);
 
 /** Multiple records can share a document; profile views can also share a subject. */
 export function domainItemKey(item: DomainItem): string {
@@ -86,6 +90,18 @@ export function nameFromUrl(value: string): string {
   } catch {
     return value;
   }
+}
+
+/** A record's own name, or what it is and its day, so a card never shows a generated file name. */
+export function recordTitle(
+  node: HomeSubject,
+  classification: Classification,
+  url: string,
+): string {
+  if (node.name) return node.name;
+  const what = classification.dataType?.unnamed;
+  if (!what) return nameFromUrl(url);
+  return node.created ? `${what}, ${formatDay(new Date(node.created))}` : what;
 }
 
 /** Date (newest first) then card identity: independent of dataset or response order. */
@@ -289,7 +305,7 @@ export async function discoverDomainItems(
           dataset,
           etag,
           containerUrl: parent,
-          title: node.name ?? nameFromUrl(url),
+          title: recordTitle(node, classified, url),
           ...(modifiedAt ? { modified: modifiedAt } : {}),
         };
         items.push(item);
@@ -300,8 +316,10 @@ export async function discoverDomainItems(
             title: "Contact details",
           });
       };
-      for (const { node, classification } of documentRecords(dataset, url, webId))
-        add(node, classification);
+      for (const { node, classification } of documentRecords(dataset, url, webId)) {
+        if (classification.dataType || !isBookkeeping(url.slice(storage.length)))
+          add(node, classification);
+      }
       document = { dataset, etag, items };
       if (items.length > MAX_RECORDS_PER_DOCUMENT) {
         // Newest first, then a stable order, so the same records are kept on every refresh.
