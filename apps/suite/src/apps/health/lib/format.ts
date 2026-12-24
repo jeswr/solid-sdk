@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { readNumber } from "@/lib/amounts";
 import { dateLocale } from "@/lib/dates";
-import { METRICS, type MetricKind } from "./model";
+import { isUntimed } from "./data/metrics";
+import { METRICS, type Measurement, type MetricKind } from "./model";
 
 const HOUR = 3600;
 const number = (value: number, digits: number) =>
@@ -46,6 +47,9 @@ export const capital = (text: string) => text.charAt(0).toUpperCase() + text.sli
 export function momentLabel(at: Date, now: Date): string {
   return `${dayLabel(at, now)}, ${timeLabel(at)}`;
 }
+/** When a reading was taken: its day, and its time when somebody recorded one. */
+export const whenLabel = (entry: Measurement, now: Date): string =>
+  isUntimed(entry) ? dayLabel(entry.at, now) : momentLabel(entry.at, now);
 /** A calendar date kept as text (YYYY-MM-DD): "14 May 2019". */
 export function dateText(date: string): string {
   const at = new Date(`${date}T12:00:00`);

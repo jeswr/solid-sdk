@@ -188,7 +188,8 @@ export function editReading(document: HealthDocument, next: Measurement): void {
   validateMeasurement(next);
   const observation = document.observation(next.iri);
   // Compared in Health's own unit: a value nobody changed stays in the unit another app gave it.
-  if (storedReading(document, next)?.value !== next.value) {
+  const before = storedReading(document, next);
+  if (before?.value !== next.value) {
     const { unit, unitCode } = METRICS[next.kind];
     observation.measuredValue = next.value;
     observation.unit = `${NS.UNIT}${unit}`;
@@ -196,7 +197,7 @@ export function editReading(document: HealthDocument, next: Measurement): void {
   }
   const when = observation.effectiveTime as Term;
   let instant = document.instant(when);
-  if (instant.dateTime?.getTime() !== next.at.getTime()) {
+  if (before?.at.getTime() !== next.at.getTime()) {
     // Another reading may have been taken at the same stored moment, and that one hasn't moved.
     if (statements(document, 2, undefined, when) > 1) {
       instant = document.mintInstant(`${next.iri}-own-time`);

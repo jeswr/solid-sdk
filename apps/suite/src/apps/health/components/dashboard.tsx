@@ -12,7 +12,7 @@ import type { Goals, StoredGoals } from "../lib/data/goals";
 import { highlights } from "../lib/data/highlights";
 import { loadMeasurements } from "../lib/data/metrics";
 import { diaryDay } from "../lib/diary-time";
-import { chartValueText, dayLabel, durationText, momentLabel, valueText } from "../lib/format";
+import { chartValueText, dayLabel, durationText, valueText, whenLabel } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useGoals } from "../state/goals";
@@ -174,7 +174,7 @@ function caption(card: DashboardCard, now: Date) {
   if (!card.latest) return "";
   if (card.id === "steps" && card.average !== null) return "Average of the last 7 full days";
   if (card.id === "sleep" && card.average !== null) return "Average of the last 7 nights";
-  return momentLabel(card.latest.at, now);
+  return whenLabel(card.latest, now);
 }
 function Chart({ card, goals, now }: { card: DashboardCard; goals: Goals; now: Date }) {
   const kind = card.kinds[0];

@@ -63,7 +63,6 @@ async function setup(readings: readonly Stored[]) {
     storageUrl: ROOT,
     fetch: pod.fetch,
     subscribe: pod.subscribe,
-    reset: async () => {},
   };
   return { store, session };
 }

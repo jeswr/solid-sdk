@@ -6,6 +6,7 @@ import {
   instantToWallClock,
   wallClockToInstant,
 } from "../../../calendar/lib/tz";
+import { diaryDay } from "../diary-time";
 import {
   type AdministrationInput,
   type ConditionInput,
@@ -18,7 +19,7 @@ import {
 import type { Measurement, Range, WorkoutSummary } from "../model";
 import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
-import { loadMeasurements, startsAsleep } from "./metrics";
+import { isUntimed, loadMeasurements, startsAsleep } from "./metrics";
 import { type ClinicalRecord, isRecordDate, loadRecords } from "./records";
 import { metresOf, secondsOf } from "./workout-stats";
 
@@ -62,6 +63,9 @@ function schedule(record: ClinicalRecord) {
   if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
   return "As needed";
 }
+/** The moment of a reading, or its day alone when that is all that was recorded. */
+const effectiveOf = (entry: Measurement) =>
+  isUntimed(entry) ? diaryDay(entry.at) : entry.at.toISOString();
 const sourceOf = (entry: Measurement) => entry.source.trim() || "Entered in Health";
 
 /** Manual saves mint `#<operation>-systolic` / `#<operation>-diastolic`, which links a pair. */
@@ -149,13 +153,13 @@ export function toFhirRecords(
   );
   const observe = (
     entry: Pick<ObservationInput, "metric" | "unit" | "value"> & { detail?: string },
-    at: Date,
+    effective: string,
     source: string,
   ) =>
     observations.push({
       id: `obs-${observations.length + 1}`,
       ...entry,
-      effective: at.toISOString(),
+      effective,
       source,
     } as ObservationInput);
   for (const entry of ordered) {
@@ -165,13 +169,15 @@ export function toFhirRecords(
           metric: "sleepDuration",
           unit: "h",
           value: hours(entry.value),
-          detail: `The time is when this sleep ${startsAsleep(entry) ? "began" : "was noted"}.`,
+          detail: isUntimed(entry)
+            ? "This is only the day this sleep was noted. No time was recorded."
+            : `The time is when this sleep ${startsAsleep(entry) ? "began" : "was noted"}.`,
         },
-        entry.at,
+        effectiveOf(entry),
         sourceOf(entry),
       );
     else if (entry.kind !== "systolic" && entry.kind !== "diastolic")
-      observe({ ...SIMPLE[entry.kind], value: entry.value }, entry.at, sourceOf(entry));
+      observe({ ...SIMPLE[entry.kind], value: entry.value }, effectiveOf(entry), sourceOf(entry));
   }
   const { pairs, unpaired } = pairBloodPressure(ordered);
   skipped.unpairedBloodPressure = unpaired;
@@ -182,7 +188,7 @@ export function toFhirRecords(
         unit: "mm[Hg]",
         value: { systolic: systolic.value, diastolic: diastolic.value },
       },
-      systolic.at,
+      effectiveOf(systolic),
       sourceOf(systolic),
     );
   for (const workout of workouts) {
@@ -198,7 +204,7 @@ export function toFhirRecords(
         value: Math.round(seconds / 6) / 10,
         detail: workoutDetail(workout),
       },
-      workout.start as Date,
+      (workout.start as Date).toISOString(),
       workout.source?.trim() || "Entered in Health",
     );
   }

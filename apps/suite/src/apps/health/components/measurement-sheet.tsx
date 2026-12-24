@@ -21,6 +21,7 @@ import {
   canonicalValue,
   displayValue,
   isImported,
+  isUntimed,
   isUnusual,
   type MetricId,
   startsAsleep,
@@ -351,6 +352,12 @@ export function MeasurementSheet({
               />
             )}
           />
+          {editing?.some(isUntimed) && (
+            <p className="hlt-muted hlt-small">
+              No time was recorded for this reading, so noon stands in for it. Choose a time if you
+              know it.
+            </p>
+          )}
           <p className="hlt-muted hlt-small">
             Type an earlier time as “yesterday 8am”. Dates without a time use your current local
             time for today, or local noon for other dates.

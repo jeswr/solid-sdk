@@ -114,6 +114,18 @@ export const editedSource = (source: string) => `${source}${EDITED}`;
 export const isEdited = ({ source }: Pick<Measurement, "source">) => source.endsWith(EDITED);
 /** Kept as the note of a reading from a file that gives its day alone. */
 export const NO_TIME = "Time not recorded";
+/** Noon of a day's total from a file, the only sign that the file gave no time for it. */
+const FROM_CSV = /#csv-[^#]*$/;
+const isNoon = (at: Date) => at.getTime() === new Date(at).setHours(12, 0, 0, 0);
+/** Whether only the day is known. The noon it is kept at is then nobody's time to show or send. */
+export const isUntimed = ({
+  iri,
+  kind,
+  at,
+  note,
+  untimed,
+}: Pick<Measurement, "iri" | "kind" | "at" | "note" | "untimed">): boolean =>
+  untimed === true || note === NO_TIME || (METRICS[kind].sum && FROM_CSV.test(iri) && isNoon(at));
 /**
  * Steps and sleep, each with the day it counts towards. A phone and a watch both count the same
  * walk, so a day has one source: the one with the highest total. What that source recorded in

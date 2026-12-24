@@ -50,6 +50,8 @@ export interface Measurement {
   value: number;
   source: string;
   note?: string;
+  /** Another app stored the day alone: `at` is noon that day, which nobody measured at. */
+  untimed?: true;
 }
 
 /** Text metadata shared by observations and clinical records. */
@@ -155,10 +157,12 @@ export function measurementOf(
           document.codeableConcept(observation.code).scheme === "http://loinc.org"))) ||
     (metric.kind !== "Observation" && observation.kind === metric.kind);
   if (!matches) return undefined;
-  const at =
+  const instant =
     observation.effectiveTime === undefined
       ? undefined
-      : document.instant(observation.effectiveTime).dateTime;
+      : document.instant(observation.effectiveTime);
+  const day = instant?.day;
+  const at = day ? new Date(`${day}T12:00:00`) : instant?.dateTime;
   const stored = observation.measuredValue;
   if (
     at === undefined ||
@@ -184,6 +188,7 @@ export function measurementOf(
     source: details.source ?? "Unknown",
   };
   if (details.note !== undefined) entry.note = details.note;
+  if (day) entry.untimed = true;
   return entry;
 }
 export function measurements(

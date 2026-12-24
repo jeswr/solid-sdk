@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -126,4 +127,29 @@ test("the same Apple Health file doesn't bring back a deleted reading", async ({
   await ready(page, "/health/m/weight", "Weight");
   await expect(page.locator(".hlt-entry").filter({ hasText: "74.8 kg" })).toHaveCount(1);
   await expect(reading).toHaveCount(0);
+});
+
+// Noon stood in for the time, and was shown and exported as if somebody had measured then.
+test("a reading with a date alone shows no time, and is exported with none", async ({ page }) => {
+  await page.getByLabel("Choose or drop a CSV file").setInputFiles({
+    name: "scales.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Date,Weight (kg)\n2026-10-30,70.3\n"),
+  });
+  await card(page).getByRole("button", { name: "Import 1 reading", exact: true }).click();
+  await expect(card(page).getByText("1 new reading saved.", { exact: true })).toBeVisible();
+  await ready(page, "/health/m/weight", "Weight");
+  const entry = page.locator(".hlt-entry").filter({ hasText: "70.3 kg" });
+  await expect(entry).toContainText("Time not recorded");
+  await expect(entry).toContainText("30 Oct");
+  await expect(entry).not.toContainText("12:00");
+  await ready(page, "/health/export", "Export");
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download FHIR file", exact: true }).click();
+  const bundle = JSON.parse(await readFile(await (await downloading).path(), "utf8"));
+  const sent = bundle.entry.find(
+    ({ resource }: { resource: { valueQuantity?: { value: number } } }) =>
+      resource.valueQuantity?.value === 70.3,
+  );
+  expect(sent.resource.effectiveDateTime).toBe("2026-10-30");
 });

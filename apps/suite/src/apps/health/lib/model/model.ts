@@ -207,6 +207,16 @@ export class Instant extends HealthTerm {
     OptionalAs.object(this, TimeTerm.inXSDDateTimeStamp, value, LiteralFrom.dateTime);
   }
 
+  /** The day (YYYY-MM-DD) when another app stored a date and no time. */
+  get day(): string | undefined {
+    const day = OptionalFrom.subjectPredicate(this, TimeTerm.inXSDDateTimeStamp, (term) =>
+      term.termType === "Literal" && term.datatype.value === `${NS.XSD}date`
+        ? term.value.slice(0, 10)
+        : undefined,
+    );
+    return day && Number.isFinite(Date.parse(day)) ? day : undefined;
+  }
+
   /** Stamp this node as a `time:Instant` (call once when minting). */
   markInstant(): void {
     this.types.add(TimeTerm.Instant);

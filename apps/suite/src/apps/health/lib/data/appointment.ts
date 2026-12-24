@@ -5,7 +5,13 @@ import type { Measurement, MetricKind, Range } from "../model";
 import type { DiaryEntry } from "./diary";
 import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
-import { type HealthStore, loadMeasurements, NO_TIME, sleepDays, summarizeMetric } from "./metrics";
+import {
+  type HealthStore,
+  isUntimed,
+  loadMeasurements,
+  sleepDays,
+  summarizeMetric,
+} from "./metrics";
 import { type ClinicalRecord, followsSchedule, loadRecords } from "./records";
 
 /**
@@ -154,7 +160,7 @@ export const LISTED_READINGS = 20;
 const ENOUGH = 3;
 export const NOON = 12;
 export const EVENING_FROM = 17;
-const untimed = ({ systolic }: PressurePair) => systolic.note === NO_TIME;
+const untimed = ({ systolic }: PressurePair) => isUntimed(systolic);
 /** The monitor's own file and Apple Health may both have a reading. It was still taken once. */
 function withoutCopies(pairs: readonly PressurePair[]): PressurePair[] {
   const sources = new Map<string, string>();

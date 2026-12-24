@@ -4,7 +4,7 @@ import { convertUnit, type Measure, resolveUnit } from "../units";
 import type { MetricKind } from "./metrics.js";
 
 /** QUDT units that Health can turn into its own, by the UCUM code that means the same. */
-const CODES = new Map(
+const CODES = new Map<string, string>(
   [
     ["KiloGM", "kg"],
     ["GM", "g"],

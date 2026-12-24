@@ -83,9 +83,9 @@ Callbacks run only after all input records validate, and UUID assignment follows
 sorted order. Deterministic callbacks therefore give identical JSON for any
 input permutation. Clock runs once, even for an empty bundle.
 
-Dates use strict Gregorian years 0001–9999. Observation effective time requires
-`YYYY-MM-DDTHH:mm:ss[.SSS]Z` or an explicit offset up to ±14:00. Medication and
-condition and immunisation dates also accept `YYYY-MM-DD`, sorted at midnight UTC. Original date
+Dates use strict Gregorian years 0001–9999, as `YYYY-MM-DDTHH:mm:ss[.SSS]Z` or with an
+explicit offset up to ±14:00. `YYYY-MM-DD` is accepted everywhere but for a dose, sorted at
+midnight UTC: an observation has it when nobody recorded a time. Original date
 strings are preserved. Invalid dates, unzoned times, rollover dates, excess
 precision and reversed medication periods fail. A period's endpoints may match.
 Period comparisons use calendar days when either endpoint is date-only; an end

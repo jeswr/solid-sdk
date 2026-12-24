@@ -1,30 +1,23 @@
 // AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
-import { expect, it, vi } from "vitest";
+import { it, vi } from "vitest";
 import { addMeasurement, emptyHealthDocument } from "../src/apps/health/lib/model";
 import { Observation } from "../src/apps/health/lib/model/model";
-import { createDemoPod } from "../src/lib/demo-pod/pod";
-import type { PodSession } from "../src/lib/session/pod-session";
-import { act, h, mount } from "./drive-ui-dom";
-import { withoutHealthSample } from "./health-no-sample";
+import { h } from "./drive-ui-dom";
+import { healthUi, says } from "./health-ui-harness";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/health",
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
-const { HealthProvider } = await import("../src/apps/health/state/health-context");
 const { MetricView } = await import("../src/apps/health/components/metric-view");
 const { Dashboard } = await import("../src/apps/health/components/dashboard");
 
-const ROOT = "https://units-ui.test/";
-const OWNER = `${ROOT}profile#me`;
 /** Weights that another app stored an hour ago, each in the unit given. */
 async function setup(weights: readonly (readonly [value: number, unit: string, code: string])[]) {
-  vi.stubGlobal("matchMedia", window.matchMedia);
-  const pod = createDemoPod({ root: ROOT });
-  const store = await withoutHealthSample(pod.fetch, ROOT, OWNER);
+  const { store, show } = await healthUi("https://units-ui.test/");
   const document = emptyHealthDocument();
   const at = new Date(Date.now() - 3_600_000);
   const path = `observations/${at.toISOString().slice(0, 7)}.ttl`;
@@ -36,25 +29,8 @@ async function setup(weights: readonly (readonly [value: number, unit: string, c
     observation.unitCode = code;
   }
   await store.write(path, document, { create: true });
-  const session: PodSession = {
-    mode: "demo",
-    webId: OWNER,
-    displayName: "Alice",
-    storageUrl: ROOT,
-    fetch: pod.fetch,
-    subscribe: pod.subscribe,
-    reset: async () => {},
-  };
-  return (child: ReturnType<typeof h>) => mount(h(HealthProvider, { session, children: child }));
+  return show;
 }
-const says = (host: HTMLElement, text: string) =>
-  vi.waitFor(
-    async () => {
-      await act(async () => {});
-      expect(host.textContent).toContain(text);
-    },
-    { timeout: 10_000 },
-  );
 
 it("shows a weight stored in pounds in kilograms, and says what it can't show", async () => {
   const show = await setup([

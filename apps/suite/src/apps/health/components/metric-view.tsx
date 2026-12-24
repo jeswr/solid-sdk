@@ -23,11 +23,11 @@ import { diaryDay } from "../lib/diary-time";
 import {
   chartValueText,
   isTotal,
-  momentLabel,
   readingText,
   spanLabel,
   unitText,
   valueText,
+  whenLabel,
 } from "../lib/format";
 import type { Measurement, MetricKind } from "../lib/model";
 import { useHealth, useMetric } from "../state/health-context";
@@ -271,7 +271,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
           <section className="hlt-panel" aria-label={`${card.label} trend`}>
             <p className="hlt-latest">
               {isTotal(kind) ? "Most recent entry" : "Latest"}: <strong>{latest.text}</strong>{" "}
-              <span className="hlt-muted">{momentLabel(latest.at, now)}</span>
+              <span className="hlt-muted">{whenLabel(latest.readings[0] as Measurement, now)}</span>
             </p>
             {table ? (
               <BucketTable
@@ -330,7 +330,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                   </div>
                   <div className="hlt-entry-end">
                     <p className="hlt-muted hlt-small">
-                      {momentLabel(entry.at, now)}
+                      {whenLabel(entry.readings[0] as Measurement, now)}
                       {sources.size > 1 && ` · ${entry.source || "Source not recorded"}`}
                     </p>
                     {entry.readings.every((reading) => canChange(store, reading)) && (
@@ -338,7 +338,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                         <DropdownMenuTrigger asChild>
                           <IconButton
                             variant="ghost"
-                            label={`Actions for ${entry.text}, ${momentLabel(entry.at, now)}`}
+                            label={`Actions for ${entry.text}, ${whenLabel(entry.readings[0] as Measurement, now)}`}
                           >
                             <MoreHorizontal size={18} aria-hidden="true" />
                           </IconButton>
