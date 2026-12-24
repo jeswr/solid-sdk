@@ -21,7 +21,23 @@ interface Shift {
   readonly entry: Entry;
   readonly span: Span;
 }
-const SHIFT = /\bshifts?\b/iu;
+const SHIFT = {
+  /** "Shift the sofa" and "Swap shift with Jo?" are things to do. */
+  test: (title: string) =>
+    /\bshifts?\b/iu.test(title) &&
+    !/^shift (?:the|a|my|our|some|that)\b|^(?:swap|ask|cover|request|change|book|check|plan|sort|discuss|arrange)\b|\?\s*$/iu.test(
+      title,
+    ),
+};
+const MENTION = /\bshifts?\b/iu;
+/** "Am I on nights?" asks for one kind of shift: by its name, or by its hours. */
+const KINDS: readonly (readonly [RegExp, RegExp, (from: string, over: boolean) => boolean])[] = [
+  [/\bon nights$/u, /\bnights?\b/iu, (from, over) => from >= "18:00" && over],
+  [/\bon earlies$/u, /\b(?:early|earlies)\b/iu, (from) => from < "08:00"],
+  [/\bon lates$/u, /\b(?:late|lates)\b/iu, (from, over) => from >= "12:00" && !over],
+  [/\bon days$/u, /\bdays?\b/iu, (from, over) => from >= "06:00" && from < "12:00" && !over],
+  [/\bon call$/u, /\bon[ -]?call\b/iu, () => false],
+];
 /** A meeting at work is no shift, and a study day is a day at work. */
 const LONG = 4 * 60 * 60_000;
 /**
@@ -79,10 +95,13 @@ export const shifts: Answerer = (context) => {
   if (reading.mentions.length || reading.past) return undefined;
   const { today, now } = corpus.calendar;
   const { full } = reading;
+  const text = reading.text.trim().replace(/[\s?.!,]+$/u, "");
   // "Am I working?" is about now.
   const period =
     reading.period ??
-    (/^(?:am|are) (?:i|we) (?:working|at work|in work|on shift|on duty)$/u.test(reading.text.trim())
+    (/^(?:am|are) (?:i|we) (?:working|not working|(?:back )?(?:at|in) work|on (?:shift|duty|call|a shift)|off(?: work)?)$/u.test(
+      text,
+    )
       ? { from: today, to: today, label: "today" }
       : undefined);
   const which = [YES, OFF, WHICH, EDGE, REST].find((pattern) => asks(context, pattern));
@@ -204,6 +223,31 @@ export const shifts: Answerer = (context) => {
   }
 
   const off = which === OFF;
+  const kind = KINDS.find(([asked]) => which === YES && asked.test(text));
+  if (kind) {
+    const [, called, fits] = kind;
+    const isKind = ({ entry, span: { start, end } }: Shift) =>
+      called.test(entry.item.title) ||
+      (!KINDS.some(([, other]) => other.test(entry.item.title)) &&
+        fits(start.time ?? "00:00", !!end && end.day > start.day));
+    const all = [...running, ...starting];
+    const shown = all.filter(isKind);
+    const others = all.filter((one) => !isKind(one));
+    const list = (some: readonly Shift[]) =>
+      listed(
+        some.map((shift) => describe(shift, corpus)),
+        8,
+      );
+    return result(
+      "fact",
+      shown.length
+        ? `Yes. You have ${list(shown)}.`
+        : `${others.length ? `Your calendar has nothing that looks like that ${span.label}. It has ${list(others)}` : `No, your calendar has no shift ${span.label}`}.`,
+      (shown.length ? shown : others).map(({ entry }) => entry),
+      understood,
+      shown,
+    );
+  }
   if (starting.length || running.length) {
     const [first] = starting;
     return result(
@@ -236,7 +280,7 @@ function mentioning(day: string, corpus: Corpus): Entry[] {
     ({ item }) =>
       ["task", "email", "note", "chat"].includes(item.kind) &&
       !item.done &&
-      SHIFT.test(`${item.title} ${item.text ?? ""}`) &&
+      MENTION.test(`${item.title} ${item.text ?? ""}`) &&
       new RegExp(`(?<!\\d)${date}\\b`, "u").test(`${item.title} ${item.text ?? ""}`),
   );
 }

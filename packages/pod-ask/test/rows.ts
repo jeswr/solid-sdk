@@ -37,3 +37,10 @@ export const pay = (title: string, date: string, value: number, more: Partial<Po
 export const fact = (label: string, value: string) => ({ label, value });
 export const contact = (name: string, text = "", label = "") =>
   make("contact", name, { text, ...(label ? { facts: [fact("label", label)] } : {}) });
+export const from = (
+  kind: "email" | "chat",
+  sender: string,
+  title: string,
+  date: string,
+  text: string,
+) => make(kind, title, { from: sender, date, text });

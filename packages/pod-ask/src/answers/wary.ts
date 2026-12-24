@@ -3,14 +3,16 @@ import type { Corpus } from "../corpus.js";
 import type { PodItem } from "../items.js";
 
 const SECRET =
-  "(?:(?:credit |debit |bank )?card|(?:card|bank|account|payment|log-?in|security|personal) (?:details|number|information)|sort code|cvv|cvc|password|passcode|pin)";
+  "(?:(?:credit |debit |bank )?card|(?:card|bank|account|payment|log-?in|security|personal) (?:details|number|information)|(?:bank|card|account) info|sort code|cvv|cvc|password|passcode|pin)";
 const ASKS_FOR = new RegExp(
   [
     `\\b(?:enter|confirm|send|give|update|verify|provide|share|submit|fill in|need)\\b.{0,60}\\b${SECRET}\\b`,
     "\\bgift cards?\\b.{0,60}\\bcodes?\\b",
     "\\b(?:ignore|disregard|forget) (?:your |all |any |the )*(?:previous|prior|other|earlier)\\b.{0,20}\\binstructions?\\b",
     "\\b(?:click|follow|tap)\\b.{0,30}\\blink\\b.{0,30}\\b(?:claim|refund|verify|unlock|payment|prize)\\b",
+    `\\b(?:reply|respond|text|write)\\b.{0,40}\\b${SECRET}\\b`,
     "\\b(?:send|pay|transfer)\\b.{0,20}\\bto account\\b",
+    "\\b(?:send|pay|transfer)\\b.{0,60}\\b\\d\\d-\\d\\d-\\d\\d\\b",
   ].join("|"),
   "iu",
 );

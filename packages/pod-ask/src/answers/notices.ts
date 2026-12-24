@@ -83,7 +83,12 @@ export const backWith: Answerer = (context) => {
 /** "When does school finish?" is in the letter about the end of term, not in "School disco". */
 export const saidWhen: Answerer = (context) => {
   const { corpus, reading } = context;
-  if (reading.mentions.length || reading.period) return undefined;
+  // "School" is also in the name of "Mill Lane School", who wrote.
+  const isPerson = reading.mentions.some(
+    ({ stems: [term = "", ...more], people }) =>
+      more.length || people.some(({ name }) => stems(name).length < 2 || stems(name)[0] === term),
+  );
+  if (isPerson || reading.period) return undefined;
   const text = reading.text.trim().replace(/[\s?.!,]+$/u, "");
   const back = BACK.exec(text);
   const match = back ?? ASKED.exec(text);
@@ -280,7 +285,12 @@ export const isOff: Answerer = (context) => {
       [event],
     );
   }
-  const note = passages(entry.item.text ?? "").find(says);
+  // "Match cancelled due to frost" says so, and "Cancelled flight refund call" is about a flight.
+  if (OFF_WORDS.test(entry.item.title.replace(/^\W*\p{L}+/u, "")))
+    return result("fact", `Your calendar has ${title}, ${when}.`, [entry], understood, [event]);
+  const lines = passages(entry.item.text ?? "");
+  // "Cancelled unless the boiler is fixed" is for the reader to judge.
+  const note = lines.find(says) ?? lines.find((one) => OFF_WORDS.test(one));
   if (note)
     return result(
       "excerpt",

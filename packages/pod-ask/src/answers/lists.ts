@@ -303,13 +303,20 @@ export const done: Answerer = ({ corpus, reading, claims }) => {
           entry.item.done && entry.item.title.toLowerCase() === item.title.toLowerCase(),
       )?.entry;
   const left = STILL_TO_DO.test(full);
+  // "Pay Ruth" is done, and "Pay Ruth for December" is not.
+  const open = item.done
+    ? found.find(
+        ({ entry }) =>
+          !entry.item.done && entry.item.title.toLowerCase().startsWith(item.title.toLowerCase()),
+      )?.entry
+    : undefined;
   const text = item.done
-    ? `${left ? "No" : "Yes"}, ${name} is done${date ? `. ${person ? "It was finished" : "You finished it"} ${onDay(date.day, today)}` : ""}.`
+    ? `${left ? "No" : "Yes"}, ${name} is done${date ? `. ${person ? "It was finished" : "You finished it"} ${onDay(date.day, today)}` : ""}.${open ? ` But ${quote(titleOf(open.item))} is still open${open.due ? ` and is ${dueOf(open, corpus)}` : ""}.` : ""}`
     : `${left ? "Yes" : "Not yet"}. ${name} is still open${first.entry.due ? ` and is ${dueOf(first.entry, corpus)}` : ""}${person ? `. It is for ${person}` : ""}.${before?.date ? ` An earlier one of the same name was finished ${onDay(before.date.day, today)}.` : ""}`;
   return result(
     "fact",
     text,
-    [first.entry, ...(before ? [before] : [])],
+    [first.entry, ...(before ? [before] : []), ...(open ? [open] : [])],
     `Whether a task${about(reading)} is done`,
   );
 };

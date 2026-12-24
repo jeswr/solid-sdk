@@ -324,6 +324,13 @@ export function swapped(
       !DOES.has(term) &&
       !names.has(term),
   );
+  // "Is swimming cancelled?", "And the MOT?": what was asked of the one is asked of the other.
+  if (
+    things.length > 1 &&
+    /^(?:is|are|was|were|has|have|did|will)\b/iu.test(before.full) &&
+    /(?:ed|done|off|paid|sent|bought|ready|open|closed|on)$/iu.test(things.at(-1)?.word ?? "")
+  )
+    things.pop();
   // The words together where they stand together, and then only the last of them.
   if (things.length) {
     tries.push(swap(result, things.map(({ word }) => word).join(" "), thing));

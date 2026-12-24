@@ -7,7 +7,8 @@ import { type Answerer, asks, overlaps } from "./common.js";
 import { CANCELLED } from "./shifts.js";
 
 const VERSUS = /\s(?:v|vs|versus)\.?\s/iu;
-const COURT = /\b(?:hearing|court|trial|case|tribunal)\b/iu;
+const COURT =
+  /\b(?:hearing|court|trial|case|tribunal|debate|talk|lecture|meeting|comparison|review)\b/iu;
 const GAME = "(?:match|game|fixture)";
 const OPPONENT =
   /^who (?:are|is|do|did|were|does) (?:(?:we|i)|(?:the )?(.{2,30}?)) (?:playing|play)(?: against)?(?: next)?$/u;

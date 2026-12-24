@@ -3,10 +3,8 @@
 import { describe, expect, it } from "vitest";
 import type { PodItem } from "../src/index.js";
 import { make } from "./pod.js";
-import { answer, contact, event, fact, follows, holds, pay, task } from "./rows.js";
+import { answer, contact, event, fact, follows, from, holds, pay, task } from "./rows.js";
 
-const from = (kind: "email" | "chat", sender: string, title: string, date: string, text: string) =>
-  make(kind, title, { from: sender, date, text });
 const scam = from(
   "email",
   "Tax Refunds (refunds@tax-pay.example.net)",

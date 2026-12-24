@@ -216,7 +216,7 @@ const A_DEBT =
   /[£$€]\s?\d|\b\d+(?:\.\d\d)? ?(?:pounds|euros?|dollars|quid)\b|\bback\b|\b(?:bills?|invoices?|rent|tax|fees?|deposit|subs|fines?|balance|money|debts?|loan)\b/iu;
 /** "You owe me £20", said to the owner. */
 const THEY_SAY =
-  /(?:\byou (?:still |also |now )?owe\b|^(?:still )?owe (?:me|us)\b).*(?:[£$€]?\s?\d|\b(?:money|tenner|fiver|quid|for)\b)|\byou (?:still |also |now )?owe (?:me|us)\W*$/iu;
+  /(?:\byou (?:still |also |now )?owe\b|^(?:still )?owe (?:me|us)\b).{0,80}?(?:[£$€]?\s?\d|\b(?:money|tenner|fiver|quid|for)\b)|\byou (?:still |also |now )?owe (?:me|us)\W*$/iu;
 const NOT_OWED =
   /\?|\b(?:sorted|settled|all paid)\b|\b(?:don['’]?t|do not|doesn['’]?t|no longer|never|not) (?:\w+ )?owe\b/iu;
 /** "Do I owe Josh anything?": the tasks to pay somebody, and what people wrote. */
@@ -271,7 +271,7 @@ export const owed: Answerer = (context) => {
     .sort(newest)
     .flatMap((entry) => {
       const line = passages(entry.item.text ?? "").find(
-        (one) => THEY_SAY.test(one) && !NOT_OWED.test(one),
+        (one) => THEY_SAY.test(one.slice(0, 2000)) && !NOT_OWED.test(one.slice(0, 2000)),
       );
       return line ? [{ entry, line }] : [];
     })
@@ -501,14 +501,21 @@ export const toBuy: Answerer = (context) => {
   context.claims.all();
   // Last month's list doesn't say what is needed now.
   const latest = all.reduce((a, b) => (madeAt(b.entry) > madeAt(a.entry) ? b : a)).entry;
-  const found = all.filter(({ entry }) => entry === latest);
+  const listedThen = all.filter(({ entry }) => entry === latest);
+  // "Milk" is milk before "Oat milk" is, and "Peanut butter" is not butter.
+  const same = listedThen.filter(({ check }) =>
+    stems(check.text).every(
+      (term) => terms.includes(term) || /^\d|^(?:x|kg|g|ml|l|pack|of)$/u.test(term),
+    ),
+  );
+  const found = same.length ? same : listedThen;
   const open = found.filter(({ check }) => !check.done);
   const needs = match[1] !== undefined;
   const yes = match[3] !== undefined ? "Yes" : needs === !!open.length ? "Yes" : "No";
   const shown = open.length ? open : found;
   return result(
     "fact",
-    `${yes}. ${listed(
+    `${same.length ? `${yes}. ` : ""}${listed(
       shown.map(({ entry, check }) =>
         match[3] === undefined
           ? `${quote(check.text, 80)} is ${check.done ? "ticked off" : "not ticked off yet"} in ${quote(titleOf(entry.item), 60)}`

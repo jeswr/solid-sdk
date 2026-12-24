@@ -423,11 +423,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
   }
   // "How many hours did I do?", when each person has a row.
   const isMine = /\b(?:i|my|me)\b/u.test(full);
-  if (
-    !picked &&
-    isMine &&
-    isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, corpus)
-  ) {
+  if (!picked && isMine && isPeople(sheet.columns[sheet.label[0] as number], sheet, corpus)) {
     const mine = rows.filter(({ labelStems }) => me && labelStems.includes(me));
     if (mine.length) {
       rows = mine;
@@ -1118,7 +1114,7 @@ function read(asked: Asked, entry: Entry, sheet: Sheet): Match | undefined {
     }
     // "Who still owes money?": the rows are people, with something above nothing.
     const [column] = numeric(columns);
-    if (!column || !isPeople(sheet.columns[sheet.label[0] as number] as Column, sheet, corpus))
+    if (!column || !isPeople(sheet.columns[sheet.label[0] as number], sheet, corpus))
       return undefined;
     says(/\b(?:money|anything|still)\b/gu);
     const found = plain.filter((row) => (numberIn(row.cells[column.at]) ?? 0) > 0);
@@ -1310,7 +1306,8 @@ const isPerson = (name: string, { corpus }: Pick<Context, "corpus">) =>
 
 const people = new WeakMap<Corpus, WeakMap<Column, boolean>>();
 /** Whether nearly all of a column's cells are people that the pod knows, or the owner. */
-function isPeople(column: Column, { rows }: Sheet, corpus: Corpus): boolean {
+function isPeople(column: Column | undefined, { rows }: Sheet, corpus: Corpus): boolean {
+  if (!column) return false;
   if (WHO.test(column.name)) return column.holds === "text";
   const known = people.get(corpus) ?? new WeakMap<Column, boolean>();
   people.set(corpus, known);

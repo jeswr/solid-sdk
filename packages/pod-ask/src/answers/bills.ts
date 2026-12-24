@@ -72,7 +72,9 @@ export const upcomingBills: Answerer = (context) => {
   const toPay = corpus.entries.filter(
     (entry) =>
       isOwn(entry, corpus) &&
-      /^(?:pay|settle|renew)\b/iu.test(entry.item.title) &&
+      /^(?:(?:pay|settle)\b(?! attention\b)|renew\b.*\b(?:insurance|policy|cover|subscription|membership|tax|permit)\b)/iu.test(
+        entry.item.title,
+      ) &&
       (!period || inPeriod(entry.due, period)),
   );
   const understood = `Payments made about once a month, and tasks to pay something${during(period)}`;

@@ -57,6 +57,9 @@ function invoicesOf(
     .find(Boolean);
   const customer = column(/\b(?:customer|client|billed to|for|name|company)\b/iu);
   const due = column(/\bdue\b/iu);
+  const paidOn = column(/^(?:paid (?:date|on)|date paid|payment date)$/iu);
+  const part = column(/^(?:amount|sum|total) paid$|^paid (?:so far|amount)$/iu, "number");
+  const unit = column(/\bcurrency\b/iu);
   // A table of what the owner has to pay looks alike, so it has to be called what it is.
   const names = [entry.item.title, sheet.name ?? "", ...sheet.columns.map(({ name }) => name)];
   const toOwner = names.some((name) => CUSTOMER.test(name));
@@ -66,13 +69,21 @@ function invoicesOf(
   return sheet.rows.flatMap((row): Invoice[] => {
     const said = row.cells[paid.at]?.trim() ?? "";
     // Only a yes or a no says which it is, or a day on which it was paid.
-    const isPaid = /^(?:yes|y|paid|true|x|✓|✔)$/iu.test(said) || !!dayOf(said);
+    const isPaid =
+      /^(?:yes|y|paid|true|x|✓|✔)$/iu.test(said) ||
+      !!dayOf(said) ||
+      (!said && !!paidOn && !!dayOf(row.cells[paidOn.at]));
     const isOpen = /^(?:|no|n|not yet|unpaid|false|outstanding|overdue|-|–|✗|✘)$/iu.test(said);
     const name = row.label || (row.cells[0] ?? "");
     // The last row of many tables adds up the others.
     if (row.cells.some((cell) => /^(?:sub-?|grand )?(?:totals?|sum|balance)\b/iu.test(cell.trim())))
       return [];
-    const cell = row.cells[amount.at];
+    // "CHF 100" has its currency in the same cell.
+    const [, code, digits] = /^([A-Z]{3}) ?([\d.,]+)$/u.exec(row.cells[amount.at] ?? "") ?? [];
+    const cell = digits ?? row.cells[amount.at];
+    const money = code ?? (unit ? (row.cells[unit.at]?.trim() ?? "") : "");
+    // A part of it was paid.
+    const some = part && numberIn(row.cells[part.at]) ? row.cells[part.at]?.trim() : undefined;
     const [on, sum, whom] = [
       due && dayOf(row.cells[due.at]),
       numberIn(cell),
@@ -84,8 +95,11 @@ function invoicesOf(
         row,
         name,
         paid: isPaid,
-        ...(isPaid || isOpen ? {} : { unclear: said }),
-        currency: CURRENCIES.get(unitIn(cell)) ?? "",
+        ...(isPaid || (isOpen && !some) ? {} : { unclear: some ? `${some} paid` : said }),
+        currency:
+          CURRENCIES.get(unitIn(cell)) ??
+          CURRENCIES.get(money) ??
+          (/^[A-Z]{3}$/u.test(money) ? money : ""),
         ...(whom ? { customer: whom } : {}),
         ...(sum === undefined ? {} : { amount: sum }),
         ...(on ? { due: on } : {}),
@@ -102,18 +116,41 @@ export const invoices: Answerer = (context) => {
   );
   if (!which) return undefined;
   const { calendar } = corpus;
-  const seen = new Set<string>();
-  const all = corpus.entries
-    .flatMap((entry) =>
-      sheetsOf(entry.item).flatMap((sheet) =>
-        invoicesOf(entry, sheet, (cell) => dayIn(cell, calendar), which !== WHICH),
-      ),
-    )
-    // A copy of the table has the same invoices.
-    .filter(({ name, customer, amount, currency }) => {
-      const key = [name, customer, amount, currency].join("\u0000");
-      return !seen.has(key) && !!seen.add(key);
-    });
+  const madeAt = ({ entry: { item, date } }: Invoice) => item.modified ?? date?.day ?? "";
+  // A copy of the table has the same invoices, and the newest copy says which are paid.
+  const kept = new Map<string, Invoice>();
+  for (const entry of corpus.entries)
+    for (const sheet of sheetsOf(entry.item)) {
+      const times = new Map<string, number>();
+      for (const one of invoicesOf(
+        entry,
+        sheet,
+        (cell) => dayIn(cell, calendar),
+        which !== WHICH,
+      )) {
+        // Without a number of its own, an invoice is known by its day and its table.
+        const numbered = one.name !== one.customer && /\d/u.test(one.name);
+        const named = titleOf(entry.item).replace(/\W*\b(?:copy|backup|old|v?\d)\W*$/iu, "");
+        const base = [
+          one.name,
+          one.customer,
+          one.amount,
+          one.currency,
+          ...(numbered ? [] : [one.due, named]),
+        ].join("\u0000");
+        // The same line twice in one table is two invoices, unless both have one number.
+        const time = numbered ? 1 : (times.get(base) ?? 0) + 1;
+        times.set(base, time);
+        const key = `${base}\u0000${time}`;
+        const before = kept.get(key);
+        const differs =
+          before && (before.paid !== one.paid || before.unclear !== one.unclear) && before;
+        if (!before || madeAt(one) > madeAt(before)) kept.set(key, one);
+        else if (differs && madeAt(one) === madeAt(before))
+          kept.set(key, { ...before, paid: false, unclear: "Yes and No" });
+      }
+    }
+  const all = [...kept.values()];
   if (!all.length) return undefined;
   const match = asks(context, which);
   if (!match) return undefined;
@@ -189,14 +226,14 @@ export const invoices: Answerer = (context) => {
       understood,
     );
   const totals = new Map<string, number>();
-  for (const { currency, amount = 0 } of open)
-    totals.set(currency, (totals.get(currency) ?? 0) + amount);
+  for (const { currency, amount } of open)
+    if (amount !== undefined) totals.set(currency, (totals.get(currency) ?? 0) + amount);
   const sum = [...totals].map(([currency, amount]) =>
     currency ? money(amount, currency) : String(Math.round(amount * 100) / 100),
   );
   return result(
     which === OWED ? "total" : "list",
-    `${capital(amountOf(open.length, "invoice"))} in ${source} ${open.length === 1 ? "is" : "are"} ${late ? "overdue" : "not marked as paid"}${open.length > 1 ? `, ${listed(sum)} in all` : ""}: ${listed(open.map(described), 8)}.${notes.map((note) => ` ${note}`).join("")}`,
+    `${capital(amountOf(open.length, "invoice"))} in ${source} ${open.length === 1 ? "is" : "are"} ${late ? "overdue" : "not marked as paid"}${open.length > 1 && open.every(({ amount }) => amount !== undefined) ? `, ${listed(sum)} in all` : ""}: ${listed(open.map(described), 8)}.${notes.map((note) => ` ${note}`).join("")}`,
     sheets([...open, ...unsure]),
     understood,
   );
