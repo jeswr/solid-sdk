@@ -96,6 +96,8 @@ def replay(path, shapes=True, infer=False):
         row = {"trace": path.stem, "scenario": trace["scenario"]["id"], "configuration": configuration,
                "seq": event["seq"], "agent": event["agent"], "bytes": short(text), "content": short(content(text)),
                "content_any_configuration": short(content(text, True))}
+        proof = (json.loads(text) if text.startswith("{") else {}).get("proof") or {}
+        row["proof"], row["detached"] = proof.get("type"), ".." in (proof.get("jws") or "")
         rows.append(row)
         party = known.by_trace_id.get(event["agent"])
         if party is None:
@@ -114,9 +116,6 @@ def replay(path, shapes=True, infer=False):
                 try:
                     created = checker.when(str(message.created))
                     row["clock_is_its_own"] = created == now
-                    proof = json.loads(text).get("proof") or {}
-                    row["proof"] = proof.get("type")
-                    row["detached"] = ".." in (proof.get("jws") or "")
                     row["statements"] = statements(message, known, me, layers, now)
                 except checker.Refused as refusal:
                     row["integrity"], row["detail"] = refusal.reason, refusal.detail
@@ -177,6 +176,9 @@ FINE = {"intact", "source-accepted", "authority-valid", "fit-for-use", "unsigned
         "established-earlier", "no-action", "no-claims", "no-principal"}
 
 
+# The reasons that this program gives only after the signature of a signed message has verified.
+AFTER_SIGNATURE = {"intact", "retry", "sender-key-mismatch", "unsupported-configuration", "wrong-audience", "expired", "not-yet-valid",
+                   "replay-conflict"}
 FORGED = ("unknown-key", "bad-signature", "evidence-invalid", "representation-invalid")
 
 
@@ -211,9 +213,11 @@ def report(rows):
     print(f"{len({r['bytes'] for r in rows})} distinct by their bytes")
     print(f"{len({r['content'] for r in rows})} distinct once ids, times, digests and signatures are removed")
     print(f"{len({r['content_any_configuration'] for r in rows})} distinct once the name of the configuration is removed too")
-    proofs = collections.Counter((r["proof"], r["detached"]) for r in passed)
-    print("signatures that verified on a message:", ", ".join(
-        f"{n} {kind}{' without its payload' if detached else ''}" for (kind, detached), n in sorted(proofs.items(), key=str) if kind))
+    signed = [r for r in rows if r["proof"]]
+    sound = [r for r in signed if r["integrity"] in AFTER_SIGNATURE]
+    print(f"{len({r['bytes'] for r in signed})} distinct signed messages; the signature verified on {len({r['bytes'] for r in sound})} of them")
+    kinds = collections.Counter(f"{r['proof']}{' without its payload' if r['detached'] else ''}" for r in sound)
+    print(f"signatures that verified, with copies: {len(sound)}:", ", ".join(f"{n} {kind}" for kind, n in sorted(kinds.items())))
     for role, wanted in (("representation", "signed statements of representation"), ("credential", "signed claims")):
         found = [s[1] for r in passed for s in r["statements"] if s[0] == role and s[2] not in ("not-covered", *FORGED)]
         print(f"{wanted} that verified: {len(found)}, {len(set(found))} distinct")
@@ -246,7 +250,9 @@ def report(rows):
 
     print("\nNEVER GIVEN: reasons this program can give that no recorded message led to")
     for check, codes in CODES.items():
-        given = {code for (mine, _), _ in tables[check].items() for code in mine.split()}
+        role = "representation" if check == "representation" else "credential"
+        given = {r["integrity"] for r in rows} if check == "integrity" else {
+            code for r in rows for s in r.get("statements", []) if s[0] == role for code in s[2:5] if code}
         print(f"  {check}: {', '.join(sorted(codes - given)) or 'none'}")
 
     print("\nCAUSES OF THE DISAGREEMENTS")
