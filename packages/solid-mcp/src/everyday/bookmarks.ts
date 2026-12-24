@@ -28,6 +28,7 @@ import {
   createDocument,
   openItem,
   replaceDocument,
+  requireNothingElse,
   updateDocument,
 } from "./writer.js";
 
@@ -301,6 +302,10 @@ export async function removeBookmark(pod: PodPort, id: string, confirm: (title: 
   if (!data) throw new EverydayToolError(NOT_LINK);
   const details = describe({ id: itemId(pod, document.url), data }, 10_000);
   confirm(line(data.title) || line(data.url));
+  requireNothingElse(document.dataset, bookmarkSubject(document.url), {
+    what: "link",
+    instead: "archive it with bookmarks_update",
+  });
   await replaceDocument(pod, document, null, { listTool: "bookmarks_list" });
   return {
     removed: details.title,

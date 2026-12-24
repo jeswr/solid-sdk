@@ -49,12 +49,21 @@ function unconfirmed(error: unknown, listTool: string): unknown {
 async function requireAudience(
   pod: PodPort,
   url: string,
-  { place, allowShared }: { place: string; allowShared?: boolean | undefined },
+  {
+    place,
+    allowShared,
+    removingIn,
+  }: { place: string; allowShared?: boolean | undefined; removingIn?: string | undefined },
 ): Promise<"private" | "shared"> {
   const before = await audience(pod, url);
   if (before === "unverifiable")
     throw new EverydayToolError(
-      `This pod could not confirm who can see ${place}, so nothing was saved. The person can check its sharing in their pod, or do this in the app.`,
+      `This pod could not confirm who can see ${place}, so nothing was ${removingIn ? "removed" : "saved"}. The person can check its sharing in their pod, or do this in the app.`,
+    );
+  // Removing takes no consent to share, so asking for it would lead nowhere.
+  if (before === "shared" && !allowShared && removingIn)
+    throw new EverydayToolError(
+      `Other people can see ${place}, so nothing was removed. Ask the person to do this in the ${removingIn} app.`,
     );
   if (before === "shared" && !allowShared)
     throw new EverydayToolError(
@@ -87,6 +96,8 @@ export interface NewItem {
    * way nobody new can see them, so that needs no further consent.
    */
   repeats?: string | undefined;
+  /** This is the copy an app keeps in its Trash of an item that is being removed. */
+  removing?: boolean | undefined;
 }
 /** Takes a document made a moment ago back again; false when that did not work. */
 export type TakeBack = () => Promise<boolean>;
@@ -116,6 +127,7 @@ export async function createDocument(
   const before = await requireAudience(pod, url, {
     place: options.place,
     allowShared: options.allowShared || alike,
+    removingIn: options.removing ? options.app : undefined,
   });
   const output = new PodOutput(pod);
   const body = new TextEncoder().encode(serializeBoundedTurtle(dataset));
@@ -248,6 +260,27 @@ export function relocated(dataset: Store, from: string, to: string): Store {
   for (const quad of dataset)
     copy.addQuad(moved(quad.subject), quad.predicate, moved(quad.object), quad.graph);
   return copy;
+}
+
+/**
+ * Removing an item removes its whole file, so everything in the file must be about it: the item
+ * itself and what it leads to. `others` are the items it names that stand on their own.
+ */
+export function requireNothingElse(
+  dataset: Store,
+  item: string,
+  { what, instead, others = [] }: { what: string; instead: string; others?: readonly string[] },
+): void {
+  const apart = new Set(others.map((iri) => termToId(DataFactory.namedNode(iri))));
+  const own = new Set([item]);
+  // A set that grows while it is walked is walked to its end.
+  for (const id of own)
+    for (const { object } of dataset.getQuads(id, null, null, null))
+      if (object.termType !== "Literal" && !apart.has(termToId(object))) own.add(termToId(object));
+  if (dataset.getSubjects(null, null, null).every((subject) => own.has(termToId(subject)))) return;
+  throw new EverydayToolError(
+    `The file that holds this ${what} also holds something else, which would be lost, so nothing was removed. Tell the person, or ${instead} instead.`,
+  );
 }
 
 /** Moving an item would lose sharing set on it alone, so that is left to the app. */

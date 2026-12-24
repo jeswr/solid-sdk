@@ -40,6 +40,8 @@ it("lists changes as allowed only when the server permits them", () => {
   expect(canWrite).toContain(
     "Add, change and remove calendar events, tasks, contacts, notes and saved links",
   );
+  expect(canWrite).toContain("removed events, tasks and links can&#39;t be brought back");
+  expect(cannotWrite).not.toContain("Trash");
   expect(canWrite).toContain("replace what is in an existing file");
   expect(never).not.toContain("Add, change");
   expect(never).toContain("Delete any other files");

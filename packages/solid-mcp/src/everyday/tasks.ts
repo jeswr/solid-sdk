@@ -62,6 +62,8 @@ import {
   maybeUnreadable,
   openItem,
   replaceDocument,
+  requireNoOwnAccess,
+  requireNothingElse,
   unreadablePlace,
   updateDocument,
 } from "./writer.js";
@@ -632,6 +634,8 @@ async function completeRepeat(pod: PodPort, document: AppDocument, task: TaskDat
         ? { day: next, at: startOfDay(next, at.timeZone), timed: false }
         : { day: "", at: next, timed: true },
     );
+  // The finished copy would not have the task's own sharing.
+  if (copy) await requireNoOwnAccess(pod, url, "Tasks");
   const undone =
     copy &&
     (await createDocument(pod, copy.url, copy.dataset, {
@@ -651,6 +655,29 @@ async function completeRepeat(pod: PodPort, document: AppDocument, task: TaskDat
   };
 }
 
+/** The task an id names, directly in the folder of one of the lists the Tasks app shows. */
+async function findTask(pod: PodPort, id: string): Promise<AppDocument> {
+  const url = itemUrl(pod, id, "tasks_list");
+  if (itemId(pod, url).startsWith("integrations/"))
+    throw new EverydayToolError(
+      "This task was imported from another service, such as GitHub, and is only a copy here. Ask the person to change it there.",
+    );
+  const folder = new URL(".", url).href;
+  await withAppReader(pod, async (reader) => {
+    const lists = await readLists(pod, reader);
+    if (lists.some(({ tasks }) => tasks === folder)) return;
+    if (reader.closed) throw maybeUnreadable("That task's list", reader.closed, "Tasks");
+    if (reader.partial)
+      throw new EverydayToolError(
+        "The pod took too long to list its task lists, so nothing was removed. Try again.",
+      );
+    throw new EverydayToolError(
+      "That id is not a task in the person's lists. Use an id from tasks_list.",
+    );
+  });
+  return openItem(pod, url, MISSING);
+}
+
 /** Remove a task for good, as the Tasks app does; returns what it said. */
 export async function removeTask(
   pod: PodPort,
@@ -658,11 +685,22 @@ export async function removeTask(
   at: Clock,
   confirm: (title: string) => void,
 ) {
-  const url = itemUrl(pod, id, "tasks_list");
-  const document = await openItem(pod, url, MISSING);
+  const document = await findTask(pod, id);
   const task = parseTask(document.url, document.dataset);
   if (!task) throw new EverydayToolError("That id is not a task. Use an id from tasks_list.");
   confirm(task.title);
+  requireNothingElse(document.dataset, taskSubject(document.url), {
+    what: "task",
+    instead: "complete it with tasks_update",
+    others: [
+      task.project,
+      task.parent,
+      task.duplicateOf,
+      task.clonedFrom,
+      ...(task.blockedBy ?? []),
+      ...(task.relatesTo ?? []),
+    ].filter((iri) => iri !== undefined),
+  });
   const folder = new URL(".", document.url).href;
   const name = document.url.slice(folder.length, -".ttl".length);
   const holds = await withAppReader(pod, async (reader) => {

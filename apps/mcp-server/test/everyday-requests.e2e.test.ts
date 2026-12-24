@@ -3,6 +3,7 @@
  * What a person asks for in a day, done by an assistant through a real MCP client on a real
  * Community Solid Server, then looked at through the suite apps' own libraries.
  */
+import { readContainerMembers } from "@jeswr/ldp-container";
 import { DataFactory, Parser, Store } from "n3";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { discoverCalendars, loadRange } from "../../suite/src/apps/calendar/state/repository.js";
@@ -237,7 +238,10 @@ it('"Carol has a new number", "save Dad", and "I don\'t need Sam the plumber any
   const person = await app.loadContact(`${account.podRoot}${carol.id}#this`);
   expect(person.data).toMatchObject({ phones: ["tel:02079460001"], birthday: "1984-02-29" });
   await anonymous(account, added.id);
-  const trash = `${account.podRoot}contacts/.trash/${plumber.id.split("/").at(-1)}`;
+  const folder = `${account.podRoot}contacts/.trash/`;
+  const members = await readContainerMembers(account.fetcher, folder, { scope: account.podRoot });
+  expect(members).toHaveLength(1);
+  const trash = members?.[0]?.url as string;
   const body = await (await account.fetcher(trash)).text();
   const parsed = new Store(new Parser({ baseIRI: trash, factory: DataFactory }).parse(body));
   expect(parseTrash(trash, parsed)).toMatchObject({

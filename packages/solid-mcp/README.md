@@ -260,9 +260,13 @@ assistant adds appears in the Tasks app.
   not exactly what was asked for, nothing is saved. The version from before is kept in the note's
   history. Documents from the Docs app are read only here.
 - **Removing** needs the id and the matching title. Notes and contacts go to the Trash of their app,
-  which can restore them; an item shared on its own is left to the app. The apps keep no copy of a
+  which can restore them; one shared on its own is left to the app. So is anything else that would
+  give such an item a new address: moving an event to another calendar, changing part of a repeating
+  one, or completing a repeating task. The apps keep no copy of a
   removed event, task or link, so its details are returned. A task with comments or steps, and the
-  owner's own contact card, are not removed.
+  owner's own contact card, are not removed. A task must be in one of the lists the Tasks app shows,
+  and the file of a task or link may hold nothing else. An `occurrence` given for an event that does
+  not repeat must be when it is.
 - **Imported calendars** (`integrations/`, from Google) are listed with `imported: true` and never
   changed, because the next import would undo it.
 - **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both. A

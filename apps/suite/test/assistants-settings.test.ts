@@ -115,6 +115,9 @@ it("says what an assistant can and can't do", async () => {
   expect(host.textContent).toContain("What's on my calendar tomorrow?");
   expect(host.textContent).toContain("Add milk to my shopping list");
   expect(host.textContent).toContain("only if your assistant server allows changes");
+  expect(host.textContent).toContain(
+    "Notes and contacts go to the Trash, where you can get them back. Events, tasks and links are deleted for good. Assistants can make mistakes, so check before you approve a removal.",
+  );
   expect(host.textContent).toContain("It can't delete any other files");
   expect(host.textContent).toContain("sent to the company that runs the assistant");
   // Everyday reads reach other apps' files; only the Health app's own files are kept back.

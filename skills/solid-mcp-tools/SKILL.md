@@ -71,6 +71,7 @@ not exist …": the fix is one `memory_remember` call on a writable server
 | Browse | `pod_list` | One container |
 | Read raw | `pod_read` | Any non-personal resource |
 | Write | `pod_write` | Needs a writable server; keep the ETag from a read and pass it back |
+| Remove an event, task, note, contact or saved link | `item_remove` | Only when the person asked for exactly that. `{type, id, title}` as listed, with `occurrence` and `which` for a repeating event. Notes and contacts go to the Trash; events, tasks and links are gone for good |
 | Shared context | `context_read` | No arguments; the owner's shared context card, with card numbers redacted |
 | Remember | `memory_remember` | See epistemic rules below |
 | Recall | `memory_recall` | `{purpose, query?, about?, categories?, include?, limit?}` |

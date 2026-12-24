@@ -399,7 +399,8 @@ export async function removeContact(pod: PodPort, id: string, confirm: (title: s
       );
     return groups;
   });
-  const trash = new URL(`.trash/${person.url.split("/").at(-1)}`, book.url).href;
+  // A name of its own, as the Contacts app gives it: many people can be stored as "index.ttl".
+  const trash = new URL(`.trash/${crypto.randomUUID()}.ttl`, book.url).href;
   const dataset = new Store([...person.dataset]);
   const record = new MemoryNode(trash, dataset, DataFactory);
   const link = (predicate: string, iri: string) =>
@@ -415,6 +416,7 @@ export async function removeContact(pod: PodPort, id: string, confirm: (title: s
     ...LIST,
     place: "the Trash of the Contacts app",
     repeats: person.url,
+    removing: true,
   });
   await replaceDocument(pod, person, null, { ...LIST, undone });
   // The contact is safely in the Trash now; what follows only tidies what pointed at it.
