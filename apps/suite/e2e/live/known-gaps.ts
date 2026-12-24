@@ -10,23 +10,7 @@ const server = {
   subdomain: SUITE_CSS_PODS === "subdomain",
 };
 
-const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
-  {
-    on: ({ subdomain }) => subdomain,
-    reason: "Sign-up looks for the new pod under the server's own address",
-    titles: ["sign up, first run, make something, sign out and come back to it"],
-  },
-  {
-    on: ({ subdomain }) => subdomain,
-    reason: "Sign-in does not take a pod's word when another hostname describes it",
-    titles: ["a pod whose profile does not name its storage is still found"],
-  },
-  {
-    on: ({ subdomain, acp }) => subdomain && !acp,
-    reason: "Sheets opens shared workbooks from the reader's own server only",
-    titles: ["a shared spreadsheet opens for the other person"],
-  },
-];
+const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [];
 
 /** Marks the running test as expected to fail when it is a known gap on this server. */
 export function markKnownGap(info: TestInfo) {

@@ -720,3 +720,108 @@ test.each([
   expect(identity.storageDiscovery).toEqual({ source: "storage-type", root });
   expect(identity.storages).toEqual([root]);
 });
+
+/** CSS 7.2 `subdomain.json`: each pod has a hostname, the server describes itself on the one above. */
+const hostPod = "https://alice.pod.example/";
+const hostCard = `${hostPod}profile/card`;
+const parentDescription = "https://pod.example/.well-known/solid";
+const hostRoot = (link = `${STORAGE_TYPE}, <${parentDescription}>; rel="${DESCRIPTION_REL}"`) =>
+  new Response(null, { headers: { link } });
+const cssSubdomain = (card: string, linked: string, answer: () => Response) =>
+  server((request) => {
+    if (request.url === card) return turtle([], { link: `<${linked}>; rel="${DESCRIPTION_REL}"` });
+    return request.url === new URL("/", card).href ? answer() : unauthorized();
+  });
+async function learnHost(answer: () => Response, card = hostCard, linked = parentDescription) {
+  const s = cssSubdomain(card, linked, answer);
+  const boundary = createBoundary({}, { fetch: s.fetch });
+  await boundary.learn(`${card}#me`, new AbortController().signal);
+  return { ...s, boundary };
+}
+
+test("a pod with a hostname of its own is learned from its origin root alone", async () => {
+  const { boundary, requests } = await learnHost(hostRoot);
+  expect(boundary.discovery()).toEqual({ source: "storage-type", root: hostPod });
+  expect(boundary.storages()).toEqual([hostPod]);
+  expect(boundary.allows(`${hostPod}private/x`)).toBe(true);
+  expect(boundary.allows("https://pod.example/alice/x")).toBe(false);
+  expect(boundary.allows("https://bob.pod.example/x")).toBe(false);
+  // The description on the other hostname is never read.
+  expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+    `GET ${hostCard}`,
+    `HEAD ${hostPod}profile/`,
+    `HEAD ${hostPod}`,
+  ]);
+  expectAnonymous(requests);
+});
+
+test.each([
+  ["a private root", unauthorized, hostCard, parentDescription, "no-storage-declared"],
+  [
+    "a root that does not say it is a storage",
+    () => hostRoot(""),
+    hostCard,
+    parentDescription,
+    "no-storage-declared",
+  ],
+  [
+    "a root naming another description",
+    () => hostRoot(`${STORAGE_TYPE}, <${attacker}x>; rel="${DESCRIPTION_REL}"`),
+    hostCard,
+    parentDescription,
+    "storage-unconfirmed",
+  ],
+  [
+    "a pod by path below the origin",
+    hostRoot,
+    `${hostPod}bob/profile/card`,
+    parentDescription,
+    "no-storage-declared",
+  ],
+  [
+    "a WebID elsewhere on the origin",
+    hostRoot,
+    `${hostPod}profile/me`,
+    parentDescription,
+    "no-storage-declared",
+  ],
+  [
+    "a description on a sibling hostname",
+    hostRoot,
+    hostCard,
+    "https://bob.pod.example/.well-known/solid",
+    "storage-unconfirmed",
+  ],
+  [
+    "a description two hostnames up",
+    hostRoot,
+    hostCard,
+    "https://example/.well-known/solid",
+    "storage-unconfirmed",
+  ],
+  [
+    "a description on another port",
+    hostRoot,
+    hostCard,
+    "https://pod.example:444/.well-known/solid",
+    "storage-unconfirmed",
+  ],
+  [
+    "a description without TLS",
+    hostRoot,
+    hostCard,
+    "http://pod.example/.well-known/solid",
+    "storage-unconfirmed",
+  ],
+  [
+    "a hostname with nothing above it",
+    hostRoot,
+    "https://pod/profile/card",
+    "https://pod:444/.well-known/solid",
+    "storage-unconfirmed",
+  ],
+])("a pod with a hostname of its own is not learned from %s", async (_name, answer, card, linked, reason) => {
+  const { boundary } = await learnHost(answer, card, linked);
+  expect(boundary.discovery()).toEqual({ source: "none", reason });
+  expect(boundary.storages()).toEqual([]);
+});

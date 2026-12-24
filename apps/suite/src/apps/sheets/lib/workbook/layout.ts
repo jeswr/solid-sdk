@@ -27,19 +27,21 @@ const SEGMENT = "[^/.;][^/;]*/";
 const PIM_STORAGE = "http://www.w3.org/ns/pim/space#Storage";
 
 /**
- * A shared workbook link has the shape <owner pod>/sheets/<workbook>/ on the reader's storage
- * origin, where no segment of the owner pod path is named `sheets`. Returns the canonical
- * workbook and the owner pod it implies, or throws WorkbookLinkError. Says nothing yet about
+ * A shared workbook link has the shape <owner pod>/sheets/<workbook>/ on any server, since people
+ * keep their pods in different places, where no segment of the owner pod path is named `sheets`.
+ * Returns the canonical workbook and the owner pod it implies, or throws WorkbookLinkError. Says nothing yet about
  * whether that owner pod really is a storage: see assertSharedWorkbook.
  */
 export function sharedWorkbookParts(root: string, container: string) {
   try {
     const url = workbookLayout(container).container;
+    const { protocol, username, password, origin } = new URL(container);
+    if (protocol !== new URL(root).protocol || username || password) throw new WorkbookLinkError();
     const shape = new RegExp(`^/(?:(?!sheets/)${SEGMENT})*sheets/${SEGMENT}$`);
     if (url !== container || /[%?#]/.test(container) || !shape.test(new URL(url).pathname))
       throw new WorkbookLinkError();
     return {
-      url: assertWithinPodScope(new URL("/", root).href, url),
+      url: assertWithinPodScope(`${origin}/`, url),
       owner: new URL("../../", url).href,
     };
   } catch {
@@ -53,11 +55,14 @@ export function sharedWorkbookParts(root: string, container: string) {
  * refuses it. Without an answer (the owner pod is private or advertises no types) the owner
  * pod must sit at the reader's pod depth, so a folder inside a pod (`/bob/private/sheets/a/`)
  * or a workbook's own derived `sheets/` folder (`/bob/sheets/a/sheets/b/`) is never taken
- * for a workbook.
+ * for a workbook. On another server the owner pod may also be the whole origin, as it is where
+ * every pod has a hostname of its own: no pod can lie above that.
  */
 export function assertSharedWorkbook(root: string, container: string, storage?: boolean): string {
   const { url, owner } = sharedWorkbookParts(root, container);
   if (storage === true) return url;
+  const ownServer = new URL(owner).origin === new URL(root).origin;
+  if (storage === undefined && !ownServer && new URL(owner).pathname === "/") return url;
   const depth = (path: string) => path.split("/").length;
   if (storage === false || depth(new URL(owner).pathname) !== depth(new URL("../", root).pathname))
     throw new WorkbookLinkError();

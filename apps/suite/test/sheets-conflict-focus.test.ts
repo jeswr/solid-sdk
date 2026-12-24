@@ -217,14 +217,14 @@ it("acknowledges saved workbook revisions for both renames and engine edits", as
 });
 
 it.each([
-  "https://other.example/sheets/book/",
+  "http://other.example/sheets/book/",
   "not a URL",
 ])("explains the credential boundary when rejecting shared workbook link %s", async (container) => {
   const { calls } = await setup();
   calls.length = 0;
   const editor = await mount(h(SheetEditor, { container }));
   expect(editor.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "same origin as your pod",
+    "direct workbook link in its owner's",
   );
   expect(calls).toEqual([]);
   expect(mocks.mount).not.toHaveBeenCalled();

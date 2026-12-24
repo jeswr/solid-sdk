@@ -56,8 +56,8 @@ Verification includes both `acl:default` and legacy `acl:defaultForNew` grants. 
 or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL already exists.
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
-Shared links open a direct child of another pod's `sheets/` folder on the signed-in
-storage's origin, where no segment of the owner pod's path is named `sheets`. On first open
+Shared links open a direct child of another pod's `sheets/` folder on any server with the same
+protocol as the signed-in storage, where no segment of the owner pod's path is named `sheets`. On first open
 Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
 root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
 any depth; a container with other types is refused. Without a typed answer (a private or
@@ -67,7 +67,8 @@ the owner pod the same way: storages never overlap, so an ancestor that is a sto
 since some servers mark it as a storage above their per-user pods). With no answer there
 either, the owner pod must sit at the reader's pod depth, which on a server that mixes depths
 and keeps every pod root private can still admit a non-workbook path or refuse a real workbook
-(sst-57a3).
+(sst-57a3). On another server the owner pod may also be the whole origin, as it is where every pod
+has a hostname of its own.
 The answer is kept for the session's service and reused by the log, history and grants. The
 server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
@@ -78,7 +79,7 @@ Any other failed account read (missing workbook, network error) also revokes bot
 If another feature already holds a grant covering the workbook, pod-auth returns that grant;
 the Solid session counts its holders (sst-3f71), so this revoke lets go of Sheets' handles only
 and the other feature's grant stays until it lets go too.
-Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
+Credentials in URLs, ambiguous paths and redirects are refused with an
 explanation. Reads stay within the validated workbook;
 mutations remain restricted to the user's own Sheets container. Shared views never acquire a
 writer or consume another account's pending edits.

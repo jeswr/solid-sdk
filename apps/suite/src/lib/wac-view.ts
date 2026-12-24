@@ -3,6 +3,10 @@ import { createWacView } from "@jeswr/pod-access";
 
 type Fetch = typeof globalThis.fetch;
 const views = new WeakMap<Fetch, Map<string, Fetch>>();
+const transports = new WeakMap<Fetch, Fetch>();
+
+/** The transport a view was made from, or `fetch` itself: what per-session state is kept under. */
+export const viewedTransport = (fetch: Fetch): Fetch => transports.get(fetch) ?? fetch;
 
 /**
  * The session's transport for code that reads and writes access rules as WAC documents. On a pod
@@ -25,6 +29,7 @@ export function wacView(fetch: Fetch, storageUrl: string): Fetch {
     byPod.set(storageUrl, view);
     // A view given back here is already one.
     views.set(view, new Map([[storageUrl, view]]));
+    transports.set(view, fetch);
   }
   return view;
 }

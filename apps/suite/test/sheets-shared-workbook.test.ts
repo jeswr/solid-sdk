@@ -96,9 +96,9 @@ describe("shared workbook credential boundary", () => {
       message:
         "Your account doesn't have access to this spreadsheet. Ask its owner to share it with you.",
     });
-    await expect(
-      reader.grantShared?.("https://elsewhere.example/sheets/a/"),
-    ).rejects.toBeInstanceOf(WorkbookLinkError);
+    await expect(reader.grantShared?.("http://elsewhere.example/sheets/a/")).rejects.toBeInstanceOf(
+      WorkbookLinkError,
+    );
     expect(grantResource).toHaveBeenCalledTimes(2);
   });
   it.each([
@@ -219,6 +219,14 @@ describe("shared workbook credential boundary", () => {
     ["https://pod.example/bob/", "https://pod.example/alice/sheets/.x/", false],
     ["https://pod.example/bob/", "https://pod.example/.alice/sheets/x/", false],
     ["https://pod.example/bob/", "https://pod.example/alice/sheets/x;/", false],
+    // On another server: the same depth, or a pod that is a whole hostname.
+    ["https://pod.example/bob/", "https://other.example/alice/sheets/book/", true],
+    ["https://pod.example/bob/", "https://pod.example:444/alice/sheets/book/", true],
+    ["https://bob.pod.example/", "https://alice.pod.example/sheets/book/", true],
+    ["https://pod.example/bob/", "https://alice.example/sheets/book/", true],
+    ["https://bob.pod.example/", "https://alice.pod.example/private/sheets/book/", false],
+    ["https://pod.example/bob/", "https://other.example/team/alice/sheets/book/", false],
+    ["https://bob.pod.example/", "https://alice.pod.example/sheets/a/sheets/b/", false],
   ])("for a reader at %s, a link to %s is accepted: %s", async (podRoot, link, accepted) => {
     const { options } = await harness();
     const fetch = vi.fn(async () => new Response(null, { status: 403 }));
@@ -249,10 +257,10 @@ describe("shared workbook credential boundary", () => {
   });
 
   it.each([
-    "https://other.example/alice/sheets/book/",
     "http://pod.example/alice/sheets/book/",
-    "https://pod.example:444/alice/sheets/book/",
     "https://alice:secret@pod.example/alice/sheets/book/",
+    "https://alice@other.example/alice/sheets/book/",
+    "http://other.example/sheets/book/",
     "https://pod.example/alice/sheets/book/?query",
     "https://pod.example/alice/sheets/book/#fragment",
     "https://pod.example/alice/sheets/book",
@@ -269,7 +277,7 @@ describe("shared workbook credential boundary", () => {
   ])("rejects an unsafe shared link before fetching: %s", async (url) => {
     const { reader, calls } = await setup();
     await expect(reader.openShared(url)).rejects.toBeInstanceOf(WorkbookLinkError);
-    await expect(reader.openShared(url)).rejects.toThrow("same origin as your pod");
+    await expect(reader.openShared(url)).rejects.toThrow("direct workbook link in its owner's");
     expect(calls).toEqual([]);
   });
 

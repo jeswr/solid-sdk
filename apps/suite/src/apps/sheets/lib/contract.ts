@@ -116,9 +116,7 @@ export class WorkbookNotFoundError extends Error {
 
 /** Unsafe shared link or a shared resource that cannot be opened anonymously. */
 export class WorkbookLinkError extends Error {
-  constructor(
-    message = "Open a direct workbook link in the owner's Sheets folder on the same origin as your pod.",
-  ) {
+  constructor(message = "Open a direct workbook link in its owner's Sheets folder.") {
     super(message);
     this.name = "WorkbookLinkError";
   }
@@ -177,7 +175,7 @@ export interface WorkbookService {
   createFromXlsx(input: { title: string; data: Uint8Array }): Promise<OpenedWorkbook>;
   open(container: string): Promise<OpenedWorkbook>;
   /**
-   * Same-origin shared links, view-only, with no redirects. Anonymous by default; with
+   * Shared links to a pod on any server, view-only, with no redirects. Anonymous by default; with
    * `account` the session reads it, which needs a grant from `grantShared` first.
    */
   openShared(container: string, options?: { account?: boolean }): Promise<OpenedWorkbook>;
