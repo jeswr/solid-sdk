@@ -1,4 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+/** What a new drop-down list offers until somebody types over it. */
+export const FIRST_OPTION = "Option 1";
+
 /** What the app's own menus can ask the spreadsheet engine to do to the selection or sheet. */
 const COMMANDS = {
   undo: ["univer.command.undo"],
@@ -42,8 +45,14 @@ const COMMANDS = {
   numberFormats: ["sheet.operation.open.numfmt.panel"],
   clearFormatting: ["sheet.command.clear-selection-format"],
   conditionalFormatting: ["sheet.operation.open.conditional.formatting.panel", { value: 2 }],
+  newFormattingRule: ["sheet.operation.open.conditional.formatting.panel", { value: 3 }],
   // Univer ignores this one unless it is given an object, even an empty one.
   dataValidation: ["data-validation.operation.open-validation-panel", {}],
+  dropDownList: [
+    "data-validation.command.addRuleAndOpen",
+    { rule: { type: "list", formula1: `${FIRST_OPTION},Option 2`, formula2: "", renderMode: 2 } },
+  ],
+  tickBoxes: ["data-validation.command.insert-quick-rule", { rule: { type: "checkbox" } }],
 } as const satisfies Record<string, readonly [string, object?]>;
 
 export type SheetAction = keyof typeof COMMANDS;

@@ -35,6 +35,8 @@ const STEP = 10;
 const SLACK = 4;
 /** Room for the outline around a chart that nothing covers. */
 const OUTLINE = -8;
+/** How long the cells may take to get the room of a panel that closed. */
+const SETTLE_MS = 250;
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -142,14 +144,21 @@ export function ChartLayer({
     }
     const { cells, scale } = layout;
     const { left, top, hidden } = onScreen(rectOf(found.place, layout), layout);
+    boxOf(view, wanted).focus({ preventScroll: true });
     if (
       hidden.left > 0 ||
       hidden.top > 0 ||
       left + found.place.width * scale > cells.left + cells.width ||
       top + found.place.height * scale > cells.top + cells.height
-    )
-      view.show(layout.sheetId, found.place);
-    boxOf(view, wanted).focus({ preventScroll: true });
+    ) {
+      // The charts panel may just have closed. The cells get its room a moment later, and then the
+      // chart often fits beside its data; moving at once used to push the data off the screen.
+      const moving = setTimeout(() => {
+        view.show(layout.sheetId, found.place);
+        onFound();
+      }, SETTLE_MS);
+      return () => clearTimeout(moving);
+    }
     onFound();
   }, [wanted, layout, placed, charts, view, onFound]);
 

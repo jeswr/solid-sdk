@@ -279,15 +279,15 @@ export function CellComments({
         ? "You can read these comments, but only people the owner lets comment can add one."
         : undefined));
   const draftKey = (kind: string, entry?: CellComment) => `${kind} ${entry?.url ?? ""}`;
+  const key = composer && draftKey(composer.kind, composer.entry);
   const keepDraft = () => {
-    if (!composer) return;
-    const key = draftKey(composer.kind, composer.entry);
+    if (!key) return;
     if (text.trim()) unsent.current.set(key, text);
     else unsent.current.delete(key);
   };
   /** The form is done with, sent or cancelled. */
   const endDraft = () => {
-    if (composer) unsent.current.delete(draftKey(composer.kind, composer.entry));
+    unsent.current.delete(key as string);
     setComposer(undefined);
     setText("");
   };

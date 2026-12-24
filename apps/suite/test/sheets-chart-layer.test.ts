@@ -395,7 +395,9 @@ it("lists the charts of every sheet in the panel, and brings each on screen", as
   expect(o.view.show).not.toHaveBeenCalled();
   await o.look({ scroll: { left: 0, top: 500 } });
   await show(0);
-  expect(o.view.show).toHaveBeenLastCalledWith("data", spec.place);
+  await act(() =>
+    vi.waitFor(() => expect(o.view.show).toHaveBeenLastCalledWith("data", spec.place)),
+  );
   await show(1);
   expect(o.view.show).toHaveBeenLastCalledWith("other", far.place);
   await o.look({ sheetId: "other", scroll: { left: 0, top: 0 } });
@@ -406,6 +408,21 @@ it("lists the charts of every sheet in the panel, and brings each on screen", as
   await show(1);
   expect(o.onClose).toHaveBeenCalledOnce();
   vi.stubGlobal("matchMedia", undefined);
+});
+
+// The sheet used to jump to the chart, and its data left the screen, because the panel still took
+// its room when the chart was added.
+it("stays where it is for a chart that fits once the panel has closed", async () => {
+  const o = await open([spec], { panel: true });
+  await o.look({ cells: { left: 40, top: 20, width: 100, height: 600 } });
+  const show = [...document.querySelectorAll("button")].find(
+    ({ textContent }) => textContent === "Show on the sheet",
+  );
+  await click(show as Element);
+  await o.look({ cells: { left: 40, top: 20, width: 1000, height: 600 } });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+  expect(o.view.show).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(o.box());
 });
 
 it("brings a chart on screen when the Tab key reaches it", async () => {
@@ -471,6 +488,15 @@ it("downloads a chart as a picture, and says when it can't", async () => {
   context.mockReturnValue(null);
   blob = null;
   const chart = o.box().querySelector("svg") as SVGSVGElement;
+  // The label under the pointer is not a part of the picture.
+  const tip = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  tip.setAttribute("class", "sht-chart-tip");
+  tip.textContent = "Under the pointer";
+  chart.append(tip);
+  expect(pictureDrawing(chart, { title: "", legend: [] }).markup).not.toContain(
+    "Under the pointer",
+  );
+  tip.remove();
   await expect(chartPicture(chart, { title: "", legend: [] })).rejects.toThrow("No picture");
   decode = () => Promise.reject(new Error("broken"));
   await choose(o, "Download as picture");

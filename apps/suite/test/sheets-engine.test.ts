@@ -6,10 +6,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
+import { setDateLocale } from "../src/lib/dates";
 
 const mock = vi.hoisted(() => {
   let data: Record<string, unknown>;
   let active = "data";
+  const formats: object[] = [];
   let handler: (event: {
     type: number;
     id: string;
@@ -38,6 +40,7 @@ const mock = vi.hoisted(() => {
         selection === null
           ? null
           : { getA1Notation: () => selection, getCellStyleData: () => null },
+      getConditionalFormattingRules: () => formats,
     }),
     setEditable: vi.fn(),
     setActiveSheet: vi.fn((id: string) => {
@@ -82,6 +85,7 @@ const mock = vi.hoisted(() => {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
     beforeCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     syncExecuteCommand: vi.fn((_id: string, _params: object) => true),
+    executeCommand: vi.fn(async (_id: string, _params?: object) => true),
   };
   const clipboard = {
     legacyPaste: vi.fn(async (_html?: string, _text?: string) => true),
@@ -126,6 +130,7 @@ const mock = vi.hoisted(() => {
     api,
     bridge,
     clipboard,
+    formats,
     commandService,
     workbook,
     sheet,
@@ -266,6 +271,7 @@ describe("Univer engine adapter", () => {
       { find: "Find" },
       { hyperlink: "Link" },
       expect.objectContaining({ "sheets-ui": expect.anything() }),
+      {},
     );
     expect(mock.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -540,8 +546,10 @@ it("lets charts be drawn over the live cells, without a copy of the workbook", a
   expect(first.current()).toBe(mock.workbook);
   expect(engine.view?.()).toBe(first);
   // A table that is pasted has its dates read in its own order, until the grid closes.
+  setDateLocale("en-GB");
   const { legacyPaste } = mock.clipboard;
   expect(await legacyPaste("", "1/2")).toBe(true);
+  setDateLocale(undefined);
   engine.dispose();
   expect(mock.clipboard.legacyPaste).not.toBe(legacyPaste);
   expect(view.dispose).toHaveBeenCalledOnce();
@@ -1295,4 +1303,16 @@ describe("text still being typed in a cell", () => {
       vi.useRealTimers();
     }
   });
+});
+
+// It opened an empty panel, with a small + to find, on a sheet with no rules yet.
+it("goes straight to a new conditional format where a sheet has none to look through", async () => {
+  const engine = await mount();
+  const panel = "sheet.operation.open.conditional.formatting.panel";
+  await engine.run?.("conditionalFormatting");
+  expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 3 });
+  mock.formats.push({});
+  await engine.run?.("conditionalFormatting");
+  expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
+  mock.formats.length = 0;
 });

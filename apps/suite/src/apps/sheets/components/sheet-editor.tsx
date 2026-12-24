@@ -57,6 +57,7 @@ import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import
 import { loadEngine } from "../lib/engine";
 import { easeLists } from "../lib/engine/lists";
 import { nameButtons } from "../lib/engine/names";
+import { showCurrency } from "../lib/engine/toolbar";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
@@ -187,7 +188,8 @@ function Grid({
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
-    const eased = [nameButtons(host.current), easeLists(host.current)];
+    const { current } = host;
+    const eased = [nameButtons, easeLists, showCurrency].map((ease) => ease(current));
     return () => {
       for (const each of eased) each.dispose();
     };

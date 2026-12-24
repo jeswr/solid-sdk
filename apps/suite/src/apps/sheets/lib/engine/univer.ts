@@ -94,7 +94,7 @@ import { LIMITS } from "../xlsx/common";
 import { NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./commands";
 import { followDateOrder, followPastedDates, monthFirst } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
-import { viewOnlyMessages } from "./messages";
+import { plainPanels, viewOnlyMessages } from "./messages";
 import {
   type HeadingCell,
   looksLikeHeader,
@@ -159,6 +159,16 @@ const TYPED = "doc.mutation.rich-text-editing";
 const QUICK_SORT = /^sheet\.command\.sort-range-(asc|desc|custom)(-|$)/;
 
 const SET_CURRENCY = "sheet.command.numfmt.set.currency";
+/** Room for the longest words of each column. */
+const widths = (cells: Record<number, Record<number, ICellData>>) => {
+  const columns: Record<number, { w: number }> = {};
+  for (const row of Object.values(cells))
+    for (const [column, { v }] of Object.entries(row)) {
+      const w = Math.min(300, String(v ?? "").length * 9 + 16);
+      if (w > (columns[Number(column)]?.w ?? 88)) columns[Number(column)] = { w };
+    }
+  return columns;
+};
 /** The headings of a new summary stay in view. */
 const FIRST_ROW = { xSplit: 0, ySplit: 1, startRow: 1, startColumn: -1 };
 
@@ -202,6 +212,11 @@ export const mountUniver: MountEngine = async (container, options) => {
         UniverPresetSheetsFindReplaceEnUS,
         UniverPresetSheetsHyperLinkEnUS,
         viewOnlyMessages(UniverPresetSheetsCoreEnUS),
+        plainPanels(
+          UniverPresetSheetsDataValidationEnUS,
+          UniverPresetSheetsConditionalFormattingEnUS,
+          UniverPresetSheetsFilterEnUS,
+        ),
       ),
     },
     darkMode: options.dark,
@@ -1158,7 +1173,14 @@ export const mountUniver: MountEngine = async (container, options) => {
         commands.syncExecuteCommand("sheet.command.insert-sheet", {
           unitId: workbook.getId(),
           index,
-          sheet: { id, name, rowCount: rows, columnCount: 60, freeze: FIRST_ROW },
+          sheet: {
+            id,
+            name,
+            rowCount: rows,
+            columnCount: 60,
+            freeze: FIRST_ROW,
+            columnData: widths(cells),
+          },
         });
         workbook.setActiveSheet(id);
         return commands.syncExecuteCommand<object, boolean>("sheet.command.set-range-values", {
@@ -1194,7 +1216,11 @@ export const mountUniver: MountEngine = async (container, options) => {
     focus: () => injector.get(ILayoutService).focus(),
     async run(action) {
       if ((readOnly || commentsLoading) && action !== "copy") return false;
-      const [id, params] = sheetCommand(action);
+      const rules = workbook.getActiveSheet().getConditionalFormattingRules?.() ?? [];
+      const [id, params] = sheetCommand(
+        // With none to look through, the list of rules is an empty panel.
+        action === "conditionalFormatting" && rules.length === 0 ? "newFormattingRule" : action,
+      );
       return commands.executeCommand(id, params);
     },
     setNumberFormat,

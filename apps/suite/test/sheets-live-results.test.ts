@@ -301,6 +301,18 @@ describe("a summary of a table", () => {
     expect(engine.table?.()).toBeUndefined();
   });
 
+  it("reads one with no headings, and what a formula wrote beside itself", async () => {
+    engine = await open(book({ 0: { 1: { v: 5, t: 2 } }, 1: { 1: { v: 6, t: 2 } } }));
+    await put("A1", { f: "=SEQUENCE(2)" });
+    select(engine, "B1");
+    const table = engine.table?.();
+    expect(table).toMatchObject({ startRow: 0, startColumn: 0, headings: ["", ""] });
+    expect(table?.rows.map((row) => row.map(({ v }) => v))).toEqual([
+      [1, 5],
+      [2, 6],
+    ]);
+  });
+
   it("adds it as a sheet whose totals follow the cells, and one undo takes it away", async () => {
     engine = await open(book(sales));
     select(engine, "B3");
@@ -312,6 +324,11 @@ describe("a summary of a table", () => {
     expect(engine.addSheet?.(name, cells)).toBe(true);
     await settle();
     expect(engine.activeSheet().name).toBe("Region summary");
+    // "Sum of Sales" used to be cut off by the column beside it.
+    const added = Object.values(engine.snapshot().sheets as object).find(
+      ({ name }) => name === "Region summary",
+    );
+    expect(added.columnData).toEqual({ 1: { w: 124 } });
     expect(lines(engine)).toEqual(["Region,Sum of Sales", "North,15", "South,20", "Total,35"]);
     engine.selectCell?.({ sheetId: "data", cell: "D3", deleted: false });
     await put("D3", { v: 100, t: 2 });

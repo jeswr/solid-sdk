@@ -274,6 +274,15 @@
 .sht-menu-section svg {
   margin-inline-start: auto;
 }
+/* The engine draws a dollar whatever the money is. */
+.sht-univer [data-u-command="sheet.command.numfmt.set.currency"] > svg {
+  display: none;
+}
+.sht-univer [data-u-command="sheet.command.numfmt.set.currency"]::before {
+  content: var(--sht-currency) / "";
+  font-size: 17px;
+  line-height: 1;
+}
 .sht-editor {
   min-width: 0;
   max-width: 100%;
@@ -403,15 +412,23 @@
     clip-path: inset(50%);
   }
   /* Univer's compact preset hides the ribbon; File is the single overflow menu. */
+  .sht-univer [data-u-comp="formula-bar-actions"] {
+    width: 90px;
+  }
+  .sht-univer [data-u-comp="formula-bar-actions"] > * {
+    width: 30px;
+    height: 100%;
+  }
+  /* High enough for a finger: the name box, the tick and the cross are what a phone types with. */
   .sht-univer [data-u-comp="formula-bar"] {
-    height: 28px;
+    height: 40px;
     min-width: 0;
     overflow: hidden;
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
     width: 76px;
-    height: 28px;
+    height: 40px;
     flex: 0 0 76px;
   }
   /* Its own size is for a taller bar: the name was cut off, and its arrow lay over the next tool. */
@@ -419,16 +436,37 @@
     width: 100%;
     padding-block: 0;
   }
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > * {
+    height: 100%;
+    min-height: 0;
+  }
   .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
     padding-inline-end: 22px;
-    line-height: 28px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
     flex: 1;
   }
-  .sht-univer [data-u-comp="formula-bar-actions"] {
-    width: 64px;
+  /* The words of the cell are drawn from the top of their box. */
+  .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) > :last-child > :first-child {
+    padding-top: 6px;
+  }
+  .sht-univer
+    [data-u-comp="formula-bar"]
+    > :nth-child(2)
+    > :has([data-u-comp="formula-bar-actions"]) {
+    padding-block: 0;
+  }
+  .sht-univer [data-u-comp="status-bar-statistic-picker"] {
+    min-height: 40px;
+  }
+  /* A line between the totals and the zoom, which a phone doesn't show. */
+  .sht-univer :has(> [data-u-comp="status-bar-statistic-picker"])::after {
+    display: none;
+  }
+  /* Its own width is that of a wider phone: the button that applies it was cut off. */
+  [data-u-comp="sheets-filter-panel"] {
+    max-width: calc(100vw - 16px);
   }
   .sht-univer [data-u-comp="slide-tab-bar"] {
     overflow-x: auto;
@@ -705,9 +743,10 @@
   display: grid;
   gap: var(--space-2);
 }
+.sht-data-options select,
 .sht-chart-editor input,
 .sht-chart-editor select {
-  min-height: 32px;
+  min-height: 36px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);

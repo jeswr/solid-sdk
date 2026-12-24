@@ -40,8 +40,8 @@ test("opens data validation and conditional formatting from the menus", async ({
   await waitForEngine(page);
   const sidebar = page.locator('[data-u-comp="sidebar"][aria-expanded="true"]');
   await chooseFrom(page, "Data", "Data validation…");
-  await expect(sidebar.getByText("Data validation management", { exact: true })).toBeVisible();
-  await expect(sidebar.getByRole("button", { name: "Add Rule", exact: true })).toBeVisible();
+  await expect(sidebar.getByText("Data validation", { exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "Add rule", exact: true })).toBeVisible();
   await sidebar.getByRole("button", { name: "Close sidebar", exact: true }).click();
   await chooseFrom(page, "Format", "Conditional formatting…");
   await expect(sidebar).toBeVisible();

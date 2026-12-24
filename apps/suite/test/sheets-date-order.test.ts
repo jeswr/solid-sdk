@@ -176,7 +176,8 @@ describe("dates that are pasted", () => {
     await target.legacyPaste(excel('"\\#\\,\\#\\#0\\0022 d\\0022"', "12/01/2026"));
     const both = excel("mm\\/dd\\/yyyy", "12/01/2026") + excel("dd\\/mm\\/yyyy", "x");
     await target.legacyPaste(both);
-    expect(pasted).toEqual([DECEMBER_1, JANUARY_12, JANUARY_12, JANUARY_12, undefined]);
+    await target.legacyPaste(excel('"\\@"', "12/01/2026"));
+    expect(pasted).toEqual([DECEMBER_1, JANUARY_12, JANUARY_12, JANUARY_12, undefined, JANUARY_12]);
   });
 
   // 25/12 used to stay text and 1/2 became 2 January.

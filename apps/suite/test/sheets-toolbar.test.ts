@@ -2,7 +2,12 @@
 import "./drive-ui-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { easeLists } from "../src/apps/sheets/lib/engine/lists";
-import { commonFirst, localCurrency, toolbarMenu } from "../src/apps/sheets/lib/engine/toolbar";
+import {
+  commonFirst,
+  localCurrency,
+  showCurrency,
+  toolbarMenu,
+} from "../src/apps/sheets/lib/engine/toolbar";
 import { setDateLocale } from "../src/lib/dates";
 
 beforeEach(() => document.body.replaceChildren());
@@ -29,6 +34,23 @@ describe("the toolbar", () => {
   });
 
   // "=su" and Tab used to write SUBTOTAL.
+  it("asks the browser when the reader has set no place", () => {
+    expect(localCurrency(undefined)).toMatch(/^Currency \(.\)$/);
+  });
+
+  it("shows the reader's own money on the button, also when they change it", () => {
+    const container = document.createElement("div");
+    const sign = () => container.style.getPropertyValue("--sht-currency");
+    setDateLocale("en-GB");
+    const shown = showCurrency(container);
+    expect(sign()).toBe('"£"');
+    setDateLocale("en-IE");
+    expect(sign()).toBe('"€"');
+    shown.dispose();
+    setDateLocale("en-US");
+    expect(sign()).toBe('"€"');
+  });
+
   it("suggests the functions people use most first, and the exact name before them", () => {
     const names = ["SUBTOTAL", "SUM", "SUMIF", "SUMSQ"].map((name) => ({ name }));
     const all = (_typed: string) => [...names];
@@ -48,7 +70,9 @@ describe("the drop-down list panel", () => {
       '<div data-u-comp="sidebar"><div><input value="one"><input type="radio"><a>Add</a></div></div><a>Elsewhere</a>';
     document.body.append(container);
     const add = container.querySelector("a") as HTMLElement;
-    add.addEventListener("click", () => add.before(document.createElement("input")));
+    // The engine draws the new option a moment later.
+    const option = () => setTimeout(() => add.before(document.createElement("input")), 2);
+    add.addEventListener("click", option);
     return { container, add, eased: easeLists(container) };
   }
   const enter = (target: Element, init: KeyboardEventInit = {}) => {
@@ -61,7 +85,7 @@ describe("the drop-down list panel", () => {
     target.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  const drawn = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const drawn = () => new Promise((resolve) => setTimeout(resolve, 20));
 
   // The words for a new option used to go into the spreadsheet.
   it("puts the keyboard in the option it adds", async () => {
@@ -71,8 +95,12 @@ describe("the drop-down list panel", () => {
     await drawn();
     const [, added] = container.querySelectorAll("input:not([type=radio])");
     expect(document.activeElement).toBe(added);
-    // Enter in an option asks for the next one, as it does in the button.
+    // Enter goes to the next option, and asks for another one after the last.
+    expect(enter(container.querySelector("input") as Element)).toBe(true);
+    expect(document.activeElement).toBe(added);
     expect(enter(added as Element)).toBe(true);
+    await drawn();
+    expect(document.activeElement).not.toBe(added);
     expect(enter(add)).toBe(true);
     await drawn();
     expect(container.querySelectorAll("input:not([type=radio])")).toHaveLength(4);
@@ -83,6 +111,28 @@ describe("the drop-down list panel", () => {
     expect(container.lastElementChild?.hasAttribute("tabindex")).toBe(false);
     eased.dispose();
     expect(enter(add)).toBe(false);
+  });
+
+  it("starts a new list with its first option ready to be typed over", async () => {
+    const { container } = panel();
+    const later = document.createElement("div");
+    later.dataset.uComp = "sidebar";
+    later.innerHTML = '<div><input value="Option 1"><input value="Option 2"><a>Add</a></div>';
+    container.append(later);
+    await drawn();
+    const first = later.querySelector("input") as HTMLInputElement;
+    expect(document.activeElement).toBe(first);
+    expect([first.selectionStart, first.selectionEnd]).toEqual([0, 8]);
+  });
+
+  it("copes with a link that is taken away while it is pressed", async () => {
+    const { add, eased } = panel();
+    const event = new MouseEvent("click", { bubbles: true });
+    add.addEventListener("click", () => add.remove());
+    add.dispatchEvent(event);
+    await drawn();
+    expect(document.activeElement).toBe(document.body);
+    eased.dispose();
   });
 
   it("does the same in a panel that opens later, and copes without options", async () => {

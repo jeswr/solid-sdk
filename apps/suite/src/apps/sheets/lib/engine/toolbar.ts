@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the engine's toolbar and suggestions put first, in the order people reach for it. */
 import type { MenuConfig } from "@univerjs/preset-sheets-core";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale, subscribeDateLocale } from "@/lib/dates";
 import type { NumberFormat } from "./commands";
 
 const hidden = { hidden: true };
@@ -84,4 +84,12 @@ export function commonFirst<T extends Suggestion>(search: FunctionSearch<T>): vo
       return find(text).sort((a, b) => rank(a) - rank(b));
     };
   }
+}
+
+/** Shows that money on the toolbar's button, which would otherwise be a dollar for everybody. */
+export function showCurrency(container: HTMLElement): { dispose(): void } {
+  const show = () =>
+    container.style.setProperty("--sht-currency", `"${localCurrency().slice(-2, -1)}"`);
+  show();
+  return { dispose: subscribeDateLocale(show) };
 }

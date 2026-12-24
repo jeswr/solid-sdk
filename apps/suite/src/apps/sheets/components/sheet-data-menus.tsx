@@ -324,6 +324,8 @@ export function DataMenus({
           keys: "Ctrl+;",
           inGrid: true,
         },
+        command("Drop-down list…", "dropDownList"),
+        command("Tick boxes", "tickBoxes"),
         null,
         command("Sum", "sum"),
         command("Average", "average"),

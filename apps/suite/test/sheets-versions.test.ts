@@ -945,7 +945,7 @@ describe("workbook save hooks", () => {
       (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
     }
     const all = (await h.history.list()).map((version) => version.url);
-    let claim = 2 ** 50;
+    let claim: number | undefined = 2 ** 50;
     let sizes = true;
     h.setHook(async (call) => {
       const real = await h.pod.fetch(call.url, call.init);
@@ -962,6 +962,10 @@ describe("workbook save hooks", () => {
     expect((await h.history.list()).map((version) => version.url)).toEqual(all);
     // A server that gives no size: the claim counts, but never as more than a version can be.
     sizes = false;
+    await h.history.prune();
+    expect((await h.history.list()).map((version) => version.url)).toEqual(all);
+    // One with no claim at all is asked about too.
+    claim = undefined;
     await h.history.prune();
     expect((await h.history.list()).map((version) => version.url)).toEqual(all);
     claim = 10;

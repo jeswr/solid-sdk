@@ -96,6 +96,9 @@ describe("adding an Excel file's sheets to an open spreadsheet", () => {
       ["Rate_3", "=rate_4*2"],
       ["rate_4", "=2"],
     ]);
+    const empty = book();
+    combineExtras(empty, incoming, placed);
+    expect(Object.keys(read(empty, NAMES))).toHaveLength(4);
     expect(formula('=Rate+Data!A1&"Rate"')).toBe(`=rate_4+'Data (2)'!A1&"Rate"`);
     expect(renameNames("=RATE(1)+my.Rate+'Rate'!A1+$Rate", new Map([["rate", "x"]]))).toBe(
       "=RATE(1)+my.Rate+'Rate'!A1+$Rate",

@@ -329,6 +329,12 @@ describe("pure SVG models", () => {
     expect(bars.marks.every((m) => m.kind === "rect" && m.width >= 0 && m.height > 0)).toBe(true);
     expect(bars.labels.map((l) => l.text)).toContain("Jan");
     expect(columns.legend.map((l) => l.name)).toEqual(["Sales", "Costs"]);
+    const smallest = chartModel(spec, [
+      ["", "Sales"],
+      ["Jan", Number.MIN_VALUE],
+    ]);
+    expect(smallest.marks).toHaveLength(1);
+    expect(smallest.grid.every(({ y1 }) => Number.isFinite(y1))).toBe(true);
   });
   it("stacks columns and bars, up and down from zero", () => {
     const rows = [

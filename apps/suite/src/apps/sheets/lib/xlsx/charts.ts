@@ -148,7 +148,7 @@ export function readChart(
   snapshot: Snapshot,
   sheetIds: ReadonlyMap<string, string>,
   /** Told, in words for the person, what is drawn another way than in Excel. */
-  changed: (what: string) => void = () => {},
+  changed: (what: string) => void,
 ): ChartSpec | undefined {
   try {
     const chart = kid(doc.documentElement, "chart");
@@ -175,7 +175,7 @@ export function readChart(
       legend: kid(chart, "legend") !== undefined,
       series: source.series,
     };
-    const grouping = val(kid(plot, "grouping")) ?? "";
+    const grouping = val(kid(plot, "grouping"));
     if (/stacked/i.test(grouping) && (type === "column" || type === "bar")) spec.stacked = true;
     const drawn = chartData(spec, specValues(snapshot, spec)).series.length;
     if (drawn !== series.length + (type === "scatter" ? 1 : 0)) return undefined;
