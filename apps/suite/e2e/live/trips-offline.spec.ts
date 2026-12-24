@@ -7,7 +7,7 @@ import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 test.use({
   launchOptions: {
-    executablePath: process.env.SUITE_E2E_CHROMIUM,
+    ...(process.env.SUITE_E2E_CHROMIUM && { executablePath: process.env.SUITE_E2E_CHROMIUM }),
     // The browser takes an offline worker only from a certificate it trusts, whatever a page may
     // ignore, and the test server signs its own.
     args: [...BROWSER_ARGS, "--ignore-certificate-errors"],
