@@ -80,6 +80,15 @@ function Workspace() {
   useEffect(() => {
     if (param?.startsWith("pending:") && address) router.replace(address);
   }, [param, address, router]);
+  // These finish when the person moves to another app, but not when the page closes. A booking that
+  // Undo is putting back may be nowhere else.
+  const unfinished = saving > 0;
+  useEffect(() => {
+    if (!unfinished) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [unfinished]);
   const visible = tripsIn(view, trips, today);
   function runScan() {
     setScan({ status: "running" });

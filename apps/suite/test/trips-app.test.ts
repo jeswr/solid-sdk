@@ -149,6 +149,34 @@ it("offers Undo again after it fails, until the booking is back", async () => {
   expect((await other.load()).reservations).toHaveLength(1);
 });
 
+// A page closed before Undo had finished lost the booking for good, without a word.
+it("asks before the page closes on a change that has not reached the pod", async () => {
+  const asks = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(asks()).toBe(false);
+  await choose("Actions for Casa Azul", "Delete");
+  expect(asks()).toBe(false);
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  storage.create = async (...args) => {
+    await gate;
+    return pod.create(...args);
+  };
+  await press("Undo");
+  await wait();
+  expect(document.querySelector("article")?.textContent).toContain("Casa Azul");
+  expect(asks()).toBe(true);
+  go();
+  await wait();
+  expect(asks()).toBe(false);
+  expect((await other.load()).reservations).toHaveLength(1);
+});
+
 it("keeps an open form when a refresh drops its trip, and doesn't make a new trip of it", async () => {
   let refuse = () => {};
   storage.write = (url) =>

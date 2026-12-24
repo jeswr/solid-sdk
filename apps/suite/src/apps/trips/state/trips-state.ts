@@ -42,6 +42,11 @@ interface Deletion {
   before: TripSnapshot;
   /** Whether only the pod can say what became of them. */
   unsure: boolean;
+  /**
+   * The person has asked for them back. A deletion still on its way then removes nothing more:
+   * until a removed booking is written again, it exists only on this page.
+   */
+  undone?: boolean;
 }
 /** Someone (or another tab) changed the document first, so this change was refused. */
 const overtaken = (cause: unknown) =>
@@ -302,7 +307,8 @@ export function createTripsState(
       // Back already, whatever becomes of its bookings.
       confirmed = { ...confirmed, trips: [...confirmed.trips, saved] };
     }
-    return (onSaved, onFailed) =>
+    return (onSaved, onFailed) => {
+      deletion.undone = true;
       enqueue({
         restores: true,
         onSaved,
@@ -357,6 +363,7 @@ export function createTripsState(
             : saveOn(confirmed, trip, create, link);
         },
       });
+    };
   }
   function addBookings(tripId: string, inputs: readonly ReservationInput[]) {
     // Mirror the store's result: a booking in the owner-only manual container that
@@ -382,13 +389,16 @@ export function createTripsState(
   /**
    * Which of `owned` may be deleted, once their trip no longer points at them. The view can be
    * old: another tab or device may have put one on a second trip, so the trips are read again.
-   * `unsure` are those that nobody can tell about, which are kept.
+   * `unsure` are those that nobody can tell about, which are kept. None may go once `deletion`
+   * has been undone.
    */
   async function unused(
     owned: readonly Reservation[],
+    deletion: Deletion,
   ): Promise<{ free: Reservation[]; unsure: Reservation[] }> {
-    if (!owned.length) return { free: [], unsure: [] };
+    if (!owned.length || deletion.undone) return { free: [], unsure: [] };
     const { ids: used, complete } = await store.bookingsInUse();
+    if (deletion.undone) return { free: [], unsure: [] };
     const free = owned.filter((item) => !used.has(item.id));
     return complete ? { free, unsure: [] } : { free: [], unsure: free };
   }
@@ -425,6 +435,7 @@ export function createTripsState(
         const before = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!before) throw new Error("Trip no longer exists");
         deletion.before = snapshot;
+        if (deletion.undone) return snapshot;
         const saved = await store.saveTrip(without(before));
         const { free: doomed, unsure } = await unused(
           ownedOnlyBy(
@@ -432,14 +443,18 @@ export function createTripsState(
             before.id,
             same.map(({ id }) => actual(id)),
           ),
+          deletion,
         );
         if (unsure.length && alive)
           onFailure(
             "The booking is off this trip, but its details are still in your pod because we couldn't check whether another trip uses them. You can find them in Drive, in trips/reservations.",
           );
+        const removed: Reservation[] = [];
         for (const [at, item] of doomed.entries()) {
+          if (deletion.undone) break;
           try {
             await store.removeReservation(item);
+            removed.push(item);
           } catch (error) {
             // One document is gone already, or this one may be: only a reload can tell.
             if (at || error instanceof UnconfirmedWriteError)
@@ -455,7 +470,7 @@ export function createTripsState(
         return {
           ...snapshot,
           trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
-          reservations: snapshot.reservations.filter((item) => !doomed.includes(item)),
+          reservations: snapshot.reservations.filter((item) => !removed.includes(item)),
         };
       },
     });
@@ -543,14 +558,19 @@ export function createTripsState(
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
           if (!trip) throw new Error("Trip no longer exists");
           deletion.before = snapshot;
+          if (deletion.undone) return snapshot;
           await store.deleteTrip(trip);
           const { free: doomed, unsure } = await unused(
             ownedOnlyBy(snapshot, trip.id, trip.reservations),
+            deletion,
           );
           const kept = new Set<Reservation>(unsure);
+          const removed: Reservation[] = [];
           for (const item of doomed) {
+            if (deletion.undone) break;
             try {
               await store.removeReservation(item);
+              removed.push(item);
             } catch {
               kept.add(item);
               // It may have gone all the same.
@@ -561,7 +581,6 @@ export function createTripsState(
             onFailure(
               `The trip was deleted, but ${kept.size === 1 ? "one of its bookings" : `${kept.size} of its bookings`} couldn't be. You can find ${kept.size === 1 ? "it" : "them"} in Drive, in trips/reservations.`,
             );
-          const removed = doomed.filter((item) => !kept.has(item));
           return {
             ...snapshot,
             trips: snapshot.trips.filter((entry) => entry !== trip),
