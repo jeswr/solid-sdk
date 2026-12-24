@@ -85,7 +85,7 @@ test("Slides keeps a presentation", async ({ page }) => {
   await page.keyboard.type("What grew");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await reload(page, "/slides");
-  await button(page, "Open Orchard update").click();
+  await button(page, "Orchard update").click();
   await expect(title).toHaveText("Orchard update");
   await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
   await expect(title).toHaveText("What grew");

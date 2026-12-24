@@ -264,7 +264,13 @@ function Workspace() {
         />
       </div>
       {create && (
-        <IconButton className="pub-fab" size="icon" {...create}>
+        <IconButton
+          className="pub-fab"
+          size="icon"
+          label={create.label}
+          disabled={create.disabled}
+          onClick={create.onClick}
+        >
           <Plus aria-hidden="true" />
         </IconButton>
       )}

@@ -345,14 +345,14 @@ function SpreadsheetList() {
         </DialogContent>
       </Dialog>
       <div className="sht-fab-slot">
-        <Button
+        <IconButton
           className="sht-fab"
           size="icon"
-          aria-label="New spreadsheet"
+          label="New spreadsheet"
           onClick={() => router.push("/sheets/new")}
         >
           <Plus aria-hidden="true" />
-        </Button>
+        </IconButton>
       </div>
     </AppFrame>
   );
