@@ -189,8 +189,24 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await accessible(page);
   await capture(page, info, "search");
+  // Whole messages are searched, and the filters narrow what is found.
+  await page.goto("/mail/search?q=garden");
+  const found = page.locator("tr[data-thread]");
+  await expect(found.first()).toBeVisible();
+  const before = await found.count();
+  const unread = page.getByRole("button", { name: "Unread", exact: true });
+  await unread.click();
+  await expect(unread).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/is%3Aunread/);
+  await page.getByRole("button", { name: "Dates", exact: true }).click();
+  await page.getByLabel("Until", { exact: true }).fill("2001-01-01");
+  await page.getByLabel("Until", { exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "No results for ‘garden’" })).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(found).toHaveCount(before);
 });
-test("shows import file guidance and query errors without losing navigation", async ({
+test("shows import file guidance and empty searches without losing navigation", async ({
   page,
 }, info) => {
   await page.goto("/mail/inbox");
@@ -204,8 +220,11 @@ test("shows import file guidance and query errors without losing navigation", as
   await expect(
     page.getByRole("form", { name: "Mailbox import", exact: true }).getByRole("alert"),
   ).toContainText("Choose an .mbox, .mbx or Takeout .zip mailbox export.");
+  // Anything typed is searched for; what is no filter is read as words.
   await page.goto("/mail/search?q=unknown%3Aoperator");
-  await expect(page.locator(".mail-query-error")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "No results for ‘unknown:operator’" }),
+  ).toBeVisible();
   await page.goto("/mail/not-a-folder");
   await expect(page.getByRole("heading", { name: "This folder doesn't exist" })).toBeVisible();
 });

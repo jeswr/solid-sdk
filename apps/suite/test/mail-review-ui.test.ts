@@ -17,7 +17,7 @@ import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
-  router: { push: vi.fn() },
+  router: { push: vi.fn(), replace: vi.fn() },
   params: new URLSearchParams(),
   pathname: "/mail/inbox",
   account: "imported",

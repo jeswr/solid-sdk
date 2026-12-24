@@ -363,6 +363,16 @@ describe("search filters", () => {
     expect(withFilter("is:unread", "is:unread", true)).toBe("is:unread");
     expect(withFilter("", "is:unread", false)).toBe("");
   });
+  it("filters every side of an OR", () => {
+    const query = withFilter("rota OR from:mira", "is:unread", true);
+    expect(query).toBe("rota is:unread OR from:mira is:unread");
+    expect(withFilter(query, "is:unread", false)).toBe("rota OR from:mira");
+    // The side that asked only for the filter goes with it.
+    expect(withFilter("rota OR is:unread", "is:unread", false)).toBe("rota");
+    expect(withDateRange("a OR b", { first: "2026-02-01" })).toBe(
+      "a after:2026-02-01 OR b after:2026-02-01",
+    );
+  });
   it("reads and writes a range of days, with the last day included", () => {
     expect(dateRange("rota")).toEqual({});
     const query = withDateRange("rota before: 2020-01-01", {

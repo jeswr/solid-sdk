@@ -193,10 +193,10 @@ describe("changes that can't be made in full", () => {
     expect(await client.search("imported", "in:inbox")).toMatchObject([{ count: 3 }]);
   });
   it("finds a conversation with the messages of it that are in no folder", async () => {
-    const { pod, client } = await setup();
-    const inbox = systemFolder(client.root("imported"), "inbox");
-    const [first] = await client.messagesIn("imported", "inbox" as "trash");
-    await changeList(client.store, client.root("imported"), inbox, [first as string], false);
+    const { pod, client, message } = await setup();
+    const { mailbox } = await client.store.load(documentOf(message));
+    for (const folder of mailbox.message(message).folderIris)
+      await changeList(client.store, client.root("imported"), folder, [message], false);
     const [found] = await new MailClient(pod.fetch, pod.root).search("imported", "in:inbox");
     expect(found).toMatchObject({ count: 3 });
   });

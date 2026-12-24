@@ -84,6 +84,21 @@
   font-size: var(--text-xl);
   font-weight: 600;
 }
+.mail-search-filters {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 var(--space-4);
+}
+.mail-search-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.mail-search-dates > div {
+  flex: 0 1 11rem;
+  min-width: 0;
+}
 .mail-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
