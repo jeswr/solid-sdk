@@ -433,7 +433,10 @@ test("Music keeps a playlist", async ({ page }) => {
   await expect(page.getByText("Digging songs").first()).toBeVisible();
 });
 
-test("Health keeps a diary entry, a goal and a dose, and Insights reads them", async ({ page }) => {
+test("Health keeps a diary entry, a goal and a dose, and Insights reads them", async ({
+  page,
+  me,
+}) => {
   await page.goto("/health/diary");
   await button(page, "Log meal").click();
   const sheet = page.getByRole("dialog");
@@ -451,6 +454,9 @@ test("Health keeps a diary entry, a goal and a dose, and Insights reads them", a
   await page.goto("/health/medications");
   await button(page, "Add medication").click();
   await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
+  // Due from the first minute of the day: a dose can be marked only once it is due, and the usual
+  // 08:00 failed every run before breakfast.
+  await sheet.getByLabel(/^Reminder time/).fill("00:00");
   await sheet.getByRole("button", { name: /^(Save|Add)/ }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();
@@ -464,9 +470,7 @@ test("Health keeps a diary entry, a goal and a dose, and Insights reads them", a
   page.on("request", (request) => {
     if (
       !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-      request.url().startsWith(POD_ORIGIN) &&
-      // Renewing the sign-in is not a write to the pod.
-      !request.url().includes("/.oidc/")
+      request.url().startsWith(me.person.storage)
     )
       writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
   });
