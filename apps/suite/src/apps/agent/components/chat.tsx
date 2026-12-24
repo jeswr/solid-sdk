@@ -460,7 +460,8 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   /** What was written here and is in no conversation. */
   const left = [...unsent.map((turn) => turn.text), text].filter((words) => words.trim());
   const started = !gone && (turns.length > 0 || unsent.length > 0);
-  const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
+  const composing =
+    id !== undefined || question !== "" || ["new", "about"].some((name) => params.has(name));
   const named =
     conversations.status === "ready" &&
     loadedRecords(conversations.data).find((row) => row.id === threadKey)?.title;

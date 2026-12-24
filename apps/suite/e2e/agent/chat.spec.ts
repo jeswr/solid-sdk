@@ -345,6 +345,13 @@ test("a link can write a message but never send it", async ({ page }) => {
   await expect(composer).toHaveValue("What did I spend?");
   await expect(composer).toBeFocused();
   await expect(page.getByRole("log")).toHaveCount(0);
+  // On a phone the message fills the screen, and the list is one tap back.
+  const back = page.getByRole("link", { name: "All conversations", exact: true });
+  if (await back.isVisible()) {
+    await back.click();
+    await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
+    await expect(composer).toBeHidden();
+  }
   await openAgent(page, "chat?about=message-1");
   // The message as the inbox shows it, never the id in the link.
   await expect(composer).toHaveValue(/^Please help me reply to [^“]+ about “[^”]+”\. $/);
