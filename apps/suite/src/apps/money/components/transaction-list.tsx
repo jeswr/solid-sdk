@@ -18,6 +18,7 @@ import { bulkCategorise, categorised } from "../lib/data/ledger";
 import { storedMoney } from "../lib/data/reports";
 import { addMoney, formatMoney, type Money, money as zero } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
+import { useAlwaysFile } from "./always-file";
 import { CategoryIcon, categoryLook, TRANSFER_LOOK } from "./category-look";
 import { dayHeading } from "./format";
 import { Amount, amountText, Modal } from "./money-forms";
@@ -80,6 +81,7 @@ export function TransactionList({
   const money = useMoney();
   const incomplete = useIncompleteFigures();
   const categorise = useCategorise();
+  const alwaysFile = useAlwaysFile();
   const [edit, setEdit] = useState<Transaction>();
   const [picking, setPicking] = useState<Transaction>();
   const known = useMemo(
@@ -103,7 +105,8 @@ export function TransactionList({
         !resolveCategory(other.category, money.categories) &&
         titleOf(other).toLowerCase() === title.toLowerCase(),
     );
-    if (others.length)
+    if (!others.length) alwaysFile(row, value);
+    else
       toast(`${title} is under ${label(value)}`, {
         action: {
           label: `File ${others.length} more`,
@@ -111,7 +114,9 @@ export function TransactionList({
             void categorise(
               others.map((other) => other.id),
               value,
-            ),
+            ).then((saved) => {
+              if (saved) alwaysFile(row, value);
+            }),
         },
       });
   };

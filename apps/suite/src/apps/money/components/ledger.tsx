@@ -15,7 +15,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useCreateIntent } from "@/shell/create-intent";
 import { type AccountSummary, renameAccount } from "../lib/data/accounts";
@@ -303,7 +303,8 @@ function LedgerView({
   const [category, setCategory] = useState(params?.get("category") ?? undefined);
   const [owner, setOwner] = useState(params?.get("account") ?? "all");
   const [sign, setSign] = useState("all");
-  const [query, setQuery] = useState(params?.get("q") ?? "");
+  const router = useRouter();
+  const [query, setQuery] = useState(params?.get("q")?.trim() ?? "");
   const [limit, setLimit] = useState(PAGE);
   const [showFilters, setShowFilters] = useState(false);
   const [choosing, setChoosing] = useState(false);
@@ -312,7 +313,7 @@ function LedgerView({
   const { start, end } = periodDates(period, today, custom);
   const filters: LedgerFilters = {
     category,
-    query: query.trim(),
+    query,
     sign: sign === "all" ? undefined : (sign as "in" | "out"),
     accountNames: new Map(money.accounts.map((row) => [row.id, row.label])),
   };
@@ -380,6 +381,8 @@ function LedgerView({
     setOwner("all");
     setSign("all");
     setQuery("");
+    // Otherwise a reload, or the same search again, would find it still in the address.
+    if (params?.has("q")) router.replace("/money/transactions");
   };
   const totals = sums(rows);
   return (
@@ -387,13 +390,8 @@ function LedgerView({
       <h2 className="sr-only">Transactions</h2>
       <div className="mon-filters">
         <div className="mon-search-row">
-          <Input
-            type="search"
-            aria-label="Search transactions"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search by name or note"
-          />
+          {/* The header's search brings its words here, in the address. */}
+          <p>{query && `Results for “${query}”`}</p>
           <Button
             variant="outline"
             className="mon-filter-toggle"

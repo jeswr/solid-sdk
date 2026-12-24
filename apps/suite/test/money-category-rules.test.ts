@@ -15,6 +15,7 @@ import {
 } from "../src/apps/money/lib/data/ledger";
 import {
   addRule,
+  alwaysFile,
   categoriseByRules,
   checkRule,
   importRules,
@@ -201,6 +202,16 @@ describe("categorisation rules", () => {
     expect(stillUncategorised(tx("1", "x", { category: "food" }))).toBe(false);
     expect(stillUncategorised(tx("1", "x", { debitAccount: "a" }))).toBe(false);
     expect(stillUncategorised(tx("1", "x", { creditAccount: "a" }))).toBe(false);
+  });
+
+  it("files one payee for good ahead of every other rule, once", () => {
+    const broad = rule("a", "tes", "travel");
+    const old = rule("b", "TESCO", "travel", "equals");
+    const next = rule("c", "Tesco", "groceries", "equals");
+    const rules = alwaysFile([broad, old], next);
+    expect(rules).toEqual([next, broad]);
+    expect(alwaysFile(rules, next)).toEqual(rules);
+    expect([...ruleMatches(rules, categories, [tx("1", "tesco")])]).toEqual([["groceries", ["1"]]]);
   });
 
   it("propagates a transport failure while reading the rules body", async () => {

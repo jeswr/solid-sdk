@@ -35,7 +35,7 @@ export class RulesFileError extends Error {
 }
 /** Rules are a preference, kept as JSON beside the money data. */
 export const RULES_FILE = "rules.json";
-const MAX_VALUE = 200;
+export const MAX_VALUE = 200;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -154,6 +154,21 @@ export function addRule(rules: readonly SavedRule[], rule: SavedRule): SavedRule
   return rules.some((value) => value.id === rule.id)
     ? rules.map((value) => (value.id === rule.id ? rule : value))
     : [...rules, rule];
+}
+
+/**
+ * Files one payee under one category from now on. It goes first, because the first rule that
+ * matches wins, and takes the place of any rule for exactly the same text.
+ */
+export function alwaysFile(rules: readonly SavedRule[], rule: SavedRule): SavedRule[] {
+  const text = rule.value.trim().toLowerCase();
+  return [
+    rule,
+    ...rules.filter(
+      ({ id, match, value }) =>
+        id !== rule.id && !(match === "equals" && value.toLowerCase() === text),
+    ),
+  ];
 }
 
 const same = (a: readonly SavedRule[], b: readonly SavedRule[]) =>
