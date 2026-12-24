@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { type Page, test } from "@playwright/test";
 import { addComment } from "../docs/controls";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled } from "./people";
+import { expect, settled, sidebar } from "./people";
 import { copiedLink, twoPeople } from "./two-people";
 
 test.beforeEach(() => markKnownGap(test.info()));
@@ -36,7 +36,9 @@ test("two people write in one document at once, and settle a comment in its marg
     await body(theirs).press("Control+End");
     await body(theirs).pressSequentially(" Prizes at three.");
     await expect(body(page)).toContainText("Prizes at three.", { timeout: 45_000 });
-    await settled(page);
+    await body(page).focus();
+    // Just after it gets the focus the editor puts the caret back where it was, over this key.
+    await page.waitForTimeout(100);
     await body(page).press("Control+Home");
     await body(page).pressSequentially("Gates at ten. ");
     await expect(body(theirs)).toContainText("Gates at ten.", { timeout: 45_000 });
@@ -124,6 +126,7 @@ test("an album shared from Photos opens for that person, who keeps a picture of 
   });
   await expect(page.getByRole("link", { name: /^Open marrow/ })).toBeVisible({ timeout: 45_000 });
   await settled(page);
+  await sidebar(page);
   await page
     .getByRole("link", { name: /^Albums/ })
     .first()

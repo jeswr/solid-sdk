@@ -8,6 +8,7 @@ import {
   type BrowserContext,
   test as base,
   expect,
+  type Locator,
   type Page,
   type Request,
 } from "@playwright/test";
@@ -60,7 +61,7 @@ const track = (page: Page) => {
 };
 
 /** SUITE_LIVE_PHONE=1 runs every journey as on a phone, whose apps have a layout of their own. */
-const PHONE = process.env.SUITE_LIVE_PHONE === "1";
+export const PHONE = process.env.SUITE_LIVE_PHONE === "1";
 
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
@@ -341,10 +342,32 @@ export async function withinBudget(
   expect.soft(sent.length, "sends too many requests").toBeLessThanOrEqual(budget.requests);
 }
 
+/** What a wide window keeps beside the page: on a phone it opens from the button at the top. */
+export async function sidebar(page: Page) {
+  if (PHONE) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+}
+
+/** Types in the search box at the top, which a phone opens from a button. */
+export async function searchFor(page: Page, text: string) {
+  if (PHONE)
+    await page
+      .getByRole("button", { name: /^Search/ })
+      .first()
+      .click();
+  await page.locator("input[data-global-search]").fill(text);
+}
+
+/** Sends what is in a Chat composer. Enter starts a new line on a phone. */
+export async function sendMessage(page: Page, composer: Locator) {
+  if (PHONE) await page.getByRole("button", { name: "Send message", exact: true }).click();
+  else await composer.press("Enter");
+}
+
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
 export async function sheetCsv(page: Page): Promise<string> {
   await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
-  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("button", { name: PHONE ? "Menu" : "File", exact: true }).click();
+  if (PHONE) await page.getByRole("menuitem", { name: "File", exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),

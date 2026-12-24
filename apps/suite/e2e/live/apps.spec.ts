@@ -7,7 +7,17 @@ import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, sheetCsv, test, withinBudget } from "./people";
+import {
+  expect,
+  PHONE,
+  searchFor,
+  sendMessage,
+  settled,
+  sheetCsv,
+  sidebar,
+  test,
+  withinBudget,
+} from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 
@@ -61,7 +71,7 @@ test("Docs keeps a document", async ({ page }) => {
   await page.goto("/docs");
   await expect(main(page).getByText("Trellis plan").first()).toBeVisible();
   // Search reads the document from the server; the list knows only the name.
-  await page.locator("input[data-global-search]").fill("cedar");
+  await searchFor(page, "cedar");
   const found = page.getByRole("option", { name: /Trellis plan/ }).first();
   await expect(found).toContainText("Cedar", { timeout: 20_000 });
 });
@@ -89,7 +99,7 @@ test("Sheets keeps a spreadsheet, and search finds its cells", async ({ page }) 
   await page.goto("/sheets");
   await expect(main(page).getByText("Untitled spreadsheet").first()).toBeVisible();
   // Search reads the cells from the server; the list knows only the name.
-  await page.locator("input[data-global-search]").fill("compost");
+  await searchFor(page, "compost");
   const found = page.getByRole("option", { name: /Untitled spreadsheet/ }).first();
   await expect(found).toContainText("Compost", { timeout: 20_000 });
 });
@@ -164,9 +174,9 @@ test("Whiteboard keeps a board", async ({ page }) => {
   const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
   await expect(shapes).toHaveCount(0);
   const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
-  await page.mouse.move(canvas.x + 420, canvas.y + 200);
+  await page.mouse.move(canvas.x + 120, canvas.y + 200);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + 580, canvas.y + 300, { steps: 4 });
+  await page.mouse.move(canvas.x + 280, canvas.y + 300, { steps: 4 });
   await page.mouse.up();
   await expect(shapes).toHaveCount(1);
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
@@ -215,7 +225,8 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
 test("Calendar keeps an event", async ({ page }) => {
   await page.goto("/calendar/month?d=2027-01-01");
   await main(page).getByRole("link", { name: "New event", exact: true }).click();
-  const popover = page.getByRole("dialog");
+  // A phone gives the form the whole page.
+  const popover = PHONE ? main(page) : page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
   await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
@@ -252,8 +263,10 @@ test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ 
   await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible({
     timeout: 45_000,
   });
-  await reload(page, "/calendar/month?d=2027-01-01");
+  await reload(page, PHONE ? "/calendar/agenda?d=2027-01-15" : "/calendar/month?d=2027-01-01");
+  await sidebar(page);
   await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  if (PHONE) await page.keyboard.press("Escape");
   await main(page)
     .getByRole("button", { name: /^Barn dance,/ })
     .first()
@@ -403,11 +416,13 @@ test("Chat keeps a room and its messages", async ({ page }) => {
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   const composer = page.getByRole("textbox", { name: /^Message/ });
   await composer.fill("Gate code changed");
-  await composer.press("Enter");
-  await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  await sendMessage(page, composer);
+  // In the conversation, not in the box where it was typed.
+  const log = page.getByRole("log", { name: "Messages" });
+  await expect(log).toContainText("Gate code changed");
   await expect(page.getByText(/^Sending/)).toHaveCount(0);
   await reload(page);
-  await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
+  await expect(log).toContainText("Gate code changed");
   // A second room may have the same name, and starts empty.
   await page.goto("/chat/new");
   await page.getByRole("button", { name: /^Make it a room/ }).click();

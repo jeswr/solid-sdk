@@ -11,10 +11,13 @@ import {
   logIn,
   newContext,
   type Person,
+  PHONE,
   pageErrors,
   type SignedIn,
+  sendMessage,
   settled,
   sheetCsv,
+  sidebar,
   signedIn,
   signIn,
 } from "./people";
@@ -92,7 +95,7 @@ test("sign up, first run, make something, sign out and come back to it", async (
     await expect(note).toBeVisible();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.goto("/settings/account");
-    await expect(page.getByText(person.name).first()).toBeVisible();
+    await expect(page.getByText(person.name).filter({ visible: true }).first()).toBeVisible();
   });
   await context.close();
 });
@@ -262,7 +265,7 @@ test.describe("two people", () => {
     const link = page.url();
     const message = page.getByRole("textbox", { name: "Message", exact: true });
     await message.fill("Alice: the shed key is under the pot");
-    await message.press("Enter");
+    await sendMessage(page, message);
     const log = page.getByRole("log", { name: "Messages" });
     await expect(log).toContainText("the shed key is under the pot");
     await settled(page);
@@ -284,7 +287,7 @@ test.describe("two people", () => {
     await theirs.getByRole("button", { name: "Join room" }).click();
     const reply = theirs.getByRole("textbox", { name: "Message", exact: true });
     await reply.fill("Bob: thanks, watering tonight");
-    await reply.press("Enter");
+    await sendMessage(theirs, reply);
     await expect(theirLog).toContainText("watering tonight");
     await theirs
       .getByRole("article")
@@ -296,7 +299,7 @@ test.describe("two people", () => {
     // Alice's open page finds the reply by itself.
     await expect(log).toContainText("watering tonight", { timeout: 25_000 });
     await message.fill("Alice: lovely");
-    await message.press("Enter");
+    await sendMessage(page, message);
     await expect(theirLog).toContainText("lovely", { timeout: 25_000 });
     await theirs.locator('.chat-composer input[type="file"]').setInputFiles({
       name: "rota.txt",
@@ -304,7 +307,7 @@ test.describe("two people", () => {
       buffer: Buffer.from("Bob: Tuesdays"),
     });
     await expect(theirs.locator(".chat-draft-files")).toContainText("rota.txt");
-    await reply.press("Enter");
+    await sendMessage(theirs, reply);
     await expect(theirLog.getByRole("button", { name: "Download rota.txt" })).toBeVisible();
     await settled(theirs);
     await settled(page);
@@ -364,6 +367,7 @@ test.describe("two people", () => {
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
     await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+    await sidebar(page);
     await page.getByRole("button", { name: "New project", exact: true }).click();
     await page.getByLabel("New project name", { exact: true }).fill("Plot 12");
     await page.getByLabel("New project name", { exact: true }).press("Enter");
@@ -381,7 +385,13 @@ test.describe("two people", () => {
       await expect(on.getByRole("main").getByText(title).first()).toBeVisible();
     };
     await add(page, "Mend the fence");
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    if (PHONE) {
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: "More options", exact: true })
+        .click();
+      await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+    } else await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Share Plot 12", exact: true });
     await shareWithBob(page, dialog, "Editor");
     const theirs = await openShared(await copiedLink(page, dialog));
