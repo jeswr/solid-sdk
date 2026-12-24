@@ -7,7 +7,12 @@ import {
   type ImportRow,
   type ImportTarget,
   importContacts,
+  importSummary,
+  leftOut,
+  needsCheck,
+  previewContacts,
   previewVcards as previewFile,
+  readContactFiles,
 } from "../src/apps/contacts/lib/import-export";
 import type { ContactData } from "../src/apps/contacts/lib/model";
 import { parseVCards } from "../src/apps/contacts/lib/vcard";
@@ -52,12 +57,16 @@ describe("vCard preview and export", () => {
     expect(rows[0]?.duplicates).toEqual(["Mira"]);
     expect(rows[1]?.data).toMatchObject({
       organization: "Acme; Team",
-      note: "Hello",
+      note: "Hello\n\nMobile phone: +1 202 555 0124\nWork email: new@example.org",
       phones: ["tel:+12025550124"],
       birthday: "2000-01-01",
     });
-    // The typed email and phone; the birthday is now saved (sst-4b1z).
-    expect(rows[1]?.warnings).toHaveLength(1);
+    // The types go in the note; the birthday is saved (sst-4b1z).
+    expect(rows[1]?.warnings).toEqual([]);
+    expect(rows[1]?.types).toEqual({
+      phones: { "tel:+12025550124": "Mobile phone" },
+      emails: { "mailto:new@example.org": "Work email" },
+    });
     expect(rows[2]?.duplicates).toEqual(["New"]);
   });
   it("handles optional fields, left-out values, malformed envelopes and empty files", () => {
@@ -70,9 +79,8 @@ describe("vCard preview and export", () => {
       include: true,
       data: { name: "Invalid", emails: [], phones: [] },
     });
-    expect(rows[1]?.warnings).toEqual([
-      "Can't be saved here, so left out: email bad, phone bad. Keep the original file.",
-    ]);
+    expect(rows[1]?.warnings).toEqual([]);
+    expect(rows[1]?.data.note).toBe("Phone: bad\nEmail: bad");
     expect(previewVcards(card(""), [])[0]).toMatchObject({
       valid: false,
       include: false,
@@ -81,13 +89,36 @@ describe("vCard preview and export", () => {
     expect(() => previewVcards("", [])).toThrow("No contacts");
     expect(() => previewVcards("BEGIN:VCARD", [])).toThrow();
   });
+  // These were left out of the import, with only a warning in the row.
   it.each([
-    "BDAY:--0101\r\n",
-    "BDAY:20000230\r\n",
-    "PHOTO:http://example.org/photo.jpg\r\n",
-    "TITLE:Captain\r\n",
-  ])("warns about unrepresentable source fields: %s", (fields) => {
-    expect(previewVcards(card("Person", fields), [])[0]?.warnings).toHaveLength(1);
+    ["BDAY:--0101", "Birthday: 1 January"],
+    // An iPhone's birthday without a year used to be saved as one in 1604.
+    ["BDAY;X-APPLE-OMIT-YEAR=1604:1604-01-02", "Birthday: 2 January"],
+    ["BDAY:20000230", "Birthday: 20000230"],
+    ["PHOTO:http://example.org/photo.jpg", "Photo: http://example.org/photo.jpg"],
+    ["TITLE:Captain", "Job title: Captain"],
+    ["NICKNAME:Cap", "Nickname: Cap"],
+    ["N:Ship;Sam;;;", "Full name: Sam Ship"],
+    ["item1.URL:http\\://a.example\r\nitem1.X-ABLabel:PROFILE", "Profile: http://a.example"],
+    [
+      "item1.URL:https://a.example\r\nitem1.X-ABLabel:_$!<HomePage>!$_",
+      "Website: https://a.example",
+    ],
+    ["TEL;TYPE=work:+44 20 7946 0000 ext 5", "Work phone: +44 20 7946 0000, extension 5"],
+    ["TEL:+44 20 7946 0000 ext 5", "Phone: +44 20 7946 0000, extension 5"],
+  ])("keeps what a contact has no field for in its note: %s", (field, line) => {
+    const [row] = previewVcards(card("Person", `NOTE:Mine\r\n${field}\r\n`), []);
+    expect(row?.data.note).toBe(`Mine\n\n${line}`);
+    expect(row?.kept.map((item) => item.line)).toEqual([line]);
+    expect(row).toMatchObject({ include: true, warnings: [] });
+    expect(row?.data.birthday).toBeUndefined();
+  });
+  it("says what it can't keep at all", () => {
+    const [row] = previewVcards(
+      card("Person", "KEY:data:application/pgp-keys\\;base64,QUJD\r\n"),
+      [],
+    );
+    expect(row?.warnings).toEqual(["Can't be kept here: security key. Keep the original file."]);
   });
   it("keeps a full-date birthday and an https photo, and exports them as vCard 4 (sst-4b1z)", () => {
     const [basic, extended, timed] = previewVcards(
@@ -113,10 +144,7 @@ describe("vCard preview and export", () => {
       photo: "https://example.org/p.jpg",
     });
   });
-  it("warns about typed phones and retains multiple exported URLs", () => {
-    expect(
-      previewVcards(card("Phone", "TEL;TYPE=cell;VALUE=uri:tel:+12025550123\r\n"), [])[0]?.warnings,
-    ).toHaveLength(1);
+  it("retains multiple exported URLs", () => {
     expect(
       parseVCards(card("URLs", "URL:https://example.org/one\r\nURL:https://example.org/two\r\n"))[0]
         ?.urls,
@@ -138,15 +166,15 @@ describe("vCard preview and export", () => {
     );
     expect(plain?.data.webId).toBeUndefined();
     expect(plain?.include).toBe(true);
-    expect(plain?.warnings[0]).toContain("left out: website https://www.ann-shop.example/.");
+    expect(plain?.data.note).toBe("Website: https://www.ann-shop.example/");
     expect(account?.data.webId).toBe("https://ann.example/card#me");
-    expect(account?.warnings[0]).toContain("left out: website https://shop.example/.");
+    expect(account?.data.note).toBe("Website: https://shop.example/");
     expect(unsafe).toMatchObject({ include: true, data: { webId: undefined } });
-    expect(unsafe?.warnings[0]).toContain("left out: Solid account javascript:alert(1).");
+    expect(unsafe?.data.note).toBe("Solid account: javascript:alert(1)");
     expect(two?.data.webId).toBe("https://a.example/#me");
-    expect(two?.warnings[0]).toContain("left out: Solid account https://b.example/#me.");
+    expect(two?.data.note).toBe("Solid account: https://b.example/#me");
   });
-  it("reads local numbers in the given country, and leaves out only the values it can't keep", () => {
+  it("reads local numbers in the given country, and notes only the values it can't keep", () => {
     const file =
       card(
         "Ann",
@@ -170,17 +198,20 @@ describe("vCard preview and export", () => {
         organization: "Acme",
         emails: ["mailto:ann@example.org"],
         phones: ["tel:+442079460018", "tel:+447911123456"],
+        note: "Phone: *100#\nEmail: ann@example",
       },
-      warnings: [
-        "Can't be saved here, so left out: email ann@example, phone *100#. Keep the original file.",
-      ],
+      warnings: [],
     });
     expect(previewVcards(file, [], "US")[1]?.data.phones).toEqual(["tel:+12025550147"]);
-    // Without a country, only the local numbers go.
-    expect(previewVcards(file, [])[0]?.data.phones).toEqual(["tel:+442079460018"]);
+    // Without a country, local numbers stay as they are dialled.
+    expect(previewVcards(file, [])[0]?.data.phones).toEqual([
+      "tel:02079460018",
+      "tel:+442079460018",
+      "tel:07911123456",
+    ]);
   });
   it("lists the cards it can read, and counts the ones it can't", () => {
-    const old = "BEGIN:VCARD\r\nVERSION:2.1\r\nN:Old;Olga\r\nEND:VCARD\r\n";
+    const old = "BEGIN:VCARD\r\nVERSION:1.0\r\nN:Old;Olga\r\nEND:VCARD\r\n";
     const { rows, skipped } = previewFile(
       card("First") + old + card("Broken", "no separator\r\n") + card("Last"),
       [],
@@ -248,7 +279,7 @@ describe("vCard preview and export", () => {
       [undefined, expect.objectContaining({ region: ["Region"] })],
     ]);
   });
-  it("keeps the first addresses a contact can hold, and names the ones left out", () => {
+  it("keeps the first addresses a contact can hold, and notes the rest", () => {
     const many = Array.from({ length: 17 }, (_, i) => `ADR:;;${i} Way;;;;\r\n`).join("");
     const [row, long] = previewVcards(
       card("Many", many) + card("Long", `ADR:;;;${"x".repeat(5000)};;;\r\n`),
@@ -256,9 +287,9 @@ describe("vCard preview and export", () => {
     );
     expect(row?.include).toBe(true);
     expect(row?.data.addresses).toHaveLength(16);
-    expect(row?.warnings[0]).toContain("left out: address 16 Way.");
+    expect(row?.data.note).toBe("Address: 16 Way");
     expect(long).toMatchObject({ include: true, data: { addresses: [] } });
-    expect(long?.warnings[0]).toContain(`left out: address ${"x".repeat(80)}.`);
+    expect(long?.data.note).toBe(`Address: ${"x".repeat(5000)}`);
   });
   it("exports parseable multiple cards with escaped text and all represented fields", () => {
     const text = exportContacts([
@@ -286,6 +317,148 @@ describe("vCard preview and export", () => {
     expect(exportContacts([])).toBe("");
   });
 });
+// AUTHORED-BY Claude Opus 5.6
+describe("who is imported", () => {
+  const person = (name: string, fields: string) =>
+    card(
+      name,
+      fields
+        .split("|")
+        .map((field) => `${field}\r\n`)
+        .join(""),
+    );
+  it("includes people who only share a phone number, such as a switchboard", () => {
+    const work = "TEL:0113 496 0000";
+    const rows = previewVcards(
+      person("Ann Lee", work) +
+        person("Bo Mensah", work) +
+        // The same people again, one with a longer name.
+        person("Ann Marie Lee", work) +
+        person("bó mensah", work) +
+        // Nothing but the number: nothing says it is someone else.
+        person("", work),
+      [{ name: "Cy Dent", phones: ["tel:+441134960000"] }],
+      "GB",
+    );
+    expect(rows.map((row) => row.include)).toEqual([true, true, false, false, false]);
+    expect(rows[0]).toMatchObject({ duplicates: [], sharedPhone: ["Cy Dent"] });
+    expect(rows[1]?.sharedPhone).toEqual(["Cy Dent", "Ann Lee"]);
+    expect(rows[2]?.duplicates).toEqual(["Ann Lee"]);
+  });
+  it("leaves out someone known by email, or by a name and nothing else", () => {
+    const rows = previewVcards(
+      person("Annie", "EMAIL:ann@example.org|TEL:+441134960000") +
+        card("Just Name") +
+        card("Other"),
+      [
+        { name: "Ann", emails: ["mailto:ANN@example.org"], phones: ["tel:+441134960000"] },
+        { name: "just name" },
+        { name: "Other", emails: ["mailto:o@example.org"] },
+      ],
+    );
+    expect(rows.map((row) => row.duplicates)).toEqual([["Ann"], ["just name"], []]);
+  });
+  it.each([
+    ["N:Lee;Ann;;Dr;", "Dr Ann Lee"],
+    ["NICKNAME:Annie|ORG:Acme", "Annie"],
+    ["ORG:;Leeds Taxis|EMAIL:taxi@example.org", "Leeds Taxis"],
+    ["EMAIL:only@example.org|TEL:999", "only@example.org"],
+    ["TEL:999", "999"],
+  ])("names a card without a full name from %s", (fields, name) => {
+    // These could not be imported at all.
+    const [row] = previewVcards(person(" ", fields), []);
+    expect(row).toMatchObject({ include: true, data: { name } });
+  });
+  it("reads a relation as the other person's name", () => {
+    const [ann, bo] = previewVcards(
+      person("Ann", "UID:urn:uuid:A|RELATED;TYPE=spouse:urn:uuid:b") +
+        person("Bo", "UID:urn:uuid:b|RELATED;TYPE=friend:urn:uuid:gone"),
+      [],
+    );
+    expect(ann?.data.note).toBe("Spouse: Bo");
+    expect(bo?.data.note).toBeUndefined();
+  });
+  it("makes a group a label on its members, and counts one that has none", () => {
+    // A group used to be offered as a person.
+    const { rows, emptyGroups } = previewFile(
+      person("Ann", "UID:urn:uuid:a|CATEGORIES:Book people") +
+        person("Bo", "EMAIL:bo@example.org") +
+        person("Book people", "KIND:group|MEMBER:urn:uuid:a|MEMBER:mailto:bo@example.org") +
+        person("Club", "KIND:group|MEMBER:urn:uuid:a|MEMBER:urn:uuid:a") +
+        person("Empty", "KIND:group|MEMBER:urn:uuid:elsewhere"),
+      [],
+    );
+    expect(rows.map((row) => [row.data.name, row.labels])).toEqual([
+      ["Ann", ["Book people", "Club"]],
+      ["Bo", ["Book people"]],
+    ]);
+    expect(emptyGroups).toBe(1);
+  });
+  it("drops the group Google puts everyone in", () => {
+    const [row] = previewVcards(person("Ann", "CATEGORIES:myContacts,* Gym,starred"), []);
+    expect(row?.labels).toEqual(["Gym", "Starred"]);
+  });
+  it("sums up what happens, the ones to check included", () => {
+    const { rows } = previewFile(
+      person("Ann", "EMAIL:a@example.org|TITLE:Chef|URL:https://a.example|TEL;CELL:999|TEL:1 x2") +
+        person("Copy", "EMAIL:a@example.org|TITLE:Chef|ROLE:Lead") +
+        person("Pic", "PHOTO:data:image/png;base64\\,QUJD"),
+      [],
+    );
+    expect(rows.map(needsCheck)).toEqual([false, true, false]);
+    expect(importSummary(rows)).toEqual([
+      "2 ready",
+      "1 to check",
+      "1 photo",
+      "2 job titles, 1 website, 1 phone extension and 2 other details kept in notes",
+    ]);
+    expect(importSummary(rows.slice(2))).toEqual(["1 ready", "1 photo"]);
+    expect(importSummary([])).toEqual(["0 ready"]);
+  });
+});
+describe("who is left out", () => {
+  it("sorts everyone who won't be imported by the reason", () => {
+    const rows = previewVcards(
+      card("Copy", "EMAIL:mira@example.org\r\n") +
+        card("New", "EMAIL:mailto:\r\n") +
+        card("", "NOTE:Nothing to call this one\r\n") +
+        card("Unticked"),
+      [{ name: "Mira", emails: ["mailto:mira@example.org"] }],
+    );
+    const chosen = rows.map((row, index) => (index === 3 ? { ...row, include: false } : row));
+    expect(leftOut(chosen)).toEqual({
+      known: ["Copy"],
+      invalid: ["Unnamed contact"],
+      unticked: ["Unticked"],
+    });
+    expect(rows[1]?.data.emails).toEqual([]);
+  });
+});
+describe("choosing files", () => {
+  const file = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) });
+  it("reads vCards and tables together, and names the files with no contacts", () => {
+    const source = readContactFiles(
+      [
+        file("a.vcf", `\uFEFF${card("Ann")}${card("Broken", "no separator\r\n")}`),
+        file("b.csv", "Name,Birthday\nBo,2/1/1980\n"),
+        file("c.csv", "Date,Amount\n1,2\n"),
+        file("d.csv", "Name\n"),
+        file("e.vcf", card("Broken", "no separator\r\n")),
+      ],
+      "GB",
+    );
+    expect(source).toMatchObject({ skipped: 2, dates: "day", unreadable: ["c.csv", "d.csv"] });
+    const { rows, dates, skipped } = previewContacts(source, [], "GB");
+    expect(rows.map((row) => [row.data.name, row.data.birthday])).toEqual([
+      ["Ann", undefined],
+      ["Bo", "1980-01-02"],
+    ]);
+    expect([dates, skipped]).toEqual(["day", 2]);
+    expect(readContactFiles([file("us.csv", "Name,Birthday\nBo,2/1/1980\n")], "US").dates).toBe(
+      "month",
+    );
+  });
+});
 describe("importing the chosen contacts as one batch", () => {
   const row = (name: string, labels: string[] = [], include = true): ImportRow => ({
     data: { name },
@@ -293,6 +466,9 @@ describe("importing the chosen contacts as one batch", () => {
     include,
     warnings: [],
     duplicates: [],
+    sharedPhone: [],
+    kept: [],
+    types: { phones: {}, emails: {} },
     valid: true,
   });
   const target = () => ({
@@ -357,5 +533,21 @@ describe("importing the chosen contacts as one batch", () => {
     expect(none.addLabel).not.toHaveBeenCalled();
     const broken = { ...none, createMany: async () => Promise.reject(new Error("offline")) };
     await expect(importContacts(rows, broken, {}, () => {})).rejects.toThrow("offline");
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("hands on the pictures in the file, and names who was saved without one", async () => {
+    const { createMany } = target();
+    createMany.mockResolvedValueOnce({ created: ["1", "2"], failed: [], withoutPhoto: [1] });
+    const result = await importContacts(
+      [row("skip", [], false), { ...row("one"), photo: "QUJD" }, { ...row("two"), photo: "%" }],
+      { createMany, addLabel: vi.fn() },
+      {},
+      () => {},
+    );
+    const photos = createMany.mock.calls[0]?.[1].photos;
+    expect(await photos?.get(0)?.().text()).toBe("ABC");
+    // Damaged: nothing to store.
+    expect(photos?.get(1)?.().size).toBe(0);
+    expect(result.withoutPhoto).toEqual(["two"]);
   });
 });

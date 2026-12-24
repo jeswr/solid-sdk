@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { decodeQuotedPrintable, split, unescapeText, unescapeUri } from "./text";
-import type { VCard, VCardField } from "./types";
+import type { ReadVCard, VCard, VCardDetails, VCardField, VCardVersion } from "./types";
 
 interface Property extends VCardField<string> {
   name: string;
@@ -38,7 +38,9 @@ function property(line: string): Property {
   const parameters: Record<string, string[]> = {};
   for (const param of params) {
     const equals = param.indexOf("=");
-    const key = equals < 0 ? "TYPE" : param.slice(0, equals).toUpperCase();
+    // vCard 2.1 writes types and encodings bare: `TEL;CELL`, `NOTE;QUOTED-PRINTABLE`.
+    const bare = /^(?:quoted-printable|base64|[78]bit)$/i.test(param) ? "ENCODING" : "TYPE";
+    const key = equals < 0 ? bare : param.slice(0, equals).toUpperCase();
     if (!/^[A-Z\d-]+$/.test(key)) throw new SyntaxError("Invalid vCard parameter name");
     const raw = equals < 0 ? param : param.slice(equals + 1);
     let values = split(raw, ",", true).map((value) => {
@@ -56,16 +58,24 @@ function property(line: string): Property {
   };
 }
 
+/** The last character of a line held in parts. */
+const lastChar = (parts: readonly string[]) => parts.findLast(Boolean)?.at(-1);
+
 function logicalLines(text: string): string[] {
-  const lines: string[] = [];
+  // Each line in the parts it is folded into: joining at every fold would copy a long picture's
+  // text again for each of its lines.
+  const lines: string[][] = [];
+  let picture = false;
   const physicalLines = text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
   for (let index = 0; index < physicalLines.length; index++) {
     let line = physicalLines[index] as string;
     const previous = lines.at(-1);
     // Legacy v3 exports use MIME soft breaks, sometimes with an extra fold space.
     let soft = false;
-    if (previous?.endsWith("=")) {
-      const header = previous.match(/^(?:[^":]|"[^"]*")*:/)?.[0];
+    if (previous && lastChar(previous) === "=") {
+      const joined = previous.join("");
+      previous.splice(0, previous.length, joined);
+      const header = joined.match(/^(?:[^":]|"[^"]*")*:/)?.[0];
       if (header !== undefined && isQuotedPrintable(header)) {
         // Consume folds only until two hex digits can be classified. Empty folds
         // advance the same index, so no remaining suffix is copied or rescanned.
@@ -79,14 +89,17 @@ function logicalLines(text: string): string[] {
         soft = !/^[ \t][\da-f]{2}/i.test(line);
       }
     }
-    if (previous !== undefined && (soft || /^[ \t]/.test(line))) {
-      lines[lines.length - 1] =
-        (soft ? previous.slice(0, -1) : previous) + line.replace(/^[ \t]/, "");
+    // Old phones don't indent the lines of a picture.
+    const bytes = picture && /^[a-z\d+/]+=*$/i.test(line);
+    if (previous !== undefined && (soft || bytes || /^[ \t]/.test(line))) {
+      if (soft) previous[0] = (previous[0] as string).slice(0, -1);
+      previous.push(line.replace(/^[ \t]/, ""));
     } else {
-      lines.push(line);
+      lines.push([line]);
+      picture = /^[^:]*;(?:ENCODING=)?(?:b|base64)[;:]/i.test(line);
     }
   }
-  return lines;
+  return lines.map((parts) => parts.join(""));
 }
 
 const nameKeys = ["family", "given", "additional", "prefixes", "suffixes"] as const;
@@ -100,14 +113,23 @@ const addressKeys = [
   "country",
 ] as const;
 
-function structured<K extends string>(value: string, keys: readonly K[]): Record<K, string[]> {
+/** `strict` refuses more components than there are; otherwise the last one holds the rest. */
+function structured<K extends string>(
+  value: string,
+  keys: readonly K[],
+  strict: boolean,
+): Record<K, string[]> {
   const parts = split(value, ";");
-  if (parts.length > keys.length) throw new SyntaxError("Too many vCard structured components");
+  if (parts.length > keys.length) {
+    if (strict) throw new SyntaxError("Too many vCard structured components");
+    parts.push(parts.splice(keys.length - 1).join(","));
+  }
   return Object.fromEntries(
     keys.map((key, i) => [key, split(parts[i] ?? "", ",").map(unescapeText)]),
   ) as Record<K, string[]>;
 }
 
+/** Properties this parser gives a place of their own. */
 const supported = new Set([
   "FN",
   "N",
@@ -123,32 +145,132 @@ const supported = new Set([
   "CATEGORIES",
 ]);
 
-function cardFrom(properties: Property[]): VCard {
+/** Properties about the file or the app that wrote it, or repeated in another one. */
+const HOUSEKEEPING =
+  /^(?:VERSION|PRODID|REV|KIND|MEMBER|PROFILE|SOURCE|CLASS|MAILER|SORT-STRING|CLIENTPIDMAP|X-AB(?:LABEL|ADR|UID|SHOWAS|CROP.*)|X-IMAGE.*|X-SHARED-PHOTO.*|X-ADDRESSBOOKSERVER-.*|X-WPIMG.*|X-IRMC-LUID)$/;
+/** Properties that hold bytes, which no note can show. */
+const BINARY = new Set(["KEY", "LOGO", "SOUND"]);
+
+/** Whether a PHOTO holds the picture itself, and not its address. */
+const isInline = ({ parameters }: Property) =>
+  /^(?:b|base64)$/i.test(parameters.ENCODING?.[0] ?? "") ||
+  parameters.VALUE?.[0]?.toUpperCase() === "BINARY";
+
+/** Android's own properties: `vnd.android.cursor.item/nickname;Bob;1;;`. */
+function androidDetail(value: string): VCardDetails["other"][number] | undefined {
+  const [kind = "", first = "", type = "", label = ""] = split(value, ";").map(unescapeText);
+  if (!first) return undefined;
+  const name = kind.split("/").at(-1)?.toUpperCase();
+  const own = type === "0" && label ? { label } : {};
+  if (name === "NICKNAME") return { name, value: first, types: [] };
+  if (name === "CONTACT_EVENT")
+    return {
+      name: type === "3" ? "BDAY" : type === "1" ? "ANNIVERSARY" : "DATE",
+      value: first,
+      types: [],
+      ...own,
+    };
+  return { name: name === "RELATION" ? "RELATED" : "OTHER", value: first, types: [], ...own };
+}
+
+/** What the card says outside `VCard`. `text` decodes a property's value. */
+function detailsFrom(properties: Property[], text: (entry: Property) => string): VCardDetails {
+  const details: VCardDetails = { labels: {}, other: [] };
+  const named = (name: string) => properties.filter((entry) => entry.name === name);
+  for (const entry of named("X-ABLABEL"))
+    if (entry.group)
+      // Apple writes its own names as `_$!<HomePage>!$_`.
+      details.labels[entry.group.toLowerCase()] = text(entry).replace(/^_\$!<(.*)>!\$_$/, "$1");
+  const kind = [...named("KIND"), ...named("X-ADDRESSBOOKSERVER-KIND")][0]?.value;
+  if (kind?.trim().toLowerCase() === "group")
+    details.members = [...named("MEMBER"), ...named("X-ADDRESSBOOKSERVER-MEMBER")].map((entry) =>
+      entry.value.trim(),
+    );
+  const uid = named("UID")[0]?.value.trim();
+  if (uid) details.uid = uid;
+  for (const entry of properties) {
+    const { name, parameters, group } = entry;
+    if (name === "PHOTO") {
+      const data = isInline(entry)
+        ? entry.value
+        : /^data:image\/[^,]*?;base64\\?,([\s\S]*)$/i.exec(entry.value)?.[1];
+      if (data && !details.photo) details.photo = data.replace(/\s+/g, "");
+      continue;
+    }
+    if (supported.has(name) || HOUSEKEEPING.test(name) || name === "UID") continue;
+    if (name === "X-ANDROID-CUSTOM") {
+      const detail = androidDetail(text(entry));
+      if (detail?.name === "NICKNAME") details.nickname ??= detail.value;
+      else if (detail) details.other.push(detail);
+      continue;
+    }
+    if (BINARY.has(name)) {
+      details.other.push({ name, value: "", types: [] });
+      continue;
+    }
+    // Structured values, such as GENDER or X-ANDROID ones, read best with their gaps closed.
+    const value = split(text(entry), ";")
+      .map((part) => unescapeText(part).trim())
+      .filter(Boolean)
+      .join(", ");
+    if (!value) continue;
+    if (name === "NICKNAME") details.nickname ??= value;
+    else {
+      const label = group && details.labels[group.toLowerCase()];
+      details.other.push({
+        name,
+        value,
+        types: parameters.TYPE ?? [],
+        ...(label ? { label } : {}),
+      });
+    }
+  }
+  return details;
+}
+
+/** `strict` accepts only what `serializeVCards` writes back: 3.0 and 4.0, with a full name. */
+function cardFrom(properties: Property[], strict: boolean): ReadVCard {
   const versions = properties.filter((entry) => entry.name === "VERSION");
-  const version = versions[0]?.value;
-  if (versions.length !== 1 || (version !== "3.0" && version !== "4.0")) {
+  const stated = versions[0]?.value.trim();
+  if (
+    versions.length !== 1 ||
+    !(stated === "3.0" || stated === "4.0" || (stated === "2.1" && !strict))
+  ) {
     throw new SyntaxError("Expected one vCard VERSION of 3.0 or 4.0");
   }
-  if (!properties.some((entry) => entry.name === "FN")) throw new SyntaxError("Missing vCard FN");
-  const card: VCard = { version, fn: "", emails: [], tels: [], addresses: [], categories: [] };
+  const old = stated === "2.1";
+  // Decoded, an old card says nothing that 3.0 can't.
+  const version: VCardVersion = stated === "4.0" ? stated : "3.0";
+  if (strict && !properties.some((entry) => entry.name === "FN"))
+    throw new SyntaxError("Missing vCard FN");
+  /** The value once its transfer encoding is undone. */
+  const decoded = ({ value, parameters }: Property) => {
+    const encoding = parameters.ENCODING?.[0]?.toUpperCase();
+    if (encoding === undefined || (old && /^[78]BIT$/.test(encoding))) return value;
+    if (encoding !== "QUOTED-PRINTABLE" || version !== "3.0")
+      throw new SyntaxError("Unsupported vCard text encoding");
+    try {
+      return decodeQuotedPrintable(value, parameters.CHARSET?.[0] ?? "utf-8");
+    } catch (error) {
+      // Old phones left out that they write the Western European Windows encoding.
+      if (!old) throw error;
+      return decodeQuotedPrintable(value, "windows-1252");
+    }
+  };
+  const card: ReadVCard = {
+    version,
+    fn: "",
+    emails: [],
+    tels: [],
+    addresses: [],
+    categories: [],
+    details: strict ? { labels: {}, other: [] } : detailsFrom(properties, decoded),
+  };
   for (const entry of properties) {
     if (!supported.has(entry.name)) continue;
     const { name, parameters } = entry;
-    const encoding = parameters.ENCODING?.[0]?.toUpperCase();
-    if (
-      name === "PHOTO" &&
-      (encoding === "B" ||
-        encoding === "BASE64" ||
-        parameters.VALUE?.[0]?.toUpperCase() === "BINARY")
-    )
-      continue;
-    let raw = entry.value;
-    if (encoding !== undefined) {
-      if (encoding !== "QUOTED-PRINTABLE" || version !== "3.0") {
-        throw new SyntaxError("Unsupported vCard text encoding");
-      }
-      raw = decodeQuotedPrintable(raw, parameters.CHARSET?.[0] ?? "utf-8");
-    }
+    if (name === "PHOTO" && isInline(entry)) continue;
+    const raw = decoded(entry);
     delete parameters.ENCODING;
     delete parameters.CHARSET;
     if (version === "4.0") {
@@ -171,7 +293,7 @@ function cardFrom(properties: Property[]): VCard {
         card.fn = value;
         break;
       case "N":
-        card.n = structured(raw, nameKeys);
+        card.n = structured(raw, nameKeys, strict);
         break;
       case "EMAIL":
         card.emails.push(field);
@@ -184,7 +306,7 @@ function cardFrom(properties: Property[]): VCard {
       case "ADR":
         card.addresses.push({
           ...field,
-          value: structured(raw, addressKeys),
+          value: structured(raw, addressKeys, strict),
         });
         break;
       case "ORG":
@@ -217,16 +339,22 @@ function cardFrom(properties: Property[]): VCard {
   return card;
 }
 
-export interface VCardFile {
-  cards: VCard[];
-  /** Cards left out because they are malformed, or in another version such as 2.1. */
+export interface VCardFile<T extends VCard = ReadVCard> {
+  cards: T[];
+  /** Cards left out because they are malformed, or in an unknown version. */
   skipped: number;
   /** The first problem met, which `parseVCards` throws. */
   error?: SyntaxError;
 }
 
-/** Read every v3/v4 card that can be read: one that can't is counted and never stops the rest. */
+/**
+ * Read every 2.1, 3.0 and 4.0 card that can be read: one that can't is counted and never stops
+ * the rest. A 2.1 card comes back as a 3.0 one.
+ */
 export function readVCards(text: string): VCardFile {
+  return read(text, false);
+}
+function read(text: string, strict: boolean): VCardFile {
   const file: VCardFile = { cards: [], skipped: 0 };
   const attempt = (work: () => void): boolean => {
     try {
@@ -256,7 +384,7 @@ export function readVCards(text: string): VCardFile {
         continue;
       }
       const { properties, sound } = card;
-      if (!sound || !attempt(() => file.cards.push(cardFrom(properties)))) file.skipped++;
+      if (!sound || !attempt(() => file.cards.push(cardFrom(properties, strict)))) file.skipped++;
       card = undefined;
     } else if (!card) problem("Content outside vCard");
     else {
@@ -273,7 +401,7 @@ export function readVCards(text: string): VCardFile {
 
 /** Parse one or more v3/v4 cards into plain objects; reject malformed envelopes and encodings. */
 export function parseVCards(text: string): VCard[] {
-  const { cards, error } = readVCards(text);
+  const { cards, error } = read(text, true);
   if (error) throw error;
-  return cards;
+  return cards.map(({ details, ...card }) => card);
 }
