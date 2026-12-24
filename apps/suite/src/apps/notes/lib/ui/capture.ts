@@ -28,16 +28,18 @@ export function escapeHtml(text: string): string {
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string,
   );
 }
-export function taskListHtml(items: readonly ChecklistItem[]): string {
+/** An item whose words come with inline formatting has them ready as safe HTML. */
+type ListItem = ChecklistItem & { readonly html?: string | undefined };
+export function taskListHtml(items: readonly ListItem[]): string {
   if (!items.length) return "";
   const nested = buildTree(levelRows(items.map((item) => ({ item, depth: item.indent ?? 0 }))));
   return treeHtml(nested);
 }
 interface ItemNode {
-  item: ChecklistItem;
+  item: ListItem;
   children: ItemNode[];
 }
-function buildTree(rows: readonly { item: ChecklistItem; depth: number }[]): ItemNode[] {
+function buildTree(rows: readonly { item: ListItem; depth: number }[]): ItemNode[] {
   const root: ItemNode[] = [];
   const levels = [root];
   for (const { item, depth } of rows) {
@@ -49,7 +51,7 @@ function buildTree(rows: readonly { item: ChecklistItem; depth: number }[]): Ite
 }
 function treeHtml(nodes: readonly ItemNode[]): string {
   if (!nodes.length) return "";
-  return `<ul data-type="taskList">${nodes.map(({ item, children }) => `<li data-type="taskItem" data-checked="${item.checked}"><label><input type="checkbox"${item.checked ? ' checked="checked"' : ""}><span></span></label><div><p>${escapeHtml(item.text)}</p>${treeHtml(children)}</div></li>`).join("")}</ul>`;
+  return `<ul data-type="taskList">${nodes.map(({ item, children }) => `<li data-type="taskItem" data-checked="${item.checked}"><label><input type="checkbox"${item.checked ? ' checked="checked"' : ""}><span></span></label><div><p>${item.html ?? escapeHtml(item.text)}</p>${treeHtml(children)}</div></li>`).join("")}</ul>`;
 }
 export interface CaptureImage {
   src: string;

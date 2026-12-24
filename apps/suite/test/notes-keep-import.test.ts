@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   KEEP_SKIP_REASONS,
   type KeepNoteDraft,
@@ -10,6 +10,7 @@ import {
   MAX_KEEP_BATCH_FILES,
   planKeepImport,
 } from "../src/apps/notes/lib/keep";
+import "./drive-ui-dom";
 
 const draft = (overrides: Partial<KeepNoteDraft> = {}): KeepNoteDraft => ({
   title: "",
@@ -73,6 +74,88 @@ describe("Keep note bodies", () => {
         '<p><a href="https://example.org/b">https://example.org/b</a></p>' +
         '<p><a href="https://example.org/c">https://example.org/c</a></p>' +
         "<p>not a url</p>",
+    );
+  });
+});
+
+describe("Keep's formatted text", () => {
+  const span = (text: string, style: string) =>
+    `<span style="font-size:7.2pt;color:#000000;font-weight:400;${style}">${text}</span>`;
+  const line = (inner: string) => `<p dir="ltr" style="line-height:1.38">${inner}</p>`;
+  const body = (html: string, text: string) =>
+    keepBodyHtml(draft({ body: { kind: "text", text, html } }));
+
+  it("keeps headings, lists, links and marks, and nothing else of the page", () => {
+    expect(
+      body(
+        `<h1>Trip</h1><h5>Small</h5>${line(span("Bring ", "") + span("both &amp; <b>all</b>", "font-weight:700;text-decoration:underline"))}${line("<br>")}` +
+          `<div>${line(`${span("old", "text-decoration:line-through")} ${span("new", "font-style:italic")}`)}</div>` +
+          "<ul class=x><li>Socks<ul><li><p>Wool</p></li></ul></li><li><ol><li>Deep</li></ol></li></ul><ol></ol>" +
+          '<a href="https://user:secret@example.org/a?b=1&amp;c=2" onclick="x()" style="text-decoration:underline">site</a> <a href="javascript:x()">no</a><a href="https://example.org/"></a><a name="top"></a><!-- c --> ' +
+          '<blockquote>Quoted</blockquote><img src="https://elsewhere.example/x.png">',
+        "Trip\nSmall\nBring both & all\n\nold new\nSocks\nWool\nDeep\nsite no\nQuoted",
+      ),
+    ).toBe(
+      "<h1>Trip</h1><h3>Small</h3><p>Bring <strong><u>both &amp; </u></strong><strong><u>all</u></strong></p><p></p>" +
+        "<p><s>old</s> <em>new</em></p>" +
+        "<ul><li><p>Socks</p><ul><li><p>Wool</p></li></ul></li><li><p></p><ol><li><p>Deep</p></li></ol></li></ul>" +
+        '<p><a href="https://example.org/a?b=1&amp;c=2">site</a> no </p>' +
+        "<p>Quoted</p>",
+    );
+  });
+  it("uses the plain text when there is no formatting, or when the two differ", () => {
+    expect(body(line(span("One", "")) + line(span("Two", "")), "One\nTwo")).toBe(
+      "<p>One</p><p>Two</p>",
+    );
+    expect(body("<p><b>Something else</b></p>", "One")).toBe("<p>One</p>");
+    expect(body("<p> </p>", "")).toBe("");
+    const browser = window;
+    vi.stubGlobal("window", undefined);
+    const outside = body("<p><b>One</b></p>", "One");
+    vi.stubGlobal("window", browser);
+    expect(outside).toBe("<p>One</p>");
+  });
+  it("keeps the marks of checklist items", () => {
+    const item = (text: string, html?: string) => ({
+      text,
+      checked: false,
+      ...(html ? { html } : {}),
+    });
+    const html = keepBodyHtml(
+      draft({
+        body: {
+          kind: "checklist",
+          items: [item("Milk", "<p><b>Mi</b>lk</p>"), item("Eggs", "<p>Eggs</p>"), item("Tea")],
+        },
+      }),
+    );
+    expect(html).toContain("<p><strong>Mi</strong>lk</p>");
+    expect(html).toContain("<p>Eggs</p>");
+    expect(html).toContain("<p>Tea</p>");
+  });
+  it("knows a note that was imported before its formatting was kept, but not one ticked differently", () => {
+    const file = (value: object) => [{ fileName: "a.json", json: JSON.stringify(value) }];
+    const formatted = file({
+      title: "Trip",
+      textContent: "Bring socks",
+      textContentHtml: "<p><b>Bring</b> socks</p>",
+    });
+    const earlier = [{ title: "Trip", body: "<p>Bring socks</p>", labels: [] }];
+    expect(planKeepImport(formatted, []).ready[0]?.input.body).toBe(
+      "<p><strong>Bring</strong> socks</p>",
+    );
+    expect(planKeepImport(formatted, earlier).skipped).toHaveLength(1);
+    const list = (isChecked: boolean) =>
+      file({
+        title: "Trip",
+        listContent: [{ text: "Socks", isChecked, textHtml: "<p>Socks</p>" }],
+      });
+    const [open] = planKeepImport(list(false), []).ready;
+    expect(planKeepImport(list(false), [open?.input as never]).ready).toHaveLength(0);
+    expect(planKeepImport(list(true), [open?.input as never]).ready).toHaveLength(1);
+    const quoted = { title: "Trip", body: '<p>"It\'s"</p>', labels: [] };
+    expect(planKeepImport(file({ title: "Trip", textContent: '"It\'s"' }), [quoted]).ready).toEqual(
+      [],
     );
   });
 });

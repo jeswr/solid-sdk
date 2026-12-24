@@ -193,8 +193,8 @@ export function KeepImportDialog({
         <DialogTitle>Import from Google Keep</DialogTitle>
         <DialogDescription>
           Choose the ZIP you downloaded from Google Takeout, or the Keep folder inside it. Notes
-          keeps the text, checklists, labels, colours, pins, archive state and dates. Pictures come
-          along without a description; you can add one in the note.
+          keeps the text and its formatting, checklists, labels, colours, pins, archive state and
+          dates. Pictures come along without a description; you can add one in the note.
         </DialogDescription>
         {phase.kind === "choose" && (
           <div className="notes-keep-choose">
