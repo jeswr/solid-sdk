@@ -74,6 +74,7 @@ export const CREATE_PARAM = "create";
  */
 export const createLinks: readonly CreateLink[] = [
   { id: "docs.new", label: "New document", href: "/docs/new", app: "docs" },
+  { id: "notes.new", label: "New note", href: `/notes?${CREATE_PARAM}=note`, app: "notes" },
   { id: "tasks.new", label: "New task", href: `/tasks/inbox?${CREATE_PARAM}=task`, app: "tasks" },
   {
     id: "drive.upload",
@@ -86,6 +87,12 @@ export const createLinks: readonly CreateLink[] = [
     label: "New folder",
     href: `/drive/my?${CREATE_PARAM}=folder`,
     app: "drive",
+  },
+  {
+    id: "journal.new",
+    label: "New journal entry",
+    href: `/journal?${CREATE_PARAM}=entry`,
+    app: "journal",
   },
   {
     id: "money.new",

@@ -34,6 +34,50 @@ test("New transaction opens Money's sheet from the palette, also when Money is o
   }
 });
 
+test("New journal entry and New note open somewhere to write", async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+  await page.goto("/home");
+  await expect(page.getByRole("main")).toBeVisible();
+  await palette(page, "New journal entry");
+  await page
+    .getByRole("option", { name: /New journal entry/ })
+    .first()
+    .click();
+  const editor = page.getByRole("dialog");
+  await expect(editor.getByRole("textbox").first()).toBeVisible();
+  await expect(page).toHaveURL(/\/journal$/);
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await palette(page, "New note");
+  await page
+    .getByRole("option", { name: /New note/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/notes$/);
+  await expect(page.getByRole("textbox", { name: "Note title" })).toBeVisible();
+});
+
+test("Reset demo asks once, even with an edit in Sheets still being saved", async ({ page }) => {
+  await seedDemoSession(page, { story: true });
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
+  await page.goto("/sheets");
+  await page.evaluate(() =>
+    window.addEventListener("beforeunload", (event) => {
+      event.preventDefault();
+    }),
+  );
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("button", { name: "Reset demo", exact: true }).click();
+  const loaded = page.waitForEvent("load");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Reset demo" }).click();
+  await loaded;
+  expect(asked).toEqual([]);
+});
+
 test("Reset demo puts the data back after asking", async ({ page }, info) => {
   await seedDemoSession(page, { story: true });
   await page.goto("/tasks/inbox");
@@ -64,7 +108,7 @@ test("chosen filter chips differ by more than colour, and don't move their neigh
   page,
 }, info) => {
   await seedDemoSession(page, { story: true });
-  await page.goto("/tasks/completed");
+  await page.goto("/connect");
   await expect(page.locator("button.suite-chip").first()).toBeVisible();
   const chip = page.locator('button.suite-chip[aria-pressed="false"]').first();
   const name = await chip.innerText();

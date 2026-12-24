@@ -28,6 +28,7 @@ import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
 import { resetDemo } from "../session/reset-demo";
+import { unsavedDrafts } from "../session/unsaved-drafts";
 import { useDisplayPreferences } from "../settings/display";
 import { ShellLink } from "../shell-link";
 import { ShortcutHelpSheet } from "../shortcuts/help-sheet";
@@ -45,7 +46,9 @@ export function AccountMenu() {
   const [help, setHelp] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [reset, setReset] = useState<"asking" | "resetting">();
-  const nextDialog = useRef<"help" | "about" | "reset" | null>(null);
+  /** A sign-out that would delete unsaved work, waiting for a yes. */
+  const [losing, setLosing] = useState<{ all: boolean; what: string }>();
+  const nextDialog = useRef<"help" | "about" | "reset" | (() => void) | null>(null);
   if (!active) return null;
   const startAgain = async () => {
     setReset("resetting");
@@ -56,6 +59,15 @@ export function AccountMenu() {
       setReset(undefined);
       toast.error("Couldn't reset the demo. Please try again.");
     }
+  };
+  const askToSignOut = (all: boolean) => {
+    // Drafts belong to the person, so another listed account of theirs keeps them.
+    const kept = accounts.some(({ id, webId }) => id !== active.id && webId === active.webId);
+    const leaving = all ? accounts : kept ? [] : [active];
+    const what = unsavedDrafts(leaving.map(({ webId }) => webId));
+    if (!what) return void signout(all);
+    nextDialog.current = () => setLosing({ all, what });
+    setOpen(false);
   };
   const signout = async (all: boolean) => {
     if (!mayLeave()) return;
@@ -100,7 +112,8 @@ export function AccountMenu() {
               event.preventDefault();
               trigger.current?.focus();
               nextDialog.current = null;
-              if (dialog === "about") setAbout(true);
+              if (typeof dialog === "function") dialog();
+              else if (dialog === "about") setAbout(true);
               else if (dialog === "reset") setReset("asking");
               else setHelp(true);
             }
@@ -171,11 +184,11 @@ export function AccountMenu() {
               </Button>
             )}
             {active.kind !== "extension" && (
-              <Button variant="ghost" className="justify-start" onClick={() => void signout(false)}>
+              <Button variant="ghost" className="justify-start" onClick={() => askToSignOut(false)}>
                 {t("account.signOut")}
               </Button>
             )}
-            <Button variant="ghost" className="justify-start" onClick={() => void signout(true)}>
+            <Button variant="ghost" className="justify-start" onClick={() => askToSignOut(true)}>
               {t("account.signOutAll")}
             </Button>
             <Separator />
@@ -272,6 +285,31 @@ export function AccountMenu() {
               onClick={() => void startAgain()}
             >
               Reset demo
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={!!losing} onOpenChange={(value) => !value && setLosing(undefined)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sign out and lose unsaved work?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Only this device has {losing?.what} that you haven't saved to your pod. Signing out
+              deletes that work. To keep it, cancel and save it first.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button variant="outline" onClick={() => setLosing(undefined)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setLosing(undefined);
+                void signout(!!losing?.all);
+              }}
+            >
+              Sign out
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

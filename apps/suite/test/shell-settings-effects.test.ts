@@ -250,16 +250,22 @@ describe("command palette sources", () => {
     const actions = paletteCreateActions(navigate);
     expect(actions.map((action) => action.label)).toEqual([
       "New document",
+      "New note",
       "New task",
       "Upload file",
       "New folder",
+      "New journal entry",
       "New transaction",
     ]);
     actions[0]?.run();
     expect(navigate).toHaveBeenCalledWith("/docs/new");
-    actions[3]?.run();
-    expect(navigate).toHaveBeenCalledWith("/drive/my?create=folder");
+    actions[1]?.run();
+    expect(navigate).toHaveBeenCalledWith("/notes?create=note");
     actions[4]?.run();
+    expect(navigate).toHaveBeenCalledWith("/drive/my?create=folder");
+    actions[5]?.run();
+    expect(navigate).toHaveBeenCalledWith("/journal?create=entry");
+    actions[6]?.run();
     expect(navigate).toHaveBeenCalledWith("/money/transactions?create=transaction");
   });
   it("attaches create links to the matching launcher app only", () => {

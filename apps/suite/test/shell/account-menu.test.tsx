@@ -102,3 +102,43 @@ it("resets the demo only once confirmed, and once at a time", async () => {
   fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
   expect(screen.getByRole("alertdialog")).toBeDefined();
 });
+
+it("asks before a sign-out that would delete work only this device has", async () => {
+  const webId = fixtureAccountsValue({ activeId: "demo", accounts: [demoAccount] }, () => {}).active
+    ?.webId as string;
+  const signOut = vi.fn(async () => {});
+  const value = {
+    ...fixtureAccountsValue({ activeId: "demo", accounts: [demoAccount] }, () => {}),
+    signOut,
+  };
+  localStorage.setItem(
+    `journal:draft:1:${JSON.stringify([webId, "https://pod.example/", "1"])}`,
+    "{}",
+  );
+  localStorage.setItem(
+    `journal:draft:1:${JSON.stringify(["https://bob.example/#me", "/", "2"])}`,
+    "{}",
+  );
+  for (const board of ["a", "b"])
+    localStorage.setItem(`whiteboard.drafts.v1:${encodeURIComponent(webId)}:root:${board}`, "{}");
+  render(
+    <AccountsContext.Provider value={value}>
+      <AccountMenu />
+    </AccountsContext.Provider>,
+  );
+  const menu = () => fireEvent.click(screen.getByRole("button", { name: /^Account: / }));
+  const leave = () => fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  menu();
+  leave();
+  const question = await screen.findByRole("alertdialog");
+  expect(question.textContent).toContain("1 journal entry and 2 whiteboards");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(signOut).not.toHaveBeenCalled();
+  menu();
+  leave();
+  await screen.findByRole("alertdialog");
+  leave();
+  await waitFor(() => expect(signOut).toHaveBeenCalledExactlyOnceWith(demoAccount.id));
+  localStorage.clear();
+});
