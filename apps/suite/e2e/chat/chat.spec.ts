@@ -73,33 +73,22 @@ test("searches messages and follows a highlighted result to the focused room mes
   await createRoom(page, "Search room");
   await send(page, "Garden plans for Saturday");
   await send(page, "Bring a picnic blanket");
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
-  const navigation =
-    (page.viewportSize()?.width ?? 1280) < 1024
-      ? page.getByRole("dialog", { name: "Chat navigation", exact: true })
-      : page.getByRole("navigation", { name: "Conversations", exact: true });
-  const search = navigation.getByRole("searchbox", { name: "Search messages", exact: true });
+  // On phones the header has a button that opens the box.
+  if ((page.viewportSize()?.width ?? 1280) < 768)
+    await page.getByRole("button", { name: "Search messages", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search messages", exact: true });
   await search.fill("garden");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/chat\/search\?q=garden$/);
-  const pageSearch = page.getByRole("searchbox", {
-    name: "Search messages in joined rooms",
-    exact: true,
-  });
-  if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await expect(page.getByRole("dialog", { name: "Chat navigation", exact: true })).toBeHidden();
-    // The closing drawer returns focus to its toggle, which races the search page's own
-    // autofocus; settle focus on the page field so the toggle's tooltip can't linger.
-    await pageSearch.focus();
-  }
-  await expect(page.getByRole("heading", { name: "Search", level: 1, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Messages with “garden”", level: 1, exact: true }),
+  ).toBeVisible();
   const results = page.getByRole("list", { name: "Search results", exact: true });
   await expect(results.getByRole("link")).toHaveCount(1);
   await expect(results.locator("mark")).toHaveText("Garden");
   await expect(page.getByRole("main").getByRole("status")).toContainText("1 message in 1 room");
   await expect(page.getByRole("main").getByRole("status")).not.toContainText("days");
-  await expect(pageSearch).toHaveValue("garden");
+  if ((page.viewportSize()?.width ?? 1280) >= 768) await expect(search).toHaveValue("garden");
   await accessible(page);
   await capture(page, info, "search");
   await results.getByRole("link").click();
@@ -344,32 +333,11 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await expect(invitations).toBeHidden();
 });
 
-test("slash reaches search with a collapsed desktop sidebar or a closed narrow drawer", async ({
-  page,
-}) => {
-  const main = page.getByRole("main");
-  if ((page.viewportSize()?.width ?? 1280) >= 1024) {
-    await main.focus();
-    await page.keyboard.press("[");
-    await expect(page.locator(".suite-sidebar-slot")).toBeHidden();
-  }
-  await main.focus();
+test("slash reaches the header's search", async ({ page }) => {
+  await page.getByRole("main").focus();
   await page.keyboard.press("/");
-  if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    // The conversation list is the page, with its own search field.
-    const field = main.getByRole("searchbox", { name: "Search messages", exact: true });
-    await expect(field).toBeFocused();
-    await field.press("Enter");
-  }
-  await expect(page).toHaveURL(/\/chat\/search(?:\?q=)?$/);
-  const search = page.getByRole("searchbox", {
-    name: "Search messages in joined rooms",
-    exact: true,
-  });
-  await expect(search).toBeVisible();
-  await main.focus();
-  await page.keyboard.press("/");
-  await expect(search).toBeFocused();
+  // On phones it opens the box first.
+  await expect(page.getByRole("searchbox", { name: "Search messages", exact: true })).toBeFocused();
 });
 
 test("closes the narrow drawer after selecting a room and returns details focus to its only toggle", async ({

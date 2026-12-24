@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   usePathname: () => "/chat",
   useRouter: () => ({ replace: mocks.replace, push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock(
   "@/components/interim-shell/suite-frame",
@@ -101,29 +102,16 @@ it("renders the polling capability fallback once and keeps unread/read hooks in 
   expect(view.host.textContent).not.toContain("Load earlier messages");
   await accessible(view.host.querySelector("main") as HTMLElement);
 });
-it("submits sidebar searches and scopes the slash shortcut to non-editable Chat content", async () => {
+it("searches messages from the header's box, the only one, which slash reaches", async () => {
   setup();
   const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
-  const field = view.host.querySelector<HTMLInputElement>(
-    '[data-chat-search="sidebar"]',
-  ) as HTMLInputElement;
+  const fields = () => [...view.host.querySelectorAll<HTMLInputElement>('input[type="search"]')];
+  expect(fields().map((field) => field.getAttribute("aria-label"))).toEqual(["Search messages"]);
+  const [field] = fields() as [HTMLInputElement];
   const main = view.host.querySelector("main") as HTMLElement;
   await act(() => main.focus());
   await key(main, "/");
   expect(document.activeElement).toBe(field);
-  const editable = document.createElement("div");
-  editable.contentEditable = "true";
-  editable.setAttribute("contenteditable", "");
-  editable.tabIndex = 0;
-  main.append(editable);
-  await act(() => editable.focus());
-  await key(editable, "/");
-  expect(document.activeElement).toBe(editable);
-  await act(() => main.focus());
-  localStorage.setItem("suite.settings.shortcuts", "off");
-  await key(main, "/");
-  expect(document.activeElement).toBe(main);
-  localStorage.removeItem("suite.settings.shortcuts");
   await act(() => {
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
       field,
@@ -136,11 +124,8 @@ it("submits sidebar searches and scopes the slash shortcut to non-editable Chat 
     field.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
   expect(mocks.push).toHaveBeenLastCalledWith("/chat/search?q=garden%20%26%20books");
-  await view.unmount();
-  await key(document.body, "/");
-  expect(document.activeElement).not.toBe(field);
 });
-it("prefers the search page field for slash and renders real client results accessibly", async () => {
+it("renders real client results accessibly, with no search box of their own", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Garden club", members: [] });
   await client.send(room.url, "Garden plans");
@@ -148,26 +133,12 @@ it("prefers the search page field for slash and renders real client results acce
     h(ChatApp, { children: h(ChatSearchPage, { query: "from:alice garden" }) }),
   );
   const main = view.host.querySelector("main") as HTMLElement;
-  const pageField = main.querySelector("input");
-  await act(() => main.focus());
-  await key(main, "/");
-  expect(document.activeElement).toBe(pageField);
   expect(main.querySelector("mark")?.textContent).toBe("Garden");
-  expect(view.host.querySelector('search[aria-label="Search messages"]')).not.toBeNull();
-  const fields = [...view.host.querySelectorAll<HTMLInputElement>('input[type="search"]')];
-  expect(
-    fields.map((field) => view.host.querySelector(`label[for="${field.id}"]`)?.textContent),
-  ).toEqual(["Search messages", "Search messages in joined rooms"]);
+  expect(view.host.querySelectorAll('input[type="search"]')).toHaveLength(1);
+  expect(main.querySelector("input")).toBeNull();
   await accessible(main);
-  await click(view.host.querySelector('[aria-label="Open navigation"]') as Element);
-  const drawer = document.querySelector('[role="dialog"]') as HTMLElement;
-  const drawerField = drawer.querySelector("input");
-  const link = drawer.querySelector('a[href="/chat/new"]') as HTMLElement;
-  await act(() => link.focus());
-  await key(link, "/");
-  expect(document.activeElement).toBe(drawerField);
 });
-it("shows the conversation list as the page on narrow screens, with its own search field", async () => {
+it("shows the conversation list as the page on narrow screens", async () => {
   setup();
   const matchMedia = window.matchMedia;
   vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
@@ -176,44 +147,14 @@ it("shows the conversation list as the page on narrow screens, with its own sear
   }));
   const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
   const main = view.host.querySelector("main") as HTMLElement;
-  await act(() => main.focus());
   expect(main.querySelector("h1")?.textContent).toBe("Chat");
   expect(main.querySelector('a[href="/chat/new"]')?.textContent).toBe("New conversation");
   expect(main.textContent).toContain("No conversations yet");
-  await key(main, "/");
-  expect(document.activeElement).toBe(main.querySelector("[data-chat-search]"));
-  expect(mocks.push).not.toHaveBeenCalled();
+  expect(main.querySelector("input")).toBeNull();
   await accessible(main);
 });
-it("leaves slash in layers and navigates to search when no field is visible", async () => {
-  setup();
-  const view = await mount(h(ChatApp, { children: h(ChatLanding) }));
-  const main = view.host.querySelector("main") as HTMLElement;
-  for (const role of ["dialog", "alertdialog", "menu", "listbox"]) {
-    const popup = document.createElement("div");
-    popup.setAttribute("role", role);
-    const target = document.createElement("button");
-    popup.append(target);
-    main.append(popup);
-    await act(() => target.focus());
-    const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
-    await act(() => target.dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(target);
-    popup.remove();
-  }
-  await act(() => main.focus());
-  const acting = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
-  await act(() => main.dispatchEvent(acting));
-  expect(acting.defaultPrevented).toBe(true);
-  view.host.querySelector('[data-chat-search="sidebar"]')?.remove();
-  const idle = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
-  await act(() => main.dispatchEvent(idle));
-  expect(idle.defaultPrevented).toBe(true);
-  expect(mocks.push).toHaveBeenLastCalledWith("/chat/search");
-});
 
-it("keeps standalone details shortcuts with a bare ShortcutsProvider and registers slash once", async () => {
+it("keeps standalone details shortcuts with a bare ShortcutsProvider", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Provider room", members: [] });
   const view = await mount(
@@ -226,7 +167,7 @@ it("keeps standalone details shortcuts with a bare ShortcutsProvider and registe
   await key(main, "]");
   expect(view.host.querySelector(".chat-details")).toBeNull();
   await key(main, "/");
-  expect(document.activeElement).toBe(view.host.querySelector('[data-chat-search="sidebar"]'));
+  expect(document.activeElement).toBe(view.host.querySelector("[data-global-search]"));
 });
 
 it("keeps the standalone window details shortcut and close control", async () => {

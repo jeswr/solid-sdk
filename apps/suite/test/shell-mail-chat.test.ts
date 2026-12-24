@@ -7,7 +7,6 @@ import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatApp, ChatLanding } from "../src/apps/chat/components/chat-app";
 import { RoomView } from "../src/apps/chat/components/room";
-import { ChatSearchPage } from "../src/apps/chat/components/search";
 import { ChatClient } from "../src/apps/chat/lib/client";
 import { useChat } from "../src/apps/chat/state/chat-context";
 import { MailApp } from "../src/apps/mail/components/mail-app";
@@ -260,7 +259,7 @@ it("keeps Mail's search and saving status with the folder as h1", async () => {
   expect(view.host.querySelector('[aria-label="Mail save status"]')?.textContent).toBe("");
 });
 
-it("registers Chat search above global search and lets the shell toggle details exactly once", async () => {
+it("lets slash reach Chat's search in the header and lets the shell toggle details exactly once", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Shell room", members: [] });
   const view = await mount(shell(h(ChatApp, { children: h(RoomView, { url: room.url }) })));
@@ -269,15 +268,12 @@ it("registers Chat search above global search and lets the shell toggle details 
   expect([...main.querySelectorAll("h1")].map((el) => el.textContent)).toEqual(["Shell room"]);
   expect(main.querySelector(".chat-room-heading h1")?.textContent).toBe("Shell room");
   expect(view.host.querySelector(".chat-app-title")).toBeNull();
-  expect(registered.find((shortcut) => shortcut.id === "chat.search")).toMatchObject({
-    keys: "/",
-    scope: "app",
-    group: "Chat",
-    label: "Focus chat search",
-  });
+  expect(registered.filter((shortcut) => shortcut.keys === "/")).toHaveLength(1);
   await act(() => main.focus());
   await key(main, "/");
-  expect(document.activeElement).toBe(view.host.querySelector('[data-chat-search="sidebar"]'));
+  expect(document.activeElement).toBe(
+    view.host.querySelector('input[aria-label="Search messages"]'),
+  );
   await act(() => main.focus());
   await key(main, "]");
   expect(frame?.getAttribute("data-details-open")).toBe("true");
@@ -288,75 +284,11 @@ it("registers Chat search above global search and lets the shell toggle details 
   expect(frame?.getAttribute("data-details-open")).toBe("true");
   await key(main, "]");
   expect(frame?.getAttribute("data-details-open")).toBe("false");
-  // Chat unregisters on leaving the app, so global search owns slash again.
   await view.render(shell(h(AppFrame, { app: "home", sidebar: null, children: null })));
   const home = view.host.querySelector("main") as HTMLElement;
   await act(() => home.focus());
   await key(home, "/");
   expect(document.activeElement).toBe(view.host.querySelector("[data-global-search]"));
-});
-
-it("prefers Chat's page field and excludes dialogs, menus, listboxes and editable content in the shell", async () => {
-  setup();
-  const view = await mount(shell(h(ChatApp, { children: h(ChatSearchPage, { query: "" }) })));
-  const main = view.host.querySelector("main") as HTMLElement;
-  await act(() => main.focus());
-  await key(main, "/");
-  expect(document.activeElement).toBe(main.querySelector('[data-chat-search="page"]'));
-  for (const role of ["dialog", "alertdialog", "menu", "listbox", "textbox", "combobox"]) {
-    const layer = document.createElement("div");
-    layer.setAttribute("role", role);
-    layer.tabIndex = 0;
-    main.append(layer);
-    await act(() => layer.focus());
-    const event = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
-    await act(() => layer.dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(layer);
-    layer.remove();
-  }
-});
-
-it("uses Chat's drawer search ahead of the page field, and the list's own field on narrow screens", async () => {
-  setup();
-  vi.mocked(window.matchMedia).mockImplementation((media) => ({
-    matches: media === "(max-width: 1023px)",
-    media,
-    addEventListener() {},
-    removeEventListener() {},
-    onchange: null,
-    addListener() {},
-    removeListener() {},
-    dispatchEvent: () => true,
-  }));
-  const view = await mount(shell(h(ChatApp, { children: h(ChatLanding) })));
-  const main = view.host.querySelector("main") as HTMLElement;
-  await act(() => main.focus());
-  await key(main, "/");
-  // The conversation list is the page here, with its own field.
-  expect(document.activeElement).toBe(main.querySelector("[data-chat-search]"));
-  await view.render(shell(h(ChatApp, { children: h(ChatSearchPage, { query: "" }) })));
-  await click(view.host.querySelector('[aria-label="Toggle sidebar"]') as Element);
-  const drawer = document.querySelector('[role="dialog"]') as HTMLElement;
-  expect(drawer.textContent).toContain("Chat navigation");
-  const close = drawer.querySelector('[aria-label="Close chat navigation"]') as HTMLElement;
-  await act(() => close.focus());
-  await key(close, "/");
-  expect(document.activeElement).toBe(drawer.querySelector("[data-chat-search]"));
-  await key(close, "Escape");
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-});
-
-it("navigates slash to Chat search when the desktop sidebar is collapsed", async () => {
-  setup();
-  const view = await mount(shell(h(ChatApp, { children: h(ChatLanding) })));
-  const main = view.host.querySelector("main") as HTMLElement;
-  await key(main, "[");
-  expect(view.host.querySelector(".suite-sidebar-slot")?.hasAttribute("hidden")).toBe(true);
-  await act(() => main.focus());
-  await key(main, "/");
-  expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith("/chat/search");
-  expect(document.activeElement).toBe(main);
 });
 
 it("does not read Chat details while closed, including after invalidation, and uses one toggle", async () => {
