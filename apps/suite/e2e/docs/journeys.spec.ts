@@ -103,9 +103,7 @@ test("formats with the keys people know from other editors", async ({ page }) =>
   await expect(body.locator("strong, s, span[style], p[data-indent]")).toHaveCount(0);
 });
 
-test("fills in a table without the mouse, one more row with Tab, and takes it back", async ({
-  page,
-}, info) => {
+test("fills in a table without the mouse, with one more row from Tab", async ({ page }, info) => {
   const body = await start(page);
   await page.keyboard.type("/table");
   await page.getByRole("option", { name: "Table", exact: true }).click();
@@ -123,7 +121,9 @@ test("fills in a table without the mouse, one more row with Tab, and takes it ba
   await expect(table.getByRole("row").first()).toContainText("Item");
   await saved(page);
   // The heading we put in the first cell used to become the document's name.
-  await expect(page).toHaveTitle(/Untitled document/);
+  await expect(page.getByRole("textbox", { name: "Document title", exact: true })).toHaveValue(
+    "Untitled document",
+  );
   await page.screenshot({ path: `e2e/screenshots/docs-table-${info.project.name}.png` });
   await page.reload();
   await expect(table.getByRole("row").last()).toContainText("Rope");

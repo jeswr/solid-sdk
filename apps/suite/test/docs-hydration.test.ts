@@ -328,13 +328,14 @@ it.each([
   ["https://pod.test/pod-docs/plan.ttl", true, "older version of Docs", false],
 ])("says why %s is view only (account can be sent: %s)", (url, grant, words, offers) => {
   const doc = new Doc();
+  const grantResource = vi.fn();
   const session = {
     mode: "solid",
     displayName: "Alice",
     webId: "https://pod.test/profile#me",
     storageUrl: "https://pod.test/",
     fetch: vi.fn(),
-    ...(grant ? { grantResource: vi.fn() } : {}),
+    ...(grant ? { grantResource } : {}),
   } as unknown as PodSession;
   mocks.runtime = {
     doc,
@@ -360,7 +361,7 @@ it.each([
     expect(notice?.textContent).toContain(words);
     const buttons = [...(notice?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
     expect(buttons).toEqual([...(offers ? ["Open with your account"] : []), "Make a copy"]);
-    expect(session.grantResource ?? vi.fn()).not.toHaveBeenCalled();
+    expect(grantResource).not.toHaveBeenCalled();
   } finally {
     doc.destroy();
   }
