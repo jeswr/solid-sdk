@@ -189,6 +189,7 @@ function SharedCalendar({ url }: { url: string }) {
             grant={grant}
             addresses={sharedAddresses(url)}
             kind="calendar"
+            keep={{ session, item: { url, kind: "calendar" } }}
             onGranted={granted}
           />
         </details>

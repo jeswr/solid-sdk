@@ -10,6 +10,7 @@ import { useForeignOwner } from "@/apps/drive/state/foreign-owner";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { AddressRefused, OtherPodFailure, WrongItem } from "@/components/other-pod-failure";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
+import { nameAgreement } from "@/lib/other-pods/agreements";
 import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { RecipesRoute } from "../lib/address";
@@ -106,6 +107,9 @@ export function SharedRecipe({
       opened: Date.now(),
     });
   }, [webId, url, name, owner]);
+  useEffect(() => {
+    if (session && name !== undefined) nameAgreement(session, url, name);
+  }, [session, url, name]);
 
   const image = recipe?.image;
   const beside = isRecipePicture(url, image);
@@ -264,11 +268,12 @@ export function SharedRecipe({
           }
           note={
             <>
-              {grant && image && (
+              {session && grant && image && (
                 <OpenSharedLink
                   grant={grant}
                   addresses={[image]}
                   kind="picture"
+                  keep={{ session, item: { url, kind: "recipe" } }}
                   onGranted={() => setGranted((count) => count + 1)}
                 />
               )}

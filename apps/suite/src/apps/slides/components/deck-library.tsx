@@ -31,6 +31,7 @@ import {
 } from "@jeswr/suite-ui";
 import { FileDown, MoreHorizontal, Plus, Presentation } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { withdrawAgreement } from "@/lib/other-pods/agreements";
 import { forgetOpenedItem, type OpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
 import { useAppSearchItems } from "@/shell/search/search-context";
@@ -380,7 +381,10 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               decks={shared}
               now={now}
               onOpen={onOpen}
-              onForget={(url) => setShared(forgetOpenedItem(device, sharedKey, url))}
+              onForget={(url) => {
+                withdrawAgreement(session, url);
+                setShared(forgetOpenedItem(device, sharedKey, url));
+              }}
             />
           </TabsContent>
         </Tabs>

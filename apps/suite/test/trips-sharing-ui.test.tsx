@@ -5,6 +5,7 @@ import type { Reservation } from "@jeswr/solid-trips";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readAgreements } from "../src/lib/other-pods/agreements";
 import type { PodSession } from "../src/lib/session/pod-session";
 import type { ShareDialogProps } from "../src/shell/share";
 import { ANNA, dinner, documentOf, MAIL, stay, tripsPod } from "./trips-pod";
@@ -253,19 +254,19 @@ it("opens a trip someone shared after asking once, to view, and remembers it", a
   // Nothing is set up or written in Anna's own pod.
   expect(asked.some((url) => url.startsWith("https://anna.example/"))).toBe(false);
 
-  // Another visit asks once again for everything, also when the address names no booking.
+  // Another visit asks nothing, also when the address names no booking.
   cleanup();
   const later = anna();
   await openTheirs(later.session, []);
-  await screen.findByText("This trip is private");
-  await press("Open with your account");
   await screen.findByRole("article", { name: "Casa Azul" });
+  expect(screen.queryByRole("button", { name: "Open with your account" })).toBeNull();
   expect(later.granted.size).toBe(2);
+  expect(readAgreements(later.session).map(({ name }) => name)).toEqual(["Lisbon"]);
 
   // Her own list of trips has it, and lets go of it.
   const { OpenedTrips } = await import("../src/apps/trips/components/opened-trips");
   cleanup();
-  render(<OpenedTrips webId={ANNA} />);
+  render(<OpenedTrips session={later.session} />);
   const link = screen.getByRole("link", { name: "Lisbon" });
   expect(new URL(link.getAttribute("href") as string, location.href).searchParams.get("trip")).toBe(
     documentOf(id),
@@ -273,6 +274,11 @@ it("opens a trip someone shared after asking once, to view, and remembers it", a
   await press("Remove Lisbon from this list");
   expect(screen.queryByRole("heading", { name: "Opened from other people" })).toBeNull();
   expect(localStorage).toHaveLength(0);
+  // Removed from the list, it asks again.
+  expect(later.granted.size).toBe(0);
+  cleanup();
+  await openTheirs(anna().session);
+  await screen.findByText("This trip is private");
 });
 
 it("shows the list of trips opened from other people under the reader's own", async () => {

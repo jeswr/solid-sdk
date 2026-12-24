@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { agreedFetch, hasAgreed } from "@/lib/other-pods/agreements";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { boundedRead } from "../../../lib/session/bounded-read";
@@ -426,9 +427,11 @@ export function ForeignPreviewScope({ url, children }: { url: string; children: 
   const { session } = parent;
   const own = isOwnStorage(url, session.storageUrl);
   // The folder that holds the item, or the shared folder itself: never the rest of that pod.
+  // Within it, the account still goes only to the addresses that the reader agreed to.
   const scope = new URL(".", url).href;
   const [consented, setConsented] = useState<{ session: PodSession; url: string }>();
-  const granted = consented?.session === session && consented.url === url;
+  const granted =
+    (consented?.session === session && consented.url === url) || hasAgreed(session, url);
   const consent = useCallback(() => setConsented({ session, url }), [session, url]);
   const client = useMemo(
     () =>
@@ -436,7 +439,10 @@ export function ForeignPreviewScope({ url, children }: { url: string; children: 
         ? undefined
         : createSolidDriveClient({
             storageUrl: scope,
-            fetch: foreignPreviewFetch(session, granted ? scope : undefined),
+            fetch: foreignPreviewFetch(
+              session.mode === "solid" ? { ...session, fetch: agreedFetch(session) } : session,
+              granted ? scope : undefined,
+            ),
             webId: session.webId,
             provision: false,
           }),

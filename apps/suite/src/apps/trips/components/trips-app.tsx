@@ -261,7 +261,7 @@ function Workspace() {
                 })}
               />
             )}
-            {view === "upcoming" && <OpenedTrips webId={session.webId} />}
+            {view === "upcoming" && <OpenedTrips session={session} />}
           </>
         )}
         <p className="tr-save" role="status" aria-live="polite">

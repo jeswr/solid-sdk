@@ -41,6 +41,7 @@ export default defineConfig({
       provider: "v8",
       include: [
         "src/lib/profile/**/*.ts",
+        "src/lib/other-pods/agreements.ts",
         "src/apps/bookmarks/lib/**/*.ts",
         "src/apps/bookmarks/state/*.{ts,tsx}",
         "src/apps/forms/lib/**/*.ts",

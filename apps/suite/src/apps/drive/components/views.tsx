@@ -16,6 +16,7 @@ import { notFound, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
+import type { PodSession } from "@/lib/session/pod-session";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
@@ -102,7 +103,8 @@ export function FolderView({ url }: { url?: string }) {
     folder && listing.status === "error"
       ? sharedLinkGrant(session, folder, listing.error)
       : undefined;
-  if (folder && grant) return <PrivateItem grant={grant} url={folder} onGranted={consent} />;
+  if (folder && grant)
+    return <PrivateItem session={session} grant={grant} url={folder} onGranted={consent} />;
   return (
     <>
       {folder && driveRoot && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
@@ -610,21 +612,26 @@ export function PreviewRouteView() {
 
 /** Another person's private file or folder, before the reader agrees to open it as themselves. */
 function PrivateItem({
+  session,
   grant,
   url,
   onGranted,
 }: {
+  session: PodSession;
   grant: ComponentProps<typeof OpenSharedLink>["grant"];
   url: string;
   onGranted: () => void;
 }) {
+  // Only a file is remembered on this device: a folder would cover what is added to it later.
+  const kind = url.endsWith("/") ? "folder" : "file";
   return (
     <div className="drv-state">
       <AppHeading>This item is private</AppHeading>
       <OpenSharedLink
         grant={grant}
         addresses={[url]}
-        kind={url.endsWith("/") ? "folder" : "file"}
+        kind={kind}
+        keep={{ session, item: { url, kind } }}
         onGranted={onGranted}
       />
     </div>
@@ -660,7 +667,7 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
     const status = error instanceof DriveError ? error.status : undefined;
     const retry = () => setAttempt((value) => value + 1);
     const grant = sharedLinkGrant(session, url, error);
-    if (grant) return <PrivateItem grant={grant} url={url} onGranted={consent} />;
+    if (grant) return <PrivateItem session={session} grant={grant} url={url} onGranted={consent} />;
     return (
       <div className="drv-state" role="alert">
         <AppHeading>

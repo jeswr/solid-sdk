@@ -12,6 +12,7 @@ import { OpenSharedLink } from "@/components/open-shared-link";
 import { AddressRefused, OtherPodFailure, WrongItem } from "@/components/other-pod-failure";
 import { formatDays } from "@/lib/dates";
 import { mayOpenAddress } from "@/lib/other-pods/address";
+import { agreedAddresses, nameAgreement } from "@/lib/other-pods/agreements";
 import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { sharedTransport } from "@/lib/other-pods/transport";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -55,7 +56,9 @@ export function SharedTripPage({
   const [found, setFound] = useState<SharedTrip>();
   const [failure, setFailure] = useState<unknown>();
   /** What the reader has agreed to open with their account. */
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
+  const [asked, setAsked] = useState<ReadonlySet<string>>(
+    () => new Set(agreedAddresses(session, url)),
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt reads again.
   useEffect(() => {
     if (!allowed) return setFailure(new AddressRefused());
@@ -82,6 +85,7 @@ export function SharedTripPage({
       ...(owner && { owner }),
       opened: Date.now(),
     });
+    nameAgreement(session, url, found.trip.name);
     rememberBookings(device, session.webId, listed, {
       url,
       bookings: found.bookings.map(({ id }) => id),
@@ -175,6 +179,7 @@ export function SharedTripPage({
             grant={grant}
             addresses={ask}
             kind={ask.length === 1 ? "booking" : "bookings"}
+            keep={{ session, item: { url, kind: "trip" } }}
             onGranted={() => agreed(ask)}
           />
         </div>

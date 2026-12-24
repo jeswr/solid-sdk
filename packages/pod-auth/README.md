@@ -699,6 +699,10 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   user gesture (`no-user-activation`). That check is transient (any recent click passes) and absent
   outside browsers, so it is defence in depth only: the app's consent screen, naming the origin and
   resource, is the control.
+- An app may keep the user's agreement to one exact resource and pass `{ agreedBefore: true }` after a
+  reload, when there is no gesture. That waives only the activation check, and never for a container
+  (trailing `/`), which always needs the gesture. The app must keep the agreement per account, let the
+  user see and withdraw it, delete it at sign-out, and re-check it right before the call and after it.
 - Reads and writes inside a grant get the account's Solid-OIDC credentials, reusing its session
   (no second authorization). A request that starts inside a grant never follows a redirect,
   natively or after a 401: with the default `redirect: "follow"` it rejects with a `TypeError`, and
@@ -712,10 +716,12 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   and logout, expiry, session supersession and `dispose()` end them. Switching accounts neither
   ends them nor emits a `grants` event. Queued work must record its WebID and grant root, then
   re-check `manager.authFor(webId).isWithinGrantedScope(url)` and send with
-  `manager.fetchFor(webId)`. A reload asks again.
+  `manager.fetchFor(webId)`. A reload ends every grant.
 - Granting a URL inside an existing grant returns that covering grant, so revoking it ends access
-  to everything beneath it.
-- Grants are not reference-counted. Every caller (view, tab of the app, queued job) that grants the
+  to everything beneath it. With `{ exact: true }`, and always with `agreedBefore`, only a grant for
+  that same URL is reused: any other is recorded beside the container's, and revoking one leaves the
+  other. Use it for a resource whose agreement can be withdrawn separately.
+- Grants are not reference-counted. Without `exact`, every caller (view, tab of the app, queued job) that grants the
   same URL, or a URL inside an existing grant, receives the same frozen grant object, and one
   `revokeResource` ends it for all of them: their next credentialed send fails closed and their
   reads go out without credentials. Revoke only when the user stops sharing that resource

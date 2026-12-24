@@ -8,6 +8,7 @@ import {
   AmbiguousIssuerError,
   createPodAuth,
   type FetchForOptions,
+  type GrantResourceOptions,
   type Identity,
   IssuerNotAuthorizedError,
   OwnershipChangedError,
@@ -1429,7 +1430,11 @@ export class SolidBackend implements SessionBackend {
     };
   }
 
-  async grantResource(account: SuiteAccount, url: string): Promise<SessionResourceGrant> {
+  async grantResource(
+    account: SuiteAccount,
+    url: string,
+    options?: GrantResourceOptions,
+  ): Promise<SessionResourceGrant> {
     const live = this.#live.get(account.id);
     if (!this.#check(account, live) || !this.#manager) throw signInAgain();
     const core = this.#manager.authFor(live.identity.webId);
@@ -1438,7 +1443,7 @@ export class SolidBackend implements SessionBackend {
       throw new Error("Opening shared resources isn't available here");
     // pod-auth checks the click, the signed-in account and the address before recording it,
     // so nothing is awaited before it: the click's activation must still be live.
-    const grant = await core.grantResource(url);
+    const grant = await (options ? core.grantResource(url, options) : core.grantResource(url));
     // pod-auth returns the identical grant object for a URL an existing grant covers, and a
     // revocation ends it for every holder (sst-3f71): count this core's holders of each grant
     // and revoke only when the last handle lets go.

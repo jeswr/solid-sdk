@@ -5,6 +5,7 @@
 "use client";
 
 /** Shared shell account adapter for web and native app sessions. */
+import type { GrantResourceOptions } from "@jeswr/pod-auth";
 import {
   createContext,
   type ReactNode,
@@ -212,10 +213,10 @@ export function ShellPodSessionProvider({
         disconnect: () => latest.current.signOut(account.id),
       };
     const grantResource = canGrant
-      ? async (url: string) => {
+      ? async (url: string, options?: GrantResourceOptions) => {
           const grant = latest.current.grantResource;
           if (!usable() || !grant) throw new Error("Sign in to continue");
-          return grant(url);
+          return options ? grant(url, options) : grant(url);
         }
       : undefined;
     return {

@@ -108,16 +108,20 @@ test("a recipe shared with someone opens for them, picture and all, and they kee
   await expect(page.getByText("'Leek soup' is back", { exact: true })).toBeVisible();
   await settled(page);
 
-  // Bob finds it again in his list, as it is now.
+  // Bob finds it again in his list, as it is now. He agreed before, so nothing is asked.
   await theirs.goto("/recipes");
   await theirs
     .getByRole("list", { name: "Opened from other people" })
     .getByRole("link", { name: "Leek soup", exact: true })
     .click();
-  await button(theirs, "Open with your account").click();
   await expect(theirs.getByText("4 leeks", { exact: true })).toBeVisible();
-  await button(theirs, "Open with your account").click();
   await expect(picture(theirs)).toBeVisible();
+  await expect(button(theirs, "Open with your account")).toHaveCount(0);
+  // Taken off his list, it asks again.
+  await theirs.goto("/recipes");
+  await button(theirs, "Remove Leek soup from this list").click();
+  await theirs.goto(link);
+  await expect(theirs.getByText("This recipe is private")).toBeVisible();
   await theirs.close();
   await page.close();
 });
