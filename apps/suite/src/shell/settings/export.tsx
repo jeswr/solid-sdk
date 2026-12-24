@@ -4,6 +4,7 @@ import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { sampleUrls } from "../../lib/demo-pod/assets";
 import { getDemoPod } from "../../lib/demo-pod/browser";
+import { companionApps } from "../../welcome/apps";
 import { warnBeforeLeaving } from "../lib/leave-warning";
 import { useAccounts } from "../session/accounts-provider";
 import { exportApps, exportRootFolders } from "./export-apps";
@@ -11,11 +12,38 @@ import { createTakeoutJob, exportFilename, type TakeoutState } from "./export-jo
 
 const bytes = (value: number) => `${value.toLocaleString()} bytes`;
 const empty: TakeoutState = { phase: "idle" };
+const migrator = companionApps.find((app) => app.id === "pod-migrator");
 
 export function ExportSettings() {
   const { active } = useAccounts();
   if (!active) return <p>Sign in to export your pod.</p>;
-  return <AccountExportSettings key={`${active.id}:${active.storageUrl}`} />;
+  return (
+    <>
+      <AccountExportSettings key={`${active.id}:${active.storageUrl}`} />
+      <MoveSettings />
+    </>
+  );
+}
+
+/** Moving between pods is an app of its own: it signs in to both pods at once. */
+function MoveSettings() {
+  return (
+    <section aria-labelledby="move-heading">
+      <h2 id="move-heading">Move to another pod</h2>
+      <p>
+        Pod Migrator copies your files to a pod at another provider and shows who will be able to
+        open them before anything is written. This pod stays as it is.
+      </p>
+      <div className="settings-choice-row">
+        <Button variant="outline" asChild>
+          <a href={migrator?.href} target="_blank" rel="noopener noreferrer">
+            Open Pod Migrator
+            <span className="suite-sr-only"> (opens in a new tab)</span>
+          </a>
+        </Button>
+      </div>
+    </section>
+  );
 }
 
 function AccountExportSettings() {

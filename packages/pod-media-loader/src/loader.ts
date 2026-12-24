@@ -27,6 +27,7 @@ export const DEFAULT_ALLOWED_TYPES: readonly string[] = Object.freeze([
   "video/mp4",
   "video/webm",
   "audio/mpeg",
+  "audio/aac",
   "audio/mp4",
   "audio/wav",
   "audio/ogg",
