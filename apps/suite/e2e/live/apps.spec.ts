@@ -585,20 +585,44 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await visitor.close();
 });
 
-test("Places keeps a place, brings a deleted one back, and keeps an imported visit", async ({
+test("Places keeps a place and its lists, brings a deleted one back, and keeps an imported visit", async ({
   page,
 }) => {
   await page.goto("/places?view=places");
   await button(page, "New place").click();
   const dialog = page.getByRole("dialog");
+  // Coordinates in the search field are read here, and not sent to the address search.
+  await dialog.getByLabel("Search for a place or address").fill("51.5, -0.1");
   await dialog.getByLabel("Name", { exact: true }).fill("The orchard");
-  await dialog.getByLabel("Or paste coordinates or a map link").fill("51.5, -0.1");
   await dialog.getByRole("button", { name: "Save place", exact: true }).click();
   const row = main(page).getByRole("button", { name: "The orchard", exact: true });
   const details = page.getByRole("region", { name: "Place details" });
   await expect(row.or(details).first()).toBeVisible();
   await reload(page, "/places?view=places");
   await row.click();
+  await details.getByRole("button", { name: "Add to a list" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Want to go" }).click();
+  await page.getByRole("menuitem", { name: "New list" }).click();
+  const naming = page.getByRole("dialog", { name: "New list" });
+  await naming.getByLabel("Name").fill("Fruit picking");
+  await naming.getByRole("button", { name: "Add to list" }).click();
+  const lists = details.getByRole("list", { name: "In your lists" }).getByRole("button");
+  await expect(lists).toHaveText(["Fruit picking", "Want to go"]);
+  await reload(page, "/places?view=places&list=Fruit+picking");
+  await expect(main(page).getByText("1 place in Fruit picking")).toBeVisible();
+  await button(page, "Options for the list Fruit picking").click();
+  await page.getByRole("menuitem", { name: "Rename list" }).click();
+  const renaming = page.getByRole("dialog", { name: "Rename list" });
+  await renaming.getByLabel("Name").fill("Orchards");
+  await renaming.getByRole("button", { name: "Rename" }).click();
+  await expect(main(page).getByText("1 place in Orchards")).toBeVisible();
+  await reload(page, "/places?view=places&list=Orchards");
+  await button(page, "Options for the list Orchards").click();
+  await page.getByRole("menuitem", { name: "Delete list" }).click();
+  await reload(page, "/places?view=places");
+  // The list is gone, and the place and its other list are not.
+  await row.click();
+  await expect(lists).toHaveText(["Want to go"]);
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(row).toHaveCount(0);
   // Undo is offered for eight seconds, and waiting for a quiet pod can outlast that on a busy day.

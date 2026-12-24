@@ -165,9 +165,9 @@ async function submit() {
 }
 const refocus = () => act(async () => mocks.notify("https://pod.example/places/places/"));
 const pressEscape = () => key(document.activeElement ?? document.body, "Escape");
-async function openApp() {
+async function openApp(ready = "1 visit") {
   const app = await mount(h(PlacesApp));
-  await act(async () => vi.waitFor(() => expect(text()).toContain("1 visit")));
+  await act(async () => vi.waitFor(() => expect(text()).toContain(ready)));
   return app;
 }
 
@@ -354,8 +354,7 @@ it("deletes a list without its places, leaves its address, and brings it back", 
   const all = [place, inLists("Pond", ["Ghent"]), inLists("Hill", ["ghent", "Views"])];
   repo.load.mockResolvedValue({ ...snapshot(), places: all });
   window.history.replaceState(null, "", "/places?view=places&list=Ghent");
-  await openApp();
-  expect(text()).toContain("2 places in Ghent");
+  await openApp("2 places in Ghent");
   await key(named("Options for the list Ghent"), "Enter");
   const item = [...document.querySelectorAll("[role=menuitem]")].find(
     ({ textContent }) => textContent === "Delete list",
