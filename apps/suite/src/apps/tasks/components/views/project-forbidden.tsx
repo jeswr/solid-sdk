@@ -16,7 +16,12 @@ export function ProjectForbidden({ url, title }: { url: string; title: string })
   const enabled = requestCaps(overrides, process.env.NEXT_PUBLIC_SUITE_CAPS).accessRequests;
   return (
     <>
-      <p>You no longer have access to {title}</p>
+      <p>
+        {/* Without its name, this project has never opened here. */}
+        {title === "Project"
+          ? "You don't have access to this project"
+          : `You no longer have access to ${title}`}
+      </p>
       {enabled && session && session.mode !== "demo" ? (
         <AskForAccess session={session} url={url} />
       ) : (

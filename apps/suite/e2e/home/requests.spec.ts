@@ -8,16 +8,18 @@
 //   SUITE_TEST_CAPS='{"accessRequests":false}'                    scenario 10
 
 import AxeBuilder from "@axe-core/playwright";
+import { request } from "@jeswr/pod-access/requests-solid";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser } from "n3";
 import { seedDemoSession } from "../demo-session";
-import { savedSnapshot } from "../demo-storage";
+import { editSavedPod, savedPod, savedSnapshot } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
 const ROOT = "https://alice.demo.pod/";
 const REQUEST = `${ROOT}inbox/maracoach-activity.ttl`;
 const REQUESTER = "https://maracoach.example/profile/card#me";
+const BOB = "https://bob.demo.pod/profile/card#me";
 const ACCM = "https://jeswr.org/ns/accm#";
 const DPV = "https://w3id.org/dpv#";
 const ACL = "http://www.w3.org/ns/auth/acl#";
@@ -195,6 +197,59 @@ test.describe("scenario 9: requests (accessRequests)", () => {
       "Denied",
     );
     expect(await podDocuments(page, `${ROOT}health/activity.ttl.acl`)).toEqual(before);
+  });
+});
+
+test.describe("a request for one file", () => {
+  test.skip(caps.accessRequests === false, "Requests are switched off");
+
+  test("the owner sees who wants which file, gives less than was asked for, and it is recorded", async ({
+    page,
+  }, info) => {
+    // Answering another request saves the demo pod, which Bob's request then arrives in.
+    await page.goto(`/permissions/requests?request=${encodeURIComponent(REQUEST)}`);
+    const first = page.getByRole("dialog", { name: /MaraCoach requests access to:$/ });
+    await first.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(first).toBeHidden();
+    const file = `${ROOT}docs/launch.ttl`;
+    const pod = await savedPod(page);
+    await request(
+      {
+        requester: BOB,
+        requesterName: "Bob Rowe",
+        targets: [file],
+        modes: ["read", "write"],
+        message: "Can I add the venue?",
+      },
+      { fetch: pod.fetch, inbox: `${ROOT}inbox/` },
+    );
+    await editSavedPod(page, () => pod.snapshot());
+    await page.goto("/permissions/requests");
+    const row = page.getByRole("listitem", { name: "Request from Bob Rowe" });
+    await expect(row).toContainText("Bob Rowe would like to edit Launch plan");
+    await row.getByRole("button", { name: "Review" }).click();
+    const sheet = page.getByRole("dialog", { name: "Bob Rowe would like to edit Launch plan" });
+    await expect(sheet).toContainText("Document at docs/launch.ttl");
+    await expect(sheet).toContainText("Can I add the venue?");
+    await expect(sheet.getByRole("radio", { name: "Editor", exact: true })).toBeChecked();
+    await expect(sheet.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+    await accessible(page);
+    await expect
+      .poll(() => sheet.evaluate((element) => element.scrollWidth - element.clientWidth))
+      .toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath("review.png") });
+    await sheet.getByRole("radio", { name: "Viewer", exact: true }).check();
+    await sheet.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(
+      page.locator("[data-sonner-toast]").filter({ hasText: "Bob Rowe can now view Launch plan." }),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: "Decided" }).click();
+    await expect(row).toContainText("Approved");
+    const [acl] = await podDocuments(page, `${file}.acl`);
+    expect(objects(acl?.[1] ?? "", `${file}.acl`, `${ACL}agent`)).toContain(BOB);
+    await page.goto("/permissions/history");
+    await expect(page.getByRole("main")).toContainText("Launch plan · Can see");
   });
 });
 

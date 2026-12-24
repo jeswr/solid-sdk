@@ -267,8 +267,11 @@ export type Asked =
   | { status: "ready"; url: string; item: AskedItem }
   | { status: "error"; url: string };
 export function useAsked(entry: ReadableRequest): Asked | undefined {
+  return useOwnItem(entry.resources?.length === 1 ? entry.resources[0] : undefined);
+}
+/** The owner's name for something in their storage. */
+export function useOwnItem(url: string | undefined): Asked | undefined {
   const session = useHomeSession();
-  const url = entry.resources?.length === 1 ? entry.resources[0] : undefined;
   const [read, setRead] = useState<Asked>();
   useEffect(() => {
     if (!url) return;
