@@ -194,7 +194,7 @@ export async function createDraft(
   write(message, fields, at);
   const resuming = loaded.exists;
   try {
-    await store.save(loaded);
+    await store.saveVersion(loaded);
   } catch (error) {
     // Stays set through a later conflict: the lost request may have arrived in between.
     if (!(error instanceof MailError && error.code === "conflict")) creation.unsure = true;
@@ -270,7 +270,7 @@ export async function updateDraft(
   const fields = draftFields(input);
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   write(message, fields, at);
-  await store.save(loaded);
+  await store.saveVersion(loaded);
   // Repairs a Drafts entry lost to an earlier partial create.
   await fileUnderFolder(store, root, "drafts", draft.iri, true).catch(() => undefined);
   const thread = message.partOfThread;
@@ -459,7 +459,7 @@ export async function attachToDraft(
   metadata.contentType = contentType;
   metadata.size = file.data.size;
   try {
-    await store.save(loaded);
+    await store.saveVersion(loaded);
   } catch (error) {
     await remove(url, null).catch(() => undefined);
     throw error;
@@ -487,7 +487,7 @@ export async function detachFromDraft(
   metadata.name = undefined;
   metadata.contentType = undefined;
   metadata.size = undefined;
-  await store.save(loaded);
+  await store.saveVersion(loaded);
   const saved = { iri: draft.iri, etag: loaded.etag };
   if (!url.startsWith(draftAttachmentPrefix(root, draft.iri))) return { ...saved, leftover: false };
   for (let attempt = 0; attempt < 2; attempt++) {

@@ -48,6 +48,10 @@ function failure(status: number): MailError {
     status,
   );
 }
+/** Whether two versions of a message say the same. Its triples have no blank nodes to match up. */
+function sameTriples(one: DatasetCore, other: DatasetCore): boolean {
+  return one.size === other.size && [...one].every((triple) => other.has(triple));
+}
 /** Says that the storage can't be reached, instead of the browser's own "Failed to fetch". */
 export function reportingLostConnection(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
   return (input, init) =>
@@ -213,6 +217,20 @@ export class MailStore {
       if (!response.ok && ![404, 410, 412].includes(response.status))
         throw failure(response.status);
       delete loaded.older;
+    }
+  }
+  /**
+   * Saves a document whose version is needed for a later save. Community Solid Server answers a
+   * PUT without an ETag, so the document is read back, and its ETag taken only while it still
+   * holds what was written: another client's version must stay a conflict.
+   */
+  async saveVersion(loaded: LoadedMail): Promise<void> {
+    await this.save(loaded);
+    for (let attempt = 1; loaded.etag === null && attempt <= 2; attempt++) {
+      const stored = await this.read(loaded.url).catch(() => undefined);
+      if (!stored) continue;
+      if (sameTriples(stored.mailbox, loaded.mailbox)) loaded.etag = stored.etag;
+      return;
     }
   }
   async list(url: string): Promise<string[]> {

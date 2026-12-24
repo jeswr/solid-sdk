@@ -195,6 +195,53 @@ describe("mail drafts", () => {
     expect(stored.mailbox.thread(thread).title).toBe("Last");
   });
 
+  it("keeps saving a draft where the server answers a write without its version", async () => {
+    // Community Solid Server does: every save after the first said the mail changed elsewhere.
+    let between: (() => Promise<unknown>) | undefined;
+    const { client, pod } = setup((fetch) => async (url, init) => {
+      const written = init?.method === "PUT" && String(url).includes("/messages/");
+      const response = await fetch(url, init);
+      if (!written) return response;
+      await between?.();
+      return new Response(null, { status: response.status });
+    });
+    let saved = await client.saveDraft(account, input);
+    saved = await client.saveDraft(account, { ...input, subject: "Second" }, saved);
+    const file = new File(["map"], "map.txt", { type: "text/plain" });
+    saved = await client.attachToDraft(saved, file);
+    saved = await client.saveDraft(account, { ...input, subject: "Third" }, saved);
+    const { subject, attachments } = await client.draft(saved.iri);
+    expect([subject, attachments.length]).toEqual(["Third", 1]);
+    // Someone else's version, written before this one is looked up, is never taken for ours.
+    const url = saved.iri.split("#")[0] as string;
+    between = async () => {
+      between = undefined;
+      const body = (await (await pod.fetch(url)).text()).replace("Fourth", "Theirs");
+      await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    };
+    saved = await client.saveDraft(account, { ...input, subject: "Fourth" }, saved);
+    await expect(client.saveDraft(account, input, saved)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect((await client.draft(saved.iri)).subject).toBe("Theirs");
+  });
+  it("looks up a draft's version again after one failed look", async () => {
+    let failures = 0;
+    const { client } = setup((fetch) => async (url, init) => {
+      const message = String(url).includes("/messages/");
+      if (message && init?.method !== "PUT" && failures > 0) {
+        failures--;
+        return new Response(null, { status: 503 });
+      }
+      const response = await fetch(url, init);
+      if (!message || init?.method !== "PUT") return response;
+      failures = 1;
+      return new Response(null, { status: response.status });
+    });
+    const saved = await client.saveDraft(account, input);
+    failures = 0;
+    expect(saved.etag).toBe((await client.draft(saved.iri)).etag);
+  });
   it("finishes a first save whose lost request arrives after the retry has looked", async () => {
     // Forgetting that the first answer was lost made every later save report a conflict.
     let late: (() => Promise<unknown>) | undefined;

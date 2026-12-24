@@ -126,7 +126,7 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
     page.getByRole("heading", {
       name: "Saturday at the garden",
       exact: true,
-      level: (page.viewportSize()?.width ?? 1280) < 1024 ? 1 : 2,
+      level: 2,
     }),
   ).toBeVisible();
   await accessible(page);
