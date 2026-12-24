@@ -405,7 +405,7 @@ rule:public-request a ans:CheckRule ;
         [ ans:atCheck check:fitness ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ] .
 rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
-    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:expired r:wrong-audience r:replay-conflict ) .
+    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window, then the replay key. An identical retry gives no verdict and no outcome." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .

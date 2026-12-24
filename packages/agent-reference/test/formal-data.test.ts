@@ -159,11 +159,7 @@ describe("Answerable formal graphs", () => {
   });
   it("finds actual conflicting inputs, with curability and approval per verdict", () => {
     const issues = checkConsistency(model, clauses);
-    expect(issues.map((i) => i.kind)).toEqual([
-      ...Array(11).fill("overlap"),
-      "reason-order",
-      "reason-order",
-    ]);
+    expect(issues.map((i) => i.kind)).toEqual(Array(11).fill("overlap"));
     const pairs = issues
       .filter((i) => i.kind === "overlap")
       .map((i) => i.detail.split(" at ")[0]?.replaceAll(rule, ""));
@@ -179,8 +175,20 @@ describe("Answerable formal graphs", () => {
         "step-up / stop",
       ]),
     );
-    // CORE-E-1a and CORE-IN-2a put the audience before the time window; CORE-IN-1 the reverse.
-    expect(issues.filter((i) => i.kind === "reason-order").map((i) => i.detail)).toEqual([
+  });
+  it("detects two orders of failure codes that rank the same codes differently", () => {
+    // CORE-E-1a, CORE-IN-1 and CORE-IN-2a agree: the audience before the time window.
+    const swapped = loadSemantics(
+      changed(
+        'integrity check of a public request." ;\n    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired',
+        'integrity check of a public request." ;\n    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:expired r:wrong-audience',
+      ),
+    );
+    expect(
+      checkConsistency(swapped, clauses)
+        .filter((i) => i.kind === "reason-order")
+        .map((i) => i.detail),
+    ).toEqual([
       `${rule}public-request puts wrong-audience before expired; ${rule}public-request-integrity the reverse`,
       `${rule}public-request-integrity puts expired before wrong-audience; ${rule}delivery-order the reverse`,
     ]);

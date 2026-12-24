@@ -288,8 +288,8 @@ rules. Deciding to accept an issuer is validation, not verification.
   itself. A public request has no proof (CORE-M-13). Its integrity check establishes what
   CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when
   all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of
-  precedence gives: a reading error first, then `unsigned-not-allowed`, then `expired`,
-  then the audience, then `replay-conflict`. It never gives
+  precedence gives: a reading error first, then `unsigned-not-allowed`, then
+  `wrong-audience`, then `expired`, then `replay-conflict`. It never gives
   `intact`. The rule the verdict cites is the configuration's rule for public requests,
   not its rule for signed messages.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
@@ -777,3 +777,12 @@ traces show. They add no requirement that the engine does not meet.
   `unsupported-term` (as `no-training-terms--branch-1--baseline.json` shows). UC-4b of the
   usage control layer now defers to section 5.2 for terms on an item.
 - CORE-C-1d says where a run that holds only a decision starts (CORE-C-7).
+
+## Revisions proposed on 24 December 2026
+
+Proposed. Each needs the maintainer's decision before it is in force.
+
+- CORE-IN-1 gives the order of failure codes that CORE-E-1a and CORE-IN-2a give: the audience
+  before the time window. It gave the reverse, so a public request that was both late and
+  meant for another agent had two right answers. The reference engine already checks the
+  audience first.

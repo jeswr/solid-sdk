@@ -167,11 +167,6 @@ until its next decision.
 
 ## Contradictions and open interpretations
 
-- **CORE-E-1a, CORE-IN-1, CORE-IN-2a.** The order of failure codes for an unsigned public
-  request differs. CORE-E-1a gives `wrong-audience` before `expired`, and so does the
-  general order of CORE-IN-2a (the proof, then the audience, then the time window). CORE-IN-1
-  gives `expired` before the audience. The 17 December revision moved CORE-IN-2a and did not
-  move CORE-IN-1. The checker reports the two inversions (`reason-order`).
 - **CORE-C-2, CORE-C-3, CORE-E-4, CORE-OUT-7, CORE-OUT-15, CORE-IN-20, CORE-IN-22.** There
   is still no general tie-break for mixed verdicts (the first open question of Decision
   Semantics). With curability and approval per verdict and curability first, the eleven
@@ -239,7 +234,6 @@ with a zero-based event index.
 SHACL: 0 findings
 Model: 120 clauses, 16 decision rules, 98 reason codes
   overlap: 11   https://answerableagents.org/ns/rule/hold-objection / https://answerableagents.org/ns/rule/replace at 1 (integrity=pass source=fail(curable=true) authority=ask-principal)
-  reason-order: 2   https://answerableagents.org/ns/rule/public-request puts wrong-audience before expired; https://answerableagents.org/ns/rule/public-request-integrity the reverse
 Traces: 336 files, 8329 gate runs, 8281 gate decisions, 183 files with findings
   check-order: 311  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[160] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
