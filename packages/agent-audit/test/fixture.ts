@@ -73,6 +73,7 @@ export async function fixture(root = "https://pod.example/") {
     termsDigest: digestOf(terms),
     expires: "2026-10-26T13:00:00.000Z",
     decision: "approve" as const,
+    shownDigest: digestOf("the proposal as shown"),
   };
   pod.put(approvalId, await issueApproval(approval, p256, new Date(AT)), "application/trig");
   const common = {

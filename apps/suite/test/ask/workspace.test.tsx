@@ -126,7 +126,7 @@ it("links the question to the agent, and shows a source in Drive when no app ope
   await open();
   await ask("Where is lavender & co?");
   const agent = screen.getByRole("link", { name: "Ask your agent instead" });
-  expect(agent.getAttribute("href")).toBe("/agent/chat?q=Where%20is%20lavender%20%26%20co%3F");
+  expect(agent.getAttribute("href")).toBe("/agent/chat#q=Where%20is%20lavender%20%26%20co%3F");
   await ask("lavender");
   expect(screen.getByRole("link", { name: /Garden/ }).getAttribute("href")).toMatch(
     /^\/drive\/p\//,

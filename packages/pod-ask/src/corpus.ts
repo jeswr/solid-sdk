@@ -2,6 +2,7 @@
 /** The items of a pod, indexed once for the questions asked about them. */
 import { addDays, type Calendar, type Moment } from "./calendar.js";
 import type { PodFact, PodItem } from "./items.js";
+import { MAX_COLUMNS } from "./tables.js";
 import { fold, isStop, stem, stems, words } from "./words.js";
 
 /** Long documents are read this far, so that one huge file cannot stall an answer. */
@@ -73,6 +74,8 @@ export class Corpus {
   readonly people: readonly Person[];
   readonly #frequency: Map<string, number>;
   readonly #fields: Set<string>;
+  /** People by their whole name, and by a first name that only one has. */
+  #named?: { full: Map<string, Person>; first: Map<string, Person | undefined> };
   readonly #averageLength: number;
   readonly #byItem: ReadonlyMap<PodItem, Entry>;
 
@@ -144,7 +147,14 @@ export class Corpus {
           .join(" . "),
       ),
     );
-    const fields = new Set(stems((item.facts ?? []).map(({ label }) => label).join(" . ")));
+    const fields = new Set(
+      stems(
+        [
+          ...(item.facts ?? []).map(({ label }) => label),
+          ...(item.tables ?? []).flatMap(({ columns }) => columns.slice(0, MAX_COLUMNS)),
+        ].join(" . "),
+      ),
+    );
     // The way home: the same kind of journey, the other way round, after the way out.
     const from = fact(item, "from")?.value;
     const to = fact(item, "to")?.value;
@@ -231,10 +241,21 @@ export class Corpus {
   /** The person that a name in an item means, so that "Bob" and "Bob Meadow" are one. */
   person(name: string): Person | undefined {
     const tokens = words(fold(name));
-    const exact = this.people.find((person) => person.tokens.join(" ") === tokens.join(" "));
-    if (exact) return exact;
-    const first = this.people.filter((person) => person.tokens[0] === tokens[0]);
-    return tokens.length === 1 && first.length === 1 ? first[0] : undefined;
+    if (!this.#named) {
+      const [full, first] = [new Map<string, Person>(), new Map<string, Person | undefined>()];
+      for (const person of this.people) {
+        const name = person.tokens.join(" ");
+        if (!full.has(name)) full.set(name, person);
+        // A first name is somebody's only when one person has it.
+        const [one = ""] = person.tokens;
+        first.set(one, first.has(one) ? undefined : person);
+      }
+      this.#named = { full, first };
+    }
+    const { full, first } = this.#named;
+    return (
+      full.get(tokens.join(" ")) ?? (tokens.length === 1 ? first.get(tokens[0] ?? "") : undefined)
+    );
   }
 
   /** Names in the question. `question` keeps its capitals: "Will" is a name, "will" is not. */
@@ -244,7 +265,7 @@ export class Corpus {
         const token = words(fold(word))[0];
         const capital = /^\p{Lu}/u.test(word) && question.slice(0, index).trim() !== "";
         const possessive = /['’]s?[.?,!]*$/u.test(word);
-        const ends = possessive || /^[.?,!;:]/u.test(question.slice(index + word.length));
+        const ends = possessive || /^(?:[.?,!;:]| ?&)/u.test(question.slice(index + word.length));
         return token
           ? [{ word: word.replace(/['’]s?$|[.?,!]+$/gu, ""), token, capital, possessive, ends }]
           : [];

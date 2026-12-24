@@ -23,6 +23,12 @@ export interface RemoveCopiedGrantsOptions extends GrantMutationOptions {
   maxDepth?: number;
   signal?: AbortSignal;
   /**
+   * Take copies off these places only (URLs below the folder). The walk opens just the folders on
+   * the way to them, changes nothing else, and reports on them and on folders it could not read
+   * on the way. Pass the same places again with `resumeFrom`.
+   */
+  places?: readonly string[];
+  /**
    * Go on from where an earlier call for the same folder and agent stopped: pass its `next`.
    * The cursor is checked against `folder`, the agent and `root` before any request, and its
    * `sources` against the folder's own access document once that is read. Its `reaches` are a
@@ -299,7 +305,7 @@ export async function removeCopiedGrants(
   } else {
     const topReaches = holds(top, top.own ? [top.own] : top.documents, key, true);
     reaches.set(folder, topReaches);
-    if (top.own && (holds(top, [top.own], key, false).size || topReaches.size))
+    if (!options.places && top.own && (holds(top, [top.own], key, false).size || topReaches.size))
       result.remaining.push(folder);
     queue = [{ url: folder, depth: 0 }];
   }
@@ -325,6 +331,7 @@ export async function removeCopiedGrants(
   // Each place is read on its own, without the model pin, so a place with no own document
   // reads as inheriting rather than as a model mismatch.
   const { model: _pinned, resumeFrom: _resume, ...unpinned } = options;
+  const places = options.places && new Set(options.places);
   let visited = 0;
   for (let index = 0; index < queue.length; index++) {
     const container = queue[index] as Entry;
@@ -346,6 +353,11 @@ export async function removeCopiedGrants(
     for (const member of found) {
       options.signal?.throwIfAborted();
       if (/\.(?:acl|acr)$/i.test(new URL(member.url).pathname)) continue;
+      const onTheWay =
+        member.container &&
+        [...(places ?? [])].some((p) => p !== member.url && p.startsWith(member.url));
+      const wanted = !places || places.has(member.url);
+      if (!wanted && !onTheWay) continue;
       if (++visited > maxResources)
         return finish(
           cursor([
@@ -378,7 +390,11 @@ export async function removeCopiedGrants(
           // Copies are judged by what the place would inherit now; when that is unknown (the
           // folder above could not be read) they are kept.
           const inherited = reaches.get(container.url);
-          if (inherited && pruneCopiedPrincipal(dataset, member.url, agent, sources, inherited)) {
+          if (
+            wanted &&
+            inherited &&
+            pruneCopiedPrincipal(dataset, member.url, agent, sources, inherited)
+          ) {
             // The edited document must still read under the same strict role policy.
             const policy = readPolicy(dataset, member.url, own.url, "wac", implementation);
             // The caller may hold Control only through the group being taken off.
@@ -423,7 +439,7 @@ export async function removeCopiedGrants(
             reaches.set(member.url, onMembers);
             if (onMembers) sources.add(own.url);
           }
-          if (left) result.remaining.push(member.url);
+          if (left && wanted) result.remaining.push(member.url);
         }
       } catch (error) {
         result.failed.push({ url: member.url, error });
@@ -431,7 +447,7 @@ export async function removeCopiedGrants(
         // its own passes a known answer further down. Copies it would judge are kept.
         if (member.container && !reaches.has(member.url)) reaches.set(member.url, null);
       }
-      if (member.container) {
+      if (member.container && (!places || onTheWay)) {
         const entry = { url: member.url, depth: container.depth + 1 };
         if (entry.depth - base > maxDepth) deferred.push(entry);
         else queue.push(entry);

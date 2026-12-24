@@ -36,6 +36,8 @@ export interface PermissionResource {
   /** Trusted discovery dialect retained for WAC revoke revalidation. */
   implementation?: PodImplementation;
   scope?: "resource" | "members";
+  /** The folder this access was copied from, when that folder no longer gives it. */
+  leftOver?: string;
 }
 export interface PermissionLine {
   key: string;
@@ -95,6 +97,8 @@ export interface WalkedAccess {
   system: AccessSystem | "lws";
   /** Trusted caller assertion, never inferred from editable access-control RDF. */
   implementation?: PodImplementation;
+  /** Where this resource's own access document is, or would be. */
+  document?: string;
   inherited: boolean;
   inheritedFrom?: string;
   classification?: Classification;
