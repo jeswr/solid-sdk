@@ -19,6 +19,7 @@ import {
   Tab,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
@@ -50,6 +51,27 @@ const HAIRLINE = border(4);
 const codeFont = "Source Code Pro";
 // A4 minus two 1in margins, in CSS pixels (docx converts pixels to EMUs).
 export const PAGE_WIDTH = (11906 - 2880) / 15;
+
+/**
+ * The widths of a table's columns in twentieths of a point, when somebody has set any. Columns
+ * nobody set share what is left of the page, and a table wider than the page is made to fit.
+ */
+function columnWidths(table: JSONContent): number[] | undefined {
+  const set = children(children(table)[0] ?? {}).flatMap((cell) =>
+    Array.from({ length: Number(cell.attrs?.colspan ?? 1) }, (_, i) =>
+      Math.max(0, Number(cell.attrs?.colwidth?.[i]) || 0),
+    ),
+  );
+  const total = (widths: number[]) => widths.reduce((sum, width) => sum + width, 0);
+  if (total(set) === 0) return undefined;
+  const share = Math.max(
+    80,
+    (PAGE_WIDTH - total(set)) / Math.max(1, set.filter((width) => width === 0).length),
+  );
+  const widths = set.map((width) => width || share);
+  const scale = Math.min(1, PAGE_WIDTH / total(widths)) * 15;
+  return widths.map((width) => Math.round(width * scale));
+}
 
 /** Text and image links must both create native Word hyperlink relationships. */
 function hyperlink(href: unknown, runs: ParagraphChild[]): ParagraphChild[] {
@@ -358,6 +380,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
         }
         case "table": {
           const rows: TableRow[] = [];
+          const widths = columnWidths(node);
           for (const row of content) {
             const cells: TableCell[] = [];
             for (const cell of children(row)) {
@@ -388,7 +411,16 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
           }
           result.push(
             new Table({
-              width: { size: 100, type: WidthType.PERCENTAGE },
+              ...(widths
+                ? {
+                    columnWidths: widths,
+                    layout: TableLayoutType.FIXED,
+                    width: {
+                      size: widths.reduce((sum, width) => sum + width, 0),
+                      type: WidthType.DXA,
+                    },
+                  }
+                : { width: { size: 100, type: WidthType.PERCENTAGE } }),
               ...(quotes.length ? { style: quotedStyle(quotes, "Table", true) } : {}),
               ...(depth >= 0 || quotes.length
                 ? {

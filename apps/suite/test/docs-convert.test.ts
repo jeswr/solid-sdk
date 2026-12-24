@@ -49,7 +49,9 @@ describe("DOCX mapping rows", () => {
         ],
       }),
     );
-    expect(styles).toMatch(/<w:pPrDefault>.*w:after="120".*w:line="276".*<\/w:pPrDefault>/s);
+    expect(styles).toMatch(
+      /<w:pPrDefault>[\s\S]*w:after="120"[\s\S]*w:line="276"[\s\S]*<\/w:pPrDefault>/,
+    );
     expect(body.match(/<w:shd [^>]*w:fill="F2F2F2"/g)).toHaveLength(1);
   });
   it("emits one A4 section, 1in margins, serif defaults and three heading styles", async () => {
@@ -230,6 +232,34 @@ describe("DOCX mapping rows", () => {
     expect(
       (await xml(doc({ type: "image", attrs: { alt: "offline" } }, { type: "image" }))).body,
     ).toContain("[Image unavailable: offline]");
+  });
+  it("keeps the widths somebody gave a table's columns", async () => {
+    // Every download used to make the columns equal again.
+    const table = (...cells: [span: number, widths: (number | null)[] | null][]): JSONContent => ({
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: cells.map(([colspan, colwidth]) => ({
+            type: "tableCell",
+            attrs: { colspan, colwidth },
+            content: [p("cell")],
+          })),
+        },
+      ],
+    });
+    const grid = async (content: JSONContent) =>
+      [...(await xml(doc(content))).body.matchAll(/<w:gridCol w:w="(\d+)"/g)].map((match) =>
+        Number(match[1]),
+      );
+    expect(await grid(table([1, [100]], [2, [200, 50]]))).toEqual([1500, 3000, 750]);
+    // A column nobody set takes the rest of the page, and a wide table is made to fit it.
+    expect(await grid(table([1, [100]], [1, null]))).toEqual([1500, 7526]);
+    const wide = await grid(table([1, [900]], [1, [300]], [1, null]));
+    expect(wide.reduce((sum, width) => sum + width, 0)).toBeLessThanOrEqual(9027);
+    expect((wide[0] as number) / (wide[1] as number)).toBeCloseTo(3, 1);
+    const { body } = await xml(doc(table([1, null], [1, null]), { type: "table" }));
+    expect(body).toContain('w:type="pct"');
   });
   it("maps table width, header rows, cell borders, column and row spans", async () => {
     const { body } = await xml(
