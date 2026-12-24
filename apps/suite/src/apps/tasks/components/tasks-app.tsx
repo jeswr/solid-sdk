@@ -148,6 +148,11 @@ function TasksChrome({ children }: { children: ReactNode }) {
       );
     }
   }, [taskRef, taskUrl]);
+  /** The task whose details were just closed; the address follows a moment later. */
+  const [closed, setClosed] = useState<string>();
+  useEffect(() => {
+    if (taskRef === null) setClosed(undefined);
+  }, [taskRef]);
   const closeDetails = useCallback(() => {
     // A Sheet dismisses on document capture, before a TagInput can consume Escape.
     if (document.querySelector('.tsk-detail input[role="combobox"][aria-expanded="true"]')) return;
@@ -161,9 +166,10 @@ function TasksChrome({ children }: { children: ReactNode }) {
       return;
     const query = new URLSearchParams(params.toString());
     query.delete("task");
+    setClosed(taskRef ?? undefined);
     // A shared link's pane must close after a hard load too (see replaceQuery).
     replaceQuery(pathname, query);
-  }, [params, pathname]);
+  }, [params, pathname, taskRef]);
   useEffect(() => {
     if (taskRef === null) return;
     const keydown = (event: KeyboardEvent) => {
@@ -195,7 +201,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
         (project) => !tasks.tasks[project.url] || tasks.tasks[project.url]?.status === "loading",
       ));
   const details =
-    taskRef !== null ? (
+    taskRef !== null && taskRef !== closed ? (
       selected && selectedProject ? (
         <TaskDetail
           key={selected.url}

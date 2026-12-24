@@ -197,7 +197,7 @@ describe("unlimited task trees", () => {
     expect(localStorage.getItem("suite.tasks.prefs") ?? "").not.toContain(root.task.id);
   });
 
-  it("indents and outdents a whole subtree with Tab, writing only its root conditionally", async () => {
+  it("indents and outdents a whole subtree with Ctrl+] and Ctrl+[, writing only its root conditionally", async () => {
     const { create, pod, store } = await setup();
     const first = await create("First");
     const moved = await create("Moved");
@@ -205,7 +205,7 @@ describe("unlimited task trees", () => {
     const { host } = await mount(h(ProjectView, { inbox: true }));
     await act(() => row("Moved").focus());
     pod.requests.length = 0;
-    await key(row("Moved"), "Tab");
+    await key(row("Moved"), "]", false, true);
     await settle();
     expect(document.activeElement).toBe(row("Moved"));
     expect(row("Descendant").getAttribute("aria-level")).toBe("3");
@@ -225,7 +225,7 @@ describe("unlimited task trees", () => {
     expect((await store.readTask(descendant.url)).task.parent).toBe(moved.task.id);
     expect((await store.readTask(descendant.url)).task.state).toBe("open");
     pod.requests.length = 0;
-    await key(row("Moved"), "Tab", true);
+    await key(row("Moved"), "[", false, true);
     await settle();
     const promoted = await store.readTask(moved.url);
     expect(promoted.task.parent).toBeUndefined();
@@ -236,20 +236,28 @@ describe("unlimited task trees", () => {
     expect(host.querySelectorAll("[data-tsk-row]")).toHaveLength(3);
   });
 
-  it("offers matching menu moves, and leaves editable fields and boundary Tab alone", async () => {
+  it("offers matching menu moves, and leaves editable fields alone", async () => {
     const { create, pod, store } = await setup();
     const first = await create("First");
     const second = await create("Second");
     await mount(h(ProjectView, { inbox: true }));
     pod.requests.length = 0;
-    const boundary = new KeyboardEvent("keydown", {
-      key: "Tab",
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(() => row("First").dispatchEvent(boundary));
-    expect(boundary.defaultPrevented).toBe(false);
+    // Tab nested the task, so passing through the list changed it.
+    for (const shiftKey of [false, true])
+      for (const title of ["First", "Second"]) {
+        const tab = new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        });
+        await act(() => row(title).dispatchEvent(tab));
+        expect(tab.defaultPrevented).toBe(false);
+      }
+    // The first task has nothing above it to go under.
+    await key(row("First"), "]", false, true);
+    await settle();
+    expect(pod.mutations()).toEqual([]);
     await key(row("Second"), "F10", true);
     await click(byText('[role="menuitem"]', "Indent"));
     await settle();
@@ -262,7 +270,7 @@ describe("unlimited task trees", () => {
     const editor = row("Second").querySelector("input");
     pod.requests.length = 0;
     if (!editor) throw new Error("Missing editor");
-    await key(editor, "Tab");
+    await key(editor, "]", false, true);
     await settle();
     expect(pod.mutations()).toHaveLength(0);
   });
@@ -274,7 +282,7 @@ describe("unlimited task trees", () => {
     await mount(h(ProjectView, { inbox: true }));
     pod.intercept = (request) =>
       request.method === "PUT" ? new Response(null, { status: 503 }) : undefined;
-    await key(row("Second"), "Tab");
+    await key(row("Second"), "]", false, true);
     await settle();
     expect(status()).toBe("Couldn't indent 'Second'.");
     expect(row("Second").getAttribute("aria-level")).toBe("1");

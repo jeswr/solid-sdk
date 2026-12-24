@@ -15,6 +15,17 @@ export function isOverdue(view: Due, now: Date): boolean {
   const due = dueDate(view);
   return Boolean(due && (view.allDay ? localDay(due) < localDay(now) : due < now));
 }
+/** What a list row is called: its buttons would otherwise be read out as its name. */
+export function rowName(task: Due & { title: string; priority: number }, now: Date): string {
+  return [
+    task.title,
+    formatDue(task, now),
+    isOverdue(task, now) && "overdue",
+    task.priority < 4 && `priority ${task.priority}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 export function formatDue(view: Due, now: Date, locale = readerLocale()): string {
   const due = dueDate(view);
   if (!due) return "";

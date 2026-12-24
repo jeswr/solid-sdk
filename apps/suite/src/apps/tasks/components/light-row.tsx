@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type CSSProperties, memo } from "react";
 import { encodeRef } from "@/lib/refs";
-import { formatDue, isOverdue } from "../lib/format/due";
+import { formatDue, isOverdue, rowName } from "../lib/format/due";
 import { firstLine } from "../lib/views/first-line";
 import type { TaskView } from "../lib/views/types";
 import { useNow } from "../state/clock";
@@ -30,6 +30,7 @@ export const LightRow = memo(function LightRow({
     <tr
       ref={watch}
       className="tsk-row"
+      aria-label={rowName(task, now)}
       data-tsk-row={task.url}
       data-task-url={task.url}
       data-depth={depth}
