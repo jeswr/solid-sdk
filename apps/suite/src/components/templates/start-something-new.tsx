@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { BUILTIN_TEMPLATES, TEMPLATE_APPS } from "@jeswr/suite-templates";
-import { Button, toast } from "@jeswr/suite-ui";
+import { Button } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { toastFailure } from "@/lib/load-failure";
 import type { PodSession } from "@/lib/session/pod-session";
 import { TemplateLauncher } from "./template-picker";
 export function StartSomethingNew({ session }: { session: PodSession }) {
@@ -31,7 +32,9 @@ export function StartSomethingNew({ session }: { session: PodSession }) {
                   .then((href) => {
                     if (currentSession.current === session) router.push(href);
                   })
-                  .catch(() => toast.error("Couldn't create from this template. Please try again."))
+                  .catch((error: unknown) =>
+                    toastFailure(error, "Couldn't create from this template. Please try again."),
+                  )
                   .finally(() => setBusy(false));
               }}
             >

@@ -27,7 +27,9 @@ it("no page's server component imports the suite-ui index", () => {
 // The demo pod is over a megabyte, and only people in the demo need it.
 it("the session code opens the demo pod only on request", () => {
   const found = [...sources("lib/session"), ...sources("shell")]
-    .filter(({ text }) => /^import (?!type )[^;]*demo-pod\/(browser|seed)";/m.test(text))
+    .filter(({ text }) =>
+      /^(import|export) (?!type )[^;]*demo-pod\/(browser|seed|pod)";/m.test(text),
+    )
     .map(({ name }) => name);
   expect(found).toEqual([]);
 });

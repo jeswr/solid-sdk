@@ -3,17 +3,32 @@
 import { AppIcon, Button } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 import { safeNext } from "@/shell/lib/next";
 import { DemoButton } from "@/shell/public/demo-button";
 import { useRegistration } from "@/shell/registration/use-registration";
 import { companionApps, welcomeApps } from "./apps";
 import { WelcomeVideos } from "./videos";
 
-/** `next` is undefined in the page the server sends, where the address's query isn't known. */
-function Welcome({ next }: { next?: string | null }) {
+/** What depends on where the visitor was going, which only the browser knows. */
+type Part = (suffix: string, next?: string | null) => ReactNode;
+
+/** Without `next` in the page the server sends; the rest of the page never waits for it. */
+function WithNext({ children }: { children: Part }) {
+  return (
+    <Suspense fallback={children("")}>
+      <NextKnown>{children}</NextKnown>
+    </Suspense>
+  );
+}
+
+function NextKnown({ children }: { children: Part }) {
+  const next = useSearchParams().get("next");
+  return children(next ? `?next=${encodeURIComponent(safeNext(next))}` : "", next);
+}
+
+export function WelcomePage() {
   const registration = useRegistration();
-  const suffix = next ? `?next=${encodeURIComponent(safeNext(next))}` : "";
   return (
     <>
       <section className="welcome-hero" aria-labelledby="welcome-title">
@@ -33,19 +48,26 @@ function Welcome({ next }: { next?: string | null }) {
           </Button>
         </div>
         <div className="welcome-actions welcome-signin">
-          <Button variant="outline" asChild>
-            <Link href={`/signin${suffix}`}>Sign in</Link>
-          </Button>
-          {registration.available && (
-            <Button variant="outline" asChild>
-              <Link href={`/signup${suffix}`}>Create account</Link>
-            </Button>
-          )}
-          <DemoButton next={next ?? null} waiting={next === undefined} />
+          <WithNext>
+            {(suffix, next) => (
+              <>
+                <Button variant="outline" asChild>
+                  <Link href={`/signin${suffix}`}>Sign in</Link>
+                </Button>
+                {registration.available && (
+                  <Button variant="outline" asChild>
+                    <Link href={`/signup${suffix}`}>Create account</Link>
+                  </Button>
+                )}
+                <DemoButton next={next ?? null} waiting={next === undefined} />
+              </>
+            )}
+          </WithNext>
         </div>
         <p className="welcome-note">
           The demo pod lives in this browser only. Nothing is shared. You can also{" "}
-          <Link href={`/signin${suffix}`}>use your own pod</Link>.
+          <WithNext>{(suffix) => <Link href={`/signin${suffix}`}>use your own pod</Link>}</WithNext>
+          .
         </p>
       </section>
       <section className="welcome-section" aria-labelledby="apps-title">
@@ -104,16 +126,4 @@ function Welcome({ next }: { next?: string | null }) {
       </section>
     </>
   );
-}
-
-export function WelcomePage() {
-  return (
-    <Suspense fallback={<Welcome />}>
-      <WelcomeHere />
-    </Suspense>
-  );
-}
-
-function WelcomeHere() {
-  return <Welcome next={useSearchParams().get("next")} />;
 }

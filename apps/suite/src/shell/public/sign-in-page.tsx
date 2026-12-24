@@ -45,7 +45,14 @@ import { landingFor } from "@/shell/settings/start-page";
  */
 export default function Page() {
   return (
-    <Suspense fallback={<SignIn params={NO_PARAMS} />}>
+    <Suspense
+      fallback={
+        // Written on the server, in English whatever the visitor's language.
+        <div lang="en" dir="ltr">
+          <SignIn params={NO_PARAMS} />
+        </div>
+      }
+    >
       <SignInHere />
     </Suspense>
   );

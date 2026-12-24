@@ -18,7 +18,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@jeswr/suite-ui";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -56,20 +55,8 @@ import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
+import { LazyAgentPermissions } from "./permissions/lazy-agent-permissions";
 import { useHomeLabels } from "./use-home-labels";
-
-/**
- * Nothing shows here without a personal agent, and checking one brings a lot of code, so Home
- * opens first. A device that is offline has nothing to check.
- */
-const HomeAgentPermissions = dynamic(
-  () =>
-    import("./permissions/home-agent-permissions").then(
-      (module) => module.HomeAgentPermissions,
-      () => () => null,
-    ),
-  { ssr: false, loading: () => null },
-);
 
 /** One domain's records. The /home landing page also shows today, above the Personal records. */
 export function HomePage({
@@ -205,7 +192,7 @@ export function HomePage({
             now={now}
             onRetry={retry}
           />
-          <HomeAgentPermissions />
+          <LazyAgentPermissions />
         </>
       ) : null}
       <DomainNavigation

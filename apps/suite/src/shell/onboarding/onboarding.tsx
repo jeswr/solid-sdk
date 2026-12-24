@@ -74,7 +74,7 @@ const OPENING = (
 
 export function OnboardingPage() {
   return (
-    <Suspense>
+    <Suspense fallback={OPENING}>
       <SessionGuard loading={OPENING}>
         <Onboarding />
       </SessionGuard>

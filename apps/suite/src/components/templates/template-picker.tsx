@@ -12,6 +12,7 @@ import { Button, TemplateGallery, type TemplateGalleryItem, toast } from "@jeswr
 import { LayoutTemplate } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { toastFailure } from "@/lib/load-failure";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import type { SuiteTemplate } from "@/lib/templates/create";
 import { templatesForSession } from "@/lib/templates/store";
@@ -72,7 +73,8 @@ export function TemplatePicker({
       await work();
     } catch (error) {
       if (generation.current === token)
-        toast.error(
+        toastFailure(
+          error,
           error instanceof TemplateImageError
             ? error.message
             : "Couldn't complete the template action. Please try again.",

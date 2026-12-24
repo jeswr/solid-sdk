@@ -83,6 +83,9 @@
   grid-template-areas: "rail sidebar topbar" "rail sidebar main";
   background: var(--background);
 }
+.shell-boot[data-sidebar="none"] {
+  --sidebar-w: 0px;
+}
 .shell-boot-rail {
   grid-area: rail;
   background: var(--rail);

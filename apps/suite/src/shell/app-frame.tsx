@@ -105,7 +105,7 @@ export function AppFrame({
   if (!accounts) return <SuiteFrame {...props} context={props.context ?? title} />;
   return (
     // A cold load paints a placeholder while the shell chunk arrives (#620 F14).
-    <Suspense fallback={<BootFrame />}>
+    <Suspense fallback={<BootFrame sidebar={props.sidebar !== null} />}>
       <LazyShell
         app={props.app}
         pageTitle={title}
