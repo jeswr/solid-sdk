@@ -24,13 +24,14 @@ const NONE: ReadonlyMap<string, string> = new Map();
  * The picture itself as an address. A frame without cookies is a place of its own to the browser,
  * where this page's `blob:` addresses lead nowhere.
  */
-const pictureAddress = (picture: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(picture);
-  });
+async function pictureAddress(picture: Blob): Promise<string> {
+  const bytes = new Uint8Array(await picture.arrayBuffer());
+  let binary = "";
+  // A call takes a limited number of arguments.
+  for (let at = 0; at < bytes.length; at += 32_768)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 32_768));
+  return `data:${picture.type};base64,${btoa(binary)}`;
+}
 
 /** The images the message brought along, read from its original only when it shows any. */
 function useInlineImages(html: string, original: string | undefined) {

@@ -393,7 +393,7 @@ it("asks before images from the web, and then changes only where images may come
 });
 it("reads a message's own images from its original, and says when it can't", async () => {
   mocks.params.set("t", encodeRef(thread("A")));
-  const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
+  const written = vi.spyOn(globalThis, "btoa");
   const eml = [
     'Content-Type: multipart/related; boundary="b"',
     "",
@@ -414,9 +414,8 @@ it("reads a message's own images from its original, and says when it can't", asy
   messages = [message({ html: sanitizeMessageHtml('<img src="cid:logo">'), originalUrl })];
   const view = await mount(page());
   expect(policy(view)).toBe("data:");
-  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(written).toHaveBeenCalledWith("png"));
   expect(mocks.binaryFetch).toHaveBeenCalledExactlyOnceWith(originalUrl);
-  expect(read.mock.lastCall![0].type).toBe("image/png");
   mocks.binaryFetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
   mocks.params = new URLSearchParams({ t: encodeRef(thread("B")) });
   await view.render(page());
