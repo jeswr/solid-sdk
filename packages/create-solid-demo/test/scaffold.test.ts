@@ -105,7 +105,11 @@ describe("scaffold", () => {
     const deploy = await readFile(join(target, "docs", "deploy.md"), "utf8");
     expect(deploy).toContain("rootDirectory");
     expect(deploy).toContain("CLEAR the project-level build/output overrides");
-    expect(deploy).toContain("TRAILS_TRUST_FORWARDED_HEADERS");
+    expect(deploy).toContain("`TRAILS_PUBLIC_ORIGIN`");
+    expect(deploy).toContain("TRAILS_TRUST_FORWARDED_HEADERS=0");
+    const env = await readFile(join(target, ".env.example"), "utf8");
+    expect(env).toMatch(/^TRAILS_PUBLIC_ORIGIN=$/m);
+    expect(env).not.toMatch(/^#? ?TRAILS_TRUST_FORWARDED_HEADERS=1/m);
     expect(deploy).toContain("TRAILS_VAULT_ZONE_URL");
     expect(deploy).toContain("Preview posture");
     expect(deploy).toContain("Neutral slugs");

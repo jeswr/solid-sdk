@@ -19,7 +19,8 @@ reference implementation into a reusable package.
   request, redirect-refusing, secret never echoed).
 - `configFromEnv(envPrefix)` — `${PREFIX}_TRUSTED_OIDC_ISSUERS`,
   `${PREFIX}_POD_ALLOWED_ORIGINS`, `${PREFIX}_DEV_ALLOW_LOOPBACK`,
-  `${PREFIX}_TRUST_FORWARDED_HEADERS`.
+  `${PREFIX}_PUBLIC_ORIGIN` (the app's public address; set it when you host the
+  app yourself), `${PREFIX}_TRUST_FORWARDED_HEADERS`.
 
 ```ts
 import { configFromEnv, createPodRouteGuard } from "@jeswr/solid-pod-guard";

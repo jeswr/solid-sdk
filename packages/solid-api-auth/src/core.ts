@@ -57,7 +57,7 @@ import { createHash } from "node:crypto";
 import { calculateJwkThumbprint, EmbeddedJWK, type JWK, type JWTPayload, jwtVerify } from "jose";
 import type * as oauth from "oauth4webapi";
 import { createDiscoveryCache } from "./discovery-cache.js";
-import { createIssuerKeyResolver } from "./issuer-keys.js";
+import { createIssuerKeyResolver, issuerUrl } from "./issuer-keys.js";
 import { readWebIdIssuers } from "./webid-issuers.js";
 
 /**
@@ -379,13 +379,23 @@ export interface DpopApiVerifierOptions {
   /** Allow loopback-HTTP issuers + WebID hosts (dev/CI only). Default false. */
   readonly allowInsecureLoopback?: boolean;
   /**
+   * The origin people reach this app at, e.g. `https://app.example`. When set, it alone is the origin
+   * the DPoP `htu` binding + the same-origin check compare with; `request.url`'s origin, `Host` and
+   * every forwarded header are ignored. Set it wherever the app has one fixed address and
+   * `request.url` is not it (a self-hosted server behind a proxy). Must be a plain `https:` origin,
+   * or loopback `http:` with {@link allowInsecureLoopback}; the constructor throws otherwise.
+   */
+  readonly publicOrigin?: string;
+  /**
    * Trust `X-Forwarded-Proto` / `X-Forwarded-Host` when reconstructing the request URL for the
    * DPoP `htu` binding + the same-origin check. Default `false` (SECURITY): forwarded headers
    * are ATTACKER-CONTROLLED unless a trusted TLS-terminating reverse proxy sets them, so honoring
    * them by default would let a direct client redefine the `htu` origin being verified. Enable
-   * ONLY when the app is deployed behind a proxy that authoritatively sets these headers (e.g.
-   * Vercel / a TLS-terminating load balancer) — then the internal request URL is not the public
-   * one and the forwarded headers carry the real external origin.
+   * ONLY when the app is deployed behind a proxy that REPLACES any `X-Forwarded-Host` the client
+   * sent (e.g. Vercel) — then the internal request URL is not the public one and the forwarded
+   * headers carry the real external origin. A proxy that passes the header on or appends to it does
+   * not qualify; a host with more than one value is refused. Prefer {@link publicOrigin}, which
+   * overrides this.
    */
   readonly trustForwardedHeaders?: boolean;
   /** Issuer→keys resolver. Default: bounded, guarded discovery/JWKS via createIssuerKeyResolver. */
@@ -438,6 +448,8 @@ export class DpopApiVerifier {
    * binding does.
    */
   readonly trustForwardedHeaders: boolean;
+  /** The configured {@link DpopApiVerifierOptions.publicOrigin}, normalized. */
+  readonly publicOrigin: string | undefined;
   private readonly resolveIssuer: ResolveIssuer;
   private readonly replayStore: ReplayStore;
   private readonly injectedWebidFetch: typeof fetch | undefined;
@@ -457,6 +469,10 @@ export class DpopApiVerifier {
     this.clockToleranceSec = options.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC;
     this.allowInsecureLoopback = options.allowInsecureLoopback ?? false;
     this.trustForwardedHeaders = options.trustForwardedHeaders ?? false;
+    this.publicOrigin =
+      options.publicOrigin === undefined
+        ? undefined
+        : parsePublicOrigin(options.publicOrigin, this.allowInsecureLoopback);
     if (options.resolveIssuer) {
       const resolver = options.resolveIssuer;
       const cache = createDiscoveryCache<IssuerKeys>(options.now ?? Date.now);
@@ -651,9 +667,7 @@ export class DpopApiVerifier {
     // `htu` — must equal the reconstructed request URL (query/fragment stripped both sides). An
     // unparseable `htu` is a mismatch (a 401 challenge), NOT an unhandled `TypeError` (which
     // would surface as a 500) — `normalizeHtu` returns undefined rather than throwing.
-    const expectedHtu = reconstructRequestUrl(request, {
-      trustForwardedHeaders: this.trustForwardedHeaders,
-    });
+    const expectedHtu = reconstructRequestUrl(request, this);
     if (typeof payload.htu !== "string" || normalizeHtu(payload.htu) !== expectedHtu) {
       throw this.challenge("invalid_token", "DPoP proof htu mismatch.", true);
     }
@@ -860,10 +874,10 @@ export async function verifyRequest(
 ): Promise<ApiCredentials> {
   const request: RequestLike = { headers, method, url };
   // CSRF check first (cheap, rejects a forged cross-site browser POST before any crypto work).
-  // Use the verifier's forwarded-header posture so the origin is reconstructed identically to
+  // Use the verifier's public-origin and forwarded-header posture so the origin is reconstructed identically to
   // the `htu` binding (a mismatch here would otherwise be an inconsistent trust boundary).
   if (opts.assertSameOrigin === true) {
-    assertSameOrigin(request, { trustForwardedHeaders: opts.verifier.trustForwardedHeaders });
+    assertSameOrigin(request, opts.verifier);
   }
   const credentials =
     opts.requireOwner === false
@@ -903,10 +917,15 @@ export function parseAuthorization(
 /** Options for {@link reconstructRequestUrl} + {@link assertSameOrigin}. */
 export interface RequestUrlOptions {
   /**
+   * The app's configured origin (see {@link DpopApiVerifierOptions.publicOrigin}). When set, the
+   * request supplies only the path.
+   */
+  readonly publicOrigin?: string | undefined;
+  /**
    * Trust `X-Forwarded-Proto` / `X-Forwarded-Host`. Default `false` (SECURITY): these headers are
    * attacker-controlled on a directly-reachable server, so honoring them would let a client
    * redefine the origin the `htu` binding is checked against. Enable only behind a trusted proxy
-   * that sets them authoritatively (see {@link DpopApiVerifierOptions.trustForwardedHeaders}).
+   * that replaces what the client sent (see {@link DpopApiVerifierOptions.trustForwardedHeaders}).
    */
   readonly trustForwardedHeaders?: boolean;
 }
@@ -915,25 +934,32 @@ export interface RequestUrlOptions {
  * Reconstruct the exact request URL the client signed into the DPoP proof's `htu`: scheme + host
  * + (non-default) port + path, query/fragment stripped.
  *
- * The authority (scheme + host) is derived SOLELY from `request.url` — the canonical absolute URL
+ * With {@link RequestUrlOptions.publicOrigin} set, the authority (scheme + host) is that origin.
+ * Otherwise it is derived SOLELY from `request.url` — the canonical absolute URL
  * the framework/runtime resolved for the request. A raw `Host` header is DELIBERATELY NOT
  * consulted: it is client-controlled and letting it override `request.url` would be an equivalent
  * `htu`-origin spoofing path (a replay could set `Host` to redefine the verified origin). When
  * {@link RequestUrlOptions.trustForwardedHeaders} is set (the app is behind a trusted
  * TLS-terminating proxy / Vercel, where `request.url` is the INTERNAL address), `X-Forwarded-Proto`
  * / `X-Forwarded-Host` take precedence over `request.url`; by DEFAULT they are IGNORED (they are
- * attacker-controlled on a directly-reachable server). `request.url` MUST be the absolute request
+ * attacker-controlled on a directly-reachable server). A trusted `X-Forwarded-Host` that is not
+ * exactly one host throws a 401 {@link ApiAuthError}. `request.url` MUST be the absolute request
  * URL (the {@link RequestLike} contract). Accepts any {@link RequestLike}.
  */
 export function reconstructRequestUrl(request: RequestLike, opts: RequestUrlOptions = {}): string {
   const normalized = normalizeRequest(request);
   const raw = new URL(normalized.url);
+  if (opts.publicOrigin !== undefined) {
+    const configured = new URL(opts.publicOrigin);
+    configured.pathname = raw.pathname;
+    return configured.href;
+  }
   const trustForwarded = opts.trustForwardedHeaders === true;
   const forwardedProto = trustForwarded
     ? firstForwardedValue(normalized.headers.get("x-forwarded-proto"))
     : undefined;
   const forwardedHost = trustForwarded
-    ? firstForwardedValue(normalized.headers.get("x-forwarded-host"))
+    ? soleForwardedHost(normalized.headers.get("x-forwarded-host"))
     : undefined;
   // Authority from request.url only (never a client-supplied Host header); forwarded headers
   // override it exclusively in trusted-proxy mode.
@@ -944,6 +970,43 @@ export function reconstructRequestUrl(request: RequestLike, opts: RequestUrlOpti
   rebuilt.search = "";
   rebuilt.hash = "";
   return rebuilt.href;
+}
+
+/**
+ * The one forwarded host. Several values mean that a proxy added to a header it was sent, so none
+ * of them is known to be this app's address.
+ */
+function soleForwardedHost(header: string | null): string | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const host = header.trim();
+  if (host.includes(",") || !URL.canParse(`https://${host}`)) {
+    const description =
+      "This app's public address is unclear from X-Forwarded-Host; configure its public origin.";
+    throw new ApiAuthError(
+      description,
+      401,
+      `DPoP error="invalid_token", error_description="${description}"`,
+    );
+  }
+  return host;
+}
+
+/** Normalize a configured public origin, or throw naming the option. */
+function parsePublicOrigin(value: string, allowInsecureLoopback: boolean): string {
+  let url: URL | undefined;
+  try {
+    url = issuerUrl(value, allowInsecureLoopback);
+  } catch {
+    // Reported below.
+  }
+  if (url === undefined || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error(
+      `publicOrigin must be an https origin with no path, such as https://app.example; got ${JSON.stringify(value)}.`,
+    );
+  }
+  return url.origin;
 }
 
 /** A forwarded header can be comma-separated (proxy chain); take the first, trimmed. */
@@ -1087,8 +1150,10 @@ export function parseTrustedIssuers(raw: string | undefined): string[] {
  *  - `PSS_BIDIRECTIONAL_WEBID_MODE`     — `strict` | `warn` | `off`.
  *  - `PSS_AUTH_ALLOW_INSECURE_LOOPBACK` — `1`/`true` to allow loopback-HTTP (dev/CI).
  *  - `PSS_CLOCK_TOLERANCE_SEC`          — clock skew seconds (default 5).
- *  - `PSS_TRUST_FORWARDED_HEADERS`      — `1`/`true` behind a trusted proxy (Vercel / a TLS-
- *                                         terminating LB); default false (see
+ *  - `PSS_PUBLIC_ORIGIN`                — the origin people reach the app at; overrides the next
+ *                                         (see {@link DpopApiVerifierOptions.publicOrigin}).
+ *  - `PSS_TRUST_FORWARDED_HEADERS`      — `1`/`true` behind a proxy that replaces the client's
+ *                                         forwarded headers (Vercel); default false (see
  *                                         {@link DpopApiVerifierOptions.trustForwardedHeaders}).
  *
  * The `env` param is a plain `Record<string, string | undefined>` (NOT `NodeJS.ProcessEnv`) so a
@@ -1102,6 +1167,7 @@ export function optionsFromEnv(
   const bidirectionalMode: BidirectionalMode | undefined =
     mode === "strict" || mode === "warn" || mode === "off" ? mode : undefined;
   const tolerance = Number(env.PSS_CLOCK_TOLERANCE_SEC);
+  const publicOrigin = env.PSS_PUBLIC_ORIGIN?.trim();
   return {
     trustedIssuers: parseTrustedIssuers(env.PSS_TRUSTED_ISSUERS),
     ownerWebId: env.OWNER_WEBID,
@@ -1110,6 +1176,7 @@ export function optionsFromEnv(
     allowInsecureLoopback:
       env.PSS_AUTH_ALLOW_INSECURE_LOOPBACK === "1" ||
       env.PSS_AUTH_ALLOW_INSECURE_LOOPBACK === "true",
+    ...(publicOrigin ? { publicOrigin } : {}),
     trustForwardedHeaders:
       env.PSS_TRUST_FORWARDED_HEADERS === "1" || env.PSS_TRUST_FORWARDED_HEADERS === "true",
     ...(Number.isFinite(tolerance) && tolerance >= 0 ? { clockToleranceSec: tolerance } : {}),

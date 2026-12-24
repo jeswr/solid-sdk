@@ -13,9 +13,11 @@ import {
   OwnershipChangedError,
   type PodAuth,
   type PodAuthOptions,
+  ProviderNotIdentifiedError,
   type RefreshTokenGrant,
   type RefreshTokenStore,
   type ResourceGrant,
+  UnboundTokenError,
 } from "@jeswr/pod-auth";
 import {
   type AccountManager,
@@ -170,6 +172,11 @@ function recordSignInDiagnostic(error: unknown): void {
 function signInFailure(error: unknown): SignInError {
   if (error instanceof SignInError) return error;
   if (error instanceof IssuerNotAuthorizedError) return new SignInError("issuer-not-authorized");
+  if (error instanceof ProviderNotIdentifiedError)
+    return new SignInError(
+      error.reason === "missing" ? "provider-unconfirmed" : "provider-mismatch",
+    );
+  if (error instanceof UnboundTokenError) return new SignInError("provider-unsupported");
   if (error instanceof AmbiguousIssuerError) return new SignInError("ambiguous-issuer");
   // pod-auth refused to publish over a sign-in another tab committed after this one was decided.
   if (error instanceof OwnershipChangedError) return new SignInError("session-elsewhere");

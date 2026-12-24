@@ -1,6 +1,12 @@
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { AmbiguousIssuerError, type Identity, IssuerNotAuthorizedError } from "@jeswr/pod-auth";
+import {
+  AmbiguousIssuerError,
+  type Identity,
+  IssuerNotAuthorizedError,
+  ProviderNotIdentifiedError,
+  UnboundTokenError,
+} from "@jeswr/pod-auth";
 import {
   createRecentProvidersStore,
   InvalidLoginAddressError,
@@ -276,6 +282,18 @@ describe("App session shared authentication", () => {
     [
       new IssuerNotAuthorizedError("https://secret.example/#me", "https://secret.example/"),
       "That account doesn't trust this provider. Try your own provider or your WebID.",
+    ],
+    [
+      new ProviderNotIdentifiedError("https://secret.example/", "missing"),
+      "That provider didn't confirm the sign-in was its own, so we stopped it. Choose another provider, or ask that one to update its software.",
+    ],
+    [
+      new ProviderNotIdentifiedError("https://secret.example/", "different"),
+      "A different provider answered this sign-in, so we stopped it. Check your provider's address, then try again.",
+    ],
+    [
+      new UnboundTokenError("https://secret.example/"),
+      "That provider doesn't support the protected sign-in this app needs. Choose another provider.",
     ],
     [new AmbiguousIssuerError(), "Your WebID lists more than one provider. Choose yours below."],
     [

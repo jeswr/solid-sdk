@@ -86,6 +86,10 @@ an identity. An unlisted issuer rejects `login()` with `IssuerNotAuthorizedError
 pod-auth with `webId` and `issuer` fields. Profile fetch and parse failures keep their existing errors.
 Issuer-only login reads the profile once; WebID hints retain profile discovery and claim-equality checks.
 
+`login()` also rejects with `ProviderNotIdentifiedError` when the provider's answer does not name that provider
+(`reason: "missing"`) or names another (`"different"`), and with `UnboundTokenError` when the access token is not
+bound to this client's DPoP key. Both are re-exported from pod-auth. Their messages tell the person what to do.
+
 `auth.fetch` is the manager's unbound fetch function. Global fetch is preserved and captured for all
 protocol requests. Providers are ordered Solid-OIDC, UMA, then LWS; UMA and the default LWS ID-token
 source share the Solid session and its fence. LWS-specific Bearer challenges bypass the broad Solid

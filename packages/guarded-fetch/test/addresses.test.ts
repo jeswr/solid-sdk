@@ -13,8 +13,14 @@
  * over-tighten the SSRF classification, so it is treated as security-critical.
  */
 import { isIP } from "node:net";
-import { describe, expect, it } from "vitest";
-import { classifyIpLiteral, isLoopbackAddress, isPublicAddress } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  classifyIpLiteral,
+  createGuardedFetch,
+  isLoopbackAddress,
+  isPublicAddress,
+  SsrfError,
+} from "../src/index.js";
 
 describe("isPublicAddress — IPv4 ranges (union of all copies)", () => {
   const blocked: [string, string][] = [
@@ -153,6 +159,48 @@ describe("isPublicAddress — IPv6 ranges (union of all copies)", () => {
     });
     it("accepts 6to4 embedding a public v4", () => {
       expect(isPublicAddress("2002:0808:0808::", false)).toBe(true); // 8.8.8.8
+    });
+  });
+
+  describe("IPv4-compatible (::/96, deprecated)", () => {
+    it.each([
+      "::7f00:1", // 127.0.0.1
+      "::a00:1", // 10.0.0.1
+      "::a9fe:a9fe", // 169.254.169.254
+      "0:0:0:0:0:0:7f00:1",
+      "::808:808", // 8.8.8.8: no such address is routed
+      "::2",
+      "::ffff",
+    ])("rejects %s, with or without loopback allowed", (address) => {
+      expect(isPublicAddress(address, false)).toBe(false);
+      expect(isPublicAddress(address, true)).toBe(false);
+    });
+
+    it("rejects private addresses in the dotted spelling, which parses as IPv4-mapped", () => {
+      for (const address of ["::127.0.0.1", "::10.0.0.1", "::169.254.169.254"]) {
+        expect(isPublicAddress(address, false)).toBe(false);
+      }
+    });
+
+    it("keeps addresses outside ::/96 as they were", () => {
+      expect(isPublicAddress("::1", true)).toBe(true);
+      expect(isPublicAddress("2606:4700::1111", false)).toBe(true);
+      expect(isPublicAddress("2001:4860:4860::8888", false)).toBe(true);
+    });
+
+    it.each([
+      "https://[::127.0.0.1]/",
+      "https://[::a9fe:a9fe]/",
+    ])("the guard refuses %s before any request", async (url) => {
+      const fetch = vi.fn();
+      const guarded = createGuardedFetch({
+        fetch,
+        dnsLookup: null,
+        requireDnsPinning: false,
+        allowUnresolvedHosts: true,
+      });
+      await expect(guarded(url)).rejects.toBeInstanceOf(SsrfError);
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
