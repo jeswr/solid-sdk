@@ -64,6 +64,12 @@ test("a reaction says who chose it, and the list has everyone", async ({ page })
   const chip = message.getByRole("button", { name: "👍 1 reaction, including you", exact: true });
   // The explanation is for the keyboard: focus alone, without a key pressed, does not show it.
   await page.keyboard.press("Tab");
+  // Scrolling closes an explanation, so the message is in view before the focus goes there.
+  await chip.scrollIntoViewIfNeeded();
+  await expect(chip).toBeInViewport({ ratio: 1 });
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
   await chip.focus();
   await expect(page.getByRole("tooltip")).toHaveText("You reacted with 👍");
   await page.keyboard.press("Escape");

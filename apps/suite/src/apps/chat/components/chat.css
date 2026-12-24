@@ -931,11 +931,12 @@
  */
 @media (pointer: coarse) {
   .chat-member,
+  .chat-member-name .chat-person,
   .chat-message-text a.suite-chip {
     position: relative;
     min-height: 0;
   }
-  :is(.chat-member, a.suite-chip)::after {
+  :is(.chat-member, .chat-member-name .chat-person, a.suite-chip)::after {
     content: "";
     position: absolute;
     inset: 50% 0 auto;

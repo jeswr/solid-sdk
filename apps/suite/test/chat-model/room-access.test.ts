@@ -651,6 +651,21 @@ it.each([
   await removeRoomMembers(p.fetch, storage, room, alice, [eve]);
   expect(p.letIn(eve)).toBe(0);
 });
+it("names somebody who was put on the list just after a person was added", async () => {
+  const p = await changedList(".acl");
+  const busy: typeof fetch = async (url, init) => {
+    const response = await p.fetch(url, init);
+    if (init?.method === "PUT" && String(url).endsWith("/index.ttl"))
+      p.list(p.body().replaceAll(carol, eve));
+    return response;
+  };
+  await expect(addRoomMembers(busy, storage, room, alice, [dan])).rejects.toMatchObject({
+    code: "list-changed",
+    people: [eve],
+  });
+  expect(p.letIn(eve)).toBe(0);
+  expect(p.letIn(dan)).toBeGreaterThan(0);
+});
 it("does not let somebody removed back in when the old member list returns", async () => {
   const p = await changedList(".acl");
   const before = p.body();
