@@ -172,7 +172,8 @@ export interface AgentDiscovery {
   readonly pointers: readonly AgentPointer[];
   /**
    * The resolved + verified agent descriptor, when an agent pointer was found,
-   * its description fetched, and it verified well-formed.
+   * its description fetched, and {@link verification} is valid. Absent whenever it is
+   * not, including a failed owner back-link under `requireOwnerMatch`.
    */
   readonly descriptor?: AgentDescriptor;
   /** Verification result for the resolved descriptor (if one was resolved). */

@@ -5,7 +5,8 @@
 // every one of which must pass, each reported as a distinct structured error so a
 // caller can act on the specific failure:
 //
-//   1. structural   — a well-formed credential with exactly the expected shape
+//   1. structural   — a well-formed credential with exactly the expected shape, no
+//                     member of which the signature would leave out (src/coverage.ts)
 //   2. proof present — at least one proof
 //   3. cryptosuite   — a suite is registered for proof.cryptosuite (else fail closed)
 //   4. signature     — the proof verifies over the canonical claim bytes
@@ -13,15 +14,19 @@
 //   6. proof purpose  — proof.proofPurpose matches the expected purpose
 //   7. validity       — now ∈ [validFrom, validUntil]
 //   8. trusted issuer — (optional) the issuer is in the caller's allowlist
+//   9. related content — presented content matches its signed digest
+//  10. status        — a named status list was checked, or the caller opted out
 //
 // Fail-closed throughout: an unresolvable key, an unknown suite, a malformed
 // proofValue, a missing field — all become `verified: false` with a reason, never
 // a thrown exception or a silent accept.
 
-import { credentialToRdf } from "./credential.js";
+import { malformedProof, uncoveredMember } from "./coverage.js";
+import { credentialToRdf, refuseNonFragmentRelativeIris } from "./credential.js";
+import { dateTimeInstant } from "./datetime.js";
 import { digestRdfContent } from "./digest.js";
 import type { ProofSuite, ProofVerifyOptions, SuiteRegistry } from "./proof.js";
-import { defaultSuiteRegistry } from "./proof.js";
+import { defaultSuiteRegistry, purposeIri } from "./proof.js";
 import { proofsOf, unsigned } from "./proof-set.js";
 import type {
   Credential,
@@ -51,16 +56,18 @@ export interface VerifyCredentialOptions extends VerifyOptions {
   readonly resolveKey: ProofVerifyOptions["resolveKey"];
   /**
    * Decide whether a `verificationMethod` IRI is controlled by `issuer`. Default:
-   * the method IRI must equal the issuer IRI or start with `<issuer>#` /
-   * `<issuer>/` (the common WebID `#key` / key-path convention). Override to consult
+   * the method IRI must equal the issuer IRI or be a fragment of it (`<issuer>#…`, the
+   * common WebID `#key` convention). Override to consult
    * a DID document / WebID profile controller relationship — may be ASYNC (a
    * document-resolved check fetches the controller document): supply
    * `createWebIdKeyResolver().isControlledBy` for the fail-closed,
-   * WebID-document-resolved check (runtime Phase-1 G4).
+   * WebID-document-resolved check (runtime Phase-1 G4). It is also passed the purpose
+   * the key must be authorised for.
    */
   readonly isControlledBy?: (
     verificationMethod: string,
     issuer: string,
+    proofPurpose?: string,
   ) => boolean | Promise<boolean>;
   /**
    * The content of related resources the verifier was PRESENTED, keyed by
@@ -91,18 +98,28 @@ export interface VerifyCredentialOptions extends VerifyOptions {
    *    verification proceed.
    *
    * Supply `createBitstringStatusResolver(…)` for the W3C Bitstring Status
-   * List v1.0 implementation. When this option is OMITTED, status is NOT
-   * checked (the pre-G2 behaviour) — a Phase-C verifier MUST supply it.
+   * List v1.0 implementation. When this option is OMITTED, a credential that
+   * carries a status entry fails with `STATUS_UNREACHABLE`: nobody checked the
+   * list it names. See {@link allowUncheckedStatus}.
    */
   readonly resolveStatus?: (
     vc: VerifiableCredential,
   ) => CredentialStatusCheck | Promise<CredentialStatusCheck>;
+  /**
+   * Accept a credential whose status entry this call does not check, because the
+   * caller checks it itself or does not need it. Has no effect with
+   * {@link resolveStatus}, whose outcome always counts.
+   */
+  readonly allowUncheckedStatus?: boolean;
 }
 
-/** Default issuer-binding check: the method is the issuer or a fragment/path of it. */
+/**
+ * Default issuer-binding check: the method is the issuer or a fragment of it. A path below
+ * the issuer is another document, which may be somebody else's.
+ */
 function defaultControlledBy(verificationMethod: string, issuer: string): boolean {
   if (verificationMethod === issuer) return true;
-  return verificationMethod.startsWith(`${issuer}#`) || verificationMethod.startsWith(`${issuer}/`);
+  return verificationMethod.startsWith(`${issuer}#`);
 }
 
 /**
@@ -168,6 +185,9 @@ function normalizeRelatedResources(
  *  - an entry WITHOUT `digestMultibase` → `RELATED_RESOURCE_MISSING`;
  *  - unparseable / empty presented content → `RELATED_RESOURCE_MISMATCH` (content
  *    that cannot be canonicalized can never be the content the issuer digested);
+ *  - presented content with a relative IRI other than a fragment reference →
+ *    `RELATED_RESOURCE_MISMATCH` (the digest does not fix what it names, and issuance
+ *    refuses it);
  *  - recomputed digest ≠ ANY signed digest for that IRI (duplicate entries must
  *    ALL agree) → `RELATED_RESOURCE_MISMATCH`.
  *
@@ -202,7 +222,9 @@ async function checkPresentedResource(
   }
   let recomputed: string;
   try {
-    recomputed = await digestRdfContent(presented.content, presented.contentType ?? "text/turtle");
+    const contentType = presented.contentType ?? "text/turtle";
+    await refuseNonFragmentRelativeIris(presented.content, contentType);
+    recomputed = await digestRdfContent(presented.content, contentType);
   } catch (e) {
     return [
       {
@@ -267,7 +289,7 @@ export async function verifyCredential(
   const errors: VerificationError[] = [];
   const registry = options.registry ?? defaultSuiteRegistry();
   const now = options.now ?? new Date();
-  const expectedPurpose = options.expectedProofPurpose ?? "assertionMethod";
+  const expectedPurpose = purposeIri(options.expectedProofPurpose ?? "assertionMethod");
   const controlledBy = options.isControlledBy ?? defaultControlledBy;
 
   // 1. structural
@@ -284,23 +306,46 @@ export async function verifyCredential(
     };
   }
   const issuer = vc.issuer;
+  const malformed = (message: string): VerificationResult => ({
+    verified: false,
+    errors: [{ code: "MALFORMED", message }],
+    issuer,
+  });
+  // Everything the credential says must be under the signature, or a reader would take an
+  // unsigned member for a signed one.
+  let uncovered: string | undefined;
+  try {
+    uncovered = uncoveredMember(vc);
+  } catch (e) {
+    uncovered = `credential could not be read: ${(e as Error).message}`; // e.g. nested too deep
+  }
+  if (uncovered !== undefined) return malformed(uncovered);
+  if (Number.isNaN(now.getTime())) {
+    return malformed("the time to check validity against is not a valid date");
+  }
 
   // 2. proof present
   const proofs = vc.proof === undefined ? [] : proofsOf(vc);
   if (proofs.length === 0) {
     errors.push({ code: "NO_PROOF", message: "credential carries no proof" });
   }
+  for (const proof of proofs) {
+    const problem = malformedProof(proof, registry.get(proof?.cryptosuite)?.signedMembers);
+    if (problem !== undefined) return malformed(problem);
+  }
 
   // 7. validity window (independent of any proof)
   if (vc.validUntil !== undefined) {
-    const until = Date.parse(vc.validUntil);
-    if (!Number.isNaN(until) && now.getTime() > until) {
+    const until = dateTimeInstant(vc.validUntil);
+    if (until === undefined) return malformed("validUntil is not an xsd:dateTime");
+    if (now.getTime() > until) {
       errors.push({ code: "EXPIRED", message: `credential expired at ${vc.validUntil}` });
     }
   }
   if (vc.validFrom !== undefined) {
-    const from = Date.parse(vc.validFrom);
-    if (!Number.isNaN(from) && now.getTime() < from) {
+    const from = dateTimeInstant(vc.validFrom);
+    if (from === undefined) return malformed("validFrom is not an xsd:dateTime");
+    if (now.getTime() < from) {
       errors.push({
         code: "NOT_YET_VALID",
         message: `credential not valid before ${vc.validFrom}`,
@@ -334,14 +379,20 @@ export async function verifyCredential(
     }
   }
 
-  // 10. credential status (Phase C — revocation/suspension), when the caller
-  // supplied the seam. Fail-closed in EVERY branch: a definitive set bit is
+  // 10. credential status (Phase C — revocation/suspension). A status entry with no
+  // resolver to check it fails, unless the caller opted out. With the seam supplied,
+  // fail-closed in EVERY branch: a definitive set bit is
   // STATUS_REVOKED / STATUS_SUSPENDED; anything that prevented CONFIRMING the
   // status — including the resolver itself throwing or returning an
   // unrecognised shape — is STATUS_UNREACHABLE. Only `valid` and `absent`
   // (no status entry = no revocation mechanism) add no error.
   if (options.resolveStatus !== undefined) {
     errors.push(...(await statusGate(options.resolveStatus, vc)));
+  } else if (vc.credentialStatus !== undefined && options.allowUncheckedStatus !== true) {
+    errors.push({
+      code: "STATUS_UNREACHABLE",
+      message: "credential names a status list, and no resolveStatus was given to check it",
+    });
   }
 
   // The canonical bytes the signature must cover: the claim graph WITHOUT proof.
@@ -373,7 +424,7 @@ export async function verifyCredential(
         continue;
       }
       // 6. proof purpose
-      if (normalizePurpose(proof.proofPurpose) !== normalizePurpose(expectedPurpose)) {
+      if (purposeIri(proof.proofPurpose) !== expectedPurpose) {
         errors.push({
           code: "PROOF_PURPOSE_MISMATCH",
           message: `proofPurpose "${proof.proofPurpose}" != expected "${expectedPurpose}"`,
@@ -385,14 +436,23 @@ export async function verifyCredential(
       // an unresolved control check must DENY, never crash the verifier — so a
       // rejection is mapped to `false` here, preserving the "verifyCredential
       // never throws on an invalid credential / unreachable seam" contract.
-      if (!(await controlledByFailClosed(controlledBy, proof.verificationMethod, issuer))) {
+      if (
+        !(await controlledByFailClosed(
+          controlledBy,
+          proof.verificationMethod,
+          issuer,
+          expectedPurpose,
+        ))
+      ) {
         errors.push({
           code: "ISSUER_MISMATCH",
           message: `verificationMethod ${proof.verificationMethod} is not controlled by issuer ${issuer}`,
         });
       }
       // 4. signature
-      const ok = await verifyOneProof(suite, documentQuads, proof, options.resolveKey);
+      const ok = await verifyOneProof(suite, documentQuads, proof, (method) =>
+        options.resolveKey(method, expectedPurpose),
+      );
       if (!ok) {
         errors.push({
           code: "INVALID_SIGNATURE",
@@ -463,12 +523,13 @@ async function statusGate(
  * already fail-closed the same way via {@link verifyOneProof}'s try/catch.
  */
 async function controlledByFailClosed(
-  controlledBy: (verificationMethod: string, issuer: string) => boolean | Promise<boolean>,
+  controlledBy: NonNullable<VerifyCredentialOptions["isControlledBy"]>,
   verificationMethod: string,
   issuer: string,
+  proofPurpose: string,
 ): Promise<boolean> {
   try {
-    return await controlledBy(verificationMethod, issuer);
+    return await controlledBy(verificationMethod, issuer, proofPurpose);
   } catch {
     return false;
   }
@@ -486,10 +547,4 @@ async function verifyOneProof(
   } catch {
     return false;
   }
-}
-
-/** Strip a bare `proofPurpose` token to compare regardless of IRI vs short form. */
-function normalizePurpose(purpose: string): string {
-  const hash = purpose.lastIndexOf("#");
-  return hash === -1 ? purpose : purpose.slice(hash + 1);
 }

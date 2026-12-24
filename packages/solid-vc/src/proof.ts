@@ -43,6 +43,12 @@ export interface ProofSuite {
   readonly cryptosuite: string;
 
   /**
+   * Proof members beyond {@link DataIntegrityProof}'s own that this suite's signature
+   * covers. A proof carrying any other member is refused as `MALFORMED`.
+   */
+  readonly signedMembers?: readonly string[];
+
+  /**
    * Produce a Data Integrity `proof` over `documentQuads` (the claim graph WITHOUT
    * any proof). `key` is opaque to the pipeline — the bundled suite uses a
    * {@link KeyPair}; a ZK suite may take a witness/commitment instead.
@@ -78,9 +84,13 @@ export interface ProofVerifyOptions {
    * Resolve a `verificationMethod` IRI to the public key to verify against. The
    * bundled suite needs a WebCrypto public `CryptoKey`. A caller supplies this
    * (e.g. from a DID document, a WebID profile, or an in-memory test key). If it
-   * cannot resolve, return `undefined` and verification fails closed.
+   * cannot resolve, return `undefined` and verification fails closed. `verifyCredential`
+   * also passes the purpose the key must be authorised for.
    */
-  resolveKey(verificationMethod: string): Promise<CryptoKey | undefined> | CryptoKey | undefined;
+  resolveKey(
+    verificationMethod: string,
+    proofPurpose?: string,
+  ): Promise<CryptoKey | undefined> | CryptoKey | undefined;
 }
 
 /**
@@ -140,8 +150,8 @@ function encodedProofOptionsQuads(
   return b.quads();
 }
 
-/** Resolve a bare `proofPurpose` token (e.g. `assertionMethod`) to its sec: IRI. */
-function purposeIri(purpose: string): string {
+/** Resolve a bare `proofPurpose` token (e.g. `assertionMethod`) to its sec: IRI. Package-internal. */
+export function purposeIri(purpose: string): string {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(purpose)
     ? purpose
     : `https://w3id.org/security#${purpose}`;

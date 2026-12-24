@@ -43,6 +43,8 @@ export function summariseCredential(value: unknown) {
   const subjectValues = Array.isArray(vc.credentialSubject)
     ? vc.credentialSubject
     : [vc.credentialSubject];
+  // Data-model 1.1 dates describe a 1.1 credential; beside 2.0 dates they are nobody's claim.
+  const legacy = vc.validFrom === undefined && vc.validUntil === undefined;
   const fields = subjectValues.flatMap((subject, index) =>
     Object.entries(record(subject))
       .slice(0, 100)
@@ -55,8 +57,8 @@ export function summariseCredential(value: unknown) {
   return {
     types: strings(vc.type),
     issuer: label(vc.issuer) ?? "Unknown issuer",
-    validFrom: label(vc.validFrom) ?? label(vc.issuanceDate),
-    validUntil: label(vc.validUntil) ?? label(vc.expirationDate),
+    validFrom: label(legacy ? vc.issuanceDate : vc.validFrom),
+    validUntil: label(legacy ? vc.expirationDate : vc.validUntil),
     holderName:
       label(record(subjectValues[0]).name) ??
       label(record(subjectValues[0])["https://schema.org/name"]),

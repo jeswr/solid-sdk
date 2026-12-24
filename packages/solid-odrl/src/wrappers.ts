@@ -25,6 +25,7 @@ import {
 import { DataFactory, Store } from "n3";
 import {
   LEGACY_ODRLD_NS,
+  ODRL,
   ODRL_ACTION,
   ODRL_AGREEMENT,
   ODRL_ASSIGNEE,
@@ -40,6 +41,7 @@ import {
   ODRL_POLICY,
   ODRL_PROFILE,
   ODRL_PROHIBITION,
+  ODRL_REFINEMENT,
   ODRL_RIGHT_OPERAND,
   ODRL_SET,
   ODRL_TARGET,
@@ -104,6 +106,20 @@ class AliasedTermSet extends Set<TermWrapperType> {
     this.canonical.clear();
     this.legacy.clear();
   }
+}
+
+/** Every ODRL-namespace predicate stated about `node` in its dataset. */
+export function odrlPredicates(node: TermWrapperType): Set<string> {
+  const out = new Set<string>();
+  for (const quad of node.dataset.match(node as unknown as Term)) {
+    if (quad.predicate.value.startsWith(ODRL)) out.add(quad.predicate.value);
+  }
+  return out;
+}
+
+/** Whether `term` carries an `odrl:refinement`: it then stands for only part of what it names. */
+export function isRefined(term: TermWrapperType): boolean {
+  return objectTerms(term, ODRL_REFINEMENT).size > 0;
 }
 
 /** A typed view of an `odrl:Constraint` node. */
@@ -171,6 +187,14 @@ export class PolicyNode extends TermWrapper {
   }
   get uids(): Set<TermWrapperType> {
     return objectTerms(this, ODRL_UID);
+  }
+  /** Policy-level `odrl:action`, shared by the rules that name none. */
+  get actions(): Set<TermWrapperType> {
+    return objectTerms(this, ODRL_ACTION);
+  }
+  /** Policy-level `odrl:target`, shared by the rules that name none. */
+  get targets(): Set<TermWrapperType> {
+    return objectTerms(this, ODRL_TARGET);
   }
   get profiles(): Set<TermWrapperType> {
     return objectTerms(this, ODRL_PROFILE);

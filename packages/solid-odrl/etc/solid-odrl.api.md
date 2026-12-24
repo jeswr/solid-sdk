@@ -435,7 +435,7 @@ export interface RequestContext {
 }
 
 // @public
-export function requestContextFromA2AIntent(intent: A2AIntentLike, attributes?: RequestContext["attributes"]): RequestContext;
+export function requestContextFromA2AIntent(intent: A2AIntentLike, attributes?: RequestContext["attributes"]): RequestContext | undefined;
 
 // @public
 export function requestContextFromWac(agent: string | undefined, mode: AclMode, target: string, attributes?: RequestContext["attributes"]): RequestContext;
