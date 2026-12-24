@@ -78,6 +78,45 @@ it("adapts shell search types and combines contacts, including an absent source"
   );
   expect(search).toHaveBeenCalledWith("", { signal });
 });
+it("offers a contact once, by WebID, when search finds their card too", async () => {
+  const card = "https://pod.example/contacts/people/bob.ttl";
+  const search = async () => ({
+    source: "local" as const,
+    results: [
+      { id: `${card}#it`, title: "Bob", type: "person", app: "contacts" },
+      {
+        id: "https://pod.example/contacts/people/bo.ttl#it",
+        title: "Bo",
+        type: "",
+        app: "contacts",
+      },
+    ],
+  });
+  const refs = await createChipSearch({ search }, async () => [{ ...bob, card: `${card}#this` }])(
+    "bo",
+    new AbortController().signal,
+  );
+  expect(refs).toEqual([
+    { iri: "https://pod.example/contacts/people/bo.ttl#it", label: "Bo", kind: "person" },
+    bob,
+  ]);
+});
+it("names someone from their contact card, however late it loads", async () => {
+  const people = createChipPeople({
+    fetch: async () =>
+      new Response(`<https://me.example/#me> <http://xmlns.com/foaf/0.1/knows> <${bob.iri}>.`, {
+        headers: { "content-type": "text/turtle" },
+      }),
+    webId: "https://me.example/#me",
+    displayName: "Me",
+    contacts: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return [bob];
+    },
+  });
+  const refs = await createChipSearch(null, people)("bob", new AbortController().signal);
+  expect(refs).toEqual([bob]);
+});
 it("maps chip routes using the caller's encoder and preserves external and unsafe refs", () => {
   const encode = (iri: string) => `encoded:${iri}`;
   const ref: ChipRef = { iri: "https://pod.example/report#it", label: "Report", kind: "doc" };
