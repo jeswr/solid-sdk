@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { formatNumber, parseYield, type RecipeData } from "@jeswr/solid-recipe";
+import { formatNumber, MEALS, type Meal, parseYield, type RecipeData } from "@jeswr/solid-recipe";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight, Minus, Plus, Star } from "lucide-react";
 import { useId } from "react";
+import { MEAL_NAMES } from "../lib/meals";
 import { isoDay, weekDays, weekLabel } from "../lib/recipes";
 
 /** How much to make: people think in servings, so step by one of whatever the recipe yields. */
@@ -111,6 +112,28 @@ export function StarInput({
           Clear rating
         </Button>
       )}
+    </fieldset>
+  );
+}
+
+/** Breakfast, lunch or dinner, side by side. */
+export function MealChoice({ value, onChange }: { value: Meal; onChange: (meal: Meal) => void }) {
+  const name = useId();
+  return (
+    <fieldset className="recipes-meal-choice">
+      <legend className="sr-only">Meal</legend>
+      {MEALS.map((meal) => (
+        <label key={meal}>
+          <input
+            type="radio"
+            name={name}
+            className="sr-only"
+            checked={meal === value}
+            onChange={() => onChange(meal)}
+          />
+          {MEAL_NAMES[meal]}
+        </label>
+      ))}
     </fieldset>
   );
 }

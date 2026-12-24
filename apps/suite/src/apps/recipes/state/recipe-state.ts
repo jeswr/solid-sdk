@@ -3,9 +3,11 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import {
-  DAYS,
-  type Day,
+  applyMealPlanOperations,
   type DeletedRecipe,
+  type MealPlanOperation,
+  type MealSlot,
+  meals,
   type PlanRecord,
   type RecipeData,
   type RecipeListing,
@@ -18,6 +20,7 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import { ownWrites } from "@/shell/lib/own-writes";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import { addBack } from "../lib/meals";
 import { type Access, isRecipePicture, isShared, type RecipeSharing } from "../lib/sharing";
 
 export interface RecipeSnapshot {
@@ -43,8 +46,6 @@ interface Operation {
   run: (value: Content) => Promise<Content>;
   onSaved?: (() => void) | undefined;
 }
-/** Changes to some days of a week: a recipe subject, or undefined to clear the day. */
-export type DayChanges = Partial<Record<Day, string | undefined>>;
 export interface SaveOptions {
   /** The version that was opened for editing; a new recipe when absent. */
   opened?: RecipeRecord | undefined;
@@ -61,7 +62,7 @@ export interface RemovedRecipe {
   /** Whether other people could open it. "unknown" when the pod didn't say. */
   access: "private" | "shared" | "unknown";
   /**
-   * Put it back, and into the days of the meal plan that are still open. Can be tried again.
+   * Put it back, and into the meals it was planned for. Can be tried again.
    * `onSaved` hears whether the people it was shared with can open it again.
    */
   restore(onSaved?: (shared: boolean) => void, onFailed?: () => void): void;
@@ -99,17 +100,19 @@ const changedElsewhere = (url: string) =>
 /** What the editor doesn't change: these belong to other controls, or to the save itself. */
 const NOT_EDITED = new Set(["favourite", "created", "modified", "image"]);
 
-/** A week with some days changed. A cleared day is left out, not kept as an empty value. */
-function changeDays(plan: PlanRecord["data"], changes: DayChanges): PlanRecord["data"] {
-  const next = { ...plan };
-  for (const day of DAYS) {
-    if (!(day in changes)) continue;
-    const subject = changes[day];
-    if (subject === undefined) delete next[day];
-    else next[day] = subject;
-  }
-  return next;
+/** The dishes in their places that a change to a week adds or takes away. */
+function placesOf(week: string, change: MealPlanOperation): string[] {
+  const place = ({ day, meal }: MealSlot) => `${week} ${day} ${meal} ${change.recipe}`;
+  return change.op === "moveDish" ? [place(change.from), place(change.to)] : [place(change)];
 }
+/** A move as the two changes it is, since one of them can have been overtaken by a newer change. */
+const inParts = (change: MealPlanOperation): MealPlanOperation[] =>
+  change.op === "moveDish"
+    ? [
+        { op: "addDish", recipe: change.recipe, ...change.to },
+        { op: "removeDish", recipe: change.recipe, ...change.from },
+      ]
+    : [change];
 
 /**
  * Recipe-specific serial queue: failed intents leave the confirmed baseline intact. Changes made
@@ -142,6 +145,8 @@ export function createRecipeState(
     for (const listener of listeners) listener();
   };
   const own = ownWrites();
+  /** When each dish was last planned or taken off, in the order that `own` counts. */
+  const lastPlanned = new Map<string, number>();
   /** What to tell someone who has left Recipes, with the way to try again. */
   function lost(op: Operation, error: unknown): Unsaved {
     const unsaved: Unsaved = { app: "Recipes", ...op.of };
@@ -278,7 +283,12 @@ export function createRecipeState(
     );
   }
   /** Change one field that the editor leaves alone, on whatever version is current. */
-  function touch(url: string, change: Partial<RecipeData>) {
+  function touch(
+    url: string,
+    change: Partial<RecipeData>,
+    onSaved?: () => void,
+    onFailed?: () => void,
+  ) {
     const at = own.begin();
     const before = confirmed.recipes.find((item) => item.url === url);
     const save = async (value: Content, original: RecipeRecord, fields: Partial<RecipeData>) => {
@@ -295,6 +305,8 @@ export function createRecipeState(
     };
     enqueue({
       of: { what: before ? `recipe ${before.data.name}` : "recipe" },
+      onSaved,
+      onFailed,
       apply: (value) => ({
         ...value,
         recipes: value.recipes.map((item) =>
@@ -318,7 +330,7 @@ export function createRecipeState(
     original: RecipeRecord,
     deleted: DeletedRecipe | undefined,
     access: Access | undefined,
-    planned: readonly { week: string; days: Day[] }[],
+    planned: readonly { week: string; dishes: MealPlanOperation[] }[],
     onSaved: (shared: boolean) => void,
     onFailed: (() => void) | undefined,
   ) {
@@ -354,15 +366,15 @@ export function createRecipeState(
         const subject = recipeSubject(result.url);
         const plans: PlanRecord[] = [];
         for (const plan of value.plans) {
-          const open = planned
-            .find(({ week }) => week === plan.data.name)
-            ?.days.filter((day) => !plan.data[day]);
-          // A day that can't be planned again shows as open, like any other.
+          const dishes = planned.find(({ week }) => week === plan.data.name)?.dishes;
+          // Its new address, if the pod didn't give it the old one. A meal that is full by now
+          // stays as it is.
           plans.push(
-            open?.length
+            dishes
               ? await store
-                  .savePlan(
-                    changeDays(plan.data, Object.fromEntries(open.map((day) => [day, subject]))),
+                  .changePlan(
+                    plan.data.name,
+                    dishes.map((dish) => ({ ...dish, recipe: subject })),
                     plan,
                   )
                   .catch(() => plan)
@@ -517,6 +529,10 @@ export function createRecipeState(
       const record = snapshot.recipes.find((item) => item.url === url);
       if (record) touch(url, { favourite: !record.data.favourite });
     },
+    /** Hears whether the notes were saved, since what was typed must not get lost. */
+    note(url: string, note: string | undefined, onSaved: () => void, onFailed: () => void) {
+      touch(url, { note }, onSaved, onFailed);
+    },
     rate(url: string, rating: number | undefined) {
       touch(url, { rating });
     },
@@ -526,13 +542,11 @@ export function createRecipeState(
      */
     remove(url: string, onSaved?: (removed: RemovedRecipe) => void) {
       const without = (value: Content) => value.recipes.filter((item) => item.url !== url);
-      const cleared = (plan: PlanRecord): PlanRecord["data"] | undefined => {
-        const days = DAYS.filter((day) => plan.data[day] === recipeSubject(url));
-        return days.length
-          ? changeDays(plan.data, Object.fromEntries(days.map((day) => [day, undefined])))
-          : undefined;
-      };
-      const planned: { week: string; days: Day[] }[] = [];
+      const dishesIn = (plan: PlanRecord) =>
+        meals(plan.data).filter(({ recipe }) => recipe === recipeSubject(url));
+      const clearing = (plan: PlanRecord) =>
+        dishesIn(plan).map((dish) => ({ op: "removeDish" as const, ...dish }));
+      const planned: { week: string; dishes: MealPlanOperation[] }[] = [];
       let original: RecipeRecord;
       let deleted: DeletedRecipe | undefined;
       let access: Access | "unknown" | undefined;
@@ -582,7 +596,10 @@ export function createRecipeState(
         apply: (value) => ({
           ...value,
           recipes: without(value),
-          plans: value.plans.map((plan) => ({ ...plan, data: cleared(plan) ?? plan.data })),
+          plans: value.plans.map((plan) => ({
+            ...plan,
+            data: applyMealPlanOperations(plan.data, clearing(plan)),
+          })),
         }),
         async run(value) {
           const found = value.recipes.find((item) => item.url === url);
@@ -595,14 +612,18 @@ export function createRecipeState(
           deleted = await store.remove(original);
           const plans: PlanRecord[] = [];
           for (const plan of value.plans) {
-            const changes = cleared(plan);
-            if (changes)
+            const changes = clearing(plan);
+            if (changes.length)
               planned.push({
                 week: plan.data.name,
-                days: DAYS.filter((day) => plan.data[day] === recipeSubject(url)),
+                dishes: dishesIn(plan).map((dish) => addBack(plan.data, dish)),
               });
             // The recipe is gone whatever happens here; a plan that can't be saved shows a gap.
-            plans.push(changes ? await store.savePlan(changes, plan).catch(() => plan) : plan);
+            plans.push(
+              changes.length
+                ? await store.changePlan(plan.data.name, changes, plan).catch(() => plan)
+                : plan,
+            );
           }
           const { image } = original.data;
           // Nobody can undo it once Recipes has closed.
@@ -618,36 +639,48 @@ export function createRecipeState(
       };
       enqueue(operation);
     },
-    /** Set, clear, move or swap days of one week in a single save. */
-    arrange(week: string, changes: DayChanges, onSaved?: () => void) {
-      const patch = (plan: PlanRecord | undefined, days = changes): PlanRecord => ({
-        url: plan?.url ?? `local:plan:${week}`,
-        etag: plan?.etag ?? "",
-        data: changeDays({ ...plan?.data, name: week }, days),
-      });
+    /**
+     * Add, move and take off dishes of one week in a single save. They go onto the week as it is
+     * stored by then, so what another device planned meanwhile stays.
+     */
+    changeMeals(week: string, operations: readonly MealPlanOperation[], onSaved?: () => void) {
+      const find = (value: Content) => value.plans.find((plan) => plan.data.name === week);
       const replace = (value: Content, next: PlanRecord): Content => ({
         ...value,
         plans: [...value.plans.filter((plan) => plan.data.name !== week), next],
       });
-      const find = (value: Content) => value.plans.find((plan) => plan.data.name === week);
       const at = own.begin();
-      const before = find(confirmed)?.data ?? {};
-      const save = async (value: Content, days: DayChanges) => {
-        const previous = find(value);
-        const saved = await store.savePlan(patch(previous, days).data, previous);
-        own.saved(`plan:${week}`, days, at);
+      const save = async (value: Content, changes: readonly MealPlanOperation[]) => {
+        const saved = await store.changePlan(week, changes, find(value));
+        for (const change of changes)
+          for (const place of placesOf(week, change)) lastPlanned.set(place, at);
         return replace(value, saved);
       };
       enqueue({
         of: { what: "meal plan" },
         onSaved,
-        apply: (value) => replace(value, patch(find(value))),
-        run: (value) => save(value, changes),
+        apply: (value) => {
+          const plan = find(value);
+          try {
+            return replace(value, {
+              url: plan?.url ?? `local:plan:${week}`,
+              etag: plan?.etag ?? "",
+              data: applyMealPlanOperations(plan?.data ?? { name: week }, operations),
+            });
+          } catch {
+            // A meal that is full: the store refuses it too, and says so.
+            return value;
+          }
+        },
+        run: (value) => save(value, operations),
         async again(value) {
-          const now = find(value);
-          const days = own.left(`plan:${week}`, changes, before, now?.data ?? {}, at);
-          if (!days) throw changedElsewhere(store.container);
-          return Object.keys(days).length ? save(value, days) : value;
+          // Never undo what was planned here since then.
+          const left = operations
+            .flatMap(inParts)
+            .filter((change) =>
+              placesOf(week, change).every((place) => (lastPlanned.get(place) ?? 0) <= at),
+            );
+          return left.length ? save(value, left) : value;
         },
       });
     },

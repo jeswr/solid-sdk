@@ -2,7 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { durationMinutes, type RecipeData, validateRecipe } from "@jeswr/solid-recipe";
+import {
+  durationMinutes,
+  MAX_NOTE_LENGTH,
+  type RecipeData,
+  validateRecipe,
+} from "@jeswr/solid-recipe";
 import {
   Button,
   Input,
@@ -254,6 +259,22 @@ export function RecipeForm({
               />
               <p className="recipes-muted" id="recipe-instructions-hint">
                 One step to a line. Times such as “simmer for 20 minutes” become timers.
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="recipe-note">Notes</Label>
+              <Textarea
+                id="recipe-note"
+                name="note"
+                rows={3}
+                maxLength={MAX_NOTE_LENGTH}
+                aria-describedby="recipe-note-hint"
+                defaultValue={initial?.note}
+              />
+              <p className="recipes-muted" id="recipe-note-hint">
+                {shared
+                  ? "What you changed, or want to remember. You've shared this recipe, so people can read its notes."
+                  : "What you changed, or want to remember for next time."}
               </p>
             </div>
             <details className="recipes-more">

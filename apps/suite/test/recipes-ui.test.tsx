@@ -3,7 +3,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
 
-import type { RecipeData, RecipeRecord, RecipeStore } from "@jeswr/solid-recipe";
+import {
+  applyMealPlanOperations,
+  type PlanRecord,
+  type RecipeData,
+  type RecipeRecord,
+  type RecipeStore,
+} from "@jeswr/solid-recipe";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { renderToString } from "react-dom/server";
@@ -114,7 +120,11 @@ function setup(
     addPicture: vi.fn(),
     readPicture: vi.fn(),
     removePicture: vi.fn(),
-    changePlan: vi.fn(),
+    changePlan: vi.fn(async (week, operations, known) => ({
+      url: "https://pod.example/recipes/p",
+      etag: '"1"',
+      data: applyMealPlanOperations((known as PlanRecord)?.data ?? { name: week }, operations),
+    })),
     readShoppingList: vi.fn(),
     changeShoppingList: vi.fn(),
   } satisfies RecipeStore;
@@ -257,7 +267,9 @@ it("deletes at once, names the planned days, and puts the recipe back", async ()
   const store = setup();
   store.create.mockImplementation(async (next: RecipeData) => ({ ...record, data: next }));
   await currentState.refresh();
-  currentState.arrange("2026-12-21", { thursday: `${record.url}#it` });
+  currentState.changeMeals("2026-12-21", [
+    { op: "addDish", day: "thursday", meal: "dinner", recipe: `${record.url}#it` },
+  ]);
   await vi.waitFor(() => expect(currentState.getSnapshot().pending).toBe(0));
   visit({ recipe: record.url });
   const shown = vi.spyOn(toast, "success");

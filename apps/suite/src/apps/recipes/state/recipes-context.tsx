@@ -15,7 +15,7 @@ import {
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import { lendFirstLoad } from "@/lib/lend-first-load";
-import { reloadOnChange } from "@/lib/pod-reloads";
+import { changeTouches, reloadOnChange } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
@@ -26,6 +26,7 @@ import { createRecipeSharing, type RecipeSharing } from "../lib/sharing";
 import { forgetDevice } from "./device";
 import { createPictures, type RecipePictures } from "./pictures";
 import { createRecipeState, PictureAccessError, type RecipeState } from "./recipe-state";
+import { createShoppingState, type ShoppingState } from "./shopping-state";
 
 /** Whose recipes and device settings a recipe on screen uses: also without an account. */
 export interface RecipeReader {
@@ -45,6 +46,7 @@ export function useRecipeReader(): RecipeReader {
 
 interface OpenBox {
   state: RecipeState;
+  shopping: ShoppingState;
   pictures: RecipePictures;
   sharing: RecipeSharing;
   session: PodSession;
@@ -91,6 +93,8 @@ export function RecipesProvider({
               toast.error(
                 "This changed somewhere else, so nothing was saved. Reload and try again.",
               );
+            // A limit, which trying again wouldn't change.
+            else if (error instanceof RangeError) toast.error(`${error.message}.`);
             else toast.error("Couldn't save that change. Check your connection and try again.");
           },
           askWhileSaving(),
@@ -99,9 +103,27 @@ export function RecipesProvider({
         );
         const pictures = createPictures(recipes);
         const reader = { webId: session.webId, pictures };
-        opened = { state, pictures, sharing, session, reader };
+        const shopping = createShoppingState(recipes, session, askWhileSaving());
+        opened = { state, shopping, pictures, sharing, session, reader };
         setBox(opened);
-        stop = reloadOnChange(session, () => state.refresh());
+        // A tick on the shopping list is no reason to read every recipe again.
+        const list = recipes.shoppingListUrl;
+        const folder = list && new URL(".", list).href;
+        const stops = [
+          reloadOnChange(
+            session,
+            () => state.refresh(),
+            (url) => !folder || !url?.startsWith(folder),
+          ),
+          reloadOnChange(
+            session,
+            () => shopping.refresh(),
+            (url) => !!folder && changeTouches(url, [folder]),
+          ),
+        ];
+        stop = () => {
+          for (const end of stops) end();
+        };
         await state.refresh(take);
       })
       .catch(() => {
@@ -111,11 +133,19 @@ export function RecipesProvider({
       live = false;
       stop?.();
       opened?.state.dispose();
+      opened?.shopping.dispose();
       opened?.pictures.dispose();
     };
   }, [session, attempt]);
-  // Signing out while Recipes is open leaves no shopping list or timer behind.
-  useEffect(() => onBeforeSignOut(async (account) => forgetDevice(account.webId)), []);
+  // Signing out while Recipes is open leaves no copy of the shopping list and no timer behind.
+  useEffect(
+    () =>
+      onBeforeSignOut(async (account) => {
+        if (account.webId === box?.session.webId) box.shopping.forget();
+        forgetDevice(account.webId);
+      }),
+    [box],
+  );
   if (error)
     return (
       <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }} />
@@ -134,4 +164,17 @@ export function useRecipes() {
   const { state, pictures, sharing, session } = box;
   const snapshot = useSyncExternalStore(state.subscribe, state.getSnapshot, state.getSnapshot);
   return { ...snapshot, actions: state, pictures, sharing, session };
+}
+/** The shopping list, read from the pod when something first shows it. */
+export function useShopping() {
+  const box = useContext(Context);
+  if (!box) throw new Error("RecipesProvider is required");
+  const { shopping } = box;
+  useEffect(() => shopping.open(), [shopping]);
+  const snapshot = useSyncExternalStore(
+    shopping.subscribe,
+    shopping.getSnapshot,
+    shopping.getSnapshot,
+  );
+  return { ...snapshot, change: shopping.change, retry: shopping.retry };
 }

@@ -40,7 +40,9 @@ export function RecipeView({
   source,
   hint = "",
   disabled = false,
+  notes,
   onRate,
+  onNote,
   onLeaveCooking,
 }: {
   record: Pick<RecipeRecord, "url" | "data">;
@@ -56,7 +58,10 @@ export function RecipeView({
   /** How to fill in a recipe without ingredients or a method. */
   hint?: string;
   disabled?: boolean;
+  /** The cook's notes, under the method. */
+  notes?: ReactNode;
   onRate?: ((rating: number | undefined) => void) | undefined;
+  onNote?: ((text: string) => Promise<boolean>) | undefined;
   onLeaveCooking: () => void;
 }) {
   const { url, data: recipe } = record;
@@ -169,6 +174,7 @@ export function RecipeView({
               </li>
             ))}
           </ol>
+          {notes}
         </section>
       </div>
       <footer className="recipes-source">
@@ -186,6 +192,7 @@ export function RecipeView({
           units={units}
           disabled={disabled}
           onRate={onRate}
+          onNote={onNote}
           onClose={onLeaveCooking}
         />
       )}

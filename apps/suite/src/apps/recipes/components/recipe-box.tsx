@@ -1,16 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { DAYS, type RecipeRecord } from "@jeswr/solid-recipe";
+import type { RecipeRecord } from "@jeswr/solid-recipe";
 import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
 import { BookOpen, ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OpenedFromOthers } from "@/components/opened-from-others";
 import { forgetOpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
 import { HOME, type RecipesRoute, routeHref, SORTS } from "../lib/address";
-import { facet, filterRecipes, isoDay, totalTime, weekDays } from "../lib/recipes";
+import { MEAL_NAMES, todaysDishes } from "../lib/meals";
+import { facet, filterRecipes, totalTime } from "../lib/recipes";
 import { openedKey } from "../lib/shared-recipe";
-import { subjectOf } from "../lib/shopping";
 import { useRecipes } from "../state/recipes-context";
 import { RecipeImage, useWebPictures } from "./recipe-image";
 import { type Go, RouteLink } from "./use-route";
@@ -36,15 +36,20 @@ export function RecipeBox({
   const [web, setWeb] = useWebPictures();
   const shown = filterRecipes(recipes, route);
   const { query, category, cuisine, tag, favourites } = route;
+  /** Where a card was that has just left the list. */
+  const [lost, setLost] = useState<number>();
+  const grid = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (lost === undefined) return;
+    setLost(undefined);
+    const hearts = grid.current?.querySelectorAll<HTMLElement>(".recipes-card > button") ?? [];
+    const next = hearts[Math.min(lost, hearts.length - 1)];
+    (next ?? document.querySelector<HTMLElement>("[data-filter=favourites]"))?.focus();
+  }, [lost]);
   const filtered = !!(query || category || cuisine || tag || favourites);
   const filter = (change: Partial<RecipesRoute>) => go(change, { replace: true });
   const clear = () => filter({ query: "", category: "", cuisine: "", tag: "", favourites: false });
-  const today = isoDay(new Date());
-  const days = weekDays(today);
-  const plan = plans.find((item) => item.data.name === days[0]);
-  const day = DAYS[days.indexOf(today)];
-  const subject = day && plan?.data[day];
-  const tonight = subject ? recipes.find((item) => subjectOf(item) === subject) : undefined;
+  const today = todaysDishes(plans, recipes);
   const elsewhere = recipes.filter(({ data }) => data.image && !pictures.owned(data.image)).length;
   const menu = (
     key: "category" | "cuisine" | "tag",
@@ -112,20 +117,31 @@ export function RecipeBox({
           New recipe
         </Button>
       </header>
-      {tonight && !filtered && (
-        <div className="recipes-today">
-          <RouteLink route={route} to={{ recipe: tonight.url }} go={go}>
-            <RecipeImage recipe={tonight.data} />
-            <span>
-              <small>Planned for today</small>
-              {tonight.data.name}
-            </span>
-          </RouteLink>
-          <Button onClick={() => go({ recipe: tonight.url, cook: true })}>
-            <ChefHat aria-hidden="true" />
-            Cook
-          </Button>
-        </div>
+      {today.length > 0 && !filtered && (
+        <section className="recipes-today" aria-labelledby="recipes-today">
+          <h2 id="recipes-today">Planned for today</h2>
+          <ul>
+            {today.map(({ meal, recipe, record: { url, data } }) => (
+              <li key={`${meal} ${recipe}`}>
+                <RouteLink route={route} to={{ recipe: url }} go={go}>
+                  <RecipeImage recipe={data} />
+                  <span>
+                    {data.name}
+                    {(today.length > 1 || meal !== "dinner") && <small>{MEAL_NAMES[meal]}</small>}
+                  </span>
+                </RouteLink>
+                <Button
+                  variant={today.length > 1 ? "outline" : "default"}
+                  aria-label={`Cook ${data.name}`}
+                  onClick={() => go({ recipe: url, cook: true })}
+                >
+                  <ChefHat aria-hidden="true" />
+                  Cook
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {/* biome-ignore lint/a11y/useSemanticElements: these filter at once; there is no form to submit */}
       <div role="group" aria-label="Filters" className="recipes-filters">
@@ -142,6 +158,7 @@ export function RecipeBox({
         <Button
           variant={favourites ? "secondary" : "outline"}
           aria-pressed={favourites}
+          data-filter="favourites"
           onClick={() => filter({ favourites: !favourites })}
         >
           <Heart aria-hidden="true" fill={favourites ? "currentColor" : "none"} />
@@ -178,7 +195,7 @@ export function RecipeBox({
           variant="filtered-empty"
         />
       ) : (
-        <ul className="recipes-grid">
+        <ul className="recipes-grid" ref={grid}>
           {shown.map((item) => (
             <RecipeCard
               key={item.url}
@@ -186,7 +203,11 @@ export function RecipeBox({
               route={route}
               go={go}
               disabled={offline || item.url.startsWith("local:")}
-              onFavourite={() => actions.favourite(item.url)}
+              onFavourite={() => {
+                // With only favourites shown, the card goes, and the focus with it.
+                if (favourites) setLost(shown.indexOf(item));
+                actions.favourite(item.url);
+              }}
             />
           ))}
         </ul>

@@ -32,6 +32,7 @@ import { sharedSource } from "../lib/shared-recipe";
 import { useRecipes } from "../state/recipes-context";
 import { SourceLink, Stars } from "./bits";
 import { PlanDialog } from "./plan-dialog";
+import { RecipeNotes, useSaveNote } from "./recipe-notes";
 import { RecipeView } from "./recipe-view";
 import { SharedWith, ShareRecipe } from "./share-recipe";
 import { shrinkPicture } from "./shrink-picture";
@@ -59,6 +60,7 @@ export function RecipeDetail({
 }) {
   const { url, data: recipe } = record;
   const { plans, actions, pictures } = useRecipes();
+  const saveNote = useSaveNote(url);
   const [planning, setPlanning] = useState(false);
   const [copying, setCopying] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -226,7 +228,9 @@ export function RecipeDetail({
             recipe.url && <SourceLink url={recipe.url} />
           )
         }
+        notes={<RecipeNotes record={record} disabled={disabled} shared={shared} />}
         onRate={(rating) => actions.rate(url, rating)}
+        onNote={saveNote}
         onLeaveCooking={onLeaveCooking}
       />
       {planning && <PlanDialog record={record} onClose={() => setPlanning(false)} />}

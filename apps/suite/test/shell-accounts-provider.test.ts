@@ -2824,6 +2824,10 @@ describe("what sign-out leaves on the device", () => {
       id: "1",
       inputs: { name: "Ash" },
     }),
+    [`recipes:list-changes:${one.webId}:${one.storageUrl}`]: JSON.stringify([
+      { id: "1", op: "addItem", text: "Milk" },
+      { id: "2", op: "addItem", text: "Tea" },
+    ]),
   };
   it.each([
     "signOut",
@@ -2835,7 +2839,7 @@ describe("what sign-out leaves on the device", () => {
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).not.toBeNull();
     await vi.waitFor(() => expect(notice()).toBeDefined());
     expect(notice()?.[0]).toBe(
-      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes and 1 form with unsent answers are still waiting on this device. They will be there when you sign in again.",
+      "2 whiteboards with unsaved changes, 1 presentation with unsaved changes, 1 Publish page with unsaved changes, 1 form with unsent answers and 2 changes to your shopping list are still waiting on this device. They will be there when you sign in again.",
     );
     await act(async () => notice()?.[1].action.onClick());
     for (const key of Object.keys(appDrafts)) expect(localStorage.getItem(key), key).toBeNull();

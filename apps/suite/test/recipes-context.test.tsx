@@ -11,12 +11,13 @@ import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
-import { deviceKey } from "../src/apps/recipes/state/device";
+import { deviceKey, LIST_CHANGES_PREFIX } from "../src/apps/recipes/state/device";
 import { PictureAccessError } from "../src/apps/recipes/state/recipe-state";
 import {
   RecipesProvider,
   useRecipeReader,
   useRecipes,
+  useShopping,
 } from "../src/apps/recipes/state/recipes-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
@@ -35,7 +36,7 @@ vi.mock("@jeswr/suite-ui", () => ({
 }));
 const data: RecipeData = { name: "Soup", ingredients: [], instructions: [] };
 function fixture() {
-  let notify: () => void = () => {};
+  const heard = new Set<(url?: string) => void>();
   const stop = vi.fn();
   const session = {
     mode: "demo",
@@ -43,8 +44,11 @@ function fixture() {
     storageUrl: "https://pod.example/",
     fetch: vi.fn(),
     subscribe: (listener: () => void) => {
-      notify = listener;
-      return stop;
+      heard.add(listener);
+      return () => {
+        heard.delete(listener);
+        if (!heard.size) stop();
+      };
     },
   } as unknown as PodSession;
   const store: RecipeStore = {
@@ -64,7 +68,10 @@ function fixture() {
     readShoppingList: vi.fn(),
     changeShoppingList: vi.fn(),
   };
-  return { session, store, stop, notify: () => notify() };
+  const notify = (url?: string) => {
+    for (const listener of heard) listener(url);
+  };
+  return { session, store, stop, notify };
 }
 it("opens a session-scoped store, subscribes, surfaces registration/write failures and disposes", async () => {
   const { session, store, stop, notify } = fixture();
@@ -292,4 +299,71 @@ it("leaves no shopping list or timer on the device after signing out", async () 
   expect(localStorage.getItem(key)).toBeNull();
   await view.unmount();
   expect(beforeSignOut(account as never)).toBeUndefined();
+});
+
+it("reads the shopping list when it is looked at, and again when only it has changed", async () => {
+  const { session, store, notify } = fixture();
+  store.shoppingListUrl = "https://pod.example/recipes/shopping/list";
+  vi.mocked(store.readShoppingList).mockResolvedValue({ ownItems: ["Tea"], got: [], amounts: {} });
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let shopping: ReturnType<typeof useShopping> | undefined;
+  function List() {
+    shopping = useShopping();
+    return null;
+  }
+  function Page() {
+    const { status } = useRecipes();
+    return status === "ready" ? h(List) : null;
+  }
+  const view = await mount(h(RecipesProvider, { session, children: h(Page) }));
+  await act(async () => {
+    await vi.waitFor(() => expect(shopping?.list.ownItems).toEqual(["Tea"]));
+  });
+  expect(store.readShoppingList).toHaveBeenCalledTimes(1);
+  await act(async () => notify(store.shoppingListUrl));
+  expect(store.readShoppingList).toHaveBeenCalledTimes(2);
+  expect(store.list).toHaveBeenCalledTimes(1);
+  await act(async () => notify(`${store.container}soup`));
+  expect(store.readShoppingList).toHaveBeenCalledTimes(2);
+  expect(store.list).toHaveBeenCalledTimes(2);
+  await view.unmount();
+  await expect(mount(h(List))).rejects.toThrow("RecipesProvider is required");
+});
+
+it("keeps unsent changes to the shopping list when someone signs out", async () => {
+  const { session, store } = fixture();
+  store.shoppingListUrl = "https://pod.example/recipes/shopping/list";
+  vi.mocked(store.readShoppingList).mockRejectedValue(new TypeError("offline"));
+  vi.mocked(store.changeShoppingList).mockRejectedValue(new TypeError("offline"));
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let shopping: ReturnType<typeof useShopping> | undefined;
+  function List() {
+    shopping = useShopping();
+    return null;
+  }
+  const view = await mount(h(RecipesProvider, { session, children: h(List) }));
+  await act(async () => void shopping?.change([{ op: "addItem", text: "Milk" }]));
+  const queue = `${LIST_CHANGES_PREFIX}${session.webId}:${session.storageUrl}`;
+  const account = { webId: session.webId, storageUrl: session.storageUrl, kind: "demo" };
+  await act(async () => beforeSignOut(account as never));
+  await act(async () => beforeSignOut({ ...account, webId: "https://b.example/#me" } as never));
+  await view.unmount();
+  expect(localStorage.getItem(queue)).toContain("Milk");
+  localStorage.clear();
+});
+
+it("says that a meal is full instead of asking to check the connection", async () => {
+  const { session, store } = fixture();
+  vi.mocked(store.create).mockRejectedValueOnce(new RangeError("One meal can hold 10 recipes"));
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let current: ReturnType<typeof useRecipes> | undefined;
+  function Consumer() {
+    current = useRecipes();
+    return null;
+  }
+  await mount(h(RecipesProvider, { session, children: h(Consumer) }));
+  await act(async () => {
+    current?.actions.save(data);
+  });
+  expect(toast.error).toHaveBeenLastCalledWith("One meal can hold 10 recipes.");
 });

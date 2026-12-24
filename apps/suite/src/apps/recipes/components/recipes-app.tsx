@@ -21,7 +21,7 @@ import { RecipeBox } from "./recipe-box";
 import { RecipeDetail } from "./recipe-detail";
 import { RecipeForm } from "./recipe-form";
 import { SharedRecipe } from "./shared-recipe";
-import { ShoppingList } from "./shopping-list";
+import { RecipeShoppingList, ShoppingList } from "./shopping-list";
 import { Timers, useAlarms } from "./timers";
 import { type Go, RouteLink, useRecipesRoute } from "./use-route";
 
@@ -174,6 +174,8 @@ function Workspace() {
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const openedCooking = useRef(false);
+  /** The recipe that was just deleted here, until the address has caught up. */
+  const [deleted, setDeleted] = useState<string>();
   const { remove, copy } = useUndo(actions, go);
   useAlarms();
   usePagePosition(route, status === "ready");
@@ -241,7 +243,7 @@ function Workspace() {
     if (status === "loading") return <LoadingSkeleton preset="grid" label="Loading your recipes" />;
     if (status === "error")
       return <ErrorState error="unreachable" actions={{ retry: () => void actions.refresh() }} />;
-    if (route.recipe && !record)
+    if (route.recipe && !record && route.recipe !== deleted)
       return (
         <EmptyState
           headingLevel={2}
@@ -255,7 +257,11 @@ function Workspace() {
         />
       );
     if (route.view === "shopping")
-      return <ShoppingList route={route} go={go} only={record} offline={offline} />;
+      return record ? (
+        <RecipeShoppingList route={route} go={go} only={record} offline={offline} />
+      ) : (
+        <ShoppingList route={route} go={go} offline={offline} />
+      );
     if (route.view === "plan")
       return <MealPlan route={route} go={navigate} offline={offline} onAdd={add} />;
     if (record)
@@ -289,6 +295,7 @@ function Workspace() {
             );
           }}
           onDelete={() => {
+            setDeleted(record.url);
             remove(record, plannedDays(plans, recipeSubject(record.url)));
             go({ recipe: undefined, factor: 1 }, { replace: true });
           }}
@@ -338,7 +345,9 @@ function Workspace() {
         {!route.recipe && views("recipes-tabs", "Recipes sections")}
         {offline && (
           <p role="status" className="recipes-notice">
-            You're offline. Recipes that are already open still work. Reconnect to save changes.
+            {route.view === "shopping" && !route.recipe
+              ? "You're offline. You can go on ticking and adding things."
+              : "You're offline. Recipes that are already open still work. Reconnect to save changes."}
           </p>
         )}
         {status === "ready" && skipped.length > 0 && (

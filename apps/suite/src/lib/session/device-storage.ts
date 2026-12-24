@@ -37,7 +37,8 @@ export type UnsavedKind =
   | "boards"
   | "presentations"
   | "pages"
-  | "formAnswers";
+  | "formAnswers"
+  | "shopping";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -264,6 +265,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       const { inputs } = (parsed(value) ?? {}) as { inputs?: object };
       return Object.values(inputs ?? {}).some((input) => input.length > 0) ? [rest] : [];
     },
+  },
+  // Changes to the shopping list that Recipes hasn't saved to the pod yet.
+  {
+    prefix: "recipes:list-changes:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "shopping",
+    items: (rest, value) => listItems(rest, value),
   },
   // Where other people's spreadsheets are, of which only those with unsent edits stay listed
   // (`forgetOthersWorkbooks`). The edits themselves are a database, which is what is counted.

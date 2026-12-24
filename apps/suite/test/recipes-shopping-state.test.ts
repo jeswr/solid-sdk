@@ -1,0 +1,437 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+import {
+  applyShoppingListOperations,
+  EMPTY_SHOPPING_LIST,
+  RecipePrivacyError,
+  type RecipeStore,
+  SHOPPING_LIST_LIMITS,
+  type ShoppingListData,
+  ShoppingListFullError,
+} from "@jeswr/solid-recipe";
+import { StorageError } from "@jeswr/storage-client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { deviceKey, readDevice, writeDevice } from "../src/apps/recipes/state/device";
+import { createShoppingState } from "../src/apps/recipes/state/shopping-state";
+import { discardUnsavedKeys } from "../src/lib/session/device-storage";
+
+const session = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
+const QUEUE = `recipes:list-changes:${session.webId}:${session.storageUrl}`;
+const COPY = deviceKey(session.webId, `list:${session.storageUrl}`);
+const milk = { op: "addItem", text: "Milk" } as const;
+const eggs = { op: "addItem", text: "Eggs" } as const;
+const things = Array.from({ length: SHOPPING_LIST_LIMITS.items }, (_, index) => ({
+  op: "addItem" as const,
+  text: `Thing ${index}`,
+}));
+const tick = (key: string) => ({ op: "tick", key }) as const;
+const untick = (key: string) => ({ op: "untick", key }) as const;
+
+type Store = Pick<RecipeStore, "shoppingListUrl" | "readShoppingList" | "changeShoppingList">;
+/** A pod that takes changes in the order they arrive. */
+function pod(list: ShoppingListData = EMPTY_SHOPPING_LIST) {
+  const store = {
+    shoppingListUrl: "https://pod.example/shopping/list" as string | undefined,
+    readShoppingList: vi.fn(async () => list),
+    changeShoppingList: vi.fn(async (changes: Parameters<RecipeStore["changeShoppingList"]>[0]) => {
+      list = applyShoppingListOperations(list, changes);
+      return list;
+    }),
+  };
+  return {
+    store: store as typeof store & Store,
+    now: () => list,
+    put: (next: ShoppingListData) => (list = next),
+  };
+}
+const amount = (key: string, amount: number) => ({ op: "setAmount", key, amount }) as const;
+const open: ReturnType<typeof createShoppingState>[] = [];
+function start(store: Store, onBusy: (busy: boolean) => void = vi.fn()) {
+  const state = createShoppingState(store, session, onBusy);
+  open.push(state);
+  return state;
+}
+const rest = (ms = 700) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-24T10:00:00Z") });
+  localStorage.clear();
+});
+afterEach(async () => {
+  for (const state of open.splice(0)) state.dispose();
+  await rest();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+it("shows a change at once and sends quick ones together", async () => {
+  const { store, now } = pod();
+  const state = start(store);
+  const heard = vi.fn();
+  const stop = state.subscribe(heard);
+  expect(state.getSnapshot()).toMatchObject({ status: "loading", waiting: 0, place: "pod" });
+  state.open();
+  state.open();
+  await rest(0);
+  expect(store.readShoppingList).toHaveBeenCalledOnce();
+  expect(state.getSnapshot().status).toBe("ready");
+  expect(state.change([milk])).toBe(true);
+  state.change([tick("own Milk")]);
+  state.change([untick("own Milk")]);
+  expect(state.getSnapshot()).toMatchObject({ list: { ownItems: ["Milk"], got: [] }, waiting: 2 });
+  expect(store.changeShoppingList).not.toHaveBeenCalled();
+  await rest();
+  // The last word on one tick is the only one that is sent.
+  expect(store.changeShoppingList).toHaveBeenCalledExactlyOnceWith([milk, untick("own Milk")]);
+  expect(now().ownItems).toEqual(["Milk"]);
+  expect(state.getSnapshot()).toMatchObject({ waiting: 0, problem: undefined });
+  expect(localStorage.getItem(QUEUE)).toBeNull();
+  state.change([amount("2026-12-21 a", 2)]);
+  state.change([amount("2026-12-21 a", 3)]);
+  await rest();
+  expect(store.changeShoppingList).toHaveBeenLastCalledWith([amount("2026-12-21 a", 3)]);
+  stop();
+  heard.mockClear();
+  state.change([eggs]);
+  expect(heard).not.toHaveBeenCalled();
+});
+
+it("sends what is changed while something else is being sent", async () => {
+  const { store } = pod();
+  const send = store.changeShoppingList.getMockImplementation() as typeof store.changeShoppingList;
+  let arrive = () => {};
+  store.changeShoppingList.mockImplementationOnce(async (changes) => {
+    await new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    return send(changes);
+  });
+  const state = start(store);
+  state.change([milk]);
+  await rest();
+  state.change([eggs]);
+  await rest();
+  // Reading now could show the list from before the change that is on its way.
+  await state.retry();
+  expect(store.readShoppingList).not.toHaveBeenCalled();
+  arrive();
+  await rest();
+  expect(store.changeShoppingList.mock.calls).toEqual([[[milk]], [[eggs]]]);
+  expect(state.getSnapshot()).toMatchObject({ list: { ownItems: ["Eggs", "Milk"] }, waiting: 0 });
+});
+
+it("keeps changes without a connection, also over a reload, and sends them once it is back", async () => {
+  const { store, now } = pod({ ...EMPTY_SHOPPING_LIST, ownItems: ["Bread"] });
+  const first = start(store);
+  first.open();
+  await rest(0);
+  store.changeShoppingList.mockRejectedValue(new TypeError("offline"));
+  store.readShoppingList.mockRejectedValue(new TypeError("offline"));
+  first.change([milk, tick("own Milk")]);
+  await rest();
+  expect(first.getSnapshot()).toMatchObject({
+    waiting: 2,
+    problem: "unreachable",
+    status: "ready",
+  });
+  first.dispose();
+  first.dispose();
+  await rest(0);
+
+  const second = start(store);
+  second.open();
+  await rest();
+  expect(second.getSnapshot()).toMatchObject({
+    list: { ownItems: ["Bread", "Milk"], got: ["own Milk"] },
+    status: "ready",
+    waiting: 2,
+  });
+  // Slower and slower, but it keeps trying.
+  const tries = () => store.changeShoppingList.mock.calls.length;
+  const before = tries();
+  await rest(15_000);
+  expect(tries()).toBe(before + 1);
+  await rest(15_000);
+  expect(tries()).toBe(before + 1);
+  await rest(15_000);
+  expect(tries()).toBe(before + 2);
+  store.changeShoppingList.mockReset().mockImplementation(async (changes) => {
+    const list = applyShoppingListOperations(now(), changes);
+    return list;
+  });
+  store.readShoppingList.mockReset().mockImplementation(async () => now());
+  dispatchEvent(new Event("online"));
+  await rest(0);
+  await rest(0);
+  expect(store.changeShoppingList).toHaveBeenCalledExactlyOnceWith([milk, tick("own Milk")]);
+  expect(second.getSnapshot()).toMatchObject({ waiting: 0, problem: undefined });
+});
+
+it("shows another device's changes under its own", async () => {
+  const { store, put } = pod();
+  const state = start(store);
+  await state.refresh();
+  expect(store.readShoppingList).not.toHaveBeenCalled();
+  state.open();
+  await rest(0);
+  store.changeShoppingList.mockRejectedValueOnce(new TypeError("offline"));
+  state.change([milk]);
+  await rest();
+  put({ ...EMPTY_SHOPPING_LIST, ownItems: ["Tea"] });
+  await state.refresh();
+  expect(state.getSnapshot().list.ownItems).toEqual(["Milk", "Tea"]);
+  await rest(0);
+  expect(state.getSnapshot()).toMatchObject({ waiting: 0, list: { ownItems: ["Milk", "Tea"] } });
+});
+
+it("ignores a reading that a save or a later reading has overtaken", async () => {
+  const { store } = pod();
+  const readings: { resolve(list: ShoppingListData): void; reject(error: unknown): void }[] = [];
+  store.readShoppingList.mockImplementation(
+    () => new Promise((resolve, reject) => readings.push({ resolve, reject })),
+  );
+  const state = start(store);
+  state.open();
+  const later = state.refresh();
+  readings[0]?.reject(new Error("late"));
+  readings[1]?.resolve({ ...EMPTY_SHOPPING_LIST, ownItems: ["Tea"] });
+  await later;
+  expect(state.getSnapshot()).toMatchObject({ status: "ready", list: { ownItems: ["Tea"] } });
+  const slow = state.refresh();
+  state.change([milk]);
+  await rest();
+  readings[2]?.resolve(EMPTY_SHOPPING_LIST);
+  await slow;
+  expect(state.getSnapshot().list.ownItems).toEqual(["Milk"]);
+});
+
+it("says why the list can't be shown or saved", async () => {
+  const { store } = pod();
+  store.readShoppingList.mockRejectedValueOnce(new TypeError("offline"));
+  const state = start(store);
+  state.open();
+  await rest(0);
+  expect(state.getSnapshot().status).toBe("error");
+  await state.retry();
+  expect(state.getSnapshot().status).toBe("ready");
+  const saving = [
+    [new ShoppingListFullError("full"), "full"],
+    [new RecipePrivacyError(), "access"],
+    [new Error("500"), "unreachable"],
+  ] as const;
+  for (const [error, problem] of saving) {
+    store.changeShoppingList.mockRejectedValueOnce(error);
+    state.change([milk]);
+    await rest();
+    expect(state.getSnapshot()).toMatchObject({ problem, list: { ownItems: ["Milk"] } });
+  }
+  await state.retry();
+  expect(state.getSnapshot()).toMatchObject({ problem: undefined, waiting: 0 });
+  // Access that was taken away leaves no copy to look at.
+  store.readShoppingList.mockRejectedValueOnce(new StorageError("forbidden", "Forbidden"));
+  await state.refresh();
+  expect(state.getSnapshot().status).toBe("error");
+  expect(localStorage.getItem(COPY)).toBeNull();
+});
+
+it("refuses only the change that would make the list too long", async () => {
+  const { store } = pod();
+  const state = start(store);
+  state.open();
+  await rest(0);
+  expect(state.change(things)).toBe(true);
+  expect(state.change([milk])).toBe(false);
+  expect(state.getSnapshot().list.ownItems).not.toContain("Milk");
+  expect(state.change([tick("own Milk")])).toBe(true);
+});
+
+it("shows what still fits when the pod's list has grown meanwhile", async () => {
+  const { store, put } = pod();
+  const state = start(store);
+  state.open();
+  await rest(0);
+  store.changeShoppingList.mockRejectedValue(new ShoppingListFullError("full"));
+  state.change([milk, tick("own Milk")]);
+  put({ ...EMPTY_SHOPPING_LIST, ownItems: things.map(({ text }) => text) });
+  await state.refresh();
+  const { list, waiting } = state.getSnapshot();
+  expect(list.ownItems).toHaveLength(things.length);
+  expect(list.got).toEqual(["own Milk"]);
+  expect(waiting).toBe(2);
+});
+
+it("moves what this device kept into the pod once, and keeps single recipes here", async () => {
+  const key = deviceKey(session.webId, "shopping");
+  const single = { ticked: ["b"], include: {}, factors: {}, at: 2 };
+  writeDevice(key, {
+    "2026-12-21": { ticked: ["a"], include: {}, factors: {}, at: 1 },
+    "https://pod.example/recipes/soup": single,
+  });
+  const { store, now } = pod();
+  start(store);
+  expect(readDevice(key)).toEqual({ "https://pod.example/recipes/soup": single });
+  await rest();
+  expect(now().got).toEqual(["2026-12-21 a"]);
+  start(store);
+  await rest();
+  expect(store.changeShoppingList).toHaveBeenCalledOnce();
+});
+
+it("forgets old weeks only along with another change", async () => {
+  const { store, now } = pod({ ...EMPTY_SHOPPING_LIST, got: ["2026-08-03 a", "2026-12-21 a"] });
+  const state = start(store);
+  state.open();
+  await rest();
+  expect(store.changeShoppingList).not.toHaveBeenCalled();
+  state.change([milk]);
+  expect(state.getSnapshot().waiting).toBe(1);
+  await rest();
+  expect(now()).toEqual({ ownItems: ["Milk"], got: ["2026-12-21 a"], amounts: {} });
+});
+
+it("keeps the list on this device where the pod can't have one", async () => {
+  const { store } = pod();
+  store.shoppingListUrl = undefined;
+  const state = start(store);
+  state.open();
+  state.change([milk, { op: "setAmount", key: "2026-12-21 x", amount: 2 }, tick("own Milk")]);
+  await state.retry();
+  await rest();
+  expect(state.getSnapshot()).toMatchObject({ status: "ready", waiting: 0, place: "device" });
+  expect(store.readShoppingList).not.toHaveBeenCalled();
+  expect(store.changeShoppingList).not.toHaveBeenCalled();
+  expect(start(store).getSnapshot().list).toEqual({
+    ownItems: ["Milk"],
+    got: ["own Milk"],
+    amounts: { "2026-12-21 x": 2 },
+  });
+});
+
+it("reads only what makes sense from this device", () => {
+  const { store } = pod();
+  for (const stored of ["x", null, {}, { ownItems: [], got: [], amounts: 3 }]) {
+    writeDevice(COPY, stored);
+    expect(start(store).getSnapshot().status).toBe("loading");
+  }
+  writeDevice(COPY, { ownItems: ["Tea", 4], got: [], amounts: null });
+  writeDevice(QUEUE, [{ id: "a", ...milk }, { ...eggs }, { id: "b", op: "burn" }]);
+  expect(start(store).getSnapshot()).toMatchObject({
+    status: "ready",
+    list: { ownItems: ["Milk", "Tea"] },
+    waiting: 1,
+  });
+});
+
+it("sends at once when the page is put away", async () => {
+  const { store } = pod();
+  const state = start(store);
+  state.change([milk]);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await rest(0);
+  expect(store.changeShoppingList).not.toHaveBeenCalled();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await rest(0);
+  expect(store.changeShoppingList).toHaveBeenCalledOnce();
+});
+
+it("sends the rest when Recipes closes, and leaves no copy after signing out", async () => {
+  const { store, now } = pod();
+  const state = start(store);
+  state.open();
+  await rest(0);
+  expect(localStorage.getItem(COPY)).not.toBeNull();
+  state.change([milk]);
+  localStorage.removeItem(COPY);
+  state.forget();
+  state.dispose();
+  await rest(0);
+  expect(now().ownItems).toEqual(["Milk"]);
+  expect(localStorage.getItem(COPY)).toBeNull();
+  await state.refresh();
+  expect(store.readShoppingList).toHaveBeenCalledOnce();
+});
+
+it("tries again by itself after a change that arrived during a failed try", async () => {
+  const { store, now } = pod();
+  let fail = () => {};
+  store.changeShoppingList.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        fail = () => reject(new TypeError("offline"));
+      }),
+  );
+  const state = start(store);
+  state.change([milk]);
+  await rest();
+  state.change([eggs]);
+  await rest();
+  fail();
+  await rest(1);
+  expect(now().ownItems).toEqual(["Eggs", "Milk"]);
+});
+
+it("ignores a reading that arrives after Recipes closed", async () => {
+  const { store } = pod();
+  const state = start(store);
+  state.open();
+  state.dispose();
+  await rest(0);
+  expect(localStorage.getItem(COPY)).toBeNull();
+  store.readShoppingList.mockRejectedValueOnce(new Error("late"));
+  const other = start(store);
+  other.open();
+  other.dispose();
+  await rest(0);
+  expect(other.getSnapshot().status).toBe("loading");
+});
+
+it("drops unsent changes when the person chooses to, for their account alone", async () => {
+  const { store } = pod();
+  store.changeShoppingList.mockRejectedValue(new TypeError("offline"));
+  const state = start(store);
+  state.change([milk]);
+  discardUnsavedKeys("https://someone.example/#me");
+  expect(state.getSnapshot().waiting).toBe(1);
+  discardUnsavedKeys(session.webId);
+  expect(state.getSnapshot()).toMatchObject({ waiting: 0, list: { ownItems: [] } });
+});
+
+it("asks before closing only when this browser can't keep the changes", async () => {
+  const { store } = pod();
+  const busy = vi.fn();
+  const state = start(store, busy);
+  state.change([milk]);
+  await rest();
+  expect(busy).not.toHaveBeenCalled();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  state.change([eggs]);
+  expect(busy.mock.calls).toEqual([[true]]);
+  await rest();
+  expect(busy.mock.calls).toEqual([[true], [false]]);
+});
+
+it("follows another tab and takes turns with it", async () => {
+  const request = vi.fn(async (_name: string, work: () => Promise<void>) => work());
+  vi.stubGlobal("navigator", { locks: { request } });
+  const { store } = pod();
+  const [one, two] = [start(store), start(store)];
+  one.open();
+  await rest(0);
+  one.change([milk]);
+  expect(two.getSnapshot()).toMatchObject({ list: { ownItems: ["Milk"] }, waiting: 1 });
+  await rest();
+  expect(request).toHaveBeenCalledWith(QUEUE, expect.any(Function));
+  expect(two.getSnapshot()).toMatchObject({ list: { ownItems: ["Milk"] }, waiting: 0 });
+});
+
+it("also saves in a browser without locks", async () => {
+  vi.stubGlobal("navigator", {});
+  const { store, now } = pod();
+  start(store).change([milk]);
+  await rest();
+  expect(now().ownItems).toEqual(["Milk"]);
+});
