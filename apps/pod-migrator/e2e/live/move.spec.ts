@@ -2,8 +2,8 @@
 // One person moves a pod between two providers, entirely through the screens: sign in to both,
 // review, run, and check what arrived from outside the app.
 import { type BrowserContext, chromium, expect, type Page, test } from "@playwright/test";
-import { type CssAccount, createAccount } from "../../test/css/account.js";
 import { ownerRule, setAccess } from "../../test/css/fixtures.js";
+import { type CssAccount, createAccount } from "../support/account.js";
 import { APP_ORIGIN, NEW_ORIGIN, OLD_ORIGIN, type Stack, startStack } from "./stack.js";
 
 let stack: Stack;

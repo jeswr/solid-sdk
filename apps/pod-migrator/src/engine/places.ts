@@ -9,6 +9,7 @@ export const reasons = {
   leftOut: "You left it out",
   notChosen: "You chose not to copy it",
   name: "The new pod can't hold this name",
+  tooBig: "It is too big for the room that is left, or for the new service",
   full: "The new pod is full",
   cancelled: "You stopped the move before this file arrived",
   unfinished: "The move stopped before this file arrived",
@@ -34,6 +35,10 @@ export function nameBeside(url: string, attempt: number): string {
   // Folders have no extension: "v1.2/" stays together.
   return slash ? `${holder}${name}${extension}${mark}/` : `${holder}${name}${mark}${extension}`;
 }
+
+/** The same name with an ending that a server does not keep for itself: `backup.meta.txt`. */
+export const withoutReservedEnding = (url: string): string =>
+  url.endsWith("/") ? nameBeside(url, 1) : `${url}.txt`;
 
 /** Whether this question's "per-resource" copies a file next to the one that is there. */
 const keepsBoth = (item: ReportItem) =>

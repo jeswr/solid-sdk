@@ -21,6 +21,11 @@ class PodSpaces extends FakePod {
     super(ROOT, "acp", OWNER, "ess");
   }
   override async request(url: string, init?: RequestInit, identity?: Identity): Promise<Response> {
+    const answer = await this.answer(url, init, identity);
+    // As a browser does, and unlike a response made here, it says where it is from.
+    return Object.defineProperty(answer, "url", { value: url });
+  }
+  private async answer(url: string, init?: RequestInit, identity?: Identity): Promise<Response> {
     const response = await super.request(url, init, identity);
     const headers = new Headers(response.headers);
     headers.delete("content-length");
@@ -77,7 +82,11 @@ class CommunityPod extends FakePod {
     return response;
   }
 }
-async function journey(rules: Record<string, string> = {}, files: Record<string, string> = {}) {
+async function journey(
+  rules: Record<string, string> = {},
+  files: Record<string, string> = {},
+  options: Partial<Parameters<typeof planMigration>[0]> = {},
+) {
   const source = await new PodSpaces().initialize(essDocuments.pod);
   for (const [path, body] of Object.entries(files)) {
     for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1))
@@ -91,7 +100,7 @@ async function journey(rules: Record<string, string> = {}, files: Record<string,
   const target = new CommunityPod();
   await target.initialize(await acl(target, target.root));
   const sides = { source: source.side(), target: target.side() };
-  const plan = await planMigration(sides);
+  const plan = await planMigration({ ...sides, ...options });
   const run = (kinds: Record<string, string> = {}) =>
     executeMigration(finalizePlan(plan, resolve(plan, kinds)), sides);
   return { source, target, plan, run, sides };
@@ -295,6 +304,187 @@ describe("names the two servers treat differently", () => {
   });
 });
 
+describe("names a server keeps for its own files", () => {
+  const named = {
+    "backup.meta": "meta",
+    "old.acl": "acl",
+    "old.acl.txt": "taken",
+    "Work.ACR/x.meta": "inside",
+    "rules.%61cl": "encoded",
+  };
+  it("are the person's own on PodSpaces, so they arrive under another name", async () => {
+    const { target, plan, run } = await journey({ "backup.meta": essDocuments.friendReads }, named);
+    expect(kinds(plan)).toEqual(Array(5).fill("name-conflict"));
+    expect(plan.report.every((item) => item.severity === "info" || item.resourceUrl === ROOT)).toBe(
+      true,
+    );
+    const result = await run();
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(result.skipped.map(({ url }) => url)).toEqual([ROOT]);
+    const text = (path: string) =>
+      new TextDecoder().decode(target.data.get(target.root + path)?.bytes);
+    expect(text("backup.meta.txt")).toBe("meta");
+    expect(text("old.acl.txt")).toBe("taken");
+    expect(text("old.acl-from-old-pod.txt")).toBe("acl");
+    expect(text("rules.acl.txt")).toBe("encoded");
+    expect(text("Work.ACR-from-old-pod/x.meta.txt")).toBe("inside");
+    expect(await may(target, "backup.meta.txt", FRIEND)).toEqual(["read"]);
+    expect(await may(target, "old.acl-from-old-pod.txt", FRIEND)).toEqual([]);
+  });
+
+  it("are found again by the next plan, and links lead to them", async () => {
+    const { source, target, run, sides } = await journey(
+      {},
+      { "backup.meta": "meta", "list.ttl": "" },
+    );
+    source.store(`${ROOT}list.ttl`, `<#a> <urn:p> <${ROOT}backup.meta>.`, "text/turtle");
+    await run();
+    target.data.delete(`${target.root}list.ttl`);
+    target.access.delete(`${target.root}list.ttl.acl`);
+    const plan = await planMigration({ ...sides, rewriteIris: true });
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result.copied).toEqual([`${target.root}list.ttl`]);
+    expect(new TextDecoder().decode(target.data.get(`${target.root}list.ttl`)?.bytes)).toContain(
+      `<${target.root}backup.meta.txt>`,
+    );
+  });
+
+  it("keep their names on another pod of the same kind", async () => {
+    const { sides } = await journey({}, { "backup.meta": "meta" });
+    const target = new FakePod("https://storage.example/other/", "acp", undefined, "ess");
+    await target.initialize(await acl(target, target.root));
+    const plan = await planMigration({ ...sides, target: target.side() });
+    expect(plan.resources.at(-1)?.targetUrl).toBe(`${target.root}backup.meta`);
+  });
+
+  it("are left out where the server says they are its own", async () => {
+    const { source, sides } = await journey({}, { "a.txt": "a", "a.txt.meta": "about a" });
+    const real = source.fetch;
+    Object.assign(source, {
+      fetch: (async (input, init) => {
+        const response = await real(input, init);
+        if (String(input) !== `${ROOT}a.txt` || init?.method !== "HEAD") return response;
+        const headers = new Headers(response.headers);
+        headers.append("link", '<a.txt.meta>; rel="describedby"');
+        return new Response(null, { headers });
+      }) satisfies typeof fetch,
+    });
+    const plan = await planMigration({ ...sides, source: source.side() });
+    expect(kinds(plan)).toEqual(["metadata-skipped"]);
+    expect(plan.resources.map((item) => item.sourceUrl)).toEqual([ROOT, `${ROOT}a.txt`]);
+  });
+});
+
+describe("going on after a move that was stopped", () => {
+  const rules = { "1.txt": essDocuments.friendReads, "2.txt": essDocuments.friendReads };
+  const files = { "1.txt": "one", "2.txt": "two", "3.txt": "three" };
+  /** Stops when the last file is in, so before anything is shared. */
+  async function stopped() {
+    const { sides, plan, target } = await journey(rules, files);
+    const stop = new AbortController();
+    const first = await executeMigration(finalizePlan(plan, resolve(plan)), {
+      ...sides,
+      signal: stop.signal,
+      onProgress: ({ phase, done, total }) => {
+        if (phase === "copy" && done === total) stop.abort();
+      },
+    });
+    expect(first).toMatchObject({ cancelled: true });
+    expect(first.copied).toHaveLength(3);
+    expect(await may(target, "1.txt", FRIEND)).toEqual([]);
+    return { target, sides };
+  }
+
+  it("gives the copies that are there the sharing they had", async () => {
+    const { target, sides } = await stopped();
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result).toMatchObject({ copied: [], failed: [], verified: true });
+    expect(result.stillPrivate).toBeUndefined();
+    expect(result.skipped.filter(({ reason }) => reason === reasons.already)).toHaveLength(3);
+    for (const path of ["1.txt", "2.txt"])
+      expect(await may(target, path, FRIEND)).toEqual(["read"]);
+    expect(await may(target, "3.txt", FRIEND)).toEqual([]);
+    expect(await may(target, "1.txt")).toEqual([]);
+  });
+
+  it("changes nothing about a copy that others can open by now", async () => {
+    const { target, sides } = await stopped();
+    const url = `${target.root}1.txt`;
+    target.setAcl(
+      url,
+      await acl(target, url, {
+        grants: [
+          {
+            who: [[{ kind: "agent", webId: COLLEAGUE }]],
+            modes: new Set(["read"]),
+            except: [],
+            appliesTo: "resource",
+            source: { url, node: url },
+          },
+        ],
+        denials: [],
+      }),
+    );
+    const before = target.access.get(target.acl(url));
+    const plan = await planMigration(sides);
+    await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(target.access.get(target.acl(url))).toBe(before);
+  });
+
+  it("lists the copies whose rules can't be replaced safely", async () => {
+    const { target, sides } = await stopped();
+    const url = `${target.root}1.txt`;
+    const stored = target.access.get(target.acl(url)) as Stored;
+    target.responses.set(
+      `GET ${target.acl(url)}`,
+      () =>
+        new Response(new Uint8Array(stored.bytes), { headers: { "content-type": "text/turtle" } }),
+    );
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result).toMatchObject({ verified: true, stillPrivate: [url] });
+    expect(await may(target, "2.txt", FRIEND)).toEqual(["read"]);
+  });
+
+  it("lists folders that were made but not shared", async () => {
+    const { sides, target } = await journey(
+      {
+        "team/": `${essDocuments.friendReads} <> acp:memberAccessControl <#defaultAccessControl>.`,
+      },
+      { "team/plan.txt": "plan" },
+    );
+    target.store(`${target.root}team/`, "", "text/turtle");
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result).toMatchObject({ verified: true, stillPrivate: [`${target.root}team/`] });
+    expect(await may(target, "team/plan.txt", FRIEND)).toEqual(["read"]);
+  });
+});
+
+describe("the old account of somebody who leaves", () => {
+  const old = (plan: MigrationPlan) =>
+    plan.report.map((item) => item.kind).filter((kind) => kind.startsWith("source-owner"));
+  it("gets no access to the copies, and that is told once", async () => {
+    const { target, plan, run } = await journey(
+      { "1.txt": essDocuments.friendReads },
+      { "1.txt": "one", "2.txt": "two" },
+      { leaving: true },
+    );
+    expect(old(plan)).toEqual(["source-owner-dropped"]);
+    expect(await run()).toMatchObject({ verified: true });
+    for (const path of ["", "1.txt", "2.txt"]) expect(await may(target, path, OWNER)).toEqual([]);
+    expect(await may(target, "1.txt", FRIEND)).toEqual(["read"]);
+  });
+
+  it("keeps its access when the old pod stays in use", async () => {
+    const { target, plan, run } = await journey({}, { "1.txt": "one" });
+    expect(new Set(old(plan))).toEqual(new Set(["source-owner-kept"]));
+    await run();
+    expect(await may(target, "1.txt", OWNER)).toContain("read");
+  });
+});
+
 it("access rules are never content, even where a server lists them", () => {
   expect(isMovableName(ROOT, `${ROOT}a.txt`, true)).toBe(true);
   expect(isMovableName(ROOT, `${ROOT}a.txt?ext=acr`, true)).toBe(false);
@@ -318,11 +508,16 @@ describe("a pod that runs out of room", () => {
     target.room = used + extra;
   };
 
-  it("stops at the first file that doesn't fit, and finishes what arrived", async () => {
-    const { target, run } = await journey({ "1.txt": essDocuments.friendReads }, files);
+  it("stops at the second file that doesn't fit, and finishes what arrived", async () => {
+    const { target, run } = await journey(
+      { "1.txt": essDocuments.friendReads },
+      { "0.txt": "0".repeat(100_000), ...files, "9.txt": "9".repeat(100_000) },
+    );
     await room(target, 75_000);
     const result = await run();
     expect(result.stopped).toBe("quota");
+    // One that is even bigger said nothing about the others.
+    expect(result.skipped).toContainEqual({ url: `${ROOT}0.txt`, reason: reasons.tooBig });
     expect(result.verified).toBe(false);
     expect(result.sharingLeft).toBeUndefined();
     const copied = result.copied.length;
@@ -332,7 +527,7 @@ describe("a pod that runs out of room", () => {
       { url: `${target.root}${copied + 1}.txt`, error: "The new pod is full" },
     ]);
     expect(result.skipped.filter(({ reason }) => reason === "The new pod is full")).toHaveLength(
-      4 - copied,
+      5 - copied,
     );
     // What arrived is shared as planned, and the empty file that was to be filled is gone.
     expect(await may(target, "1.txt", FRIEND)).toEqual(["read"]);
@@ -341,12 +536,88 @@ describe("a pod that runs out of room", () => {
         (path) => target.root + path,
       ),
     );
-    const refused = target.requests.findIndex(({ url, method }) => method === "DELETE" && url);
+    const refused = target.requests.findLastIndex(({ method }) => method === "DELETE");
     expect(
       target.requests
         .slice(refused)
         .filter(({ method, url }) => method === "PUT" && !url.endsWith(".acl")),
     ).toEqual([]);
+  });
+
+  it("goes on after one file that is too big, and copies everything smaller", async () => {
+    const { target, sides } = await journey(
+      { "film.bin": essDocuments.friendReads },
+      { "film.bin": "f".repeat(60_000), "film-2.bin": "g".repeat(60_000), ...files },
+    );
+    const requestAt = target.request.bind(target);
+    // As in front of solidcommunity.net: one request can't carry more than this.
+    target.request = async (url, init, identity) =>
+      init?.method === "PUT" && (await new Response(init.body).arrayBuffer()).byteLength > 50_000
+        ? new Response(null, { status: 413 })
+        : requestAt(url, init, identity);
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(result.stopped).toBeUndefined();
+    expect(result.copied).toEqual(
+      ["1", "2", "3", "4", "5"].map((name) => `${target.root}${name}.txt`),
+    );
+    expect(result.skipped.filter(({ url }) => url.endsWith(".bin"))).toEqual(
+      ["film.bin", "film-2.bin"].map((name) => ({ url: ROOT + name, reason: reasons.tooBig })),
+    );
+    // Nothing empty is left where a film was to be.
+    expect([...target.data.keys()].filter((url) => url.endsWith(".bin"))).toEqual([]);
+  });
+
+  it("goes on after a refusal that a page can't read, which very big files get", async () => {
+    const { source, target } = await journey({}, { "note.txt": "note" });
+    for (const [name, size] of [
+      ["a-film", 100_000_002],
+      ["b-film", 100_000_001],
+    ] as const) {
+      source.store(ROOT + name, new Uint8Array(size), "video/mp4");
+      source.setAcl(ROOT + name, "");
+    }
+    const { fetch } = target;
+    let refused = 0;
+    Object.assign(target, {
+      fetch: (async (input, init) => {
+        if (init?.body instanceof Uint8Array && init.body.length > 100_000_000) {
+          refused += 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return fetch(input, init);
+      }) satisfies typeof globalThis.fetch,
+    });
+    const sides = { source: source.side(), target: target.side() };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(result.copied).toEqual([`${target.root}note.txt`]);
+    expect(
+      result.skipped.filter(({ reason }) => reason === reasons.tooBig).map(({ url }) => url),
+    ).toEqual([`${ROOT}a-film`, `${ROOT}b-film`]);
+    expect(refused).toBe(1);
+  }, 60_000);
+
+  it("calls a lost connection what it is, for a file of a normal size", async () => {
+    const { target, sides } = await journey({}, { "note.txt": "note" });
+    const { fetch } = target;
+    Object.assign(target, {
+      fetch: (async (input, init) => {
+        if (init?.body instanceof Uint8Array && init.body.length)
+          throw new TypeError("Failed to fetch");
+        return fetch(input, init);
+      }) satisfies typeof globalThis.fetch,
+    });
+    const now = { ...sides, target: target.side() };
+    const plan = await planMigration(now);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), now);
+    expect(result).toMatchObject({
+      verified: false,
+      failed: [{ url: `${target.root}note.txt`, error: "Failed to fetch" }],
+    });
+    expect(result.stopped).toBeUndefined();
   });
 
   it("says which copies stay private when their sharing doesn't fit either", async () => {
@@ -363,7 +634,9 @@ describe("a pod that runs out of room", () => {
     expect(result).toMatchObject({ stopped: "quota", verified: false });
     expect(result.copied).toHaveLength(5);
     expect(result.failed).toHaveLength(1);
-    expect(result.sharingLeft).toContain(`${target.root}1.txt`);
+    // The others were never shared, so nothing is missing for them.
+    expect(result.sharingLeft?.toSorted()).toEqual([`${target.root}1.txt`, `${target.root}2.txt`]);
+    expect(result.failed[0]?.sharing).toBe(true);
     expect(await may(target, "1.txt", FRIEND)).toEqual([]);
   });
 
@@ -409,7 +682,7 @@ describe("a pod that runs out of room", () => {
       else target.denied.set(`DELETE ${url}`, 403);
     };
     const result = await run();
-    expect(result.stopped).toBe("quota");
+    expect(result.skipped).toContainEqual({ url: `${ROOT}a.txt`, reason: reasons.tooBig });
     expect(target.data.has(url)).toBe(true);
     expect(result.log.some(({ message }) => message.startsWith("An empty item stays"))).toBe(
       why === "refusal",

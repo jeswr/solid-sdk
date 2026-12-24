@@ -33,6 +33,7 @@ import type { FoundRegistration, TypeIndexOptions, TypeSource } from "./types.js
 
 // Hoisted (not inline) for bundler-lexer safety; no `g`/`y` flag, so no shared `lastIndex` state.
 const STRONG_ETAG_PATTERN = /^"[\x21\x23-\x7E\x80-\xFF]*"$/;
+const EVERYONE_READS_PATTERN = /public="[^"]*\bread\b/i;
 const MAX_DOCUMENTS = 64;
 const MAX_RESULTS = 10_000;
 
@@ -106,7 +107,11 @@ function rawCount(subject: Resource, predicate: string): number {
 export function solidIndex(
   storage: StorageClient,
   profile: string,
-  ownerOnlyInside?: TypeIndexOptions["ownerOnlyInside"],
+  {
+    ownerOnlyInside,
+    fetch: signedIn,
+    publicFetch,
+  }: Pick<TypeIndexOptions, "ownerOnlyInside" | "fetch" | "publicFetch"> = {},
 ) {
   const normalized = requireScoped(storage, profile);
   const profileUrl = documentUrl(normalized);
@@ -251,6 +256,28 @@ export function solidIndex(
     throw error("forbidden", storage.root, "PUT");
   }
 
+  /** Whether a private document that was just made, and holds nothing yet, is open to everyone. */
+  async function openToEveryone(url: string, signal: AbortSignal): Promise<boolean> {
+    const init = { method: "HEAD", redirect: "manual", signal } as const;
+    if (publicFetch) return (await publicFetch(url, { ...init, credentials: "omit" })).ok;
+    // No answer here is no evidence, as from a server that sends no such header.
+    const head = await signedIn?.(url, init).catch(() => undefined);
+    return EVERYONE_READS_PATTERN.test(head?.headers.get("wac-allow") ?? "");
+  }
+
+  /**
+   * Makes a private document without its contents. A session that signs every request sees its own
+   * access in a folder everyone can read as well, so only the document itself shows who reads it.
+   */
+  async function saveBlank(document: RdfReadResult, signal: AbortSignal): Promise<void> {
+    await save(document, true, signal, true);
+    if (!(await openToEveryone(document.url, signal))) return;
+    // Not something else that came in its place.
+    const { etag } = await storage.head(document.url, { signal, revalidate: true });
+    if (etag) await storage.delete(document.url, { ifMatch: etag, signal });
+    throw error("forbidden", document.url, "PUT");
+  }
+
   async function save(
     document: RdfReadResult,
     fresh: boolean,
@@ -316,6 +343,10 @@ export function solidIndex(
     callerSignal?: AbortSignal,
   ) {
     const signal = deadline(callerSignal);
+    /** Whether to make this private document empty first, to see who can read it. */
+    const checked = new Set<string>();
+    const unchecked = (url: string) =>
+      visibility === "private" && Boolean(publicFetch ?? signedIn) && !checked.has(url);
     for (let attempt = 0; ; attempt++) {
       throwIfAborted(callerSignal, profileUrl, remove ? "DELETE" : "PUT");
       try {
@@ -352,6 +383,15 @@ export function solidIndex(
         url ??= new URL(`settings/${visibility}TypeIndex.ttl`, storage.root).href;
         const existing = await read(url);
         if (!existing && remove) return;
+        if (!existing && unchecked(url)) {
+          const blank = emptyDocument(url);
+          markIndex(blank, visibility);
+          await saveBlank(blank, signal);
+          checked.add(url);
+          // It is there now, so the next pass fills it like any other.
+          attempt--;
+          continue;
+        }
         const document = existing ?? emptyDocument(url);
         const docSubject = resource(document, url);
         if (existing && !docSubject.iris(TYPE).includes(INDEX)) {
@@ -396,6 +436,12 @@ export function solidIndex(
         if (changed) await save(document, !existing, signal, visibility === "private");
         if (remove) return;
         if (!links(hostOwner, predicate, true).includes(url)) {
+          if (hostFresh && unchecked(host.url)) {
+            await saveBlank(host, signal);
+            checked.add(host.url);
+            attempt--;
+            continue;
+          }
           pointer(hostOwner, predicate).add(url);
           await save(host, hostFresh, signal, visibility === "private");
         }

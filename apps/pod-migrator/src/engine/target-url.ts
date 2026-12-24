@@ -52,3 +52,20 @@ export function targetUrlFor(url: string, sourceRoot: string, destination: strin
     .join("/");
   return destination + path + url.slice(document.length);
 }
+
+/** Community Solid Server keeps access rules and descriptions under these endings. */
+const RESERVED = /\.(?:acl|acr|meta)\/?$/i;
+export const isReservedName = (url: string): boolean =>
+  RESERVED.test(decodeURIComponent(new URL(url).pathname));
+
+/**
+ * Lets the shared inventory list a person's own files with such endings, which it takes for a
+ * server's own. `shown` is the name it sees, `real` the address in the pod.
+ */
+export function reservedNames() {
+  const mark = `-${crypto.randomUUID()}`;
+  return {
+    shown: (url: string) => (isReservedName(url) ? url.replace(/\/?$/, (end) => mark + end) : url),
+    real: (url: string) => url.replaceAll(mark, ""),
+  };
+}

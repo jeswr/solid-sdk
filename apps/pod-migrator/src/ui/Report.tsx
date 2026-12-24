@@ -50,7 +50,7 @@ function Affected({ urls, root }: { urls: readonly string[]; root: string }) {
 
 /** The name an item gets in the new pod when it is not the one it has in the old pod. */
 function newName({ resources }: MigrationPlan, item: Item): string | undefined {
-  if (item.resourceUrl.endsWith("/") && !item.id.endsWith(":moved")) return undefined;
+  if (item.resourceUrl.endsWith("/") && !/:(?:moved|renamed)$/.test(item.id)) return undefined;
   const found = resources.find((resource) => resource.sourceUrl === item.resourceUrl);
   return found && copyName(found.sourceUrl, found.besideUrl ?? found.targetUrl);
 }
@@ -80,7 +80,9 @@ function ItemList({
         <ul className="report-list">
           {items.slice(0, limit).map((item, index) => {
             const path = podPath(item.resourceUrl, root);
-            const renamed = item.kind === "target-exists" ? newName(plan, item) : undefined;
+            const renamed = ["target-exists", "name-conflict"].includes(item.kind)
+              ? newName(plan, item)
+              : undefined;
             return (
               <li key={item.id}>
                 <span className="report-path">{path}</span>
@@ -328,8 +330,8 @@ export function PlanReport({
             <article className="report-item">
               <strong>Some people have accounts with your old service too</strong>
               <p className="muted">
-                Their access is copied. It ends when their own accounts close, so share with their
-                new accounts when they have them.
+                Their access is copied. It ends if their own accounts close, so share with their new
+                accounts when they have them.
               </p>
               <details>
                 <summary>People ({people.length.toLocaleString()})</summary>

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-// Inrupt PodSpaces is closing, so somebody takes their pod to solidcommunity.net. Everything goes
+// Somebody leaves Inrupt PodSpaces and takes their pod to solidcommunity.net. Everything goes
 // through the screens as they would do it, against stand-ins for both services under their real
 // names (podspaces.ts, solidcommunity.ts). What arrived is checked from outside the app, as the
 // owner, a friend, somebody else with an account, and somebody with none.
@@ -128,7 +128,7 @@ const status = async (who: Person["fetch"], url: string, init?: RequestInit) =>
 
 test("someone leaving PodSpaces takes everything to solidcommunity.net", async () => {
   test.setTimeout(240_000);
-  const me = await podSpacesPerson(service, "alice", []);
+  const me = await podSpacesPerson(service, "alice", ["alice"]);
   const mine = await communityPerson(stack.fetch, "alice");
   const oldPod = await service.createPod(me.webId);
   const { pod } = mine;
@@ -152,10 +152,13 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     "public/drafts/poem.txt": ["Roses are red.\n", "text/plain"],
     "inbox/hello.txt": ["Hello Alice, this is Bob.\n", "text/plain"],
     README: ["My old pod.\n", "text/plain"],
+    // Community Solid Server keeps this ending for itself. PodSpaces does not.
+    "notes/backup.meta": ["A file of mine.\n", "text/plain"],
   };
   const renamed: Record<string, string> = {
     "inbox/hello.txt": "inbox-from-old-pod/hello.txt",
     README: "README-from-old-pod",
+    "notes/backup.meta": "notes/backup.meta.txt",
   };
   const rules: Record<string, string> = {
     "photos/garden.jpg": "public-reads",
@@ -206,6 +209,8 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
   await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
   await expect(page.getByText("inbox/ is now inbox-from-old-pod/")).toBeVisible();
   await expect(page.getByText("README is now README-from-old-pod")).toBeVisible();
+  await expect(page.getByText("notes/backup.meta is now notes/backup.meta.txt")).toBeVisible();
+  await expect(page.getByText(/stayed only in your old pod/)).toBeHidden();
   expect(errors).toEqual([]);
 
   // Everything is there, and each person can do what they could do before.
@@ -227,6 +232,10 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     expect
       .soft(got, `${path} for the friend, someone else, a stranger`)
       .toEqual(allowed[path] ?? [403, 403, 401]);
+    // The account they leave gets nothing that somebody else would not get.
+    expect
+      .soft(await status(me.fetch, url), `${path} for the old account`)
+      .toBe((allowed[path]?.[1] ?? 403) as number);
     expect.soft(await status(stranger, url, change), `${path} changed by a stranger`).toBe(401);
     expect.soft(await status(other.fetch, url, change), `${path} changed by someone`).toBe(403);
     if (!path.startsWith("house move/"))
@@ -278,8 +287,9 @@ test("a new pod that is too small says what arrived and what to do", async () =>
   const files: [string, Buffer][] = [
     ["a-letter.txt", Buffer.from("Dear Bob,\n")],
     ["b-film.bin", film],
-    ["c-song.bin", film],
-    ["d-note.txt", Buffer.from("Buy milk.\n")],
+    ["c-note.txt", Buffer.from("Buy milk.\n")],
+    ["d-song.bin", film.subarray(2_000)],
+    ["e-list.txt", Buffer.from("Eggs.\n")],
   ];
   for (const [name, body] of files)
     await service.seed(
@@ -298,7 +308,11 @@ test("a new pod that is too small says what arrived and what to do", async () =>
   // One plain reason, not a failure for every file that no longer fits.
   const reason = page.getByRole("region", { name: "The new pod is full" });
   await expect(reason).toContainText("Your old pod still has everything.");
-  await expect(reason).toContainText("b-film.bin");
+  // The film alone said nothing about the rest. The song, which is smaller, did.
+  await expect(reason).toContainText("1 file was too big.");
+  await expect(reason).toContainText("d-song.bin");
+  await expect(page.getByText("3 files stayed only in your old pod.")).toBeVisible();
+  await expect(page.getByText(/^b-film\.bin: It is too big/)).toBeVisible();
   await expect(page.getByText("The copies are checked", { exact: true })).toBeHidden();
   // What the result calls copied is whole, private, and nothing half-written is left behind.
   let arrived = 0;
@@ -311,6 +325,7 @@ test("a new pod that is too small says what arrived and what to do", async () =>
     expect.soft(body.equals(Buffer.from(await copy.arrayBuffer())), name).toBe(true);
     expect.soft(await status(stranger, url), name).toBe(401);
   }
+  expect(arrived).toBe(2);
   await expect(reason).toContainText(`${arrived} ${arrived === 1 ? "file" : "files"} arrived`);
   expect(service.snapshot(oldPod)).toEqual(before);
 });
@@ -353,8 +368,12 @@ test("files the new pod already has under the same names are kept or replaced as
     .all())
     await folders.check();
   await start(page, "names", false);
-  await expect(page.getByRole("heading", { name: /move/i })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("heading", { name: "Copied, except 2 files" })).toBeVisible({
+    timeout: 90_000,
+  });
   await picture(page, "names-7-result");
+  await expect(page.getByText("2 files stayed only in your old pod.")).toBeVisible();
+  await expect(page.getByText(/^public\/hello\.txt: /)).toBeVisible();
   const body = async (path: string) => (await mine.fetch(mine.pod + path)).text();
   await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
   expect.soft(await body("notes/list.txt")).toBe("Old notes/list.txt");

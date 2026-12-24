@@ -33,6 +33,8 @@ import {
   NextSteps,
   OldLinks,
   PodFull,
+  StillPrivate,
+  TooBig,
 } from "./ui/AfterMove.js";
 import { ConnectionCard } from "./ui/ConnectionCard.js";
 import { files, inside, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/leaving.js";
@@ -104,7 +106,9 @@ function readPreviousRun(): RunReport | null {
         !result.skipped.every(
           (entry) => typeof entry?.url === "string" && typeof entry.reason === "string",
         ) ||
-        !(result.oldLinks === undefined || Array.isArray(result.oldLinks)) ||
+        ![result.oldLinks, result.stillPrivate, result.sharingLeft].every(
+          (urls) => urls === undefined || Array.isArray(urls),
+        ) ||
         !Array.isArray(result.log) ||
         !result.log.every(
           (entry) =>
@@ -195,7 +199,10 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
   )?.sourceUrl;
   const rest = result.skipped.filter(({ url }) => url !== stoppedAt && !url.endsWith("/"));
   const there = new Set(result.copied);
+  const halted = plan?.resources?.find(({ sourceUrl }) => sourceUrl === stoppedAt);
   return {
+    /** One when the run stopped at a file, which then did not arrive. */
+    unfinished: Number(halted?.kind === "resource" && !there.has(halted.targetUrl)),
     /** Copies that could not keep their name, so that they can be found. */
     renamed: (plan?.resources ?? []).filter(
       ({ kind, sourceUrl, targetUrl }, index) =>
@@ -206,31 +213,47 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
           : there.has(targetUrl)),
     ),
     failed: failed && podPath(podPath(failed, target.root), plan?.resources?.[0]?.sourceUrl ?? ""),
+    tooBig: rest.filter(({ reason }) => reason === reasons.tooBig),
     notTried: rest.filter(({ reason }) => RAN_OUT.includes(reason)),
     already: rest.filter(({ reason }) => reason === reasons.already),
     leftOut: result.skipped.filter(
       ({ url, reason }) =>
         reason === reasons.name ||
-        (!url.endsWith("/") && reason !== reasons.already && !RAN_OUT.includes(reason)),
+        (!url.endsWith("/") &&
+          reason !== reasons.already &&
+          reason !== reasons.tooBig &&
+          !RAN_OUT.includes(reason)),
     ),
   };
 }
 
-function resultTitle(result: MigrationResult | null): string {
-  if (!result) return "The move was interrupted";
+function resultTitle(
+  result: MigrationResult | null,
+  after: ReturnType<typeof outcome> | null,
+): string {
+  if (!result || !after) return "The move was interrupted";
   if (result.cancelled) return "You stopped the move";
   if (result.stopped === "quota") return "Your new pod is full";
   if (result.failed.length) return "The move stopped before the end";
-  return result.copied.length ? "Your move is finished" : "No files were copied";
+  const behind = after.leftOut.length + after.tooBig.length;
+  if (result.copied.length)
+    return behind ? `Copied, except ${files(behind)}` : "Your move is finished";
+  return after.already.length && !behind
+    ? "Everything is in your new pod already"
+    : "No files were copied";
 }
 
 function ResultView({ report }: { report: RunReport }) {
   const { result, source } = report;
   const after = result && outcome(report, result);
+  const behind = after
+    ? after.leftOut.length + after.tooBig.length + after.notTried.length + after.unfinished
+    : 0;
+  const inPlace = Boolean(result && after && result.copied.length + after.already.length);
   const were = (count: number) => `${files(count)} ${count === 1 ? "was" : "were"}`;
   return (
     <div className="result-view">
-      <h2>{resultTitle(result)}</h2>
+      <h2>{resultTitle(result, after)}</h2>
       {!result || !after ? (
         <p>
           The last step may still have been done, so some files may be in the new pod already. Your
@@ -247,13 +270,21 @@ function ResultView({ report }: { report: RunReport }) {
         </p>
       ) : (
         <p>
-          {result.copied.length
+          {inPlace
             ? "Your old pod still has everything. Here is what is in the new one."
-            : "Everything was left out by your choices, or it was in the new pod already. Do not delete the old pod before you have checked."}
+            : "Everything was left out, so your files are in the old pod only. Do not delete the old pod."}
         </p>
       )}
       {result && after && (
         <>
+          {behind > 0 && (
+            <section className="notice error" aria-label="What stayed behind">
+              <p>
+                <strong>{files(behind)} stayed only in your old pod.</strong> The list is below.
+                Keep your old pod until you have everything you need.
+              </p>
+            </section>
+          )}
           {after.failed && result.stopped !== "quota" && (
             <section className="notice error" aria-label="What stopped the move">
               <p>
@@ -277,6 +308,7 @@ function ResultView({ report }: { report: RunReport }) {
               [
                 ["Arrived", result.copied.length, true],
                 ["There already", after.already.length, false],
+                ["Did not fit", after.tooBig.length, false],
                 ["Not tried", after.notTried.length, false],
                 ["Left out", after.leftOut.length, true],
               ] as const
@@ -290,7 +322,14 @@ function ResultView({ report }: { report: RunReport }) {
               ))}
           </dl>
           {result.stopped === "quota" && (
-            <PodFull result={result} notTried={after.notTried.length} />
+            <PodFull
+              result={result}
+              notTried={after.notTried.length}
+              tooBig={after.tooBig.length}
+            />
+          )}
+          {result.stopped !== "quota" && after.tooBig.length > 0 && (
+            <TooBig count={after.tooBig.length} />
           )}
           {!(result.stopped === "quota" && result.failed.length === 1) && (
             <p className={`notice ${result.verified ? "success" : "error"}`}>
@@ -303,7 +342,7 @@ function ResultView({ report }: { report: RunReport }) {
                 : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
             </p>
           )}
-          {report.leaving && result.verified && result.copied.length > 0 && (
+          {report.leaving && result.verified && inPlace && (
             <NextSteps
               oldWebId={report.source.webId}
               newWebId={report.target.webId}
@@ -327,8 +366,17 @@ function ResultView({ report }: { report: RunReport }) {
               )}
             </details>
           )}
+          {result.stillPrivate && (
+            <StillPrivate urls={result.stillPrivate} root={report.target.root} />
+          )}
           {result.oldLinks && <OldLinks urls={result.oldLinks} />}
-          <FileList title="Files that were left out" entries={after.leftOut} root={source.root} />
+          <FileList
+            open
+            title="Files that were left out"
+            entries={after.leftOut}
+            root={source.root}
+          />
+          <FileList open title="Files that did not fit" entries={after.tooBig} root={source.root} />
           <FileList title="Files that were not tried" entries={after.notTried} root={source.root} />
         </>
       )}
@@ -361,14 +409,16 @@ function FileList({
   title,
   entries,
   root,
+  open = false,
 }: {
+  open?: boolean;
   title: string;
   entries: MigrationResult["skipped"];
   root: string;
 }) {
   if (entries.length === 0) return null;
   return (
-    <details>
+    <details open={open}>
       <summary>
         {title} ({entries.length.toLocaleString()})
       </summary>
@@ -410,7 +460,7 @@ function BeforeStart({
       <p>
         <strong>{files(behind.length)} will not be copied.</strong>{" "}
         {leaving
-          ? "They stay in your old pod only, and are gone when its service closes."
+          ? "They stay in your old pod only, and are gone if its service closes."
           : "They stay in your old pod only."}
       </p>
       <details>
@@ -533,9 +583,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   );
 
   const resetChoices = useCallback((side: PodSide | null) => {
-    const closing = side !== null && onPodSpaces(side.root, side.ownerWebId);
-    setLeaving(closing);
-    setRewriteIris(closing);
+    const likely = side !== null && onPodSpaces(side.root, side.ownerWebId);
+    setLeaving(likely);
+    setRewriteIris(likely);
     setRewriteWebId(false);
     setLeftOut([]);
     setOldAccount(null);
@@ -660,6 +710,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         targetContainer: destination,
         rewriteIris,
         rewriteWebId: leaving && rewriteWebId,
+        leaving,
         signal: controller.signal,
         onProgress: (value) => {
           if (generation.current === current) setProgress(value);
@@ -736,7 +787,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     to: PodSide,
     signal: AbortSignal,
   ): Promise<AccountOutcome | undefined> {
-    if (!offer || !result.copied.length || result.cancelled) return undefined;
+    if (!offer || result.cancelled) return undefined;
     const entries = accountChoice.registrations
       ? offer.registrations.filter((entry) => arrived(reviewed, result, entry.location))
       : [];
@@ -747,7 +798,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     };
     const changeProfile = accountChoice.profile && Object.keys(profile).length > 0;
     if (!entries.length && !changeProfile) return undefined;
-    const account = { root: to.root, webId: to.ownerWebId, fetch: targetConnection.fetch };
+    const account = {
+      root: to.root,
+      webId: to.ownerWebId,
+      fetch: targetConnection.fetch,
+      publicFetch: targetConnection.publicFetch,
+    };
     const total = entries.length + Number(changeProfile);
     setSettingUp({ done: 0, total });
     const outcome: AccountOutcome = { added: [], failed: [...entries] };
@@ -1011,7 +1067,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               <section className="options-panel" aria-label="Options">
                 <OldPodChoice
                   leaving={leaving}
-                  closing={source !== null && onPodSpaces(source.root, source.ownerWebId)}
+                  suggested={source !== null && onPodSpaces(source.root, source.ownerWebId)}
                   onChange={(next) => {
                     invalidateOptions();
                     setLeaving(next);
@@ -1055,6 +1111,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       Links that lead to the old pod will lead to the same thing in the new pod.
                       This covers linked data, the format Solid apps use. Other files, such as
                       photos, PDFs and web pages, and signed files are copied exactly as they are.
+                      Where a link changes, comments that a file’s author typed between the data are
+                      lost.
                     </small>
                   </span>
                 </label>
