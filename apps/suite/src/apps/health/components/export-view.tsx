@@ -4,6 +4,7 @@
 import { Button, Input } from "@jeswr/suite-ui";
 import { FileJson, LockKeyhole } from "lucide-react";
 import { useId, useMemo, useState } from "react";
+import { presetStart } from "../lib/data/appointment";
 import {
   civilToday,
   EARLIEST_EXPORT_DATE,
@@ -14,21 +15,17 @@ import {
 } from "../lib/data/export";
 import { FhirExportError } from "../lib/fhir";
 import { useHealth } from "../state/health-context";
+import { AppointmentSummary } from "./appointment-summary";
 
-function yearBefore(today: string) {
-  const date = new Date(`${today}T00:00:00Z`);
-  date.setUTCFullYear(date.getUTCFullYear() - 1);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10);
-}
 const RANGE_ERROR = "range";
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const plural = (count: number, noun: string, many = `${noun}s`) =>
+  `${count} ${count === 1 ? noun : many}`;
 
 export function ExportView() {
   const { store, clock, pending } = useHealth();
   const zone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   const today = civilToday(clock, zone);
-  const [from, setFrom] = useState(() => yearBefore(today));
+  const [from, setFrom] = useState(() => presetStart("1y", today));
   const [to, setTo] = useState(today);
   const [phase, setPhase] = useState<"idle" | "working" | "done" | "error">("idle");
   const [result, setResult] = useState<{ counts: ExportCounts; skipped: ExportSkips }>();
@@ -76,40 +73,42 @@ export function ExportView() {
         fail("That's too many readings for one file. Choose a shorter date range.", RANGE_ERROR);
       else if (cause instanceof FhirExportError)
         fail(
-          "Some of your health data couldn't be converted to FHIR, so no file was made. A reading, medication or condition may be missing a name or have an unusual value.",
+          "Some of your health data couldn't be converted to FHIR, so no file was made. A reading, workout, medication, condition or immunisation may be missing a name or have an unusual value.",
         );
       else fail("Couldn't export your health data. Check your connection and try again.");
     }
   };
   const skips = result
     ? [
-        result.skipped.sleep &&
-          `${plural(result.skipped.sleep, "sleep reading")} (not supported yet)`,
         result.skipped.unpairedBloodPressure &&
           `${plural(result.skipped.unpairedBloodPressure, "blood pressure reading")} without a matching systolic or diastolic value`,
         result.skipped.undatedRecords &&
-          `${plural(result.skipped.undatedRecords, "medication or condition")} without a start date`,
+          `${plural(result.skipped.undatedRecords, "medication, condition or immunisation", "medications, conditions or immunisations")} without a date`,
         result.skipped.unnamedDoses &&
           `${plural(result.skipped.unnamedDoses, "dose")} of a deleted medication`,
+        result.skipped.untimedWorkouts &&
+          `${plural(result.skipped.untimedWorkouts, "workout")} without a start and end time`,
       ].filter((value): value is string => Boolean(value))
     : [];
   return (
-    <div className="hlt-page">
+    <div className="hlt-page hlt-export">
       <header className="hlt-page-header">
         <div>
           <h1>Export</h1>
-          <p className="hlt-muted">Download a file for a doctor or another health app.</p>
+          <p className="hlt-muted">Take your records to an appointment or another health app.</p>
         </div>
       </header>
+      <AppointmentSummary />
       <section className="hlt-panel hlt-import-card hlt-export-card" aria-labelledby="hlt-fhir">
         <div className="hlt-import-icon">
           <FileJson size={24} aria-hidden="true" />
         </div>
-        <h2 id="hlt-fhir">FHIR R4 file</h2>
+        <h2 id="hlt-fhir">File for another health app</h2>
         <p className="hlt-muted">
-          Steps, heart rate, weight, blood pressure and logged doses from the dates you choose, with
-          every medication and condition. Sleep, workouts, immunisations, notes, goals and your
-          diary aren't included yet.
+          A FHIR R4 file, made for software and not for reading. It has steps, heart rate, weight,
+          blood pressure, sleep, workouts and logged doses from the dates you choose, with every
+          medication, condition and immunisation. Workout routes, notes, goals and your diary aren't
+          included.
         </p>
         <div className="hlt-export-dates">
           <div>
@@ -148,7 +147,7 @@ export function ExportView() {
               <h3>Download ready</h3>
               <dl>
                 <div>
-                  <dt>Readings</dt>
+                  <dt>Readings, sleep and workouts</dt>
                   <dd>{result.counts.observations}</dd>
                 </div>
                 <div>
@@ -162,6 +161,10 @@ export function ExportView() {
                 <div>
                   <dt>Conditions</dt>
                   <dd>{result.counts.conditions}</dd>
+                </div>
+                <div>
+                  <dt>Immunisations</dt>
+                  <dd>{result.counts.immunisations}</dd>
                 </div>
               </dl>
               {skips.length > 0 && (
@@ -185,8 +188,8 @@ export function ExportView() {
       </section>
       <p className="hlt-bottom-note">
         <LockKeyhole size={16} aria-hidden="true" />
-        The file is built on this device and saved to your downloads. Nothing is sent anywhere else.
-        It contains personal health information, so share it with care.
+        Both are made on this device. Nothing is sent anywhere else. They contain personal health
+        information, so share them with care.
       </p>
     </div>
   );
