@@ -18,7 +18,11 @@
   `undefined`. With the values an editor opened with, `update(id, patch, base)` rejects with
   `EditConflictError` (`fields`, `current`) when a field in the patch has since changed elsewhere,
   and writes nothing. `createMany(contacts, { onProgress })` adds several as one change with one
-  reload, and resolves with the IDs `created` and what `failed` (`index`, `reason`). `delete(id)` moves the contact to the trash (below) and returns a serialized
+  reload, and resolves with the IDs `created` and what `failed` (`index`, `reason`). It writes
+  batches of 1, 1, 2, 4 … 64 (`import-batch.ts`): one journaled "import" record, the documents eight
+  at a time, then one write of the people index. A later load finishes a batch that was cut short;
+  one whose index write is refused for good is undone. `photos` (by place) are stored first, in
+  `contacts/photos/`, and `withoutPhoto` says whose wasn't. `delete(id)` moves the contact to the trash (below) and returns a serialized
   `DeleteToken` captured inside the write queue, after earlier edits settle. `undo(token)`
   restores it from the trash (or, for a token journaled before trash existed, re-creates that
   confirmed RDF and its memberships). `restore(snapshot, labelIds)` re-creates its original

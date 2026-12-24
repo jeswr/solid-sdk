@@ -34,7 +34,7 @@ export async function photoType(blob: Blob): Promise<PhotoType | undefined> {
   if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
   if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
   if (/^GIF8[79]a/.test(start)) return "image/gif";
-  return /^RIFF.{4}WEBP/s.test(start) ? "image/webp" : undefined;
+  return /^RIFF[\s\S]{4}WEBP/.test(start) ? "image/webp" : undefined;
 }
 
 /** The picture drawn again, turned the right way up, or undefined when this browser can't. */
