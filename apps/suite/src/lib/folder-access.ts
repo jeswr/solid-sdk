@@ -14,7 +14,8 @@ export type Readers = "anyone" | "signed-in" | "others";
  */
 export type Audience =
   | { state: "private" }
-  | { state: "wider"; readers: Readers }
+  /** `inside`: they can read whatever is in it too, even what has access rules of its own. */
+  | { state: "wider"; readers: Readers; inside?: true }
   | { state: "unknown"; failed?: true };
 
 /** A check that a pod never answers must not hold a save for ever. */
@@ -84,6 +85,8 @@ async function inspect(
       signal,
     });
     const audience: Audience = result.private ? { state: "private" } : readersOf(result.reasons);
+    // Under ACP the rules of a folder add to those of everything in it.
+    if (audience.state === "wider" && result.detected.model === "acp") audience.inside = true;
     if (audience.state !== "unknown") return { audience, decidedBy: result.decidedBy };
   } catch {
     // Undecided: below.
