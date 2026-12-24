@@ -461,9 +461,9 @@ export function createImportSession(
     const output = { ...doc, slug, dataset };
     let writeEtag: string | undefined;
     let result: WrittenDoc;
+    if (privacyRefused) throw await privacyRefused;
     if (!conditions && previous && alreadyWritten(url, previous.dataset, dataset)) {
       // A second pass over what this run has just stored and confirmed has nothing to send.
-      if (privacyRefused) throw await privacyRefused;
       const { category, forClass, skipRegistration } = output;
       result = { url, etag: previous.etag, category, forClass, skipRegistration };
     } else {

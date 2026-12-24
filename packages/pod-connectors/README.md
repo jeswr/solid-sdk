@@ -753,8 +753,8 @@ Apps read a document whole, and `@jeswr/solid-media-log` refuses one over 2 MiB.
 history in one document (`paged: true`, and Takeout's activity, places and fitness) therefore write
 `<slug>.ttl`, `<slug>-page-2.ttl` and so on, each about 1.5 MiB at most and up to 512. The adapter
 still reads and writes one list; `core/paged.ts` divides it. A stored record never moves to another
-page, so its address is stable, and a history stored as one long document is divided only as far as
-new records need. Each page is a document of its own, with its own checks and conditional write.
+page, so its address is stable, and a history that was already stored as one
+longer document stays there, with new records on the next page. Each page is a document of its own, with its own checks and conditional write.
 
 ## Mail (Gmail and the shared MailWriter)
 

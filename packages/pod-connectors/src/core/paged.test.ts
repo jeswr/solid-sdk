@@ -165,6 +165,14 @@ describe("a list that outgrows one document", () => {
     ).toBe(true);
   });
 
+  it("leaves the pages alone that an addition does not touch", async () => {
+    const { ctx, writes } = pod();
+    await pagedContext(ctx, SMALL).write(doc(list(messages(0, 6))));
+    writes.length = 0;
+    await pagedContext(ctx, SMALL).write(doc(list(messages(6, 7))));
+    expect(writes.map(({ slug }) => slug)).toEqual([pageSlug(SLUG, 3)]);
+  });
+
   it("costs one read, and no second page, while the list is short", async () => {
     const { ctx, mocks, documents } = pod();
     await pagedContext(ctx).write(doc(list(messages(0, 3))));

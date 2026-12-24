@@ -175,8 +175,6 @@ export function pagedContext(
     };
     let written: WrittenDoc | undefined;
     for (const [at, quads] of shares.entries()) {
-      // An addition leaves the pages it does not touch alone; a replacement speaks for them all.
-      if (at && !quads.length && doc.writeMode === "merge") continue;
       const dataset = new Store();
       for (const quad of quads)
         dataset.add(
@@ -187,6 +185,7 @@ export function pagedContext(
           ),
         );
       if (!at) for (const quad of doc.dataset) if (quad.subject.value === base) dataset.add(quad);
+      // An addition leaves the pages it does not touch alone; a replacement speaks for them all.
       if (!dataset.size && doc.writeMode === "merge") continue;
       if (shares.length > 1)
         ctx.progress({ label: "Saving to your pod…", done: at, total: shares.length });
