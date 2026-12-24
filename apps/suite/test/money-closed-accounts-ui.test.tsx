@@ -20,7 +20,11 @@ import { AccountsScreen, OverviewScreen } from "../src/apps/money/components/ove
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { closeAccount, createAccount } from "../src/apps/money/lib/data/accounts";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
-import { addTransaction, createTransfer } from "../src/apps/money/lib/data/ledger";
+import {
+  addTransaction,
+  CLOSED_ELSEWHERE,
+  createTransfer,
+} from "../src/apps/money/lib/data/ledger";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -296,4 +300,65 @@ it("asks for an account when every one is closed, and still shows the overview",
   expect(screen.getByRole("region", { name: /^Spent in/ }).textContent).toContain("£20.00");
   press("Add transaction");
   expect(await screen.findByRole("dialog", { name: "Add account" })).toBeTruthy();
+});
+
+it("says when transactions are dated after today, or after it closed", async () => {
+  await open(({ old }) => <LedgerScreen accountId={old} />, {
+    paid: [
+      ["Tea", "-20", "2026-11-03"],
+      ["Gym", "-5", "2027-01-05"],
+    ],
+  });
+  expect(screen.queryByText(/after it closed/)).toBeNull();
+  press("Rename account");
+  press("Close account");
+  const dialog = await screen.findByRole("dialog", { name: "Close Old bank" });
+  expect(
+    within(dialog).getByText(
+      "1 transaction is dated after today, so the last balance will still change.",
+    ),
+  ).toBeTruthy();
+  press("Close account", dialog);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await settled();
+  expect(
+    screen.getByText(
+      "1 transaction is dated after it closed. No current total counts it. Move it to another account, or reopen this one.",
+    ),
+  ).toBeTruthy();
+});
+
+it("says nothing of later transactions when there are none", async () => {
+  await open(({ old }) => <LedgerScreen accountId={old} />, {
+    paid: [["Tea", "-20", "2026-11-03"]],
+    closed: "2026-11-03",
+  });
+  expect(screen.queryByText(/after it closed/)).toBeNull();
+  cleanup();
+  await open(({ old }) => <LedgerScreen accountId={old} />, { paid: [["Tea", "-20"]] });
+  press("Rename account");
+  press("Close account");
+  await screen.findByRole("dialog", { name: "Close Old bank" });
+  expect(screen.queryByText(/dated after today/)).toBeNull();
+});
+
+it("lets a payment go to the account that is left when its own was closed elsewhere", async () => {
+  const { session, accounts } = await open(({ old }) => <LedgerScreen accountId={old} />);
+  press("Add transaction", screen.getByRole("banner"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(/^Amount \(GBP\)/), { target: { value: "3" } });
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Paid to" }), {
+    target: { value: "Tea" },
+  });
+  // The other device, whose change this page hasn't heard of yet.
+  await closeAccount({ ...session }, accounts.old, TODAY, TODAY);
+  press("Add transaction", dialog);
+  expect(await screen.findByText(CLOSED_ELSEWHERE)).toBeTruthy();
+  await settled();
+  expect(state.transactions).toEqual([]);
+  fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "Account" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "Main" }));
+  press("Add transaction", dialog);
+  await waitFor(() => expect(state.transactions).toHaveLength(1));
+  expect(state.transactions[0]?.account).toBe(accounts.main);
 });

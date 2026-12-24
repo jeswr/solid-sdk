@@ -191,6 +191,9 @@ export const lastRecordIn = (id: string, transactions: readonly Transaction[], t
     .filter((date) => date <= today)
     .sort()
     .at(-1);
+/** How many transactions of an account are dated after a day, also ones still to come. */
+export const datedAfter = (id: string, transactions: readonly Transaction[], date: string) =>
+  transactions.filter((row) => row.account === id && row.postingTime.slice(0, 10) > date).length;
 export const CLOSED_IN_FUTURE = "Choose today or an earlier day as the closing date.";
 export const CLOSED_TOO_EARLY =
   "This account has transactions after that day. Choose the day of the last one, or a later day.";
@@ -255,8 +258,8 @@ async function assertAccountEmpty(client: MoneyClient, id: string) {
   if (rows.some((row) => [row.account, row.debitAccount, row.creditAccount].includes(id)))
     throw new Error(ACCOUNT_IN_USE);
 }
-/** Refuses an account that an import still has rows for. */
-async function assertNoUnfinishedImport(client: MoneyClient, id: string) {
+/** The accounts that an import still has rows for. */
+export async function unfinishedImportAccounts(client: MoneyClient): Promise<Set<string>> {
   const listing = await storeOf(client).read("statements/");
   const { contains } = new Container(listing.url, listing.document.dataset, DataFactory);
   const keys = [...contains].flatMap(
@@ -271,8 +274,10 @@ async function assertNoUnfinishedImport(client: MoneyClient, id: string) {
       throw cause;
     }
   });
-  if (plans.some((plan) => plan?.status === "pending" && plan.account === id))
-    throw new Error(UNFINISHED_IMPORT_HERE);
+  return new Set(plans.flatMap((plan) => (plan?.status === "pending" ? plan.account : [])));
+}
+async function assertNoUnfinishedImport(client: MoneyClient, id: string) {
+  if ((await unfinishedImportAccounts(client)).has(id)) throw new Error(UNFINISHED_IMPORT_HERE);
 }
 /**
  * Deletes an account that nothing is recorded in. Returns what `restoreAccount` needs, or nothing

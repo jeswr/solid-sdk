@@ -32,6 +32,7 @@ import { useCreateIntent } from "@/shell/create-intent";
 import {
   type AccountSummary,
   closeAccount,
+  datedAfter,
   deleteAccount,
   isOpen,
   nameOf,
@@ -246,6 +247,8 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
   const used = money.transactions.filter((row) =>
     [row.account, row.debitAccount, row.creditAccount].includes(account.id),
   ).length;
+  /** What came in after it closed, such as from a device that hadn't heard of that. */
+  const late = account.closedOn ? datedAfter(account.id, money.transactions, account.closedOn) : 0;
   const remove = () =>
     undoable({
       // Another device may have been first; then Undo has nothing to bring back.
@@ -318,6 +321,13 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             )}
           </p>
           {!incomplete.balances && !account.closed && <BankCheck account={account} />}
+          {late > 0 && (
+            <p className="mon-hint">
+              {late === 1
+                ? "1 transaction is dated after it closed. No current total counts it. Move it to another account, or reopen this one."
+                : `${late.toLocaleString()} transactions are dated after it closed. No current total counts them. Move them to another account, or reopen this one.`}
+            </p>
+          )}
           <IncompleteNotice figures="balances" />
         </div>
         {account.closed ? (

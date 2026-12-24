@@ -16,7 +16,13 @@ import {
 import { MoneyIoError } from "../model";
 import { type MoneyClient, storeOf } from "./container";
 import { daysBetween, isTransfer } from "./figures";
-import { documentOf, isStoredTransfer, sameTransaction, saveDocument } from "./ledger";
+import {
+  assertAccountsOpen,
+  documentOf,
+  isStoredTransfer,
+  sameTransaction,
+  saveDocument,
+} from "./ledger";
 import { outcomeOf } from "./mutations";
 import { isSplit } from "./splits";
 import { findTransfer, holds, openDocuments, relink, setSides } from "./transfers";
@@ -119,6 +125,7 @@ export async function nameTransfer(
   const isDone = (document: MoneyDocument) => holds(document, side) && holds(document, added);
   if (isDone(loaded.document)) return;
   if (!isStored(loaded.document, row)) throw new MoneyIoError(412);
+  await assertAccountsOpen(client, [account]);
   setSides(loaded.document, side);
   putTransaction(loaded.document, added);
   setSides(loaded.document, added);

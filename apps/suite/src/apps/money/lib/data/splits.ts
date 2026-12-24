@@ -9,6 +9,7 @@ import {
   compareAmounts,
   type Transaction,
   type TransactionPart,
+  validateTransaction,
 } from "@jeswr/solid-money";
 import { resolveCategory } from "./categories";
 import { storedMoney } from "./reports";
@@ -29,6 +30,21 @@ export function portionsOf(row: Transaction): readonly TransactionPart[] {
     return row.parts;
   } catch {
     return whole;
+  }
+}
+
+/**
+ * The category that an app which doesn't know parts gave all of a split payment, whose parts are
+ * still right in themselves. The payment counts there until a person goes back to the parts.
+ */
+export function filedAsWhole(row: Transaction): string | undefined {
+  const { brokenParts, category, ...whole } = row;
+  if (!brokenParts || !category) return undefined;
+  try {
+    validateTransaction({ ...whole, parts: brokenParts });
+    return category;
+  } catch {
+    return undefined;
   }
 }
 

@@ -188,6 +188,18 @@ export async function loadLedger(
   const { categories } = await loadCategories(client);
   return ledgerRows(account, transactions, range, filters, categories);
 }
+/** Shown when something new would go into an account that this device still had as open. */
+export const CLOSED_ELSEWHERE =
+  "This account was closed on another device. Choose another account, or reopen it first.";
+/** Reads the accounts again before something goes into them: a closed one is in no current total. */
+export async function assertAccountsOpen(client: MoneyClient, ids: readonly string[]) {
+  const store = storeOf(client);
+  for (const id of new Set(ids)) {
+    const { document } = await store.read(documentOf(id));
+    if (document.accounts().some((row) => row.id === id && row.closed))
+      throw new Error(CLOSED_ELSEWHERE);
+  }
+}
 export async function addTransaction(
   client: MoneyClient,
   key: string,
@@ -204,6 +216,7 @@ export async function addTransaction(
     if (!sameTransaction(persisted, row)) throw new MoneyIoError(412);
     return persisted;
   }
+  await assertAccountsOpen(client, [value.account]);
   const shard = await store.read(`transactions/${monthKey(value.postingTime)}.ttl`);
   if (shard.document.transactions().some((existing) => existing.id === row.id))
     throw new Error("This transaction already exists");
@@ -262,6 +275,8 @@ export async function updateTransaction(
   // Check the stored source before any write: a move copies the listed snapshot to another
   // shard, where nothing would refuse it, and then deletes every quad of the source.
   if (current) assertStoredWritable(source.document, current.id);
+  if (current && current.account !== value.account)
+    await assertAccountsOpen(client, [value.account]);
   const moving = monthKey(original.postingTime) !== monthKey(value.postingTime);
   const moved = {
     ...value,
@@ -734,6 +749,7 @@ export async function createTransfer(
       throw new MoneyIoError(412);
     return persisted;
   }
+  await assertAccountsOpen(client, [from.id, to.id]);
   return store.transfer(
     key,
     from.id,

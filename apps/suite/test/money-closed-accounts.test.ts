@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { closeAccount as markClosed, type Transaction, V } from "@jeswr/solid-money";
 import { describe, expect, it } from "vitest";
 import {
   type AccountSummary,
@@ -6,6 +7,7 @@ import {
   CLOSED_TOO_EARLY,
   closeAccount,
   createAccount,
+  datedAfter,
   inOpenAccounts,
   isOpen,
   lastRecordIn,
@@ -15,12 +17,25 @@ import {
   reopenAccount,
   UNFINISHED_IMPORT_HERE,
 } from "../src/apps/money/lib/data/accounts";
-import type { MoneyClient } from "../src/apps/money/lib/data/container";
+import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
 import { safeToSpend, worthHistory } from "../src/apps/money/lib/data/figures";
-import { commitImport, previewImport, suggestMapping } from "../src/apps/money/lib/data/import";
-import { addTransaction, allTransactions } from "../src/apps/money/lib/data/ledger";
+import {
+  commitImport,
+  importStatus,
+  previewImport,
+  suggestMapping,
+} from "../src/apps/money/lib/data/import";
+import {
+  addTransaction,
+  allTransactions,
+  CLOSED_ELSEWHERE,
+  createTransfer,
+  updateTransaction,
+} from "../src/apps/money/lib/data/ledger";
 import { overview } from "../src/apps/money/lib/data/overview";
 import { buildReport } from "../src/apps/money/lib/data/reports";
+import { type TransferEdit, updateTransfer } from "../src/apps/money/lib/data/transfers";
+import { nameTransfer } from "../src/apps/money/lib/data/unnamed-transfers";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { must } from "./money/helpers";
 
@@ -186,5 +201,149 @@ describe("the figures once an account is closed", () => {
     expect(totals(emptied).left).toEqual([]);
     const both = own.map((row) => ({ ...row, closed: true as const, closedOn: "2026-12-10" }));
     expect(worthHistory(both, rows, "GBP", TODAY).left).toHaveLength(2);
+  });
+});
+
+// Another device had closed the account while this one still offered it. What was saved there left
+// every current total without a word.
+describe("an account that was closed on another device", () => {
+  async function closedElsewhere() {
+    const made = await setup();
+    const { client, old, main, find } = made;
+    // As this device last saw them.
+    const seen = { old: await find(old.id), main: await find(main.id) };
+    const row = async (key: string) =>
+      must((await allTransactions(client)).find(({ id }) => id.endsWith(`#${key}`)));
+    return { ...made, seen, row, close: () => closeAccount(client, old.id, "2026-12-10", TODAY) };
+  }
+
+  it("takes no payment, unless it was saved there before", async () => {
+    const { client, old, add, close } = await closedElsewhere();
+    await add("before", old.id, "-1", "2026-12-01");
+    await close();
+    const rows = await allTransactions(client);
+    await expect(add("after", old.id, "-1", "2026-12-20")).rejects.toThrow(CLOSED_ELSEWHERE);
+    // Only the answer to the first try was lost.
+    await add("before", old.id, "-1", "2026-12-01");
+    expect(await allTransactions(client)).toEqual(rows);
+  });
+
+  it("takes no transfer, either way", async () => {
+    const { client, seen, close } = await closedElsewhere();
+    const move = (key: string, back = false) =>
+      createTransfer(
+        client,
+        key,
+        back ? seen.old : seen.main,
+        back ? seen.main : seen.old,
+        "2026-12-09",
+        "300",
+      );
+    await move("before");
+    await close();
+    const rows = await allTransactions(client);
+    await expect(move("in")).rejects.toThrow(CLOSED_ELSEWHERE);
+    await expect(move("out", true)).rejects.toThrow(CLOSED_ELSEWHERE);
+    await move("before");
+    expect(await allTransactions(client)).toEqual(rows);
+  });
+
+  it("isn't moved into, while what it has can still be put right and moved out", async () => {
+    const { client, old, main, row, close } = await closedElsewhere();
+    await close();
+    const rent = await row("rent");
+    for (const postingTime of [rent.postingTime, "2026-10-05"])
+      await expect(
+        updateTransaction(client, rent, { ...rent, account: old.id, postingTime }),
+      ).rejects.toThrow(CLOSED_ELSEWHERE);
+    expect(await row("rent")).toEqual(rent);
+    const shop = await row("shop");
+    const noted = await updateTransaction(client, shop, { ...shop, description: "shop\nnote" });
+    await updateTransaction(client, noted, { ...noted, account: main.id });
+    expect((await row("shop")).account).toBe(main.id);
+  });
+
+  it("isn't put on a transfer that hadn't got it", async () => {
+    const { client, seen, close } = await closedElsewhere();
+    const third = await createAccount(client, "third", {
+      name: "third",
+      type: "current",
+      currency: "GBP",
+      openingBalance: "0",
+      date: "2026-09-01",
+    });
+    const pair = async (key: string, from: AccountSummary, to: AccountSummary) => {
+      const [debit, credit] = await createTransfer(client, key, from, to, "2026-12-02", "10");
+      return [must(debit), must(credit)] as const;
+    };
+    const other = { ...seen.main, id: third.id };
+    const own = await pair("own", seen.main, seen.old);
+    const without = await pair("without", seen.main, other);
+    const given = await pair("given", seen.main, other);
+    const edit: TransferEdit = {
+      from: seen.main,
+      to: seen.old,
+      date: "2026-12-02",
+      amount: "11",
+      note: "",
+    };
+    const tried = new Map<string, Transaction[]>();
+    const moved = await updateTransfer(client, ...given, edit, tried);
+    await close();
+    // Saved before it closed, and only the answer was lost, so trying again finishes.
+    expect(await updateTransfer(client, ...given, edit, tried)).toEqual(moved);
+    await expect(updateTransfer(client, ...without, edit)).rejects.toThrow(CLOSED_ELSEWHERE);
+    await expect(
+      updateTransfer(client, ...without, { ...edit, from: seen.old, to: other }),
+    ).rejects.toThrow(CLOSED_ELSEWHERE);
+    // One that had it already can be put right.
+    const changed = await updateTransfer(client, ...own, edit);
+    expect(changed.map(({ amount }) => amount)).toEqual(["-11", "11"]);
+  });
+
+  it("gets no other side of an old transfer added to it", async () => {
+    const { client, seen, row, close } = await closedElsewhere();
+    await close();
+    const url = (await row("rent")).id.split("#")[0] as string;
+    const store = storeOf(client);
+    const loaded = await store.read(url);
+    loaded.document.node(`${url}#rent`).types.add(V.transferClass);
+    await store.write(url, loaded.document, loaded.condition);
+    await expect(nameTransfer(client, await row("rent"), seen.old.id, "side")).rejects.toThrow(
+      CLOSED_ELSEWHERE,
+    );
+  });
+
+  it("takes no statement, but finishes one that had started", async () => {
+    const { client, state, old, close } = await closedElsewhere();
+    const text = "Date,Description,Amount\n2026-10-09,Tea,-3\n";
+    const { options } = suggestMapping(text);
+    const preview = await previewImport(client, old.id, "GBP", text, "csv", options);
+    const run = (recover = false) =>
+      commitImport(client, old.id, "GBP", text, "csv", options, preview, () => {}, recover);
+    await close();
+    const rows = await allTransactions(client);
+    await expect(run()).rejects.toThrow(CLOSED_ELSEWHERE);
+    // Nothing was kept of it either, so it can go into another account.
+    expect(await importStatus(client, text)).toBe("new");
+    expect(await allTransactions(client)).toEqual(rows);
+    await reopenAccount(client, old.id);
+    state.fail = (url, method) => method === "PUT" && url.includes("/transactions/");
+    await expect(run()).rejects.toThrow();
+    state.fail = () => false;
+    const store = storeOf(client);
+    const loaded = await store.read(old.id.split("#")[0] as string);
+    markClosed(loaded.document, old.id, "2026-12-10");
+    await store.write(loaded.url, loaded.document, loaded.condition);
+    expect((await run(true)).count).toBe(1);
+  });
+
+  it("has what is dated after a day counted, also when that is still to come", async () => {
+    const { client, old, main, add } = await closedElsewhere();
+    await add("coming", old.id, "-1", "2027-01-05");
+    const rows = await allTransactions(client);
+    expect(datedAfter(old.id, rows, "2026-10-04")).toBe(2);
+    expect(datedAfter(old.id, rows, "2026-10-05")).toBe(1);
+    expect(datedAfter(main.id, rows, "2026-12-05")).toBe(0);
   });
 });

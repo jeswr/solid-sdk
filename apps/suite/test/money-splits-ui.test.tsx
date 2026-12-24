@@ -12,6 +12,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 
+import { putBalance, putTransaction } from "@jeswr/solid-money";
 import { Toaster, toast } from "@jeswr/suite-ui";
 import { AddTransactionProvider } from "../src/apps/money/components/add-transaction";
 import { CategoriesScreen } from "../src/apps/money/components/categories";
@@ -327,6 +328,166 @@ describe("splitting a payment", () => {
   });
 });
 
+/** What an app that doesn't know parts does when it files a payment. */
+const refiled = (category: string) => async (session: PodSession) => {
+  const url = documentOf(`${storeOf(session).resolve("transactions/2026-12.ttl")}#p0`);
+  const loaded = await storeOf(session).read(url);
+  loaded.document.node(`${url}#p0`).category =
+    `${storeOf(session).resolve("categories.ttl")}#${category}`;
+  await storeOf(session).write(url, loaded.document, loaded.condition);
+};
+const save = async () => {
+  press("Save changes");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await settled();
+};
+const note = (value: string) =>
+  fireEvent.change(within(dialog()).getByLabelText("Note (optional)"), { target: { value } });
+
+describe("a split that another app filed under one category", () => {
+  // Saving a note put the parts back, and moved the money from Toys without a word.
+  it("keeps that category and its parts while only something else changes", async () => {
+    const { id } = await open([shop], undefined, refiled("Toys"));
+    expect(screen.getByText(/Another app filed all of this under Toys/)).toBeTruthy();
+    expect(screen.queryByText(/don't add up/)).toBeNull();
+    const before = stored();
+    expect(before.brokenParts).toHaveLength(2);
+    press("Categories for Shop: all of it under Toys");
+    expect(
+      within(dialog()).getByText(/^Another app filed all of this under Toys, so that is/),
+    ).toBeTruthy();
+    expect(left()).toBe("All of £55.00 is assigned");
+    note("for the party");
+    await save();
+    expect(stored()).toEqual({ ...before, description: "Shop\nfor the party" });
+    expect(stored().category).toBe(id("Toys"));
+    // Nor when the amount does.
+    press(/^Shop/);
+    fireEvent.change(within(dialog()).getByLabelText(/^Amount \(GBP\)/), {
+      target: { value: "60" },
+    });
+    await save();
+    expect(stored()).toMatchObject({ amount: "-60", category: id("Toys") });
+    expect(screen.queryByText(/Always file/)).toBeNull();
+  });
+
+  it("goes back to its parts when the person says so", async () => {
+    const { id } = await open([shop], undefined, refiled("Toys"));
+    press(/^Shop/);
+    press("Use these parts");
+    expect(within(dialog()).getByText(/^These parts will replace Toys/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(amountOf(1)));
+    await save();
+    expect(stored().category).toBeUndefined();
+    expect(stored().parts).toEqual([
+      { amount: "-40.00", category: id("Food") },
+      { amount: "-15.00", category: id("Household") },
+    ]);
+  });
+
+  it("stays under that category when it isn't split any more", async () => {
+    const { id } = await open([shop], undefined, refiled("Toys"));
+    press(/^Shop/);
+    press("Don't split");
+    expect(screen.getByRole("combobox", { name: "Category" }).textContent).toBe("Toys");
+    await save();
+    expect(stored().category).toBe(id("Toys"));
+    expect(stored().brokenParts).toBeUndefined();
+  });
+});
+
+describe("a split with a part that has no category", () => {
+  const half: Paid = { name: "Shop", amount: "-55.00", parts: [["-40.00", "Food"], ["-15.00"]] };
+  // Any edit asked for a category for each part, though Money takes such a part from other apps.
+  it("can have its note and date changed, and asks only once the split is", async () => {
+    await open([half]);
+    const { parts } = stored();
+    press(/^Shop/);
+    note("later");
+    fireEvent.change(within(dialog()).getByLabelText("Date"), { target: { value: "2026-11-20" } });
+    await save();
+    expect(stored()).toMatchObject({
+      postingTime: "2026-11-20",
+      description: "Shop\nlater",
+      parts,
+    });
+    press(/^Shop/);
+    type(1, "41");
+    press("Save changes");
+    expect(await screen.findByText("Choose a category for each part")).toBeTruthy();
+    // The keyboard goes to what is missing, not to an amount that is right.
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Category of part 2" }),
+    );
+    expect(document.activeElement?.getAttribute("aria-invalid")).toBe("true");
+    expect(amountOf(2).getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("is asked for when the whole payment has another amount or direction", async () => {
+    await open([half]);
+    press(/^Shop/);
+    fireEvent.change(within(dialog()).getByLabelText(/^Amount \(GBP\)/), {
+      target: { value: "60" },
+    });
+    press("Save changes");
+    expect(await screen.findByText("Choose a category for each part")).toBeTruthy();
+    fireEvent.change(within(dialog()).getByLabelText(/^Amount \(GBP\)/), {
+      target: { value: "55.00" },
+    });
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Received" }));
+    press("Save changes");
+    expect(await screen.findByText("Choose a category for each part")).toBeTruthy();
+  });
+});
+
+describe("a payment in a currency Money doesn't know", () => {
+  const inMarks = (parts?: Paid["parts"]) => async (session: PodSession) => {
+    const store = storeOf(session);
+    const url = store.resolve("transactions/2026-12.ttl");
+    const loaded = await store.read(url);
+    const category = `${store.resolve("categories.ttl")}#Food`;
+    const account = await store.read(store.resolve("accounts/main.ttl"));
+    const [opening] = account.document.balances();
+    putBalance(account.document, { ...must(opening), currency: "DEM" });
+    await store.write(account.url, account.document, account.condition);
+    putTransaction(loaded.document, {
+      id: `${url}#old`,
+      account: `${store.resolve("accounts/main.ttl")}#account`,
+      postingTime: TODAY,
+      description: "Kiosk",
+      amount: "-55.00",
+      currency: "DEM",
+      ...(parts ? { parts: parts.map(([amount]) => ({ amount, category })) } : {}),
+    });
+    await store.write(url, loaded.document, loaded.condition);
+  };
+  // Reading the amount threw while the form was drawn, which took the whole page down.
+  it("opens, offers no split, and says why it can't be saved", async () => {
+    await open([], undefined, inMarks());
+    press(/^Kiosk/);
+    expect(within(dialog()).getByLabelText<HTMLInputElement>("Amount (DEM)").value).toBe("55.00");
+    expect(screen.queryByRole("button", { name: "Split between categories" })).toBeNull();
+    note("old");
+    press("Save changes");
+    expect(
+      await screen.findByText(
+        "Money doesn't know the currency DEM, so it can't save amounts in it.",
+      ),
+    ).toBeTruthy();
+    expect(stored("Kiosk").description).toBe("Kiosk");
+  });
+
+  it("shows no parts to change when it is split", async () => {
+    await open([], undefined, inMarks([["-40"], ["-15"]]));
+    press(/^Kiosk/);
+    expect(
+      within(dialog()).getByText(/^This payment is split, but Money doesn't know/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Category" })).toBeNull();
+    expect(screen.queryByLabelText("Amount of part 1")).toBeNull();
+  });
+});
+
 describe("split payments among others", () => {
   it("are listed under each of their categories, which adds up only their part", async () => {
     navigation.query = "category=";
@@ -389,6 +550,11 @@ describe("reading the parts", () => {
     });
     expect(message(["4"], [""])).toEqual({ message: "Enter an amount for each part", line: 1 });
     expect(message(["10"], [undefined])?.message).toMatch(/^Nothing is left for the last part/);
+    expect(message(["4"], ["6", ""])).toEqual({
+      message: "Choose a category for each part",
+      line: 1,
+      field: "category",
+    });
     expect(message(["4"], ["6"])).toBeUndefined();
     expect(readSplit(newLines("c"), undefined, "GBP")).toMatchObject({
       shown: ["", ""],

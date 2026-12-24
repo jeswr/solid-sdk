@@ -24,6 +24,7 @@ import { readNumber, whichNumber } from "@/lib/amounts";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { accountTypes, createAccount } from "../lib/data/accounts";
 import { resolveCategory } from "../lib/data/categories";
+import { supportedCurrency } from "../lib/data/reports";
 import { minorUnits } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, type CategoryLook, categoryLook } from "./category-look";
@@ -36,8 +37,14 @@ export function MoneySelect({
   disabled = false,
   placeholder = "",
   error,
+  id: given,
+  invalid = false,
 }: {
   label: string;
+  /** For a form that moves focus to it. */
+  id?: string | undefined;
+  /** The choice has to change; the form says why. */
+  invalid?: boolean | undefined;
   /** What is wrong with the choice. The field takes focus when this appears. */
   error?: string | undefined;
   /** Shown while nothing is chosen. */
@@ -47,7 +54,8 @@ export function MoneySelect({
   options: readonly { value: string; label: string; look?: CategoryLook }[];
   disabled?: boolean | undefined;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = given ?? own;
   useEffect(() => {
     if (error) document.getElementById(id)?.focus();
   }, [error, id]);
@@ -58,6 +66,7 @@ export function MoneySelect({
         <SelectTrigger
           id={id}
           aria-label={label}
+          {...(invalid && { "aria-invalid": true })}
           {...(error && { "aria-invalid": true, "aria-describedby": `${id}-error` })}
         >
           <SelectValue placeholder={placeholder} />
@@ -85,7 +94,11 @@ export function CategorySelect({
   label = "Category",
   none = "Uncategorised",
   disabled,
+  id,
+  invalid,
 }: {
+  id?: string | undefined;
+  invalid?: boolean | undefined;
   value?: string | undefined;
   onChange: (value: string | undefined) => void;
   label?: string;
@@ -96,6 +109,8 @@ export function CategorySelect({
   const { categories } = useMoney();
   return (
     <MoneySelect
+      id={id}
+      invalid={invalid}
       label={label}
       value={resolveCategory(value, categories) ?? "none"}
       onChange={(value) => onChange(value === "none" ? undefined : value)}
@@ -186,6 +201,10 @@ export function typedAmount(
   typed: string,
   { known, anySign = false }: { known?: string | undefined; anySign?: boolean } = {},
 ): { value: string; message?: undefined } | { value?: undefined; message: string } {
+  if (!supportedCurrency(currency))
+    return {
+      message: `Money doesn't know the currency ${currency}, so it can't save amounts in it.`,
+    };
   const digits = minorUnits(currency);
   const read =
     typed === known
@@ -231,13 +250,10 @@ const accountSchema = z
   .superRefine((input, context) => {
     const problem = (path: string, message: string) =>
       context.addIssue({ code: "custom", path: [path], message });
-    let read: ReturnType<typeof typedAmount>;
-    try {
-      read = typedAmount(input.currency, input.openingBalance, { anySign: true });
-    } catch {
+    if (!supportedCurrency(input.currency))
       return problem("currency", "Money doesn't know this currency. Choose one from the list.");
-    }
-    if (read.message !== undefined) problem("openingBalance", read.message);
+    const { message } = typedAmount(input.currency, input.openingBalance, { anySign: true });
+    if (message !== undefined) problem("openingBalance", message);
   });
 export function AccountDialog({
   open,

@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { Transaction } from "@jeswr/solid-money";
+import { compareAmounts, type Transaction } from "@jeswr/solid-money";
 import { Button, Input, toast } from "@jeswr/suite-ui";
 import { Split } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -18,7 +18,8 @@ import {
   restoreRecords,
   updateTransaction,
 } from "../lib/data/ledger";
-import { withParts } from "../lib/data/splits";
+import { supportedCurrency } from "../lib/data/reports";
+import { filedAsWhole, withParts } from "../lib/data/splits";
 import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { useAlwaysFile } from "./always-file";
@@ -192,6 +193,8 @@ export function TransactionDialog({
             row.currency === transaction.currency &&
             (isOpen(row) || row.id === transaction.account),
         );
+  /** The chosen account was closed elsewhere meanwhile, so the one that is left is on offer. */
+  const stranded = !transaction && accounts.length === 1 && from?.closed;
   const describe = (name: string) => {
     setValue("description", name, { shouldValidate: Boolean(errors.description) });
     // A name used before brings its category, until the person picks one.
@@ -238,12 +241,21 @@ export function TransactionDialog({
     if (message !== undefined) return setError("amount", { message }, { shouldFocus: true });
     const signed = (value: string) => (input.kind === "out" ? `-${value}` : value);
     let parts: Transaction["parts"];
-    if (split && input.kind !== "transfer") {
+    // A split that nobody touched stays as it is stored, also with a part without a category, or
+    // filed as a whole by another app. Sound parts of another amount are worked out again.
+    const kept =
+      transaction !== undefined &&
+      split !== undefined &&
+      split === splitAsOpened.current &&
+      (filedAsWhole(transaction) !== undefined ||
+        (transaction.parts !== undefined &&
+          compareAmounts(signed(amount), transaction.amount) === 0));
+    if (split && !kept && input.kind !== "transfer") {
       const reading = readSplit(split, amount, own.currency);
       if (!reading.parts) {
         setSplitError(reading.problem?.message ?? "");
-        const line = reading.problem?.line;
-        document.getElementById(`${id}-part-${line ?? split.length - 1}`)?.focus();
+        const { line = split.length - 1, field } = reading.problem ?? {};
+        document.getElementById(`${id}-part-${line}${field ? `-${field}` : ""}`)?.focus();
         return;
       }
       parts = reading.parts.map((part) => ({ ...part, amount: signed(part.amount) }));
@@ -273,7 +285,7 @@ export function TransactionDialog({
         currency: own.currency,
       };
       const filed = <T extends Omit<Transaction, "id">>(row: T) =>
-        withParts(row as T & { id: string }, parts, input.category || undefined);
+        kept ? row : withParts(row as T & { id: string }, parts, input.category || undefined);
       saved = await money.mutate(
         () => {
           parseMoney(own.currency, amount);
@@ -295,7 +307,7 @@ export function TransactionDialog({
     if (transaction) {
       // It may be gone from the list it was opened in.
       if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);
-      if (input.category && !parts) alwaysFile(transaction, input.category);
+      if (input.category && !split) alwaysFile(transaction, input.category);
     } else {
       lastAccount.set(money.session, own.id);
       toast(
@@ -318,7 +330,9 @@ export function TransactionDialog({
   const currency = transaction?.currency ?? from?.currency;
   const whole =
     currency && typed.amount ? readAmount(currency, typed.amount, transaction).value : undefined;
-  const reading = split && currency ? readSplit(split, whole, currency) : undefined;
+  // An amount in a currency that Money doesn't know can be shown, but not worked with.
+  const exact = currency !== undefined && supportedCurrency(currency);
+  const reading = split && exact ? readSplit(split, whole, currency) : undefined;
   const editSplit = (lines: SplitLine[] | undefined) => {
     setSplitError("");
     setSplit(lines);
@@ -425,8 +439,14 @@ export function TransactionDialog({
                 total={whole}
                 currency={currency}
                 stored={transaction}
+                touched={split !== splitAsOpened.current}
                 invalid={Boolean(splitError)}
               />
+            ) : split && currency ? (
+              <p className="mon-hint">
+                This payment is split, but Money doesn&apos;t know the currency {currency}, so it
+                can&apos;t change the parts.
+              </p>
             ) : (
               <div className="mon-entry-category">
                 <CategorySelect
@@ -436,7 +456,7 @@ export function TransactionDialog({
                     setValue("category", value ?? "");
                   }}
                 />
-                {currency && (
+                {exact && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -456,7 +476,7 @@ export function TransactionDialog({
           </>
         )}
         <div className="mon-two-fields">
-          {kind !== "transfer" && accounts.length > 1 && (
+          {kind !== "transfer" && (accounts.length > 1 || stranded) && (
             <MoneySelect
               label="Account"
               value={watch("account") ?? ""}

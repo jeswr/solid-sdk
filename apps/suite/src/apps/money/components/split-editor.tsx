@@ -6,7 +6,7 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { resolveCategory } from "../lib/data/categories";
 import { storedMoney } from "../lib/data/reports";
-import { leftToAssign } from "../lib/data/splits";
+import { filedAsWhole, leftToAssign } from "../lib/data/splits";
 import { formatMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { amountText, CategorySelect, typedAmount } from "./money-forms";
@@ -54,7 +54,14 @@ export interface SplitReading {
   /** The parts, once they add up and each has a category. */
   readonly parts?: TransactionPart[] | undefined;
   /** What has to be put right first, and on which line. */
-  readonly problem?: { readonly message: string; readonly line?: number | undefined } | undefined;
+  readonly problem?:
+    | {
+        readonly message: string;
+        readonly line?: number | undefined;
+        /** Set when it is the category of that line, and not its amount. */
+        readonly field?: "category" | undefined;
+      }
+    | undefined;
 }
 /** Reads the lines against the payment's amount, which is positive, or not known yet. */
 export function readSplit(
@@ -84,15 +91,17 @@ export function readSplit(
         values.flatMap((value, line) => (value && lines[line]?.category ? value : [])),
       );
   const wrong = read.findIndex((line) => line?.message !== undefined);
-  const problem = () => {
+  const problem = (): SplitReading["problem"] => {
     if (over) return { message: `The parts are ${amountText(unsigned(rest), currency)} too much` };
     if (wrong >= 0) return { message: read[wrong]?.message as string, line: wrong };
     const empty = values.indexOf(undefined);
     if (empty >= 0)
       return { message: "Nothing is left for the last part. Remove it, or change the others." };
-    if (values.every((_, line) => lines[line]?.category) && compareAmounts(left, "0") > 0)
+    const unfiled = lines.findIndex((line) => !line.category);
+    if (unfiled >= 0)
+      return { message: "Choose a category for each part", line: unfiled, field: "category" };
+    if (compareAmounts(left, "0") > 0)
       return { message: `${amountText(plain(currency, left), currency)} is still left to assign` };
-    if (compareAmounts(left, "0") > 0) return { message: "Choose a category for each part" };
     return undefined;
   };
   const found = problem();
@@ -117,6 +126,7 @@ export function SplitEditor({
   total,
   currency,
   stored,
+  touched,
   invalid,
 }: {
   id: string;
@@ -130,6 +140,8 @@ export function SplitEditor({
   currency: string;
   /** The payment as it was opened. */
   stored?: Transaction | undefined;
+  /** Whether the person changed the split; otherwise saving leaves it as it is stored. */
+  touched: boolean;
   /** Whether saving was tried and refused. */
   invalid: boolean;
 }) {
@@ -163,23 +175,48 @@ export function SplitEditor({
       { key: crypto.randomUUID(), category: "" },
     ]);
   };
+  const label = (category: string | undefined) =>
+    categories.find((row) => row.id === category)?.label ?? "Uncategorised";
+  const whole = stored && filedAsWhole(stored);
   const over = left?.startsWith("-");
   const done = left !== undefined && compareAmounts(left, "0") === 0;
   return (
     <fieldset className="mon-parts">
       <legend>Split between categories</legend>
-      {stored?.brokenParts && (
+      {whole && !touched && (
+        <div>
+          <p className="mon-hint">
+            Another app filed all of this under {label(whole)}, so that is where it counts.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              next.current = 0;
+              onChange([...lines]);
+            }}
+          >
+            Use these parts
+          </Button>
+        </div>
+      )}
+      {whole && touched && (
+        <p className="mon-hint">These parts will replace {label(whole)} when you save.</p>
+      )}
+      {stored?.brokenParts && !whole && (
         <p className="mon-hint">
           The parts saved for this payment don&apos;t add up to it, so all of{" "}
-          {amountText(unsigned(stored.amount), stored.currency)} counts as{" "}
-          {categories.find((row) => row.id === stored.category)?.label ?? "Uncategorised"}. Put them
-          right, or stop splitting it.
+          {amountText(unsigned(stored.amount), stored.currency)} counts as {label(stored.category)}.
+          Put them right, or stop splitting it.
         </p>
       )}
       <ul>
         {lines.map((line, index) => (
           <li key={line.key}>
             <CategorySelect
+              id={`${id}-part-${index}-category`}
+              invalid={invalid && problem?.line === index && problem.field === "category"}
               label={`Category of part ${index + 1}`}
               none="Choose a category"
               value={line.category}
@@ -189,7 +226,7 @@ export function SplitEditor({
               id={`${id}-part-${index}`}
               aria-label={`Amount of part ${index + 1}`}
               aria-describedby={`${id}-left`}
-              aria-invalid={invalid && problem?.line === index}
+              aria-invalid={invalid && problem?.line === index && !problem.field}
               inputMode="decimal"
               autoComplete="off"
               placeholder="0.00"
@@ -234,7 +271,14 @@ export function SplitEditor({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => onWhole(resolveCategory(lines[0]?.category, categories) ?? "")}
+          onClick={() =>
+            // What it counts as already comes first; sound parts have no such category.
+            onWhole(
+              resolveCategory(stored?.brokenParts && stored.category, categories) ??
+                resolveCategory(lines[0]?.category, categories) ??
+                "",
+            )
+          }
         >
           Don&apos;t split
         </Button>

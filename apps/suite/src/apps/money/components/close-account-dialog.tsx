@@ -2,7 +2,12 @@
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
 import { useEffect, useId, useState } from "react";
-import { type AccountSummary, closingProblem, lastRecordIn } from "../lib/data/accounts";
+import {
+  type AccountSummary,
+  closingProblem,
+  datedAfter,
+  lastRecordIn,
+} from "../lib/data/accounts";
 import { useMoney } from "../state/money-context";
 import { amountText, date as dateField, Modal } from "./money-forms";
 
@@ -30,6 +35,7 @@ export function CloseAccountDialog({
     setDate(last);
     setProblem("");
   }, [open, last]);
+  const coming = datedAfter(account.id, transactions, today);
   const { currentBalance, currency } = account;
   const size = amountText(currentBalance.replace("-", ""), currency);
   return (
@@ -59,6 +65,12 @@ export function CloseAccountDialog({
             {currentBalance.startsWith("-")
               ? `This account is still ${size} below zero. What you owe leaves your net worth when you close it. If you paid it off, add that first.`
               : `This account still has ${size}. That money leaves your net worth when you close it. If you moved it to another account, add that transfer first.`}
+          </p>
+        )}
+        {coming > 0 && (
+          <p className="mon-close-warning">
+            {coming === 1 ? "1 transaction is" : `${coming.toLocaleString()} transactions are`}{" "}
+            dated after today, so the last balance will still change.
           </p>
         )}
         <label htmlFor={`${id}-date`}>

@@ -19,7 +19,7 @@ import { conditionalHeaders, importStatement, MoneyIoError } from "../model";
 import { parseMoney } from "../reports";
 import { type MoneyClient, storeOf } from "./container";
 import { titleOf } from "./figures";
-import { allTransactions, categorised, transactionKey } from "./ledger";
+import { allTransactions, assertAccountsOpen, categorised, transactionKey } from "./ledger";
 export function detectFormat(name: string, text: string): "csv" | "ofx" {
   if (/\.pdf$/i.test(name) || text.startsWith("%PDF"))
     throw new Error("PDF statements are not supported yet. Export CSV or OFX from your bank.");
@@ -237,7 +237,9 @@ export async function commitImport(
     new Error("This statement has already been imported. Open the ledger to review it.");
   if (previous?.status === "completed") throw alreadyImported();
   if (previous && !recover) throw new PendingImportError();
+  // One that had started is finished where it was, or its rows would stay half there.
   if (previous) checkImportTarget(previous, account, currency, format);
+  else await assertAccountsOpen(client, [account]);
   const plan: ImportPlan = {
     ...(previous ?? {
       account,

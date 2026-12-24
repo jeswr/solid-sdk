@@ -126,6 +126,42 @@ it("keeps counting a category as income under another name", async () => {
   expect(await income()).toEqual(["Money in", "Salary"]);
 });
 
+// The name is what sets it, and it stays when the name goes, so the person has to be told.
+it("says so when a new name makes a category income", async () => {
+  await open();
+  const rename = async (from: string, to: string) => {
+    press(`Rename ${from}: ${from}`);
+    const field = screen.getByRole("textbox", { name: `Rename ${from}` });
+    fireEvent.change(field, { target: { value: to } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByRole("treeitem", { name: new RegExp(`^${to},`) });
+    await settled();
+  };
+  await rename("Income", "Money in");
+  await rename("Salary", "Pay");
+  expect(screen.queryByText(/now counts as income/)).toBeNull();
+  await rename("Food", "Income");
+  expect(
+    await screen.findByText(
+      "“Income” now counts as income, also under another name, and its spending leaves the budget. Use Move to change that.",
+    ),
+  ).toBeTruthy();
+  await rename("Income", "Food");
+  expect(await income()).toContain("Food");
+  // As the message says.
+  press("Move Food");
+  fireEvent.click(box() as HTMLInputElement);
+  press("Move category");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await income()).toEqual(["Money in", "Pay"]);
+  toast.dismiss();
+  await waitFor(() => expect(screen.queryByText(/now counts as income/)).toBeNull());
+  // Said once that it isn't, it isn't, whatever it is called.
+  await rename("Food", "Income");
+  expect(screen.queryByText(/now counts as income/)).toBeNull();
+  expect(await income()).toEqual(["Money in", "Pay"]);
+});
+
 it("keeps income that is moved out, unless the person says otherwise", async () => {
   await open();
   press("Move Salary");

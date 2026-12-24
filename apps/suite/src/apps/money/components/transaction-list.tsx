@@ -15,7 +15,7 @@ import {
 } from "../lib/data/figures";
 import { bulkCategorise, categorised } from "../lib/data/ledger";
 import { storedMoney } from "../lib/data/reports";
-import { inCategoryOnly, isSplit, partLabels } from "../lib/data/splits";
+import { filedAsWhole, inCategoryOnly, isSplit, partLabels } from "../lib/data/splits";
 import { addMoney, formatMoney, type Money, money as zero } from "../lib/reports";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAlwaysFile } from "./always-file";
@@ -174,6 +174,8 @@ export function TransactionList({
                 const category = resolveCategory(row.category, money.categories);
                 const split = isSplit(row);
                 const parts = row.parts && partLabels(row.parts, money.categories);
+                const whole = filedAsWhole(row);
+                const filedUnder = whole && (label(whole) ?? "Uncategorised");
                 const title = transfer
                   ? showAccount
                     ? `${accountName(row.debitAccount)} to ${accountName(row.creditAccount)}`
@@ -191,7 +193,11 @@ export function TransactionList({
                     (part) =>
                       `${label(part.category) ?? "Uncategorised"} ${amountText(part.amount.replace("-", ""), row.currency)}`,
                   ),
-                  row.brokenParts ? "The parts don't add up. Open it to put them right" : "",
+                  filedUnder
+                    ? `Another app filed all of this under ${filedUnder}`
+                    : row.brokenParts
+                      ? "The parts don't add up. Open it to put them right"
+                      : "",
                   noteOf(row),
                   locked ? READ_ONLY_LABEL : "",
                   unnamed ? "Which accounts? Open it to say" : "",
@@ -240,12 +246,14 @@ export function TransactionList({
                           type="button"
                           className="mon-chip"
                           data-category
-                          data-empty={!parts || undefined}
+                          data-empty={(!parts && !filedUnder) || undefined}
                           disabled={locked}
                           aria-label={`Categories for ${title}: ${
                             parts
                               ? new Intl.ListFormat("en-GB").format(parts)
-                              : "the parts don't add up"
+                              : filedUnder
+                                ? `all of it under ${filedUnder}`
+                                : "the parts don't add up"
                           }`}
                           onClick={() => setEdit(row)}
                         >

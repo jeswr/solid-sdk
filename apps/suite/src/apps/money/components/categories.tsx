@@ -90,6 +90,18 @@ export function CategoriesScreen() {
       }),
     );
   };
+  const rename = async (id: string, label: string) => {
+    const next = money.categories.map((row) => (row.id === id ? { ...row, label } : row));
+    // The name Income states it, and it stays stated when the name goes.
+    const states =
+      !income.has(id) &&
+      withIncomeStated(money.categories, next).find((row) => row.id === id)?.income;
+    if ((await save(next)) && states)
+      toast(
+        `“${label}” now counts as income, also under another name, and its spending leaves the budget. Use Move to change that.`,
+        { duration: 8000 },
+      );
+  };
   const focus = (id: string) => {
     setFocused(id);
     tree.current?.querySelectorAll<HTMLElement>('[role="treeitem"]').forEach((node) => {
@@ -235,9 +247,7 @@ export function CategoriesScreen() {
               label={`Rename ${node.label}`}
               value={node.label}
               validate={(value) => (value.trim() ? undefined : "Enter a category name")}
-              onCommit={(label) =>
-                void save(money.categories.map((c) => (c.id === node.id ? { ...c, label } : c)))
-              }
+              onCommit={(label) => void rename(node.id, label)}
             />
             <span>
               {income.has(node.id) ? "Income · " : ""}
