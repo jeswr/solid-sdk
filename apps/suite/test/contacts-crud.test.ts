@@ -60,7 +60,9 @@ test.each(
     await model.updateContact(book, loaded, loaded.data);
     loaded = await model.loadContact(ALICE);
     // The account isn't one of the websites too.
-    const websites = edit.websites?.filter((website) => !("webId" in edit) || website !== edit.webId);
+    const websites = edit.websites?.filter(
+      (website) => !("webId" in edit) || website !== edit.webId,
+    );
     expect(loaded.data).toEqual({ ...edit, websites });
     const { namedNode } = DataFactory;
     const vcard = "http://www.w3.org/2006/vcard/ns#";
