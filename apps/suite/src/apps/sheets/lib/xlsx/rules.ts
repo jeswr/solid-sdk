@@ -67,13 +67,17 @@ const PERIODS = [
   "nextWeek",
 ];
 
-function threshold(element: Element): Threshold {
+/** Undefined for a limit that can't be read; the rule is then left out rather than broken. */
+function threshold(element: Element): Threshold | undefined {
   const type = element.getAttribute("type") as string;
   const value = element.getAttribute("val");
   if (type === "min" || type === "max" || value === null) return { type };
-  return type === "formula"
-    ? { type, value: `=${fromExcelFormula(value)}` }
-    : { type, value: Number(value) };
+  const number = value.trim() ? Number(value) : Number.NaN;
+  if (type !== "formula" && Number.isFinite(number)) return { type, value: number };
+  // Excel keeps a limit that is taken from a cell as a "num" with a reference in it.
+  return (type === "formula" || type === "num") && value.trim()
+    ? { type: "formula", value: `=${fromExcelFormula(value)}` }
+    : undefined;
 }
 
 /** One Excel rule in the engine's shape, or undefined for a kind it doesn't have. */
@@ -128,7 +132,12 @@ function readRule(
   if (scale) {
     const colors = children(scale, "color").map(color);
     const stops = children(scale, "cfvo").map(threshold);
-    if (stops.length < 2 || colors.length !== stops.length || colors.includes(undefined))
+    if (
+      stops.length < 2 ||
+      colors.length !== stops.length ||
+      colors.includes(undefined) ||
+      stops.includes(undefined)
+    )
       return undefined;
     return {
       type: "colorScale",

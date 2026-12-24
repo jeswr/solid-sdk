@@ -212,16 +212,39 @@ const HORIZONTAL: Record<string, number> = {
 };
 const VERTICAL: Record<string, number> = { top: 1, center: 2, justify: 2, distributed: 2 };
 
+/** Excel's indents are about as wide as three spaces; the engine keeps them as padding. */
+const INDENT = 9;
+/** The engine's own distance between a cell's edge and its text. */
+const PADDING = 2;
+
+/** Excel turns text up by 1 to 90, down by 91 to 180, and 255 puts one letter under another. */
+function readRotation(value: number): IStyleData["tr"] | undefined {
+  if (value === 255) return { a: 0, v: 1 };
+  if (!(value > 0 && value <= 180)) return undefined;
+  return { a: value <= 90 ? -value : value - 90 };
+}
+function writeRotation(tr: IStyleData["tr"]): number {
+  if (tr?.v === 1) return 255;
+  const angle = Math.max(-90, Math.min(90, Math.round(Number(tr?.a) || 0)));
+  return angle > 0 ? 90 + angle : -angle;
+}
+
 /** Where text sits in its cell and whether it wraps. Excel's defaults are left unset. */
 function readAlignment(xf: Element): IStyleData {
   const alignment = children(xf, "alignment")[0];
   const ht = HORIZONTAL[alignment?.getAttribute("horizontal") ?? ""];
   const vt = VERTICAL[alignment?.getAttribute("vertical") ?? ""];
+  const tr = readRotation(Number(alignment?.getAttribute("textRotation")));
+  const indent = Number(alignment?.getAttribute("indent"));
   return {
     ...(ht ? { ht } : {}),
     ...(vt ? { vt } : {}),
     ...(alignment && /^(?:1|true)$/.test(alignment.getAttribute("wrapText") ?? "")
       ? { tb: 3 }
+      : {}),
+    ...(tr ? { tr } : {}),
+    ...(indent > 0 && indent <= 250
+      ? { pd: { [ht === HORIZONTAL.right ? "r" : "l"]: PADDING + indent * INDENT } }
       : {}),
   };
 }
@@ -271,6 +294,8 @@ export function copyStyle(style: IStyleData): IStyleData {
   if (style.st) copy.st = { ...style.st };
   if (style.cl) copy.cl = { ...style.cl };
   if (style.bg) copy.bg = { ...style.bg };
+  if (style.tr) copy.tr = { ...style.tr };
+  if (style.pd) copy.pd = { ...style.pd };
   if (style.bd) {
     copy.bd = {};
     for (const [, key] of SIDES) {
@@ -311,9 +336,13 @@ const HORIZONTAL_NAMES = ["", "left", "center", "right", "justify", "justify", "
 const VERTICAL_NAMES = ["", "top", "center"];
 
 function alignmentXml(style: IStyleData): string {
-  const horizontal = HORIZONTAL_NAMES[style.ht ?? 0];
+  const padding = (style.ht === HORIZONTAL.right ? style.pd?.r : style.pd?.l) ?? 0;
+  const indent = Math.min(250, Math.max(0, Math.round((padding - PADDING) / INDENT)));
+  // Excel indents only text that has a side to keep to.
+  const horizontal = HORIZONTAL_NAMES[style.ht ?? 0] || (indent ? "left" : "");
+  const rotation = writeRotation(style.tr);
   const vertical = VERTICAL_NAMES[style.vt ?? 0];
-  const attributes = `${horizontal ? ` horizontal="${horizontal}"` : ""}${vertical ? ` vertical="${vertical}"` : ""}${style.tb === 3 ? ' wrapText="1"' : ""}`;
+  const attributes = `${horizontal ? ` horizontal="${horizontal}"` : ""}${vertical ? ` vertical="${vertical}"` : ""}${rotation ? ` textRotation="${rotation}"` : ""}${style.tb === 3 ? ' wrapText="1"' : ""}${indent ? ` indent="${indent}"` : ""}`;
   return attributes && `<alignment${attributes}/>`;
 }
 const DEFAULT_FILLS = [

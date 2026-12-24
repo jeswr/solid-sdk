@@ -7,6 +7,7 @@ import type { Snapshot } from "../src/apps/sheets/lib/model/snapshot";
 import { readXlsx, writeXlsx } from "../src/apps/sheets/lib/xlsx";
 import { drawingXml } from "../src/apps/sheets/lib/xlsx/charts";
 import { MAIN, REL } from "../src/apps/sheets/lib/xlsx/common";
+import { MAX_NAMES } from "../src/apps/sheets/lib/xlsx/extras";
 import { isDatePattern } from "../src/apps/sheets/lib/xlsx/styles";
 import { resolveTables, type Table } from "../src/apps/sheets/lib/xlsx/table-refs";
 import "./drive-ui-dom";
@@ -86,6 +87,35 @@ describe("how cells look", () => {
     looks.forEach((s, c) => {
       expect(cellAt(book, 0, c).s).toEqual(s);
     });
+  });
+
+  // A turned heading came back flat, and an indented list lost its steps.
+  it("keeps turned and indented text in both directions", () => {
+    const looks = [
+      { tr: { a: -45 } },
+      { tr: { a: 90 } },
+      { tr: { a: 0, v: 1 } },
+      { ht: 1, pd: { l: 20 } },
+      { ht: 3, pd: { r: 11 } },
+    ] as ICellData["s"][];
+    const cells = Object.fromEntries(looks.map((s, c) => [c, { v: c, t: 2, s }]));
+    const files = writeXlsx(workbook({ cellData: { 0: cells } as never }));
+    const written = strFromU8(unzipSync(files)["xl/styles.xml"] as Uint8Array);
+    for (const turn of [45, 180, 255]) expect(written).toContain(`textRotation="${turn}"`);
+    const { book } = open(files);
+    looks.forEach((s, c) => {
+      expect(cellAt(book, 0, c).s).toEqual(s);
+    });
+    // Excel indents only text that has a side to keep to.
+    const plain = partsOf(
+      workbook({ cellData: { 0: { 0: { v: 1, s: { pd: { l: 11 } } } } } as never }),
+    );
+    expect(plain["xl/styles.xml"]).toContain('horizontal="left" indent="1"');
+    const { book: strange } = open({
+      ...styles('<cellXfs><xf/><xf><alignment textRotation="181" indent="999"/></xf></cellXfs>'),
+      "xl/worksheets/data.xml": cellsXml('<c r="A1" s="1"><v>1</v></c>'),
+    });
+    expect(cellAt(strange).s).toBeUndefined();
   });
 
   it("writes only sizes and typefaces Excel can open", () => {
@@ -238,6 +268,22 @@ describe("names and tables", () => {
     ];
     expect(names(book)).toEqual(expected);
     expect(names(open(writeXlsx(book as unknown as Snapshot)).book)).toEqual(expected);
+  });
+
+  // Every name used to be counted afresh for the next, which froze the page for minutes.
+  it("reads a workbook with many names at once, and says how many it left out", () => {
+    const names = Array.from(
+      { length: MAX_NAMES + 7 },
+      (_, i) => `<definedName name="n_${i}">Data!$A$1</definedName>`,
+    );
+    const { book, leftOut } = open({
+      "xl/workbook.xml": bookXml('<sheet name="Data" r:id="r1"/>').replace(
+        "</workbook>",
+        `<definedNames>${names.join("")}</definedNames></workbook>`,
+      ),
+    });
+    expect(Object.keys(resource<object>(book, "NAME") ?? {})).toHaveLength(MAX_NAMES);
+    expect(leftOut).toEqual(["Defined names (7)"]);
   });
 
   it("writes no name that would stop Excel from opening the file", () => {
@@ -415,6 +461,29 @@ describe("links", () => {
     ]);
   });
 
+  // The lines of a linked address used to run together.
+  it("keeps the lines of a linked cell, each with the link, in both directions", () => {
+    const { book, leftOut } = linked(
+      '<hyperlink ref="A1" r:id="h"/>',
+      text("A1", "Line 1&#10;&#10;Line 2"),
+    );
+    const body = cellAt(book).p?.body;
+    expect(body?.dataStream).toBe("\u001fLine 1\u001e\r\r\u001fLine 2\u001e\r\n");
+    expect(body?.paragraphs?.map(({ startIndex }) => startIndex)).toEqual([8, 9, 18]);
+    expect(
+      body?.customRanges?.map(({ startIndex, endIndex, properties }) => [
+        body.dataStream.slice(startIndex, endIndex + 1),
+        properties?.url,
+      ]),
+    ).toEqual([
+      ["\u001fLine 1\u001e", "https://example.org/a"],
+      ["\u001fLine 2\u001e", "https://example.org/a"],
+    ]);
+    expect(leftOut).toEqual([]);
+    const files = partsOf(book as unknown as Snapshot);
+    expect(Object.values(files).join("")).toContain("Line 1&#10;&#10;Line 2");
+  });
+
   it("writes a linked cell as a link that looks like one, unless it has its own colour", () => {
     const link = (url: string, s?: ICellData["s"]): ICellData =>
       ({
@@ -545,6 +614,35 @@ describe("rules", () => {
     });
     expect(book.resources).toBeUndefined();
     expect(leftOut).toEqual(["Conditional formatting of a kind Sheets doesn't have (12)"]);
+  });
+
+  // A limit taken from a cell used to become a rule with no limit, and a broken file.
+  it("keeps a colour scale whose limit is in a cell, and counts one it can't read", () => {
+    const scale = (value: string) =>
+      rule(
+        'type="colorScale"',
+        `<colorScale><cfvo type="num" val="${value}"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale>`,
+      );
+    const { book, leftOut } = open({
+      "xl/worksheets/data.xml": sheetXml(
+        `<sheetData/>${scale("$A$1")}${scale("7")}${rule(
+          'type="colorScale"',
+          '<colorScale><cfvo type="percent" val="x"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale>',
+        )}`,
+      ),
+    });
+    const rules = resource<Record<string, { rule: { config: { value: object }[] } }[]>>(
+      book,
+      conditional,
+    )?.sheet1;
+    expect(rules?.map((item) => item.rule.config[0]?.value)).toEqual([
+      { type: "formula", value: "=$A$1" },
+      { type: "num", value: 7 },
+    ]);
+    expect(leftOut).toEqual(["Conditional formatting of a kind Sheets doesn't have (1)"]);
+    expect(partsOf(book as unknown as Snapshot)["xl/worksheets/sheet1.xml"]).toContain(
+      '<cfvo type="formula" val="$A$1"/>',
+    );
   });
 
   it("puts a format with no place in the order first", () => {
@@ -724,6 +822,33 @@ describe("charts", () => {
     });
   });
 
+  // These changed without a word.
+  it("keeps stacked columns stacked, and says what else is drawn another way", () => {
+    const stacked = spec("column", { stacked: true });
+    const files = partsOf(withCharts(stacked));
+    expect(Object.values(files).join("")).toContain('<c:grouping val="stacked"/>');
+    const again = open(writeXlsx(withCharts(stacked)));
+    expect(again.book.charts?.entries[0]?.stacked).toBe(true);
+    expect(again.leftOut).toEqual([]);
+    const plot = (kind: string, grouping: string) =>
+      chart(`<c:${kind}><c:grouping val="${grouping}"/>${series("Data!$B$2:$B$3")}</c:${kind}>`);
+    const { book, leftOut } = drawn([
+      plot("barChart", "percentStacked"),
+      plot("lineChart", "stacked"),
+      plot("doughnutChart", ""),
+    ]);
+    expect(book.charts?.entries.map(({ type, stacked }) => [type, stacked])).toEqual([
+      ["column", true],
+      ["line", undefined],
+      ["pie", undefined],
+    ]);
+    expect(leftOut).toEqual([
+      "Charts stacked to 100% now show the amounts themselves",
+      "Stacked line charts now show each line from zero",
+      "Doughnut charts are now pie charts",
+    ]);
+  });
+
   it("puts a placed chart where it was", () => {
     const place = { row: 4, column: 2, dx: 10, dy: 5, width: 300, height: 200 };
     expect(drawingXml([{ ...spec("column"), place }])).toContain(
@@ -810,6 +935,16 @@ describe("charts", () => {
     ]);
     expect(book.charts).toBeUndefined();
     expect(leftOut).toEqual(["Charts of a kind Sheets can't draw (11)"]);
+  });
+
+  // One part drawn many times made more charts than a workbook holds, and then none was shown.
+  it("keeps as many charts as a workbook holds, and counts the rest", () => {
+    const { book, leftOut } = drawn(
+      [chart(`<c:barChart>${series("Data!$B$2:$B$3")}</c:barChart>`)],
+      `<x:twoCellAnchor>${frame("c0")}</x:twoCellAnchor>`.repeat(103),
+    );
+    expect(book.charts?.entries).toHaveLength(100);
+    expect(leftOut).toEqual(["Charts beyond the first 100 (3)"]);
   });
 
   it("draws a chart from another sheet beside its data", () => {
