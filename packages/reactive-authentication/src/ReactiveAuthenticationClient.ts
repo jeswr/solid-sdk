@@ -102,6 +102,8 @@ export class ReactiveAuthenticationClient {
   readonly #maxReplayBodyBytes: number;
   /** Origins whose challenges another provider answered: pre-emptive credentials are not for them. */
   readonly #declined = new Set<string>();
+  /** Origins that refused a new token too: another is not fetched for each request to them. */
+  readonly #refused = new Set<string>();
 
   constructor(options: ReactiveAuthenticationOptions) {
     this.#providers = [...options.providers];
@@ -182,14 +184,18 @@ export class ReactiveAuthenticationClient {
     const provider = this.#providers.find((candidate) => candidate.preempts?.(plain) === true);
     if (provider === undefined || this.#declined.has(new URL(attempt.url).origin)) return undefined;
 
+    const { origin } = new URL(attempt.url);
     const providerGeneration = await provider.fence?.generation();
     let challenge: ChallengeContext | undefined;
     let nonceRetries = 0;
     let renewals = 0;
+    let refused: ChallengeContext | undefined;
     while (true) {
       await this.#assertCurrent(session);
       let upgraded: Request;
       try {
+        if (refused?.request !== undefined) await provider.invalidate?.(refused.request, refused);
+        refused = undefined;
         upgraded = await provider.upgrade(attempt.request(session.signal), challenge, {
           interactive: false,
         });
@@ -212,17 +218,22 @@ export class ReactiveAuthenticationClient {
         await discard(result);
         return undefined;
       }
-      if (result.status !== 401) return result;
+      if (result.status !== 401) {
+        this.#refused.delete(origin);
+        return result;
+      }
       challenge = { ...challengeContext(result), request: upgraded };
       await discard(result);
       if (isNonceChallenge(challenge) && nonceRetries++ < 1) continue;
       // Public data is readable without a token, so nothing later would replace one that the server
       // says it no longer accepts.
-      if (provider.invalidate !== undefined && isInvalidToken(challenge) && renewals++ < 1) {
-        await provider.invalidate(upgraded, challenge);
-        continue;
+      if (provider.renewsEarly !== true || !isInvalidToken(challenge) || this.#refused.has(origin))
+        return undefined;
+      if (renewals++ > 0) {
+        this.#refused.add(origin);
+        return undefined;
       }
-      return undefined;
+      refused = challenge;
     }
   }
 

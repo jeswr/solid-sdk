@@ -337,6 +337,7 @@ export function createAgentProviders(
     // as a stranger there, and told that it may only read. Its own storage only.
     ...(config.kind === "client-credentials" && {
       preempts: (request: Request) => established && boundary.allowsOwn(request.url),
+      renewsEarly: true,
     }),
     matches: async (request, challenge) => {
       if (
