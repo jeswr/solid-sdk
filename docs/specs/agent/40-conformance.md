@@ -505,24 +505,28 @@ claiming that.
   verifies and may decline to rely on.
 - **CF-12.** An implementation that fails a required scenario MUST NOT claim the
   configuration. There is no partial conformance.
-- **CF-12a. A claim is bound to its evidence.** A claim at level 1 or above has one
-  entry for each tuple of scenario, branch and configuration it covers. A scenario with
-  branches has an entry for each. The entry names the tuple, the trace that is its
-  evidence by digest, the identifier and digest of each reviewed expectation the trace
-  matched (CF-9), and the version of the configuration. The expectation is the Core
-  projection for a claim to Answerable Core, the expected outline with its added
-  outlines (CF-18) for the engine part, and both for a claim to Answerable Decision
-  Semantics. A digest here is SHA-256 over the JSON Canonicalization Scheme (RFC 8785)
-  form of the JSON document, written as `sha-256:` and lower-case hex. The digest of a
-  trace is taken over its expanded form, `agent-trace/0.1`: a compact trace is expanded
-  first (CF-15), so that both forms of one trace have one digest. The commit recorded in
-  every such trace (`generated.commit`) MUST be the commit the claim names. A validator
-  MUST reject a claim where an entry or one of its fields is missing, where a digest does
-  not match the trace or the expectation it is given, where the `scenario` and
-  `configuration` of a trace, or the identifier of an expectation, do not name the
-  entry's tuple, where a trace comes from another commit, or where the trace does not
-  match the expectation when the validator makes the comparison itself. A status label
-  without these is not evidence for a claim.
+- **CF-12a. A claim is bound to its evidence.** A claim at level 1 or above has one entry for
+  each tuple of scenario, branch and configuration it covers. A scenario with branches has an
+  entry for each. The entry names the tuple, the trace that is its evidence by digest, the
+  identifier and digest of each reviewed expectation the trace matched (CF-9), and the version
+  of the configuration. The expectation is the Core projection for a claim to Answerable Core,
+  the expected outline with its added outlines (CF-18) for the engine part, and both for a
+  claim to Answerable Decision Semantics. A digest here is SHA-256 over the JSON
+  Canonicalization Scheme (RFC 8785) form of the JSON document, written as `sha-256:` and
+  lower-case hex. The digest of a trace is taken over its expanded form, `agent-trace/0.1`: a
+  compact trace is expanded first (CF-15), so that both forms of one trace have one digest. The
+  commit recorded in every such trace (`generated.commit`) MUST be the commit the claim names.
+  A validator MUST reject a claim where an entry or one of its fields is missing, where a
+  digest does not match the trace or the expectation it is given, where the `scenario` and
+  `configuration` of a trace, or the identifier of an expectation, do not name the entry's
+  tuple, where a trace comes from another commit, or where the trace does not match the
+  expectation when the validator makes the comparison itself. A status label without these is
+  not evidence for a claim. A claim at level 1 or above for a configuration other than the
+  baseline MUST also name a claim for `baseline/0.1` at level 1 or above, for the same commit,
+  by the digest of the signed claim. The baseline claim MUST cover at least the same of the
+  three things in CF-10. A run that changes one layer of the baseline exercises one or a few
+  scenarios, and says nothing about the refusals that the nine required scenarios show. A
+  validator MUST reject a claim that lacks this, or whose baseline claim it rejects.
 
 ## 5. What conformance does not cover
 
@@ -605,3 +609,4 @@ recommendations (CORE-C-6, CORE-K-5).
 
 - The nine required scenarios are run under the mortgage configurations. BL-1 has the rule for a
   configuration made from the baseline for one domain.
+- Proposed: CF-12a has a claim for another configuration rest on a claim for the baseline too.
