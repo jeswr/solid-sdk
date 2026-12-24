@@ -275,10 +275,17 @@ export const regulars: Answerer = (context) => {
   if (!terms.length) return undefined;
   const { matches, category } = pick(context, terms, outgoing(context));
   if (!category || !matches.length) return undefined;
-  // What was paid in one month only is not known to be monthly.
-  const names = grouped(matches).filter(
-    ([, paid]) => !often || new Set(paid.map((entry) => dayOf(entry).slice(0, 7))).size > 1,
-  );
+  // Only what was paid again within some five weeks is known to be monthly.
+  const names = grouped(matches).filter(([, paid]) => {
+    const days = paid.map(dayOf).sort();
+    return (
+      !often ||
+      days.some((day, at) => {
+        const gap = daysBetween(days[at - 1] ?? day, day);
+        return gap > 20 && gap <= 36;
+      })
+    );
+  });
   if (!names.length || names.length > 12) return undefined;
   claims.says(/\bmy (?:monthly|regular)\b/gu);
   claims.says(/\b(?:pay(?:ing)?|have|got|list|show)\b/gu);

@@ -299,6 +299,8 @@ export const attribute: Answerer = (context) => {
     hits = having(corpus, specific).filter(({ entry }) => holds(entry));
   }
   if (labels[0] === "weather") {
+    // The journal says how it was, and not how it is there now.
+    if (!reading.past && !period) return undefined;
     // The weather of a place is in what was written there, not in what only mentions it.
     const there = corpus.entries.filter(
       (entry) =>
@@ -310,7 +312,10 @@ export const attribute: Answerer = (context) => {
       hits = there.map((entry) => ({ entry, score: 1 }));
   }
   if (!hits.length && labels[0] === "number" && subject.join() === "policy")
-    hits = having(corpus, ["insuranc"]).filter(({ entry }) => holds(entry));
+    hits = having(corpus, ["insuranc"]).filter(
+      // A National Insurance number is not a policy.
+      ({ entry }) => holds(entry) && !entry.title.has("national"),
+    );
   if (!hits.length) return undefined;
   // "Which passports run out this year?" leaves out the others.
   if (

@@ -49,6 +49,9 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const { full, period, mentions } = reading;
   if (!TASK_TALK.test(full) || (reading.kind && reading.kind.one !== "task")) return undefined;
   if (/\bwhen\b|\bwhere\b|\bwhat time\b|\bhow long\b/u.test(full)) return undefined;
+  // Books and films are finished too.
+  if (/\b(?:books|films|movies|shows|series|games) (?:have|did) (?:i|we)\b/u.test(full))
+    return undefined;
   const drop = stemmed(
     "task todo overdue due chore complet finish outstand open priority high urgent important low medium assign unfinish incomplet deadlin late list supposed job date tick clos mention",
   );
@@ -231,6 +234,8 @@ export const done: Answerer = ({ corpus, reading, claims }) => {
     /\bhow\b|\bfree\b|\bbusy\b/u.test(full)
   )
     return undefined;
+  // "Do we still need the pump?" is about having it, and only a task to get it says so.
+  const needs = STILL_TO_DO.test(full) && /\bstill need (?!to\b)/u.test(full);
   const finished = claims.says(/\b(?:done|finished|sorted|completed?)\b/gu);
   claims.says(/\b(?:still|need|yet)\b/gu);
   const terms = words(reading.text)
@@ -249,6 +254,9 @@ export const done: Answerer = ({ corpus, reading, claims }) => {
         score > 0.85 &&
         terms.some((term) => title.has(term) && !names.has(term)) &&
         (terms.length > 1 || finished || title.size === 1),
+    )
+    .filter(
+      ({ entry: { item } }) => !needs || /^(?:buy|get|order|pick up|fetch)\b/iu.test(item.title),
     )
     // "Has the map launched?" is not about the cake for the launch, in the project of that map.
     .filter(({ entry: { item, title } }) => {
