@@ -173,10 +173,13 @@ test("Whiteboard keeps a board", async ({ page }) => {
   await page.getByRole("button", { name: "Rectangle (R)", exact: true }).click();
   const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
   await expect(shapes).toHaveCount(0);
-  const canvas = (await page.locator(".wb-svg").boundingBox()) as { x: number; y: number };
-  await page.mouse.move(canvas.x + 120, canvas.y + 200);
+  const canvas = await page.locator(".wb-svg").boundingBox();
+  if (!canvas) throw new Error("The board has no canvas");
+  // The middle: the panel of styles opens over its left side.
+  const middle = canvas.x + canvas.width / 2;
+  await page.mouse.move(middle, canvas.y + 200);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + 280, canvas.y + 300, { steps: 4 });
+  await page.mouse.move(middle + 85, canvas.y + 300, { steps: 4 });
   await page.mouse.up();
   await expect(shapes).toHaveCount(1);
   await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
