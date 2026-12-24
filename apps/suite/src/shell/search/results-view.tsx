@@ -8,9 +8,9 @@ import {
   ErrorState,
   Label,
   LoadingSkeleton,
-  suiteApps,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { appRegistry } from "../lib/registry";
 import {
   defaultSearchFilters,
   filterSearchResults,
@@ -142,7 +142,7 @@ export function SearchResultsView({
           onChange={(event) => update("app", event.target.value as SearchFilters["app"])}
         >
           <option value="any">Any app</option>
-          {suiteApps.map((app) => (
+          {appRegistry.map((app) => (
             <option key={app.slug} value={app.slug}>
               {app.name}
             </option>

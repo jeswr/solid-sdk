@@ -9,6 +9,7 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { formatDay } from "@/lib/dates";
+import { inLeftOutApp } from "@/lib/left-out-apps";
 import {
   classificationForType,
   classifySubject,
@@ -420,8 +421,11 @@ export async function discoverDomainItems(
     } else queue.push({ url: documentUrl, container: false, files: false, parent: storage });
   }
 
-  /** An app's own dot file (never the profile, wherever that is kept). */
-  const hidden = (url: string) => isHidden(url, storage) && url !== (webId && resourceUrl(webId));
+  /** An app's own dot file, or an app this build leaves out (never the profile, wherever kept). */
+  const hidden = (url: string) =>
+    (isHidden(url, storage) ||
+      (url.startsWith(storage) && inLeftOutApp(url.slice(storage.length)))) &&
+    url !== (webId && resourceUrl(webId));
   const read = budget.readAhead(fetch);
   /** What the loop below will read next, as far as the queue is known. */
   function* upcoming(from: number) {

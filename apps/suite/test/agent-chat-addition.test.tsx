@@ -89,7 +89,8 @@ it("adds the task when the owner presses, once however often it is asked", async
   expect((await tasks()).some(({ title }) => title === "Buy milk")).toBe(false);
   fireEvent.click(await button("Add to Tasks"));
   const status = await screen.findByText("Added to Tasks");
-  expect(document.activeElement).toBe(status);
+  // The focus moves in an effect, just after the words appear.
+  await waitFor(() => expect(document.activeElement).toBe(status));
   expect(screen.getByRole("link", { name: "Open Tasks" }).getAttribute("href")).toBe(
     "/tasks/inbox",
   );

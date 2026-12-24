@@ -116,6 +116,7 @@ it("checks all exported pages, fixture markers and the actual byte budget", asyn
 it("bakes native target, local app origin, public URL and an https Client ID URL", () => {
   expect(nativeSettings({})).toEqual({
     target: "native",
+    without: "chat",
     predecessorOrigins: ["https://solid-suite.vercel.app"],
     appBaseUrl: "https://localhost",
     publicSuiteUrl: "https://solid-suite.vercel.app",
