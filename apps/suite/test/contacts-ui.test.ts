@@ -306,6 +306,47 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
+  it("says when only part of an import could be undone, and undoes the rest", async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    const file = view.host.querySelector('input[type="file"]') as HTMLInputElement;
+    const csv = "Name\nNew One\nNew Two\nNew Three\n";
+    Object.defineProperty(file, "files", {
+      configurable: true,
+      value: [new File([csv], "people.csv", { type: "text/csv" })],
+    });
+    await act(async () => void file.dispatchEvent(new Event("change", { bubbles: true })));
+    const page = view.host.querySelector(".con-wizard") as HTMLElement;
+    const starting = (text: string) =>
+      [...page.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text));
+    await settle(() => expect(starting("Import 3 contacts")).toBeDefined());
+    await click(starting("Import 3 contacts") as HTMLElement);
+    await settle(() => expect(page.textContent).toContain("3 contacts imported."));
+    const working = view.fetch.getMockImplementation() as typeof fetch;
+    let refused = "";
+    view.fetch.mockImplementation((input, init) => {
+      if (init?.method !== "DELETE" || !String(input).includes("/people/"))
+        return working(input, init);
+      refused ||= String(input);
+      return String(input) === refused
+        ? Promise.resolve(new Response(null, { status: 403 }))
+        : working(input, init);
+    });
+    await click(button(page, "Undo import"));
+    await settle(() =>
+      expect(page.textContent).toContain(
+        "2 contacts moved to Trash. 1 contact could not be moved yet. Try again.",
+      ),
+    );
+    view.fetch.mockImplementation(working);
+    await click(button(page, "Undo the rest"));
+    await settle(() =>
+      expect(page.textContent).toContain("Import undone. 3 contacts moved to Trash"),
+    );
+    expect(starting("Undo")).toBeUndefined();
+    await view.unmount();
+  });
+
   it("adds a contact offline, shows it waiting on this device, and saves it on reconnect", async () => {
     // AUTHORED-BY Claude Opus 5.5
     env.width = 1280;
