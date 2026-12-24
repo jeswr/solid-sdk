@@ -419,3 +419,12 @@ test("a trip is copied for other days with its packing list, and deleted without
   await page.getByRole("link", { name: "Porto again", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Porto again" })).toBeVisible();
 });
+
+// Search knew no codes and no booking without a name, so neither found anything.
+test("a booking is found by the reference on its ticket", async ({ page }) => {
+  await newYork(page);
+  await page.goto("/search?q=QW3RTY");
+  await page.getByRole("link", { name: /Flight to New York/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Trip to New York" })).toBeVisible();
+  await expect(booking(page, "Flight to New York")).toBeVisible();
+});

@@ -9,6 +9,7 @@ import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { inLeftOutApp } from "../../lib/left-out-apps";
 import { SearchIndex } from "../../lib/search";
+import { bookingTitle, isReference } from "./bookings";
 import type { PodResult } from "./pod-results";
 
 export const rdfContentType =
@@ -103,7 +104,7 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
     if (
       literal &&
       TEXT_TYPES.has(literal.datatype.value) &&
-      (isText(literal.value) || LABELS.includes(predicate.value))
+      (isText(literal.value) || LABELS.includes(predicate.value) || isReference(predicate))
     )
       texts.add(plainText(literal.value));
     if (subject.termType !== "NamedNode" || subject.value.split("#")[0] !== url) continue;
@@ -126,6 +127,10 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
       known.item.types = [...known.item.types, object.value];
   }
   const main = [`${url}#it`, `${url}#this`, url].filter((iri) => subjects.has(iri));
+  for (const iri of main) {
+    const item = subjects.get(iri)?.item;
+    if (item && !item.title) item.title = bookingTitle(iri, item.types, dataset) ?? "";
+  }
   const named = (iri: string) => !!subjects.get(iri)?.item.title;
   const chosen = main.find(named);
   const ids = chosen
