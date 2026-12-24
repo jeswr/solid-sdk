@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { NotificationSource, SuiteNotification } from "../src/shell/lib/notifications-model";
 import {
   createNotificationsController,
+  OLD_PAGES,
   SOURCE_DEADLINE_MS,
 } from "../src/shell/notifications/controller";
 import { demoNotifications } from "../src/shell/notifications/demo-source";
@@ -413,6 +414,8 @@ it("lists older items when asked, without announcing them as new (sst-8db7)", as
 });
 
 it("offers for clearing only what was read on this device, then lists again (sst-7d21)", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 10, 30) });
+  onTestFinished(() => void vi.useRealTimers());
   const storage = memory();
   let items = [news("read", 1), news("undone", 2), news("claimed", 3, true), news("unread", 4)];
   const find = vi.fn(async (isRead: (id: string) => boolean) => ({
@@ -450,4 +453,155 @@ it("offers for clearing only what was read on this device, then lists again (sst
     expect(controller.getSnapshot().items.map(({ id }) => id)).not.toContain("read"),
   );
   expect(await controller.findOld(signal)).toEqual([]);
+});
+
+describe("clearing on a device that has read nothing", () => {
+  const day = 86_400_000;
+  const aged = (id: string, days: number): SuiteNotification => ({
+    ...news(id, 1),
+    createdAt: new Date(Date.now() - days * day),
+  });
+  /** An inbox of which the tray lists `page` at first, and that can delete ids starting "old". */
+  function inbox(items: SuiteNotification[], page = 50, more = items.length > page) {
+    let shown = page;
+    let held = items;
+    const find = vi.fn(async (accepts: (id: string) => boolean) => ({
+      urls: held.map(({ id }) => id).filter((id) => id.startsWith("old") && accepts(id)),
+      truncated: false,
+    }));
+    return {
+      find,
+      id: "inbox",
+      list: vi.fn(async () => held.slice(0, shown)),
+      older: () => (more && shown < held.length ? { more: true, overflowing: false } : undefined),
+      showOlder: () => {
+        shown += page;
+      },
+      cleaner: {
+        find,
+        clear: async (urls: readonly string[]) => {
+          held = held.filter(({ id }) => !urls.includes(id));
+          return { cleared: [...urls], kept: [] };
+        },
+      },
+    };
+  }
+  const { signal } = new AbortController();
+
+  // It used to find nothing, although the tray said to clear old notifications.
+  it("finds the old ones in the list, however far down, and says which they are", async () => {
+    const source = inbox(
+      [
+        aged("new", 1),
+        aged("old-young", 80),
+        aged("old-a", 91),
+        aged("share", 95),
+        aged("old-b", 99),
+      ],
+      2,
+    );
+    const controller = createNotificationsController([
+      source,
+      { id: "local", list: async () => [aged("old-local", 200)] },
+    ]);
+    await controller.refresh();
+    const found = await controller.findOld(signal);
+    expect(found).toEqual([
+      {
+        source: "inbox",
+        urls: ["old-a", "old-b"],
+        truncated: false,
+        unread: [
+          expect.objectContaining({ id: "old-a" }),
+          expect.objectContaining({ id: "old-b" }),
+        ],
+      },
+    ]);
+    expect(await controller.clearOld(found, signal)).toEqual({ cleared: 2, kept: 0 });
+    expect(await controller.findOld(signal)).toEqual([]);
+  });
+
+  it("offers what was read here first, and says there may be more", async () => {
+    const source = inbox([aged("old-read", 100), aged("old-unread", 101)]);
+    const controller = createNotificationsController([source]);
+    await controller.refresh();
+    await controller.markRead("old-read");
+    const first = await controller.findOld(signal);
+    expect(first).toEqual([{ source: "inbox", urls: ["old-read"], truncated: true }]);
+    await controller.clearOld(first, signal);
+    expect(await controller.findOld(signal)).toMatchObject([{ urls: ["old-unread"] }]);
+  });
+
+  it("never offers one the tray doesn't list, such as a dismissed one", async () => {
+    const source = inbox([aged("old-gone", 100), aged("old-kept", 100)]);
+    source.find.mockResolvedValue({ urls: ["old-gone", "old-kept", "old-other"], truncated: true });
+    const controller = createNotificationsController([source]);
+    await controller.refresh();
+    controller.dismiss("old-gone");
+    source.find.mockResolvedValueOnce({ urls: [], truncated: true });
+    expect(await controller.findOld(signal)).toMatchObject([
+      { urls: ["old-kept"], truncated: true, unread: [{ id: "old-kept" }] },
+    ]);
+  });
+
+  it("looks through so many pages at a time", async () => {
+    const recent = Array.from({ length: OLD_PAGES + 1 }, (_, index) => aged(`new-${index}`, 1));
+    const controller = createNotificationsController([inbox([...recent, aged("old", 100)], 1)]);
+    await controller.refresh();
+    expect(await controller.findOld(signal)).toEqual([
+      { source: "inbox", urls: [], truncated: true, unread: [] },
+    ]);
+    expect(await controller.findOld(signal)).toMatchObject([{ urls: ["old"], truncated: false }]);
+  });
+
+  it("stops when the list can't be loaded, or the question is closed", async () => {
+    const source = inbox([aged("new", 1), aged("old", 100)], 1);
+    const controller = createNotificationsController([source]);
+    await controller.refresh();
+    source.list.mockRejectedValueOnce(new Error("offline"));
+    await expect(controller.findOld(signal)).rejects.toThrow("Couldn't load");
+    const closed = createNotificationsController([inbox([aged("new", 1), aged("old", 100)], 1)]);
+    await closed.refresh();
+    await expect(closed.findOld(AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+it("keeps a dismissal while its source leaves older notifications out", async () => {
+  // Each reload lists only the newest page, and two such listings used to bring it back.
+  const storage = memory();
+  const all = Array.from({ length: 80 }, (_, index) => news(`n${index}`, 80 - index));
+  const load = async () => {
+    let shown = 50;
+    const controller = createNotificationsController(
+      [
+        {
+          id: "inbox",
+          list: async () => all.slice(0, shown),
+          older: () => (shown < all.length ? { more: true, overflowing: false } : undefined),
+          showOlder: () => {
+            shown += 50;
+          },
+        },
+      ],
+      undefined,
+      undefined,
+      undefined,
+      createNotificationDismissals("paged", storage),
+    );
+    await controller.refresh();
+    return controller;
+  };
+  const first = await load();
+  await first.showOlder();
+  first.dismiss("n70");
+  const second = await load();
+  await second.refresh();
+  await second.refresh();
+  await second.showOlder();
+  expect(second.getSnapshot().items).toHaveLength(79);
+  // Once everything is listed, one that is gone is forgotten as before.
+  all.splice(70, 1);
+  await second.refresh();
+  await second.refresh();
+  expect(createNotificationDismissals("paged", storage).load().size).toBe(0);
 });

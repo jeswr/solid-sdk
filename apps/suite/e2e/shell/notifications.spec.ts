@@ -189,6 +189,33 @@ test("old notifications are cleared by keyboard, once the person has confirmed (
   await expect(page.getByText(/^You have too many notifications/)).toHaveCount(0);
 });
 
+test("a new device lists the old notifications before it deletes them", async ({ page }, info) => {
+  // Nothing was read here, so the tray said "Clear old ones" and then found none.
+  await page.goto("/dev/components/notifications-tray");
+  await page
+    .getByRole("combobox", { name: "Fixture state", exact: true })
+    .selectOption("new-device");
+  await page.getByRole("checkbox", { name: "Show list", exact: true }).check();
+  await expect(page.getByText(/^You have too many notifications/)).toBeVisible();
+  await page.getByRole("button", { name: "Clear old notifications", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Clear old notifications" });
+  await expect(dialog.getByRole("status")).toHaveText(
+    "You haven't read these 12 notifications on this device. Delete them? This can't be undone.",
+  );
+  const list = dialog.getByRole("region", { name: "Notifications to delete" });
+  await expect(list.getByRole("listitem")).toHaveCount(12);
+  await capture(page, "clear-new-device", info.project.name);
+  // A long list scrolls inside the question, so the buttons stay in view.
+  await list.getByRole("listitem").last().scrollIntoViewIfNeeded();
+  const remove = dialog.getByRole("button", { name: "Delete 12 notifications", exact: true });
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("heading")).toBeInViewport({ ratio: 1 });
+  await remove.click();
+  await expect(dialog.getByRole("status")).toHaveText("12 notifications deleted.");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText(/^You have too many notifications/)).toHaveCount(0);
+});
+
 test("the question stays above the panel that asked it", async ({ page }) => {
   // Phones show notifications on a page of their own instead of a panel.
   if ((page.viewportSize()?.width ?? 1280) < 768)

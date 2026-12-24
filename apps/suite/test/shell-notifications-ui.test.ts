@@ -308,3 +308,60 @@ it("says when old notifications can't be looked up or deleted, and tries again",
   fireEvent.click(await within(dialog).findByRole("button", { name: "Delete 1 notification" }));
   expect((await within(dialog).findByRole("alert")).textContent).toContain("Couldn't reach");
 });
+
+it("shows what would be deleted when it was not read on this device", async () => {
+  const old = { ...row(100), title: "Alex assigned you 'Book the hall'", read: false };
+  let items = [row(1), old];
+  renderSource({
+    id: "fixture",
+    list: async () => items,
+    older: () => (items.length > 1 ? { more: false, overflowing: true } : undefined),
+    cleaner: {
+      find: async (accepts) => ({ urls: [old.id].filter(accepts), truncated: false }),
+      clear: async (urls) => {
+        items = items.filter(({ id }) => !urls.includes(id));
+        return { cleared: [...urls], kept: [] };
+      },
+    },
+  });
+  await screen.findByText(/^You have too many notifications/);
+  const dialog = await openClear();
+  await within(dialog).findByText(
+    "You haven't read this notification on this device. Delete it? This can't be undone.",
+  );
+  const list = within(dialog).getByRole("region", { name: "Notifications to delete" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  expect(list.textContent).toContain("Alex assigned you 'Book the hall'");
+  await accessible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete 1 notification" }));
+  await within(dialog).findByText("1 notification deleted.");
+  expect(within(dialog).queryByRole("region")).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/^You have too many/)).toBeNull());
+});
+
+it("offers to look further when no old notification has turned up yet", async () => {
+  let shown = 1;
+  const items = [
+    ...Array.from({ length: 11 }, (_, index) => ({ ...row(index), id: `r${index}` })),
+    { ...row(100), id: "old-1", read: false },
+    { ...row(101), id: "old-2", read: false },
+  ];
+  renderSource({
+    id: "fixture",
+    list: async () => items.slice(0, shown),
+    older: () => (shown < items.length ? { more: true, overflowing: false } : undefined),
+    showOlder: () => {
+      shown += 1;
+    },
+    cleaner: {
+      find: async (accepts) => ({ urls: ["old-1", "old-2"].filter(accepts), truncated: false }),
+      clear: vi.fn(),
+    },
+  });
+  const dialog = await openClear();
+  await within(dialog).findByText("None found yet. There are older notifications to look through.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look for more" }));
+  await within(dialog).findByText(
+    "You haven't read these 2 notifications on this device. Delete them? This can't be undone.",
+  );
+});

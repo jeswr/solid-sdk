@@ -178,3 +178,25 @@
 .account {
   overflow-wrap: anywhere;
 }
+
+/* AUTHORED-BY Claude Opus 5.6: the unread notifications that clearing would delete. */
+.old {
+  max-height: min(40vh, 280px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+}
+.old li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+}
+.old li + li {
+  border-top: 1px solid var(--border);
+}
+.old time {
+  flex: none;
+}

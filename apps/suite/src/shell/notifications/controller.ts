@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+import { OLD_NOTIFICATION_DAYS } from "@jeswr/pod-access/notify";
 import type { UndoEntry } from "@jeswr/suite-sdk/undo";
 import {
   type AccessDecider,
@@ -26,6 +28,17 @@ export interface NotificationsSnapshot {
   /** Whether old notifications can be cleared here. */
   clearable: boolean;
 }
+/** Old notifications that one source can delete for good. */
+export interface FoundOld {
+  source: string;
+  urls: string[];
+  /** There may be more once these are gone. */
+  truncated: boolean;
+  /** Set when the person has not read them on this device: what to show before asking. */
+  unread?: SuiteNotification[];
+}
+/** How many more pages `findOld` lists in one go to reach the old notifications. */
+export const OLD_PAGES = 10;
 /** Tray actions stay undoable from anywhere for a few minutes, not for hours. */
 export const NOTIFICATION_UNDO_MS = 5 * 60_000;
 /** How long one source may take before the others stop waiting for it. */
@@ -135,10 +148,13 @@ export function createNotificationsController(
     );
     for (const [id, { base }] of readOverrides)
       if (reported.get(id) !== base) readOverrides.delete(id);
-    const forgotten = dismissals?.prune(
-      source.id,
-      items.map((item) => item.id),
-    );
+    // A listing that leaves some out says nothing about the ones it leaves out.
+    const forgotten = source.older?.()
+      ? undefined
+      : dismissals?.prune(
+          source.id,
+          items.map((item) => item.id),
+        );
     overlay = {
       read: reconcileReadIds(overlay.read, listings()),
       dismissed: new Set(
@@ -228,6 +244,23 @@ export function createNotificationsController(
         "Couldn't save the read status. Your read items are kept on this device. Retry to save them.",
       );
   };
+  /** Lists more of what the sources left out. Returns how many more there are to see. */
+  const showOlder = async () => {
+    const before = snapshot.items.length;
+    for (const source of sources) if (source.older?.()?.more) source.showOlder?.();
+    await refresh();
+    return Math.max(0, snapshot.items.length - before);
+  };
+  /** What the sources can delete of the notifications `accepts` lets through. */
+  const deletable = async (accepts: (id: string) => boolean, signal: AbortSignal) => {
+    const found = await Promise.all(
+      sources.map(async ({ id, cleaner }) => {
+        const old = await cleaner?.find(accepts, signal);
+        return old ? [{ source: id, ...old }] : [];
+      }),
+    );
+    return found.flat();
+  };
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
@@ -255,30 +288,48 @@ export function createNotificationsController(
       };
       publish(snapshot.loading, snapshot.error);
     },
-    /** Lists more of what the sources left out. Returns how many more there are to see. */
-    async showOlder() {
-      const before = snapshot.items.length;
-      for (const source of sources) if (source.older?.()?.more) source.showOlder?.();
-      await refresh();
-      return Math.max(0, snapshot.items.length - before);
-    },
-    /** Finds the notifications `clearOld` may delete: read here, and only news. */
-    async findOld(signal: AbortSignal) {
+    showOlder,
+    /**
+     * Finds the notifications `clearOld` may delete: old, and only news. First the ones read on this
+     * device. When it knows of none, as on a new device, the ones that the tray lists: they come
+     * with `unread`, to be shown before the person decides.
+     */
+    async findOld(signal: AbortSignal): Promise<FoundOld[]> {
       const read = new Set([...(readState?.load() ?? []), ...overlay.read]);
       for (const [id, { value }] of readOverrides) if (!value) read.delete(id);
-      const found = await Promise.all(
-        sources.map(async (source) => ({
-          source: source.id,
-          ...((await source.cleaner?.find((id) => read.has(id), signal)) ?? {
-            urls: [],
-            truncated: false,
-          }),
-        })),
-      );
-      return found.filter(({ urls, truncated }) => urls.length || truncated);
+      const before = Date.now() - OLD_NOTIFICATION_DAYS * 86_400_000;
+      const listed = () =>
+        new Map(
+          snapshot.items
+            .filter(({ id, createdAt }) => !read.has(id) && createdAt.getTime() < before)
+            .map((item) => [item.id, item]),
+        );
+      const known: FoundOld[] = await deletable((id) => read.has(id), signal);
+      if (known.some(({ urls }) => urls.length)) {
+        const more = listed().size > 0;
+        return known
+          .filter(({ urls, truncated }) => urls.length || truncated)
+          .map((found) => ({ ...found, truncated: found.truncated || more }));
+      }
+      if (!known.length) return [];
+      // The oldest come last, so list on until there are no more, or for so many pages.
+      for (let page = 0; page < OLD_PAGES && snapshot.older?.more; page += 1) {
+        await showOlder();
+        signal.throwIfAborted();
+        if (snapshot.error) throw new Error(snapshot.error);
+      }
+      const shown = listed();
+      const unlisted = snapshot.older?.more === true;
+      return (await deletable((id) => shown.has(id), signal)).flatMap(({ source, ...old }) => {
+        // Never more than what is shown.
+        const unread = old.urls.flatMap((url) => shown.get(url) ?? []);
+        const truncated = unlisted || (old.truncated && unread.length > 0);
+        if (!unread.length && !truncated) return [];
+        return [{ source, urls: unread.map(({ id }) => id), truncated, unread }];
+      });
     },
     /** Deletes what `findOld` found, for good, and lists again. */
-    async clearOld(found: readonly { source: string; urls: string[] }[], signal: AbortSignal) {
+    async clearOld(found: readonly Pick<FoundOld, "source" | "urls">[], signal: AbortSignal) {
       const results = await Promise.all(
         found.map(({ source, urls }) =>
           sources.find(({ id }) => id === source)?.cleaner?.clear(urls, signal),

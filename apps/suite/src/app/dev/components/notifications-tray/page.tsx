@@ -10,7 +10,15 @@ import { NotificationsBell } from "@/shell/notifications/notifications-bell";
 import { NotificationsTray } from "@/shell/notifications/notifications-tray";
 import { NotificationSessionProvider, useNotifications } from "@/shell/notifications/provider";
 
-type State = "populated" | "loading" | "error" | "empty" | "decision-error" | "older" | "full";
+type State =
+  | "populated"
+  | "loading"
+  | "error"
+  | "empty"
+  | "decision-error"
+  | "older"
+  | "full"
+  | "new-device";
 const STATES: readonly State[] = [
   "populated",
   "loading",
@@ -19,6 +27,7 @@ const STATES: readonly State[] = [
   "decision-error",
   "older",
   "full",
+  "new-device",
 ];
 function Content({ fullPage, onOpenSync }: { fullPage: boolean; onOpenSync: () => void }) {
   const { refresh } = useNotifications();
@@ -46,7 +55,8 @@ export default function Page() {
   const source = useMemo(() => {
     const demo = createDemoNotificationSource();
     let decisionFailed = false;
-    const paged = state === "older" || state === "full";
+    const fresh = state === "new-device";
+    const paged = state === "older" || state === "full" || fresh;
     let shown = 3;
     let old = 12;
     return {
@@ -54,7 +64,7 @@ export default function Page() {
       ...(paged
         ? {
             older: () =>
-              state === "full"
+              state === "full" || fresh
                 ? { more: false, overflowing: old > 0 }
                 : shown < 9
                   ? { more: true, overflowing: false }
@@ -63,10 +73,11 @@ export default function Page() {
               shown += 3;
             },
             cleaner: {
-              find: async () => ({
-                urls: Array.from({ length: old }, (_, index) => `fixture-old-${index}`),
-                truncated: false,
-              }),
+              find: async (accepts: (id: string) => boolean) => {
+                const ids = Array.from({ length: old }, (_, index) => `fixture-old-${index}`);
+                // Nothing was read on a new device, so only what the tray lists can be found.
+                return { urls: fresh ? ids.filter(accepts) : ids, truncated: false };
+              },
               clear: async (urls: readonly string[]) => {
                 old = 0;
                 return { cleared: [...urls], kept: [] };
@@ -83,6 +94,14 @@ export default function Page() {
           throw new Error("Fixture failure");
         }
         if (state === "empty") return [];
+        if (fresh)
+          return Array.from({ length: old }, (_, index) => ({
+            id: `fixture-old-${index}`,
+            kind: "task" as const,
+            title: `Alex assigned you 'Book the village hall for week ${index + 1}'`,
+            createdAt: new Date(Date.now() - (index + 100) * 86_400_000),
+            read: false,
+          }));
         if (paged)
           return Array.from({ length: shown }, (_, index) => ({
             id: `fixture-paged-${index}`,
