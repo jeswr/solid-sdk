@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
@@ -26,6 +27,15 @@ import {
   saveDocument,
 } from "../lib/model/intent";
 import {
+  ContactPhotoError,
+  isStoredPhoto,
+  newPhotoUrl,
+  preparePhoto,
+  removePhoto,
+  storePhoto,
+} from "../lib/model/photo";
+import {
+  ContactsTransport,
   ContactsWriteError,
   PartialWriteError,
   replacement,
@@ -39,7 +49,16 @@ import {
   trashDocument,
   trashedPerson,
 } from "../lib/model/trash";
-import { applyContactPatch, type ContactPatch, decodeContactRef, encodeContactRef } from "./data";
+import { newTypes } from "../lib/points";
+import {
+  applyContactPatch,
+  type ContactPatch,
+  decodeContactRef,
+  encodeContactRef,
+  isStarredName,
+  STARRED_LABEL,
+} from "./data";
+import { addPeople, type BatchResult, batches, resumePeople } from "./import-batch";
 import {
   type DeleteToken,
   IntentConflictError,
@@ -77,7 +96,8 @@ import {
   storedContact,
   withMember,
 } from "./outbox";
-import { optionalDocument, pointer } from "./recovery";
+import { ContactPhotos, readPicture } from "./photos";
+import { ensureBook, listBook, optionalDocument, pointer } from "./recovery";
 
 /**
  * A delete queued on this device (offline, or behind other queued changes): `undo` takes it out
@@ -206,6 +226,8 @@ export class EditConflictError extends Error {
 // AUTHORED-BY Claude Opus 5.5
 export const OFFLINE_MESSAGE =
   "You're offline. You can add, edit, label and delete contacts; reconnect to make other changes.";
+export const OFFLINE_PHOTO_MESSAGE =
+  "You're offline, so the photo can't be saved. Reconnect to save it, or remove the photo and save the rest.";
 export const OUTBOX_MEMORY_MESSAGE =
   "This browser can't keep changes made offline. Keep this tab open until you're back online.";
 /** A change was refused because the visible contacts are the saved copy, not the pod. */
@@ -344,6 +366,7 @@ export function writeMessage(error: unknown): string {
     error instanceof IntentConflictError ||
     error instanceof IntentRefusedError ||
     error instanceof EditConflictError ||
+    error instanceof ContactPhotoError ||
     error instanceof PendingMergeError ||
     error instanceof MergeChangedError ||
     error instanceof OfflineChangeConflict ||
@@ -389,12 +412,20 @@ interface Mutation {
   landed?(data: ContactsData): boolean;
   /** False for a reload, which saves nothing. */
   saves?: false;
+  /** The caller deals with a failure itself, so nothing is said about it. */
+  quiet?: true;
 }
 /** What to read after a successful write: only the documents written, everything, or nothing. */
 type Reload = "written" | "all" | "none";
 /** Shared index writes are serial. Visible state is the confirmed baseline plus queued intentions. */
 export class ContactsController {
   readonly model: ContactsModel;
+  /** The photos that contacts keep in this storage, to show. */
+  readonly photos: ContactPhotos;
+  /** Photos don't go through the copy kept for offline use, which holds only text. */
+  private photoFetch: typeof globalThis.fetch;
+  /** Photos that a change let go of, deleted once a full read shows that nothing uses them. */
+  private released: string[] = [];
   private baseline = empty();
   private pending: Mutation[] = [];
   private listeners = new Set<() => void>();
@@ -442,11 +473,20 @@ export class ContactsController {
       undefined,
   ) {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
+    this.photoFetch = new ContactsTransport(storage, fetch).fetch;
+    this.photos = new ContactPhotos(
+      (url, signal) => readPicture(this.photoFetch, url, signal),
+      (url) => isWithinPodScope(storage, url),
+    );
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
     this.bookUrl = this.model.bookUrl;
     this.runner = new IntentRunner(this.model, webId, (token) => {
       if (!this.batching) onDeleted(token);
     });
+  }
+  /** Where the address book is, or will be once the first change makes it. */
+  get addressBookUrl() {
+    return this.baseline.book?.url ?? this.bookUrl;
   }
   /** Requests that could not reach the pod at all (fetch's own `TypeError`). */
   private networkFailures = 0;
@@ -537,6 +577,10 @@ export class ContactsController {
           const opened = (async () => this.openBook(this.model.addressBook(document)))();
           opened.catch(() => {});
           opening = { url: document.url, opened };
+          return opened.then(
+            ({ people }) => people.data.map(({ id }) => id),
+            () => [],
+          );
         },
       );
       this.bookUrl = this.model.transport.url(found.books[0] ?? this.model.bookUrl);
@@ -579,7 +623,8 @@ export class ContactsController {
             if (this.networkFailures === failures) {
               tried = true;
               try {
-                await this.runner.run(journal, intent);
+                if (intent.kind === "import") await resumePeople(this.model, journal, intent);
+                else await this.runner.run(journal, intent);
                 continue;
               } catch (error) {
                 if (error instanceof IntentConflictError || error instanceof IntentRefusedError) {
@@ -843,6 +888,7 @@ export class ContactsController {
       if (!item) continue;
       if (isExpired(item.data.deletedAt, now)) {
         try {
+          this.release(item.data.contact.photo);
           await ensureDeleted(this.model, item);
           continue;
         } catch {
@@ -904,7 +950,11 @@ export class ContactsController {
       const data = await this.load(discovery);
       if (generation !== this.generation) return;
       this.confirm(data);
+      // Done, so the changes waiting to be saved don't overtake it and ask for another.
+      this.refreshing = 0;
       this.publish();
+      this.deleteReleased();
+      this.listForOthers();
       if (!this.offline) this.flushOutbox();
     } catch (error) {
       if (generation !== this.generation) return;
@@ -920,6 +970,69 @@ export class ContactsController {
     this.loaded = true;
     this.loadError = undefined;
     this.touched.clear();
+  }
+  /**
+   * Note a photo that a change takes from a contact, before the change is written: if it fails,
+   * the contact still shows the photo and it stays. Only the address book's own are deleted.
+   */
+  private release(url: string | undefined) {
+    if (isStoredPhoto(this.bookUrl, url)) this.released.push(url);
+  }
+  /**
+   * Delete the released photos that nothing uses, just after everything was read. Kept, for good,
+   * while an item in Trash can't be read or a change is unfinished here: either may hold one. A
+   * photo left behind harms nothing, so a failure is not reported.
+   */
+  private deleteReleased() {
+    if (this.offline || !this.released.length) return;
+    const urls = new Set(this.released.splice(0));
+    const { people, trash, trashIncomplete } = this.pending.reduce(
+      (data, mutation) => mutation.apply(data),
+      this.baseline,
+    );
+    const journaled = [...this.journals.values()].some((journal) => journal.list().length);
+    if (trashIncomplete || journaled) return;
+    const used = [
+      ...people.map(({ data }) => data.photo),
+      ...trash.map(({ data }) => data.contact.photo),
+    ];
+    const waiting = JSON.stringify(this.outbox?.list().filter(({ saved }) => !saved) ?? []);
+    for (const url of urls)
+      if (!used.includes(url) && !waiting.includes(url))
+        void removePhoto(this.photoFetch, this.bookUrl, url).catch(() => {});
+  }
+  /**
+   * Store a picture for a contact's `photo` and resolve with its address. Give the address to
+   * `discardPhoto` when no contact is saved with it after all.
+   */
+  async savePhoto(picture: Blob): Promise<string> {
+    const offline = this.refuseOffline(OFFLINE_PHOTO_MESSAGE);
+    if (offline) throw offline;
+    if (this.needsBook()) await this.firstBook();
+    try {
+      await this.checkFolder();
+      const photo = await preparePhoto(picture);
+      const url = newPhotoUrl(this.bookUrl, photo);
+      this.writing.add(url);
+      try {
+        await storePhoto(this.photoFetch, url, photo);
+      } finally {
+        this.writing.delete(url);
+      }
+      return url;
+    } catch (error) {
+      this.onError(
+        error instanceof ContactPhotoError || privacyRefusal(error)
+          ? writeMessage(error)
+          : "Could not save the photo. Please try again.",
+      );
+      throw error;
+    }
+  }
+  /** Delete a photo from `savePhoto` unless a contact has it. */
+  async discardPhoto(url: string): Promise<void> {
+    this.release(url);
+    await this.refresh(false);
   }
   setOnline(online: boolean) {
     const back = online && !this.online;
@@ -1039,6 +1152,17 @@ export class ContactsController {
           done.push(entry.id);
           continue;
         }
+        // The first contacts, added offline: there may still be no address book to put them in.
+        if (this.needsBook()) {
+          const failures = this.networkFailures;
+          try {
+            await this.firstBook(true);
+          } catch (error) {
+            this.reportNoBook(error, this.networkFailures > failures);
+            return;
+          }
+        }
+        const target = this.inBook(entry.url);
         // A delete also writes the labels the contact is in.
         const documents =
           entry.kind === "label"
@@ -1060,7 +1184,7 @@ export class ContactsController {
         // written.
         if (
           entry.kind === "create" &&
-          (this.baseline.people.some((p) => p.url === entry.url) || !this.queuedDocument(entry.url))
+          (this.baseline.people.some((p) => p.url === target) || !this.queuedDocument(target))
         ) {
           outbox.remove(entry.id);
           this.publish();
@@ -1125,7 +1249,8 @@ export class ContactsController {
   }
   /** The write that saves a queued change through the normal paths. */
   private replayWrite(entry: OutboxEntry): Mutation {
-    if (entry.kind === "create") return this.creation(contactOf(entry.data), entry.url);
+    if (entry.kind === "create")
+      return this.creation(contactOf(entry.data), this.inBook(entry.url));
     if (entry.kind === "label")
       return this.labelling(`${entry.url}#this`, entry.label, entry.add, true);
     if (entry.kind === "delete")
@@ -1184,10 +1309,17 @@ export class ContactsController {
         }
     return partly;
   }
-  /** Whether adding this contact is still recorded, to be finished by a later load. */
+  /** Whether importing this contact is still recorded, to be finished by a later load. */
   private journaled(url: string): boolean {
     return [...this.journals.values()].some((journal) =>
-      journal.list().some((intent) => intent.kind === "create" && intent.destination === url),
+      journal
+        .list()
+        .some(
+          ({ kind, people = [], phase }) =>
+            kind === "import" &&
+            phase !== "rollback" &&
+            people.some((person) => person.url === url),
+        ),
     );
   }
   private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
@@ -1207,14 +1339,15 @@ export class ContactsController {
           // The pod's current details (perhaps set by another app) plus this edit.
           throw new OfflineChangeConflict(person.data.name, "invalid");
         }
+        if (next.photo !== person.data.photo) this.release(person.data.photo);
         await this.model.updateContact(this.book(data), person, next);
       },
     };
   }
   /** While offline nothing is written; a refresh checks the connection again. */
-  private refuseOffline() {
+  private refuseOffline(message = OFFLINE_MESSAGE) {
     if (this.online && !this.current.offline) return undefined;
-    this.onError(OFFLINE_MESSAGE);
+    this.onError(message);
     void this.refresh();
     return new ContactsOfflineError();
   }
@@ -1240,10 +1373,14 @@ export class ContactsController {
       if (failure || reload !== "none") {
         // Partial multi-document writes must reconcile even after failure. A conflicting edit
         // wrote nothing and has already noted the document to read.
-        const written = failure ? failure.error instanceof EditConflictError : reload === "written";
+        // Everything is read before a photo is deleted, to see that no other contact uses it.
+        const written = failure
+          ? failure.error instanceof EditConflictError
+          : reload === "written" && !this.released.length;
         try {
           this.confirm(written ? await this.readWritten() : await this.load(false));
           if (failure && writing && mutation.landed?.(this.baseline)) failure = undefined;
+          if (!written) this.deleteReleased();
         } catch (error) {
           this.loadError = error;
           // It was saved, so it stays shown until the contacts can be read again.
@@ -1255,6 +1392,7 @@ export class ContactsController {
       if (
         failure &&
         !waits &&
+        !mutation.quiet &&
         !(failure.error instanceof KeptForLater || failure.error instanceof EditConflictError)
       )
         this.onError(writeMessage(failure.error));
@@ -1275,8 +1413,81 @@ export class ContactsController {
     if (this.loadError !== undefined) throw this.loadError;
   }
   private book(data: ContactsData) {
-    if (!data.book) throw new Error("Create an address book first.");
+    if (!data.book) throw new Error("Your contacts haven't loaded yet. Try again in a moment.");
     return data.book;
+  }
+  /** The contacts were read, and there is no address book: the first change makes it. */
+  private needsBook() {
+    return this.loaded && !this.baseline.book;
+  }
+  private making: Promise<void> | undefined;
+  /**
+   * Make the address book for the first change that needs one. It is looked for again first, since
+   * another device or app may have made it: a look that fails makes nothing.
+   */
+  private firstBook(quiet = false): Promise<void> {
+    this.making ??= this.mutate({
+      ...(quiet ? { quiet } : {}),
+      apply: (data) => data,
+      write: async () => {
+        await this.discover();
+        if (await optionalDocument(() => this.model.loadAddressBook(this.bookUrl))) return;
+        this.bookUrl = this.model.bookUrl;
+        await this.journal(this.bookUrl).lock(() => ensureBook(this.model, this.webId));
+      },
+    })
+      .then(() => {
+        if (!this.baseline.book) throw this.loadError ?? new Error("The address book is missing.");
+        this.listForOthers();
+      })
+      .finally(() => {
+        this.making = undefined;
+      });
+    return this.making;
+  }
+  private noBookReported = false;
+  /**
+   * The first contacts, added offline, wait for as long as the address book can't be made. Only a
+   * refusal that waiting won't end is reported, once per visit.
+   */
+  private reportNoBook(error: unknown, network: boolean) {
+    const verdict = replayFailure(error, network || !this.online);
+    const passes = ["wait", "retry", "changed"].includes(verdict) && !privacyRefusal(error);
+    if (passes || this.noBookReported) return;
+    this.noBookReported = true;
+    this.onError(writeMessage(error));
+  }
+  private async withBook<T>(change: () => Promise<T>): Promise<T> {
+    await this.firstBook();
+    return change();
+  }
+  /**
+   * Where a contact named before there was an address book goes, if the book turned out to be
+   * somewhere else.
+   */
+  private inBook(url: string) {
+    const people = new URL("people/", this.model.bookUrl).href;
+    return url.startsWith(people) && !this.queuedDocument(url)
+      ? new URL(`people/${url.slice(people.length)}`, this.bookUrl).href
+      : url;
+  }
+  private listing: Promise<void> | undefined;
+  /**
+   * Tell other apps where the address book is, once per visit. Contacts works without it, so a
+   * failure is not reported: the next visit tries again.
+   */
+  private listForOthers() {
+    const { book } = this.baseline;
+    if (!book || !this.registrationPending || this.listing || this.offline || !this.online) return;
+    this.listing = listBook(this.model, this.webId, book.url).then(
+      (index) => {
+        this.indexUrl = index;
+        this.registrationPending = false;
+        this.baseline = { ...this.baseline, registrationPending: false };
+        this.publish();
+      },
+      () => {},
+    );
   }
   private person(data: ContactsData, id: string) {
     const person = data.people.find((p) => `${p.url}#this` === id);
@@ -1288,35 +1499,23 @@ export class ContactsController {
     if (!group) throw new Error("Label no longer exists.");
     return group;
   }
+  /** The address book, made if there is none and listed for other apps as far as it can be. */
   async createBook() {
-    await this.mutate({
-      apply: (data) => data,
-      write: async () => {
-        this.registrationPending = true;
-        const intent = await this.perform(
-          this.bookUrl,
-          (intent) => intent.kind === "book",
-          async () =>
-            newIntent("book", this.bookUrl, this.indexUrl, {
-              destinations: [
-                this.bookUrl,
-                this.indexUrl,
-                this.baseline.book?.data.nameEmailIndex ?? new URL("people.ttl", this.bookUrl).href,
-                this.baseline.book?.data.groupIndex ?? new URL("groups.ttl", this.bookUrl).href,
-              ],
-            }),
-        );
-        this.registrationPending = !intent.completed.includes("registration");
-      },
-    });
+    if (this.needsBook()) await this.firstBook();
+    this.listForOthers();
+    await this.listing;
   }
+  /** Resolves with the new contact's identifier, which `named` gives unless the address book moved. */
   create(
-    data: ContactData,
-    url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+    given: ContactData,
+    named = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
   ): Promise<string> {
+    if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(given, named));
+    const data = { ...given, ...newTypes(given) };
+    const url = this.inBook(named);
     if (this.queues())
       return this.enqueue((outbox) => {
-        this.book(this.current.data);
+        if (!this.needsBook()) this.book(this.current.data);
         if (!this.queuedDocument(url)) throw new TypeError("Invalid contact reference");
         validateContact(data);
         return outbox.queueCreate(url, data);
@@ -1324,17 +1523,32 @@ export class ContactsController {
     return this.mutate(this.creation(data, url)).then(() => `${url}#this`);
   }
   /**
-   * Add several contacts (an import) as one change: shown at once, written one after another, with
-   * one reload at the end. One that can't be saved doesn't stop the rest: `failed` gives its place
-   * in `contacts` and why. Behind changes already queued on this device, or offline, they join the
-   * queue. `onProgress` is called with how many contacts have been tried so far.
+   * Add several contacts (an import) as one change: shown at once, written in batches of several
+   * at a time, with one write of the people index for each batch and one reload at the end. One
+   * that can't be saved doesn't stop the rest: `failed` gives its place in `contacts` and why.
+   * Behind changes already queued on this device, or offline, they join the queue. `onProgress`
+   * is called with how many contacts have been tried so far. `photos` gives pictures to store in
+   * the address book's folder, by place; `withoutPhoto` has those whose picture wasn't saved.
    */
   async createMany(
     contacts: readonly ContactData[],
-    { onProgress }: { onProgress?: (completed: number) => void } = {},
-  ): Promise<{ created: string[]; failed: { index: number; reason: string }[] }> {
+    {
+      onProgress,
+      photos,
+    }: {
+      onProgress?: (completed: number) => void;
+      photos?: ReadonlyMap<number, () => Blob>;
+    } = {},
+  ): Promise<{
+    created: string[];
+    /** Failed for now, but recorded: the next load may still add them. */
+    pending?: string[];
+    failed: { index: number; reason: string }[];
+    withoutPhoto?: number[];
+  }> {
     const failed: { index: number; reason: string }[] = [];
-    const items = contacts.flatMap((data, index) => {
+    const items = contacts.flatMap((contact, index) => {
+      const data = { ...contact, ...newTypes(contact) };
       try {
         validateContact(data);
       } catch (error) {
@@ -1342,68 +1556,156 @@ export class ContactsController {
         return [];
       }
       const url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href;
-      return [{ index, data, url, id: `${url}#this` }];
+      const photo = photos?.get(index);
+      return [{ index, data, url, id: `${url}#this`, ...(photo ? { photo } : {}) }];
     });
     let completed = failed.length;
     if (completed) onProgress?.(completed);
     if (!items.length) return { created: [], failed };
+    if (this.needsBook() && !this.queues()) {
+      try {
+        await this.firstBook();
+      } catch (error) {
+        for (const { index } of items) failed.push({ index, reason: writeMessage(error) });
+        onProgress?.(contacts.length);
+        return { created: [], failed: failed.sort((a, b) => a.index - b.index) };
+      }
+      for (const item of items) {
+        item.url = this.inBook(item.url);
+        item.id = `${item.url}#this`;
+      }
+    }
     if (this.queues()) {
       await this.enqueue((outbox) => {
-        this.book(this.current.data);
+        if (!this.needsBook()) this.book(this.current.data);
         const kept = items.map(({ url, data }) => outbox.queueCreate(url, data));
         return kept.every(Boolean);
       });
       onProgress?.(contacts.length);
-      return { created: items.map(({ id }) => id), failed };
+      // The queue on this device has no room for pictures.
+      const lost = items.filter(({ photo }) => photo).map(({ index }) => index);
+      return {
+        created: items.map(({ id }) => id),
+        failed,
+        ...(lost.length ? { withoutPhoto: lost } : {}),
+      };
     }
     const reasons = new Map<string, string>();
+    const withoutPhoto = new Set<string>();
     let begun = false;
-    const creations = items.map((item) => ({
-      ...item,
-      mutation: this.creation(item.data, item.url),
-    }));
     await this.mutate({
       // A refused one is not shown as saved, even when the address book can't be read again.
-      apply: (data) =>
-        this.together(
-          creations.filter(({ url }) => !reasons.has(url)).map(({ mutation }) => mutation),
-        ).apply(data),
+      apply: (data) => {
+        const shown = items.filter(({ url }) => !reasons.has(url));
+        const added = new Set(shown.map(({ url }) => url));
+        return {
+          ...data,
+          people: [
+            ...data.people.filter(({ url }) => !added.has(url)),
+            ...shown.map(({ url, data }) => ({ url, etag: null, dataset: new Store(), data })),
+          ],
+        };
+      },
       write: async (data) => {
-        this.book(data);
+        const book = this.book(data);
         begun = true;
-        for (const { url, mutation } of creations) {
-          await mutation.write(data).catch((error: unknown) => {
+        for (const batch of batches(items, ({ data }) => JSON.stringify(data).length)) {
+          const result = await this.addBatch(book, batch).catch(
+            (error: unknown): BatchResult => ({
+              failures: new Map(batch.map(({ url }) => [url, error])),
+              withoutPhoto: new Set(),
+            }),
+          );
+          for (const url of result.withoutPhoto) withoutPhoto.add(url);
+          for (const { url } of batch) {
+            const error = result.failures.get(url);
             // The contact is named beside it, so the same refusal reads the same for all of them.
-            reasons.set(
-              url,
-              error instanceof IntentRefusedError ? error.reason : writeMessage(error),
-            );
-          });
-          onProgress?.(++completed);
+            if (error !== undefined) reasons.set(url, this.batchReason(error));
+            onProgress?.(++completed);
+          }
         }
       },
     }).catch((error: unknown) => {
       // Refused before the first one: none was added, and all for the same reason.
       if (begun || !privacyRefusal(error)) throw error;
-      for (const { url } of creations) reasons.set(url, writeMessage(error));
+      for (const { url } of items) reasons.set(url, writeMessage(error));
       onProgress?.(contacts.length);
     });
     // The reload may have finished one whose write was cut short.
     const saved = new Set(this.baseline.people.map((person) => person.url));
     const created: string[] = [];
+    const pending: string[] = [];
     for (const { url, id, index } of items) {
       const reason = reasons.get(url);
       if (reason === undefined || saved.has(url)) created.push(id);
-      else
+      else {
+        // What was begun is finished the next time contacts load.
+        const begun = this.journaled(url);
+        if (begun) pending.push(id);
         failed.push({
           index,
-          // What was begun is finished the next time contacts load.
-          reason: this.journaled(url)
+          reason: begun
             ? "It may still be added. Look for it in a while before importing it again."
             : reason,
         });
+      }
     }
-    return { created, failed: failed.sort((a, b) => a.index - b.index) };
+    const lost = items.filter(({ url }) => withoutPhoto.has(url)).map(({ index }) => index);
+    return {
+      created,
+      failed: failed.sort((a, b) => a.index - b.index),
+      ...(pending.length ? { pending } : {}),
+      ...(lost.length ? { withoutPhoto: lost } : {}),
+    };
+  }
+  private batchReason(error: unknown): string {
+    const reason = refusalReason(error);
+    return reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : writeMessage(error);
+  }
+  /** One batch of an import, recorded before its first write. */
+  private async addBatch(
+    book: Snapshot<AddressBookData>,
+    batch: readonly { url: string; data: ContactData; photo?: () => Blob }[],
+  ): Promise<BatchResult> {
+    // Before each batch: the folder may be shared part-way through.
+    await this.checkFolder(book.url);
+    const failures = new Map<string, unknown>();
+    const withoutPhoto = new Set<string>();
+    const photos = new Map<string, Blob>();
+    const people: SavedDocument[] = [];
+    const links: Record<string, string> = {};
+    for (const { url, data, photo } of batch) {
+      const picture = photo && (await preparePhoto(photo()).catch(() => undefined));
+      if (picture) links[url] = newPhotoUrl(book.url, picture);
+      else if (photo) withoutPhoto.add(url);
+      try {
+        const document = this.model.personDocument(
+          book,
+          picture ? { ...data, photo: links[url] as string } : data,
+          url,
+        );
+        await this.model.transport.checkSize([document]);
+        people.push(await saveDocument(document));
+        if (picture) photos.set(url, picture);
+      } catch (error) {
+        failures.set(url, error);
+      }
+    }
+    // Read before anything is recorded: out of reach, a batch is not left to be finished later.
+    const current = await this.model.loadAddressBook(book.url);
+    const journal = this.journal(book.url);
+    const result = await journal.lock(async () => {
+      const intent = newIntent("import", book.url, book.url, {
+        people,
+        ...(photos.size ? { photos: links } : {}),
+        destinations: people.map(({ url }) => url),
+      });
+      journal.put(intent); // Must precede the first pod write.
+      return addPeople(this.model, journal, intent, { book: current, photos });
+    });
+    for (const [url, error] of failures) result.failures.set(url, error);
+    for (const url of withoutPhoto) result.withoutPhoto.add(url);
+    return result;
   }
   /**
    * Add `data` at `url`. Tried again after a failure, perhaps with details changed since, it
@@ -1477,8 +1779,11 @@ export class ContactsController {
       }),
       write: async (data) => {
         const person = this.person(data, id);
-        const save = (current: Snapshot<ContactData>) =>
-          this.model.updateContact(this.book(data), current, next(current.data));
+        const save = async (current: Snapshot<ContactData>) => {
+          const changed = next(current.data);
+          if (changed.photo !== current.data.photo) this.release(current.data.photo);
+          await this.model.updateContact(this.book(data), current, changed);
+        };
         try {
           await save(person);
         } catch (error) {
@@ -1649,6 +1954,27 @@ export class ContactsController {
     }
     return tokens;
   }
+  /**
+   * Move the contacts an import added to the trash. `ids` includes those it may still add: they are
+   * finished first, so that none appears afterwards. Resolves with how many went and which are
+   * `left` to try again; rejects when none could be moved. Those already gone are neither.
+   */
+  async undoImport(ids: readonly string[]): Promise<{ moved: number; left: string[] }> {
+    const waiting = () => ids.filter((id) => this.journaled(id.replace(/#this$/, "")));
+    // One that can't be finished now is `left`; the others can still go.
+    if (!this.queues() && waiting().length) await this.reread("all").catch(() => {});
+    const listed = () => {
+      const shown = new Set(this.current.data.people.map(({ url }) => `${url}#this`));
+      return ids.filter((id) => shown.has(id));
+    };
+    const present = listed();
+    const tokens = present.length ? await this.deleteMany(present) : [];
+    const gone = new Set(
+      tokens.map((token) => `${"queued" in token ? token.url : token.person.url}#this`),
+    );
+    const left = new Set([...listed(), ...waiting()].filter((id) => !gone.has(id)));
+    return { moved: tokens.length, left: [...left] };
+  }
   /** Undo a bulk delete: contacts already in the trash come back together. */
   async undoMany(tokens: readonly ContactDeleteToken[]): Promise<void> {
     const trashed: string[] = [];
@@ -1794,10 +2120,12 @@ export class ContactsController {
         // Try every item, so one conflict doesn't strand the rest; report the first failure.
         let failure: unknown;
         for (const item of data.trash)
-          if (targets.has(item.url))
+          if (targets.has(item.url)) {
+            this.release(item.data.contact.photo);
             await ensureDeleted(this.model, item).catch((error: unknown) => {
               failure ??= error;
             });
+          }
         if (failure !== undefined) throw failure;
       },
     });
@@ -2018,6 +2346,68 @@ export class ContactsController {
     });
     return changed;
   }
+  /**
+   * Star contacts, by adding them to the label for that, which is made when there is none.
+   * Resolves with those the address book now has as starred: none when it can't be told yet
+   * (offline without the label, or not loaded) or refuses. The caller keeps the rest for later.
+   */
+  async star(ids: readonly string[]): Promise<readonly string[]> {
+    const { data, status } = this.current;
+    const known = ids.filter((id) => data.people.some((p) => `${p.url}#this` === id));
+    if (!known.length || status !== "ready" || !data.book) return [];
+    const label = data.groups.find((group) => isStarredName(group.data.name));
+    if (this.queues()) {
+      if (!label) return [];
+      await this.setLabels(known, `${label.url}#this`, true);
+      return known;
+    }
+    if (!this.online || this.current.offline) return [];
+    const made = {
+      url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+      etag: null,
+      dataset: new Store(),
+      data: { name: STARRED_LABEL, members: [...known] },
+    };
+    const withStars = (group: Snapshot<ContactGroupData>, members: readonly string[]) => ({
+      ...group,
+      data: { ...group.data, members: [...new Set([...(group.data.members ?? []), ...members])] },
+    });
+    const starred = (data: ContactsData) =>
+      data.groups.find((group) => isStarredName(group.data.name));
+    return this.mutate({
+      quiet: true,
+      apply: (data) => {
+        const current = starred(data);
+        return {
+          ...data,
+          groups: current
+            ? data.groups.map((group) => (group === current ? withStars(group, known) : group))
+            : [...data.groups, made],
+        };
+      },
+      write: async (data) => {
+        const current = starred(data);
+        // One deleted meanwhile is left out rather than failing the others.
+        const present = known.filter((id) => data.people.some((p) => `${p.url}#this` === id));
+        if (current)
+          await this.model.setGroupMembers(current, withStars(current, present).data.members);
+        else
+          await this.model.createGroup(
+            this.book(data),
+            { ...made.data, members: present },
+            made.url,
+          );
+      },
+    }).then(
+      () => known,
+      () => [],
+    );
+  }
+  /** Take the star from a contact, in every label that gives one. */
+  async unstar(id: string): Promise<void> {
+    for (const group of this.current.data.groups)
+      if (isStarredName(group.data.name)) await this.setLabels([id], `${group.url}#this`, false);
+  }
   setLabel(id: string, label: string, add: boolean) {
     if (this.queues())
       return this.enqueue((outbox) => {
@@ -2056,6 +2446,7 @@ export class ContactsController {
   }
   /** Resolves with the new label's identifier. */
   createLabel(name: string): Promise<string> {
+    if (this.needsBook()) return this.withBook(() => this.createLabel(name));
     const group = {
       url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
       etag: null,
@@ -2092,6 +2483,7 @@ export class ContactsController {
   async migrate(): Promise<{ moved: number; failed: number }> {
     const offline = this.refuseOffline();
     if (offline) throw offline;
+    if (this.needsBook()) await this.firstBook();
     let moved = 0;
     let failed = 0;
     // One source at a time: successful entries disappear, failures remain available for retry.

@@ -139,7 +139,20 @@ export async function seedContacts(
       ...(i % 3 === 0
         ? {
             organization: "Fictional Observatory",
+            jobTitle: ["Astronomer", "Researcher", "Archivist"][(i / 3) % 3] as string,
+            websites: ["https://observatory.example/"],
             note: "Met at the community garden. Loves sharing stories and good books.",
+          }
+        : {}),
+      ...(i === 1
+        ? {
+            phones: ["tel:+12025550101", "tel:+12025550141", "tel:+12025550142;ext=12"],
+            phoneTypes: {
+              "tel:+12025550101": ["mobile", "voice"],
+              "tel:+12025550141": ["home"],
+              "tel:+12025550142;ext=12": ["work"],
+            },
+            birthdayMonthDay: "--03-14",
           }
         : {}),
       ...(i === 3 ? { webId: "https://bob.demo.pod/profile/card#me" } : {}),

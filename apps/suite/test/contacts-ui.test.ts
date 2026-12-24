@@ -4,6 +4,7 @@
 import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appQueueItems } from "../src/shell/lib/app-queues";
+import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 import { handOver } from "./helpers/hand-over";
 
@@ -31,7 +32,7 @@ vi.mock("next/navigation", () => {
   return {
     usePathname: () => useLocation().split("?")[0],
     useSearchParams: () => new URLSearchParams(useLocation().split("?")[1]),
-    useRouter: () => ({ push: env.push }),
+    useRouter: () => ({ push: env.push, replace: env.push }),
   };
 });
 vi.mock("next/link", () => ({
@@ -86,9 +87,15 @@ import { ContactEditor } from "../src/apps/contacts/components/contact-form";
 import { ContactImport } from "../src/apps/contacts/components/contact-import";
 import { insideStorage } from "../src/apps/contacts/components/contact-profile";
 import { ContactsApp } from "../src/apps/contacts/components/contacts-app";
+import type { ContactData } from "../src/apps/contacts/lib/model";
 import { ContactsModel } from "../src/apps/contacts/lib/model/book";
 import { useAddressBook } from "../src/apps/contacts/state/contacts-context";
-import { decodeContactRef, readStars, starsKey } from "../src/apps/contacts/state/data";
+import {
+  decodeContactRef,
+  displayPhone,
+  readStars,
+  starsKey,
+} from "../src/apps/contacts/state/data";
 import { readUsage, usageKey } from "../src/apps/contacts/state/usage";
 import { MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -325,6 +332,47 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
+  it("says when only part of an import could be undone, and undoes the rest", async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    const file = view.host.querySelector('input[type="file"]') as HTMLInputElement;
+    const csv = "Name\nNew One\nNew Two\nNew Three\n";
+    Object.defineProperty(file, "files", {
+      configurable: true,
+      value: [new File([csv], "people.csv", { type: "text/csv" })],
+    });
+    await act(async () => void file.dispatchEvent(new Event("change", { bubbles: true })));
+    const page = view.host.querySelector(".con-wizard") as HTMLElement;
+    const starting = (text: string) =>
+      [...page.querySelectorAll("button")].find((item) => item.textContent?.startsWith(text));
+    await settle(() => expect(starting("Import 3 contacts")).toBeDefined());
+    await click(starting("Import 3 contacts") as HTMLElement);
+    await settle(() => expect(page.textContent).toContain("3 contacts imported."));
+    const working = view.fetch.getMockImplementation() as typeof fetch;
+    let refused = "";
+    view.fetch.mockImplementation((input, init) => {
+      if (init?.method !== "DELETE" || !String(input).includes("/people/"))
+        return working(input, init);
+      refused ||= String(input);
+      return String(input) === refused
+        ? Promise.resolve(new Response(null, { status: 403 }))
+        : working(input, init);
+    });
+    await click(button(page, "Undo import"));
+    await settle(() =>
+      expect(page.textContent).toContain(
+        "2 contacts moved to Trash. 1 contact could not be moved yet. Try again.",
+      ),
+    );
+    view.fetch.mockImplementation(working);
+    await click(button(page, "Undo the rest"));
+    await settle(() =>
+      expect(page.textContent).toContain("Import undone. 3 contacts moved to Trash"),
+    );
+    expect(starting("Undo")).toBeUndefined();
+    await view.unmount();
+  });
+
   it("adds a contact offline, shows it waiting on this device, and saves it on reconnect", async () => {
     // AUTHORED-BY Claude Opus 5.5
     env.width = 1280;
@@ -549,7 +597,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       expect(env.href).toBe("/contacts/starred");
       expect(view.host.querySelectorAll("[data-collection-item]")).toHaveLength(0);
       expect(document.activeElement).toBe(
-        view.host.querySelector('.con-list a[href="/contacts/new"]'),
+        // Not the + in the heading, which wide screens don't show.
+        view.host.querySelector('.con-list .suite-async-state a[href="/contacts/new"]'),
       );
     });
     await view.unmount();
@@ -700,7 +749,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
   it("previews vCards, excludes the existing email, and imports only selected rows", async () => {
     const view = await setup();
     await act(async () => env.push("/contacts/import"));
-    expect(button(view.host, "vCard files").getAttribute("aria-pressed")).toBe("true");
+    expect(button(view.host, "Contact files").getAttribute("aria-pressed")).toBe("true");
     expect(button(view.host, "From a CardDAV server").getAttribute("aria-pressed")).toBe("false");
     const picker = view.host.querySelector('[aria-label="Choose files"]') as HTMLInputElement;
     const file = new File(
@@ -728,12 +777,19 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(document.getElementById(warningId ?? "")?.textContent).toContain(
       "Possible duplicate: Mira Quill",
     );
+    const wizard = () => view.host.querySelector(".con-wizard")?.textContent;
+    expect(wizard()).toContain("1 ready, 1 to check.");
+    expect(wizard()).toContain("1 person will be left out. Tick anyone you want to import.");
+    // The ones to check come first, whatever their place in the file.
+    expect(
+      [...view.host.querySelectorAll(".con-import-table tbody th")].map((cell) => cell.textContent),
+    ).toEqual(["To check (1)", "Copy", "Ready (1)", "Imported Person"]);
     await click(button(view.host, "Import 1 contact"));
     await settle(() =>
-      expect(view.host.querySelector(".con-wizard")?.textContent).toContain(
-        "1 contact imported. 0 failed.",
-      ),
+      expect(view.host.querySelector(".con-wizard")?.textContent).toContain("1 contact imported."),
     );
+    expect(wizard()).toContain("1 person was left out.");
+    expect(wizard()).toContain("Probably already in your contacts, or earlier in the file: Copy");
     await click(view.host.querySelector('.con-wizard a[href*="created="]') as Element);
     await settle(() => expect(findRow(view.host, "Imported Person")).not.toBeNull());
     expect(view.host.querySelectorAll("[data-collection-item]")).toHaveLength(1);
@@ -748,8 +804,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       `BEGIN:VCARD\r\nVERSION:${version}\r\nFN:${name}\r\n${fields}\r\nEND:VCARD\r\n`;
     const file = new File(
       [
-        card("Iris Import", "TEL:020 7946 0018\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
-          card("Old Olga", "TEL;HOME:555", "2.1") +
+        card("Iris Import", "TEL:020 7946 0018\r\nTEL:my desk\r\nCATEGORIES:Family,Walkers") +
+          card("Old Olga", "TEL;HOME:555", "1.0") +
           card("Ivo Import", "URL:https://shop.example/\r\nCATEGORIES:Walkers"),
       ],
       "phone.vcf",
@@ -766,12 +822,12 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const text = wizard().textContent;
     expect(text).toContain("read as United Kingdom numbers");
     expect(text).toContain("+44 20 7946 0018");
-    expect(text).toContain("left out: phone *100#.");
-    expect(text).toContain("left out: website https://shop.example/.");
+    expect(text).toContain("2 ready, 1 phone number kept in notes.");
+    expect(text).toContain("Kept in the note:Phone: my desk");
     expect(text).toContain("Also add the labels in the file: Family, Walkers");
     view.fetch.mockClear();
     await click(button(wizard(), "Import 2 contacts"));
-    await settle(() => expect(wizard().textContent).toContain("2 contacts imported. 0 failed."));
+    await settle(() => expect(wizard().textContent).toContain("2 contacts imported."));
     // The people index is not read again, with everyone in it, for each contact added.
     const people = view.fetch.mock.calls.filter(
       ([input, init]) =>
@@ -781,7 +837,94 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const labels = () => view.host.querySelector('nav[aria-label="Labels"]')?.textContent;
     expect(labels()).toContain("Walkers2");
     expect(labels()).toContain("Family15");
+    // The wrong file can be taken back in one go.
+    await click(button(wizard(), "Undo import"));
+    await settle(() =>
+      expect(wizard().textContent).toContain(
+        "Import undone. 2 contacts moved to Trash, where you can restore them for 30 days.",
+      ),
+    );
+    expect(wizard().textContent).not.toContain("Undo import");
+    expect(labels()).toContain("Family14");
     language.mockRestore();
+    await view.unmount();
+  });
+  const importPage = async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    const wizard = () => view.host.querySelector(".con-wizard") as Element;
+    const dropFiles = (files: File[]) =>
+      act(async () => {
+        const event = new Event("drop", { bubbles: true, cancelable: true });
+        Object.assign(event, { dataTransfer: { types: ["Files"], files, items: [] } });
+        document.body.dispatchEvent(event);
+      });
+    return { view, wizard, dropFiles };
+  };
+  it("takes files dropped anywhere on the page, and names those with no contacts", async () => {
+    const { view, wizard, dropFiles } = await importPage();
+    const help = wizard().querySelector("details") as Element;
+    expect(help.querySelector("summary")?.textContent).toBe(
+      "How to export from Google, iPhone or iCloud, Outlook, Android",
+    );
+    await dropFiles([new File(["%PDF"], "letter.pdf")]);
+    await settle(() =>
+      expect(wizard().querySelector('[role="alert"]')?.textContent).toBe(
+        "No contacts were found in letter.pdf. Choose a vCard (.vcf) or CSV (.csv) file.",
+      ),
+    );
+    await dropFiles([
+      new File(["First Name,Last Name,Job Title\nCora,Table,Baker\n"], "outlook.csv"),
+      new File(
+        ["BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Yann Less\r\nBDAY:1604-01-02\r\nEND:VCARD\r\n"],
+        "phone.vcf",
+      ),
+      new File(["%PDF"], "letter.pdf"),
+    ]);
+    await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
+    const text = wizard().textContent;
+    expect(text).toContain("No contacts were found in letter.pdf.");
+    expect(text).toContain("2 ready.");
+    await view.unmount();
+  });
+  it("lists contacts without a table on a phone, a hundred at a time", async () => {
+    env.width = 390;
+    const { view, wizard, dropFiles } = await importPage();
+    const cards = Array.from(
+      { length: 130 },
+      (_, index) => `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person ${index}\r\nEND:VCARD\r\n`,
+    );
+    await dropFiles([new File([cards.join("")], "many.vcf")]);
+    await settle(() => expect(wizard().querySelector(".con-import-list")).not.toBeNull());
+    expect(wizard().querySelector("table")).toBeNull();
+    const boxes = () => wizard().querySelectorAll('.con-import-list [role="checkbox"]').length;
+    expect(boxes()).toBe(100);
+    await click(button(wizard(), "Show 30 more"));
+    expect(boxes()).toBe(130);
+    await click(wizard().querySelector('[aria-label="Include Person 129"]') as Element);
+    expect(wizard().textContent).toContain("Not ticked: Person 129");
+    expect(button(wizard(), "Import 129 contacts")).toBeTruthy();
+    await view.unmount();
+  });
+  it("asks before the page closes during an import, and tells the result on another page", async () => {
+    const { view, wizard, dropFiles } = await importPage();
+    await dropFiles([
+      new File(["BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Mid Way\r\nEND:VCARD\r\n"], "one.vcf"),
+    ]);
+    await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
+    const asks = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(asks()).toBe(false);
+    await act(async () => {
+      (button(wizard(), "Import 1 contact") as HTMLElement).click();
+      expect(asks()).toBe(true);
+      env.push("/contacts");
+    });
+    await settle(() => expect(vi.mocked(toast)).toHaveBeenCalledWith("1 contact imported"));
+    expect(asks()).toBe(false);
     await view.unmount();
   });
   it("exports with labels, and says what the file leaves out", async () => {
@@ -821,6 +964,43 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     });
     await act(async () => env.push(`${env.href.split("?")[0]}?q=no-such-person-987`));
     await settle(() => expect(view.host.textContent).toContain("No matches"));
+    await view.unmount();
+  });
+  it("lists the best match first, without letters, and opens it with Enter", async () => {
+    // Used to sort the matches A to Z again, so a name one letter away came first.
+    const view = await setup();
+    const box = view.host.querySelector<HTMLInputElement>("[data-global-search]");
+    const submit = () =>
+      act(async () => {
+        box?.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+    await fill(box as HTMLInputElement, "vale");
+    await submit();
+    expect(env.href).toBe("/contacts?q=vale");
+    const rows = () =>
+      [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+        row.getAttribute("aria-label"),
+      );
+    await settle(() => expect(rows()[0]).toBe("Amir Vale"));
+    expect(view.host.querySelector(".con-section-letter")?.textContent).toBe("");
+    expect(view.host.querySelector(".con-list-heading")?.textContent).not.toContain("Jump");
+    await submit();
+    expect(env.href).toMatch(/^\/contacts\/c\/[^/]+\?q=vale$/);
+    await settle(() =>
+      expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Amir Vale"),
+    );
+    await view.unmount();
+  });
+  it("says why someone is listed when it isn't for their name", async () => {
+    const view = await setup();
+    await act(async () => env.push("/contacts?q=family"));
+    await settle(() =>
+      expect(view.host.querySelector(".con-match")?.textContent).toBe("Label: Family"),
+    );
+    expect(view.host.querySelector(".con-match mark")?.textContent).toBe("Family");
+    await act(async () => env.push("/contacts?q=amir"));
+    await settle(() => expect(view.host.querySelector(".con-name mark")).not.toBeNull());
+    expect(findRow(view.host, "Amir Vale").querySelector(".con-match")).toBeNull();
     await view.unmount();
   });
   it.each([
@@ -867,6 +1047,25 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(toast).toHaveBeenCalledWith("Deleted 'Ada Fern'", expect.anything()));
     await shownToast("Deleted 'Ada Fern'").undo();
     await settle(() => expect(findRow(view.host, "Ada Fern").textContent).toContain("Family"));
+    await view.unmount();
+  });
+  it("moves this device's stars to the address book, and shows them as before", async () => {
+    const file = (await buildDemoSeed(1000)).find(
+      ({ path, body }) => path.startsWith("contacts/people/") && String(body).includes("Ada Fern"),
+    );
+    const ada = `${DEMO_ROOT}${file?.path}#this`;
+    const elsewhere = "https://other.example/people/x.ttl#this";
+    localStorage.setItem(starsKey(DEMO_WEBID), JSON.stringify([ada, elsewhere]));
+    const view = await setup();
+    // One that isn't in this address book stays where it was.
+    await settle(() => expect([...readStars(localStorage, DEMO_WEBID)]).toEqual([elsewhere]));
+    const star = findRow(view.host, "Ada Fern").querySelector('[aria-label="Star Ada Fern"]');
+    expect(star?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      view.host.querySelector('.con-sidebar [aria-label="Labels"]')?.textContent,
+    ).not.toContain("Starred");
+    await click(star as Element);
+    expect(star?.getAttribute("aria-pressed")).toBe("false");
     await view.unmount();
   });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
@@ -1175,6 +1374,10 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       button(document.querySelector('[role="alertdialog"]') as Element, "Delete 2 contacts"),
     );
     expect(bar()).toBeNull();
+    // The button that asked has gone with the bar, so the keyboard goes on from the list.
+    await settle(() =>
+      expect(document.activeElement).toBe(view.host.querySelector("#con-list-title")),
+    );
     await settle(() => expect(shownToast("2 contacts moved to Trash").shown).toBe(true));
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("38 contacts");
     // One toast for both, not one each.
@@ -1190,6 +1393,70 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(bar().textContent).toContain("40 selected");
     await act(async () => env.push("/contacts/starred"));
     await settle(() => expect(bar()).toBeNull());
+    await view.unmount();
+  });
+  it("emails or merges the selected contacts, and undoes the merge", async () => {
+    const view = await setup();
+    const select = (name: string) =>
+      click(findRow(view.host, name).querySelector('[aria-label^="Select "]') as Element);
+    const bar = () => view.host.querySelector('[aria-label="Selected contacts"]') as Element;
+    await select("Ada Fern");
+    expect((button(bar(), "Merge") as HTMLButtonElement).disabled).toBe(true);
+    await select("Amir Vale");
+    const email = [...bar().querySelectorAll("a")].find((link) => link.textContent === "Email");
+    expect(decodeURIComponent(email?.getAttribute("href") ?? "")).toMatch(
+      /^\/mail\/compose\?to=[^,]+@[^,]+,[^,]+@[^,]+$/,
+    );
+    await click(button(bar(), "Merge"));
+    const review = document.querySelector(".con-merge-dialog") as Element;
+    expect(review.textContent).toContain("Merge 2 contacts");
+    await click(button(review, "Merge contacts"));
+    await click(button(document.querySelector('[role="alertdialog"]') as Element, "Merge"));
+    const merged = "Merged 2 contacts into Ada Fern";
+    await settle(() =>
+      expect(document.activeElement).toBe(view.host.querySelector("#con-list-title")),
+    );
+    await settle(() => expect(shownToast(merged).shown).toBe(true));
+    expect(document.querySelector(".con-merge-dialog")).toBeNull();
+    expect(bar()).toBeNull();
+    const count = () => view.host.querySelector(".con-list-heading")?.textContent;
+    expect(count()).toContain("39 contacts");
+    await shownToast(merged).undo();
+    await settle(() => expect(count()).toContain("40 contacts"));
+    await view.unmount();
+  });
+  it("starts a chat with the selected contacts who have a Solid account", async () => {
+    // Which contacts have one is read from the address book.
+    const view = await setup();
+    const row = (name: string) => findRow(view.host, name);
+    const names = [...view.host.querySelectorAll("[data-collection-item]")].map(
+      (item) => item.getAttribute("aria-label") as string,
+    );
+    const model = new ContactsModel(view.fetch, DEMO_ROOT);
+    const people = await model.loadPeople(await model.loadAddressBook());
+    const loaded = await Promise.all(people.data.map(({ id }) => model.loadContact(id)));
+    const has = (name: string) => loaded.find(({ data }) => data.name === name)?.data.webId;
+    const account = names.find((name) => has(name)) as string;
+    const without = names.find((name) => !has(name)) as string;
+    const select = (name: string) =>
+      click(row(name).querySelector('[aria-label^="Select "]') as Element);
+    const bar = () => view.host.querySelector('[aria-label="Selected contacts"]') as Element;
+    await select(without);
+    expect((button(bar(), "Message") as HTMLButtonElement).disabled).toBe(true);
+    expect(bar().textContent).toContain("No Solid accounts");
+    await select(account);
+    // One person to write to: their own conversation, not a group.
+    const link = [...bar().querySelectorAll("a")].find((a) => a.textContent === "Message");
+    expect(link?.getAttribute("href")).toBe(
+      `/chat/new?with=${encodeURIComponent(has(account) as string)}`,
+    );
+    expect(bar().textContent).toContain("1 without a Solid account");
+  });
+  it("emails everyone with a label", async () => {
+    const view = await setup();
+    await menu(view.host.querySelector('[aria-label="Manage Book club"]') as Element);
+    const item = menuItem("Email everyone");
+    expect(item.getAttribute("href")).toContain("/mail/compose?to=");
     await view.unmount();
   });
   it("selects by tapping on a phone, only after Select", async () => {
@@ -1280,7 +1547,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       await env.refresh();
     });
     const strip = () => view.host.querySelector('[aria-label="Upcoming birthdays"]');
-    await settle(() => expect(strip()?.textContent).toBe("Ada Fern today"));
+    await settle(() => expect(strip()?.textContent).toBe("Ada Fern turns 66 today"));
     await act(async () => env.push("/contacts/starred"));
     await settle(() => expect(strip()).toBeNull());
     await view.unmount();
@@ -1288,6 +1555,144 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
 });
 
 // AUTHORED-BY Claude Opus 5.5
+describe("Contacts for someone new", () => {
+  const nobody = async () => {
+    const seed = (await buildDemoSeed(1000)).filter((file) => !file.path.startsWith("contacts"));
+    const pod = createDemoPod({ root: DEMO_ROOT, seed });
+    const fetch = vi.fn(pod.fetch);
+    env.state = {
+      status: "ready",
+      session: {
+        mode: "demo",
+        webId: DEMO_WEBID,
+        storageUrl: DEMO_ROOT,
+        displayName: "Alice",
+        fetch,
+        subscribe: pod.subscribe,
+        reset: async () => {},
+      },
+    };
+    const view = await mount(h(ContactsApp, null, h(ContactRoute)));
+    await settle(() => expect(view.host.textContent).toContain("No contacts yet"));
+    return { ...view, fetch, model: new ContactsModel(pod.fetch, DEMO_ROOT) };
+  };
+  // "Create address book" had to be pressed first, and "New contact" said so once more.
+  it("saves a first contact with a new label, and shows its card", async () => {
+    const view = await nobody();
+    expect(view.host.textContent).not.toMatch(/address book/i);
+    await act(async () => env.push("/contacts/new"));
+    const form = () => document.querySelector(".con-form") as HTMLFormElement;
+    await fill(form().querySelector('[name="name"]') as HTMLInputElement, "Hazel Reed");
+    const label = form().querySelector("#con-new-label") as HTMLInputElement;
+    await fill(label, "Family");
+    await key(label, "Enter");
+    expect(env.href).toBe("/contacts/new");
+    await act(async () => {
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle(() =>
+      expect(view.host.querySelector(".con-detail-header")?.textContent).toContain("Hazel Reed"),
+    );
+    await settle(() => expect(view.host.querySelector(".con-save")?.textContent).toBe(""));
+    const book = await view.model.loadAddressBook();
+    expect((await view.model.loadPeople(book)).data.map(({ name }) => name)).toEqual([
+      "Hazel Reed",
+    ]);
+    expect((await view.model.loadGroups(book)).data.map(({ name }) => name)).toEqual(["Family"]);
+    expect(toast.error).not.toHaveBeenCalled();
+    // The card shows the label too.
+    expect(view.host.querySelector(".con-detail-header")?.parentElement?.textContent).toContain(
+      "Family",
+    );
+  });
+  it("keeps a Not duplicates choice made on another device", async () => {
+    const view = await setup();
+    const file = `${DEMO_ROOT}settings/contacts-preferences.json`;
+    await settle(() => expect(view.fetch.mock.calls.map(([url]) => String(url))).toContain(file));
+    await act(async () => env.push("/contacts/duplicates"));
+    const groups = () => view.host.querySelectorAll(".con-dup-group").length;
+    await settle(() => expect(groups()).toBeGreaterThan(0));
+    const before = groups();
+    await click(button(view.host, "Not duplicates"));
+    await settle(() => expect(groups()).toBeLessThan(before));
+    const left = groups();
+    await settle(() =>
+      expect(
+        view.fetch.mock.calls.some(
+          ([, init]) => init?.method === "PUT" && String(init.body).includes("notDuplicates"),
+        ),
+      ).toBe(true),
+    );
+    await view.unmount();
+    // Another device: the same pod, and nothing kept in this browser.
+    localStorage.clear();
+    const other = await mount(h(ContactsApp, null, h(ContactRoute)));
+    await settle(() => expect(other.host.querySelectorAll(".con-dup-group")).toHaveLength(left));
+  });
+  it("opens the new contact form with C, but not while the form is open", async () => {
+    const shown = await setup();
+    await shown.unmount();
+    // The suite's frame has the keyboard shortcuts.
+    const view = await mount(h(ShortcutsProvider, null, h(ContactsApp, null, h(ContactRoute))));
+    await settle(() => expect(view.host.querySelector("[data-collection-item]")).not.toBeNull());
+    await key(view.host.querySelector(".con-list-heading") as Element, "c");
+    await settle(() => expect(env.href).toBe("/contacts/new"));
+    const push = vi.spyOn(env, "push");
+    await key(document.querySelector(".con-form") as Element, "c");
+    expect(push).not.toHaveBeenCalled();
+    push.mockRestore();
+  });
+  it("copies a phone number and an address from a card", async () => {
+    let view = await setup();
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const model = new ContactsModel(view.fetch, DEMO_ROOT);
+    const people = await model.loadPeople(await model.loadAddressBook());
+    const loaded = await Promise.all(people.data.map(({ id }) => model.loadContact(id)));
+    const withPhone = loaded.find(({ data }) => data.phones?.length)?.data as ContactData;
+    const copy = async (name: string, value: string) => {
+      const target = () =>
+        [...document.querySelectorAll('.con-point [aria-label^="Copy "]')].find((item) =>
+          item.getAttribute("aria-label")?.includes(value),
+        );
+      await click(findRow(view.host, name));
+      await settle(() => expect(target()).toBeDefined());
+      await click(target() as Element);
+    };
+    const phone = displayPhone(withPhone.phones?.[0] as string);
+    await copy(withPhone.name, phone);
+    expect(writeText).toHaveBeenLastCalledWith(phone);
+    // Nobody in the demo address book has a postal address.
+    const street = "1 Mill Lane";
+    const somebody = loaded.find(
+      ({ data }) => data.name === "Amir Vale",
+    ) as (typeof loaded)[number];
+    await model.updateContact(await model.loadAddressBook(), somebody, {
+      ...somebody.data,
+      addresses: [{ kind: "home", street, locality: "Exeter", postalCode: "EX1 1AA" }],
+    });
+    await view.unmount();
+    env.href = "/contacts";
+    view = { ...view, ...(await mount(h(ContactsApp, null, h(ContactRoute)))) };
+    await settle(() => expect(view.host.querySelector("[data-collection-item]")).not.toBeNull());
+    await copy(somebody.data.name, street);
+    // As it is written on an envelope, one line after another; the notice stays on one line.
+    const lines = writeText.mock.lastCall?.[0].split("\n");
+    expect(lines?.[0]).toBe(street);
+    expect(lines?.length).toBeGreaterThan(1);
+    await settle(() => expect(toast).toHaveBeenLastCalledWith(`Copied ${lines?.join(", ")}`));
+  });
+  it("prints every listed contact, and only while printing", async () => {
+    const view = await setup();
+    const rows = () => view.host.querySelectorAll(".con-print tbody tr").length;
+    expect(rows()).toBe(0);
+    await act(async () => void window.dispatchEvent(new Event("beforeprint")));
+    expect(rows()).toBe(40);
+    expect(view.host.querySelector(".con-print")?.textContent).toContain("Ada Fern");
+    await act(async () => void window.dispatchEvent(new Event("afterprint")));
+    expect(rows()).toBe(0);
+  });
+});
 describe("Contacts own-storage profile check", () => {
   it("matches the fetch guard's storage-root containment, so a sibling pod on the same host is not local", () => {
     expect(

@@ -308,3 +308,52 @@ describe("adding several contacts at once", () => {
     expect(pod.files.get(PEOPLE)?.body).toContain("Edie");
   });
 });
+
+describe("undoing an import", () => {
+  const people = (count: number) => Array.from({ length: count }, (_, n) => ({ name: `New ${n}` }));
+
+  it("takes back what is still there, and says which it couldn't move", async () => {
+    const { controller, pod, names } = await harness();
+    const { created } = await controller.createMany(people(4));
+    await controller.delete(created[1] as string);
+    const stuck = (created[2] as string).replace(/#this$/, "");
+    pod.fail = (url, method) =>
+      url === stuck && method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await controller.undoImport(created)).toEqual({ moved: 2, left: [created[2]] });
+    expect(names()).toHaveLength(3);
+    pod.fail = undefined;
+    expect(await controller.undoImport([created[2] as string])).toEqual({ moved: 1, left: [] });
+    expect(names().sort()).toEqual(["Alice", "Bob"]);
+    expect(await controller.undoImport(created)).toEqual({ moved: 0, left: [] });
+  });
+
+  // The rest of a batch that lost its connection used to arrive after "Import undone".
+  it("leaves nothing to appear later when the import was cut short", async () => {
+    const { controller, link, names, storage } = await harness();
+    const { created, pending } = await controller.createMany(people(40), {
+      onProgress: (done) => {
+        link.offline = done >= 8;
+      },
+    });
+    expect(pending?.length).toBeGreaterThan(0);
+    const all = [...created, ...(pending ?? [])];
+    // Still offline: the ones that may be added are kept for another try.
+    expect((await controller.undoImport(all)).left).toEqual(pending);
+    link.offline = false;
+    await controller.refresh();
+    await controller.undoImport(all);
+    await controller.refresh();
+    expect(names().sort()).toEqual(["Alice", "Bob"]);
+    expect(storage.length).toBe(0);
+  });
+
+  it("goes on offline when one of them is already gone", async () => {
+    const { controller, link, names } = await harness();
+    const { created } = await controller.createMany(people(3));
+    await controller.delete(created[1] as string);
+    link.offline = true;
+    await controller.refresh();
+    expect(await controller.undoImport(created)).toEqual({ moved: 2, left: [] });
+    expect(names().sort()).toEqual(["Alice", "Bob"]);
+  });
+});
