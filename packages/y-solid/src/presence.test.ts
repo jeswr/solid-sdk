@@ -226,3 +226,22 @@ it("uses the browser's own channel and socket when it has them", async () => {
     relay.destroy();
   }
 });
+
+it("goes when its page is left, and is back if the browser brings the page back", () => {
+  const page = new EventTarget();
+  vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+  vi.stubGlobal("removeEventListener", page.removeEventListener.bind(page));
+  const { channel } = tabs();
+  const ada = join({ channel });
+  vi.unstubAllGlobals();
+  const bob = join({ channel });
+  ada.awareness.setLocalState({ name: "Ada" });
+  expect(others(bob)).toEqual(["Ada"]);
+  page.dispatchEvent(new Event("pagehide"));
+  expect(others(bob)).toEqual([]);
+  page.dispatchEvent(new Event("pageshow"));
+  expect(others(bob)).toEqual(["Ada"]);
+  // Shown for the first time: nothing was left.
+  page.dispatchEvent(new Event("pageshow"));
+  expect(others(bob)).toEqual(["Ada"]);
+});

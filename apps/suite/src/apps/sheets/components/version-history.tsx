@@ -10,12 +10,13 @@ import {
   Input,
   toast,
 } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { useDateFormat } from "@/lib/use-date-format";
 import type { Snapshot } from "../lib/contract";
 import { loadEngine } from "../lib/engine";
 import type { SheetVersion, VersionHistory } from "../lib/versions";
+import { compareWithNow } from "../lib/versions/compare";
 import "./version-history.css";
 
 /** A separate read-only engine has no change listeners or save connection. */
@@ -61,6 +62,7 @@ export function SheetVersionHistory({
   restore,
   copy,
   close,
+  current,
 }: {
   history: VersionHistory;
   readOnly: boolean;
@@ -69,6 +71,8 @@ export function SheetVersionHistory({
   restore: (snapshot: Snapshot) => Promise<void>;
   copy: (snapshot: Snapshot) => Promise<void>;
   close: () => void;
+  /** The spreadsheet as it is now, to say how a version differs from it. */
+  current?: () => Snapshot | undefined;
 }) {
   const [versions, setVersions] = useState<SheetVersion[]>([]);
   const [selected, setSelected] = useState<SheetVersion>();
@@ -85,6 +89,8 @@ export function SheetVersionHistory({
   const permission = useRef(readOnly);
   permission.current = readOnly;
   const nameId = useId();
+  const currentRef = useRef(current);
+  currentRef.current = current;
   const nameOf = useDisplayNames(versions.map(({ author }) => author));
   const { formatDay, formatTime } = useDateFormat();
   const dayOf = (at: Date) => {
@@ -98,6 +104,10 @@ export function SheetVersionHistory({
     const day = dayOf(new Date(version.created));
     days.set(day, [...(days.get(day) ?? []), version]);
   }
+  const difference = useMemo(() => {
+    const now = preview && currentRef.current?.();
+    return now && compareWithNow(preview, now);
+  }, [preview]);
   const titleOf = ({ name, created }: SheetVersion) => {
     const at = new Date(created);
     return name ?? `${dayOf(at)}, ${formatTime(at)}`;
@@ -237,7 +247,12 @@ export function SheetVersionHistory({
             </section>
           </div>
           <div className="sht-version-main">
-            {selected && <h3>{titleOf(selected)}</h3>}
+            {selected && (
+              <div>
+                <h3>{titleOf(selected)}</h3>
+                {difference && <p>{difference}</p>}
+              </div>
+            )}
             {selected && (
               <div className="sht-version-actions">
                 <Button

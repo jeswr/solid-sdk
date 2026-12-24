@@ -74,6 +74,18 @@ export class PresenceRoom {
   private readonly stop = new AbortController();
   /** Who is known through the relay alone, and so is unknown once it goes. */
   private readonly remote = new Set<number>();
+  /** What to say again if the browser brings this page back after it was left. */
+  private left: Record<string, unknown> | null = null;
+  // A closed or reloaded page takes nothing down by itself: others would see its person for as
+  // long as it takes to give up on them.
+  private readonly leave = () => {
+    this.left = this.awareness.getLocalState();
+    this.awareness.setLocalState(null);
+  };
+  private readonly back = () => {
+    if (this.left && !this.awareness.getLocalState()) this.awareness.setLocalState(this.left);
+    this.left = null;
+  };
   private readonly changed = (
     { added, updated, removed }: { added: number[]; updated: number[]; removed: number[] },
     origin: unknown,
@@ -100,6 +112,8 @@ export class PresenceRoom {
       };
       this.tabs.postMessage("who");
     }
+    globalThis.addEventListener?.("pagehide", this.leave);
+    globalThis.addEventListener?.("pageshow", this.back);
     if (options.relay) void this.connect();
   }
 
@@ -110,6 +124,8 @@ export class PresenceRoom {
 
   destroy(): void {
     if (this.stop.signal.aborted) return;
+    globalThis.removeEventListener?.("pagehide", this.leave);
+    globalThis.removeEventListener?.("pageshow", this.back);
     this.awareness.setLocalState(null);
     this.stop.abort();
     clearTimeout(this.timer);

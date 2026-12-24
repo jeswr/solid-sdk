@@ -1090,6 +1090,7 @@ export function SheetEditor({ container }: { container: string }) {
               if (pending && pending.status !== "saved") throw new Error("Save changes first");
             }}
             restore={reloadGrid}
+            current={() => engine.current?.snapshot()}
             copy={async (snapshot) => {
               const copy = await service.create({ title: `${title} (copy)`, snapshot });
               router.push(workbookHref(copy.container));

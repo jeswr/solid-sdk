@@ -40,7 +40,11 @@ const downloads = vi.hoisted(() => ({ downloadAsExcel: vi.fn(), saveFile: vi.fn(
 vi.mock("../src/apps/sheets/lib/download", () => downloads);
 const loadEngine = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../src/apps/sheets/lib/engine", () => ({ loadEngine }));
-const session = vi.hoisted(() => ({ webId: "https://alice.demo.pod/profile/card#me" }));
+const session = vi.hoisted(() => ({
+  webId: "https://alice.demo.pod/profile/card#me",
+  storageUrl: "https://alice.demo.pod/",
+  fetch: async () => new Response(null, { status: 404 }),
+}));
 vi.mock("@/lib/session/pod-session", async (original) => ({
   ...(await original<typeof import("@/lib/session/pod-session")>()),
   usePodSessionState: () => ({ status: "ready", session }),

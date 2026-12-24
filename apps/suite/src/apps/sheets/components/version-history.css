@@ -35,6 +35,11 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.sht-version-main h3 + p {
+  margin: 2px 0 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
 .sht-version-main form,
 .sht-version-main fieldset {
   display: flex;

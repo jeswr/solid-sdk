@@ -345,7 +345,9 @@ it("puts versions under the day they were saved, by name or by time", async () =
     saved("c", at(1, 9)),
     unsigned,
   ]);
-  const ui = await mount(h(SheetVersionHistory, f.props));
+  const now = { ...f.data, sheets: {} } as Snapshot;
+  const ui = await mount(h(SheetVersionHistory, { ...f.props, current: () => now }));
+  expect(document.querySelector(".sht-version-main h3 + p")?.textContent).toMatch(/different now/);
   const list = document.querySelector('[aria-label="Spreadsheet versions"]') as Element;
   const days = [...list.querySelectorAll("h3")];
   expect(days.map((day) => day.textContent)).toEqual([
