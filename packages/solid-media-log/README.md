@@ -131,6 +131,8 @@ kept on the log of the same date, or else on the latest. An unknown file throws
 apostrophe, which reading back removes.
 Entries read back from this export are listed in `own`: only one that is the same in every field is
 a duplicate (`mediaImportIndex().has(entry, true)`), so rereads and undated logs survive the trip.
+`mediaImportRevisions(entries, shelf)` names the ones among them that look like earlier versions of logs
+on the shelf (same work and finish date, other details changed since), so that a host can offer to skip them.
 The pure parsers reuse pod-connectors' CSV tokenizer, accept quoted multiline text/BOM,
 cap input at 4 Mi characters and 5,000 rows, report invalid/duplicate rows and never fetch URLs.
 The browser additionally caps file bytes before reading, decodes UTF-8 strictly and falls back
