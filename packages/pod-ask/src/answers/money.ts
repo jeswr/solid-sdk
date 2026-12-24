@@ -78,7 +78,7 @@ function excluded(full: string): string | undefined {
   return match && full.slice(match.index + match[0].length);
 }
 const MONEY_WORDS = new Set(
-  "spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
+  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
     " ",
   ),
 );
@@ -117,7 +117,7 @@ export const spending: Answerer = (context) => {
     (spend && !/\bwhen\b|\bwho\b|\bwhere\b/u.test(full) && !/^(?:have|has|did|do)\b/u.test(full));
   if (!amounts) return undefined;
   claims.says(
-    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|made|make)\b/gu,
+    /\b(?:spen[dt]|spending|pay|paid|buy|bought|costs?|pric\w*|money|total|amounts?|earn\w*|income|incoming|receive\w*|purchases?|payments?|transactions?|expenses?|outgoings|out|altogether|overall|in all|sum|bills?|salary|wages|cash|made|make|need|bought)\b/gu,
   );
   claims.period();
   const without = excluded(full);
@@ -167,6 +167,21 @@ export const spending: Answerer = (context) => {
     : pool.filter((entry) =>
         category.size ? category.has(entry) : corpus.relevance(entry, terms).all,
       );
+  // "Groceries and rent" are two things, and no payment is both.
+  let several = "";
+  if (!matches.length && terms.length > 1 && claims.says(/\b(?:and|or)\b/gu)) {
+    const each = terms.map((term) => {
+      const own = pool.filter(({ item }) =>
+        [item.group, fact(item, "part of")?.value].some((name) => stems(name ?? "").includes(term)),
+      );
+      return own.length ? own : pool.filter((entry) => corpus.relevance(entry, [term]).all);
+    });
+    if (each.every((own) => own.length)) {
+      matches = [...new Set(each.flat())];
+      several = join(terms.map((term) => typed(reading, [term])));
+      claims.terms(terms);
+    }
+  }
   if (!matches.length && !category.size && terms.length) {
     // "The hotel in Ghent" is a booking, and its payment carries the name of the booking.
     const names = having(corpus, terms, ["booking"]).map(({ entry }) =>
@@ -198,7 +213,7 @@ export const spending: Answerer = (context) => {
       ? inCategory[0].item.group
       : fact(inCategory[0].item, "part of")?.value
     : undefined;
-  const filedAs = categoryName ? clean(categoryName, 60).toLowerCase() : `“${topic}”`;
+  const filedAs = several || (categoryName ? clean(categoryName, 60).toLowerCase() : `“${topic}”`);
   const on = !topic ? "" : outside ? `, leaving out ${filedAs},` : ` on ${filedAs}`;
   const understood = `${income ? "Money received" : "Spending"}${topic ? (outside ? ` that is not ${filedAs}` : categoryName ? ` in ${clean(categoryName, 60)}` : ` that mentions “${topic}”`) : ""}${during(period)}`;
   if (!chosen.length) {

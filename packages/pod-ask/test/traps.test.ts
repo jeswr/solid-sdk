@@ -31,13 +31,13 @@ const negation: readonly Trap[] = [
   ["What did Bob never say?", "closest", "“never”"],
   ["Have I never paid rent?", "closest"],
   ["What is on tomorrow except the design review?", "closest", "“except”"],
-  ["Which contacts have no phone number?", "closest", "“no”"],
+  ["Which contacts have no phone number?", "answers", "Dana Finch", "!Theo"],
   ["Which events have no location?", "closest"],
   ["What do neither Bob nor Maya know?", "closest"],
   ["What can't I do tomorrow?", "closest"],
   ["Whose birthday isn't in January?", "closest", "“isn't”"],
   ["Which bookings are not flights?", "closest", "“not”"],
-  ["What does Dana's email not say about the poster?", "closest", "“not”"],
+  ["What does Dana's email not say about the poster?", "closest", "“not say”"],
   ["What did I not buy in December?", "closest", "“not”"],
 ];
 
@@ -258,6 +258,49 @@ const plain: readonly Trap[] = [
   ["What did Maya say about Lisbon?", "closest"],
 ];
 
+const held: readonly Trap[] = [
+  ["Did Dana say yes?", "closest", "“yes”"],
+  ["What was my first payment?", "closest", "“first”"],
+  ["What was the smallest payment in December?", "closest", "“smallest”"],
+  ["How much more did I spend in December than November?", "closest", "“more”", "November”"],
+  ["Which contacts have an email address?", "answers", "Bob Meadow", "Dana Finch", "!Priya"],
+  ["How many weeks until Lisbon?", "answers", "16 days", "Friday 8 January"],
+  ["When was April born?", "answers", "29 February 1996"],
+  ["What is Alex's birthday?", "answers", "15 January 1988", "No birthday is saved for Alex Stone"],
+  ["Is Bob Meadow busy tomorrow?", "closest", "“busy”", "Design review"],
+  ["Is Maya free on Friday?", "closest", "!nothing in your calendar"],
+  ["Do I have any tasks without a date?", "answers", "Sort the shed", "!cake"],
+  ["Which tasks were due yesterday?", "answers", "was due yesterday", "umbrella"],
+  ["Who wrote the launch plan?", "closest", "!You. "],
+  ["Which notes mention soup or sunflowers?", "closest"],
+  ["Do I know anyone at Northbank Studio?", "closest", "!Yes"],
+  ["Does my passport expire before Lisbon?", "closest", "before Lisbon”", "14 August 2028"],
+  ["What expired this month?", "answers", "expired on Tuesday 1 December"],
+  ["How do I get to the open day?", "closest", "!Made soup"],
+  ["Has Dana mended the gate?", "answers", "Yes", "Mend the gate"],
+  ["Is the poster printed?", "answers", "Not yet", "28 December"],
+  ["Is dinner at 19:00?", "answers", "Yes.", "19:00"],
+  ["Is anyone other than Bob coming to the design review?", "closest", "other than"],
+  ["Who else is going to Lisbon?", "closest", "“else”"],
+  ["Did anyone email me today?", "answers", "Invoice"],
+  ["How much did I spend on groceries and rent?", "answers", "£2,259.45", "!no spending"],
+  ["How much did I spend on groceries or clothes in December?", "answers", "£159.45"],
+  ["When did I pay for the shoes?", "answers", "£60.00", "!received"],
+  ["When is the open day and the launch?", "closest"],
+  ["open day", "answers", "“open day”", "!soup"],
+  ["What's on in Lisbon?", "closest", "!Costs"],
+  ["What haven't we done for Harbour Map?", "answers", "ferry page", "still to do"],
+  ["Are all my tasks done?", "answers", "Not yet.", "still to do"],
+  ["Which flights did I take last year?", "answers", "no flights in 2025"],
+  ["Who sent me the invoice?", "answers", "Bram Kerst"],
+  ["What is Bob and Dana's address?", "answers", "4 Example Lane", "No address is saved for Bob"],
+  ["What did I write in my journal yesterday?", "answers", "A slower day"],
+  ["What did Bob say yesterday about the museum?", "answers", "shut on Mondays"],
+  ["messages from Bob to Maya", "answers", "museum", "!Labels"],
+  ["Did I go to the library last week?", "answers", "Yes.", "16 December"],
+  ["Anything on between 1 and 3 January?", "answers", "from Friday 1 to Sunday 3 January"],
+];
+
 const traps = {
   negation,
   conditions,
@@ -270,6 +313,7 @@ const traps = {
   lengths,
   dates,
   plain,
+  held,
 };
 
 describe.each(Object.entries(traps))("%s", (_name, cases) => {

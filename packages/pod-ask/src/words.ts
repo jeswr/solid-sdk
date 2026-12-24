@@ -51,6 +51,10 @@ export function normalise(text: string): string {
     .replace(/\s+/gu, " ")
     .replace(/^[\s,.]*(?:(?:please|hi|hello|hey|ok|okay|so|and|also|well)\b[\s,]*)+/u, "")
     .replace(
+      /\b(?:do you know|(?:can|could|would) you (?:please )?tell me) (?=when|what|where|who|how|which)/u,
+      "",
+    )
+    .replace(
       /\b(?:do you know|(?:can|could|would) you (?:please )?(?:tell me|check|see)|tell me|let me know|check|see|i wonder|wondering) (?:if|whether) (?:(?=(?:i|we) have\b)|)/u,
       (_all, at: number, whole: string) =>
         /^(?:i|we) have\b/u.test(whole.slice(at).replace(/^.*?\b(?:if|whether) /u, ""))
@@ -178,22 +182,23 @@ const STOP = new Set(
 export const isStop = (word: string): boolean => STOP.has(word) || /^[a-z]$/u.test(word);
 
 /**
- * Words with no subject that still change what is asked. They are stop words, but an answer that
+ * Words that say too little to look anything up by, but still change what is asked. They are stop words, but an answer that
  * did not take one into account has to say so.
  */
 const TURNS = new Set(
   `after before during else every except excluding besides but if last latest least less more most
   neither never new next no none nor not nothing now off only other over previous recent recently same since
-  soon still than till too unless until without currently today tomorrow yesterday tonight`.split(
-    /\s+/u,
-  ),
+  soon still than till too unless until without currently today tomorrow yesterday tonight yes or
+  anybody anyone somebody someone everybody everyone know write wrote written ask asked bring
+  mention mentioned talk talked talking plan plans planned planning made make put use want wants
+  like need needs left say said saying told`.split(/\s+/u),
 );
 /** A word that can be passed over without changing the meaning of a question. */
 export const isFiller = (word: string): boolean => isStop(word) && !TURNS.has(word);
 
 /** Words that turn a question round or narrow it, so that not even the closest text is an answer. */
 const REVERSES = new Set(
-  "not no never neither nor none nothing except excluding besides but without unless if than".split(
+  "not no never neither nor none nothing other except excluding besides but without unless if than".split(
     " ",
   ),
 );

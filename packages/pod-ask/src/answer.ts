@@ -164,7 +164,12 @@ function anchor(context: Question):
     }
   | undefined {
   const { reading } = context;
-  if (/\bwhen\b|\bwhere\b|\bhow (?:long|many days)\b/u.test(reading.full)) return undefined;
+  if (
+    /\bwhen\b|\bwhere\b|\bhow (?:long|many (?:days|weeks|months|nights|sleeps|hours))\b/u.test(
+      reading.full,
+    )
+  )
+    return undefined;
   const period = around(context);
   if (!period) return undefined;
   const { entry, word, ...span } = period;

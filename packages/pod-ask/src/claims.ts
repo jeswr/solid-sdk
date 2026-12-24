@@ -11,10 +11,11 @@ import { isFiller, reverses, type Token } from "./words.js";
 export class Claims {
   readonly #claimed = new Set<Token>();
   readonly #reading: Reading;
-  /** `applied` are the parts of the question that were turned into something else before. */
-  constructor(reading: Reading, applied: readonly (readonly [start: number, end: number])[] = []) {
+  readonly #days: readonly (readonly [start: number, end: number])[];
+  /** `days` are the parts of the question that its period was made from: "before the launch". */
+  constructor(reading: Reading, days = reading.taken) {
     this.#reading = reading;
-    for (const [start, end] of applied) this.#range(start, end);
+    this.#days = days;
   }
   #range(start: number, end: number) {
     for (const token of this.#reading.tokens)
@@ -37,7 +38,7 @@ export class Claims {
   }
   /** The answer is limited to the period that the question names. */
   period(): void {
-    for (const [start, end] of this.#reading.taken) this.#range(start, end);
+    for (const [start, end] of this.#days) this.#range(start, end);
   }
 
   /** The words that this answer did not apply, together where they stand together. */

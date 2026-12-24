@@ -63,6 +63,7 @@ export const messages: Answerer = (context) => {
   // "What did Bob want to buy" and tasks to "tell" somebody belong to other answers.
   if (!byKind && kind && !kind.kinds.includes("chat")) return undefined;
   claims.period();
+  claims.says(/\b(?:or|anyone|anybody|someone|somebody)\b/gu);
   const kinds: readonly PodItemKind[] =
     claims.says(/\bin (?:the |my )?(?:\w+ )?chat\b/gu) || /\bchats?\b/u.test(full)
       ? ["chat"]
@@ -173,7 +174,7 @@ export const messages: Answerer = (context) => {
     const names = [...new Set(all.map(({ item }) => clean(item.from ?? "Someone", 80)))];
     return result(
       "list",
-      `${listed(names, 6)} wrote to you${when || ", most recently first"}.`,
+      `${listed(names, 6)} wrote to you${subject}${when}.`,
       all,
       `The people who sent you ${noun}s${during(period)}`,
     );

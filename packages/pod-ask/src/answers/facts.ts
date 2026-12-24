@@ -9,6 +9,7 @@ import {
   bookingType,
   capital,
   clean,
+  either,
   happening,
   isOver,
   join,
@@ -65,7 +66,7 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
     },
   ],
   [
-    /\bbirthdays?\b|\bhow old\b/u,
+    /\bbirthdays?\b|\bhow old\b|\bborn\b/u,
     { labels: ["birthday"], noun: "birthday", words: ["birthday", "old"], person: true },
   ],
   [
@@ -97,6 +98,10 @@ const ATTRIBUTES: readonly (readonly [RegExp, Attribute])[] = [
 ];
 
 /** What to give someone for a birthday is not when it is. */
+/** What a contact can have, by the words for it: "a phone number", "no birthday". */
+export const detailOf = (full: string): Pick<Attribute, "labels" | "noun"> | undefined =>
+  ATTRIBUTES.find(([pattern, { person }]) => person && pattern.test(full))?.[1];
+
 const PRESENT = /\b(?:presents?|gifts?|buy|bought|getting|get|give)\b/u;
 
 function written({ kind, label, value }: PodFact, corpus: Corpus): string {
@@ -160,8 +165,11 @@ export const attribute: Answerer = (context) => {
   const { labels, noun, words } = wanted;
   const own = new Set(words.map(stem));
   claims.terms([...own, ...words]);
-  claims.says(/\bstill(?= valid)|\b(?:renew|soon|due|issued|insured|insurance)\b/gu);
-  const terms = reading.terms.filter((term) => !own.has(term) && !words.includes(term));
+  claims.says(/\bstill(?= valid)|\b(?:renew|need|or|and|soon|due|issued|insured|insurance)\b/gu);
+  const soonest = labels[0] === "expires" && claims.says(/\b(?:first|next|soonest)\b/gu);
+  const terms = reading.terms.filter(
+    (term) => !own.has(term) && !words.includes(term) && !(soonest && term === "first"),
+  );
   const holds = (entry: Entry) => fact(entry.item, ...labels) !== undefined;
   const understood = `${capital(noun)}${
     mentions.length && wanted.person
@@ -185,10 +193,8 @@ export const attribute: Answerer = (context) => {
     }
     const found = people.filter(holds);
     if (!found.length) return undefined;
-    // Someone in the question without a value of their own is not covered by the others'.
-    claims.terms(
-      mentions.flatMap((each) => (contacts(each, corpus).some(holds) ? each.stems : [])),
-    );
+    // Those without a value are named below, so everybody in the question is covered.
+    claims.terms(mentions.flatMap(({ stems }) => stems));
     const text = found.slice(0, 4).map(({ item }) => {
       const values = [
         ...new Set(
@@ -213,13 +219,16 @@ export const attribute: Answerer = (context) => {
       text.unshift(
         `${capital(amountOf(people.length, "contact"))} could be “${clean(mention.said, 60)}”.`,
       );
+    // One of two people with this name has it: say that the other has not.
+    const without = people.filter((entry) => !holds(entry));
+    if (without.length)
+      text.push(
+        `No ${noun} is saved for ${either(without.slice(0, 4).map(({ item }) => clean(item.title, 100)))}.`,
+      );
     return result(found.length > 1 ? "list" : "fact", text.join(" "), found, understood);
   }
 
-  const soonest = labels[0] === "expires" && claims.says(/\b(?:first|next|soonest)\b/gu);
-  const subject = [...terms, ...mentions.flatMap(({ stems }) => stems)].filter(
-    (term) => !soonest || term !== "first",
-  );
+  const subject = [...terms, ...mentions.flatMap(({ stems }) => stems)];
   if (!subject.length) {
     claims.period();
     return labels[0] === "expires" ? dateList(context, wanted, understood) : undefined;
@@ -362,7 +371,7 @@ function dateList({ corpus, reading }: Context, { labels, noun }: Attribute, und
       : undefined;
   return result(
     "list",
-    `${listed(found.map(({ entry, day, leap }) => (birthday ? `${clean(entry.item.title, 80)}'s birthday is on ${leap ? `29 February, a day that ${day.slice(0, 4)} does not have` : longDay(day, today)}` : `${quote(titleOf(entry.item))} expires on ${longDay(day, today)}`)))}.`,
+    `${listed(found.map(({ entry, day, leap }) => (birthday ? `${clean(entry.item.title, 80)}'s birthday is on ${leap ? `29 February, a day that ${day.slice(0, 4)} does not have` : longDay(day, today)}` : `${quote(titleOf(entry.item))} ${day < today ? "expired" : "expires"} on ${longDay(day, today)}`)))}.`,
     found.map(({ entry }) => entry),
     understood,
   );
@@ -483,7 +492,8 @@ export const who: Answerer = (context) => {
       `Who ${clean(found.length > 1 ? mention.said : first.item.title, 80)} is`,
     );
   }
-  if (!/\bwho\b|\bwhose\b|\bwith whom\b/u.test(full)) return undefined;
+  if (!/\bwho\b|\bwhose\b|\bwith whom\b/u.test(full) || /\b(?:wrote|written|write)\b/u.test(full))
+    return undefined;
   const { terms } = reading;
   if (!terms.length) return undefined;
   // "Who is my sister?" is answered by the contact whose note says so.

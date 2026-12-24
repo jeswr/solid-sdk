@@ -22,17 +22,20 @@ import { stem, stemmed, words } from "../words.js";
 import {
   type Answerer,
   about,
+  type Context,
   during,
   having,
   inPeriod,
+  nameWords,
   occurrence,
   overlaps,
   typed,
 } from "./common.js";
+import { detailOf } from "./facts.js";
 import { excerptOf } from "./passage.js";
 
 const TASK_TALK =
-  /\btasks?\b|\btodos?\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
+  /\btasks?\b|\btodos?\b|\bnot (?:i |we |yet )*done\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
 
 /** What is asked for is not done yet, whatever else the question says about finishing. */
 const OPEN =
@@ -51,10 +54,14 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const notLate = claims.says(/\bnot (?:yet )?(?:overdue|late|past due)\b/gu);
   const open = claims.says(OPEN);
   const finishing = claims.says(DONE);
-  const done = finishing && !open;
+  // "Are all my tasks done?" is answered by those that are not.
+  const whether =
+    finishing && !open && /^(?:is|are|have i) (?:\w+ )*?(?:all|every\w*)\b/u.test(full);
+  claims.says(/\bevery\w*\b/gu);
+  const done = finishing && !open && !whether;
   const overdue = !notLate && !done && claims.says(/\b(?:overdue|late|past due|missed)\b/gu);
   claims.says(
-    /\b(?:tasks?|todos?|chores?|due|jobs?|list|deadlines?|supposed|open|assigned|my|(?<=an? |have |by )date)\b/gu,
+    /\b(?:tasks?|todos?|chores?|due|jobs?|list|deadlines?|supposed|open|assigned|my|make|or|and|(?<=an? |have |by )date)\b/gu,
   );
   claims.period();
   const undated = claims.says(/\b(?:no|without a?n?) ?(?:due )?(?:date|deadline)s?\b/gu);
@@ -67,19 +74,7 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
       : claims.says(/\bmedium priority\b/gu)
         ? "medium"
         : "";
-  // "The open day" is a name, although "open" also says which tasks are meant.
-  const { tokens } = reading;
-  const inName = new Set(
-    tokens.flatMap((token, at) => {
-      const following = tokens[at + 1];
-      const pair = following && [reading.termOf(token), reading.termOf(following)];
-      return pair &&
-        !pair.every((term) => drop.has(term)) &&
-        corpus.inTitle(pair[0] ?? "", pair[1] ?? "")
-        ? pair
-        : [];
-    }),
-  );
+  const inName = nameWords(corpus, reading);
   const kept = (term: string) => !drop.has(term) || inName.has(term);
   const terms = reading.terms.filter(kept);
   const people = mentions.flatMap(({ people }) => people);
@@ -150,7 +145,8 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
     const detail = [date, theirs ? `for ${theirs}` : ""].filter(Boolean).join(", ");
     return `${quote(titleOf(entry.item), 100)}${detail ? ` (${detail})` : ""}`;
   });
-  const verb = found.length === 1 ? "is" : "are";
+  const passed = !!period?.to && period.to < today && !done;
+  const verb = found.length === 1 ? (passed ? "was" : "is") : passed ? "were" : "are";
   const amount = amountOf(found.length, `${kind}task`);
   const during = period ? ` ${period.label}` : "";
   const lead = done
@@ -162,7 +158,7 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
       : `${capital(amount)}${whose}${topic} ${verb} ${period ? `due${during}` : notLate ? "still to do and not overdue" : "still to do"}`;
   return result(
     /\bhow many\b/u.test(full) ? "total" : "list",
-    `${lead}: ${listed(parts, 5)}.`,
+    `${whether ? "Not yet. " : ""}${lead}: ${listed(parts, 5)}.`,
     found,
     understood,
   );
@@ -244,6 +240,31 @@ const dateFor = (entry: Entry, corpus: Corpus, past: boolean) =>
   entry.date ??
   corpus.calendar.read(entry.item.modified);
 
+/** "Which contacts have a phone number?", and which have none. */
+function withDetail(
+  corpus: Corpus,
+  { labels, noun }: { labels: readonly string[]; noun: string },
+  claims: Context["claims"],
+) {
+  const none = claims.says(/\b(?:no|without|not have)\b/gu);
+  claims.says(
+    /\b(?:e-?mail|phone|mobile|postal|home|addresse?s?|number|birthday|organisation)\b/gu,
+  );
+  const found = corpus.entries
+    .filter(({ item }) => item.kind === "contact" && !fact(item, ...labels) === none)
+    .sort((a, b) => a.item.title.localeCompare(b.item.title));
+  const what = `${none ? "no" : "an"} ${noun}`.replace(/^an (?![aeio])/u, "a ");
+  const names = found.map(({ item }) => clean(item.title, 80));
+  return result(
+    found.length ? "list" : "not-found",
+    found.length
+      ? `${capital(amountOf(found.length, "contact"))} ${found.length === 1 ? "has" : "have"} ${what}: ${listed(names, 8)}.`
+      : `None of your contacts has ${what}.`,
+    found,
+    `Contacts with ${what}`,
+  );
+}
+
 /** "Which notes mention Lisbon?", "How many contacts do I have?" */
 export const list: Answerer = ({ corpus, reading, claims }) => {
   const { full, kind, period, past } = reading;
@@ -262,8 +283,12 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
     return undefined;
   if (yes && !exists) return undefined;
   const filler = stemmed("count total sav own contain called call nam number upcom");
-  claims.says(/\b(?:count|total|saved|contain\w*|call(?:ed)?|named?|number|upcoming|own)\b/gu);
+  claims.says(
+    /\b(?:mention(?:ed)?|made|make|take|took|count|total|saved|contain\w*|call(?:ed)?|named?|number|upcoming|own)\b/gu,
+  );
   claims.period();
+  if (kind.kinds.some((name) => name === "journal" || name === "note"))
+    claims.says(/\b(?:write|wrote|written)\b/gu);
   const terms = reading.subject.filter((term) => !filler.has(term) || !!(kind.term === term));
   const time = kind.kinds.some((name) => ["event", "booking", "trip"].includes(name));
   const upcoming = time && !past && !period && !many;
@@ -288,6 +313,8 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
       ((at(a)?.at ?? 0) - (at(b)?.at ?? 0)) * (time && !past ? 1 : -1) ||
       a.item.title.localeCompare(b.item.title),
   );
+  const wanted = kind.one === "contact" ? detailOf(full) : undefined;
+  if (wanted) return withDetail(corpus, wanted, claims);
   if (kind.one === "contact") found.sort((a, b) => a.item.title.localeCompare(b.item.title));
   // One flight in Trips and in Calendar is one flight.
   const unique = time
@@ -367,7 +394,7 @@ export const topic: Answerer = ({ corpus, reading, claims }) => {
     !/^(?:what|when|where|who|why|how|which|is|are|do|did|can)\b/u.test(full);
   if (
     !bare &&
-    !/\btell me\b|\b(?:any|every)thing (?:about|on)\b|\bwhat (?:do|have) (?:i|you|we) (?:know|have|got) (?:about|on)\b|\bwhat about\b|\bsummar\w+\b|\binformation (?:about|on)\b|\bmentions?\b/u.test(
+    !/\btell me\b|\b(?:any|every)thing (?:about|on)\b|\bwhat (?:do|have) (?:i|you|we) (?:know|have|got) (?:about|on)\b|\bwhat about\b|\bsummar\w+\b|\binformation (?:about|on)\b|^(?!did\b).*\bmentions?\b/u.test(
       full,
     )
   )

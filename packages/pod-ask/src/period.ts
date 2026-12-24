@@ -425,6 +425,10 @@ export function readPeriod(text: string, calendar: Calendar, past: boolean): Per
       };
   }
   const found = readDays(text, calendar, past);
+  // A second date is not a part of the subject, and no answer takes it into account.
+  const another = found.period && find(found.rest, calendar, past);
+  if (another)
+    found.rest = `${found.rest.slice(0, another.start)} ${found.rest.slice(another.end)}`.trim();
   return atTime(text, calendar.today, found);
 }
 function readDays(text: string, calendar: Calendar, past: boolean): PeriodReading {

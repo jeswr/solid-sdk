@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** When, where, how long, how soon, what is next and what is on. */
-import { addDays, daysBetween, longDay, onDay, weekday } from "../calendar.js";
+import { addDays, daySpan, daysBetween, longDay, onDay, weekday } from "../calendar.js";
 import { type Entry, fact, type Span } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
 import type { Period } from "../period.js";
@@ -29,6 +29,7 @@ import {
   during,
   having,
   inPeriod,
+  nameWords,
   occurrence,
   overlaps,
   type Question,
@@ -52,7 +53,8 @@ const NEVER_NAMES = stemmed(
 
 function subjectOf({ corpus, reading }: Question, drop: ReadonlySet<string>): string[] {
   const { subject } = reading;
-  const kept = subject.filter((term) => !drop.has(term));
+  const names = nameWords(corpus, reading);
+  const kept = subject.filter((term) => !drop.has(term) || names.has(term));
   const isTitle = (terms: readonly string[]) =>
     terms.length > 1 &&
     terms.length > kept.length &&
@@ -173,6 +175,7 @@ const ASKS_WHEN =
 const GOING = stemmed("take catch travel visit go");
 const WENT =
   /\b(?:been|gone|go|went|tak(?:e|en)|took|visit(?:ed)?|travel(?:led)?|fly|flew|flown|stay(?:ed)?|last|previous|most recent)\b/u;
+const DUE = /\b(?:due|deadline|task|todo)\b/u;
 const PAYING = stemmed("pay buy spend");
 
 export const when: Answerer = (context) => {
@@ -193,11 +196,15 @@ export const when: Answerer = (context) => {
   let terms = subjectOf(context, new Set([...ENDS, ...STARTS])).filter(
     (term) => !GOING.has(term) && !PAYING.has(term),
   );
+  // "Is the open day on Sunday?" is not about the poster for it that is due then.
+  const named = /^(?:is|are|was|were) /u.test(full);
   const paying = reading.terms.some((term) => PAYING.has(term));
   const suits = (_span: Span, { item }: Entry) =>
     paying
-      ? item.kind === "transaction"
-      : !(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind);
+      ? item.kind === "transaction" && (item.amount?.value ?? 0) < 0
+      : named && !DUE.test(full)
+        ? item.kind !== "task"
+        : !(past && WENT.test(full)) || !["task", "transaction", "journal"].includes(item.kind);
   // "Holiday" names a kind of thing, and it is also what people call a day off.
   const called = having(corpus, [...terms, ...reading.kindStems], ["event"]).some(({ entry }) =>
     [...reading.kindStems].every((term) => entry.title.has(term)),
@@ -278,7 +285,9 @@ export const when: Answerer = (context) => {
   const others = hits.filter(({ entry }) => !shown.has(entry) && entry.item.kind === item.kind);
   const clash = others.find(
     ({ entry }) =>
-      titleOf(entry.item).toLowerCase() === titleOf(item).toLowerCase() && item.kind !== "booking",
+      titleOf(entry.item).toLowerCase() === titleOf(item).toLowerCase() &&
+      item.kind !== "booking" &&
+      !paying,
   );
   if (clash) {
     text.push(`There is also one of the same name ${whenOf(clash.span, corpus)}.`);
@@ -657,6 +666,7 @@ export const next: Answerer = (context) => {
   );
 };
 
+const FREE = stemmed("free busy availabl");
 /** Everything in the calendar, Trips and Tasks for a time. */
 export const agenda: Answerer = (context) => {
   const { corpus, reading, claims } = context;
@@ -686,7 +696,10 @@ export const agenda: Answerer = (context) => {
   // "Before Friday" starts now, unless the question is about the past.
   const period = named.from || past ? named : { ...named, from: today };
   claims.period();
-  claims.terms([...filler].filter((term) => !terms.includes(term)));
+  // Only the owner's own calendar is here: nobody else is free or busy by it.
+  const own = !reading.mentions.length;
+  claims.terms([...filler].filter((term) => !terms.includes(term) && (own || !FREE.has(term))));
+  claims.says(/\b(?:plans?|planned|need|now)\b/gu);
   const single = period.from === period.to;
   const meetings = kind?.one === "event";
   const hits = having(corpus, terms, meetings ? ["event"] : ["event", "booking", "trip"])
@@ -725,7 +738,7 @@ export const agenda: Answerer = (context) => {
               (!period.fromTime || due?.time),
           )
           .sort((a, b) => (a.due?.at ?? 0) - (b.due?.at ?? 0));
-  const day = period.label;
+  const day = /^[A-Z]/u.test(period.label) ? `from ${period.label}` : period.label;
   const understood = `${meetings ? "Events" : "Events and tasks"}${about(reading, terms)}, ${day}`;
   const sources = [...shown, ...copies].map(({ entry }) => entry);
   // For a day that is over: where the owner was, and what the journal says of it.
@@ -747,7 +760,7 @@ export const agenda: Answerer = (context) => {
       "not-found",
       free
         ? `You have nothing in your calendar ${day}.`
-        : `Your pod has nothing ${past ? "" : "planned "}${/^[A-Z]/u.test(day) ? `for ${day}` : day}.`,
+        : `Your pod has nothing ${past ? "" : "planned "}${day}.`,
       [],
       understood,
     );
@@ -817,7 +830,7 @@ export function around(
     .reduce((longest, hit) => (days(hit) > days(longest) ? hit : longest), best);
   const { start, lastDay } = first.span;
   const [word = ""] = (match[1] as string).split(" ");
-  const name = `${quote(titleOf(first.entry.item), 60)} (${longDay(start.day, today)})`;
+  const name = `${quote(titleOf(first.entry.item), 60)} (${daySpan(start.day, lastDay, today)})`;
   const { entry } = first;
   if (match[1] === "after" || match[1] === "since")
     return {

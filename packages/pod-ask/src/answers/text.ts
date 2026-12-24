@@ -2,7 +2,7 @@
 /** Ranked excerpts, for questions that none of the structured answers understand. */
 import { quote, result, titleOf } from "../phrases.js";
 import { stemmed } from "../words.js";
-import { type Answerer, during, inPeriod, typed } from "./common.js";
+import { type Answerer, during, inPeriod, nameWords, typed } from "./common.js";
 import { excerptOf, LIMIT, linesOf, prose } from "./passage.js";
 
 /** Below this share of the question's words, weighed by how rare they are, nothing is shown. */
@@ -12,9 +12,11 @@ const ENOUGH = 0.6;
 export const contents: Answerer = ({ corpus, reading }) => {
   const { full, subject, mentions } = reading;
   const reads =
-    /\bwhat (?:is|was|did i put) (?:in|on)\b|\bwhat (?:does|did) .+ say$|\b(?:read|open|show)(?: me)?\b|\bcontents? of\b|\bsummar\w+\b|\bwhat (?:should|do|must) (?:i|we) (?:need to )?pack\b|\bwhat are my\b/u;
+    /\bwhat (?:is|was|did i put) (?:in|on(?! (?:in|at)\b))\b|\bwhat (?:does|did) .+ say$|^(?:read|open|show)(?: me)?\b|\bcontents? of\b|\bsummar\w+\b|\bwhat (?:should|do|must) (?:i|we) (?:need to )?pack\b|\bwhat are my\b/u;
   if (!reads.test(full.replace(/[?.! ]+$/u, "")) || reading.period || !subject.length)
     return undefined;
+  // "Open day" is a name, not an order to open something.
+  if (nameWords(corpus, reading).has("open")) return undefined;
   if (mentions.length && /\bsay\b/u.test(full)) return undefined;
   const drop = stemmed("read open content summary summarise summarize");
   const terms = subject.filter((term) => !drop.has(term));

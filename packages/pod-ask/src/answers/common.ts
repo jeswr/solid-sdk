@@ -6,6 +6,7 @@ import type { PodAnswer, PodItemKind } from "../items.js";
 import type { Period } from "../period.js";
 import { clean, isOver, quote } from "../phrases.js";
 import type { Reading } from "../reading.js";
+import { isStop } from "../words.js";
 
 export interface Question {
   readonly corpus: Corpus;
@@ -86,4 +87,16 @@ export function having(
       const { all, score } = corpus.relevance(entry, terms);
       return all ? [{ entry, score }] : [];
     });
+}
+
+/** "Open" and "day" when the question has them side by side as some title has them. */
+export function nameWords(corpus: Corpus, { tokens, termOf }: Reading): ReadonlySet<string> {
+  return new Set(
+    tokens.slice(1).flatMap((token, at) => {
+      const before = tokens[at] as (typeof tokens)[number];
+      if (isStop(before.word) || isStop(token.word)) return [];
+      const pair = [termOf(before), termOf(token)] as const;
+      return corpus.inTitle(...pair) ? pair : [];
+    }),
+  );
 }
