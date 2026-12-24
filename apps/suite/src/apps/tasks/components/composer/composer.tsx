@@ -63,7 +63,8 @@ import {
 } from "../../lib/compose/quick-add";
 import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
-import { offerNotificationPermission } from "../../state/reminders";
+import { reminderChoices } from "../../lib/reminders/choices";
+import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
   draftKey,
   dropSentDraft,
@@ -642,15 +643,16 @@ export function Composer({
                 }
               >
                 <DropdownMenuRadioItem value="none">None</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem
-                  value="PT0S"
-                  disabled={!result.due || Boolean(result.due.allDay)}
-                >
-                  At due time
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="-PT1H">1 hour before</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="-P1D">1 day before</DropdownMenuRadioItem>
+                {result.due &&
+                  reminderChoices({ due: result.due.date, allDay: result.due.allDay }).map(
+                    ({ offset, label }) => (
+                      <DropdownMenuRadioItem key={offset} value={offset}>
+                        {label}
+                      </DropdownMenuRadioItem>
+                    ),
+                  )}
               </DropdownMenuRadioGroup>
+              <p className="tsk-compose-reminder-note">{reminderPromise()}</p>
             </DropdownMenuContent>
           </DropdownMenu>
           {dictation.available && (

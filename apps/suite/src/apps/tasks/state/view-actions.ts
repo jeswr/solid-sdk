@@ -6,6 +6,7 @@ import { NS, node, requireTitle } from "../lib/model/rdf";
 import type { RecurrenceRule } from "../lib/model/recurrence";
 import type { StoredProject, StoredTask } from "../lib/model/store";
 import type { TaskItem } from "../lib/model/task";
+import { fitReminders } from "../lib/reminders/choices";
 import { runBulk } from "../lib/views/bulk";
 import { dateFromDayKey, shortDayLabel } from "../lib/views/days";
 import type { TaskView } from "../lib/views/types";
@@ -97,6 +98,8 @@ export async function setTaskDue(
   const undo = await changeDue(view, tasks, (task) => {
     task.dueDate = due.date;
     task.allDay = due.allDay;
+    if (Boolean(due.allDay) !== Boolean(view.allDay))
+      task.reminders = fitReminders(task.reminders, Boolean(due.allDay));
     if (due.recurrence) task.recurrence = due.recurrence;
   }).catch(() => undefined);
   if (undo)

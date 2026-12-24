@@ -709,6 +709,13 @@
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
+.tsk-compose-reminder-note {
+  max-width: 17rem;
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
 .tsk-compose-chip:has(> .tsk-chip-remove) {
   color: var(--foreground);
   padding-inline-end: 0;

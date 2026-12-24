@@ -213,8 +213,12 @@ test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and
   await expect(detail).toBeVisible();
   await expect(detail).toContainText("Every day");
   await detail.getByRole("button", { name: "Add reminder", exact: true }).click();
-  await expect(page.getByRole("button", { name: "At due time", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "1 day before", exact: true }).click();
+  // An all-day task has no due time, so its reminders are offered for the morning instead.
+  await expect(page.getByRole("button", { name: "At due time", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "On the day at 09:00", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "The day before at 09:00", exact: true }).click();
   await page.keyboard.press("Escape");
   const due = detail.getByRole("textbox", { name: "Due date", exact: true });
   await due.fill("");

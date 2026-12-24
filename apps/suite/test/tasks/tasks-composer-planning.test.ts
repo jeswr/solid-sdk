@@ -100,7 +100,7 @@ describe("composer context and submission plans", () => {
 
 describe("composer controls", () => {
   it("leaves parser output intact without overrides", () => {
-    const parsed = parse("Task tomorrow @bills !1h before p1");
+    const parsed = parse("Task tomorrow 5pm @bills !1h before p1");
     expect(applyControls(parsed, {}, ctx)).toEqual(parsed);
   });
   it("overrides due, priority, project, labels and reminders without losing title spans", () => {
@@ -165,6 +165,22 @@ describe("composer controls", () => {
     });
     expect(
       result.chips.filter((chip) => chip.kind === "reminder").map((chip) => chip.label),
+    ).toEqual([
+      // The day has no time, so these name the morning they fire on.
+      "Remind on the day at 9:00 AM",
+      "Remind the day before at 9:00 AM",
+      `Remind ${now.toLocaleString()}`,
+    ]);
+    const timed = applyControls(
+      parse("Task"),
+      {
+        due: { date: due.date },
+        reminders: [{ offset: "-PT1H" }, { offset: "-P1D" }, { time: now }],
+      },
+      ctx,
+    );
+    expect(
+      timed.chips.filter((chip) => chip.kind === "reminder").map((chip) => chip.label),
     ).toEqual(["Remind 1 hour before", "Remind 1 day before", `Remind ${now.toLocaleString()}`]);
   });
   it("restores the default section when its project is picked again, respecting removal", () => {
@@ -192,14 +208,17 @@ describe("composer controls", () => {
   it("activates parsed reminders when a manual due is supplied, keeping removed dates literal", () => {
     const due = { date: new Date("2026-11-02T00:00Z"), allDay: "2026-11-02" };
     const text = "Task !1h before";
+    expect(applyControls(parse(text), { due: { date: due.date } }, ctx, text).reminders).toEqual([
+      { offset: "-PT1H" },
+    ]);
     const result = applyControls(parse(text), { due }, ctx, text);
-    expect(result.reminders).toEqual([{ offset: "-PT1H" }]);
+    expect(result.reminders).toEqual([{ offset: "PT9H" }]);
     expect(result.chips.find((chip) => chip.kind === "reminder")?.invalid).toBe(false);
     const keptCtx = { ...ctx, keepText: new Set<ChipId>(["due:5"]) };
     const keptText = "Task tomorrow !1h before";
     const keptResult = applyControls(parseQuickAdd(keptText, keptCtx), { due }, keptCtx, keptText);
     expect(keptResult.title).toBe("Task tomorrow");
-    expect(keptResult.reminders).toEqual([{ offset: "-PT1H" }]);
+    expect(keptResult.reminders).toEqual([{ offset: "PT9H" }]);
     expect(applyControls(parse("Task"), { due }, ctx).reminders).toEqual([]);
   });
   it("clears due and disables reminder values but marks their chips invalid", () => {
