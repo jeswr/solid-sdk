@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6 (album artists)
 import { type IAudioMetadata, parseBuffer, UnexpectedFileContentError } from "music-metadata";
 
 // Match the pinned parser's default and share it with our normalization buffer.
@@ -11,6 +12,10 @@ export interface AudioMetadata {
   /** The first artist supplied by the file's tags. */
   readonly artist: string | null;
   readonly album: string | null;
+  /** Who the whole album belongs to, when the file says. */
+  readonly albumArtist?: string;
+  /** Present when the file says its album collects songs by different artists. */
+  readonly compilation?: true;
   readonly track: number | null;
   readonly disc: number | null;
   readonly year: number | null;
@@ -49,8 +54,11 @@ export async function extractAudioMetadata(buffer: ArrayBuffer): Promise<AudioMe
       ([source, tags]) => source !== "ID3v1" && tags.some((tag) => tag.value === "Blues"),
     );
   const genre = common.genre?.find((name) => name.trim() && !(unset && name === "Blues"))?.trim();
+  const albumArtist = common.albumartist?.trim();
   return {
     ...(genre ? { genre } : {}),
+    ...(albumArtist ? { albumArtist } : {}),
+    ...(common.compilation ? { compilation: true as const } : {}),
     title: common.title ?? null,
     artist: common.artists?.[0] ?? common.artist ?? null,
     album: common.album ?? null,
@@ -149,13 +157,18 @@ function id3Number(
   return null;
 }
 
+export interface CoverImage {
+  type: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
 /** Read embedded bytes without exposing the parser's native tags to the upload layer. */
-export async function extractAudioCover(buffer: ArrayBuffer) {
+export async function extractAudioCover(buffer: ArrayBuffer): Promise<CoverImage | undefined> {
   const { common } = await parseBuffer(normalizeId3v23(new Uint8Array(buffer)), undefined, {
     maxMemoryAllocation,
   });
-  const picture = common.picture?.find((item) =>
-    ["image/jpeg", "image/png", "image/webp"].includes(item.format),
+  // The parser has already turned other spellings, such as "image/JPG", into the proper type.
+  const picture = common.picture?.find(({ format }) =>
+    ["image/jpeg", "image/png", "image/webp"].includes(format),
   );
   return picture ? { type: picture.format, bytes: new Uint8Array(picture.data) } : undefined;
 }

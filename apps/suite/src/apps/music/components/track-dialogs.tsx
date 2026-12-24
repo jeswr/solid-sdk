@@ -11,9 +11,11 @@ import {
   Input,
   Label,
 } from "@jeswr/suite-ui";
+import { useRouter } from "next/navigation";
 import { type ReactNode, useId, useState } from "react";
 import type { Library, MusicTrack } from "../lib/data/library";
 import type { LibraryAlbum } from "../lib/library";
+import { albumHref } from "../lib/navigation";
 import { useMusic } from "../state/music-context";
 import { useUnsaved } from "./unsaved";
 
@@ -125,6 +127,8 @@ const SAVE_FAILED = "Couldn’t save your changes. Try again.";
 
 export function EditTrack({ track, ...dialog }: ControlledDialog & { track: MusicTrack }) {
   const music = useMusic();
+  const album = music.snapshot?.library.albums.find((album) => album.id === track.albumId);
+  const albumArtist = album?.artist ?? track.artist;
   return (
     <EditForm
       {...dialog}
@@ -136,6 +140,10 @@ export function EditTrack({ track, ...dialog }: ControlledDialog & { track: Musi
           artist: text(form, "artist"),
           album: text(form, "album"),
           genre: text(form, "genre"),
+          // Left alone, it follows a corrected artist.
+          ...(text(form, "albumArtist") !== albumArtist
+            ? { albumArtist: text(form, "albumArtist") }
+            : {}),
         };
         if (!details.title || !details.artist || !details.album)
           return "Enter a title, artist and album.";
@@ -152,6 +160,7 @@ export function EditTrack({ track, ...dialog }: ControlledDialog & { track: Musi
           />
           <Field name="artist" label="Artist" value={track.artist} />
           <Field name="album" label="Album" value={track.albumTitle} />
+          <Field name="albumArtist" label="Album artist" value={albumArtist} />
           <Field name="genre" label="Genre" value={track.genre ?? ""} />
         </>
       )}
@@ -160,19 +169,23 @@ export function EditTrack({ track, ...dialog }: ControlledDialog & { track: Musi
 }
 export function EditAlbum({ album, ...dialog }: ControlledDialog & { album: LibraryAlbum }) {
   const music = useMusic();
+  const router = useRouter();
   return (
     <EditForm
       {...dialog}
       title="Edit album"
-      description="Change the title and year shown for this album."
+      description="Albums with the same title and artist become one album."
       save={async (form) => {
         const title = text(form, "title");
         const year = text(form, "year");
-        if (!title) return "Enter a title.";
+        const artist = text(form, "artist");
+        if (!title || !artist) return "Enter a title and an artist.";
         if (year && !/^[1-9]\d{3}$/u.test(year)) return "Enter the year as four digits.";
-        return (await music.editAlbum(album.id, { title, year: year ? Number(year) : undefined }))
-          ? undefined
-          : SAVE_FAILED;
+        const details = { title, artist, year: year ? Number(year) : undefined };
+        const now = await music.editAlbum(album.id, details);
+        if (!now) return SAVE_FAILED;
+        if (now !== album.id) router.replace(albumHref(now));
+        return undefined;
       }}
     >
       {(error, errorId) => (
@@ -183,6 +196,7 @@ export function EditAlbum({ album, ...dialog }: ControlledDialog & { album: Libr
             value={album.title}
             aria-describedby={error ? errorId : undefined}
           />
+          <Field name="artist" label="Artist" value={album.artist} />
           <Field
             name="year"
             label="Year"

@@ -121,10 +121,29 @@ describe("Music library on the demo pod", () => {
     expect(search(library, " APPLE ").map((t) => t.id)).toEqual([tracks[1]?.value]);
     expect(search(library, "unknown")).toEqual([]);
     expect(search(library, "")).toHaveLength(3);
-    for (const key of ["title", "artist", "albumTitle"] as const)
+    // The same title by two artists: listed by artist. A word inside a title comes after its start.
+    const twin = { ...(library.tracks[0] as MusicTrack), title: "Same", id: "x" };
+    const twins = [
+      { ...twin, artist: "Zed" },
+      { ...twin, artist: "Abe" },
+      { ...twin, title: "All the same", artist: "Abe" },
+    ];
+    expect(sortTracks(twins, "title").map((t) => t.artist)).toEqual(["Abe", "Abe", "Zed"]);
+    expect(
+      search({ ...library, tracks: [twins[2] as MusicTrack, ...twins] }, "same").map(
+        (t) => t.title,
+      ),
+    ).toEqual(["Same", "Same", "All the same", "All the same"]);
+    expect(sortTracks(library.tracks, "title").map((t) => t.title)).toEqual([
+      "Apple",
+      "Moon",
+      "Zebra",
+    ]);
+    // By artist or album, the songs of an album stay in its order.
+    for (const key of ["artist", "albumTitle"] as const)
       expect(sortTracks(library.tracks, key).map((t) => t.title)).toEqual([
-        "Apple",
         "Moon",
+        "Apple",
         "Zebra",
       ]);
     expect(sortTracks(library.tracks, "added").map((t) => t.title)).toEqual([
@@ -137,7 +156,7 @@ describe("Music library on the demo pod", () => {
         library.tracks.map((t) => ({ ...t, added: "" })),
         "added",
       )[0]?.title,
-    ).toBe("Apple");
+    ).toBe("Moon");
   });
   it("keeps unknown and literal metadata, reads nested documents and ignores non RDF", async () => {
     const pod = createDemoPod({ root });
@@ -695,4 +714,21 @@ describe("Music preferences and history", () => {
       ),
     ).rejects.toMatchObject({ status: 412 });
   });
+});
+
+it("skips a document that has just gone, and reports a Spotify import that can't be read", async () => {
+  const { pod, tracks } = await fixture();
+  const song = (tracks[0] as Track).value.split("#")[0] as string;
+  const answers = (url: string, status: number): typeof fetch => {
+    return async (input, init) =>
+      String(input) === url ? new Response(null, { status }) : pod.fetch(input, init);
+  };
+  const { tracks: left } = await loadLibrary(answers(song, 404), root);
+  expect(left.map(({ id }) => id)).not.toContain(tracks[0]?.value);
+  const spotify = `${root}integrations/spotify/music/`;
+  await expect(loadLibrary(answers(spotify, 500), root)).rejects.toThrow();
+  const unread: string[] = [];
+  const library = await loadLibrary(answers(spotify, 500), root, ({ url }) => unread.push(url));
+  expect(unread).toEqual([spotify]);
+  expect(library.tracks).toHaveLength(tracks.length);
 });

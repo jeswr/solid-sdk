@@ -17,6 +17,7 @@ import {
 import { preferencesStore } from "../src/apps/music/lib/data/preferences";
 import { createPlaylist } from "../src/apps/music/lib/data/playlists";
 import { Album, historyShard, Store, Track } from "../src/apps/music/lib/model";
+import { AddMusicProvider } from "../src/apps/music/components/add-files";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -29,7 +30,13 @@ vi.mock("@/shell/session/accounts-context", () => ({ useOptionalAccounts: () => 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
-  createAudioEngine: () => ({ load: vi.fn(), stop: vi.fn(), dispose: vi.fn(), volume: vi.fn() }),
+  createAudioEngine: () => ({
+    prepare: vi.fn(),
+    load: vi.fn(),
+    stop: vi.fn(),
+    dispose: vi.fn(),
+    volume: vi.fn(),
+  }),
 }));
 
 const root = "https://states.test/";
@@ -89,7 +96,9 @@ async function open({
       session,
       children: h(PlayerProvider, {
         session,
-        children: h("div", { className: "mus-content" }, h(Probe), screen()),
+        children: h(AddMusicProvider, {
+          children: h("div", { className: "mus-content" }, h(Probe), screen()),
+        }),
       }),
     }),
   );
@@ -128,9 +137,7 @@ it.each(
     expect(document.activeElement).toBe(action);
     if (view === "tracks") {
       await click(action);
-      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-        "Choose audio files and lyrics",
-      );
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Choose files");
     }
     await ui.unmount();
   }
@@ -328,7 +335,9 @@ it("lets an empty playlist's song picker add the library's first files", async (
   await loaded();
   await act(async () => music.create("Empty playlist", ""));
   await ui.unmount();
-  const view = await mount(h(MusicProvider, { session, children: h(Picker) }));
+  const view = await mount(
+    h(MusicProvider, { session, children: h(AddMusicProvider, { children: h(Picker) }) }),
+  );
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(view.host.textContent).toContain("Add songs");

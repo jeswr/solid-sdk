@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it, vi } from "vitest";
+import { chosenMusic } from "../src/apps/music/lib/data/chosen";
+import { importMusic, importProblem } from "../src/apps/music/lib/data/import";
 import {
   createDocument,
   loadLibrary,
@@ -11,15 +13,17 @@ import {
   addDriveAudio,
   audioType,
   createMusicBinary,
-  linkOwnedRecording,
+  linkOwnedSongs,
   listDriveAudio,
-  uploadMusicFile,
+  OwnedRecordingConflictError,
+  SongIndex,
 } from "../src/apps/music/lib/data/owned";
 import {
   recordOwnedPlay,
   SOLID_SUITE_AGENT,
   shouldRecordPlay,
 } from "../src/apps/music/lib/data/playback";
+import { type SongDetails, songDetails } from "../src/apps/music/lib/metadata/details";
 import { type AudioMetadata, extractAudioCover } from "../src/apps/music/lib/metadata/metadata";
 import {
   Album,
@@ -57,6 +61,45 @@ const file = () => ({
   bytes: flac().buffer,
   lyrics: "[00:00.00]Paper moon\n[00:01.00]Shining",
 });
+/** One song through the same steps as a whole folder. */
+async function linkOwnedRecording(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  contentUrl: string,
+  tags: AudioMetadata,
+  path: string,
+  coverUrl?: string,
+  lyricsUrl?: string,
+): Promise<string> {
+  const [details] = songDetails([{ path, metadata: tags }]) as [SongDetails];
+  const [id] = await linkOwnedSongs(fetch, storage, [{ contentUrl, details, coverUrl, lyricsUrl }]);
+  if (typeof id !== "string") throw id;
+  return id;
+}
+async function uploadMusicFile(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  {
+    name,
+    type,
+    bytes,
+    lyrics,
+  }: { name: string; type: string; bytes: ArrayBuffer; lyrics?: string },
+  owner: { webId: string; mode: "demo" },
+) {
+  const { files } = chosenMusic([
+    { file: new File([bytes], name, { type }), path: name },
+    ...(lyrics === undefined
+      ? []
+      : [{ file: new File([lyrics], "l"), path: name.replace(/\.[^.]+$/u, ".lrc") }]),
+  ]);
+  if (!files.length) throw new Error("Not a song");
+  const outcome = await importMusic(files, { fetch, storage, owner });
+  if (outcome.failed[0]) throw outcome.failed[0].error;
+  return outcome.added[0]
+    ? { id: outcome.added[0], status: "added" }
+    : { id: outcome.existing[0], status: "already-owned" };
+}
 const failure =
   (
     fetch: typeof globalThis.fetch,
@@ -196,7 +239,7 @@ describe("Owned music", () => {
     expect(audioType("", "")).toBeUndefined();
     await expect(
       uploadMusicFile(pod.fetch, root, { ...file(), name: "x.txt", type: "text/plain" }, owner),
-    ).rejects.toThrow("Choose");
+    ).rejects.toThrow("Not a song");
     await expect(
       uploadMusicFile(pod.fetch, root, { ...file(), lyrics: "[99:99]bad" }, owner),
     ).rejects.toThrow();
@@ -377,7 +420,7 @@ describe("Drive audio", () => {
     });
     await pod.fetch(`${root}drive/notes.txt`, { method: "PUT", body: "text" });
     expect(await listDriveAudio(pod.fetch, root)).toEqual([
-      { url: `${root}drive/folder/chime.wav`, name: "chime.wav" },
+      { url: `${root}drive/folder/chime.wav`, name: "chime.wav", type: "audio/wav" },
     ]);
     const before = await (await pod.fetch(`${root}drive/folder/chime.wav`)).arrayBuffer();
     const id = await addDriveAudio(pod.fetch, root, `${root}drive/folder/chime.wav`, owner);
@@ -660,7 +703,8 @@ it("distinguishes albums, durations and untagged files and leaves imported field
   existing.writeString("https://schema.org/trackNumber", "1");
   existing.writeString("https://schema.org/discNumber", "1");
   await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
-  await linkOwnedRecording(pod.fetch, root, `${base}files/song.wav`, metadata, "x");
+  const unplaced = { ...metadata, track: null, disc: null };
+  await linkOwnedRecording(pod.fetch, root, `${base}files/song.wav`, unplaced, "x");
   expect((await loadLibrary(pod.fetch, root)).tracks[0]).toMatchObject({
     durationSeconds: 3,
     trackNumber: 1,
@@ -982,4 +1026,120 @@ it("saves the file's genre, but keeps the one an imported song already has", asy
   };
   expect(await link()).toBe("Jazz");
   expect(await link("Folk")).toBe("Folk");
+});
+
+it("tells songs of one name on one album apart by their number, and leaves a tie alone", async () => {
+  const pod = createDemoPod({ root });
+  const tags = { ...metadata, title: "Interlude", duration: 60 };
+  const link = (name: string, more: Partial<AudioMetadata>) =>
+    linkOwnedRecording(pod.fetch, root, `${base}files/${name}`, { ...tags, ...more }, name);
+  const first = await link("1.flac", { track: 1 });
+  const second = await link("2.flac", { track: 5 });
+  expect(second).not.toBe(first);
+  // Without a number it could be either, so it is a song of its own.
+  const third = await link("3.flac", { track: null });
+  expect([first, second]).not.toContain(third);
+  expect((await loadLibrary(pod.fetch, root)).tracks).toHaveLength(3);
+  // The number also finds the right one of them when a second copy comes along.
+  await expect(link("copy.flac", { track: 1 })).rejects.toBeInstanceOf(OwnedRecordingConflictError);
+  // One without an album is not a double of the others on theirs.
+  await link("4.flac", { track: null, album: null });
+  await link("5.flac", { artist: "Rowan Fiction", albumArtist: "The Mixers", album: "Mix" });
+  const { albums } = await loadLibrary(pod.fetch, root);
+  expect(albums.find(({ title }) => title === "Mix")?.artist).toBe("The Mixers");
+});
+
+it("does not replace a song's file with another copy opened from Drive", async () => {
+  const pod = createDemoPod({ root });
+  const put = (url: string) =>
+    pod.fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "audio/flac" },
+      body: flac().buffer as ArrayBuffer,
+    });
+  await put(`${root}drive/one.flac`);
+  await put(`${root}drive/copy.flac`);
+  await addDriveAudio(pod.fetch, root, `${root}drive/one.flac`, owner);
+  await expect(
+    addDriveAudio(pod.fetch, root, `${root}drive/copy.flac`, owner),
+  ).rejects.toBeInstanceOf(OwnedRecordingConflictError);
+  const { tracks } = await loadLibrary(pod.fetch, root);
+  expect(tracks.map(({ contentUrl }) => contentUrl)).toEqual([`${root}drive/one.flac`]);
+});
+
+it("adds two copies of one song in a folder once, and says why Drive refused a third", async () => {
+  const pod = createDemoPod({ root });
+  const bytes = flac().buffer as ArrayBuffer;
+  const type = "audio/flac";
+  const refused = {
+    path: "Drive.flac",
+    type,
+    url: `${root}drive/Drive.flac`,
+    read: () => Promise.reject(new TypeError("Failed to fetch")),
+  };
+  const outcome = await importMusic(
+    [
+      { path: "One.flac", type, read: async () => bytes },
+      { path: "One copy.flac", type, read: async () => join(flac(), new Uint8Array(1)).buffer },
+    ],
+    { fetch: pod.fetch, storage: root, owner },
+  );
+  expect(importProblem(new Error("Anything else"))).toBe("failed");
+  expect(outcome).toMatchObject({ added: { length: 1 }, existing: { length: 1 }, failed: [] });
+  const third = await importMusic([refused], { fetch: pod.fetch, storage: root, owner });
+  expect(third.failed).toMatchObject([{ problem: "offline" }]);
+});
+
+it("knows a song in the same folder again when neither file says how long it is", async () => {
+  const index = new SongIndex(await loadLibrary(createDemoPod({ root }).fetch, root));
+  const [details] = songDetails([
+    { path: "a.webm", metadata: { ...metadata, duration: null } },
+  ]) as [SongDetails];
+  index.claim(`${base}one`, { contentUrl: `${base}files/a.webm`, details });
+  expect(index.song(`${base}files/b.webm`, details)?.id).toBe(`${base}one`);
+});
+
+it("keeps the first of two albums or artists of one name, and tries a cover again with the next song", async () => {
+  const pod = createDemoPod({ root });
+  await provision(pod.fetch, root, owner);
+  const dataset = new Store();
+  for (const name of ["a", "b"]) {
+    const artist = new Artist(`${base}artists/all.ttl#${name}`, dataset).stampType();
+    artist.title = "Mira Example";
+    const album = new Album(`${base}artists/all.ttl#album-${name}`, dataset).stampType();
+    album.title = "Fictional Skies";
+    album.setArtist(artist.value);
+  }
+  await saveMusic(pod.fetch, root, `${base}artists/all.ttl`, dataset, { ifNoneMatch: "*" });
+  const index = new SongIndex(await loadLibrary(pod.fetch, root));
+  expect(index.artist("mira example")).toBe(`${base}artists/all.ttl#a`);
+  let refuse = true;
+  const once: typeof fetch = async (input, init) => {
+    if (refuse && init?.method === "PUT" && String(input).includes("-cover.")) {
+      refuse = false;
+      return new Response(null, { status: 500 });
+    }
+    return pod.fetch(input, init);
+  };
+  const type = "audio/mpeg";
+  const song = (title: string, track: string) => ({
+    path: `${title}.mp3`,
+    type,
+    read: async () => join(id3(4, 3, true, title, { track }), mpeg()).buffer,
+  });
+  const options = { fetch: once, storage: root, owner };
+  const outcome = await importMusic([song("One", "1")], options);
+  expect(outcome.failed).toMatchObject([{ problem: "failed" }]);
+  await importMusic([song("One", "1"), song("Two", "2")], options);
+  const library = await loadLibrary(pod.fetch, root);
+  expect(library.albums.find(({ tracks }) => tracks.length)?.imageUrl).toContain("-cover.png");
+  // A song that fails on an album with a cover leaves that cover alone.
+  const full: typeof fetch = async (input, init) =>
+    init?.method === "PUT" && String(input).endsWith(".mp3")
+      ? new Response(null, { status: 507 })
+      : pod.fetch(input, init);
+  const third = await importMusic([song("Three", "3")], { ...options, fetch: full });
+  expect(third.failed).toMatchObject([{ problem: "full" }]);
+  const { albums } = await loadLibrary(pod.fetch, root);
+  expect(albums.find(({ tracks }) => tracks.length)?.imageUrl).toContain("-cover.png");
 });

@@ -35,7 +35,7 @@ import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
-import { AddMenu } from "./add-files";
+import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
 
@@ -147,6 +147,7 @@ function Chrome({ children }: { children: ReactNode }) {
     >
       <div className="mus-frame-body">
         <div className="mus-content">
+          <AddingStatus />
           {children}
           <p role="status" aria-live="polite" className={music.saving ? "mus-save" : "mus-sr-only"}>
             {music.saving ? "Saving…" : music.notice}
@@ -192,7 +193,9 @@ function SessionGate({ children }: { children: ReactNode }) {
       session={state.session}
     >
       <PlayerProvider session={state.session}>
-        <Chrome>{children}</Chrome>
+        <AddMusicProvider>
+          <Chrome>{children}</Chrome>
+        </AddMusicProvider>
       </PlayerProvider>
     </MusicProvider>
   );

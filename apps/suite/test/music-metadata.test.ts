@@ -4,6 +4,7 @@
 import { UnexpectedFileContentError } from "music-metadata";
 import { describe, expect, it, vi } from "vitest";
 import { type AudioMetadata, extractAudioMetadata } from "../src/apps/music/lib/metadata";
+import { extractAudioCover } from "../src/apps/music/lib/metadata/metadata";
 import {
   atom,
   flac,
@@ -294,6 +295,22 @@ describe("extractAudioMetadata", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("reads whose album it is, and pictures named the way old programs did", async () => {
+    const extra = ["ALBUMARTIST= The Mixers ", "COMPILATION=1", "GENRE=Jazz"];
+    const file = flac(true, true, BigInt(88200), "ARTIST", extra, "image/JPG");
+    expect(await extractAudioMetadata(file.buffer)).toMatchObject({
+      albumArtist: "The Mixers",
+      compilation: true,
+      genre: "Jazz",
+    });
+    expect((await extractAudioCover(file.buffer))?.type).toBe("image/jpeg");
+    const named = id3(4, 3, true, "Song", {}, [{ mime: "image/jpg", data: png }]);
+    expect((await extractAudioCover(join(named, mpeg()).buffer))?.type).toBe("image/jpeg");
+    const plain = await extractAudioMetadata(flac().buffer);
+    expect(Object.keys(plain)).not.toContain("albumArtist");
+    expect(Object.keys(plain)).not.toContain("compilation");
   });
 
   it.each([

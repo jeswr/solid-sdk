@@ -25,6 +25,7 @@ import {
   type TrackDetails,
 } from "../lib/data/catalog";
 import { loadHistory } from "../lib/data/history";
+import { type ImportOutcome, importMusic, importProblem, type MusicFile } from "../lib/data/import";
 import {
   type Library,
   loadLibrary,
@@ -34,13 +35,10 @@ import {
 } from "../lib/data/library";
 import { LikedSyncPendingError, retryLikedSync, setLiked } from "../lib/data/liked";
 import {
-  addDriveAudio,
   type DriveAudio,
   listDriveAudio,
-  type OwnedFile,
   OwnedRecordingConflictError,
-  type OwnedUploadResult,
-  uploadMusicFile,
+  readDriveAudio,
 } from "../lib/data/owned";
 import {
   createPlaylist,
@@ -104,7 +102,8 @@ interface MusicContextValue extends State {
   /** Replace, add or (with only an id) delete a smart playlist. */
   saveSmart(playlist: SavedSmartPlaylist | { id: string }): Promise<boolean>;
   editTrack(id: string, details: TrackDetails): Promise<boolean>;
-  editAlbum(id: string, details: AlbumDetails): Promise<boolean>;
+  /** Answers with the album's identity, which is another one when two albums became one. */
+  editAlbum(id: string, details: AlbumDetails): Promise<string | undefined>;
   renameArtist(id: string, name: string): Promise<boolean>;
   removeTracks(ids: readonly string[]): Promise<boolean>;
   /** The pod storage root Music reads and writes. */
@@ -114,12 +113,31 @@ interface MusicContextValue extends State {
     plan: ScrobblePlan,
     onProgress?: (done: number, total: number) => void,
   ): Promise<{ added: number; existing: number }>;
-  importFile(file: OwnedFile): Promise<OwnedUploadResult | false>;
-  fromDrive(url: string): Promise<boolean>;
+  /** Songs on their way into the library. */
+  adding: Adding | undefined;
+  /** How the last addition ended, until the next begins. */
+  added: Added | undefined;
+  /** Adds files one after another; the answer says how it went, file by file. */
+  addFiles(files: readonly MusicFile[], unsupported?: readonly string[]): Promise<Added>;
+  /** Leaves out the files that are not being added yet. */
+  stopAdding(): void;
   driveFiles(): Promise<DriveAudio[]>;
+  readDrive(url: string): Promise<ArrayBuffer>;
   older(): Promise<void>;
   olderLoading: boolean;
   olderError: boolean;
+}
+export interface Adding {
+  readonly done: number;
+  readonly total: number;
+  /** The file that was added last. */
+  readonly name: string;
+  readonly stopping: boolean;
+}
+export interface Added extends ImportOutcome {
+  readonly total: number;
+  /** Songs in a form that browsers can't play, by name. */
+  readonly unsupported: readonly string[];
 }
 /** Takes a change back. It rejects when that could not be saved. */
 export type Undo = () => Promise<void>;
@@ -158,6 +176,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const [notice, setNotice] = useState("");
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState(false);
+  const [adding, setAdding] = useState<Adding>();
+  const [added, setAdded] = useState<Added>();
+  const stopping = useRef<AbortController | undefined>(undefined);
   const baseline = useRef<MusicSnapshot | undefined>(undefined);
   const patches = useRef<{ id: number; apply: Patch; positionalFor?: string | undefined }[]>([]);
   const serial = useRef<Promise<unknown>>(Promise.resolve());
@@ -352,6 +373,31 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     baseline.current = next;
   }
 
+  /** Read everything again after a change, so the next one starts from what is there now. */
+  async function reconcile(): Promise<boolean> {
+    try {
+      let loaded = await read();
+      while (loaded.months !== months.current) loaded = await read();
+      if (loaded.snapshot.libraryError) throw loaded.snapshot.libraryError;
+      baseline.current = loaded.snapshot;
+      reconciliationPending.current = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Save a group of new songs in turn with other changes, and show them. */
+  function commit(save: () => Promise<void>): Promise<void> {
+    const task = serial.current.then(async () => {
+      ++generation.current;
+      await save();
+      if (!(await reconcile())) reconciliationPending.current = true;
+      publish();
+    });
+    serial.current = task.catch(() => undefined);
+    return task;
+  }
+
   /** What to tell someone who has left Music, with the way to try again. */
   function lost(
     subject: Subject,
@@ -457,17 +503,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       }
       // Reconciliation cannot turn a committed write into a failed save. Keep its
       // result (including fresh playlist ETags) and retry reads on refresh/focus.
-      try {
-        let loaded = await read();
-        while (loaded.months !== months.current) loaded = await read();
-        if (loaded.snapshot.libraryError) throw loaded.snapshot.libraryError;
-        baseline.current = loaded.snapshot;
-        reconciliationPending.current = false;
-      } catch {
-        if (ok) {
-          reconciliationPending.current = true;
-          message += " Saved changes are shown; refresh Music to retry loading from your pod.";
-        }
+      if (!(await reconcile()) && ok) {
+        reconciliationPending.current = true;
+        message += " Saved changes are shown; refresh Music to retry loading from your pod.";
       }
       if (mounted.current) setNotice(message);
       patches.current = patches.current.filter((patch) => patch.id !== id);
@@ -719,15 +757,19 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         "Song details saved",
       );
     },
-    editAlbum(id, details) {
+    async editAlbum(id, details) {
+      let now = id;
       const album = (snapshot?: MusicSnapshot) =>
         snapshot?.library.albums.find((album) => album.id === id);
-      return mutate(
+      const saved = await mutate(
         { id, what: named("album", album(baseline.current)?.title), seen: album },
         (snapshot) => snapshot,
-        () => editAlbum(session.fetch, session.storageUrl, id, details),
+        async ({ library }) => {
+          now = await editAlbum(session.fetch, session.storageUrl, library, id, details);
+        },
         "Album details saved",
       );
+      return saved ? now : undefined;
     },
     renameArtist(id, name) {
       const artist = (snapshot?: MusicSnapshot) =>
@@ -760,41 +802,58 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             tracks: snapshot.library.tracks.filter((track) => !removed.has(track.id)),
           },
         }),
-        () => removeTracks(session.fetch, session.storageUrl, removed),
+        (snapshot) => removeTracks(session.fetch, session.storageUrl, removed, snapshot.library),
         removed.size === 1 ? "Deleted the song" : `Deleted ${removed.size} songs`,
       );
     },
-    async importFile(file) {
-      let result: OwnedUploadResult | false = false;
-      const ok = await uninterrupted(() =>
-        mutate(
-          // Uploading again finds a song that an earlier try had already added.
-          { id: file.name, what: named("song", file.name), seen: () => undefined },
-          (snapshot) => snapshot,
-          async () => {
-            result = await uploadMusicFile(session.fetch, session.storageUrl, file, session);
-          },
-          () =>
-            result && result.status === "already-owned"
-              ? "Already in your library"
-              : "Music file added",
-        ),
+    adding,
+    added,
+    async addFiles(files, unsupported = []) {
+      const total = files.length;
+      const controller = new AbortController();
+      stopping.current = controller;
+      setAdded(undefined);
+      setAdding({ done: 0, total, name: "", stopping: false });
+      const outcome = await uninterrupted(() =>
+        importMusic(files, {
+          fetch: session.fetch,
+          storage: session.storageUrl,
+          owner: session,
+          signal: controller.signal,
+          commit,
+          onProgress: (done, name) =>
+            setAdding({ done, total, name, stopping: controller.signal.aborted }),
+        }).catch((error: unknown): ImportOutcome => {
+          // Without the library itself there is no telling which songs are new.
+          const problem = importProblem(error);
+          return {
+            added: [],
+            existing: [],
+            failed: files.map((file) => ({ file, problem, error })),
+            left: [],
+          };
+        }),
       );
-      return ok ? result : false;
+      const result = { ...outcome, total, unsupported };
+      stopping.current = undefined;
+      setAdding(undefined);
+      setAdded(result);
+      if (!mounted.current && result.failed.length)
+        reportUnsaved(session, {
+          app: "Music",
+          what: result.failed.length === 1 ? "song" : `${result.failed.length} songs`,
+          detail: "Open Music and add the same files again. Songs that are there are not doubled.",
+        });
+      return result;
     },
-    fromDrive(url) {
-      return mutate(
-        { id: url, what: "song from Drive", seen: () => undefined },
-        (snapshot) => snapshot,
-        async () => {
-          await addDriveAudio(session.fetch, session.storageUrl, url, session);
-        },
-        "Added from Drive",
-      );
+    stopAdding() {
+      stopping.current?.abort();
+      setAdding((now) => now && { ...now, stopping: true });
     },
     driveFiles() {
       return listDriveAudio(session.fetch, session.storageUrl);
     },
+    readDrive: (url) => readDriveAudio(session.fetch, session.storageUrl, url),
     storage: session.storageUrl,
     async importListens(plan, onProgress) {
       try {

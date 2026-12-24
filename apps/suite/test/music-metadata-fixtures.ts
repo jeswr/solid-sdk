@@ -132,7 +132,11 @@ export function picture(mime = "image/png") {
 function base64(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes));
 }
-export function comments(withPicture = true, artistTag: "ARTIST" | "ARTISTS" = "ARTIST") {
+export function comments(
+  withPicture = true,
+  artistTag: "ARTIST" | "ARTISTS" = "ARTIST",
+  extra: readonly string[] = [],
+) {
   const fields = [
     "TITLE=Paper Moon",
     `${artistTag}=Mira Example`,
@@ -142,6 +146,7 @@ export function comments(withPicture = true, artistTag: "ARTIST" | "ARTISTS" = "
     "DATE=2024-05-06",
     `${artistTag}=Rowan Fiction`,
     "URL=https://example.org/music",
+    ...extra,
   ];
   if (withPicture) fields.push(`METADATA_BLOCK_PICTURE=${base64(picture())}`);
   const vendor = text("example.org synthetic fixture");
@@ -158,6 +163,8 @@ export function flac(
   withPicture = true,
   samples = BigInt(88200),
   artistTag: "ARTIST" | "ARTISTS" = "ARTIST",
+  extra: readonly string[] = [],
+  pictureMime?: string,
 ) {
   const streamInfo = new Uint8Array(34);
   // sample rate 44100, stereo, 16-bit, 36-bit sample count.
@@ -176,8 +183,8 @@ export function flac(
     block(0, streamInfo, !withTags),
     ...(withTags
       ? [
-          block(4, comments(false, artistTag), !withPicture),
-          ...(withPicture ? [block(6, picture(), true)] : []),
+          block(4, comments(false, artistTag, extra), !withPicture),
+          ...(withPicture ? [block(6, picture(pictureMime), true)] : []),
         ]
       : []),
   );
