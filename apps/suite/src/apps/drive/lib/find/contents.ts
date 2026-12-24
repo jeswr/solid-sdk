@@ -19,6 +19,9 @@ export const MAX_READ_BYTES = 60 * MB;
 /** Characters kept of all files together. */
 const MAX_KEPT = 20_000_000;
 
+/** How far into an Office file a search looks. */
+const EVERYTHING = { sheets: 50, rows: 20_000, slides: 500 };
+
 /** The largest file that is read, by the kind of text in it. */
 const LIMITS: Partial<Record<ReturnType<typeof previewKind>, number>> = {
   text: MB,
@@ -34,21 +37,22 @@ const LIMITS: Partial<Record<ReturnType<typeof previewKind>, number>> = {
 export const readableLimit = (item: DriveItem): number | undefined =>
   item.kind === "file" ? LIMITS[previewKind(item.contentType, item.name)] : undefined;
 
-async function textOf(item: DriveItem, blob: Blob): Promise<string> {
-  const kind = previewKind(item.contentType, item.name);
+/** The words of a file, up to about `limit` characters of a PDF or a plain file. */
+export async function wordsOf(
+  kind: ReturnType<typeof previewKind>,
+  blob: Blob,
+  limit: number,
+  office: { sheets: number; rows: number; slides: number },
+): Promise<string> {
   if (kind === "pdf") {
     const { pdfText } = await import("./pdf-text");
-    return pdfText(new Uint8Array(await blob.arrayBuffer()), TEXT_KEPT);
+    return pdfText(new Uint8Array(await blob.arrayBuffer()), limit);
   }
   if (kind === "docx" || kind === "xlsx" || kind === "pptx") {
     const { officePreview } = await import("../preview/office");
-    return officePreview(kind, new Uint8Array(await blob.arrayBuffer()), {
-      sheets: 50,
-      rows: 20_000,
-      slides: 500,
-    });
+    return officePreview(kind, new Uint8Array(await blob.arrayBuffer()), office);
   }
-  return (await blob.text()).slice(0, TEXT_KEPT);
+  return (await blob.text()).slice(0, limit);
 }
 
 interface Kept {
@@ -128,7 +132,8 @@ export async function searchInside<T extends DriveItem>(
         unsearched += 1;
         return;
       }
-      const text = await textOf(item, blob).then(
+      const kind = previewKind(item.contentType, item.name);
+      const text = await wordsOf(kind, blob, TEXT_KEPT, EVERYTHING).then(
         (whole) => whole.replace(/\s+/gu, " "),
         () => undefined,
       );
