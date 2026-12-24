@@ -22,7 +22,8 @@ cannot be selected is a rule about the profile's status.
 
 Revised 24 December 2026: CM-15 and the receipt row of the terms table admit a receipt in two
 parts where the settlement profile says so. This is the change `x402-onchain` asked for. It
-does not apply to a settlement profile whose text does not name it.
+does not apply to a settlement profile whose text does not name it. Version 0.2 of
+`signed-offer-acceptance` also says which purpose a message under an agreement may declare.
 
 **Question: what was agreed, and is it binding?**
 
@@ -80,10 +81,11 @@ authority to commit. Outbound accountability, for the record of what was agreed.
 ### `signed-offer-acceptance`
 
 *Versions.* The four ways an agreement ends, the rule to read the state of an agreement
-before each step, and the pending rule, all added on 15 December 2026 are version 0.2 of
+before each step, and the pending rule, all added on 15 December 2026, and the rule on the
+purpose of later messages, added on 24 December 2026, are version 0.2 of
 `signed-offer-acceptance`. Version 0.1 is the text its registry entry pins
 (`ans:definedAt`), and it is unchanged (CORE-L-15): a configuration that selects version 0.1
-is not bound by them. Version 0.2 has no description in the registry on 17 December 2026, so
+is not bound by them. Version 0.2 has no description in the registry on 24 December 2026, so
 it cannot yet be selected.
 
 Two messages make an agreement.
@@ -153,7 +155,11 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   resolves it. Until a receipt arrives the state stays pending, nothing is performed
   under either agreement, and the acceptor's gate tells its principal. The two parties
   MAY leave the state by a new `propose` and `accept` that names both agreements.
-- Every later message under the agreement names it by digest.
+- Every later message under the agreement names it by digest. The purpose it declares, if it
+  declares one, MUST be the purpose the agreed terms state or one narrower than it (UC-11). A
+  message that declares another is refused with `purpose-not-permitted`. A new `propose` is
+  the exception. It MAY declare the purpose that its own terms propose, and until it is
+  accepted that purpose permits nothing.
 
 **Example.** North Bank sends an offer: a loan of 380,000 at 4.6 percent fixed for five
 years, a fee of 995, valid for 14 days. Sam's mandate says any credit agreement needs Sam's
