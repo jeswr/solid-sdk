@@ -20,8 +20,11 @@ export class LocalMirrorError extends Error {
  * y-indexeddb 9.0.12 discards its initialization promise chain. Check the
  * database and persisted bytes before constructing it to contain storage denial
  * and corrupt hydration before upstream starts that discarded promise chain.
+ *
+ * `state`, if given, is what `encodeStateAsUpdate(doc)` returns now. A caller that has it saves a
+ * long document two more readings: stored bytes that equal it need no check of their own.
  */
-export async function openLocalMirror(name: string, doc: Doc) {
+export async function openLocalMirror(name: string, doc: Doc, state?: Uint8Array) {
   let database: IDBDatabase | undefined;
   let stored: { updates: Uint8Array[]; last: IDBValidKey | undefined };
   const probe = new Doc();
@@ -46,10 +49,12 @@ export async function openLocalMirror(name: string, doc: Doc) {
     });
     const { updates } = stored;
     // Every opening adds the whole document again: read one of the same bytes only once.
-    updates.forEach((update, index) => {
-      if (!updates.slice(0, index).some((earlier) => sameBytes(earlier, update)))
-        applyUpdate(probe, update);
-    });
+    const seen = state ? [state] : [];
+    for (const update of updates) {
+      if (seen.some((earlier) => sameBytes(earlier, update))) continue;
+      applyUpdate(probe, update);
+      seen.push(update);
+    }
   } catch (cause) {
     throw new LocalMirrorError(name, cause);
   } finally {
@@ -57,12 +62,21 @@ export async function openLocalMirror(name: string, doc: Doc) {
     probe.destroy();
   }
   let mirror: IndexeddbPersistence;
+  let unchanged = true;
+  const change = () => {
+    unchanged = false;
+  };
+  doc.on("update", change);
   try {
-    mirror = new IndexeddbPersistence(name, doc);
-  } catch (cause) {
-    throw new LocalMirrorError(name, cause);
+    try {
+      mirror = new IndexeddbPersistence(name, doc);
+    } catch (cause) {
+      throw new LocalMirrorError(name, cause);
+    }
+    await waitForLocalMirror(mirror, () => (unchanged ? state : undefined));
+  } finally {
+    doc.off("update", change);
   }
-  await waitForLocalMirror(mirror);
   const bytes = stored.updates.reduce((sum, update) => sum + update.length, 0);
   if (stored.last !== undefined && bytes > MAX_COPIES_BYTES) await fold(mirror, bytes, stored.last);
   return mirror;
@@ -92,7 +106,11 @@ async function fold(mirror: IndexeddbPersistence, bytes: number, last: IDBValidK
 }
 
 /** whenSynced neither reports open failures nor waits for hydration to commit. */
-export async function waitForLocalMirror(mirror: IndexeddbPersistence) {
+export async function waitForLocalMirror(
+  mirror: IndexeddbPersistence,
+  /** The document's state, where the caller knows it. */
+  known: () => Uint8Array | undefined = () => undefined,
+) {
   let database: Awaited<IndexeddbPersistence["_db"]> | undefined;
   let finished = false;
   let failed: (cause: unknown) => void = () => {};
@@ -121,7 +139,7 @@ export async function waitForLocalMirror(mirror: IndexeddbPersistence) {
   });
   const hydration = Promise.all([opening, mirror.whenSynced]).then(async ([db]) => {
     if (finished || !db) return;
-    const state = encodeStateAsUpdate(mirror.doc);
+    const state = known() ?? encodeStateAsUpdate(mirror.doc);
     // IndexedDB queues this read behind the overlapping hydration readwrite
     // transaction. Request success (and "synced") alone cannot prove durability.
     const updates = await new Promise<Uint8Array[]>((resolve, reject) => {

@@ -27,6 +27,13 @@ const cell = (page: Page, row: number, column: number) =>
     },
     [row, column],
   );
+/** A press on the cells, as somebody makes before typing: only then do keys go to them. */
+const press = (page: Page) =>
+  page
+    .getByTestId("univer-container")
+    .locator('canvas[data-u-comp="render-canvas"][id^="univer-sheet-main-canvas"]')
+    .first()
+    .click({ position: { x: 80, y: 32 } });
 const select = (page: Page, range: string) =>
   page.evaluate((cells) => {
     const engine = window.__sheetsEngine;
@@ -79,6 +86,7 @@ test("uploads 20,000 rows, edits them, takes the edits back and keeps the rest a
   await expect(page.getByText("Opening people.csv…")).toHaveCount(0);
   expect(await cell(page, ROWS, 1)).toBe(`Person ${ROWS - 1}`);
 
+  await press(page);
   await select(page, "H1");
   await page.keyboard.type("first");
   await within(
@@ -173,6 +181,7 @@ test("stores a text colour only for text that somebody coloured", async ({ page 
       const style = typeof typed?.s === "string" ? book.styles[typed.s] : typed?.s;
       return JSON.stringify({ value: typed?.v, style: style ?? null, rich: typed?.p ?? null });
     }, row);
+  await press(page);
   await select(page, "A1");
   await page.keyboard.type("plain");
   await page.keyboard.press("Enter");

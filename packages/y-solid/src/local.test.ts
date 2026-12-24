@@ -511,3 +511,29 @@ it("folds the copies that openings leave behind, keeps unsent edits, and survive
   for (let time = 0; time < 6; time++) expect((await reopen()).text).toBe(kept.text);
   expect(remove).toHaveBeenCalled();
 });
+
+it("opens the same with the document's state in hand, also when the copy holds more", async () => {
+  const pod = new Doc();
+  pod.getText("body").insert(0, "From the pod");
+  const state = encodeStateAsUpdate(pod);
+  const again = async () => {
+    const doc = new Doc();
+    applyUpdate(doc, state);
+    const mirror = await openLocalMirror("known", doc, state);
+    opened.push({ doc, mirror });
+    return { doc, mirror };
+  };
+  const first = await again();
+  expect(await hasUnconfirmedLocalState(first.mirror, async () => state)).toBe(false);
+  first.doc.getText("body").insert(0, "Mine. ");
+  const second = await again();
+  expect(second.doc.getText("body").toString()).toBe("Mine. From the pod");
+  expect(await hasUnconfirmedLocalState(second.mirror, async () => state)).toBe(true);
+  // Bytes that are not the document's own are still checked before they are used.
+  await new Promise<void>((resolve) => {
+    const transaction = (second.mirror.db as IDBDatabase).transaction("updates", "readwrite");
+    transaction.objectStore("updates").add(new Uint8Array([1, 1, 9]));
+    transaction.oncomplete = () => resolve();
+  });
+  await expect(again()).rejects.toBeInstanceOf(LocalMirrorError);
+});

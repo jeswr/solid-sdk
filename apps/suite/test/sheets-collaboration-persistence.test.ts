@@ -138,6 +138,37 @@ it("writes the document to this device only when something has changed", async (
   }
 });
 
+it("keeps a change that arrives while the copy on this device is being opened", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb") as {
+    IDBFactory: new () => IDBFactory;
+    IDBKeyRange: typeof globalThis.IDBKeyRange;
+  };
+  const databases = new IDBFactory();
+  vi.stubGlobal("indexedDB", databases);
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const h = transport();
+  const runtime = new WorkbookCollaboration(container, h.fetch, false, new h.FakeStore(), WEBID);
+  try {
+    const open = databases.open.bind(databases);
+    let early = false;
+    vi.spyOn(databases, "open").mockImplementation((...args) => {
+      if (!early) edit(runtime, "Early");
+      early = true;
+      return open(...args);
+    });
+    await runtime.open(snapshot);
+    const { mirror } = runtime as unknown as { mirror: IndexeddbPersistence };
+    const confirmed = new Uint8Array(await mirror.get("confirmed"));
+    expect(early).toBe(true);
+    expect(confirmed).toEqual(Y.encodeStateAsUpdate(runtime.doc));
+  } finally {
+    await runtime.destroy();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("recovers an offline edit from the WebID-scoped mirror after failed teardown and persists it before snapshot saves", async () => {
   const { IDBFactory, IDBKeyRange } = createRequire(
     `${process.cwd()}/../../packages/solid-offline/package.json`,

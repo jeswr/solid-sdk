@@ -517,6 +517,7 @@ export class WorkbookCollaboration {
 
   private async openMirror(snapshot: Snapshot) {
     const confirmed = Y.encodeStateAsUpdate(this.doc);
+    const changes = this.changes;
     this.confirmedVector = checkpoint(this.doc).stateVector;
     // Public/shared viewers never consume the owner's pending local updates.
     if (this.readOnly) return this.showUnsent(snapshot, confirmed);
@@ -534,7 +535,11 @@ export class WorkbookCollaboration {
     this.closed = registerOpenCopy(this.webId, () => this.destroy());
     try {
       await prepareLocalMirror(workbookMirrorName(this.webId, workbook), name);
-      this.mirror = await openLocalMirror(name, this.doc);
+      this.mirror = await openLocalMirror(
+        name,
+        this.doc,
+        this.changes === changes ? confirmed : undefined,
+      );
       this.followRemoval(this.mirror, await this.mirror._db);
     } catch (error) {
       if (!(error instanceof LocalMirrorError)) throw error;
@@ -545,8 +550,14 @@ export class WorkbookCollaboration {
     if (await hasUnconfirmedLocalState(this.mirror, async () => confirmed)) {
       // The mirror may include edits whose earlier append failed before teardown.
       await this.persistFullState();
-    }
+    } else if (this.changes === changes) await this.mark(this.mirror, confirmed, changes);
     await this.flush();
+  }
+
+  /** Note on this device what the pod is known to have. */
+  private async mark(mirror: IndexeddbPersistence, state: Uint8Array, changes: number) {
+    await mirror.set("confirmed", Uint8Array.from(state).buffer);
+    this.mirrored = changes;
   }
 
   /**
@@ -648,9 +659,7 @@ export class WorkbookCollaboration {
       if (this.failureVersion === version) this.failure = undefined;
     }
     this.confirmedVector = vector;
-    if (!confirmed || !mirror || this.mirror !== mirror) return;
-    await mirror.set("confirmed", Uint8Array.from(confirmed).buffer);
-    this.mirrored = changes;
+    if (confirmed && mirror && this.mirror === mirror) await this.mark(mirror, confirmed, changes);
   }
 
   watch(subscribe: (listener: (url: string) => void) => () => void) {
