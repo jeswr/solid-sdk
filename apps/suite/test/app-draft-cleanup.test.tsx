@@ -23,6 +23,7 @@ const account: SuiteAccount = {
 const mine = [
   `publish:outdated:1:${JSON.stringify([account.webId, "solid:https://alice.example/"])}`,
   `events:reply:${account.webId}:https://host.example/events/e/index.ttl`,
+  `recipes:device:${account.webId}:timers`,
 ];
 const others = [
   // Unsaved work, which sign-out keeps, counts and offers to discard.
@@ -33,6 +34,7 @@ const others = [
   `publish:outdated:1:${JSON.stringify([account.webId, "demo:https://alice.example/"])}`,
   "events:reply:anonymous:https://host.example/events/e/index.ttl",
   "events:reply:https://bob.example/#me:https://host.example/events/e/index.ttl",
+  "recipes:device:https://bob.example/#me:timers",
   `whiteboard.drafts.v1:${encodeURIComponent("https://bob.example/#me")}:${encodeURIComponent(account.storageUrl)}`,
   "unrelated",
 ];

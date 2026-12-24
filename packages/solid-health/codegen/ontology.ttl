@@ -1,16 +1,16 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.0.0, without its rule classes. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.1.0, without its rule classes. Do not edit.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.0.0>;
-    owl:versionInfo "1.0.0";
-    owl:priorVersion <https://jeswr.org/ns/profiles/health/0.1.0>;
-    owl:incompatibleWith <https://jeswr.org/ns/profiles/health/0.1.0>;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.1.0>;
+    owl:versionInfo "1.1.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.0.0>;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.0.0>;
     <http://purl.org/dc/terms/title> "Health readings"@en;
-    <http://purl.org/dc/terms/description> "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for a time zone and checks that the person is described in the same file."@en;
+    <http://purl.org/dc/terms/description> "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
-    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.0.0. https://jeswr.org/ns/profiles/health";
+    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.1.0. https://jeswr.org/ns/profiles/health";
     <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
     <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
@@ -19,7 +19,8 @@
     <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/health#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
 <http://purl.org/dc/terms/title> a owl:AnnotationProperty.
 <http://purl.org/dc/terms/description> a owl:AnnotationProperty.
-<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:DatatypeProperty;
+    rdfs:label "created"@en.
 <http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
 <http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
 <http://purl.org/dc/terms/license> a owl:AnnotationProperty.
@@ -61,6 +62,32 @@
   owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minLength> "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> ] [ <http://www.w3.org/2001/XMLSchema#pattern> "[\\s\\S]*\\S[\\s\\S]*" ])
 ].
 <http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<https://schema.org/ConsumeAction> a owl:Class;
+    rdfs:label "Dose"@en.
+<https://schema.org/actionStatus> a owl:ObjectProperty;
+    rdfs:label "action status"@en.
+<https://jeswr.org/ns/profiles/health#DoseStatusList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-100#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "Whether a dose was taken or skipped."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "outcomes of a dose"@en.
+<https://schema.org/scheduledTime> a owl:DatatypeProperty;
+    rdfs:label "scheduled time"@en.
+<https://schema.org/startTime> a owl:DatatypeProperty;
+    rdfs:label "start time"@en.
+<http://purl.org/dc/terms/references> a owl:ObjectProperty;
+    rdfs:label "references"@en.
+<https://jeswr.org/ns/sectors/health#MedicationStatement> a owl:Class;
+    rdfs:label "Medication statement"@en.
+<https://jeswr.org/ns/sectors/health#medication> a owl:ObjectProperty;
+    rdfs:label "medication"@en.
+<https://jeswr.org/ns/sectors/health#MedicinalProduct> a owl:Class;
+    rdfs:label "Medicinal product"@en.
+<https://jeswr.org/ns/sectors/health#patient> a owl:ObjectProperty;
+    rdfs:label "patient"@en.
+<https://jeswr.org/ns/sectors/health#Patient> a owl:Class;
+    rdfs:label "Person in care"@en.
 <https://jeswr.org/ns/sectors/health#HeartRateObservation> a owl:Class;
     rdfs:label "Heart rate observation"@en;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#VitalSign>.
@@ -91,8 +118,6 @@
     rdfs:label "name"@en.
 <https://jeswr.org/ns/sectors/health#effectiveTime> a owl:ObjectProperty;
     rdfs:label "effective time"@en.
-<https://jeswr.org/ns/sectors/health#patient> a owl:ObjectProperty;
-    rdfs:label "patient"@en.
 <https://jeswr.org/ns/sectors/health#unitCode> a owl:DatatypeProperty;
     rdfs:label "UCUM unit code"@en.
 <https://jeswr.org/ns/sectors/health#hasCode> a owl:ObjectProperty;
@@ -133,3 +158,13 @@
     <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#definition> "Length in metres."@en;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "metres"@en.
+<https://schema.org/CompletedActionStatus> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "The dose was taken."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "taken"@en.
+<https://schema.org/FailedActionStatus> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
+    <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
+    <http://www.w3.org/2004/02/skos/core#definition> "The dose was not taken."@en;
+    <http://www.w3.org/2004/02/skos/core#prefLabel> "skipped"@en.

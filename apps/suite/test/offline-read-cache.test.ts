@@ -245,6 +245,19 @@ describe("OfflineReadCache", () => {
     expect(storage.getItem(KEY)).toBeNull();
   });
 
+  it("drops a refused document read before the setting was known", async () => {
+    const storage = new MemoryStorage();
+    const cache = new OfflineReadCache(storage, KEY, { enabled: null });
+    const load = cache.begin();
+    await cache.wrap(pod({ [DOC]: "a", [OTHER]: "b" }).fetch)(DOC);
+    await cache.wrap(pod({ [DOC]: "a", [OTHER]: "b" }).fetch)(OTHER);
+    cache.persist(load, false);
+    await cache.wrap(pod({ [DOC]: 403 }).fetch)(DOC);
+    expect(storage.getItem(KEY)).toBeNull();
+    cache.setEnabled(true);
+    expect(saved(storage).map(([url]: [string]) => url)).toEqual([OTHER]);
+  });
+
   it("clearing drops loads in progress", async () => {
     const storage = new MemoryStorage();
     const cache = new OfflineReadCache(storage, KEY);
@@ -331,6 +344,14 @@ describe("OfflineReadCache eviction", () => {
     const down = async () => Promise.reject(new TypeError("Failed to fetch"));
     await expect(cache.wrap(down)(url("b"))).rejects.toThrow(TypeError);
     expect(await (await cache.wrap(down)(url("a"))).text()).toBe(big);
+  });
+
+  it("drops a document that is refused, though its group's newest load protects it", async () => {
+    const storage = new MemoryStorage();
+    const cache = new OfflineReadCache(storage, KEY, options);
+    await load(cache, "window", "a", "b");
+    await cache.wrap(async () => new Response(null, { status: 403 }))(url("a"));
+    expect(names(storage)).toEqual(["b"]);
   });
 
   it("drops the whole copy when the documents it must keep are too large", async () => {

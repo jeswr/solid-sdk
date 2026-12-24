@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/solid-wallet
 
 Generated document-vault metadata and a private Solid repository for Suite Wallet.
@@ -16,7 +17,10 @@ The entity is `https://schema.org/DigitalDocument`, with `schema:name`,
 `schema:identifier`, `schema:validFrom`, `schema:expires`, `schema:description`,
 `schema:keywords`, `schema:associatedMedia`, `dct:created`, and `dct:modified`.
 The only extension terms are `https://jeswr.org/ns/wallet#itemKind`, `issuerName`,
-`holderName`, `credential`, and `favourite`. Kind is an eleven-member literal enum.
+`holderName`, `credential`, and `favourite`. Kind is a fourteen-member literal enum.
+Loyalty, library and health cards came with version 0.2.0 of the ontology; the other eleven are as before.
+An item of a kind this package doesn't know is not read: `list` skips it and reports its address,
+`read` refuses it, and its file is left as it is. An app from before 0.2.0 does the same with the new cards.
 Dates are `xsd:date`; timestamps are `xsd:dateTime`. The identity-sector profile
 models people and asserted attributes rather than documents. This package does
 not claim identity-sector conformance; it leaves out

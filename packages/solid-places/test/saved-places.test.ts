@@ -1,0 +1,167 @@
+// AUTHORED-BY Claude Opus 5.6
+import { expect, it } from "vitest";
+import { IMPORT_LIMITS, parsePlacesFile } from "../src/timeline.js";
+
+const names = (source: string) => parsePlacesFile(source).places.map(({ data }) => data.name);
+
+it("reads Google Takeout saved places in both spellings, and plain GeoJSON points", () => {
+  const point = (longitude: unknown, latitude: unknown) => ({
+    type: "Point",
+    coordinates: [longitude, latitude],
+  });
+  const result = parsePlacesFile(
+    JSON.stringify({
+      type: "FeatureCollection",
+      features: [
+        {
+          geometry: point(3.7208, 51.0573),
+          properties: { location: { name: "Gravensteen", address: "Ghent, Belgium" } },
+        },
+        {
+          geometry: point(3.72, 51.05),
+          properties: {
+            Location: { "Business Name": "Waffles", Address: "Ghent" },
+            Comment: "Go back",
+          },
+        },
+        { geometry: point(1, 2), properties: { Title: "Old title" } },
+        { geometry: point(1, 3), properties: { title: "Title" } },
+        { geometry: point(1, 4), properties: { name: "Named", address: "A", description: "D" } },
+        { geometry: point(1, 5), properties: { notes: "N" } },
+        // Counted twice, kept once.
+        { geometry: point(1, 4), properties: { name: "named" } },
+        // No known position, no geometry, not a point, off the globe, not a number.
+        { geometry: point(0, 0), properties: { name: "Unknown" } },
+        { geometry: null, properties: null },
+        { geometry: { type: "LineString", coordinates: [[1, 2]] } },
+        { geometry: point(181, 2) },
+        { geometry: point(1, 91) },
+        { geometry: point("x", 2) },
+        { geometry: point(1, undefined) },
+        { geometry: { type: "Point" } },
+      ],
+    }),
+  );
+  expect(result.places.map(({ data }) => data)).toEqual([
+    {
+      name: "Gravensteen",
+      address: "Ghent, Belgium",
+      latitude: 51.0573,
+      longitude: 3.7208,
+      category: "other",
+      saved: true,
+    },
+    expect.objectContaining({ name: "Waffles", address: "Ghent", notes: "Go back" }),
+    expect.objectContaining({ name: "Old title" }),
+    expect.objectContaining({ name: "Title" }),
+    expect.objectContaining({ name: "Named", address: "A", notes: "D" }),
+    expect.objectContaining({ name: "Place near 5.00000, 1.00000", notes: "N" }),
+  ]);
+  expect(result).toMatchObject({ visits: [], journeys: [], skipped: 8, traces: 0 });
+  expect(() => parsePlacesFile('{"type":"FeatureCollection"}')).toThrow("no features");
+  expect(() =>
+    parsePlacesFile(
+      JSON.stringify({
+        type: "FeatureCollection",
+        features: Array(IMPORT_LIMITS.records + 1).fill(0),
+      }),
+    ),
+  ).toThrow("too many records");
+});
+
+it("reads GPX waypoints, and timed tracks as journeys", () => {
+  const result = parsePlacesFile(`<?xml version="1.0"?>
+<!-- <wpt> in a comment -->
+<gpx version="1.1"><metadata><name>Not a place</name><time>2026-01-01T00:00:00Z</time></metadata>
+<wpt lat="51.05" lon='3.72'><time>2026-01-01T00:00:00Z</time><name>Caf&#233; &amp; bar &#x26; &#0; &bogus;</name><desc><![CDATA[Quiet <b>corner</b>]]></desc><extensions><name>Inner</name></extensions></wpt>
+<wpt lat="51.06" lon="3.73"/>
+<wpt lat="far" lon="3.73"><name>Broken</name></wpt>
+<trk><name>Ride</name><type>cycling</type><trkseg>
+<trkpt lat="51" lon="3"/>
+<trkpt lat="51" lon="3.01"><time>2026-05-01T10:00:00Z</time></trkpt>
+<trkpt lat="x" lon="3.01"></trkpt>
+<trkpt lat="51" lon="3.02"><time>2026-05-01T10:20:00Z</time><time>2026-05-01T23:00:00Z</time></trkpt>
+</trkseg></trk>
+<trk><name>Untimed</name><trkseg><time>2026-05-01T10:00:00Z</time><trkpt lat="51" lon="3"><time>soon</time></trkpt></trkseg></trk>
+<trk><trkseg><trkpt lat="51" lon="3"><time>2026-05-02T10:00:00Z</time></trkpt><trkpt lat="51" lon="3"><time>2026-05-01T10:00:00Z</time></trkpt></trkseg></trk>
+</gpx>`);
+  expect(result.places.map(({ data }) => [data.name, data.notes])).toEqual([
+    ["Café & bar & &#0; &bogus;", "Quiet corner"],
+    ["Place near 51.06000, 3.73000", undefined],
+  ]);
+  expect(result.skipped).toBe(3);
+  expect(result.journeys).toHaveLength(1);
+  expect(result.journeys[0]?.data).toMatchObject({
+    activityType: "cycling",
+    startTime: new Date("2026-05-01T10:00:00Z"),
+    endTime: new Date("2026-05-01T10:20:00Z"),
+    startLongitude: 3.01,
+    endLongitude: 3.02,
+    source: "manual",
+  });
+  // The whole track counts, including the stretch before its first time.
+  expect(result.journeys[0]?.data.distance).toBeGreaterThan(1300);
+  expect(result.journeys[0]?.data.distance).toBeLessThan(1500);
+});
+
+it("reads the point placemarks of a KML file", () => {
+  const result = parsePlacesFile(`<kml:kml xmlns:kml="k"><Document><name>My map</name><Folder>
+<Placemark><name>Park</name><address>Ghent</address><description>Green &lt;br&gt; space</description><Point><coordinates>
+ 3.72,51.05,0 </coordinates></Point></Placemark>
+<Placemark><name>Route</name><LineString><coordinates>1,2 3,4</coordinates></LineString></Placemark>
+<Placemark><name>Nowhere</name></Placemark>
+<Placemark><name>Area</name><Polygon/></Placemark>
+</Folder></Document></kml:kml>`);
+  expect(result.places.map(({ data }) => data)).toEqual([
+    {
+      name: "Park",
+      address: "Ghent",
+      notes: "Green space",
+      latitude: 51.05,
+      longitude: 3.72,
+      category: "other",
+      saved: true,
+    },
+  ]);
+  expect(result.skipped).toBe(3);
+});
+
+it.each([
+  ["a document type", "<!DOCTYPE gpx [<!ENTITY a 'b'>]><gpx/>"],
+  ["an unclosed element", "<gpx><wpt lat='1' lon='1'>"],
+  ["crossed elements", "<gpx><a><b></a></b></gpx>"],
+  ["a stray closing tag", "</gpx>"],
+  ["an unclosed comment", "<gpx><!-- "],
+  ["a declaration alone", "<?xml version='1.0'?> text"],
+])("refuses XML with %s", (_name, source) => {
+  expect(() => parsePlacesFile(source)).toThrow("not valid XML");
+});
+it("refuses other XML and too many track points", () => {
+  expect(() => parsePlacesFile("<html></html>")).toThrow("GPX or KML");
+  const points = "<trkpt/>".repeat(IMPORT_LIMITS.points + 1);
+  expect(() => parsePlacesFile(`<gpx><trk>${points}</trk></gpx>`)).toThrow("too many track points");
+});
+
+it("recognises a Timeline by its content, including the bare array an iPhone exports", () => {
+  const segment = {
+    startTime: "2026-05-01T10:00:00.000+01:00",
+    endTime: "2026-05-01T11:00:00.000+01:00",
+    visit: {
+      topCandidate: {
+        placeID: "one",
+        semanticType: "Inferred_Home",
+        placeLocation: "geo:51.05,3.72",
+      },
+    },
+  };
+  const result = parsePlacesFile(JSON.stringify([segment]));
+  expect(result.places[0]?.data).toMatchObject({
+    name: "Home",
+    category: "home",
+    externalId: "one",
+  });
+  expect(result.visits).toHaveLength(1);
+  expect(names(JSON.stringify({ semanticSegments: [segment] }))).toEqual(["Home"]);
+  expect(() => parsePlacesFile("{")).toThrow("valid JSON");
+  expect(() => parsePlacesFile("{}")).toThrow("Google Timeline");
+});

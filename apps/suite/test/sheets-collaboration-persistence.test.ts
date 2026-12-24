@@ -933,3 +933,20 @@ it("keeps saving to the pod after another tab clears the copy on this device", a
     vi.unstubAllGlobals();
   }
 });
+
+it("closes the copy once when it is deleted elsewhere, even if closing it fails", () => {
+  const runtime = Object.create(WorkbookCollaboration.prototype) as {
+    mirror?: { destroy(): Promise<void> };
+    localMirrorUnavailable: boolean;
+    followRemoval(mirror: unknown, database: EventTarget): void;
+  };
+  const mirror = { destroy: vi.fn(async () => Promise.reject(new Error("already closed"))) };
+  const database = new EventTarget();
+  runtime.mirror = mirror;
+  runtime.followRemoval(mirror, database);
+  database.dispatchEvent(new Event("versionchange"));
+  database.dispatchEvent(new Event("versionchange"));
+  expect(mirror.destroy).toHaveBeenCalledOnce();
+  expect(runtime.mirror).toBeUndefined();
+  expect(runtime.localMirrorUnavailable).toBe(true);
+});

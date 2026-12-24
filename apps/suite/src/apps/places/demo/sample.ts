@@ -5,8 +5,11 @@ import type { TimelineImport } from "@jeswr/solid-places";
 import { addDays, storyDates } from "@/lib/demo-pod/story/facts";
 
 type SamplePlace = TimelineImport["places"][number];
-const HOME = { latitude: 48.2, longitude: -27.4 };
-/** Merewick is fictional; these Atlantic coordinates are illustrative, never a home address. */
+const HOME = { latitude: 52.258, longitude: 1.6 };
+/**
+ * Merewick is fictional. Its positions are on open heath near the Suffolk coast, so that the map
+ * shows land and no marker sits on somebody's home.
+ */
 const PLACES = {
   home: {
     id: "demo-home",
@@ -24,8 +27,8 @@ const PLACES = {
     data: {
       name: "Fern & Finch café",
       address: "Market Square, Merewick · fictional",
-      latitude: 48.204,
-      longitude: -27.397,
+      latitude: 52.262,
+      longitude: 1.603,
       category: "food",
       saved: true,
       notes: "Good coffee and a quiet window seat.",
@@ -36,8 +39,8 @@ const PLACES = {
     data: {
       name: "Northbank Studio",
       address: "3 Quay Street, Merewick · fictional",
-      latitude: 48.207,
-      longitude: -27.401,
+      latitude: 52.265,
+      longitude: 1.599,
       category: "work",
       saved: true,
     },
@@ -47,8 +50,8 @@ const PLACES = {
     data: {
       name: "Little Lantern garden",
       address: "Willowbank, Merewick · fictional",
-      latitude: 48.209,
-      longitude: -27.389,
+      latitude: 52.267,
+      longitude: 1.611,
       category: "outdoors",
       saved: true,
       notes: "Volunteer mornings are on Saturdays. Bring gloves.",
@@ -59,8 +62,8 @@ const PLACES = {
     data: {
       name: "Merewick library",
       address: "Merewick · fictional",
-      latitude: 48.206,
-      longitude: -27.394,
+      latitude: 52.264,
+      longitude: 1.606,
       category: "culture",
       saved: true,
     },

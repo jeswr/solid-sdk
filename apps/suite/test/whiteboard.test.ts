@@ -17,11 +17,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sampleScenes, seedSamples } from "../src/apps/whiteboard/demo/sample";
-import {
-  activateDraftOwner,
-  BoardDrafts,
-  type DraftStorage,
-} from "../src/apps/whiteboard/lib/drafts";
+import { BoardDrafts, type DraftStorage } from "../src/apps/whiteboard/lib/drafts";
 import { downloadBoard, pngSize, scenePng } from "../src/apps/whiteboard/lib/export";
 import {
   type Board,
@@ -1426,4 +1422,29 @@ it("doesn't take an earlier board's canvas that another board names", async () =
   vi.mocked(storage.read).mockRestore();
   await again.remove(opened);
   expect((await again.read(second.descriptor)).scene.elements).toHaveLength(1);
+});
+
+it("doesn't claim an earlier board's canvas it can't place, and passes over boards that are gone", async () => {
+  const pod = await namingFixture();
+  const { repository, storage } = pod;
+  const first = await earlierBoard(pod, "First");
+  const second = await earlierBoard(pod, "Second");
+  const again = new WhiteboardRepository(storage, repository.container);
+  const opened = await again.read(first.descriptor);
+  const listing = async function* (urls: string[]) {
+    for (const url of urls) yield { url, kind: "resource" as const, name: url };
+  };
+  const list = vi.spyOn(storage, "listAll");
+  // The canvas is not in the boards folder.
+  list.mockImplementation(() => listing([first.descriptor, second.descriptor]) as never);
+  await expect(again.save(opened, emptyScene())).rejects.toThrow("may belong to another board");
+  // Too many boards to tell.
+  const many = Array.from({ length: 501 }, (_, i) => `${repository.container}other-${i}.ttl`);
+  list.mockImplementation(() => listing([first.blob, ...many]) as never);
+  await expect(again.save(opened, emptyScene())).rejects.toThrow("may belong to another board");
+  // A board deleted meanwhile names no canvas.
+  list.mockImplementation(
+    () => listing([first.blob, `${repository.container}gone.ttl`, second.descriptor]) as never,
+  );
+  await again.save(opened, emptyScene());
 });

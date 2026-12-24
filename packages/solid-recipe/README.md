@@ -1,9 +1,10 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 # @jeswr/solid-recipe
 
 Generated recipes and weekly meal plans, browser-safe schema.org JSON-LD import,
-ingredient scaling and pod persistence. No network access or remote JSON-LD context
+ingredient scaling, shopping lists and pod persistence. No network access or remote JSON-LD context
 resolution takes place during import. No additional third-party dependency is used.
 
 A release of the Recipes ontology made in
@@ -111,13 +112,44 @@ HowToStep/HowToSection instructions, and cooking durations. ISO week durations b
 whole-hour durations, since `xsd:duration` excludes weeks. Invalid optional values are omitted.
 Import ignores aggregate ratings and treats text as text, with no HTML execution.
 `extractRecipeJsonLd(html)` returns parsed JSON values from inert ld+json script text;
-`importRecipe(source)` selects the first valid recipe. Paste input is capped at 5 MB,
-graph traversal at 10,000 nodes and instruction section nesting at 30 levels.
+`importRecipe(source, page?)` takes HTML, JSON-LD or plain text and selects the first valid
+recipe; `page` resolves relative addresses. Markup and entities are cleaned from text, and
+several HowToSections become "Name:" heading lines. Text without markup is read by
+`recipeFromText`, which looks for a title and for headings such as "Ingredients" and "Method".
+Paste input is capped at 5 MB, graph traversal at 10,000 nodes and instruction section nesting
+at 30 levels.
 
-`scaleIngredient(line, factor)` scales initial integers, decimals, ASCII and Unicode
-fractions, mixed numbers and ranges. It leaves package sizes and preparation text
-alone. `formatDuration` formats fixed cooking durations; month/year durations retain
-their original spelling because they have no fixed minute equivalent.
+## Amounts, timers and shopping
+
+These helpers are pure text functions. Nothing they work out is stored.
+
+- `formatIngredient(line, { factor, units })` scales and optionally converts every amount in a
+  line: "½ tsp salt" doubled is "1 tsp salt", and `units: "us"` turns millilitres into cups.
+  Weight and volume are never converted into each other, since that needs the density.
+  `scaleIngredient(line, factor)` only scales. `convertTemperatures(step, units)` does the
+  oven temperatures in a method step.
+- `parseYield("4 servings")` gives `{ count, label(n) }` for a servings control, or undefined.
+- `findTimers(step)` finds the waits in a method step ("simmer for 20 to 25 minutes" waits 20).
+- `shoppingList([{ from, line, factor }])` adds amounts of the same ingredient in the same kind
+  of unit, groups by aisle, and keeps amounts that don't add up side by side ("2 tbsp + 100 g").
+  `shoppingLine(item)` is one item as text.
+- `ingredientsInStep(step, ingredients)` gives the positions of the ingredients a step mentions.
+- `isHeading(line)` is true for lines such as "For the sauce:", which group what follows.
+- `formatDuration` formats fixed cooking durations; month/year durations retain their original
+  spelling because they have no fixed minute equivalent.
+
+## Pictures
+
+`store.addPicture(blob)` stores a WebP, JPEG, PNG, GIF or AVIF of at most 10 MB in
+`recipes/pictures/` and returns its address for `image`. An empty file is created and proved to
+be owner-only before any of the picture is written. `store.readPicture(url)` and
+`store.removePicture(url)` accept only addresses for which `store.ownsPicture(url)` is true.
+Several recipes may share a picture, so the caller removes one once nothing uses it.
+`store.remove(record)` deletes a recipe conditionally, and returns its document so that
+`store.create(data, name, deleted)` can put it back as it was. It leaves the picture and any meal plans
+to the caller. Pins: `test/pictures.test.ts`.
+
+## Pod store
 
 `openRecipeStore({fetch, storageUrl, webId})` opens the `recipes/` and `meal-plans/`
 containers on Solid and conditionally registers them in the private Type Index.

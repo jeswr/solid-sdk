@@ -953,6 +953,21 @@ describe("approval key revocation", () => {
     expect(copy).not.toHaveProperty("bindingState");
   });
 
+  it("re-signs a limit from a device whose clock is ahead, and no other change dated ahead", async () => {
+    const { session, client, old } = await twoDevices();
+    const device = localStorage.getItem(PREF) as string;
+    localStorage.setItem(PREF, old);
+    const ahead = createAgentSigner(session, client, () => new Date(now.getTime() + 86_400_000));
+    const account = { target: `${DEMO_ROOT}agent/accounts/gmail.ttl`, binding: "gmail" };
+    await ahead.signControl("SetBindingState", { ...account, restrictions: { draft: false } });
+    await ahead.signControl("SetBindingState", { ...account, restrictions: { draft: true } });
+    await ahead.signControl("Halt");
+    localStorage.setItem(PREF, device);
+    expect(await revocationImpact(client, session, old, now)).toMatchObject({
+      statements: 5,
+      lapsing: 2,
+    });
+  });
   it("keeps the key when a control can't be read or its key check can't finish", async () => {
     const { session, client, old, halt, pod } = await twoDevices();
     await client.create(`${client.paths.control}broken.trig`, "not trig", "application/trig");

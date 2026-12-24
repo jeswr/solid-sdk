@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   appendRsvp,
@@ -12,183 +13,196 @@ import {
 } from "@jeswr/solid-events";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { moment } from "../lib/format";
+import { readReceipt, responseText, writeReceipt } from "../lib/invitations";
+
+const RESPONSES = [
+  [RSVP_RESPONSE.yes, Check],
+  [RSVP_RESPONSE.maybe, CircleHelp],
+  [RSVP_RESPONSE.no, X],
+] as const;
 
 export function RsvpPanel({
   event,
   fetch,
   session,
   onReply,
+  own = false,
 }: {
   event: Invitation;
   fetch: typeof globalThis.fetch;
   session?: PodSession | undefined;
   onReply(reply: Reply): void;
+  /** The organiser adding themselves to their own event. */
+  own?: boolean;
 }) {
+  const id = useId();
   const [response, setResponse] = useState<RsvpData["response"]>(RSVP_RESPONSE.yes);
-  const [saved, setSaved] = useState(false);
+  const [sent, setSent] = useState<RsvpData["response"]>();
   const [sending, setSending] = useState(false);
   const [name, setName] = useState(session?.displayName ?? "");
+  const [extra, setExtra] = useState("0");
+  const [comment, setComment] = useState("");
   const guestKey = useRef(crypto.randomUUID());
-  const confirmed = useRef(false);
+  const confirmed = useRef<RsvpData["response"]>(undefined);
   const revision = useRef(0);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
-    const storageKey = `events:reply:${session?.webId ?? "anonymous"}:${event.url}`;
-    try {
-      const value = localStorage.getItem(storageKey);
-      if (value) {
-        const receipt = JSON.parse(value);
-        if (typeof receipt.guestKey === "string") guestKey.current = receipt.guestKey;
-        if (Object.values(RSVP_RESPONSE).includes(receipt.response)) {
-          setResponse(receipt.response);
-          setSaved(true);
-          confirmed.current = true;
-        }
-        if (typeof receipt.displayName === "string") setName(receipt.displayName);
-      }
-    } catch {
-      /* Storage is optional; the current page still keeps its receipt. */
+    const receipt = readReceipt(session?.webId, event.url);
+    if (receipt?.guestKey) guestKey.current = receipt.guestKey;
+    if (receipt?.response) {
+      setResponse(receipt.response);
+      setSent(receipt.response);
+      confirmed.current = receipt.response;
     }
+    if (receipt?.displayName !== undefined) setName(receipt.displayName);
+    if (receipt?.additionalGuests !== undefined) setExtra(String(receipt.additionalGuests));
+    if (receipt?.comment !== undefined) setComment(receipt.comment);
     return () => {
       live.current = false;
       ++revision.current;
     };
   }, [event.url, session?.webId]);
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
+  const over = (event.endDate ?? event.startDate) < new Date();
   const deadlinePassed = event.rsvpDeadline && event.rsvpDeadline < new Date();
   return (
-    <section className="ev-rsvp ev-panel" aria-labelledby="ev-rsvp-title">
-      <span className="ev-eyebrow">A place for you</span>
-      <h2 id="ev-rsvp-title">
-        {closed ? "Replies are closed" : saved ? "Your reply is in" : "Will you be there?"}
+    <section className="ev-rsvp ev-panel" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>
+        {closed
+          ? "Replies are closed"
+          : sent
+            ? `You replied: ${responseText(sent)}`
+            : own
+              ? "Add yourself"
+              : over
+                ? "This event has ended"
+                : "Will you be there?"}
       </h2>
       {closed ? (
-        <p>
-          This event is{" "}
+        <p className="ev-muted">
           {event.publication === "draft"
-            ? "a private draft"
+            ? "This event is a draft and hasn't been published yet."
             : event.eventStatus === EVENT_STATUS.cancelled
-              ? "cancelled"
-              : "postponed"}
-          .
+              ? "The host has cancelled this event."
+              : "The host has postponed this event."}
+          {sent && ` You had replied: ${responseText(sent)}.`}
         </p>
       ) : !session && event.visibility !== "link" ? (
-        <p>Sign in with your invited WebID to reply.</p>
+        <p>Sign in with the account that was invited to reply.</p>
       ) : (
         <form
           onSubmit={(formEvent) => {
             formEvent.preventDefault();
-            const form = new FormData(formEvent.currentTarget);
+            if (sending) return;
             const reply: RsvpData = {
               event: entities.Event.subject(event.url),
               ...(session ? { agent: session.webId } : {}),
               displayName: name.trim(),
               guestKey: guestKey.current,
               response,
-              additionalGuests: Number(form.get("additionalGuests") ?? 0),
-              comment: String(form.get("comment") ?? "").trim(),
+              additionalGuests: response === RSVP_RESPONSE.yes ? Number(extra || 0) : 0,
+              comment: comment.trim(),
               repliedAt: new Date(),
             };
             const generation = ++revision.current;
-            setSaved(true);
+            setSent(response);
             setSending(true);
             void appendRsvp(fetch, event, reply).then(
               (result) => {
                 if (!live.current) return;
-                confirmed.current = true;
+                confirmed.current = response;
                 if (generation !== revision.current) return;
                 setSending(false);
+                writeReceipt(session?.webId, event.url, reply);
                 onReply(result);
-                try {
-                  localStorage.setItem(
-                    `events:reply:${session?.webId ?? "anonymous"}:${event.url}`,
-                    JSON.stringify(reply),
-                  );
-                } catch {
-                  /* Reply is already saved to the pod. */
-                }
-                toast.success("Your reply has been sent");
+                toast.success(own ? "You're on the list" : "Your reply has been sent");
               },
               () => {
                 if (!live.current || generation !== revision.current) return;
-                setSaved(confirmed.current);
+                setSent(confirmed.current);
                 setSending(false);
-                toast.error("Couldn't send your reply. Please reconnect and try again.");
+                toast.error("Couldn't send your reply. Check your connection and try again.");
               },
             );
           }}
         >
-          <fieldset className="ev-response" aria-label="Your response">
-            {[
-              [RSVP_RESPONSE.yes, "Going", Check],
-              [RSVP_RESPONSE.maybe, "Maybe", CircleHelp],
-              [RSVP_RESPONSE.no, "Can't go", X],
-            ].map(([value, label, Icon]) => {
-              const ResponseIcon = Icon as typeof Check;
-              return (
-                <Button
-                  key={String(value)}
-                  className="ev-response-option"
-                  type="button"
-                  variant={response === value ? "default" : "outline"}
-                  aria-pressed={response === value}
-                  onClick={() => setResponse(value as RsvpData["response"])}
-                >
-                  <ResponseIcon size={16} aria-hidden="true" />
-                  {String(label)}
-                </Button>
-              );
-            })}
+          <fieldset className="ev-response" aria-label="Your answer">
+            {RESPONSES.map(([value, Icon]) => (
+              <Button
+                key={value}
+                className="ev-response-option"
+                variant={response === value ? "default" : "outline"}
+                aria-pressed={response === value}
+                onClick={() => setResponse(value)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {responseText(value)}
+              </Button>
+            ))}
           </fieldset>
-          <Label htmlFor="ev-guest-name">Your name</Label>
-          <Input
-            id="ev-guest-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-            maxLength={100}
-            autoComplete="name"
-          />
-          <Label htmlFor="ev-plus">Additional guests</Label>
-          <Input
-            id="ev-plus"
-            name="additionalGuests"
-            type="number"
-            min={0}
-            max={20}
-            step={1}
-            defaultValue={0}
-          />
-          <Label htmlFor="ev-comment">A note for the organiser (optional)</Label>
-          <Textarea
-            id="ev-comment"
-            name="comment"
-            maxLength={2000}
-            placeholder="Anything they should know?"
-          />
-          {deadlinePassed && (
-            <p className="ev-muted">
-              The reply deadline has passed. Your reply will be marked late.
-            </p>
+          <div>
+            <Label htmlFor={`${id}-name`}>Your name</Label>
+            <Input
+              id={`${id}-name`}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              maxLength={100}
+              autoComplete="name"
+            />
+          </div>
+          {response === RSVP_RESPONSE.yes && (
+            <div>
+              <Label htmlFor={`${id}-extra`}>Extra guests you're bringing</Label>
+              <Input
+                id={`${id}-extra`}
+                name="additionalGuests"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={20}
+                step={1}
+                value={extra}
+                onChange={(e) => setExtra(e.target.value)}
+              />
+            </div>
           )}
-          {guestListAvailable(event) && (
+          <div>
+            <Label htmlFor={`${id}-comment`}>
+              {own ? "Note (optional)" : "Note for the host (optional)"}
+            </Label>
+            <Textarea
+              id={`${id}-comment`}
+              maxLength={2000}
+              rows={2}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Dietary needs, arrival time…"
+            />
+          </div>
+          {deadlinePassed ? (
             <p className="ev-muted">
-              Your name, response and note will be visible to other guests.
+              The host asked for replies by {moment(event.rsvpDeadline as Date)}. Yours will be
+              marked late.
             </p>
+          ) : (
+            event.rsvpDeadline &&
+            !sent && <p className="ev-muted">Please reply by {moment(event.rsvpDeadline)}.</p>
           )}
-          <Button type="submit" className="ev-full">
-            {saved ? "Change your reply" : "Send reply"}
+          <Button type="submit" className="ev-full" aria-disabled={sending}>
+            {sending ? "Sending…" : sent ? "Update reply" : own ? "Add me" : "Send reply"}
           </Button>
-          <p role="status" className="ev-muted">
-            {sending
-              ? "Sending your reply…"
-              : saved
-                ? "Your reply is recorded. Unverified replies are shown separately from the verified tally."
-                : "Your reply goes directly to the organiser's pod."}
-          </p>
+          {!own && (
+            <p className="ev-muted ev-small">
+              {guestListAvailable(event)
+                ? "The host and the other guests can see your name, answer and note."
+                : "Only the host can see your reply."}
+            </p>
+          )}
         </form>
       )}
     </section>

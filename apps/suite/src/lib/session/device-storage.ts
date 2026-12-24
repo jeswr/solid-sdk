@@ -197,6 +197,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
     atSignOut: "delete",
   },
+  // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
+  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
@@ -325,6 +327,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.drive.prefs.", byWebId, "Drive view settings"],
       ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
+      ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],

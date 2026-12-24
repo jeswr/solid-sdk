@@ -17,6 +17,7 @@ import { useSearchParams } from "next/navigation";
 import {
   type CSSProperties,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -26,8 +27,15 @@ import {
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
-import { layoutMonth, monthBarLabel, monthRangeLabel } from "../state/month-layout";
+import {
+  layoutMonth,
+  monthBarLabel,
+  monthEventRange,
+  monthRangeLabel,
+} from "../state/month-layout";
+import { type SearchDay, searchEvents } from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
+import { type DueTask, useDueTasks } from "../state/task-due";
 import { localZone } from "../state/time-zone";
 import {
   addDays,
@@ -40,7 +48,10 @@ import {
   localDate,
   type Occurrence,
   occursOn,
+  openingMinute,
   projectTimed,
+  recurrenceSummary,
+  spansDays,
   stepDate,
   visibleRange,
 } from "../state/view";
@@ -54,7 +65,7 @@ import {
   useEventDrag,
 } from "./event-drag";
 import { useCalendarEditing } from "./event-editor";
-import { TaskDueLane } from "./task-due-lane";
+import { DayTasks, TaskChip, TasksNotice } from "./task-chips";
 
 export function EventButton({
   event,
@@ -66,6 +77,7 @@ export function EventButton({
   day,
   drag,
   resizable = false,
+  note,
 }: {
   event: Occurrence;
   style?: CSSProperties;
@@ -78,6 +90,8 @@ export function EventButton({
   drag?: DragSourceProps | undefined;
   /** Show the bottom-edge resize grip (the final segment of a timed event). */
   resizable?: boolean;
+  /** Said after the time, such as how a series in search results repeats. */
+  note?: string | undefined;
 }) {
   const { openEvent } = useCalendarState();
   return (
@@ -86,11 +100,12 @@ export function EventButton({
       type="button"
       className={`cal-event ${className}`}
       data-occurrence={event.id}
-      style={{ ...style, borderInlineStartColor: event.calendar.colour }}
+      style={{ ...style, "--cal-colour": event.calendar.colour } as CSSProperties}
       tabIndex={tabIndex}
       title={`${event.data.name} · ${eventTime(event.data)} · ${event.calendar.title}`}
       aria-label={
-        accessibleName ?? `${event.data.name}, ${eventTime(event.data)}, ${event.calendar.title}`
+        accessibleName ??
+        `${event.data.name}, ${eventTime(event.data)}, ${event.calendar.title}${note ? `, ${note}` : ""}`
       }
       onClick={(e) => openEvent(event, e.currentTarget, day?.())}
     >
@@ -103,6 +118,7 @@ export function EventButton({
       {!compact && (
         <span className="cal-event-time">
           {eventTime(event.data)} · {event.calendar.title}
+          {note && ` · ${note}`}
         </span>
       )}
       {resizable && <span className="cal-resize-handle" aria-hidden="true" />}
@@ -134,7 +150,12 @@ function DragGhost({
     </div>
   );
 }
-function MonthView({ events }: { events: Occurrence[] }) {
+/** ", 2 events, 1 task" after a day's name; nothing for an empty day. */
+function countLabel(events: number, tasks: number): string {
+  const count = (n: number, thing: string) => (n ? `, ${n} ${thing}${n === 1 ? "" : "s"}` : "");
+  return count(events, "event") + count(tasks, "task");
+}
+function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }) {
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const value = localDate(date);
@@ -147,8 +168,8 @@ function MonthView({ events }: { events: Occurrence[] }) {
   const month = value.getMonth() + 1;
   // Not on every render: focus moves and each pointer move of a drag re-render this view.
   const weeks = useMemo(
-    () => layoutMonth(events, year, month, weekStart, limit),
-    [events, year, month, weekStart, limit],
+    () => layoutMonth(events, year, month, weekStart, limit, tasks),
+    [events, year, month, weekStart, limit, tasks],
   );
   const { focusRequest, selected, closeEvent } = useCalendarState();
   const drag = useEventDrag();
@@ -177,7 +198,7 @@ function MonthView({ events }: { events: Occurrence[] }) {
       const compact = window.innerWidth < 640;
       const height = element.querySelector(".cal-month-day")?.getBoundingClientRect().height ?? 100;
       setPhone(compact);
-      setLimit(compact ? 2 : Math.max(2, Math.floor((height - 68) / 28)));
+      setLimit(compact ? 2 : Math.max(2, Math.floor((height - 62) / 26)));
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -242,16 +263,21 @@ function MonthView({ events }: { events: Occurrence[] }) {
       event.preventDefault();
       return;
     }
-    if (event.key === "Tab" && !phone && event.target instanceof HTMLButtonElement) {
+    if (
+      event.key === "Tab" &&
+      !phone &&
+      (event.target instanceof HTMLButtonElement ||
+        (event.target as HTMLElement).classList.contains("cal-task"))
+    ) {
       const cell = root.current?.querySelector<HTMLElement>(`[data-day="${focused}"]`);
       const bars = [
         ...(cell?.closest("tr")?.querySelectorAll<HTMLButtonElement>("button.cal-month-bar") ?? []),
       ].filter((button) => button.tabIndex === 0);
-      const buttons = [
+      const buttons: HTMLElement[] = [
         ...bars,
-        ...(cell?.querySelectorAll<HTMLButtonElement>(".cal-month-chip, .cal-more") ?? []),
+        ...(cell?.querySelectorAll<HTMLElement>(".cal-month-chip, .cal-task, .cal-more") ?? []),
       ];
-      const index = buttons.indexOf(event.target);
+      const index = buttons.indexOf(event.target as HTMLElement);
       // Portal content keeps its own focus scope.
       if (index < 0) return;
       const next = buttons[index + (event.shiftKey ? -1 : 1)];
@@ -314,18 +340,25 @@ function MonthView({ events }: { events: Occurrence[] }) {
       navigate(next, "month");
     }
   }
-  const agendaLabel = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" }).format(
+  const agendaLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
     localDate(agendaDay),
   );
+  const dayTasks = tasks.filter((task) => dateKey(task.due) === agendaDay);
   return (
     <>
-      {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: this table implements the ARIA grid keyboard pattern */}
-      <table ref={root} role="grid" className="cal-month" aria-label="Month calendar">
+      <table
+        ref={root}
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: this table implements the ARIA grid keyboard pattern
+        role="grid"
+        className="cal-month"
+        aria-label="Month calendar"
+        style={{ "--cal-weeks": weeks.length } as CSSProperties}
+      >
         <tbody>
           <tr className="cal-weekdays">
             {(weeks[0]?.days ?? []).map((cell) => (
               <th scope="col" key={cell.date}>
-                {new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(
+                {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
                   localDate(cell.date),
                 )}
               </th>
@@ -336,7 +369,7 @@ function MonthView({ events }: { events: Occurrence[] }) {
               {week.days.map((cell) => {
                 const dayEvents = cell.events;
                 const target = ghost && occursOn(ghost.preview, cell.date);
-                const label = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" }).format(
+                const label = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
                   localDate(cell.date),
                 );
                 return (
@@ -388,6 +421,8 @@ function MonthView({ events }: { events: Occurrence[] }) {
                         onClick={(event) => {
                           setAgendaDay(cell.date);
                           setFocused(cell.date);
+                          // The address follows, so New event, Back and a reload use this day.
+                          if (cell.inMonth && cell.date !== date) navigate(cell.date);
                           // Keep focus on the grid cell, where the arrow keys work; this
                           // button is not a keyboard stop and ignores them.
                           event.currentTarget.closest<HTMLElement>("td")?.focus();
@@ -398,14 +433,19 @@ function MonthView({ events }: { events: Occurrence[] }) {
                         <span className="cal-day-number" aria-hidden="true">
                           {cell.dayOfMonth}
                         </span>
-                        {cell.hidden > 0 && (
-                          <>
-                            <span className="cal-phone-more" aria-hidden="true">
-                              +{cell.hidden}
-                            </span>
-                            <span className="sr-only">, {cell.hidden} more events</span>
-                          </>
-                        )}
+                        <span className="cal-month-dots" aria-hidden="true">
+                          {dayEvents.slice(0, 3).map((event) => (
+                            <span
+                              key={event.id}
+                              className="cal-month-dot"
+                              style={{ backgroundColor: event.calendar.colour }}
+                            />
+                          ))}
+                          {cell.due.length > 0 && <span className="cal-month-dot cal-task-dot" />}
+                        </span>
+                        <span className="sr-only">
+                          {countLabel(dayEvents.length, cell.due.length)}
+                        </span>
                       </button>
                     ) : (
                       <Link
@@ -417,30 +457,21 @@ function MonthView({ events }: { events: Occurrence[] }) {
                         {cell.dayOfMonth}
                       </Link>
                     )}
-                    {week.bars
-                      .filter((bar) => bar.column === cell.column)
-                      .map((bar) => {
-                        const className = `cal-month-bar${bar.continuesBefore ? " cal-continues-before" : ""}${bar.continuesAfter ? " cal-continues-after" : ""}`;
-                        const style = {
-                          "--cal-bar-span": bar.span,
-                          "--cal-event-lane": bar.lane,
-                        } as CSSProperties;
-                        const name = `${monthBarLabel(bar.event.data)}, ${bar.event.calendar.title}`;
-                        return phone ? (
-                          <span
-                            key={bar.id}
-                            role="img"
-                            aria-label={name}
-                            className={`${className} cal-month-mark`}
-                            style={{ ...style, borderInlineStartColor: bar.event.calendar.colour }}
-                          />
-                        ) : (
+                    {!phone &&
+                      week.bars
+                        .filter((bar) => bar.column === cell.column)
+                        .map((bar) => (
                           <EventButton
                             key={bar.id}
                             event={bar.event}
-                            accessibleName={name}
-                            className={className}
-                            style={style}
+                            accessibleName={`${monthBarLabel(bar.event.data)}, ${bar.event.calendar.title}`}
+                            className={`cal-month-bar${bar.continuesBefore ? " cal-continues-before" : ""}${bar.continuesAfter ? " cal-continues-after" : ""}`}
+                            style={
+                              {
+                                "--cal-bar-span": bar.span,
+                                "--cal-event-lane": bar.lane,
+                              } as CSSProperties
+                            }
                             tabIndex={
                               occursOn(bar.event.data, focused) &&
                               focused >= week.startDate &&
@@ -454,24 +485,10 @@ function MonthView({ events }: { events: Occurrence[] }) {
                             }
                             drag={drag?.source(bar.event, "month", monthOrigin(cell.date))}
                           />
-                        );
-                      })}
-                    <div className="cal-month-timed">
-                      {cell.timed.map((event, index) =>
-                        phone ? (
-                          <span
-                            key={event.id}
-                            className="cal-month-dot"
-                            role="img"
-                            aria-label={`${event.data.name}, ${eventTime(event.data)}`}
-                            style={
-                              {
-                                "--cal-event-lane": cell.barLanes + index,
-                                "--cal-dot-colour": event.calendar.colour,
-                              } as CSSProperties
-                            }
-                          />
-                        ) : (
+                        ))}
+                    {!phone && (
+                      <div className="cal-month-timed">
+                        {cell.timed.map((event) => (
                           <EventButton
                             key={event.id}
                             event={event}
@@ -479,9 +496,16 @@ function MonthView({ events }: { events: Occurrence[] }) {
                             tabIndex={focused === cell.date ? 0 : -1}
                             drag={drag?.source(event, "month", monthOrigin(cell.date))}
                           />
-                        ),
-                      )}
-                    </div>
+                        ))}
+                        {cell.tasks.map((task) => (
+                          <TaskChip
+                            key={task.url}
+                            task={task}
+                            tabIndex={focused === cell.date ? 0 : -1}
+                          />
+                        ))}
+                      </div>
+                    )}
                     {target && <DragGhost drag={ghost} />}
                     {cell.hidden > 0 && !phone && (
                       <Popover>
@@ -490,7 +514,7 @@ function MonthView({ events }: { events: Occurrence[] }) {
                             type="button"
                             className="cal-more"
                             tabIndex={focused === cell.date ? 0 : -1}
-                            aria-label={`${cell.hidden} more events on ${label}`}
+                            aria-label={`${cell.hidden} more ${cell.due.length > cell.tasks.length ? "events and tasks" : "events"} on ${label}`}
                           >{`+${cell.hidden} more`}</button>
                         </PopoverTrigger>
                         <PopoverContent
@@ -519,6 +543,9 @@ function MonthView({ events }: { events: Occurrence[] }) {
                               }
                             />
                           ))}
+                          {cell.due.map((task) => (
+                            <TaskChip key={task.url} task={task} />
+                          ))}
                         </PopoverContent>
                       </Popover>
                     )}
@@ -536,7 +563,6 @@ function MonthView({ events }: { events: Occurrence[] }) {
           aria-label={`Events on ${agendaLabel}`}
         >
           <h2 aria-live="polite">{agendaLabel}</h2>
-          <Link href={calendarHref("day", agendaDay)}>Open day</Link>
           {events
             .filter((event) => occursOn(event.data, agendaDay))
             .map((event) => (
@@ -550,13 +576,81 @@ function MonthView({ events }: { events: Occurrence[] }) {
                 }
               />
             ))}
-          {!events.some((event) => occursOn(event.data, agendaDay)) && <p>No events</p>}
+          {dayTasks.map((task) => (
+            <TaskChip key={task.url} task={task} />
+          ))}
+          {!dayTasks.length && !events.some((event) => occursOn(event.data, agendaDay)) && (
+            <p className="cal-muted">Nothing planned</p>
+          )}
+          <Link href={calendarHref("day", agendaDay)}>Open day</Link>
         </section>
       )}
     </>
   );
 }
-function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day" }) {
+const longDay = (day: string) =>
+  new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(
+    localDate(day),
+  );
+/**
+ * Drag over empty half-hours to choose a new event's length. Mouse and pen only: on touch the
+ * same movement scrolls. A press without a drag stays a click, which opens an hour.
+ */
+function useSlotDrag(finish: (day: string, from: number, to: number, anchor: HTMLElement) => void) {
+  const [range, setRange] = useState<{ day: string; from: number; to: number }>();
+  const stop = useRef<() => void>(undefined);
+  useEffect(() => () => stop.current?.(), []);
+  return {
+    range,
+    begin: (event: ReactPointerEvent<HTMLElement>, day: string, slot: number) => {
+      if (event.button !== 0 || event.pointerType === "touch" || !event.isPrimary) return;
+      const anchor = event.currentTarget;
+      const y0 = event.clientY;
+      let current: { day: string; from: number; to: number } | undefined;
+      const move = (next: PointerEvent) => {
+        if (!current && Math.abs(next.clientY - y0) < 8) return;
+        // Measured from the pressed cell, which moves with the grid when it scrolls.
+        const offset = next.clientY - anchor.getBoundingClientRect().top;
+        const other = Math.max(0, Math.min(47, slot + Math.floor(offset / 24)));
+        current = { day, from: Math.min(slot, other), to: Math.max(slot, other) };
+        setRange(current);
+      };
+      const end = (chosen: boolean) => {
+        stop.current?.();
+        setRange(undefined);
+        if (chosen && current && current.to > current.from)
+          finish(current.day, current.from, current.to, anchor);
+      };
+      const up = () => end(true);
+      const cancel = () => end(false);
+      const key = (pressed: globalThis.KeyboardEvent) => {
+        if (pressed.key === "Escape") cancel();
+      };
+      stop.current = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        removeEventListener("pointercancel", cancel);
+        removeEventListener("keydown", key);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+      addEventListener("pointercancel", cancel);
+      addEventListener("keydown", key);
+    },
+  };
+}
+/** Rows of the all-day band, and how many tasks a day shows in it. */
+const BAND_ROW = 26;
+const DAY_TASKS = 3;
+function TimeView({
+  events,
+  tasks,
+  view,
+}: {
+  events: Occurrence[];
+  tasks: DueTask[];
+  view: "week" | "day";
+}) {
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const openSlot = (day: string, slot: number, anchor: HTMLElement) => {
@@ -564,6 +658,13 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     start.setMinutes(slot * 30);
     editing?.openQuick(start, new Date(+start + 3600000), anchor);
   };
+  const slotDrag = useSlotDrag((day, from, to, anchor) => {
+    const start = localDate(day);
+    start.setMinutes(from * 30);
+    const end = localDate(day);
+    end.setMinutes((to + 1) * 30);
+    editing?.openQuick(start, end, anchor);
+  });
   const range = visibleRange(view, date, weekStart);
   const count = view === "week" ? 7 : 1;
   const days = Array.from({ length: count }, (_, i) => addDays(range.from, i));
@@ -576,23 +677,31 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     })),
     count,
   );
-  const allDay = events.filter((e) => typeof e.data.start === "string");
+  const allDay = events.filter((e) => spansDays(e.data));
   const bars = layoutAllDayEvents(
-    allDay.map((event) => ({
-      id: event.id,
-      startDate: event.data.start as string,
-      endDate:
-        typeof event.data.end === "string"
-          ? event.data.end
-          : addDays(event.data.start as string, 1),
-    })),
+    allDay.map((event) => ({ id: event.id, ...monthEventRange(event.data) })),
     range.from,
     count,
+  );
+  // A day's tasks go under its own events, so a long event elsewhere does not push them down.
+  const bands = days.map((day, index) => ({
+    day,
+    lanes: bars.bars.reduce(
+      (lanes, bar) =>
+        bar.column <= index && index < bar.column + bar.span
+          ? Math.max(lanes, bar.lane + 1)
+          : lanes,
+      0,
+    ),
+    tasks: tasks.filter((task) => dateKey(task.due) === day),
+  }));
+  const bandRows = Math.max(
+    1,
+    ...bands.map(({ lanes, tasks: due }) => lanes + Math.min(due.length, DAY_TASKS)),
   );
   const [focus, setFocus] = useState({ day: date, slot: 14 });
   const [eventMode, setEventMode] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
-  const scrolled = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
   const { focusRequest, session } = useCalendarState();
   const [secondZone] = useSecondZone(session.webId);
@@ -609,16 +718,7 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
   const ghostBar =
     ghost?.surface === "all-day"
       ? layoutAllDayEvents(
-          [
-            {
-              id: ghost.occurrence.id,
-              startDate: ghost.preview.start as string,
-              endDate:
-                typeof ghost.preview.end === "string"
-                  ? ghost.preview.end
-                  : addDays(ghost.preview.start as string, 1),
-            },
-          ],
+          [{ id: ghost.occurrence.id, ...monthEventRange(ghost.preview) }],
           range.from,
           count,
         ).bars[0]
@@ -645,14 +745,16 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     const timer = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    const first = events
-      .filter((e) => e.data.start instanceof Date)
-      .map((e) => (e.data.start as Date).getHours());
-    if (scrolled.current) return;
-    scrolled.current = true;
-    if (scroll.current) scroll.current.scrollTop = Math.min(7, ...first) * 48;
-  }, [events]);
+  // Open near now, or near the first event, with the chosen day in sight on a narrow screen.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the first layout is scrolled; later changes keep the person's place
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    element.scrollTop = openingMinute(events, days, new Date()) * PX_PER_MINUTE;
+    const column = columns()[days.indexOf(date)];
+    if (column && element.scrollWidth > element.clientWidth)
+      element.scrollLeft = days.indexOf(date) * column.width;
+  }, []);
   useEffect(() => {
     const request = focusRequest.current;
     if (request?.view === view) {
@@ -747,15 +849,19 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
               href={calendarHref("day", day)}
               aria-current={day === dateKey(now) ? "date" : undefined}
             >
-              {new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric" }).format(
-                localDate(day),
-              )}
+              {/* The space keeps the link's name in words: "Wed 23". */}
+              <span className="cal-weekday">
+                {new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+                  localDate(day),
+                )}{" "}
+              </span>
+              <span className="cal-header-number">{localDate(day).getDate()}</span>
             </Link>
           ))}
         </div>
         <div className="cal-all-day">
           <span className="cal-gutter-label">All day</span>
-          <div className="cal-all-day-events" style={{ height: Math.max(32, bars.laneCount * 30) }}>
+          <div className="cal-all-day-events" style={{ height: bandRows * BAND_ROW + 4 }}>
             <div
               className="cal-all-day-slots"
               style={{ gridTemplateColumns: `repeat(${count}, 1fr)` }}
@@ -764,7 +870,8 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                 <button
                   type="button"
                   key={day}
-                  aria-label={`Create all-day event on ${day}`}
+                  data-today={day === dateKey(now) || undefined}
+                  aria-label={`New all-day event on ${longDay(day)}`}
                   onClick={(event) => editing?.openQuick(day, addDays(day, 1), event.currentTarget)}
                 />
               ))}
@@ -780,20 +887,36 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                   style={{
                     left: `${bar.left * 100}%`,
                     width: `${bar.width * 100}%`,
-                    top: bar.lane * 30,
+                    top: bar.lane * BAND_ROW + 2,
                   }}
                   drag={drag?.source(event, "all-day", allDayOrigin)}
                 />
               );
             })}
+            {bands.map(
+              (band, index) =>
+                band.tasks.length > 0 && (
+                  <div
+                    key={band.day}
+                    className="cal-day-tasks"
+                    style={{
+                      left: `${(index / count) * 100}%`,
+                      width: `${100 / count}%`,
+                      top: band.lanes * BAND_ROW + 2,
+                    }}
+                  >
+                    <DayTasks tasks={band.tasks} day={longDay(band.day)} limit={DAY_TASKS} />
+                  </div>
+                ),
+            )}
             {ghost && ghostBar && (
               <DragGhost
                 drag={ghost}
                 style={{
                   left: `${ghostBar.left * 100}%`,
                   width: `${ghostBar.width * 100}%`,
-                  top: 0,
-                  height: 26,
+                  top: 2,
+                  height: BAND_ROW - 2,
                 }}
               />
             )}
@@ -833,13 +956,14 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                       className="cal-slot"
                       data-slot={`${day}:${slot}`}
                       tabIndex={!eventMode && focus.day === day && focus.slot === slot ? 0 : -1}
-                      aria-label={`${new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" }).format(localDate(day))}, ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`}
+                      aria-label={`${longDay(day)}, ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`}
                       onFocus={() => {
                         setFocus({ day, slot });
                         setEventMode(false);
                       }}
                       onKeyDown={(event) => move(event, day, slot)}
                       onClick={(event) => openSlot(day, slot, event.currentTarget)}
+                      onPointerDown={(event) => slotDrag.begin(event, day, slot)}
                     />
                   ))}
                 </tr>
@@ -851,7 +975,12 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
             style={{ gridTemplateColumns: `repeat(${count}, minmax(88px, 1fr))` }}
           >
             {days.map((day, index) => (
-              <div className="cal-event-day" data-event-day={day} key={day}>
+              <div
+                className="cal-event-day"
+                data-event-day={day}
+                data-today={day === dateKey(now) || undefined}
+                key={day}
+              >
                 {placements
                   .filter((p) => p.day === index)
                   .map((placement) => {
@@ -876,6 +1005,18 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                       />
                     );
                   })}
+                {slotDrag.range?.day === day && (
+                  <div
+                    className="cal-drag-ghost"
+                    aria-hidden="true"
+                    style={{
+                      top: slotDrag.range.from * 24,
+                      height: (slotDrag.range.to - slotDrag.range.from + 1) * 24,
+                    }}
+                  >
+                    New event
+                  </div>
+                )}
                 {ghost &&
                   ghostSegments
                     .filter((segment) => segment.day === index)
@@ -910,23 +1051,25 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
 }
 function Agenda({
   events,
+  tasks,
   from,
   to,
   incomplete,
 }: {
   events: Occurrence[];
+  tasks: DueTask[];
   from: string;
   to: string;
   incomplete: boolean;
 }) {
-  const groups = agendaGroups(events, from, to);
+  const groups = agendaGroups(events, from, to, tasks);
   return (
     <div className="cal-agenda">
       {groups.length === 0 && !incomplete && <CalendarEmptyRange from={from} to={to} />}
-      {groups.map(({ day, events: dayEvents }) => (
-        <section key={day}>
+      {groups.map(({ day, events: dayEvents, tasks: dayTasks }) => (
+        <section key={day} data-today={day === dateKey(new Date()) || undefined}>
           <h2>
-            {new Intl.DateTimeFormat("en-GB", {
+            {new Intl.DateTimeFormat(undefined, {
               weekday: "long",
               day: "numeric",
               month: "long",
@@ -935,11 +1078,16 @@ function Agenda({
           {dayEvents.map((event) => (
             <EventButton key={event.id} event={event} />
           ))}
+          {dayTasks.map((task) => (
+            <TaskChip key={task.url} task={task} />
+          ))}
         </section>
       ))}
     </div>
   );
 }
+const NO_TASKS: DueTask[] = [];
+const NO_EVENTS: Occurrence[] = [];
 export function CalendarScreen({ view }: { view: CalendarView }) {
   const { date, weekStart } = useCalendarNavigation();
   const [agendaDays, setAgendaDays] = useState(30);
@@ -948,11 +1096,13 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
   const range = visibleRange(view, date, weekStart, agendaDays);
   const calendars = useCalendars();
   const state = useEventsInRange(range.from, range.to);
+  const due = useDueTasks(range.from, range.to);
+  const tasks = due.status === "ready" ? due.tasks : NO_TASKS;
   return (
     <CalendarDragProvider>
       <div className="cal-screen">
         <CalendarWarnings state={state} />
-        <TaskDueLane from={range.from} to={range.to} />
+        <TasksNotice state={due} />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (
@@ -977,11 +1127,12 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
                   {state.events.length} events loaded
                 </div>
                 {view === "month" ? (
-                  <MonthView events={state.events} />
+                  <MonthView events={state.events} tasks={tasks} />
                 ) : view === "agenda" ? (
                   <>
                     <Agenda
                       events={state.events}
+                      tasks={tasks}
                       from={range.from}
                       to={range.to}
                       incomplete={Boolean(state.warnings.length)}
@@ -995,7 +1146,12 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
                     </Button>
                   </>
                 ) : (
-                  <TimeView key={`${view}:${range.from}`} events={state.events} view={view} />
+                  <TimeView
+                    key={`${view}:${range.from}`}
+                    events={state.events}
+                    tasks={tasks}
+                    view={view}
+                  />
                 )}
               </>
             ),
@@ -1022,48 +1178,78 @@ function CalendarWarnings({ state }: { state: ReturnType<typeof useEventsInRange
 export function CalendarSearch() {
   const params = useSearchParams();
   const { date } = useCalendarNavigation();
-  const q = params.get("q")?.trim().toLocaleLowerCase() ?? "";
+  const q = params.get("q")?.trim() ?? "";
   const from = addMonths(date, -6);
   const to = addMonths(date, 6);
   const state = useEventsInRange(from, to);
-  const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
-  const matches =
-    state.status === "ready"
-      ? state.events.filter((e) =>
-          [e.data.name, e.data.location, e.data.description].some((v) =>
-            v?.toLocaleLowerCase().includes(q),
-          ),
-        )
-      : [];
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  const dayFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const events = state.status === "ready" ? state.events : NO_EVENTS;
+  const found = useMemo(() => searchEvents(events, q, new Date()), [events, q]);
+  const days = (heading: string, groups: SearchDay[]) =>
+    groups.length > 0 && (
+      <section>
+        <h2>{heading}</h2>
+        {groups.map(({ day, events }) => (
+          <div className="cal-search-day" key={day}>
+            <h3>{dayFormat.format(localDate(day)).replace(",", "")}</h3>
+            <div>
+              {events.map((event) => (
+                <EventButton
+                  key={event.id}
+                  event={event}
+                  note={
+                    event.data.recurrence
+                      ? recurrenceSummary(event.data.recurrence)
+                      : monthRangeLabel(event.data).includes("–")
+                        ? monthRangeLabel(event.data)
+                        : undefined
+                  }
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+    );
+  if (!q)
+    return (
+      <p className="cal-search-results">
+        Search for an event by its name, its place or what its description says.
+      </p>
+    );
   return (
     <div className="cal-search-results">
-      <p>
-        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
-      </p>
       <CalendarWarnings state={state} />
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton />,
         error: state.status === "error" && (
           <CalendarLoadError error={state.error} retry={state.reload} />
         ),
-        empty: state.status === "ready" && !state.warnings.length && !matches.length && (
+        empty: state.status === "ready" && !state.warnings.length && !found.count && (
           <EmptyState variant="no-results" query={q} headingLevel={2} />
         ),
         children: (
           <>
-            <p role="status">{matches.length} results loaded</p>
+            <p role="status">
+              {found.count} {found.count === 1 ? "event" : "events"} found
+            </p>
             {state.status === "ready" && Boolean(state.warnings.length) && (
               <p>Search results may be incomplete.</p>
             )}
-            {matches.map((event) => (
-              <div key={event.id}>
-                <p>{format.format(localDate(dateKey(event.data.start)))}</p>
-                <EventButton event={event} />
-              </div>
-            ))}
+            {days("Coming up", found.upcoming)}
+            {days("Earlier", found.earlier)}
           </>
         ),
       })}
+      <p className="cal-muted">
+        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
+      </p>
     </div>
   );
 }
