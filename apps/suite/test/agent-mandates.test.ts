@@ -44,6 +44,8 @@ import {
   AccountSettingsQueue,
   persistAccountPatch,
   readAccountSettings,
+  settingsLapse,
+  settingsReceived,
 } from "../src/apps/agent/lib/accounts";
 import { type AgentClient, createAgentClient } from "../src/apps/agent/lib/client";
 import {
@@ -1769,6 +1771,101 @@ describe("fresh signed account mutations", () => {
     const next = await lapse();
     expect(next?.patch).toEqual({ restrictions: { read: true } });
     expect(next?.at).toBeGreaterThan((first?.at ?? 0) + 300 * 86_400_000);
+  });
+  it("turns on what was asked for while a disconnect stays, whatever a future change says", async () => {
+    const { client, session, initial } = await setup();
+    let at = NOW.getTime();
+    const clock = () => new Date(at++);
+    const future = () => new Date(NOW.getTime() + 86_400_000);
+    const all = { read: true, triage: true, draft: true, send: true };
+    const save = (
+      patch: Parameters<typeof persistAccountPatch>[3],
+      now: () => Date,
+      replaceAhead = false,
+    ) => persistAccountPatch(client, session, initial.id, patch, now, { replaceAhead });
+    await save({ restrictions: all }, clock);
+    await save({ bindingState: "disabled" }, clock);
+    await save({ restrictions: { read: false } }, future);
+    expect(await save({ restrictions: { read: true } }, clock, true)).toMatchObject({
+      bindingState: "disabled",
+      restrictions: all,
+    });
+  });
+  it.each([
+    ["the storage gave it no version", "validator is required"],
+    ["it changed since it was read", "changed"],
+  ])("keeps a future change when %s", async (reason, message) => {
+    const { client, session, initial, pod } = await setup();
+    const future = () => new Date(NOW.getTime() + 86_400_000);
+    await persistAccountPatch(client, session, initial.id, { bindingState: "disabled" }, future);
+    const removed: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "DELETE") {
+        removed.push(String(input));
+        return new Response(null, { status: 412 });
+      }
+      const response = await pod.fetch(input, init);
+      if (reason.startsWith("the storage")) response.headers.delete("etag");
+      return response;
+    };
+    await expect(
+      persistAccountPatch(
+        client,
+        { ...session, fetch },
+        initial.id,
+        { bindingState: "connected" },
+        () => NOW,
+        { replaceAhead: true },
+      ),
+    ).rejects.toThrow(message);
+    expect(removed).toHaveLength(reason.startsWith("the storage") ? 0 : 1);
+    expect(
+      loadedRecords(await readAccountSettings(client, session, NOW.getTime()))[0]?.bindingState,
+    ).toBe("disabled");
+  });
+  it.each([
+    ["connected", { bindingState: "connected" }],
+    // The setup never finished, so there is no connection to keep.
+    ["none", {}],
+  ] as const)("says what a lapsing reconnect takes away from an account recorded as %s", (recorded, kept) => {
+    const control = (id: string, bindingState: "none" | "connected", day: number) => ({
+      id,
+      kind: "SetBindingState" as const,
+      target: at("accounts/email.ttl"),
+      binding: "gmail",
+      bindingState,
+      attributedTo: OWNER,
+      createdAt: new Date(NOW.getTime() - day * DAY).toISOString(),
+      expires: new Date(NOW.getTime() + (10 - day) * DAY).toISOString(),
+      verification: "verified" as const,
+    });
+    const lapse = settingsLapse(
+      {
+        ...account(HASH, "Email"),
+        id: at("accounts/email.ttl"),
+        provider: "gmail",
+        bindingState: recorded,
+        restrictions: { read: false, triage: false, draft: false, send: true },
+      },
+      [control("urn:none", "none", 2), control("urn:connected", "connected", 1)],
+      OWNER,
+      NOW.getTime(),
+    );
+    expect(lapse?.at).toBe(NOW.getTime() + 9 * DAY);
+    expect(lapse?.patch).toMatchObject(kept);
+    expect("bindingState" in (lapse?.patch ?? {})).toBe(recorded === "connected");
+  });
+  it("counts a signed change as not received while the agent has never checked in", async () => {
+    const { client, session, initial } = await setup();
+    await persistAccountPatch(client, session, initial.id, { bindingState: "disabled" }, () => NOW);
+    const controls = loadedRecords(
+      await readControl(
+        client,
+        createAgentVerifier(session, () => NOW),
+      ),
+    );
+    expect(settingsReceived(initial, controls, undefined, OWNER)).toBe(false);
+    expect(settingsReceived(initial, [], undefined, OWNER)).toBeUndefined();
   });
   it("uses a fresh wall clock when saving without an injected clock", async () => {
     const { client, session, initial } = await setup();
