@@ -507,6 +507,13 @@ it.each([
       fallback === "overflow" ? more : fallback === "day" ? day : main,
     );
   else expect(context.eventTrigger.current).toBeNull();
+  // Closing again, with nothing open, leaves the person where they have gone since.
+  const elsewhere = document.createElement("button");
+  mounted.host.append(elsewhere);
+  elsewhere.focus();
+  await act(() => context.closeEvent());
+  await settle();
+  expect(document.activeElement).toBe(elsewhere);
 });
 it("keeps events on screen while they are read again, whichever window that takes", async () => {
   let context!: ReturnType<typeof useCalendarState>;

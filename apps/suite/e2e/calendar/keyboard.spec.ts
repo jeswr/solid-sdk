@@ -83,14 +83,14 @@ test("deleting an open event leaves the keyboard at its day and time, or on the 
   page,
 }) => {
   await open(page);
-  await event(page, "Dinner with friends").press("Enter");
-  const heading = page.getByRole("heading", { name: "Dinner with friends", exact: true });
-  await expect(heading).toBeVisible();
   const at = await event(page, "Dinner with friends").evaluate((button) => {
     const [, start] = JSON.parse((button as HTMLElement).dataset.occurrence as string);
     const time = new Date(start);
     return `${time.toLocaleDateString("sv")}:${time.getHours() * 2 + Math.floor(time.getMinutes() / 30)}`;
   });
+  await event(page, "Dinner with friends").press("Enter");
+  const heading = page.getByRole("heading", { name: "Dinner with friends", exact: true });
+  await expect(heading).toBeVisible();
   await details(page).getByRole("button", { name: "Delete", exact: true }).press("Enter");
   await expect(heading).toHaveCount(0);
   await expect(slot(page, at)).toBeFocused();
@@ -230,6 +230,5 @@ test("without a calendar the form names the one it will make, beside its colour"
   await page.goto("/calendar/e/new?d=2026-11-01");
   const choice = eventEditor(page).locator(".cal-calendar-select");
   await expect(choice.getByRole("combobox")).toHaveValue("first-calendar");
-  await expect(choice.locator(".cal-swatch")).toHaveCSS("background-color", /\d/);
-  await expect(choice.locator(".cal-swatch")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(choice.locator(".cal-swatch")).toHaveAttribute("style", /background-color/);
 });

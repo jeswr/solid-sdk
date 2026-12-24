@@ -621,11 +621,13 @@ function SessionCalendarProvider({
     const closed = selectedRef.current;
     select(undefined);
     writeSelection(undefined);
+    // Closed already, as when its deletion took it away first: focus isn't pulled back again.
+    if (!closed) return;
     requestAnimationFrame(() => {
       const day = returnDay.current;
       const fallback = day?.isConnected
         ? (day.querySelector<HTMLElement>(".cal-more") ?? day)
-        : ((closed && findReturnPlace(document, placeOf(closed.data))) ??
+        : (findReturnPlace(document, placeOf(closed.data)) ??
           document.getElementById("main-content"));
       const target = trigger.current?.isConnected ? trigger.current : fallback;
       trigger.current = target;
