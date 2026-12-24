@@ -11,6 +11,11 @@ let cache: TasksCache;
 let pod: Pod;
 let path = "/tasks/inbox";
 const push = vi.fn();
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@jeswr/suite-ui", async (load) => ({
+  ...(await load<typeof import("@jeswr/suite-ui")>()),
+  toast,
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => path,
   useParams: () => ({ slug: "bills" }),
@@ -125,11 +130,21 @@ it("creates, opens, renames, edits and deletes a personal filter from the sideba
   ).toMatchObject({ text: "pay", includeCompleted: true, labels: ["BILLS, rent"] });
   path = "/tasks/filters/bills";
   await mounted.render(h(TasksSidebar));
-  await menu("My bills", "Delete filter");
+  await menu("My bills", "Delete");
   await settle(() => expect(cache.getSnapshot().saving).toEqual([]));
   expect(host.querySelector('section[aria-label="Filters"]')).toBeNull();
   expect(push).toHaveBeenLastCalledWith("/tasks/inbox");
   expect((await cache.store.readProject(cache.inboxUrl)).tracker.savedViews).toEqual([]);
+  const [message, options] = toast.success.mock.calls.at(-1) as unknown as [
+    string,
+    { action: { onClick: () => void } },
+  ];
+  expect(message).toBe("Deleted 'My bills'");
+  await act(() => options.action.onClick());
+  await settle(() => expect(cache.getSnapshot().saving).toEqual([]));
+  expect((await cache.store.readProject(cache.inboxUrl)).tracker.savedViews).toMatchObject([
+    { name: "My bills", iri: `${cache.inboxUrl}#view-bills` },
+  ]);
 });
 
 it("cancels with Escape and returns focus without writing", async () => {

@@ -11,6 +11,9 @@ import { aliases, NS, node, requireHttp, Store, serialize } from "./rdf";
 
 const owner = `${NS.SCHEDULING}initializationOwner`;
 const cssSlug = "urn:npm:solid:community-server:http:slug";
+/** Browsers refuse more than 64 KiB of requests that may outlive their page, all together. */
+const KEEPALIVE_BYTES = 60 * 1024;
+let keptAlive = 0;
 const strongEtag = /^"[^"\r\n]*"$/;
 
 export interface Resource {
@@ -109,10 +112,18 @@ export class RdfIO {
     // Send the same fresh generation token by both paths on conditional creation.
     const generation = isContainer && "create" in precondition ? requested.text(owner) : undefined;
     if (generation) headers.Slug = generation;
+    const body = await serialize(dataset);
+    // A save still being sent when the page or the app closes must reach the pod.
+    const size = new TextEncoder().encode(body).byteLength;
+    const keepalive = keptAlive + size <= KEEPALIVE_BYTES;
+    if (keepalive) keptAlive += size;
     const response = await this.request(url, {
       method: "PUT",
       headers,
-      body: await serialize(dataset),
+      body,
+      ...(keepalive ? { keepalive } : {}),
+    }).finally(() => {
+      if (keepalive) keptAlive -= size;
     });
     if (phase) phase.committed = true;
     const resource = { url, dataset: new Store([...dataset]), etag: response.headers.get("ETag") };

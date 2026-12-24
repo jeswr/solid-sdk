@@ -41,7 +41,7 @@ test("sets a reminder, finds it in Reminders, then removes it in the editor", as
   await card(page, "Water the plants")
     .getByRole("button", { name: "Remind me", exact: true })
     .click();
-  await page.getByRole("button", { name: "Tomorrow", exact: true }).click();
+  await page.getByRole("button", { name: /^Tomorrow morning/ }).click();
   await expect(card(page, "Water the plants")).toHaveAttribute("aria-busy", "false");
   await expect(card(page, "Water the plants").locator("time")).toBeVisible();
   await navigate(page, "Reminders");
@@ -111,6 +111,7 @@ test("confirms permanent deletion and keeps a cancelled deletion recoverable", a
   await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(card(page, "Temporary note")).toBeVisible();
+  await card(page, "Temporary note").hover();
   await card(page, "Temporary note")
     .getByRole("button", { name: "Delete forever", exact: true })
     .click();
@@ -127,9 +128,8 @@ test("opens Keep import, reviews a fixture and imports its text and checklist", 
   page,
 }) => {
   await page.goto("/notes");
-  await (await folders(page))
-    .getByRole("button", { name: "Import from Keep", exact: true })
-    .click();
+  await (await folders(page)).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
   await expect(
     dialog.getByRole("button", { name: "Choose Keep folder", exact: true }),
@@ -156,4 +156,73 @@ test("opens Keep import, reviews a fixture and imports its text and checklist", 
   await expect(imported.getByRole("textbox", { name: "Note body", exact: true })).toContainText(
     "Pack for the coast",
   );
+});
+
+test("moves, nests and folds checklist items by keyboard, and undoes a move", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("button", { name: "New list", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Packing");
+  await page.getByRole("textbox", { name: "Note title", exact: true }).press("Enter");
+  await expect(page.getByRole("textbox", { name: "List item 1", exact: true })).toBeFocused();
+  // Enter starts the next item, so a list is typed without leaving the keyboard.
+  for (const [index, item] of ["Clothes", "Socks", "Tickets"].entries()) {
+    if (index) await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("textbox", { name: `List item ${index + 1}`, exact: true }),
+    ).toBeFocused();
+    await page.keyboard.type(item);
+  }
+  await page.keyboard.press("Alt+Shift+ArrowUp");
+  const second = page.getByRole("textbox", { name: "List item 2", exact: true });
+  await expect(second).toHaveValue("Tickets");
+  await expect(second).toBeFocused();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Packing")).toHaveAttribute("aria-busy", "false");
+
+  const dialog = await openNote(page, "Packing");
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  await body.getByText("Socks", { exact: true }).click();
+  await page.keyboard.press("Alt+Shift+ArrowUp");
+  await expect(body.locator("li p")).toHaveText(["Clothes", "Socks", "Tickets"]);
+  await page.keyboard.press("ControlOrMeta+]");
+  await expect(body.locator("li li p")).toHaveText("Socks");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(body.locator("li li")).toHaveCount(0);
+  // Ticked items fold into a count and come back on request.
+  await body.getByRole("listitem").filter({ hasText: "Tickets" }).getByRole("checkbox").check();
+  await expect(dialog.getByRole("status")).toHaveText("Saved");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await openNote(page, "Packing");
+  await expect(body.getByText("Tickets", { exact: true })).toBeHidden();
+  await dialog.getByRole("button", { name: "1 ticked", exact: true }).click();
+  await expect(body.getByText("Tickets", { exact: true })).toBeVisible();
+  await audit(page, "editor-checklist");
+});
+
+test("a pasted image and typed list are captured and survive a reload", async ({ page }) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Shed");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).focus();
+  await page.keyboard.type("- white paint");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("brushes");
+  await expect(page.getByRole("textbox", { name: "Note text", exact: true })).toHaveValue(
+    "- white paint\n- brushes",
+  );
+  await page
+    .getByLabel("Choose images", { exact: true })
+    .setInputFiles(fileURLToPath(new URL("../fixtures/notes-image.svg", import.meta.url)));
+  await page
+    .getByRole("textbox", { name: "Description of image 1", exact: true })
+    .fill("The old shed");
+  await audit(page, "capture-with-image");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(card(page, "Shed")).toHaveAttribute("aria-busy", "false");
+  await page.reload();
+  await expect(card(page, "Shed").getByRole("img", { name: "The old shed" })).toBeVisible();
+  const dialog = await openNote(page, "Shed");
+  await expect(
+    dialog.getByRole("textbox", { name: "Note body", exact: true }).getByRole("listitem"),
+  ).toHaveText(["white paint", "brushes"]);
 });

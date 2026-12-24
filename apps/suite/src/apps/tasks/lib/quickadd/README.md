@@ -14,14 +14,19 @@ Spans contain `kind`, `start`, `end` and original `text`; offsets are half-open 
 
 Recurrence is recognised before dates: daily/every day, every weekday, weekly/every week,
 every mon…sunday, every N days/weeks/months/years, monthly/every month, yearly/every year,
-and every 1st…31st (monthly day). Rules use uppercase `freq`, `interval`, optional `byDay`
+and every 1st…31st (monthly day), also written "every month on the 1st" or "every 3 months on
+the last Friday". "Every other" is an interval of two; several weekdays may be
+listed ("every mon, wed and fri", "every 2 weeks on tue and thu") and "every weekend" is Saturday
+and Sunday. Rules use uppercase `freq`, `interval`, optional `byDay`
 (schema weekday names) and optional `byMonthDay` integer arrays, per VOC-01. The initial due is
 on or after local today; explicit dates override it. Bare interval rules start today. Missing
-monthly dates are skipped rather than clamped. A lone time qualifies the initial recurrence day.
+monthly dates are skipped rather than clamped. A lone time qualifies the initial recurrence day; if that time has already passed,
+the repeat starts on its next day.
 Monthly ordinal weekdays ("every 3rd Friday", "every last Monday") use `byDay` and `bySetPos`
 (1–5 or -1 for last). Future occurrence expansion belongs to the model recurrence library.
 
-Tokens are whitespace-delimited `#project`, `@label` and case-insensitive `p1`…`p4`. Names use
+Tokens are whitespace-delimited `#project`, `@label` and case-insensitive `p1`…`p4` (or
+`!1`…`!4`, unless the words after make it a reminder, as in `!2 days before`). Names use
 Unicode letters/numbers, underscores and hyphens. First project, priority, recurrence and date
 win; conflicting tokens remain title text. Labels deduplicate case-insensitively (first spelling),
 with a span for each token. Unknown project names are returned for the caller to resolve/create.

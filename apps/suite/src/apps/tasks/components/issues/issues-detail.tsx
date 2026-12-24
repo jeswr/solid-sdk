@@ -2,6 +2,7 @@
 "use client";
 import { Button, Input, Textarea } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
+import { readerLocale } from "../../lib/format/locale";
 import { addIssueComment, issueComments } from "../../lib/issues/model";
 import type { StoredTask } from "../../lib/model/store";
 import { useTasks } from "../../state/tasks-context";
@@ -63,7 +64,7 @@ export function IssuesDetail({
             <p>{entry.content}</p>
             <small>
               {entry.author === tasks.webId ? "You" : (entry.author ?? "Unknown author")}{" "}
-              {entry.created?.toLocaleString("en-GB")}
+              {entry.created?.toLocaleString(readerLocale())}
             </small>
           </li>
         ))}

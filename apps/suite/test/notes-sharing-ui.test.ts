@@ -109,8 +109,10 @@ beforeEach(() => {
     },
     attempt: (work: () => Promise<unknown>) => void work(),
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     refreshSharing: vi.fn(),
-    prefs: { pinned: [], colours: {} },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     labels: [],
     opener: { current: null },
   };
@@ -151,28 +153,28 @@ it("uses the shell dialog with a memory adapter, WebID grants and an explicit im
   await click(button("Done"));
   expect(close).toHaveBeenCalledOnce();
 });
-it("opens Collaborator from the card menu and refreshes known grants on close", async () => {
+it("opens sharing from the card menu and refreshes known grants on close", async () => {
   await mount(h(NoteCard, { note }));
   await click(button("More note actions"));
-  await click(button("Collaborator"));
+  await click(button("Share"));
   await loaded();
   await click(button("Done"));
   expect(mock.context.refreshSharing).toHaveBeenCalledOnce();
   expect(mock.context.refresh).not.toHaveBeenCalled();
 });
-it("flushes the editor before opening Collaborator without rewriting note metadata", async () => {
+it("flushes the editor before opening sharing without rewriting note metadata", async () => {
   const editing = { ...note, url: `${session.storageUrl}notes/editor-share.ttl` };
   await mount(h(NoteDialog, { note: editing }));
   const title = document.querySelector<HTMLInputElement>('[aria-label="Note title"]');
   expect(title).toBeTruthy();
   await act(() => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
       title,
       "Latest title",
     );
     title?.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click(button("Collaborator"));
+  await click(button("Share note"));
   await loaded();
   expect((mock.context.store as { save: ReturnType<typeof vi.fn> }).save).toHaveBeenCalledOnce();
   await click(button("Done"));

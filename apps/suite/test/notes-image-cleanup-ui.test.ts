@@ -20,7 +20,10 @@ vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () =>
 vi.mock("../src/shell/sync/connection-state", () => ({
   useConnectionState: () => (mocks.online ? "online" : "offline"),
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/notes" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/notes",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 const { NotesSidebar } = await import("../src/apps/notes/components/sidebar");
 const plan: NoteImageCleanupPlan = {
   images: [{ url: "https://pod.example/notes/media/bird.png", bytes: 2048, etag: '"v1"' }],
@@ -35,9 +38,13 @@ function button(label: string) {
   return found as HTMLButtonElement;
 }
 async function open() {
-  const trigger = button("Clean up unused images");
+  const trigger = button("More");
   await act(() => trigger.focus());
-  await click(trigger);
+  await key(trigger, "ArrowDown");
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (element) => element.textContent?.trim() === "Clean up unused images",
+  );
+  await click(item as Element);
   return trigger;
 }
 

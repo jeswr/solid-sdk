@@ -28,6 +28,8 @@ export interface Board {
   /** Exact descriptor text observed with descriptorEtag; absent in legacy drafts. */
   descriptorText?: string | undefined;
   metadata: SceneData;
+  /** Pictures left out of this browser's copy, to be read from the pod before it is saved. */
+  awaiting?: string[] | undefined;
 }
 function validator(etag: string | null): string {
   if (!etag || etag.startsWith("W/"))

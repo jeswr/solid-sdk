@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // 06-tasks §1 "Search tasks", §3 "No tasks match '{q}'" + Clear, §8 `f`; plus the archived
 // projects list with Restore (§5.2) and the productivity view.
+import "./en-gb-reader";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -233,7 +234,12 @@ it("restores an archived project with its sub-projects, and only the owner's", a
 
 it("shows productivity stats from completed tasks", async () => {
   const { host } = await mount(h(ProductivityView));
-  expect(host.textContent).toContain("Nothing completed this week");
+  expect(host.textContent).toContain("Nothing to count yet");
+  await act(() => cache.createTask(frame.inbox, { title: "Book train", allDay: "2026-10-25" }));
+  // Work ahead counts too, and a day with nothing done says so rather than showing a bare 0.
+  expect(host.textContent).toContain("Completed todayNone");
+  expect(host.textContent).toContain("Due today1");
+  expect(host.textContent).not.toContain("Last 7 days");
   const task = await cache.createTask(frame.inbox, { title: "Pay rent" });
   if (!task) throw new Error("Missing task");
   await act(() =>
@@ -245,4 +251,21 @@ it("shows productivity stats from completed tasks", async () => {
   expect(host.textContent).toContain("Completed today1");
   expect(host.textContent).toContain("This week by project");
   expect(host.textContent).toContain("Inbox");
+  // One day is not a run.
+  expect(host.textContent).not.toContain("Days in a row");
+  for (const [title, day] of [
+    ["Post letter", "2026-10-24"],
+    ["Water plants", "2026-10-18"],
+  ] as const) {
+    const done = await cache.createTask(frame.inbox, { title });
+    if (!done) throw new Error("Missing task");
+    await act(() =>
+      cache.updateTask(done, (item) => {
+        item.state = "closed";
+        item.endedAt = new Date(`${day}T09:00:00Z`);
+      }),
+    );
+  }
+  expect(host.textContent).toContain("Days in a row2");
+  expect(host.textContent).toContain("1 by this day last week");
 });

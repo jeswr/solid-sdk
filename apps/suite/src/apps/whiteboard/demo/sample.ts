@@ -1,31 +1,59 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { arrow, emptyScene, rectangle, type Scene, text } from "@jeswr/excalidraw-scene";
+import {
+  arrow,
+  attachArrow,
+  emptyScene,
+  followArrows,
+  rectangle,
+  type Scene,
+  setLabel,
+} from "@jeswr/excalidraw-scene";
+import { FILLS, NOTE_FILL, WHITE } from "../lib/palette";
 import type { WhiteboardRepository } from "../lib/repository";
+import { applyText } from "../state/history";
+
+const fill = (name: (typeof FILLS)[number]["name"]): string =>
+  (FILLS.find((colour) => colour.name === name) as { hex: string }).hex;
+
 /** Fictional projects; this runs only for the demo session. */
 export function sampleScenes(): { title: string; scene: Scene }[] {
-  const project = emptyScene();
-  project.appState.viewBackgroundColor = "white";
+  // Notes with their text inside and an arrow attached to both, as a person would draw them now.
+  const card = (id: string, x: number, y: number, w: number, h: number, colour: string) =>
+    rectangle(x, y, w, h, { id, backgroundColor: colour });
+  const write = (scene: Scene, id: string, y: number, value: string, fontSize: number) =>
+    applyText(scene, { id, point: [0, y], value, style: { fontSize } });
+  let project = emptyScene();
+  project.appState.viewBackgroundColor = WHITE;
   project.elements = [
-    text(0, 0, "Harbour Map: the first screen", { fontSize: 32 }),
-    text(0, 55, "Northbank Studio · sketch from the first week", { fontSize: 18 }),
-    rectangle(0, 120, 200, 120, { backgroundColor: "lightyellow" }),
-    text(20, 145, "When is the\nnext ferry?", { fontSize: 20 }),
-    rectangle(300, 120, 200, 120, { backgroundColor: "lightcyan" }),
-    text(320, 145, "Which quay\ndo I need?", { fontSize: 20 }),
-    arrow(210, 180, [
-      [0, 0],
-      [80, 0],
-    ]),
+    card("next", 0, 120, 200, 120, NOTE_FILL),
+    card("quay", 300, 120, 200, 120, fill("Blue")),
+    arrow(
+      200,
+      180,
+      [
+        [0, 0],
+        [100, 0],
+      ],
+      { id: "then" },
+    ),
   ];
-  const garden = emptyScene();
-  garden.appState.viewBackgroundColor = "white";
+  project = write(project, "title", 0, "Harbour Map: the first screen", 32);
+  project = write(project, "credit", 55, "Northbank Studio · sketch from the first week", 18);
+  project = setLabel(project, "next", "When is the\nnext ferry?", { labelId: "next-text" });
+  project = setLabel(project, "quay", "Which quay\ndo I need?", { labelId: "quay-text" });
+  project = attachArrow(project, "then", "startBinding", "next");
+  project = followArrows(attachArrow(project, "then", "endBinding", "quay"), ["then"]);
+  let garden = emptyScene();
+  garden.appState.viewBackgroundColor = WHITE;
   garden.elements = [
-    text(0, 0, "Little Lantern garden", { fontSize: 30 }),
-    rectangle(0, 80, 210, 150, { backgroundColor: "honeydew" }),
-    text(20, 110, "Wildflower patch\nBees welcome", { fontSize: 20 }),
-    rectangle(260, 80, 210, 150, { backgroundColor: "lightyellow" }),
-    text(280, 110, "Vegetable beds\nShare the harvest", { fontSize: 20 }),
+    card("flowers", 0, 80, 210, 150, fill("Green")),
+    card("beds", 260, 80, 210, 150, NOTE_FILL),
   ];
+  garden = write(garden, "title", 0, "Little Lantern garden", 30);
+  garden = setLabel(garden, "flowers", "Wildflower patch\nBees welcome", {
+    labelId: "flowers-text",
+  });
+  garden = setLabel(garden, "beds", "Vegetable beds\nShare the harvest", { labelId: "beds-text" });
   return [
     { title: "Harbour Map sketch", scene: project },
     { title: "Garden beds", scene: garden },
