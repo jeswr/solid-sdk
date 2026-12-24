@@ -130,8 +130,8 @@ it("greets someone without an account first: the demo, then the providers' own w
   expect(
     [...view.host.querySelectorAll("a[target=_blank]")].map((a) => a.getAttribute("href")),
   ).toEqual(
-    // Inrupt signs people up on another site; the other's own website leads to its sign-up page.
-    ["https://solidcommunity.net/", "https://start.inrupt.com/"],
+    // Inrupt's service is offered for signing in only, not for a first account.
+    ["https://solidcommunity.net/"],
   );
 });
 
@@ -155,6 +155,8 @@ it("lists no providers while /signup's answer is awaited: the buttons below woul
   environment.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS = [];
   fixture.ready = true;
   expect(view.host.querySelector("a[target=_blank]")).toBeNull();
+  // The link is there from the start: added later, it would move the buttons too.
+  expect(view.host.querySelector('a[href="/signup"]')?.textContent).toBe("Create an account");
 });
 
 it.each([

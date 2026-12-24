@@ -91,7 +91,7 @@ export function WelcomePage() {
               ) : (
                 <>
                   <DemoButton next={next ?? null} variant="default" waiting={next === undefined} />
-                  {registration.available && (
+                  {(registration.available || !registration.ready) && (
                     <Button variant={demo ? "outline" : "default"} asChild>
                       <Link href={`/signup${suffix}`}>Create account</Link>
                     </Button>

@@ -56,8 +56,8 @@ test("without a provider of its own, sign-up leads to one and back to first run"
     .getByRole("link", { name: /solidcommunity\.net/ });
   await expect(provider).toHaveAttribute("href", /^https:\/\/solidcommunity\.net\//);
   await expect(provider).toHaveAttribute("target", "_blank");
-  // Nothing to sign in to until an account has been made somewhere.
-  await expect(page.getByRole("button", { name: /^Sign in with/ })).toHaveCount(0);
+  // Inrupt's service is offered for signing in only, so one provider is left to choose.
+  await expect(page.getByRole("list", { name: "Providers" }).getByRole("link")).toHaveCount(1);
   await capture(page, "signup-providers", info.project.name);
   // The provider's own page is another site: only that it is opened matters here.
   await page

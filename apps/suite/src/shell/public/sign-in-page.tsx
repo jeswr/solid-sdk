@@ -93,6 +93,7 @@ function SignIn({ params }: { params: Pick<URLSearchParams, "get"> }) {
     });
   }, [next, router]);
   const registration = useRegistration();
+  const noSignUp = registration.ready && !registration.available;
   const [recent, setRecent] = useState<string[]>([]);
   const [error, setError] = useState<Failure | null>(null);
   const [pending, setPending] = useState<Pending>(null);
@@ -196,13 +197,14 @@ function SignIn({ params }: { params: Pick<URLSearchParams, "get"> }) {
             <>
               <p>{text("demoHint")}</p>
               <DemoButton next={next} variant="default" />
-              {registration.available && <a href="/signup">{t("signin.create")}</a>}
+              {/* Here before the answer too: /signup has one for every case, and nothing moves. */}
+              {!noSignUp && <a href="/signup">{t("signin.create")}</a>}
             </>
           }
           // /signup says where to get an account: a second list of providers here, above the
           // buttons of the same names, left people unsure which to press.
           // It waits for the answer, which seldom comes after someone has reached for a button.
-          signUpLinks={registration.ready && !registration.available}
+          signUpLinks={noSignUp}
           footer={
             <div className="shell-public-actions">
               {useExtension && (

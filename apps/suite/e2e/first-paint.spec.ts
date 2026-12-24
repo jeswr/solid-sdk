@@ -15,12 +15,14 @@ test.describe("before any script has arrived", () => {
       page.getByRole("heading", { name: "Sign in to Solid Suite" }).last(),
     ).toBeVisible();
     // Nothing can be typed that the page would lose once its scripts are here.
-    await expect(page.getByRole("textbox", { name: "WebID" })).toBeDisabled();
+    await expect(page.getByRole("textbox", { name: "Account ID" })).toBeDisabled();
   });
 
   test("the welcome page shows its text and links", async ({ page }) => {
     await page.goto("/welcome");
-    await expect(page.getByRole("heading", { name: "Try the Solid Suite" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Everyday apps that keep your data yours" }),
+    ).toBeVisible();
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
       "href",
       "/signin",
@@ -59,7 +61,9 @@ test("somebody who has never signed in here goes straight from / to the welcome 
   await page.route("**/_next/static/chunks/**", () => {});
   await page.goto("/", { waitUntil: "commit" });
   await expect(page).toHaveURL("/welcome");
-  await expect(page.getByRole("heading", { name: "Try the Solid Suite" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Everyday apps that keep your data yours" }),
+  ).toBeVisible();
 });
 
 test("the sign-in card stays where it was when the scripts arrive", async ({ browser, page }) => {
@@ -71,7 +75,7 @@ test("the sign-in card stays where it was when the scripts arrive", async ({ bro
   const before = await still.newPage();
   await before.goto(new URL("/signin", test.info().project.use.baseURL).href);
   await page.goto("/signin");
-  const field = (of: Page) => of.getByRole("textbox", { name: "WebID" });
+  const field = (of: Page) => of.getByRole("textbox", { name: "Account ID" });
   await expect(field(page)).toBeEnabled();
   const [then, now] = [await field(before).boundingBox(), await field(page).boundingBox()];
   expect(Math.abs((then?.y ?? 0) - (now?.y ?? Number.NaN))).toBeLessThanOrEqual(2);
