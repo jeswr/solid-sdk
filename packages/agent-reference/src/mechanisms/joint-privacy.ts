@@ -9,14 +9,21 @@ import { jointPolicy } from "./joint-attestation.js";
 
 type JointLogPolicy = Pick<GateContext, "acceptedJoint" | "fixedJointSessions">;
 
-/** A result without the required completeness stays private even without a wire partial flag. */
+/**
+ * A result without the required completeness, or of a session this party has not fixed, stays
+ * private even without a wire partial flag.
+ */
 function incompleteJointResult(value: Record<string, unknown>, gate: JointLogPolicy): boolean {
   const derivation = value.derivation as JsonObject | undefined;
   if (derivation?.assurance !== "joint") return false;
   const joint = derivation.joint as JsonObject | undefined;
   const sessionId = (joint?.session as JsonObject | undefined)?.sessionId;
   const fixed = typeof sessionId === "string" ? gate.fixedJointSessions?.[sessionId] : undefined;
-  const required = fixed && jointPolicy(gate, fixed)?.completeness;
+  const policy = fixed && jointPolicy(gate, fixed);
+  // The view is taken before any check, so a result of a session or policy this party does not
+  // hold cannot be shown to be complete.
+  if (!policy) return true;
+  const required = policy.completeness;
   if (!required) return false;
   const { completeness, inputs } = derivation;
   return (

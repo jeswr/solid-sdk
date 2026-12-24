@@ -25,6 +25,7 @@ import {
   JOINT_INPUT_ATTESTATION,
   jointInputFailure,
 } from "../src/mechanisms/joint-attestation.js";
+import { jointLogView } from "../src/mechanisms/joint-privacy.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -1266,6 +1267,31 @@ it("keeps a contribution about another subject at the outbound gate (DA-8)", asy
   expect(da8().at(-1)).toMatchObject({ verdict: "fail", reason: "prohibited" });
   release(["urn:input:count", "urn:input:sum"]);
   expect(da8().at(-1)).toMatchObject({ verdict: "pass" });
+});
+
+it("shows a joint result only to a view that holds its session and policy", async () => {
+  const f = await openingFixture();
+  const { fixed } = f;
+  const result = {
+    claimType: "joint.result",
+    value: 500,
+    derivation: {
+      assurance: "joint",
+      joint: { session: fixed.session },
+      inputs: [{ issuer: f.party }],
+      completeness: [],
+    },
+  };
+  const policy = {
+    acceptedJoint: [required(f.local.entry)],
+    fixedJointSessions: { [String(fixed.session.sessionId)]: fixed },
+  };
+  const hidden = { privateJointMessage: true, digest: digestOf(result) };
+  expect(jointLogView(result, policy)).toEqual(result);
+  // The packet is shown before any check, so a receiver outside the session proves nothing.
+  expect(jointLogView(result, { ...policy, fixedJointSessions: {} })).toEqual(hidden);
+  expect(jointLogView(result, { ...policy, acceptedJoint: [] })).toEqual(hidden);
+  expect(jointLogView(result, {})).toEqual(hidden);
 });
 
 it("commits only the statement kinds its policy maps to the question's item (DA-8)", async () => {
