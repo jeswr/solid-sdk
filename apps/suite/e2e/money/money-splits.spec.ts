@@ -45,6 +45,9 @@ test("a supermarket shop is split between two categories, in the list, the filte
   await expect(part(page, 2)).toHaveValue("15.00");
   await add.getByRole("button", { name: "Add transaction", exact: true }).click();
   await expect(add.getByText("Choose a category for each part", { exact: true })).toBeVisible();
+  await expect(
+    add.getByRole("combobox", { name: "Category of part 2", exact: true }),
+  ).toBeFocused();
   await part(page, 1).fill("60");
   await expect(add.getByText("£5.00 too much", { exact: true })).toBeVisible();
   await part(page, 1).fill("40");
@@ -117,6 +120,8 @@ test("filing many keeps the parts, merging a category moves one, and a download 
   await openMoney(page, "/money/transactions");
   const add = await addShop(page);
   await choose(page, "Category of part 2", "Coffee");
+  // Without this it goes on the account used last, which is the card, and isn't a duplicate below.
+  await choose(page, "Account", "Current account");
   await add.getByRole("button", { name: "Add transaction", exact: true }).click();
   await expect(add).toBeHidden();
   await saved(page);

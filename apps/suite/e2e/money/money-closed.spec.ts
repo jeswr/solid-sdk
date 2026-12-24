@@ -39,10 +39,25 @@ test("an account with history is closed, leaves what is current and keeps its pa
   const before = await worth.textContent();
   await closeSavings(page);
   await expect(main(page).getByText(/^Closed on 20 Nov 2026/)).toBeVisible();
-  await expect(
-    main(page).getByRole("button", { name: "Add transaction", exact: true }),
-  ).toHaveCount(0);
+  // The account's own actions are gone. The round button of a phone adds to the accounts in use.
+  const actions = main(page).locator(".mon-heading").first();
+  await expect(actions.getByRole("button", { name: "Reopen account", exact: true })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Add transaction", exact: true })).toHaveCount(
+    0,
+  );
   await expect(page.locator(".mon-tx").first()).toBeVisible();
+  await page
+    .getByRole("button", { name: "Add transaction", exact: true })
+    .filter({ visible: true })
+    .click();
+  const add = sheet(page, "Add transaction");
+  await add.getByRole("combobox", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Current account", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Savings/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(add).toBeHidden();
 
   await page.goto("/money/accounts");
   await expect(region(page, "Closed").getByRole("link", { name: "Savings" })).toBeVisible();
@@ -56,6 +71,10 @@ test("an account with history is closed, leaves what is current and keeps its pa
   await page.keyboard.press("Escape");
 
   await page.goto("/money/transactions");
+  // On a phone the filters are folded away.
+  const filters = page.getByRole("button", { name: "Filters", exact: true });
+  await expect(page.locator(".mon-tx").first()).toBeVisible();
+  if (await filters.isVisible()) await filters.click();
   await page.getByRole("combobox", { name: "Account", exact: true }).click();
   await page.getByRole("option", { name: "Savings (closed)", exact: true }).click();
   await expect(page.locator(".mon-tx").first()).toBeVisible();
