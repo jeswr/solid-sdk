@@ -389,6 +389,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],
       ["agent.archived:", byWebId, "messages archived"],
+      ["suite.insights.off.", byWebId, "apps that Insights was told not to read"],
     ] as const
   ).map(([prefix, owns, why]) => ({ prefix, owns, why, atSignOut: "kept" as const })),
 ];
