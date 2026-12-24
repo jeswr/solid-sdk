@@ -5,6 +5,7 @@ import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appQueueItems } from "../src/shell/lib/app-queues";
 import { act, click, h, key, mount } from "./drive-ui-dom";
+import { handOver } from "./helpers/hand-over";
 
 const env = vi.hoisted(() => ({
   href: "/contacts",
@@ -269,6 +270,18 @@ function shownToast(text: string) {
   };
 }
 describe("Contacts rendered behavior with the existing Drive DOM harness", () => {
+  it("previews a file handed over by Connect, and adds nothing yet", async () => {
+    await handOver(
+      "contacts",
+      new File(["BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Newly Met\r\nEND:VCARD\r\n"], "all.vcf"),
+    );
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    await settle(() => expect(view.host.textContent).toContain("Newly Met"));
+    expect(button(view.host, "Import 1 contact")).toBeDefined();
+    expect(view.fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    await view.unmount();
+  });
   it("shows the copy saved on this device when the pod can't be reached, and Try again returns to it", async () => {
     // AUTHORED-BY Claude Opus 5.5
     const view = await setup();
@@ -702,10 +715,10 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(document.getElementById(warningId ?? "")?.textContent).toContain(
       "Possible duplicate: Mira Quill",
     );
-    await click(button(view.host, "Import 1 contacts"));
+    await click(button(view.host, "Import 1 contact"));
     await settle(() =>
       expect(view.host.querySelector(".con-wizard")?.textContent).toContain(
-        "1 contacts imported. 0 failed.",
+        "1 contact imported. 0 failed.",
       ),
     );
     await click(view.host.querySelector('.con-wizard a[href*="created="]') as Element);

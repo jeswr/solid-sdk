@@ -15,13 +15,19 @@ import {
   Label,
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { bookmarkImport, importSizeMessage } from "../lib/library";
 import { linkKey } from "../lib/links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
-export function ImportDialog({ onClose }: { onClose(): void }) {
+export function ImportDialog({
+  file: given,
+  onClose,
+}: {
+  file?: File | undefined;
+  onClose(): void;
+}) {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
   const connection = useConnectionState();
@@ -51,6 +57,12 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
       setReading(false);
     }
   };
+  const first = useRef(given);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a file handed over is read once, on opening.
+  useEffect(() => {
+    void choose(first.current);
+    first.current = undefined;
+  }, []);
   return (
     <Dialog
       open
@@ -75,6 +87,7 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
             void choose(event.target.files?.[0]);
           }}
         />
+        {given && (reading || parsed) && <p>{given.name}</p>}
         {reading && <LoadingSkeleton preset="list" label="Reading bookmark file" />}
         {error && <p role="alert">{error}</p>}
         {parsed && (

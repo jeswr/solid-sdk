@@ -9,6 +9,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
+import { handOver } from "./helpers/hand-over";
 
 const mocks = vi.hoisted(() => ({
   session: undefined as PodSession | undefined,
@@ -129,6 +130,25 @@ function buttons(host: HTMLElement, title: string) {
     (button.getAttribute("aria-label") ?? button.textContent ?? "").startsWith(title),
   );
 }
+
+it("lists the events of a file handed over by Connect, ready to import", async () => {
+  await handOver(
+    "calendar",
+    new File(
+      [
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:Choir practice\nDTSTART:20261110T180000Z\nEND:VEVENT\nEND:VCALENDAR",
+      ],
+      "mine.ics",
+    ),
+  );
+  await mount(screen());
+  await vi.waitFor(async () => {
+    await settle();
+    expect(document.querySelector('[aria-label="Events to import"]')?.textContent).toContain(
+      "Choir practice",
+    );
+  });
+});
 
 it("renders week recurrence, filters Work everywhere and persists visibility per WebID", async () => {
   const mounted = await mount(screen());

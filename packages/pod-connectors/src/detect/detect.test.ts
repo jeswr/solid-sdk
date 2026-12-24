@@ -133,6 +133,8 @@ describe("recognising a dropped export", () => {
       [new Uint8Array([0, 0, 0, 24, ...strToU8("ftypheic"), 0, 0]), "photos"],
       [zipOf({ "contacts.txt": "BEGIN:VCARD\nEND:VCARD\n" }), "contacts"],
       [zipOf({ "a/one.jpg": "x", "a/two.HEIC": "x" }), "photos"],
+      [zipOf({ "Home.ics": "x", "Work.ics": "x" }), "calendar"],
+      [zipOf({ "contacts.vcf": "x" }), "contacts"],
     ];
     for (const [content, app] of cases)
       expect(await detect(content), app).toEqual({ kind: "elsewhere", app });

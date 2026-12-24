@@ -17,6 +17,7 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import { createContext, type ReactNode, useContext, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
+import { useHandedFile } from "@/lib/handed-file";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import { exportCalendar, importCalendar, importEvents } from "../state/transfer";
 import { type CalendarInfo, dateKey, localDate } from "../state/view";
@@ -79,6 +80,12 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
       toast.error((failure as Error).message);
     }
   }
+  // There has to be a calendar to add the events to.
+  useHandedFile(
+    "calendar",
+    calendars.status === "ready" && calendars.calendars.length > 0,
+    (file) => void read([file]),
+  );
   return (
     <Transfer
       value={{

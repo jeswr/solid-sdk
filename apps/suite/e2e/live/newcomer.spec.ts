@@ -81,6 +81,45 @@ for (const [what, status] of [
     await context.close();
   });
 
+test("a new pod gets contacts and bookmarks from files dropped on Connect", async ({ browser }) => {
+  const person = await createPerson(browser, "Fern");
+  const context = await newContext(browser, { width: 375 });
+  const page = await context.newPage();
+  await signIn(page, person);
+  const choose = async (name: string, text: string) => {
+    await page.goto("/connect");
+    await page
+      .getByLabel(/Drop a file you downloaded from another service/)
+      .setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  };
+  const main = page.getByRole("main").first();
+
+  await choose("all.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Robin Marsh\r\nEND:VCARD\r\n");
+  await main.getByRole("link", { name: "Open Contacts" }).click();
+  const create = main.getByRole("button", { name: "Create address book" });
+  const add = main.getByRole("button", { name: "Import 1 contact" });
+  await expect(create.or(add)).toBeVisible();
+  if (await create.isVisible()) await create.click();
+  await add.click();
+  await expect(main.getByText(/^1 contact imported\./)).toBeVisible();
+  await page.goto("/contacts");
+  await expect(main.getByText("Robin Marsh").first()).toBeVisible();
+
+  await choose(
+    "bookmarks.html",
+    '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="https://moss.example/">Moss</A></DL>',
+  );
+  await main.getByRole("link", { name: "Open Bookmarks" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import bookmarks" });
+  await expect(dialog).toContainText("1 bookmark to import.");
+  await dialog.getByRole("button", { name: "Import bookmarks" }).click();
+  await expect(main.getByText("Moss").first()).toBeVisible();
+  await settled(page);
+  await page.reload();
+  await expect(main.getByText("Moss").first()).toBeVisible();
+  await context.close();
+});
+
 test("cancelling on the provider's page says so, and signing in still works", async ({
   browser,
 }) => {
