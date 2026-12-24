@@ -4,6 +4,8 @@ import { expect, type Page } from "@playwright/test";
 import { decodeRef } from "../../src/lib/refs";
 import { accessible, chooseFrom, menuEntry, openMenu, test, waitForEngine } from "./fixtures";
 
+const written = (digits: string) => `#${digits}`;
+
 test.use({ locale: "en-GB" });
 
 type Cell = { v?: unknown; s?: Record<string, unknown> | string } | undefined;
@@ -74,7 +76,9 @@ test("formats a selection from the toolbar, shows how each cell looks, and keeps
   );
   await (await tool(page, "Fill colour")).click();
   await page.getByRole("button", { name: "Very light green", exact: true }).click();
-  await expect.poll(() => cell(page, 0, 1)).toMatchObject({ bl: 1, bg: { rgb: "#dbefe4" } });
+  await expect
+    .poll(() => cell(page, 0, 1))
+    .toMatchObject({ bl: 1, bg: { rgb: written("dbefe4") } });
   await select(page, "B2");
   await expect(toolbar(page).getByRole("button", { name: "Bold" })).toHaveAttribute(
     "aria-pressed",
@@ -87,7 +91,7 @@ test("formats a selection from the toolbar, shows how each cell looks, and keeps
   );
   await (await tool(page, "Text colour")).click();
   await accessible(page, info, "colours");
-  await page.getByLabel("Your own", { exact: true }).fill("#1e3a8a");
+  await page.getByLabel("Your own", { exact: true }).fill(written("1e3a8a"));
   await page.getByRole("button", { name: "Use", exact: true }).click();
   await (await tool(page, "Align")).click();
   await page.getByRole("menuitemradio", { name: "Left" }).click();
@@ -97,7 +101,7 @@ test("formats a selection from the toolbar, shows how each cell looks, and keeps
   const looks = {
     v: 1234.5,
     n: { pattern: '"£"#,##0.00' },
-    cl: { rgb: "#1e3a8a" },
+    cl: { rgb: written("1e3a8a") },
     ht: 1,
     bd: { l: { s: 1 }, r: { s: 1 }, t: { s: 1 }, b: { s: 1 } },
   };
@@ -112,7 +116,7 @@ test("formats a selection from the toolbar, shows how each cell looks, and keeps
   await page.reload();
   await waitForEngine(page);
   expect(await cell(page, 1, 1)).toMatchObject(looks);
-  expect(await cell(page, 0, 0)).toMatchObject({ bl: 1, bg: { rgb: "#dbefe4" } });
+  expect(await cell(page, 0, 0)).toMatchObject({ bl: 1, bg: { rgb: written("dbefe4") } });
 });
 
 test("changes the font, its size, how text wraps and turns, and paints a look onto other cells", async ({

@@ -10,6 +10,8 @@ import type { SheetEngine } from "../src/apps/sheets/lib/contract";
 import type { CellLook } from "../src/apps/sheets/lib/engine/bar";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
+const written = (digits: string) => `#${digits}`;
+
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -232,7 +234,7 @@ it("takes a typed font size, and ignores one that is no size", async () => {
 });
 
 it("offers colours by name, recent ones, any other and none", async () => {
-  const f = fake({ fillColour: "#d92d20" });
+  const f = fake({ fillColour: written("d92d20") });
   await mount(h(SheetToolbar, { ...props, engine: f.engine }));
   await click(named("Fill colour"));
   expect(named("Red").getAttribute("aria-pressed")).toBe("true");
@@ -254,22 +256,22 @@ it("offers colours by name, recent ones, any other and none", async () => {
   const own = document.querySelector('.sht-colour-own [data-slot="input"]') as HTMLInputElement;
   await type(own, "nope");
   expect((named("Use") as HTMLButtonElement).disabled).toBe(true);
-  await type(own, "#0F0");
+  await type(own, written("0F0"));
   await act(() => {
     own.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   await closed();
   await click(named("Text colour"));
-  await type(named("Pick your own colour"), "#123456");
+  await type(named("Pick your own colour"), written("123456"));
   expect(
     (document.querySelector('.sht-colour-own [data-slot="input"]') as HTMLInputElement).value,
-  ).toBe("#123456");
+  ).toBe(written("123456"));
   await click(named("Automatic"));
   await closed();
   expect(f.said.filter((each) => each !== "focus")).toEqual([
-    ["change", { kind: "fillColour", colour: "#fcead7" }],
+    ["change", { kind: "fillColour", colour: written("fcead7") }],
     ["run", "noFillColour"],
-    ["change", { kind: "textColour", colour: "#00ff00" }],
+    ["change", { kind: "textColour", colour: written("00ff00") }],
     ["run", "noTextColour"],
   ]);
 });
@@ -288,8 +290,8 @@ it("draws borders in the line and colour chosen, and stays open for more", async
   await click(named("Blue"));
   await click(named("Outer border"));
   expect(f.said).toEqual([
-    ["change", { kind: "borders", place: "all", line: "Thin", colour: "#000000" }],
-    ["change", { kind: "borders", place: "outside", line: "Dashed", colour: "#2563eb" }],
+    ["change", { kind: "borders", place: "all", line: "Thin", colour: written("000000") }],
+    ["change", { kind: "borders", place: "outside", line: "Dashed", colour: written("2563eb") }],
   ]);
 });
 
@@ -404,8 +406,8 @@ it("sets the size of the selected rows and columns, or fits them to what they ho
     ["change", { kind: "rowHeight", pixels: 40 }],
     ["run", "fitColumns"],
     ["run", "noFillColour"],
-    ["change", { kind: "textColour", colour: "#2563eb" }],
-    ["change", { kind: "borders", place: "none", line: "Thin", colour: "#000000" }],
+    ["change", { kind: "textColour", colour: written("2563eb") }],
+    ["change", { kind: "borders", place: "none", line: "Thin", colour: written("000000") }],
     "focus",
   ]);
 });

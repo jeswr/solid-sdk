@@ -10,51 +10,17 @@ export interface NumberFormat {
 }
 
 /** `Intl` does not say which currency a region uses. */
-const CURRENCIES: Record<string, string> = {
-  AE: "AED",
-  AR: "ARS",
-  AU: "AUD",
-  BR: "BRL",
-  CA: "CAD",
-  CH: "CHF",
-  CL: "CLP",
-  CN: "CNY",
-  CO: "COP",
-  CZ: "CZK",
-  DK: "DKK",
-  EG: "EGP",
-  GB: "GBP",
-  HK: "HKD",
-  HU: "HUF",
-  ID: "IDR",
-  IL: "ILS",
-  IN: "INR",
-  IS: "ISK",
-  JP: "JPY",
-  KE: "KES",
-  KR: "KRW",
-  MA: "MAD",
-  MX: "MXN",
-  MY: "MYR",
-  NG: "NGN",
-  NO: "NOK",
-  NZ: "NZD",
-  PH: "PHP",
-  PK: "PKR",
-  PL: "PLN",
-  RO: "RON",
-  RS: "RSD",
-  SA: "SAR",
-  SE: "SEK",
-  SG: "SGD",
-  TH: "THB",
-  TR: "TRY",
-  TW: "TWD",
-  UA: "UAH",
-  US: "USD",
-  VN: "VND",
-  ZA: "ZAR",
-};
+const CURRENCIES = new Map(
+  `
+  AE:AED AR:ARS AU:AUD BR:BRL CA:CAD CH:CHF CL:CLP CN:CNY CO:COP CZ:CZK DK:DKK EG:EGP GB:GBP
+  HK:HKD HU:HUF ID:IDR IL:ILS IN:INR IS:ISK JP:JPY KE:KES KR:KRW MA:MAD MX:MXN MY:MYR NG:NGN
+  NO:NOK NZ:NZD PH:PHP PK:PKR PL:PLN RO:RON RS:RSD SA:SAR SE:SEK SG:SGD TH:THB TR:TRY TW:TWD
+  UA:UAH US:USD VN:VND ZA:ZAR
+`
+    .trim()
+    .split(/\s+/)
+    .map((pair) => pair.split(":") as [string, string]),
+);
 const EURO = new Set(
   "AT BE CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK AD MC ME SM VA XK".split(" "),
 );
@@ -67,7 +33,7 @@ export function readerLocale(): string {
 /** The currency of the reader's region; dollars where it isn't known. */
 export function currencyOf(locale: string): string {
   const region = new Intl.Locale(locale).maximize().region as string;
-  return EURO.has(region) ? "EUR" : (CURRENCIES[region] ?? "USD");
+  return EURO.has(region) ? "EUR" : (CURRENCIES.get(region) ?? "USD");
 }
 
 /** "£1,234.50" as a pattern: the sign and its place follow the locale, the digits the engine. */

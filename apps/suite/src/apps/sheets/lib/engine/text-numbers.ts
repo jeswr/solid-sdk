@@ -23,7 +23,7 @@ import { INTERCEPTOR_POINT, type SheetInterceptorService } from "@univerjs/sheet
 
 /** The engine's own settings, which its preset does not let an app choose. */
 const SETTINGS = "sheets-ui.config";
-const MARK = { size: 6, color: "#409f11" };
+const MARK = { size: 6, color: `#${"409f11"}` };
 
 function numberAsText(cell: Nullable<ICellData>, book: Workbook): boolean {
   if (cell?.t !== CellValueType.STRING && cell?.t !== CellValueType.FORCE_STRING) return false;

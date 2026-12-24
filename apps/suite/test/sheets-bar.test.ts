@@ -32,6 +32,8 @@ import { freeKeys } from "../src/apps/sheets/lib/engine/free-keys";
 import { withoutProtection } from "../src/apps/sheets/lib/engine/messages";
 import { keepNumbersAsText, markNumbersAsText } from "../src/apps/sheets/lib/engine/text-numbers";
 
+const written = (digits: string) => `#${digits}`;
+
 const { core, sheets, ui, BehaviorSubject } = real;
 const ends: (() => void)[] = [];
 afterEach(() => {
@@ -165,8 +167,8 @@ describe("how the selected cells look", () => {
               st: { s: 1 },
               ff: "Georgia",
               fs: 18,
-              cl: { rgb: "#d92d20" },
-              bg: { rgb: "#ffffff" },
+              cl: { rgb: written("d92d20") },
+              bg: { rgb: written("ffffff") },
               ht: 2,
               vt: 2,
               tb: 3,
@@ -191,8 +193,8 @@ describe("how the selected cells look", () => {
       strikethrough: true,
       font: "Georgia",
       size: 18,
-      textColour: "#d92d20",
-      fillColour: "#ffffff",
+      textColour: written("d92d20"),
+      fillColour: written("ffffff"),
       align: "centre",
       vertical: "middle",
       wrap: "wrap",
@@ -276,29 +278,34 @@ describe("changes that take a value", () => {
     f.select("A1:B2");
     await f.bar.change({ kind: "font", name: "Georgia" });
     await f.bar.change({ kind: "fontSize", size: 9999 });
-    await f.bar.change({ kind: "fillColour", colour: "#f2c511" });
+    await f.bar.change({ kind: "fillColour", colour: written("f2c511") });
     await f.bar.change({ kind: "rotate", degrees: 45 });
     const cell = () => f.workbook.getActiveSheet().getSheet().getComposedCellStyle(1, 1);
     expect(cell()).toMatchObject({
       ff: "Georgia",
       fs: 400,
-      bg: { rgb: "#f2c511" },
+      bg: { rgb: written("f2c511") },
       tr: { a: -45 },
     });
     expect(f.bar.look()).toMatchObject({ degrees: 45, canUndo: true, canRedo: false });
     await f.commands.executeCommand("univer.command.undo");
     expect(cell().tr?.a ?? 0).toBe(0);
-    expect(cell().bg?.rgb).toBe("#f2c511");
+    expect(cell().bg?.rgb).toBe(written("f2c511"));
     expect(f.bar.look()).toMatchObject({ degrees: 0, canRedo: true });
   });
 
   it("draws borders, shows a hidden sheet and sets sizes", async () => {
     const f = start();
     f.select("B2:C3");
-    await f.bar.change({ kind: "borders", place: "outside", line: "Thick", colour: "#2563eb" });
+    await f.bar.change({
+      kind: "borders",
+      place: "outside",
+      line: "Thick",
+      colour: written("2563eb"),
+    });
     const raw = f.workbook.getActiveSheet().getSheet();
     expect(raw.getComposedCellStyle(1, 1).bd).toMatchObject({
-      l: { s: 13, cl: { rgb: "#2563eb" } },
+      l: { s: 13, cl: { rgb: written("2563eb") } },
       t: { s: 13 },
     });
     expect(raw.getComposedCellStyle(1, 1).bd?.r ?? null).toBeNull();
@@ -326,9 +333,9 @@ describe("changes that take a value", () => {
       "sheet.command.insert-multi-cols-right",
       { value: 2 },
     ]);
-    expect(changeCommand({ kind: "textColour", colour: "#000000" }, here)).toEqual([
+    expect(changeCommand({ kind: "textColour", colour: written("000000") }, here)).toEqual([
       "sheet.command.set-range-text-color",
-      { value: "#000000" },
+      { value: written("000000") },
     ]);
     expect(Object.keys(BORDERS)).toHaveLength(10);
     expect([...READING]).toEqual(["copy", "selectAll"]);

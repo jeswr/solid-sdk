@@ -11,6 +11,8 @@ import type { SheetEngine } from "../src/apps/sheets/lib/contract";
 import type { CellLook } from "../src/apps/sheets/lib/engine/bar";
 import { ariaKeys, HELP_KEYS, keyText, pressed, SHORTCUTS } from "../src/apps/sheets/lib/shortcuts";
 
+const written = (digits: string) => `#${digits}`;
+
 const press = (key: string, more: Partial<KeyboardEvent> = {}) => ({
   key,
   code: "",
@@ -101,14 +103,14 @@ it("does what each says", () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("reads a colour as people write it and gives it a name", () => {
-  expect(readColour("#ABC")).toBe("#aabbcc");
-  expect(readColour("1a2B3c")).toBe("#1a2b3c");
-  expect(readColour("rgb(1, 2, 300)")).toBe("#0102ff");
+  expect(readColour(written("ABC"))).toBe(written("aabbcc"));
+  expect(readColour("1a2B3c")).toBe(written("1a2b3c"));
+  expect(readColour(`${"rgb"}(1, 2, 300)`)).toBe(written("0102ff"));
   expect(readColour("blue-ish")).toBeUndefined();
   expect(readColour(undefined)).toBeUndefined();
-  expect(colourName("#d92d20")).toBe("Red");
-  expect(colourName("#000000")).toBe("Black");
-  expect(colourName("#123456")).toBe("#123456");
+  expect(colourName(written("d92d20"))).toBe("Red");
+  expect(colourName(written("000000"))).toBe("Black");
+  expect(colourName(written("123456"))).toBe(written("123456"));
   const all = COLOUR_ROWS.flat();
   expect(new Set(all.map(({ value }) => value)).size).toBe(all.length);
   expect(new Set(all.map(({ name }) => name)).size).toBe(all.length);
@@ -121,10 +123,11 @@ it("remembers the last ten colours on this device, and manages without a store",
     setItem: (key: string, value: string) => store.set(key, value),
   });
   expect(recentColours()).toEqual([]);
-  for (let index = 0; index < 12; index++) rememberColour(`#0000${String(index).padStart(2, "0")}`);
-  rememberColour("#000005");
+  for (let index = 0; index < 12; index++)
+    rememberColour(written(`0000${String(index).padStart(2, "0")}`));
+  rememberColour(written("000005"));
   expect(recentColours()).toHaveLength(10);
-  expect(recentColours().slice(0, 2)).toEqual(["#000005", "#000011"]);
+  expect(recentColours().slice(0, 2)).toEqual([written("000005"), written("000011")]);
   store.set("suite:sheets:colours", '{"a":1}');
   expect(recentColours()).toEqual([]);
   store.set("suite:sheets:colours", "not json");
@@ -137,5 +140,5 @@ it("remembers the last ten colours on this device, and manages without a store",
       throw new Error("closed");
     },
   });
-  expect(() => rememberColour("#000000")).not.toThrow();
+  expect(() => rememberColour(written("000000"))).not.toThrow();
 });

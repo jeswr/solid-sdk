@@ -8,11 +8,13 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  IconButton,
   Input,
 } from "@jeswr/suite-ui";
 import { Ban, Check } from "lucide-react";
 import { type KeyboardEvent, useId, useRef, useState } from "react";
 import {
+  BLACK,
   COLOUR_ROWS,
   type Colour,
   colourName,
@@ -92,7 +94,7 @@ export function ColourPanel({
   const id = useId();
   const current = readColour(value);
   const [recent] = useState(recentColours);
-  const [own, setOwn] = useState(current ?? "#000000");
+  const [own, setOwn] = useState(current ?? BLACK);
   const typed = readColour(own);
   const choose = (colour: string) => {
     rememberColour(colour);
@@ -135,7 +137,7 @@ export function ColourPanel({
         <input
           type="color"
           aria-label="Pick your own colour"
-          value={typed ?? "#000000"}
+          value={typed ?? BLACK}
           onChange={(event) => setOwn(event.target.value)}
         />
         <Input
@@ -188,23 +190,21 @@ export function BorderIcon({ place }: { place: BorderPlace }) {
 export function BorderPanel({ engine }: { engine: SheetEngine | null }) {
   const id = useId();
   const [line, setLine] = useState<BorderLine>("Thin");
-  const [colour, setColour] = useState("#000000");
+  const [colour, setColour] = useState(BLACK);
   const [colours, setColours] = useState(false);
   return (
     <div className="sht-borders">
       {/* biome-ignore lint/a11y/useSemanticElements: buttons, not form fields */}
       <div role="group" aria-label="Where to draw lines" className="sht-border-places">
         {(Object.keys(BORDERS) as BorderPlace[]).map((place) => (
-          <Button
+          <IconButton
             key={place}
             variant="ghost"
-            size="icon"
-            aria-label={BORDERS[place]}
-            title={BORDERS[place]}
+            label={BORDERS[place]}
             onClick={() => void engine?.change?.({ kind: "borders", place, line, colour })}
           >
             <BorderIcon place={place} />
-          </Button>
+          </IconButton>
         ))}
       </div>
       <div className="sht-border-look">

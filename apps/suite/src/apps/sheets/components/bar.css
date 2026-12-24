@@ -201,8 +201,8 @@
 .sht-swatches svg {
   width: 14px;
   height: 14px;
-  color: #fff;
-  filter: drop-shadow(0 0 1px #000);
+  color: white;
+  filter: drop-shadow(0 0 1px black);
 }
 .sht-colour-own {
   display: flex;

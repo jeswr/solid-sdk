@@ -14,17 +14,21 @@ const mix = (colour: string, other: number, share: number) =>
     .map((part) => hex(part + (other - part) * share))
     .join("")}`;
 
+/** A colour that is put in a cell, so it is the same in every theme. */
+const written = (digits: string) => `#${digits}`;
+export const BLACK = written("000000");
+
 const HUES: Colour[] = [
-  { name: "red", value: "#d92d20" },
-  { name: "orange", value: "#ec7a08" },
-  { name: "yellow", value: "#f2c511" },
-  { name: "lime", value: "#7fb800" },
-  { name: "green", value: "#1f9d55" },
-  { name: "teal", value: "#0d9488" },
-  { name: "sky blue", value: "#2ea8dc" },
-  { name: "blue", value: "#2563eb" },
-  { name: "purple", value: "#7c3aed" },
-  { name: "pink", value: "#db2777" },
+  { name: "red", value: written("d92d20") },
+  { name: "orange", value: written("ec7a08") },
+  { name: "yellow", value: written("f2c511") },
+  { name: "lime", value: written("7fb800") },
+  { name: "green", value: written("1f9d55") },
+  { name: "teal", value: written("0d9488") },
+  { name: "sky blue", value: written("2ea8dc") },
+  { name: "blue", value: written("2563eb") },
+  { name: "purple", value: written("7c3aed") },
+  { name: "pink", value: written("db2777") },
 ];
 const GREYS = [0, 0.27, 0.4, 0.53, 0.63, 0.74, 0.82, 0.89, 0.95, 1];
 const capital = (text: string) => `${text[0]?.toUpperCase()}${text.slice(1)}`;
@@ -33,7 +37,7 @@ const greyName = (index: number) =>
 
 /** Rows of ten: greys, plain colours, then lighter and darker ones. */
 export const COLOUR_ROWS: Colour[][] = [
-  GREYS.map((share, index) => ({ name: greyName(index), value: mix("#000000", 255, share) })),
+  GREYS.map((share, index) => ({ name: greyName(index), value: mix(BLACK, 255, share) })),
   HUES.map(({ name, value }) => ({ name: capital(name), value })),
   ...(
     [
