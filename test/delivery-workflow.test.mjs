@@ -23,12 +23,7 @@ describe("delivery plan", () => {
     const relay = plan({ relay: true });
     expect(relay.map(({ name }) => name)).toEqual(["relay-redis", "relay-e2e"]);
     const suite = plan({ suite: true });
-    expect(suite.map(({ name }) => name)).toEqual([
-      "suite-smoke",
-      "suite-live",
-      "suite-live-acp",
-      "tasks-css",
-    ]);
+    expect(suite.map(({ name }) => name)).toEqual(["suite-smoke", "suite-live", "tasks-css"]);
     for (const file of [
       ".github/workflows/gate.yml",
       "scripts/gate-plan.mjs",
@@ -56,7 +51,7 @@ describe("delivery plan", () => {
   });
 
   it("keeps whole regression files, welcome, shell and real CSS in bounded PR runs", () => {
-    const [demo, live, acp] = plan({ suite: true });
+    const [demo, { second: acp, ...live }] = plan({ suite: true });
     expect(demo.config).toBe("playwright.config.ts");
     expect(demo.project).toBe("1280-light");
     for (const file of [
@@ -76,20 +71,35 @@ describe("delivery plan", () => {
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
     expect(plan({ full: true })).toContainEqual(live);
     // The other access-control system runs the account set-ups only.
-    expect(acp).toMatchObject({ access: "acp", specs: "e2e/live/accounts.spec.ts" });
+    expect(acp).toEqual({
+      name: "suite-live-acp",
+      access: "acp",
+      specs: "e2e/live/accounts.spec.ts",
+    });
     expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
   });
 
   it("runs the specs of the apps a pull request touches, on a desktop and on a phone", () => {
     const smoke = plan({ suite: true })[0];
     const browser = { all: false, specs: ["e2e/trips.spec.ts", "e2e/groups.spec.ts"] };
-    const [demo, phone] = plan({ suite: true, browser });
-    expect(demo).toEqual({ ...smoke, specs: `${smoke.specs} e2e/trips.spec.ts` });
+    // A few specs share one runner and one build of the Suite.
+    expect(plan({ suite: true, browser })[0]).toEqual({
+      ...smoke,
+      specs: `${smoke.specs} e2e/trips.spec.ts`,
+      second: {
+        name: "suite-phone",
+        project: "375-light",
+        specs: "e2e/trips.spec.ts e2e/groups.spec.ts",
+      },
+    });
+    const more = Array.from({ length: 16 }, (_, index) => `e2e/${index}.spec.ts`);
+    const [demo, phone] = plan({ suite: true, browser: { all: false, specs: more } });
+    expect(demo.second).toBeUndefined();
     expect(phone).toEqual({
       name: "suite-phone",
       config: "playwright.config.ts",
       project: "375-light",
-      specs: "e2e/trips.spec.ts e2e/groups.spec.ts",
+      specs: more.join(" "),
     });
     // Nothing of the Suite's own changed: the smoke files alone.
     expect(plan({ suite: true, browser: { all: false, specs: [] } })).toEqual(
@@ -121,11 +131,16 @@ describe("delivery plan", () => {
     const step = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
     expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
     expect(step.run).toContain('args+=("--shard=$SHARD")');
+    // The shard would split the second set too.
+    for (const row of [...wide, ...many, ...both])
+      if (row.shard) expect(row.second).toBeUndefined();
   });
 
   it("runs a spec that reads a changed package when no page uses that package", () => {
     const browser = { all: false, specs: ["e2e/agent/accounts.spec.ts"] };
-    expect(plan({ browser }).map(({ name }) => name)).toEqual(["suite-smoke", "suite-phone"]);
+    expect(plan({ browser })).toMatchObject([
+      { name: "suite-smoke", second: { name: "suite-phone", specs: browser.specs[0] } },
+    ]);
   });
 
   it("compares pictures on a pull request that changes what they show", () => {
@@ -304,6 +319,68 @@ describe("delivery gating", () => {
     expect(status("success", "true", { SHARD: "skipped" })).toBe(1);
     for (const result of ["skipped", "failure", "cancelled"])
       expect(status(result, "true")).toBe(1);
+  });
+
+  it("runs and reports both sets of a shared runner, and fails when either does", () => {
+    const { run } = delivery.steps.find((step) => step.run?.includes("playwright test"));
+    const record = delivery.steps.find((step) => step.run?.includes("delivery-report.mjs")).run;
+    const script = run.slice(run.indexOf("args=()"), run.indexOf('if [[ "$CONFIG"'));
+    const sets = run.slice(run.indexOf("scenarios() {"));
+    // `pnpm` and `node` print what they were given, and fail for the set named in FAILS.
+    const stub = `() { echo "$SUITE_CSS_ACCESS $*"; if [[ "$*" == *"$FAILS"* ]]; then return 1; fi; }`;
+    const bash = (body, env) =>
+      runCommand("bash", ["-eo", "pipefail", "-c", `pnpm${stub}\nnode${stub}\n${body}`], {
+        cwd: new URL("..", import.meta.url).pathname,
+        env: {
+          ...process.env,
+          CONFIG: "playwright.live.config.ts",
+          CHECK: "suite-live",
+          PROJECT: "",
+          SPECS: "",
+          SHARD: "",
+          SECOND: "suite-live-acp",
+          SECOND_PROJECT: "",
+          SECOND_SPECS: "test/gate-plan.test.mjs",
+          SECOND_ACCESS: "acp",
+          SUITE_CSS_ACCESS: "",
+          LIMIT_MS: "1",
+          RUNNER_TEMP: "/tmp",
+          GITHUB_STEP_SUMMARY: "/dev/null",
+          FAILS: "nothing",
+          ...env,
+        },
+      });
+    const both = bash(script + sets);
+    expect(both.status).toBe(0);
+    const [first, next] = both.stdout.trim().split("\n");
+    expect(first).toMatch(/^exec playwright test/);
+    expect(first).not.toContain("gate-plan.test.mjs");
+    expect(next).toMatch(/^acp exec playwright test .*test\/gate-plan\.test\.mjs/);
+    expect(next).toContain("--output=../../artifacts/playwright/suite-live-acp");
+    const alone = bash(script + sets, { SECOND: "" });
+    expect(alone.stdout.trim().split("\n")).toHaveLength(1);
+    for (const Fails of ["gate-plan.test.mjs", "exec playwright"]) {
+      const failed = bash(script + sets, { FAILS: Fails });
+      expect(failed.status).toBe(1);
+      expect(failed.stdout.trim().split("\n")).toHaveLength(2);
+    }
+    expect(bash(script + sets, { SPECS: "e2e/gone.spec.ts" }).status).toBe(1);
+    for (const [Fails, status] of [
+      ["nothing", 0],
+      ["results.json", 1],
+      ["second.json", 1],
+    ]) {
+      const reported = bash(record, { FAILS: Fails });
+      expect(reported.status).toBe(status);
+      expect(reported.stdout.trim().split("\n")).toHaveLength(2);
+    }
+  });
+
+  it("lets a newer push to main replace a waiting run, and never stops one that has begun", () => {
+    expect(gate.concurrency.group).toContain("(github.event_name == 'push' && 'main')");
+    expect(gate.concurrency["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' }}",
+    );
   });
 
   it("runs independent checks once and retains evidence even on failure", () => {

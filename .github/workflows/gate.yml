@@ -22,12 +22,14 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
+# A new push to a PR supersedes its queued or running gate.
 concurrency:
   # A run by hand or by the clock never waits for, or replaces, another of the same commit.
+  # Pushes to main share a group: the newest one waiting replaces the others, whose pull
+  # requests ran the same checks. The nightly run covers everything, whatever was replaced.
   group: >-
     gate-${{ github.event.pull_request.number
-    || (github.event_name == 'push' && github.sha) || github.run_id }}
+    || (github.event_name == 'push' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -338,15 +340,13 @@ jobs:
           SUITE_CSS_ACCESS: ${{ matrix.access }}
           SUITE_CSS_PODS: ${{ matrix.pods }}
           SUITE_LIVE_BROWSER: ${{ matrix.browser }}
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/results.json
+          # A second set of scenarios on the same build (`second` in scripts/gate-plan.mjs).
+          SECOND: ${{ matrix.second.name }}
+          SECOND_PROJECT: ${{ matrix.second.project }}
+          SECOND_SPECS: ${{ matrix.second.specs }}
+          SECOND_ACCESS: ${{ matrix.second.access }}
         run: |
           args=()
-          if [[ -n "$PROJECT" ]]; then args+=("--project=$PROJECT"); fi
-          if [[ -n "$SPECS" ]]; then
-            read -ra files <<< "$SPECS"
-            for file in "${files[@]}"; do test -f "$file"; done
-            args+=("${files[@]}")
-          fi
           if [[ -n "$SHARD" ]]; then args+=("--shard=$SHARD"); fi
           if [[ "$CONFIG" == playwright.css.config.ts ]]; then
             # CSS owns its Next dev server and issuer. Never retain login traces.
@@ -377,14 +377,43 @@ jobs:
             # workers a page sometimes waited longer than a scenario allows.
             export SUITE_E2E_WORKERS=3
           fi
-          pnpm exec playwright test --config="$CONFIG" --reporter=list,json \
-            --retries=0 --forbid-only --fail-on-flaky-tests --update-snapshots=none \
-            --global-timeout="$LIMIT_MS" "${args[@]}"
+          # scenarios <project> <spec files> <report> [<folder for traces and pictures>]
+          scenarios() {
+            local selected=("${args[@]}") files=()
+            if [[ -n "$1" ]]; then selected+=("--project=$1"); fi
+            if [[ -n "$2" ]]; then
+              read -ra files <<< "$2"
+              for file in "${files[@]}"; do
+                if [[ ! -f "$file" ]]; then echo "No such spec: $file"; return 1; fi
+              done
+              selected+=("${files[@]}")
+            fi
+            if [[ -n "${4:-}" ]]; then selected+=("--output=$4"); fi
+            PLAYWRIGHT_JSON_OUTPUT_FILE="$3" pnpm exec playwright test --config="$CONFIG" \
+              --reporter=list,json --retries=0 --forbid-only --fail-on-flaky-tests \
+              --update-snapshots=none --global-timeout="$LIMIT_MS" "${selected[@]}"
+          }
+          # Both sets run and are reported, whichever of them fails.
+          failed=0
+          if ! scenarios "$PROJECT" "$SPECS" "$RUNNER_TEMP/results.json"; then failed=1; fi
+          if [[ -n "$SECOND" ]]; then
+            export SUITE_CSS_ACCESS="$SECOND_ACCESS"
+            if ! scenarios "$SECOND_PROJECT" "$SECOND_SPECS" "$RUNNER_TEMP/second.json" \
+              "../../artifacts/playwright/$SECOND"; then failed=1; fi
+          fi
+          exit "$failed"
       - name: Record executed, failed and skipped scenarios
         if: always()
         env:
           CHECK: ${{ matrix.name }}
-        run: node scripts/delivery-report.mjs "$CHECK" "$RUNNER_TEMP/results.json" "$GITHUB_STEP_SUMMARY"
+          SECOND: ${{ matrix.second.name }}
+        run: |
+          failed=0
+          if ! node scripts/delivery-report.mjs "$CHECK" "$RUNNER_TEMP/results.json" "$GITHUB_STEP_SUMMARY"; then failed=1; fi
+          if [[ -n "$SECOND" ]]; then
+            if ! node scripts/delivery-report.mjs "$SECOND" "$RUNNER_TEMP/second.json" "$GITHUB_STEP_SUMMARY"; then failed=1; fi
+          fi
+          exit "$failed"
       - name: Save scenario outcomes and browser evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

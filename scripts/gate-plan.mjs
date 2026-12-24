@@ -168,13 +168,10 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       ...(changed(VISUAL_INPUTS) ? [visual] : []),
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
-      liveJourneys,
-      // The other access-control system, over the ways an account can be set up.
+      // Then the other access-control system, over the ways an account can be set up.
       {
-        name: "suite-live-acp",
-        config: live,
-        access: "acp",
-        specs: "e2e/live/accounts.spec.ts",
+        ...liveJourneys,
+        second: { name: "suite-live-acp", access: "acp", specs: "e2e/live/accounts.spec.ts" },
       },
     );
   }
@@ -183,7 +180,7 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
 }
 
 // Keep the entire sst-2tz4 regression files in smoke, including intermittent cases.
-const SMOKE = [
+export const SMOKE = [
   "e2e/tasks/tasks-complete.spec.ts",
   "e2e/tasks/tasks-frame.spec.ts",
   "e2e/tasks/tasks-reminders.spec.ts",
@@ -199,6 +196,8 @@ const SMOKE = [
 /** More files than this take one runner longer than the gate's other jobs. */
 const ONE_RUNNER_SPECS = 45;
 const BROWSER_SHARDS = 3;
+/** Up to this many run on the phone after the desktop run, on the same runner and build. */
+const SHARED_RUNNER_SPECS = 15;
 
 // AUTHORED-BY Claude Opus 5.6
 // A pull request runs the specs of the apps it touches on a desktop and on a phone, and the
@@ -223,7 +222,14 @@ function browserRows(config, browser = { all: false, specs: [] }) {
             specs: [...new Set([...SMOKE, ...browser.specs])].join(" "),
           },
         ];
-  if (!browser.all || runners === 1)
+  // Building the Suite takes longer than a few specs do, and runners are scarce.
+  if (rows.length === 1 && runners === 1 && browser.specs.length <= SHARED_RUNNER_SPECS)
+    rows[0].second = {
+      name: "suite-phone",
+      project: "375-light",
+      specs: browser.specs.join(" "),
+    };
+  else if (!browser.all || runners === 1)
     for (let index = 1; index <= runners; index++)
       rows.push({
         name: runners > 1 ? `suite-phone-${index}` : "suite-phone",

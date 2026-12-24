@@ -2,10 +2,12 @@
 // The raw reporters can include login exchanges, payloads and stdout. Keep only test
 // locations, titles, outcomes and skip annotations in the public summary and artifact.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { SMOKE } from "./gate-plan.mjs";
 
 const [name, file, summaryFile] = process.argv.slice(2);
 const cases = [];
 const errors = [];
+let requiredSkips = 0;
 
 function collectBrowser(suites) {
   for (const suite of suites) {
@@ -16,6 +18,8 @@ function collectBrowser(suites) {
         const skip = test.annotations?.find(({ type }) => type === "skip" || type === "fixme");
         const gap = test.annotations?.find(({ type }) => type === "fail");
         if (test.status === "skipped" && !test.results.some((r) => r.status !== "skipped")) {
+          // The app specs beside the smoke files hold scenarios for one size of screen only.
+          if (name !== "suite-smoke" || SMOKE.includes(`e2e/${spec.file}`)) requiredSkips++;
           cases.push({
             title,
             status: "skipped",
@@ -90,10 +94,10 @@ const executed = cases.length - skipped;
 const gaps = cases.filter(({ status }) => status === "known gap").length;
 const failed = executed - gaps - cases.filter(({ status }) => status === "passed").length;
 if (!executed) errors.push("No tests executed");
-if (skipped && /-(smoke|live.*)$/.test(name)) errors.push("These scenarios must all run");
+if (requiredSkips && /-(smoke|live.*)$/.test(name)) errors.push("These scenarios must all run");
 const output = { name, executed, failed, skipped, errors, cases };
 mkdirSync("artifacts/delivery", { recursive: true });
-writeFileSync("artifacts/delivery/results.json", `${JSON.stringify(output, null, 2)}\n`);
+writeFileSync(`artifacts/delivery/${name}.json`, `${JSON.stringify(output, null, 2)}\n`);
 const summary = [
   `### ${name}`,
   `${executed} executed, ${failed} failed, ${skipped} skipped${gaps ? `, ${gaps} known gaps` : ""}`,
