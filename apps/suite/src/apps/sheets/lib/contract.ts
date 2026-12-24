@@ -189,7 +189,12 @@ export interface WorkbookService {
    */
   createFromCsv(input: CreateFromCsvInput): Promise<OpenedWorkbook>;
   /** Imports a browser-read Excel workbook, preserving supported formats and formulas. */
-  createFromXlsx(input: { title: string; data: Uint8Array }): Promise<OpenedWorkbook>;
+  createFromXlsx(input: {
+    title: string;
+    data: Uint8Array;
+    /** Receives what the import had to leave out, in words for the person. */
+    leftOut?: string[];
+  }): Promise<OpenedWorkbook>;
   open(container: string): Promise<OpenedWorkbook>;
   /**
    * Same-origin shared links, with no redirects. Anonymous by default and then view-only; with

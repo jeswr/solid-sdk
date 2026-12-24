@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { accessible, chooseFrom, fileMenu, test, waitForEngine } from "./fixtures";
 
 test("imports a CSV into a new sheet, persists it, and opens sharing", async ({ page }, info) => {
@@ -44,4 +46,67 @@ test("opens data validation and conditional formatting from the menus", async ({
   await chooseFrom(page, "Format", "Conditional formatting…");
   await expect(sidebar).toBeVisible();
   await expect(sidebar.getByText("Conditional Formatting", { exact: true })).toBeVisible();
+});
+
+/** A small workbook as Excel writes one, with things that used to be lost. */
+function excelFile(): Buffer {
+  const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const rels = (body: string) =>
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${body}</Relationships>`;
+  const text = (ref: string, value: string, style = 0) =>
+    `<c r="${ref}" t="inlineStr" s="${style}"><is><t>${value}</t></is></c>`;
+  const files = {
+    "[Content_Types].xml":
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Budget" sheetId="1" r:id="r1"/><sheet name="Workings" sheetId="2" state="hidden" r:id="r2"/></sheets><definedNames><definedName name="Rate">Budget!$B$2</definedName></definedNames></workbook>`,
+    "xl/_rels/workbook.xml.rels": rels(
+      `<Relationship Id="r1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Type="${rel}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="s" Type="${rel}/styles" Target="styles.xml"/>`,
+    ),
+    "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts><font><sz val="11"/><name val="Calibri"/></font><font><sz val="20"/><name val="Calibri"/></font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"><alignment horizontal="center"/></xf></cellXfs></styleSheet>`,
+    "xl/worksheets/sheet1.xml": `<worksheet xmlns="${main}" xmlns:r="${rel}"><sheetData><row r="1">${text("A1", "Budget 2026", 1)}</row><row r="2">${text("A2", "Our site")}<c r="B2"><v>5</v></c><c r="C2"><f>Rate*2</f><v>10</v></c></row></sheetData><sheetProtection sheet="1"/><hyperlinks><hyperlink ref="A2" r:id="h"/></hyperlinks></worksheet>`,
+    "xl/worksheets/_rels/sheet1.xml.rels": rels(
+      `<Relationship Id="h" Type="${rel}/hyperlink" Target="https://example.org/" TargetMode="External"/>`,
+    ),
+    "xl/worksheets/sheet2.xml": `<worksheet xmlns="${main}"><sheetData/></worksheet>`,
+  };
+  return Buffer.from(
+    zipSync(Object.fromEntries(Object.entries(files).map(([name, body]) => [name, strToU8(body)]))),
+  );
+}
+
+test("uploads an Excel file with its layout, names and links, and says what was left out", async ({
+  page,
+}, info) => {
+  await page.goto("/sheets");
+  const upload = page.getByLabel("Spreadsheet file to upload");
+  await upload.setInputFiles({
+    name: "budget.xls",
+    mimeType: "application/vnd.ms-excel",
+    buffer: Buffer.from("old"),
+  });
+  await expect(page.getByText("Sheets opens .xlsx and .csv files.")).toBeVisible();
+  await upload.setInputFiles({
+    name: "budget.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: excelFile(),
+  });
+  await waitForEngine(page);
+  // The import used to drop things without a word.
+  await expect(page.getByText("Some of this Excel file was left out")).toBeVisible();
+  await expect(page.getByText("Sheet protection: anyone who can edit")).toBeVisible();
+  await accessible(page, info, "excel-left-out");
+  // A hidden sheet used to be shown.
+  await expect(page.getByTestId("univer-container").getByText("Workings")).toHaveCount(0);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    fileMenu(page, "Download as Excel (.xlsx)"),
+  ]);
+  const parts = unzipSync(await readFile(await download.path()));
+  const part = (name: string) => strFromU8(parts[name] as Uint8Array);
+  expect(part("xl/workbook.xml")).toContain('<definedName name="Rate">Budget!$B$2</definedName>');
+  expect(part("xl/workbook.xml")).toContain('name="Workings" sheetId="2" state="hidden"');
+  expect(part("xl/styles.xml")).toContain('<sz val="20"/>');
+  expect(part("xl/styles.xml")).toContain('<alignment horizontal="center"/>');
+  expect(part("xl/worksheets/_rels/sheet1.xml.rels")).toContain("https://example.org/");
 });
