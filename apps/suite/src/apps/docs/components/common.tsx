@@ -9,7 +9,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@jeswr/suite-ui";
-import { Plus } from "lucide-react";
+import { Clock, FileText, Plus, Star, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 export function Hint({ text, children }: { text: string | undefined; children: ReactNode }) {
@@ -37,16 +37,25 @@ export function DocsSidebar({ filter = "all" }: { filter?: string }) {
       </Button>
       <nav aria-label="Documents">
         <Link href="/docs" aria-current={filter === "all" ? "page" : undefined}>
+          <FileText size={18} aria-hidden="true" />
           All documents
         </Link>
         <Link href="/docs?filter=recent" aria-current={filter === "recent" ? "page" : undefined}>
+          <Clock size={18} aria-hidden="true" />
           Recent
         </Link>
         <Link href="/docs?filter=starred" aria-current={filter === "starred" ? "page" : undefined}>
+          <Star size={18} aria-hidden="true" />
           Starred
         </Link>
-        <Link href="/shared?app=docs">Shared with me</Link>
-        <Link href="/drive/trash">Trash</Link>
+        <Link href="/shared?app=docs">
+          <Users size={18} aria-hidden="true" />
+          Shared with me
+        </Link>
+        <Link href="/drive/trash">
+          <Trash2 size={18} aria-hidden="true" />
+          Trash
+        </Link>
       </nav>
     </div>
   );

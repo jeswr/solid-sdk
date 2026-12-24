@@ -23,11 +23,15 @@
 .docs-sidebar nav button {
   display: flex;
   align-items: center;
+  gap: 12px;
   padding: 12px;
   min-height: 44px;
   color: var(--foreground);
   text-decoration: none;
   border-radius: var(--radius-md);
+}
+.docs-sidebar nav svg {
+  flex: none;
 }
 .docs-sidebar nav [aria-current] {
   background: var(--primary-soft);

@@ -88,6 +88,16 @@ it("hydrates the Docs editor across a minute boundary without changing its initi
   }
 });
 
+it("puts an icon beside every place in the sidebar", () => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToString(createElement(DocsSidebar));
+  const links = Array.from(host.querySelectorAll("nav a"));
+  expect(links).toHaveLength(5);
+  for (const link of links)
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden"), link.textContent ?? "").toBe(
+      "true",
+    );
+});
 it("renders a working Docs Trash link to Drive's unfiltered trash route", () => {
   const host = document.createElement("div");
   host.innerHTML = renderToString(createElement(DocsSidebar));

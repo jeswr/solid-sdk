@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
-import { Plus } from "lucide-react";
+import { ClipboardList, FileText, Plus } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
@@ -27,6 +27,7 @@ function Sidebar() {
       </Button>
       <nav aria-label="Forms">
         <Link href="/forms" aria-current={open ? undefined : "page"}>
+          <ClipboardList size={18} aria-hidden="true" />
           All forms
         </Link>
         {entries.length > 0 && (
@@ -37,7 +38,8 @@ function Sidebar() {
                   href={formHref(url, folder)}
                   aria-current={open === formParam(url, folder) ? "page" : undefined}
                 >
-                  {model.label ?? "Untitled form"}
+                  <FileText size={18} aria-hidden="true" />
+                  <span>{model.label ?? "Untitled form"}</span>
                 </Link>
               </li>
             ))}
