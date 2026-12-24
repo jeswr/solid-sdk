@@ -2,6 +2,7 @@
 "use client";
 /** Choosing a layout or theme by what it looks like. */
 import {
+  ACCENTS,
   type Deck,
   FONT_PAIRS,
   FONTS,
@@ -17,7 +18,6 @@ import { Label, RadioGroup, RadioGroupItem } from "@jeswr/suite-ui";
 import { Check, Pipette } from "lucide-react";
 import { type CSSProperties, type KeyboardEvent, useId } from "react";
 import {
-  ACCENTS,
   FONTS_LABELS,
   LAYOUT_LABELS,
   type Look,

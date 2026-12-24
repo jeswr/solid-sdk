@@ -166,5 +166,16 @@ export function deckPalette({ theme, accent: own }: DeckLook): Palette {
   return { ...palette, accent, onAccent, soft: mixColours(accent, palette.paper, 0.12) };
 }
 export const deckFonts = ({ theme, fonts }: DeckLook) => FONT_PAIRS[fonts ?? THEME_FONTS[theme]];
+/** Accents that suit every theme, besides any colour of one's own. */
+export const ACCENTS = [
+  ["Teal", "#0f766e"],
+  ["Blue", "#2457c5"],
+  ["Purple", "#7a3fc0"],
+  ["Pink", "#c2256b"],
+  ["Red", "#c43329"],
+  ["Orange", "#c2590f"],
+  ["Green", "#2f7d32"],
+  ["Grey", "#5b6472"],
+] as const;
 /** The rest of the accent set that PowerPoint asks a theme for, used by charts added there. */
 export const EXTRA_ACCENTS = ["#7c3aed", "#059669", "#d97706", "#dc2626", "#0891b2"] as const;

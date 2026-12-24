@@ -137,17 +137,6 @@ export const TRANSITION_LABELS: Record<Transition, string> = {
   slide: "Slide across",
   rise: "Rise",
 };
-/** Accents that suit every theme, besides any colour of one's own. */
-export const ACCENTS = [
-  ["Teal", "#0f766e"],
-  ["Blue", "#2457c5"],
-  ["Purple", "#7a3fc0"],
-  ["Pink", "#c2256b"],
-  ["Red", "#c43329"],
-  ["Orange", "#c2590f"],
-  ["Green", "#2f7d32"],
-  ["Grey", "#5b6472"],
-] as const;
 /** What decides how every slide of a presentation looks. */
 export type Look = Pick<Deck, "theme" | "aspectRatio" | "fonts" | "accent">;
 export const sameLook = (a: Look, b: Look) =>
