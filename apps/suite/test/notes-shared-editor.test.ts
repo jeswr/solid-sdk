@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import type { Editor } from "@tiptap/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import { forgetNote, openedNotes, rememberNote } from "../src/apps/notes/lib/opened-notes";
@@ -53,6 +54,19 @@ const box = (index: number) =>
 beforeEach(() => {
   localStorage.clear();
   getPendingDrafts(ALICE).forget();
+});
+
+it("saves nothing when somebody only puts the caret in the note", async () => {
+  // The editor's own empty line under the list used to be saved to the other person's pod.
+  const { session } = await fixture();
+  const editor = (document.querySelector(".tiptap") as unknown as { editor: Editor }).editor;
+  await act(async () => void editor.commands.setTextSelection(3));
+  await act(async () => void editor.commands.blur());
+  expect(getPendingDrafts(ALICE).all()).toEqual([]);
+  expect(session.fetch).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ method: "PUT" }),
+  );
 });
 
 it("lets two people tick items of one shared list, and keeps the ticks of both", async () => {

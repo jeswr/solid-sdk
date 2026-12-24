@@ -1004,6 +1004,14 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-selection-heading {
     margin-bottom: 12px;
   }
+  .notes-page-heading {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .notes-page-heading p {
+    order: 1;
+    flex-basis: 100%;
+  }
   /* In reach of the thumb, where the button for a new note was. */
   .notes-selection-heading > h1 + * {
     position: fixed;
@@ -1028,6 +1036,31 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-checklist-preview,
   .notes-card-meta {
     padding-inline: 12px;
+  }
+  .notes-find > .docs-find-bar.docs-find-bar {
+    column-gap: 4px;
+  }
+  .notes-find > .docs-find-bar > input[data-slot][data-slot] {
+    flex: 1 1 96px;
+  }
+  .notes-find > .docs-find-bar .docs-find-count {
+    min-width: 44px;
+  }
+  .notes-find .docs-checkbox {
+    flex-basis: 100%;
+  }
+  /* A narrow window used with a mouse: the actions share the card's width in one row. More rows
+     covered a small card, so that it couldn't be opened. */
+  .notes-card-actions {
+    inset-inline: 4px;
+    max-width: none;
+    padding: 2px 0;
+  }
+  .notes-card-actions button[data-slot][data-slot] {
+    flex: 1 1 24px;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
   }
   .notes-capture {
     margin-bottom: 20px;
@@ -1296,6 +1329,58 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-editor .tiptap[data-ticked="folded"] li[data-folded] {
   display: none;
 }
+.notes-card mark {
+  border-radius: 2px;
+  background: var(--primary-soft);
+  color: var(--foreground);
+  /* A coloured card can be close to the tint. */
+  box-shadow: inset 0 -2px var(--primary);
+}
+.notes-find .docs-find-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  position: relative;
+  /* The close button's column, so that it stays in the corner however the rest wraps. */
+  padding: 6px 48px 6px 0;
+  font-size: 13px;
+}
+.notes-find .docs-find-bar input[data-slot] {
+  flex: 0 1 180px;
+  min-width: 96px;
+  color: inherit;
+}
+.notes-find .docs-find-bar > button:last-child {
+  position: absolute;
+  top: 6px;
+  right: 0;
+}
+.notes-find .docs-find-note {
+  flex-basis: 100%;
+}
+.notes-find .docs-find-count {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+.notes-find .docs-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.notes-find .docs-checkbox input {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  accent-color: var(--primary);
+}
+.notes-editor :is(.docs-find-match, .docs-find-active) {
+  background: var(--primary-soft);
+  color: var(--foreground);
+}
+.notes-editor .docs-find-active {
+  outline: 2px solid var(--primary);
+}
 .notes-ticked-toggle {
   display: inline-flex;
   align-items: center;
@@ -1345,6 +1430,24 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   vertical-align: -2px;
 }
 @media (pointer: coarse) {
+  /* Rows of chips far enough apart that each has a 44 px target of its own. */
+  .notes-card-meta,
+  .notes-dialog-meta,
+  .notes-labels {
+    row-gap: 16px;
+  }
+  .notes-card-meta {
+    padding-block: 8px 12px;
+  }
+  .notes-find .docs-checkbox {
+    min-height: 44px;
+  }
+  .notes-chip:is(a) {
+    min-height: 28px;
+  }
+  .notes-chip:is(a)::after {
+    inset: -8px 0;
+  }
   :is(.notes-editor, .notes-version-preview, .notes-shared-view) .suite-chip::after {
     content: "";
     position: absolute;
@@ -1484,5 +1587,11 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 @media (pointer: coarse) {
   .notes-backlinks a {
     min-height: 44px;
+  }
+}
+/* As gridColumns in lib/ui/masonry.ts: two columns of this width would hold a word a line. */
+@media (max-width: 353px) {
+  .notes-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

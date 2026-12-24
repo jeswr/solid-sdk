@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
-import { notesSnapshotKey } from "../src/apps/notes/lib/offline/snapshot";
+import { createNoteCopies } from "../src/apps/notes/lib/offline/copies";
+import { notesSnapshotKey, writeNotesSnapshot } from "../src/apps/notes/lib/offline/snapshot";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { CAPTURE_RETRY_MAX_MS, CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -650,4 +651,33 @@ it("reports a Discard the browser's lock refused, and keeps the note (review F5)
   } finally {
     Reflect.deleteProperty(navigator, "locks");
   }
+});
+
+it("shows the notes past the 500 newest too without the pod, and counts those not kept here", async () => {
+  const note = (index: number) => ({
+    url: `${POD}notes/n${index}.ttl`,
+    title: `Note ${index}`,
+    format: "text/html",
+    body: "<p>Text</p>",
+    labels: [],
+    location: "active" as const,
+    modified: new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString(),
+    revisions: [],
+    etag: '"1"',
+  });
+  const notes = Array.from({ length: 503 }, (_, index) => note(index) as never);
+  writeNotesSnapshot(localStorage, { webId: WEBID, podRoot: POD }, notes, new Date());
+  const copies = createNoteCopies(WEBID, POD);
+  copies.save(
+    [0, 2].map((index) => ({ url: note(index).url, stamp: "[1,1]", note: note(index) as never })),
+    [],
+  );
+  await copies.load();
+  const s = fixture();
+  s.setMode("network");
+  const ui = await s.mount();
+  await vi.waitFor(() => expect(s.value.active.data).toHaveLength(502));
+  expect(s.value.active.data?.map((item) => item.title)).toContain("Note 0");
+  expect(s.value.offline.missing).toBe(1);
+  await ui.unmount();
 });

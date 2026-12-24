@@ -9,6 +9,7 @@ import { OpenWithAccount } from "@/components/open-with-account";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { notesExtensions } from "../editor/extensions";
+import { notesMediaContainer, sharedImageFetch } from "../lib/images";
 import type { StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
 import { noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
@@ -19,15 +20,18 @@ const anonymous: typeof fetch = (input, init) =>
 function SharedBody({
   note,
   ownerRoot,
+  images = anonymous,
   children,
 }: {
   note: StoredNote;
   ownerRoot: string;
+  /** Reads the note's pictures. */
+  images?: typeof fetch;
   children?: ReactNode;
 }) {
   const editor = useEditor({
     immediatelyRender: false,
-    extensions: notesExtensions(anonymous, ownerRoot),
+    extensions: notesExtensions(images, ownerRoot),
     content: note.body,
     editable: false,
     editorProps: { attributes: { "aria-label": "Note body", "aria-readonly": "true" } },
@@ -84,13 +88,22 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
     };
   }, [reference, podRoot, grant, webId]);
   if (!state || state.grant !== grant) return <p role="status">Opening shared note…</p>;
+  const link = noteLink(reference, podRoot);
+  // The pictures of a note are files of their own, which its owner shares along with it.
+  const pictures = notesMediaContainer(link.ownerRoot);
   const consent = account && (
     <OpenWithAccount
-      url={noteLink(reference, podRoot).url}
+      url={[link.url, pictures]}
       kind="note"
       open={async () => {
-        const handle = await account.grant(noteLink(reference, podRoot).url);
-        setGranted({ fetch: account.fetch, handle });
+        const text = await account.grant(link.url);
+        // Without its pictures the note is still worth opening.
+        const media = await account.grant(pictures).catch(() => undefined);
+        const revoke = () => {
+          text.revoke();
+          media?.revoke();
+        };
+        setGranted({ fetch: account.fetch, handle: { revoke } });
       }}
     />
   );
@@ -105,11 +118,12 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
   }
   // With the account the owner's rules decide. A server that doesn't say who may write is asked
   // by the first save, which turns the note view-only when it is refused.
+  const images = grant && sharedImageFetch(link.ownerRoot, grant.fetch, anonymous);
   if (account && grant && !state.result.note.readOnly)
-    return <SharedNoteEditor {...state.result} session={account.session} />;
+    return <SharedNoteEditor {...state.result} session={account.session} images={images} />;
   // Anyone may read this note, but its owner may let this account change it.
   return (
-    <SharedBody {...state.result}>
+    <SharedBody key={String(!!grant)} {...state.result} {...(images ? { images } : {})}>
       {!grant && consent && (
         <details>
           <summary>Were you asked to change this note?</summary>

@@ -6,8 +6,11 @@
 `{ draft, warnings }`. `draft.body` is either `{ kind: "text", text }` or
 `{ kind: "checklist", items: [{ text, checked }] }`. Lists win even when empty;
 the displaced `textContent` is retained in a `TEXT_CONTENT_IGNORED` warning.
-`textContentHtml` is type-checked then ignored, including for HTML-only notes.
-Text and checklist whitespace is preserved. Nothing renders HTML, reads an
+`textContentHtml` (and an item's `textHtml`) is carried as `html` and never rendered as it is:
+the import plan rebuilds bold, italic, underline, strikethrough, links, headings and lists from
+it (`rich-text.ts`), drops everything else, and falls back to the plain text whenever the words
+of the two differ. Credentials in a link are removed.
+Text and checklist whitespace is preserved. The parser never renders HTML, reads an
 attachment, fetches a link, or writes to storage.
 
 Omitted title/text/arrays default to empty, flags to false, colour to DEFAULT;
@@ -79,7 +82,7 @@ archive.
 Within one selection, duplicate detection compares the title, body, labels and
 attachment paths and file sizes. Notes with different attachments are imported
 separately. A note whose title, body and labels already match a note in Notes is
-reported as "Already in Notes"; the import leaves that note's images unchanged.
+reported as "Already in Notes", also when it was imported before formatting was kept; the import leaves that note's images unchanged.
 
 Deleting a note forever leaves its images in `notes/media/`. Orphaned images
-stay there until a later cleanup feature can safely account for shared media.
+stay there until someone uses Clean up unused images.

@@ -30,6 +30,17 @@ export function noteImageSource(source: string, podRoot: string): string | null 
   return null;
 }
 
+/**
+ * Reads the pictures of someone else's note: those in the folder that was opened with the account
+ * through it, and any other as a stranger would.
+ */
+export const sharedImageFetch =
+  (ownerRoot: string, account: typeof fetch, stranger: typeof fetch): typeof fetch =>
+  (input, init) =>
+    String(input).startsWith(notesMediaContainer(ownerRoot))
+      ? account(input, init)
+      : stranger(input, init);
+
 /** DOMParser keeps hostile HTML inert; never project an unvalidated src into the UI. */
 export function noteImages(html: string, podRoot: string): { src: string; alt: string }[] {
   if (typeof window === "undefined") return [];

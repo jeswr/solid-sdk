@@ -32,10 +32,13 @@ export function SharedNoteEditor({
   note: opened,
   ownerRoot,
   session,
+  images,
 }: {
   note: StoredNote;
   ownerRoot: string;
   session: PodSession;
+  /** Reads the note's pictures. */
+  images?: typeof fetch | undefined;
 }) {
   const [note, setNote] = useState(opened);
   const store = useMemo(
@@ -76,10 +79,10 @@ export function SharedNoteEditor({
     immediatelyRender: false,
     extensions: [
       ...notesExtensions(
-        "publicFetch" in session ? session.publicFetch : session.fetch,
+        images ?? ("publicFetch" in session ? session.publicFetch : session.fetch),
         ownerRoot,
       ).map((extension) =>
-        extension.name === "taskItem" ? NotesTaskItem.configure({ nested: true }) : extension,
+        extension.name === "taskItem" ? NotesTaskItem.configure(extension.options) : extension,
       ),
       ChecklistTools.configure({
         shown: () => showTicked.current,
@@ -104,7 +107,9 @@ export function SharedNoteEditor({
         spellcheck: "true",
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor, transaction }) => {
+      // An empty line the editor added under a closing list by itself is nobody's change.
+      if (!transaction.docChanged) return;
       const shown = typed.current;
       typed.current = editor.getHTML();
       handler.current({ body: typed.current }, shown);

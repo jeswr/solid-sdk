@@ -17,8 +17,10 @@ import {
   queuedCaptureNote,
   removeQueuedCapture,
 } from "../lib/offline/capture-queue";
+import type { NoteCopies, NoteCopy } from "../lib/offline/copies";
 import {
   isNetworkFailure,
+  notesOnDevice,
   notesSnapshotKey,
   purgeStaleNotesSnapshots,
   readNotesSnapshot,
@@ -60,8 +62,9 @@ export function useNotesOffline(options: {
   lists: Record<NoteLocation, NotesList>;
   create: Create;
   refresh: () => Promise<unknown>;
+  copies?: NoteCopies | undefined;
 }) {
-  const { session, store, lists, refresh } = options;
+  const { session, store, lists, refresh, copies } = options;
   const connection = useConnectionState();
   const online = connection === "online";
   const latestOnline = useRef(online);
@@ -116,11 +119,29 @@ export function useNotesOffline(options: {
     ]);
   }, [accounts, storage, session.webId]);
 
+  // The recent notes show at once; the rest are in a database that takes a moment to open.
+  const [older, setOlder] = useState<readonly NoteCopy[]>([]);
+  const partial = !!snapshot && snapshot.total > snapshot.notes.length;
+  useEffect(() => {
+    if (!partial || !copies) return;
+    let alive = true;
+    void copies.load().then((kept) => {
+      if (alive) setOlder(kept);
+    });
+    return () => {
+      alive = false;
+      setOlder([]);
+    };
+  }, [partial, copies]);
+  const device = useMemo(
+    () => snapshot && notesOnDevice(snapshot, partial ? older : []),
+    [snapshot, partial, older],
+  );
   const view = (list: NotesList, location: NoteLocation): NotesListView =>
-    list.error !== undefined && snapshot && isNetworkFailure(list.error)
+    list.error !== undefined && device && isNetworkFailure(list.error)
       ? {
           ...list,
-          data: snapshot.notes.filter((note) => note.location === location),
+          data: device.notes.filter((note) => note.location === location),
           loading: false,
           error: undefined,
           fromDevice: true,
@@ -306,6 +327,7 @@ export function useNotesOffline(options: {
     writeCopy,
     dropCopy,
     fromDevice,
+    missing: fromDevice === undefined ? 0 : (device?.missing ?? 0),
     queued,
     sending,
     queuedNotes: queued.map((entry) => queuedCaptureNote(entry, store.containers.active)),

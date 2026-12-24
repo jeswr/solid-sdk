@@ -54,11 +54,14 @@ export interface KeepAttachment {
   readonly filePath: string;
   readonly mimetype: string;
 }
+export interface KeepListItem extends ChecklistItem {
+  readonly html?: string;
+}
 export interface KeepNoteDraft {
   readonly title: string;
-  readonly body:
-    | { readonly kind: "text"; readonly text: string }
-    | { readonly kind: "checklist"; readonly items: readonly ChecklistItem[] };
+  readonly body: /** `html` is what Keep wrote, unchecked: only `rich-text.ts` may read it. */
+    | { readonly kind: "text"; readonly text: string; readonly html?: string }
+    | { readonly kind: "checklist"; readonly items: readonly KeepListItem[] };
   readonly labels: readonly string[];
   readonly pinned: boolean;
   readonly archived: boolean;

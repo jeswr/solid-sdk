@@ -16,7 +16,9 @@ After every load in which all three folders (notes, archive, Trash) were read, t
 500 most recent notes (by modified, then created date) are written to
 `suite.notes.offline.v1\0<webId>\0<pod>`, without revision history and bounded to
 2,000,000 characters of JSON: older notes are dropped first. A full or unavailable
-storage removes the old copy instead of leaving it stale.
+storage removes the old copy instead of leaving it stale. The copy also records how many notes
+there were. When it holds fewer, the older ones come from the database of notes read before
+(`copies.ts`), and the status line says how many notes this device has no copy of.
 
 A folder that fails to load shows the device copy only when the pod gave no answer.
 The store wraps its fetch so that the `TypeError` fetch rejects with becomes a

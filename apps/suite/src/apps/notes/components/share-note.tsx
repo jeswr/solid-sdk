@@ -4,6 +4,7 @@
 import { useMemo } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ShareDialog, type SharingAdapter, wacShareCapabilities } from "../../../shell/share";
+import { noteImages } from "../lib/images";
 import type { StoredNote } from "../lib/model/store";
 import { noteHref } from "../lib/shared-note";
 import { NoteSharingAdapter } from "../lib/sharing";
@@ -24,6 +25,9 @@ export function ShareNote({
     () => new NoteSharingAdapter({ url, body }, session, supplied),
     [url, body, session, supplied],
   );
+  const pictures = adapter.images.length;
+  const shown = new Set(noteImages(body, session.storageUrl).map(({ src }) => src));
+  const unshared = shown.size - pictures;
   return (
     <ShareDialog
       open
@@ -38,29 +42,31 @@ export function ShareNote({
       suiteHref={new URL(noteHref(note.url), window.location.href).href}
       notice={
         <>
-          <p>When you save sharing changes, these Notes images also receive read access:</p>
-          <ul aria-label="Images to share">
-            {adapter.images.map((image) => (
-              <li key={image}>{image}</li>
-            ))}
-          </ul>
+          {pictures > 0 && (
+            <p>
+              {pictures === 1 ? "The picture" : `The ${pictures} pictures`} in this note{" "}
+              {pictures === 1 ? "is" : "are"} shared along with it, to look at only. If another note
+              shows the same picture, removing someone here takes it from them there too.
+            </p>
+          )}
+          {unshared > 0 && (
+            <p>
+              {unshared === 1 ? "1 picture belongs" : `${unshared} pictures belong`} to a document
+              in Docs and {unshared === 1 ? "isn't" : "aren't"} shared with this note.
+            </p>
+          )}
           <p>
-            Images added later need you to open Share again. Use Share listed images to give
-            existing readers access. Images may also appear in other notes. Removing or reducing
-            access also updates these images where possible. Any images that couldn't be updated are
-            reported separately.
+            A picture you add later isn't shared until you choose Share pictures here. Everyone with
+            access sees the labels, reminder and earlier versions, including words deleted since.
+            Pin and colour stay yours.
           </p>
-          <p>
-            Collaborators can see and edit this note's labels and reminders. Pin and colour stay
-            yours. People who can edit may tick items and write at the same time as you: each change
-            shows for the others within seconds, and what both of you did is kept.
-          </p>
+          <p>People who can edit may tick and write while you do: both changes are kept.</p>
         </>
       }
       {...(adapter.images.length
         ? {
             additionalAction: {
-              label: "Share listed images",
+              label: "Share pictures",
               run: () => adapter.shareImages(new AbortController().signal),
             },
           }

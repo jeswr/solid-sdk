@@ -109,6 +109,7 @@ export interface DeviceChange {
  */
 export function NotesDeviceStatus({
   savedAt,
+  missing = 0,
   queued,
   changes = [],
   sending = false,
@@ -117,6 +118,8 @@ export function NotesDeviceStatus({
   onDiscardChange,
 }: {
   savedAt?: string | undefined;
+  /** Notes in the pod that this device has no copy of. */
+  missing?: number;
   queued: readonly DeviceCapture[];
   changes?: readonly DeviceChange[];
   sending?: boolean;
@@ -136,6 +139,8 @@ export function NotesDeviceStatus({
         <p>
           Your notes can't be reached right now. Showing the copy saved on this device on{" "}
           {new Date(savedAt).toLocaleString(dateLocale())}.
+          {missing > 0 &&
+            ` ${missing} older ${missing === 1 ? "note isn't" : "notes aren't"} on this device. ${missing === 1 ? "It shows" : "They show"} again once your storage can be reached.`}
         </p>
       )}
       {waiting > 0 && (

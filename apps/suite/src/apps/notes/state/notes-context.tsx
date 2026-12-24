@@ -144,6 +144,7 @@ function useNotesValue(session: PodSession) {
     lists: { active: loadedActive, archived: loadedArchived, trashed: loadedTrashed },
     create: createNow,
     refresh,
+    copies,
   });
   keepCopies.current = offline.writeCopy;
   useEffect(() => {
@@ -461,6 +462,7 @@ function useNotesValue(session: PodSession) {
     create: offline.capture,
     offline: {
       fromDevice: offline.fromDevice,
+      missing: offline.missing,
       queued: offline.queued,
       sending: offline.sending,
       retry: offline.retryQueued,

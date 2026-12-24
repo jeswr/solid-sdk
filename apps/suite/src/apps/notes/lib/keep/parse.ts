@@ -114,21 +114,25 @@ function attachments(value: unknown): KeepAttachment[] {
   });
 }
 
-/** Parse one bounded, serialized Takeout note; HTML is never used as a fallback. */
+/** Parse one bounded, serialized Takeout note; its HTML is carried along, never rendered here. */
 export function parseKeepNote(json: string): KeepParseResult {
   requireValue(typeof json === "string");
   const note = record(decodeKeepJson(json));
   // decodeKeepJson has already bounded listContent and labels before JSON.parse.
   const warnings: KeepImportWarning[] = [];
-  if ("textContentHtml" in note) text(note.textContentHtml);
+  const html = "textContentHtml" in note ? { html: text(note.textContentHtml) } : {};
   const bodyText = "textContent" in note ? text(note.textContent) : "";
-  let body: KeepNoteDraft["body"] = { kind: "text", text: bodyText };
+  let body: KeepNoteDraft["body"] = { kind: "text", text: bodyText, ...html };
   if ("listContent" in note) {
     body = {
       kind: "checklist",
       items: array(note.listContent).map((entry) => {
         const item = record(entry);
-        return { text: text(item.text), checked: flag(item.isChecked) };
+        return {
+          text: text(item.text),
+          checked: flag(item.isChecked),
+          ...("textHtml" in item ? { html: text(item.textHtml) } : {}),
+        };
       }),
     };
     if ("textContent" in note)

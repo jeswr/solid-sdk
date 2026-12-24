@@ -26,6 +26,9 @@ function changeStorage(): Storage | undefined {
   }
 }
 
+/** First wait before changes the pod didn't answer are tried again; each later one doubles. */
+const RETRY_AFTER = 2000;
+
 /**
  * Moves and label changes made while offline: kept on this device, shown on the notes at once,
  * and made in the pod when it answers again. A note changed in the pod since is left alone and
@@ -115,6 +118,25 @@ export function useNotesOfflineChanges(options: {
   useEffect(() => {
     if (ready) void drain();
   }, [ready, drain]);
+
+  // The first request after a lost connection can still fail, and nothing else starts a drain
+  // until the connection is lost again. Changes that failed for good wait for the person.
+  const waiting = ready && !sending && changes.some((entry) => entry.error === undefined);
+  const tries = useRef(0);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(
+      () => {
+        tries.current++;
+        void drain();
+      },
+      Math.min(60_000, RETRY_AFTER * 2 ** tries.current),
+    );
+    return () => clearTimeout(timer);
+  }, [waiting, drain]);
+  useEffect(() => {
+    if (!ready || !changes.length) tries.current = 0;
+  }, [ready, changes]);
 
   /** Keep a change to each note on this device. Throws when the device can't keep them. */
   const queue = (notes: readonly StoredNote[], change: NoteChange | readonly NoteChange[]) => {

@@ -181,7 +181,7 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
 
   const dialog = await openNote(page, "Packing");
   const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
-  await body.getByText("Socks", { exact: true }).click();
+  await body.getByRole("paragraph").filter({ hasText: "Socks" }).click();
   await page.keyboard.press("Alt+Shift+ArrowUp");
   await expect(body.locator("li p")).toHaveText(["Clothes", "Socks", "Tickets"]);
   await page.keyboard.press("ControlOrMeta+]");
@@ -193,9 +193,9 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
   await expect(dialog.getByRole("status")).toHaveText("Saved");
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await openNote(page, "Packing");
-  await expect(body.getByText("Tickets", { exact: true })).toBeHidden();
+  await expect(body.getByRole("paragraph").filter({ hasText: "Tickets" })).toBeHidden();
   await dialog.getByRole("button", { name: "1 ticked", exact: true }).click();
-  await expect(body.getByText("Tickets", { exact: true })).toBeVisible();
+  await expect(body.getByRole("paragraph").filter({ hasText: "Tickets" })).toBeVisible();
   await audit(page, "editor-checklist");
 });
 

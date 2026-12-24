@@ -239,6 +239,15 @@ describe("checklists on cards", () => {
     expect(kept.shown).toHaveLength(CARD_ITEMS);
     expect({ more: kept.more, ticked: kept.ticked }).toEqual({ more: 1, ticked: 0 });
   });
+  it("brings an item that a search found into view", () => {
+    const items = ["a", "b", "c", "d", "e", "f", "g", "h"].map((text) => item(text));
+    const shown = (found: number[]) =>
+      cardChecklist(items, new Set(), new Set(found)).shown.map((row) => row.index);
+    // Found among the first ones: nothing moves.
+    expect(shown([1])).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(shown([7])).toEqual([7, 0, 1, 2, 3, 4]);
+    expect(cardChecklist(items, new Set(), new Set([7])).more).toBe(2);
+  });
   it("shows the text around a checklist, without items or lone headings", () => {
     expect(
       textBesideChecklist(

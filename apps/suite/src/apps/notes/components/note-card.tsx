@@ -13,6 +13,7 @@ import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
 import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
+import { fromMatch, matchSpans, type Sought, splitAt } from "../lib/organise/matches";
 import type { NoteRepeat } from "../lib/reminders/repeat";
 import { cardChecklist, checklistItems, textBesideChecklist } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
@@ -35,13 +36,27 @@ const EXCERPT_GRAPHEMES = 400;
 const OFFLINE_SAVED =
   "Saved on this device. The change will be made in your notes when you're back online.";
 
-/** The text under a card's title; a first line that only repeats the title is left out. */
-export function cardExcerpt(title: string, text: string, limit: number): string {
+/**
+ * The text under a card's title; a first line that only repeats the title is left out. A search
+ * shows the text around what it found.
+ */
+export function cardExcerpt(title: string, text: string, limit: number, sought?: Sought): string {
   const lines = text.split("\n");
   const first = lines[0] as string;
   if (title && (first === title || (title.endsWith("…") && first.startsWith(title.slice(0, -1)))))
     lines.shift();
-  return cardTextExcerpt(lines.slice(0, limit).join("\n"), EXCERPT_GRAPHEMES);
+  const start = cardTextExcerpt(lines.slice(0, limit).join("\n"), EXCERPT_GRAPHEMES);
+  if (!sought) return start;
+  const around = fromMatch(lines.join("\n"), sought, start.length);
+  return cardTextExcerpt(around.split("\n").slice(0, limit).join("\n"), EXCERPT_GRAPHEMES);
+}
+
+/** Text with the words of a search marked in it. */
+function Marked({ text, sought }: { text: string; sought: Sought | undefined }) {
+  if (!sought) return text;
+  return splitAt(text, matchSpans(text, sought)).map((part, index) =>
+    part.match ? <mark key={`${index.toString()}-${part.text}`}>{part.text}</mark> : part.text,
+  );
 }
 
 interface CardTextProps {
@@ -60,6 +75,7 @@ interface CardTextProps {
   itemsDisabled: boolean;
   podRoot: string;
   fetchImpl: typeof fetch;
+  sought: Sought | undefined;
   onOpen: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onToggle: (index: number) => void;
 }
@@ -79,11 +95,18 @@ const CardText = memo(
     // the finger can be put right.
     const [recent, setRecent] = useState<ReadonlySet<number>>(new Set());
     const items = checklistItems(body);
-    const list = cardChecklist(items, recent);
+    const { sought } = props;
+    const found = new Set(
+      sought
+        ? items.flatMap((item, index) => (matchSpans(item.text, sought).length ? [index] : []))
+        : [],
+    );
+    const list = cardChecklist(items, recent, found);
     const excerpt = cardExcerpt(
       title,
       items.length ? textBesideChecklist(body) : noteText(body),
       items.length ? EXCERPT_LINES_WITH_ITEMS : EXCERPT_LINES,
+      sought,
     );
     return (
       <>
@@ -95,9 +118,13 @@ const CardText = memo(
         >
           {cover && <NoteCover {...cover} fetchImpl={props.fetchImpl} />}
           <h3 id={id} className={title || !(items.length || excerpt) ? undefined : "sr-only"}>
-            {title || "Untitled note"}
+            {title ? <Marked text={title} sought={sought} /> : "Untitled note"}
           </h3>
-          {excerpt && <p className="notes-excerpt">{excerpt}</p>}
+          {excerpt && (
+            <p className="notes-excerpt">
+              <Marked text={excerpt} sought={sought} />
+            </p>
+          )}
         </button>
         {items.length > 0 && (
           <ul className="notes-checklist-preview">
@@ -114,7 +141,9 @@ const CardText = memo(
                       props.onToggle(index);
                     }}
                   />
-                  <span data-checked={item.checked}>{item.text || "Empty item"}</span>
+                  <span data-checked={item.checked}>
+                    {item.text ? <Marked text={item.text} sought={sought} /> : "Empty item"}
+                  </span>
                 </label>
               </li>
             ))}
@@ -165,6 +194,7 @@ export function NoteCard({
   now = new Date(),
   selection,
   reorder,
+  sought,
 }: {
   note: StoredNote;
   now?: Date;
@@ -174,6 +204,8 @@ export function NoteCard({
     busy: boolean;
     toggle: (range: boolean) => void;
   };
+  /** The search this card is a result of; the same object for as long as the search is. */
+  sought?: Sought | undefined;
   /** Moves among the cards of this section; absent where the list has an order of its own. */
   reorder?: { earlier?: (() => void) | undefined; later?: (() => void) | undefined } | undefined;
 }) {
@@ -292,6 +324,7 @@ export function NoteCard({
         itemsDisabled={busy || pending || !!note.readOnly || note.location === "trashed"}
         podRoot={session.storageUrl}
         fetchImpl={session.fetch}
+        sought={sought}
         {...handlers}
       />
       {!note.readOnly && near && (

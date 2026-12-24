@@ -20,6 +20,8 @@ import {
   isNetworkFailure,
   markUnreachable,
   NOTES_SNAPSHOT_LIMIT,
+  type NotesSnapshot,
+  notesOnDevice,
   notesSnapshotKey,
   PodUnreachableError,
   purgeStaleNotesSnapshots,
@@ -106,6 +108,27 @@ describe("notes snapshot", () => {
       readNotesSnapshot(localStorage, { webId: "https://x.example/#me", podRoot: POD }),
     ).toBeUndefined();
     expect(readNotesSnapshot(undefined, account)).toBeUndefined();
+  });
+
+  it("adds the older notes this device read before, and counts those it has not", () => {
+    const notes = Array.from({ length: NOTES_SNAPSHOT_LIMIT + 5 }, (_, index) => note(index));
+    writeNotesSnapshot(localStorage, account, notes, new Date());
+    const read = readNotesSnapshot(localStorage, account) as NotesSnapshot;
+    expect(read.total).toBe(NOTES_SNAPSHOT_LIMIT + 5);
+    expect(notesOnDevice(read, []).missing).toBe(5);
+    // A note in both is shown as the newer copy has it.
+    const shown = notesOnDevice(read, [
+      { note: note(3) },
+      { note: note(9, { title: "Older words" }) },
+    ]);
+    expect(shown.missing).toBe(4);
+    expect(shown.notes).toHaveLength(NOTES_SNAPSHOT_LIMIT + 1);
+    expect(shown.notes.map((item) => item.title)).not.toContain("Older words");
+    // Written by a version that did not count.
+    const key = notesSnapshotKey(WEBID, POD);
+    const { total: _total, ...earlier } = JSON.parse(localStorage.getItem(key) as string);
+    localStorage.setItem(key, JSON.stringify(earlier));
+    expect(readNotesSnapshot(localStorage, account)?.total).toBe(NOTES_SNAPSHOT_LIMIT);
   });
 
   it("ignores missing, corrupt, mismatched and foreign stored copies", () => {

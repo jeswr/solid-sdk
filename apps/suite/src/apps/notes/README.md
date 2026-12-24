@@ -19,7 +19,8 @@ Images under the owner's `notes/media/` referenced by the note are listed in the
 Share dialog. Saving sharing changes grants read-only access to only those listed
 images; opening the dialog and ordinary note saves never grant collaborator or
 public image access. Images added later need the owner to open Share again and
-save sharing changes or choose Share listed images for the existing audience.
+save sharing changes or choose Share pictures for the existing audience; the dialog says so,
+and counts the pictures that are shared and the Docs pictures that are not.
 Images can appear in several notes. Grants are additive, but removing a collaborator,
 lowering a role or restricting general access also narrows access to the listed images.
 These revocations save the note first and continue across image failures, reporting
@@ -56,8 +57,9 @@ ticks and edits go through the same draft registry and conditional, merging writ
 note, and the page looks for other people's changes every eight seconds and on focus. A note
 that is public to write but not granted asks for the account first; the write never goes out
 anonymously. Switching accounts requires fresh consent. If the account is denied, Notes
-revokes the grant and asks the reader to contact the owner. Images in a granted
-note still load anonymously. Cross-origin, auxiliary and ambiguous URLs
+revokes the grant and asks the reader to contact the owner. The consent names the owner's
+`notes/media/` too, so the note's pictures load with the account; without that second grant
+they load anonymously, as they do in a public note. Cross-origin, auxiliary and ambiguous URLs
 are refused with an explanation for foreign links. Owned notes use the existing
 Notes scope rules, including extensionless note URLs.
 
@@ -141,25 +143,23 @@ clean-up. A record is kept while the pod answers 401, 403 or 5xx (or not at all)
 once the document turns out to be published. A folder at the address of an existing document
 is never removed.
 
-Clean up unused images never offers an image that is referenced by an unsaved draft in any
-tab or by the in-memory drafts, changed in the last 24 hours, or without a usable
-Last-Modified; drafts and age are checked again immediately before each delete. An image whose
-HEAD response carries no strong ETag is kept and counted in the scan result, since its delete
-cannot be conditional; the other unused images are still offered. Docs version
-snapshots, update logs and the Drive trash (`.trash/`) are searched by file name, and any
-location that cannot be listed, read or bounded stops the scan with a message. The bounds are
-2,000 files, 8 MiB per file and 64 MiB in all; a file served as a picture (not SVG), video or
-sound cannot name an image, so it is skipped without counting (up to 20,000 of them), and a
-large trash of photos no longer blocks clean-up. A missing
-`notes/` folder next to existing media is a fault. A malformed `img src` protects an image
-it names instead of blocking, and an unreadable file in a notes folder is named in the error.
+Clean up unused images reads every file of the pod that could name an image, wherever it is:
+notes and documents that Drive moved to another folder, earlier versions, update logs and the
+Drive trash. It offers an image only when nothing it read names it, by address or by file name.
+Anything that cannot be listed, read or bounded stops the scan with a message that names it; the
+bounds are 20,000 files, 8 MiB per file and 256 MiB in all. A file served as a picture (not SVG),
+video or sound cannot name an image, so it is skipped without counting (up to 100,000 of them).
+A missing `notes/` folder next to existing media is a fault. A malformed `img src` protects an
+image it names instead of blocking.
+
+An image is also kept when an unsaved draft in any tab, the capture queue or the in-memory drafts
+name it, when it has no usable Last-Modified, and when it changed in the last 30 days
+(`IMAGE_GRACE_DAYS`): a draft on another device cannot be read from here, and the dialog asks to
+open Notes there first. Drafts, age and the whole search are repeated before the delete, and each
+delete is conditional; an image whose HEAD response carries no strong ETag is kept and counted.
 While the shell outbox (signed-in accounts) holds a waiting write or create in the pod whose
-body may be text (not a delete, not a picture, video or sound file), the scan is refused with
-a message and the delete step keeps every remaining image: those bytes cannot be read here.
-Not covered: notes and Docs moved by Drive to another folder (not its trash), and drafts kept
-on another device for more than a day (only the 24-hour window protects those). Notes created or
-changed offline on this device are covered: the capture queue is read like a draft, and the
-change queue holds only moves and labels.
+body may be text, the scan is refused and the delete step keeps every remaining image.
+Not covered: a draft that another device has kept unsaved for more than 30 days.
 
 ## List, capture and checklists
 
@@ -179,7 +179,9 @@ that starts a list, or is too long for a title, stays in the text and the note h
 The capture box continues `- `, `1. ` and `[ ] ` lists on Enter and saves the first two as lists.
 Checklists there and in the editor share one model of rows with levels (`lib/ui/task-tree.ts`):
 drag the handle, or use Alt+Shift+Up and Down to move and Ctrl or Cmd with `]` and `[` to change
-the level. Images in the capture box upload when they are added, so they need a connection; one
+the level. Tab nests an item only when someone who has clicked or typed in the text presses it at
+the item's start; anywhere else it goes on to the next control, so the text is never a trap
+(`tabKey` in `editor/checklist.ts`). Images in the capture box upload when they are added, so they need a connection; one
 whose capture is abandoned is found by Clean up unused images.
 
 In the editor, ticked items fold into a count below their checklist, those just ticked after
@@ -192,7 +194,17 @@ A save, move or new note updates the lists from its own answer (`commit` in
 `state/notes-context.tsx`). Change notices from storage still cause a full read, at most once a
 second.
 
+A search marks the words it found on each card and shows the text around the first one when that is
+further down than a card reaches; a matching list item moves up (`lib/organise/matches.ts`).
+
+Ctrl or Cmd+F, or Find in note in the More menu, searches the open note with the find bar of
+Docs. A ticked item that holds a match is shown while the match is selected.
+
 ## Two devices, long lists and long notes
+
+Some servers (the Community Solid Server is one) answer a write without an ETag. The note is then
+read once more for its version (`versioned` in `lib/model/store.ts`); if that read fails, the next
+save compares with what is stored before it writes.
 
 A save that meets a newer version (412) merges by blocks and by checklist items against the
 version the edit began from (`lib/merge.ts`): ticks, new items, removals and moves made on both

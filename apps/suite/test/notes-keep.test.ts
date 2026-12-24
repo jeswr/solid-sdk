@@ -48,7 +48,7 @@ describe("Keep note drafts", () => {
     expect(parse(input)).toEqual({
       draft: {
         title: input.title,
-        body: { kind: "text", text: input.textContent },
+        body: { kind: "text", text: input.textContent, html: input.textContentHtml },
         labels: ["Garden", "Ideas"],
         pinned: true,
         archived: true,
@@ -80,7 +80,10 @@ describe("Keep note drafts", () => {
       warnings: [],
     };
     expect(parse({})).toEqual(empty);
-    expect(parse({ textContentHtml: "<p>HTML only</p>" })).toEqual(empty);
+    expect(parse({ textContentHtml: "<p>HTML only</p>" })).toEqual({
+      ...empty,
+      draft: { ...empty.draft, body: { ...empty.draft.body, html: "<p>HTML only</p>" } },
+    });
     expect(parse({ isPinned: false, isArchived: false, isTrashed: false })).toEqual(empty);
   });
 
