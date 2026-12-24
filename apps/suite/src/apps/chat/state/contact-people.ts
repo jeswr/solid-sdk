@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { SharingPerson } from "@jeswr/suite-ui";
+import type { PersonWithoutAccount, SharingPerson } from "@jeswr/suite-ui";
 import { ContactsModel } from "@/apps/contacts/lib/model/book";
 import type { IndexEntry } from "@/apps/contacts/lib/model/data";
 import { mapConcurrent } from "@/lib/parallel";
@@ -28,17 +28,24 @@ export const loadNames = cached(async (client): Promise<readonly IndexEntry[]> =
   const book = model(client);
   return (await book.loadPeople(await book.loadAddressBook())).data;
 });
-/** The contacts Chat can start a conversation with: those with a Solid account. */
-export const loadPeople = cached(async (client): Promise<SharingPerson[]> => {
+export interface ContactPeople {
+  /** Those Chat can start a conversation with: they have a Solid account. */
+  people: readonly SharingPerson[];
+  /** The others, so that looking for one of them says why they can't be added. */
+  withoutAccount: readonly PersonWithoutAccount[];
+}
+const byName = (a: { displayName?: string }, b: { displayName?: string }) =>
+  (a.displayName as string).localeCompare(b.displayName as string);
+export const loadPeople = cached(async (client): Promise<ContactPeople> => {
   const book = model(client);
   const found = await mapConcurrent(
     (await loadNames(client)).slice(0, MAX_PICKER_CONTACTS),
-    async (entry): Promise<SharingPerson | undefined> => {
+    async (entry): Promise<(PersonWithoutAccount & { webId?: string }) | undefined> => {
       try {
         const { data } = await book.loadContact(entry.id);
-        if (!data.webId || data.webId === client.webId) return undefined;
+        if (data.webId === client.webId) return undefined;
         return {
-          webId: data.webId,
+          ...(data.webId ? { webId: data.webId } : {}),
           displayName: data.name,
           emails: (data.emails ?? []).map((email) => email.replace(/^mailto:/i, "")),
         };
@@ -49,15 +56,21 @@ export const loadPeople = cached(async (client): Promise<SharingPerson[]> => {
     },
     6,
   );
-  const people = found.filter((person): person is SharingPerson => person !== undefined);
-  contactNames.set(client, new Map(people.map((person) => [person.webId, person.displayName])));
-  return [...new Map(people.map((person) => [person.webId, person])).values()].sort((a, b) =>
-    (a.displayName as string).localeCompare(b.displayName as string),
+  const people = found.filter(
+    (person): person is SharingPerson & PersonWithoutAccount => !!person?.webId,
   );
+  const withoutAccount = found.filter(
+    (person): person is PersonWithoutAccount => !!person && !person.webId,
+  );
+  contactNames.set(client, new Map(people.map((person) => [person.webId, person.displayName])));
+  return {
+    people: [...new Map(people.map((person) => [person.webId, person])).values()].sort(byName),
+    withoutAccount: withoutAccount.sort(byName),
+  };
 });
 /** The name Contacts has for an account already offered by a picker, without any request. */
 export const contactName = (client: ChatClient, webId: string): string | undefined =>
   contactNames.get(client)?.get(webId);
 /** Whether somebody is one of those contacts; the address book is read once, when first asked. */
 export const isContact = async (client: ChatClient, webId: string): Promise<boolean> =>
-  (await loadPeople(client)).some((person) => person.webId === webId);
+  (await loadPeople(client)).people.some((person) => person.webId === webId);

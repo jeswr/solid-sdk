@@ -4,7 +4,7 @@ import type { SharingPerson } from "@jeswr/suite-ui";
 import { useEffect, useState } from "react";
 import type { ChatClient } from "../lib/client";
 import { useChat } from "./chat-context";
-import { loadNames, loadPeople } from "./contact-people";
+import { type ContactPeople, loadNames, loadPeople } from "./contact-people";
 
 export { contactName, MAX_PICKER_CONTACTS } from "./contact-people";
 
@@ -21,21 +21,22 @@ export function matchingPeople(people: readonly SharingPerson[], query: string) 
     ),
   );
 }
+const NOBODY: ContactPeople = { people: [], withoutAccount: [] };
 /** People from Contacts for the pickers; empty while loading and when they can't be read. */
-export function useContactPeople(): readonly SharingPerson[] {
+export function useContactPeople(): ContactPeople {
   const { client } = useChat();
-  const [state, setState] = useState<{ client: ChatClient; people: SharingPerson[] }>();
+  const [state, setState] = useState<{ client: ChatClient; contacts: ContactPeople }>();
   useEffect(() => {
     let live = true;
     void loadPeople(client).then(
-      (people) => live && setState({ client, people }),
+      (contacts) => live && setState({ client, contacts }),
       () => {},
     );
     return () => {
       live = false;
     };
   }, [client]);
-  return state?.client === client ? state.people : [];
+  return state?.client === client ? state.contacts : NOBODY;
 }
 
 /**

@@ -9,6 +9,7 @@ import { act, click, h, key, mount } from "./drive-ui-dom";
 const mocks = vi.hoisted(() => ({ session: undefined as ChatSession | undefined }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/chat",
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 vi.mock(

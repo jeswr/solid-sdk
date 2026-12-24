@@ -214,8 +214,7 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
 test("creates and reopens a DM and copies an invitation", async ({ page }) => {
   await createRoom(page);
   await newConversation(page);
-  await page.getByRole("tab", { name: "Direct message", exact: true }).click();
-  await page.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await page.getByRole("combobox", { name: "To", exact: true }).fill(BOB);
   await page.getByRole("button", { name: "Add person", exact: true }).click();
   await page.getByRole("button", { name: "Start direct message", exact: true }).click();
   await page.getByRole("button", { name: "Copy invite link", exact: true }).click();
@@ -228,8 +227,7 @@ test("creates and reopens a DM and copies an invitation", async ({ page }) => {
     "bob.example.org",
   );
   await newConversation(page);
-  await page.getByRole("tab", { name: "Direct message", exact: true }).click();
-  await page.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await page.getByRole("combobox", { name: "To", exact: true }).fill(BOB);
   await page.getByRole("button", { name: "Add person", exact: true }).click();
   await page.getByRole("button", { name: "Start direct message", exact: true }).click();
   await expect(page).toHaveURL(dmUrl);
@@ -270,8 +268,9 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   page,
 }) => {
   await page.goto("/chat/new");
+  await page.getByRole("button", { name: /^Make it a room/ }).click();
   await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Invited book club");
-  await page.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await page.getByRole("combobox", { name: "To", exact: true }).fill(BOB);
   await page.getByRole("button", { name: "Add person", exact: true }).click();
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   await page.getByRole("button", { name: "Open conversation", exact: true }).click();
