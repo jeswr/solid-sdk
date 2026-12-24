@@ -14,6 +14,13 @@ export const podUrl = (slug: string) =>
     : `${POD_ORIGIN}/${slug}/`;
 /** Where the harness really listens. */
 export const LIVE_PORT = Number(process.env.SUITE_LIVE_PORT ?? 8443);
+/** Which browser the journeys run in: "chromium" (default), "firefox" or "webkit". */
+export const LIVE_BROWSER = (process.env.SUITE_LIVE_BROWSER || "chromium") as
+  | "chromium"
+  | "firefox"
+  | "webkit";
+/** Firefox and WebKit cannot be told where a name points, so they reach the harness by proxy. */
+export const PROXY_PORT = LIVE_PORT + 1;
 /** Chromium flags that send both addresses there. */
 export const BROWSER_ARGS = [
   `--host-resolver-rules=MAP *.test:443 127.0.0.1:${LIVE_PORT}`,
