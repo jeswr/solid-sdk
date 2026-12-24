@@ -3,6 +3,7 @@ import { wacView } from "../../../lib/wac-view";
 import { accessControl } from "../lib/client/access";
 import { createSolidDriveClient, DriveError, type MoveResource } from "../lib/client/client";
 import { discoveryOptions, requireResourceAssertion } from "../lib/client/commit";
+import { alreadyBridged, bridgeServerGaps } from "../lib/client/server-gaps";
 
 /**
  * Bind a reverse move to the version captured after the original move. The
@@ -30,12 +31,14 @@ export async function moveWithValidator(
     tree?.map((resource) => [resource.url, requireResourceAssertion(resource, unavailable)]),
   );
   const auxiliaries = new Set<string>();
-  const policies = accessControl(wacView(options.fetch, options.storageUrl), options.storageUrl);
+  // The versions captured after the move are the ones this transport shows.
+  const transport = bridgeServerGaps(options.fetch);
+  const policies = accessControl(wacView(transport, options.storageUrl), options.storageUrl);
   let createdEtag: string | null = null;
   let folderCopied = false;
   const client = createSolidDriveClient({
     ...options,
-    fetch: async (input, init) => {
+    fetch: alreadyBridged(async (input, init) => {
       const request = input instanceof Request ? input : undefined;
       const url = request?.url ?? String(input);
       const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
@@ -61,7 +64,7 @@ export async function moveWithValidator(
           throw new Error("No validator for rollback");
         headers.set("if-match", createdEtag);
       }
-      const response = await options.fetch(input, { ...init, headers });
+      const response = await transport(input, { ...init, headers });
       // Also verify the read response: some adapters ignore GET preconditions.
       // Never hand replacement bytes to the client's copy implementation.
       if (
@@ -96,7 +99,7 @@ export async function moveWithValidator(
         folderCopied = true;
       }
       return response;
-    },
+    }, transport),
   });
   if (folder) {
     const seen = new Set<string>();

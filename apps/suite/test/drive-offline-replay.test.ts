@@ -587,7 +587,7 @@ it("keeps the offline bytes without downloading the current remote body", async 
   expect(await (await f.pod.fetch(`${FILE}-conflict-1000`)).text()).toBe("mine");
 });
 
-it("requires a strong source validator even when the kept copy already exists", async () => {
+it("requires a source validator even when the kept copy already exists", async () => {
   const f = await wacPod();
   const { version } = await opened(f);
   const delegate = driveReplayDelegate({ root: DRIVE })(session(f));
@@ -599,7 +599,7 @@ it("requires a strong source validator even when the kept copy already exists", 
   f.after(async (url, method, response) => {
     if (url !== FILE || method !== "HEAD") return response;
     const headers = new Headers(response.headers);
-    headers.set("etag", 'W/"weak"');
+    headers.delete("etag");
     return new Response(null, { status: response.status, headers });
   });
   await expect(delegate(delivery, ctx())).rejects.toMatchObject({

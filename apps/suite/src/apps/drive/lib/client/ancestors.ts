@@ -91,6 +91,8 @@ export function ancestorGuard(options: {
     etag: string,
     checks: CommitChecks & { readonly verifyHeaders: NonNullable<CommitChecks["verifyHeaders"]> },
   ) => Promise<void>;
+  /** Installing its access document gave this folder a new version. */
+  onVersion: (url: string, from: string, etag: string) => void;
   onPrivateFolder?: (url: string) => void;
   onProtectionChange?: (url: string) => void;
 }) {
@@ -193,14 +195,20 @@ export function ancestorGuard(options: {
     );
   };
   const install = async (url: string, policy: OwnAccess, from: string, guard: AccessWriteGuard) => {
-    const saved = await access.install(policy, from, url, guard, async (written) => {
+    let { etag } = guard.identity;
+    const saved = await access.install(policy, from, url, guard, async (written, changed) => {
+      // Some servers count a folder's access document as part of the folder.
+      if (changed) {
+        options.onVersion(url, etag, changed);
+        etag = changed;
+      }
       await ledger.set(url, {
         ...(await requirementFor(written, url)),
-        etag: guard.identity.etag,
+        etag,
         ownAcl: { url: written.url, etag: written.etag },
       });
     });
-    return retireProtection(url, saved, guard.identity.etag, saved.verifyResourceTransition);
+    return retireProtection(url, saved, etag, saved.verifyResourceTransition);
   };
   const cleanup = async (url: string, response: Response, installed?: OwnAccess) => {
     const etag = response.headers.get("etag");

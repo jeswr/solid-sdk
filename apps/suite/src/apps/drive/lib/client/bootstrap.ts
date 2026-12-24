@@ -4,6 +4,7 @@ import { wacView } from "../../../../lib/wac-view";
 import { accessControl } from "./access";
 import { DriveError, discoverContentTargets } from "./client";
 import { commitHttp, type ResourceAssertion, unconfirmedIdentityMessage } from "./commit";
+import { bridgeServerGaps } from "./server-gaps";
 
 export class BootstrapIdentityError extends DriveError {
   constructor(url: string) {
@@ -17,7 +18,7 @@ export class BootstrapIdentityError extends DriveError {
  * for the same bytes. Only this adapter's own successful writes advance approval.
  */
 export function driveBootstrapFetch(transport: typeof fetch, storageUrl: string): typeof fetch {
-  const http = wacView(transport, storageUrl);
+  const http = wacView(bridgeServerGaps(transport), storageUrl);
   const access = accessControl(http, storageUrl);
   const discovery = new Map<string, ResourceAssertion["verifyHeaders"]>();
   const approved = new Map<string, string | null>();

@@ -11,7 +11,7 @@
  * implementation swaps and the interface stays.
  */
 
-import { fetchRdf, parseRdf, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
+import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { Container, Resource } from "@solid/object";
@@ -24,6 +24,7 @@ import { DriveResource } from "../model/model";
 import { canWriteFromWacAllow } from "../open-with/docs";
 import {
   type AccessBinding,
+  type AccessLook,
   type AccessState,
   accessControl,
   accessGains,
@@ -62,13 +63,16 @@ import {
 import { containerVersions } from "./container-versions";
 import { DriveDeletePendingError, deletionControl, isDeletionFailure } from "./deletion";
 import { protectionLedger } from "./protection-ledger";
-import { containerData, containsGraph, isomorphicGraph, relocate, sameGraph } from "./rdf";
+import { containerData, containsGraph, relocate, sameGraph } from "./rdf";
+import { holdsBytes, readBackTooLarge, storedValidator } from "./read-back";
+import { bridgeServerGaps, isCheckedTag } from "./server-gaps";
 import { sourceOperation } from "./source-operations";
 import { withWorkbook } from "./workbook";
 
 export type { ContainerPolicy } from "./ancestors";
 export { policyArchiveOf } from "./ancestors";
 export { DriveDeletePendingError } from "./deletion";
+export { BYTE_READ_BACK_LIMIT, RDF_READ_BACK_LIMIT } from "./read-back";
 
 /** Resolve historical ancestor requirements, falling back to verified owner-only access. */
 export interface AncestorPolicy {
@@ -236,6 +240,7 @@ export interface DriveClient {
       readonly ifMatch?: string;
       readonly verifyHeaders?: ResourceAssertion["verifyHeaders"];
       readonly sourceGuards?: readonly ResourceIdentity[];
+      readonly watch?: TransferWatch;
     },
   ): Promise<void>;
   /** Move = copy + verified, conditional delete; returns the copied identity. */
@@ -252,6 +257,7 @@ export interface DriveClient {
       archiveContainers?: (archive: string) => Promise<void>;
       /** Approved ancestor versions, retained through partial-tree recovery. */
       readonly sourceGuards?: readonly ResourceIdentity[];
+      readonly watch?: TransferWatch;
     },
   ): Promise<MoveResult>;
   /** `ifMatch` binds files and recursive roots to the approved version. */
@@ -273,6 +279,18 @@ export interface DriveClient {
    * each item that was waiting, whether or not its deletion has finished.
    */
   recheckDeletions?(onRecheck?: (url: string) => void): Promise<readonly string[]>;
+}
+
+/** Follow a copy or move item by item, and stop it while nothing has been removed yet. */
+export interface TransferWatch {
+  /** What was copied so far is taken away again. Ignored once originals are being removed. */
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: {
+    readonly done: number;
+    readonly total: number;
+    /** Everything is copied and the originals are being removed: too late to stop. */
+    readonly removing: boolean;
+  }) => void;
 }
 
 export type DriveErrorKind =
@@ -334,21 +352,6 @@ export class DriveUploadError extends DriveError {
       : "Your storage didn't confirm this upload, and the stored file couldn't be verified. Check your storage before retrying.";
   }
 }
-
-// Read-back is a fallback for servers without PUT receipts. Bound graph parsing and
-// isomorphism to 5 MiB of sent RDF; other sent bodies may be at most 100 MiB.
-export const RDF_READ_BACK_LIMIT = 5 * 1024 * 1024;
-export const BYTE_READ_BACK_LIMIT = 100 * 1024 * 1024;
-const RDF_MEDIA_TYPES = new Set<string>([
-  ...SUPPORTED_RDF_MEDIA_TYPES,
-  // parseRdf currently rejects these; keep them on the RDF path to fail closed.
-  "text/n3",
-  "application/rdf+xml",
-]);
-const mediaType = (value: string | null) => value?.split(";")[0]?.trim().toLowerCase();
-const isRdf = (contentType: string | null) => RDF_MEDIA_TYPES.has(mediaType(contentType) ?? "");
-const readBackTooLarge = (sent: Blob | string, contentType: string) =>
-  new Blob([sent]).size > (isRdf(contentType) ? RDF_READ_BACK_LIMIT : BYTE_READ_BACK_LIMIT);
 
 export function isMissingItem(error: unknown): boolean {
   return error instanceof DriveError && (error.status === 404 || error.status === 410);
@@ -456,14 +459,19 @@ function verifyScopeHeaders(scope: AccessScope, url: string, headers: Headers): 
   for (const check of scope) check.binding.verifyEndpoint?.(url, headers);
 }
 
+const RECHECKED_AT_ONCE = 8;
 async function recheckScope(scope: AccessScope): Promise<void> {
-  for (const check of scope) {
-    try {
-      await check.binding.recheck();
-    } catch (error) {
-      await check.compensation?.rollback();
-      throw error;
-    }
+  const look: AccessLook = new Map();
+  const checks = [...scope];
+  // A folder has a check for each item in it. Several are read at once, and all of those have
+  // ended before the first that failed is rolled back.
+  for (let at = 0; at < checks.length; at += RECHECKED_AT_ONCE) {
+    const some = checks.slice(at, at + RECHECKED_AT_ONCE);
+    const results = await Promise.allSettled(some.map(({ binding }) => binding.recheck(look)));
+    const failed = results.findIndex(({ status }) => status === "rejected");
+    if (failed < 0) continue;
+    await some[failed]?.compensation?.rollback();
+    throw (results[failed] as PromiseRejectedResult).reason;
   }
 }
 
@@ -606,8 +614,13 @@ export function createSolidDriveClient(options: {
   onProtectionChange?: (url: string) => void;
 }): DriveClient {
   const { storageUrl } = options;
-  const http = wacView(options.fetch, storageUrl);
-  const access = accessControl(http, storageUrl);
+  const http = wacView(bridgeServerGaps(options.fetch), storageUrl);
+  // Some servers count access documents as part of the folder they are in, so writing one gives
+  // that folder a new version, as writing a file in it does.
+  const access = accessControl(http, storageUrl, {
+    prepare: (url) => versions.prepare(url),
+    committed: (parents, response) => versions.committed(parents, response),
+  });
   const ledger = protectionLedger(http);
   const deletion = deletionControl(http, errorFor);
   const protection = async (url: string): Promise<{ protectionRequired?: true }> =>
@@ -1040,60 +1053,8 @@ export function createSolidDriveClient(options: {
   // the next write and as the identity
   // for a non-destructive post-write check, never for compensation, rollback,
   // cleanup or any captured resource identity. Any failure means "not certified".
-  const readBackValidator = async (
-    url: string,
-    sent: Blob | string,
-    contentType: string,
-  ): Promise<string | undefined> => {
-    if (readBackTooLarge(sent, contentType)) return undefined;
-    const rdf = isRdf(contentType);
-    try {
-      const current = await http(url, {
-        cache: "no-store",
-        ...(rdf ? { headers: { accept: contentType } } : {}),
-      });
-      const etag = current.headers.get("etag");
-      const responseType = current.headers.get("content-type");
-      if (
-        !current.ok ||
-        !etag ||
-        !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag) ||
-        (rdf ? !isRdf(responseType) : mediaType(responseType) !== mediaType(contentType))
-      ) {
-        await current.body?.cancel();
-        return undefined;
-      }
-      if (rdf) {
-        // Parse the response stream with a byte budget too: reserialization may expand
-        // a small upload. The same base resolves relative IRIs in either syntax.
-        const options = { baseIRI: url, maxBytes: RDF_READ_BACK_LIMIT };
-        const actual = await parseRdf(current.body ?? "", responseType, options);
-        const expected = await parseRdf(await new Response(sent).text(), contentType, options);
-        return isomorphicGraph(expected, actual) ? etag : undefined;
-      }
-      const expected = new Uint8Array(await new Response(sent).arrayBuffer());
-      // Compare incrementally and stop at the first mismatch or excess byte.
-      let offset = 0;
-      if (current.body) {
-        const reader = current.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (
-            offset + value.length > expected.length ||
-            value.some((byte, index) => byte !== expected[offset + index])
-          ) {
-            await reader.cancel();
-            return undefined;
-          }
-          offset += value.length;
-        }
-      }
-      return offset === expected.length ? etag : undefined;
-    } catch {
-      return undefined;
-    }
-  };
+  const readBackValidator = (url: string, sent: Blob | string, contentType: string) =>
+    storedValidator(http, url, sent, contentType);
 
   const strongEtag = (etag: string | null) => (etag && !etag.startsWith("W/") ? etag : undefined);
   // Read-back validators of committed writes, kept off the Response (and so out of
@@ -1695,7 +1656,9 @@ export function createSolidDriveClient(options: {
       }),
     error: errorFor,
     owner: () => owner,
-    deleteVersion: (url, etag, checks) => deleteVersion(url, etag, undefined, checks),
+    deleteVersion: (url, etag, checks) =>
+      deleteVersion(url, versions.current(url, etag), undefined, checks),
+    onVersion: versions.advance,
     ...(options.onPrivateFolder ? { onPrivateFolder: options.onPrivateFolder } : {}),
     ...(options.onProtectionChange ? { onProtectionChange: options.onProtectionChange } : {}),
   });
@@ -1900,7 +1863,10 @@ export function createSolidDriveClient(options: {
     verifyAccess: () => Promise<void>,
     compensation: Compensation,
     scope: AccessScope,
+    /** Called as each item begins and once it is complete. */
+    onItem: (complete: boolean) => void,
   ) => {
+    onItem(false);
     await verifyAccess();
     const policy =
       source.targetAccess ?? (source.access.status === "known" ? source.access.policy : undefined);
@@ -1950,7 +1916,7 @@ export function createSolidDriveClient(options: {
           await serialize([...data]),
           {
             contentType: "text/turtle",
-            ifMatch: validator(to, resource.etag),
+            ifMatch: validator(to, versions.current(to, resource.etag)),
           },
           { kind: "protect-ancestors" },
           verifyAccess,
@@ -1978,6 +1944,7 @@ export function createSolidDriveClient(options: {
           verifyAccess,
           compensation,
           scope,
+          onItem,
         );
     } else {
       let placeholder: CreatedResource | undefined;
@@ -2030,6 +1997,7 @@ export function createSolidDriveClient(options: {
       );
       await verifyAccess();
     }
+    onItem(true);
   };
 
   const verifySnapshotIdentity = async (source: SourceSnapshot) => {
@@ -2572,6 +2540,7 @@ export function createSolidDriveClient(options: {
     sourceGuards: readonly ResourceIdentity[] = [],
     approvedDiscovery?: ResourceAssertion["verifyHeaders"],
     approvedSource?: SourceSnapshot,
+    watch?: TransferWatch,
   ): Promise<MoveResult> => {
     access.assertContentDestination(to);
     if (moving) access.assertContentDestination(from);
@@ -2713,6 +2682,7 @@ export function createSolidDriveClient(options: {
           await verifyAccess();
         };
         const deleted: string[] = [];
+        let copied = 0;
         let deleting = false;
         let verifyingCopy = false;
         const destinations = new Map<string, MoveResource>();
@@ -2723,7 +2693,19 @@ export function createSolidDriveClient(options: {
           await checkResourceIdentity(destination.url, etag, (headers) =>
             verifyScopeHeaders(scope, destination.url, headers),
           );
+          if (isCheckedTag(etag)) await verifyBytes(source.url, destination.url);
           verifyingCopy = false;
+        };
+        /**
+         * A weak ETag may stay the same while bytes change, and the server will not hold the
+         * original still. So the copy, and the original for as long as it exists, are read again
+         * and compared with what was copied: an original goes only when all three are the same.
+         */
+        const verifyBytes = async (original: string, copy: string) => {
+          const { body } = nodes.find(({ url }) => url === original) as SourceSnapshot;
+          if (!body) return;
+          for (const url of deleted.includes(original) ? [copy] : [copy, original])
+            if (!(await holdsBytes(http, url, body))) throw new DriveError("conflict", 412, url);
         };
         try {
           await preparePolicies(
@@ -2749,7 +2731,13 @@ export function createSolidDriveClient(options: {
             verifyAccess,
             compensation,
             scope,
+            (complete) => {
+              if (complete) copied += 1;
+              else watch?.signal?.throwIfAborted();
+              watch?.onProgress?.({ done: copied, total: nodes.length, removing: false });
+            },
           );
+          watch?.signal?.throwIfAborted();
           if (moving) {
             await beforeDelete?.();
             verifyingCopy = true;
@@ -2804,7 +2792,9 @@ export function createSolidDriveClient(options: {
               await verifyAccess();
               await verifyDestination({ url });
             }
+            watch?.signal?.throwIfAborted();
             deleting = true;
+            watch?.onProgress?.({ done: copied, total: nodes.length, removing: true });
             await deleteSnapshot(
               source,
               deleted,
@@ -2897,6 +2887,7 @@ export function createSolidDriveClient(options: {
                 capturedGuards,
                 approvedDiscovery,
                 source,
+                watch,
               );
             }
             throw error;
@@ -2958,6 +2949,8 @@ export function createSolidDriveClient(options: {
       opts?.ifMatch,
       opts?.sourceGuards,
       opts?.verifyHeaders,
+      undefined,
+      opts?.watch,
     );
   };
 
@@ -2984,6 +2977,8 @@ export function createSolidDriveClient(options: {
       opts?.ifMatch,
       opts?.sourceGuards,
       opts?.verifyHeaders,
+      undefined,
+      opts?.watch,
     );
   };
 

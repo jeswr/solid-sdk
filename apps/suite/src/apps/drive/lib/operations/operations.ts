@@ -1746,14 +1746,21 @@ async function aggregateListing(
   client: DriveClient,
   url: string,
   missing: Set<string>,
+  onUnread?: (url: string, error: unknown) => void,
 ): Promise<DriveItem[]> {
   try {
     return await client.list(url);
   } catch (error) {
-    if (!isMissingItem(error)) throw error;
-    missing.add(url);
+    if (isMissingItem(error)) missing.add(url);
+    else if (onUnread) onUnread(url, error);
+    else throw error;
     return [];
   }
+}
+
+/** Told of a folder a scan left out because it couldn't be read. Without it, the scan fails. */
+interface ScanOptions {
+  readonly onUnread?: (url: string, error: unknown) => void;
 }
 
 /** Delete items trashed more than `days` ago (max `limit` per run). Online only. */
@@ -1787,7 +1794,12 @@ export async function purgeExpired(
 export async function recentFiles(
   client: DriveClient,
   roots: readonly string[],
-  options: { maxDepth?: number; maxContainers?: number; concurrency?: number; limit?: number } = {},
+  options: ScanOptions & {
+    maxDepth?: number;
+    maxContainers?: number;
+    concurrency?: number;
+    limit?: number;
+  } = {},
 ): Promise<(DriveItem & { folder: string })[]> {
   const maxDepth = options.maxDepth ?? 4;
   const maxContainers = options.maxContainers ?? 400;
@@ -1802,7 +1814,10 @@ export async function recentFiles(
     visited += batch.length;
     const listings = await Promise.all(
       batch.map(({ url, depth }) =>
-        aggregateListing(client, url, missing).then((items) => ({ url, depth, items })),
+        // The places asked for must be readable; a folder inside them may be left out.
+        aggregateListing(client, url, missing, depth > 0 ? options.onUnread : undefined).then(
+          (items) => ({ url, depth, items }),
+        ),
       ),
     );
     const next: { url: string; depth: number }[] = [];
@@ -1829,7 +1844,7 @@ export async function searchByName(
   client: DriveClient,
   root: string,
   query: string,
-  options: { limit?: number } = {},
+  options: ScanOptions & { limit?: number } = {},
 ): Promise<(DriveItem & { folder: string })[]> {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return [];
@@ -1841,7 +1856,11 @@ export async function searchByName(
     const batch = frontier.splice(0, 8);
     visited += batch.length;
     const listings = await Promise.all(
-      batch.map((url) => aggregateListing(client, url, missing).then((items) => ({ url, items }))),
+      batch.map((url) =>
+        aggregateListing(client, url, missing, url === root ? undefined : options.onUnread).then(
+          (items) => ({ url, items }),
+        ),
+      ),
     );
     for (const { url, items } of listings) {
       for (const item of items) {

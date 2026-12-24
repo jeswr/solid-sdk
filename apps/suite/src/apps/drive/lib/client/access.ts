@@ -13,9 +13,11 @@ import {
   type CommitChecks,
   commitHttp,
   type PolicyIdentity,
+  type ResourceAssertion,
   type ResourceIdentity,
 } from "./commit";
 import { relocate, sameGraph } from "./rdf";
+import { folderReceipt } from "./server-gaps";
 
 const ACL = "http://www.w3.org/ns/auth/acl#";
 const ACP_NS = "http://www.w3.org/ns/solid/acp#";
@@ -192,7 +194,31 @@ function accessMode(headers: Headers, wacHeaders: ReadonlySet<string>): string {
   );
 }
 
-export function accessControl(http: typeof globalThis.fetch, storageUrl: string) {
+/**
+ * What one look at the access of several items has read so far. Items in the same folder share
+ * the folders above them, so one look reads each address once. A later look starts empty: nothing
+ * read in one may stand in for the next, and the last checks before a write read for themselves.
+ */
+export type AccessLook = Map<string, Promise<unknown>>;
+function once<T>(look: AccessLook | undefined, key: string, read: () => Promise<T>): Promise<T> {
+  if (!look) return read();
+  let pending = look.get(key) as Promise<T> | undefined;
+  if (!pending) {
+    pending = read();
+    look.set(key, pending);
+  }
+  return pending;
+}
+
+export function accessControl(
+  http: typeof globalThis.fetch,
+  storageUrl: string,
+  /** The folders whose version writing an access document may change. */
+  folders?: {
+    readonly prepare: (url: string) => Promise<readonly ResourceAssertion[]>;
+    readonly committed: (parents: readonly ResourceAssertion[], response: Response) => void;
+  },
+) {
   const auxiliaryResources = new Set<string>();
   /** Ordinary content must never create, replace or remove an access-control document,
    * including encoded names, implicit ancestors and custom discovered endpoints.
@@ -356,7 +382,7 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
     dataset: Store,
     resource?: string,
     guard?: AccessWriteGuard,
-    onWritten?: (policy: OwnAccess) => Promise<void>,
+    onWritten?: (policy: OwnAccess, resourceEtag?: string) => Promise<void>,
   ): Promise<OwnAccess> => {
     const state = await read(url);
     if (state.status === "unknown") throw new DriveAccessError(state.cause);
@@ -377,6 +403,9 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
     const body = await serialize([...dataset]);
     const verifyHeaders =
       expected?.verifyHeaders ?? current?.verifyHeaders ?? captureEndpoint(url, new Headers());
+    const parents = ((await folders?.prepare(url)) ?? []).filter(
+      (parent) => parent.url !== guard?.identity.url,
+    );
     const response = await commitHttp({
       http,
       url,
@@ -392,8 +421,9 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
                 verifyEndpoint(guard.identity.url, headers, { url });
               },
             },
+            ...parents,
           ]
-        : [],
+        : parents,
       policyGuards: guard?.policyGuards ?? [],
       error: (status) => new DriveAccessError(status),
       init: {
@@ -407,6 +437,7 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
       response: async (response) => response,
     });
     if (!response.ok) throw new DriveAccessError(response.status);
+    folders?.committed(parents, response);
     rejectAcp(response.headers);
     const receipt = response.headers.get("etag");
     if (!receipt || receipt.startsWith("W/"))
@@ -419,20 +450,24 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
       etag: receipt,
       verifyHeaders: current ? verifyHeaders : captureEndpoint(url, response.headers),
     };
-    await onWritten?.(written);
+    await onWritten?.(written, guard && folderReceipt(response.headers, guard.identity.url));
     const saved = await read(url, written);
     if (saved.status !== "known" || !samePolicy(dataset, saved.policy.dataset))
       throw new DriveAccessError("Policy verification failed");
     return saved.policy;
   };
-  const snapshot = async (resource: string, headers: Headers): Promise<AccessState> => {
+  const snapshot = async (
+    resource: string,
+    headers: Headers,
+    look?: AccessLook,
+  ): Promise<AccessState> => {
     try {
       rejectAcp(headers);
       if (headers.get("x-solid-demo-access-control") === "none")
         return { status: "none", demo: true };
       const url = discover(resource, headers);
       if (!url) return { status: "unknown", cause: "ACL Link unavailable" };
-      const state = await read(url);
+      const state = await once(look, `policy ${url}`, () => read(url));
       return {
         ...state,
         own: {
@@ -449,12 +484,16 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
     resource: string,
     inherit = false,
     allowAbsent = false,
+    look?: AccessLook,
   ): Promise<AccessState> => {
     try {
       let current: string | undefined = inherit ? parent(resource) : resource;
       let endpoint: AccessState["own"];
       while (current?.startsWith(storageUrl)) {
-        const response = await http(current, { method: "HEAD", cache: "no-store" });
+        const address = current;
+        const response = await once(look, `item ${address}`, () =>
+          http(address, { method: "HEAD", cache: "no-store" }),
+        );
         if (!response.ok && !(allowAbsent && response.status === 404))
           throw new DriveAccessError(response.status);
         if (
@@ -466,7 +505,7 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
           inherit = true;
           continue;
         }
-        const own = await snapshot(current, response.headers);
+        const own = await snapshot(current, response.headers, look);
         if (current === resource) endpoint = own.own;
         if (own.status === "unknown" || (own.status === "none" && own.demo)) return own;
         if (own.status === "known") {
@@ -523,7 +562,7 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
       from: string,
       to: string,
       guard?: AccessWriteGuard,
-      onWritten?: (policy: OwnAccess) => Promise<void>,
+      onWritten?: (policy: OwnAccess, resourceEtag?: string) => Promise<void>,
     ): Promise<
       OwnAccess & { readonly verifyResourceTransition: NonNullable<CommitChecks["verifyHeaders"]> }
     > {
@@ -651,11 +690,11 @@ export async function bindAccess(
   destinationOnly = false,
   capturedSource?: AccessState,
 ) {
-  const resolve = async (url: string) => {
+  const resolve = async (url: string, look: AccessLook = new Map()) => {
     const creation = access.creationReceipt(url);
     const [state, defaults] = await Promise.all([
-      access.effective(url, false, true),
-      url.endsWith("/") ? access.effective(`${url}.access-binding`, true, true) : undefined,
+      access.effective(url, false, true, look),
+      url.endsWith("/") ? access.effective(`${url}.access-binding`, true, true, look) : undefined,
     ]);
     const resolved = {
       resource: requireAccess(state, url),
@@ -790,14 +829,14 @@ export async function bindAccess(
       };
       if (from === to) source = destination;
     },
-    async recheck(): Promise<void> {
+    async recheck(look: AccessLook = new Map()): Promise<void> {
       acceptCreation(from, source);
       acceptCreation(to, destination);
       // `resolve` reads both ends afresh; one resource at both ends is read once. A failure
       // waits for the other end, so no read is left behind for a rollback to race.
       const reads = [...new Set([from, to])]
         .filter((url) => !retired.has(url))
-        .map(async (url) => [url, await resolve(url)] as const);
+        .map(async (url) => [url, await resolve(url, look)] as const);
       await Promise.allSettled(reads);
       const current = new Map(await Promise.all(reads));
       const currentSource = current.get(from);

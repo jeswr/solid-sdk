@@ -209,19 +209,33 @@ it("round 56 shape a: copy preserves its caller-approved source validator across
   expect(f.pod.has(to)).toBe(false);
 });
 
-it.each([
-  "recursive remove",
-  "move",
-  "Restore",
-  "partial Restore",
-  "Delete forever",
-  "Empty Trash",
-])("round 56: %s keeps the approved parent when standard LDP provides no atomic receipt", async (step) => {
+// Standard LDP doesn't say what a write did to the folder above. Comparing the folder's listing
+// before and after says it, but only while nobody else has touched the folder.
+it.each(
+  [
+    "recursive remove",
+    "move",
+    "Restore",
+    "partial Restore",
+    "Delete forever",
+    "Empty Trash",
+  ].flatMap((step) => [
+    [step, "untouched"],
+    [step, "changed by someone else"],
+  ]),
+)("round 56: without an atomic receipt, %s of a folder that is %s", async (step, folder) => {
   const f = await rdfPod();
   const source = `${PRIVATE}tree/`;
   await f.pod.fetch(`${source}child`, { method: "PUT", body: "original" });
-  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
   let target = source;
+  let intruder: string | undefined;
+  f.after(async (url, method, response) => {
+    response.headers.delete("x-solid-drive-parent-validators");
+    if (intruder && method === "DELETE" && url === `${target}child`)
+      await f.pod.fetch(intruder, { method: "PUT", body: "theirs" });
+    return response;
+  });
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
   let run: () => Promise<unknown>;
   if (["Restore", "partial Restore", "Delete forever", "Empty Trash"].includes(step)) {
     if (step === "partial Restore")
@@ -245,12 +259,15 @@ it.each([
         ? client.move(source, `${PRIVATE}moved/`, { kind: "preserve-source" })
         : client.remove(source, { recursive: true });
   f.calls.length = 0;
-  f.after(async (_url, _method, response) => {
-    response.headers.delete("x-solid-drive-parent-validators");
-    return response;
-  });
+  if (folder !== "untouched") intruder = `${target}intruder`;
   const result = await run().catch((error) => error);
-  expect(result instanceof Error || (result as { failed: unknown[] }).failed.length > 0).toBe(true);
+  const failed = result instanceof Error || (result?.failed?.length ?? 0) > 0;
+  expect(failed).toBe(folder !== "untouched");
+  if (folder === "untouched") {
+    expect(f.pod.has(target)).toBe(false);
+    return;
+  }
+  expect(await (await f.pod.fetch(`${target}intruder`)).text()).toBe("theirs");
   expect(f.pod.has(target)).toBe(true);
   expect(f.calls).not.toContainEqual({ url: target, method: "DELETE" });
 });

@@ -122,7 +122,6 @@ it.each(
   f.after(async (target, method, response) => {
     // sst-2vvz: the read-back of the written file offers no strong validator either.
     if (readBack && target === url && method === "GET") {
-      readBack = false;
       if (receipt === "missing") response.headers.delete("etag");
       else response.headers.set("etag", 'W/"weak"');
     }

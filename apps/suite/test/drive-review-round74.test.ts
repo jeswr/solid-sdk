@@ -312,9 +312,14 @@ it("round 74: a weak bootstrap read cannot authorize an overwrite", async () => 
     return response;
   });
   const http = driveBootstrapFetch(f.fetch, ROOT);
-  expect((await http(url)).headers.get("etag")).toBe('W/"weak"');
-  await expect(
-    http(url, { method: "PUT", body: "ours", headers: { "if-match": 'W/"weak"' } }),
-  ).rejects.toThrow("could not be confirmed");
+  // A weak version is marked as one that has to be checked again right before the write.
+  const seen = (await http(url)).headers.get("etag") ?? "";
+  expect(seen).toBe('"drive-checked:weak"');
+  const overwrite = await http(url, {
+    method: "PUT",
+    body: "ours",
+    headers: { "if-match": seen },
+  }).catch(() => undefined);
+  expect(overwrite?.ok ?? false).toBe(false);
   expect(f.calls).not.toContainEqual({ url, method: "PUT" });
 });
