@@ -97,11 +97,10 @@ test("creates formulas and formatting, adds a sheet and chart, exports CSV/XLSX 
   await expect
     .poll(() => page.evaluate(() => window.__sheetsEngine?.activeSheet().name))
     .toBe("Sheet1");
-  const selectedRange = await page.evaluate(() => window.__sheetsEngine?.selection?.().range);
   await chooseFrom(page, "Insert", "Chart");
   await expect(page.getByLabel("Chart title", { exact: true })).toBeFocused();
-  await expect(page.getByLabel("Data range (A1)")).toHaveValue(selectedRange as string);
-  await page.getByLabel("Data range (A1)").fill("A1:A4");
+  // From one cell, all the cells around it: a chart of one cell shows nothing.
+  await expect(page.getByLabel("Data range (A1)")).toHaveValue("A1:A4");
   await page.getByLabel("Chart title", { exact: true }).fill("Totals");
   await page.getByLabel("Chart type").selectOption("line");
   await page
