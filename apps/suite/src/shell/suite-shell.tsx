@@ -152,7 +152,7 @@ function Frame({
   const area =
     slug !== "home" || pathname === "/home" || pathname.startsWith("/home/")
       ? app?.name
-      : pathname.startsWith("/settings/")
+      : pathname === "/settings" || pathname.startsWith("/settings/")
         ? t("settings.title")
         : undefined;
   const title = app
@@ -281,7 +281,7 @@ function Frame({
           }
           {...(details ? { details } : {})}
           topBar={{
-            appName: app.name,
+            appName: area ?? app.name,
             context,
             contextOnly,
             actions,

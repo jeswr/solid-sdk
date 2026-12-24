@@ -353,3 +353,35 @@ html[data-app-colours="true"] .suite-rail-button[href="/health"] {
 .settings-technical dd {
   margin: 0;
 }
+
+/* The way to the other sections where the sidebar is a drawer. */
+.settings-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  justify-self: start;
+  color: var(--primary);
+}
+.settings-index ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-index li + li {
+  border-top: 1px solid var(--border);
+}
+.settings-index a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  color: inherit;
+  text-decoration: none;
+}
+@media (min-width: 1024px) {
+  .settings-all,
+  .settings-index {
+    display: none;
+  }
+}

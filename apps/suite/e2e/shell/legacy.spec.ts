@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-test("demo recovery and legacy contact persists with the selected folders and applies no grants", async ({
+test("demo recovery checklist, and a saved plan that stays readable and applies no grants", async ({
   page,
 }) => {
   await page.goto("/welcome?next=%2Fsettings%2Faccount");
@@ -23,32 +23,24 @@ test("demo recovery and legacy contact persists with the selected folders and ap
     "href",
     "/settings/export",
   );
-  await page
-    .getByLabel("Legacy contact WebID", { exact: true })
-    .fill("https://jordan.example/profile/card#me");
-  await page.getByLabel("Display name", { exact: true }).fill("Jordan");
-  await page
-    .getByRole("combobox", { name: "Access scope", exact: true })
-    .selectOption("containers");
-  await page.getByRole("checkbox", { name: "Photos /drive/Photos/", exact: true }).check();
-  await page.getByRole("checkbox", { name: "Work /drive/Work/", exact: true }).check();
-  await page.getByRole("button", { name: "Add legacy contact", exact: true }).click();
-  const preview = page.getByRole("region", { name: "Proposed access preview" });
-  await expect(preview).toContainText("Jordan would be able to read Photos and Work.");
-  await page.getByRole("button", { name: "Save legacy plan", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Legacy plan saved." })).toBeVisible();
-  // Inspect the fixture's actual ACL bytes, proving save did not apply contact grants.
+  // The seeded plan stays readable, but no plan can be filled in: nothing would carry it out.
+  const wishes = page.getByRole("region", { name: "Your saved wishes" });
+  await expect(wishes).toContainText("Alex (fictional): Photos");
+  await expect(wishes).toContainText("Nobody has been given access");
+  await expect(page.getByLabel("Legacy contact WebID")).toHaveCount(0);
+  await wishes.getByRole("button", { name: "Delete my legacy plan", exact: true }).click();
+  await expect(wishes).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(wishes).toBeVisible();
+  // Inspect the fixture's actual ACL bytes, proving the plan's people have no grant.
   const privateAcl = await page.evaluate(async () => {
     const pod = window.__suiteDemoPod;
     if (!pod) throw new Error("Expected the demo pod fixture");
     return (await pod.fetch("https://alice.demo.pod/settings/legacy-plan.ttl.acl")).text();
   });
-  expect(privateAcl).not.toContain("jordan.example");
+  expect(privateAcl).not.toContain("alex.example");
   await page.reload();
-  await expect(page.getByRole("region", { name: "Proposed access preview" })).toContainText(
-    "Jordan would be able to read Photos and Work.",
-  );
-  await expect(page.getByRole("button", { name: "Remove Jordan" })).toBeVisible();
+  await expect(wishes).toContainText("Alex (fictional): Photos");
   const a11y = await new AxeBuilder({ page }).analyze();
   expect(a11y.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual(
     [],

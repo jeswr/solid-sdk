@@ -301,6 +301,7 @@ for (const [section, title] of [
       page
         .locator("#main-content")
         .locator("a, button:enabled, input:enabled, select:enabled, textarea:enabled, summary")
+        .filter({ visible: true })
         .first(),
     ).toBeVisible();
     await capture(page, `settings-${section}`, info.project.name);
@@ -411,9 +412,18 @@ test("downloaded diagnostics contain no Account IDs or storage URLs", async ({ p
   expect(data).not.toMatch(/https?:|%3a/iu);
 });
 
-test("settings redirects to account and reflows at 320px", async ({ page }, info) => {
+test("settings lists its sections on a phone and opens account on a desktop", async ({
+  page,
+}, info) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await page.goto("/settings");
+  const list = page.locator("#main-content").getByRole("navigation", { name: "Settings sections" });
+  await expect(list.getByRole("link")).toHaveCount(12);
+  await capture(page, "settings-320", info.project.name);
+  await list.getByRole("link", { name: "Storage", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/storage$/);
+  await page.getByRole("link", { name: "All settings", exact: true }).click();
+  await expect(list).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page).toHaveURL(/\/settings\/account$/);
-  await capture(page, "settings-account-320", info.project.name);
 });
