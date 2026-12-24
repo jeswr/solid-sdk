@@ -6,7 +6,23 @@
   var AX = window.AX;
   var esc = AX.esc;
   var SPEC = '40-conformance';
-  var STATUSES = ['met', 'partly', 'not-met', 'document-only', 'blocked'];
+  // The five statuses of packages/agent-reference/conformance/README.md, in plain words.
+  var STATUSES = [
+    ['met', 'Met', 'The engine does it, and the cited tests and traces show it.', 'ok'],
+    ['partly', 'Partly met', 'The engine does part of it, or the evidence is incomplete.', ''],
+    ['not-met', 'Not met', 'The engine cannot do it yet.', 'bad'],
+    ['document-only', 'For documents', 'The clause says what a specification must state, so there is nothing for an engine to do.', ''],
+    ['blocked', 'Blocked', 'Something else has to come first.', 'bad'],
+  ];
+  var STATUS = Object.fromEntries(STATUSES.map(function (s) { return [s[0], s]; }));
+  function tag(id, text) { return '<span class="tag ' + STATUS[id][3] + '">' + esc(text || STATUS[id][1]) + '</span>'; }
+  function countTags(counts) {
+    return STATUSES.filter(function (s) { return counts[s[0]]; }).map(function (s) {
+      return tag(s[0], counts[s[0]] + ' ' + s[1].toLowerCase());
+    }).join(' ');
+  }
+  // A table cell holds one line of Markdown: drop the paragraph around it.
+  function cell(markdown) { return AX.markdown(markdown).html.replace(/^<p>([\s\S]*)<\/p>$/, '$1'); }
 
   function code(text) { return '<code>' + esc(text) + '</code>'; }
 
@@ -43,10 +59,10 @@
 
   function coverage(scenario, suite) {
     var t = scenarioTrace(scenario, suite);
-    if (!t) return 'no trace yet';
+    if (!t) return 'No trace yet';
     var href = AX.buildHash('explore', { scenario: t.scenario.id, config: t.configuration.id });
     var label = scenario + (suite ? ' under ' + suite : '');
-    return 'has a trace · <a href="' + esc(href) + '">Explore ' + esc(label) + '</a>';
+    return '<a href="' + esc(href) + '">See ' + esc(label) + '</a>';
   }
 
   function scenarioTables(markdown) {
@@ -57,7 +73,7 @@
     h += '<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Scenario</th><th scope="col">What it shows</th><th scope="col">Trace</th></tr></thead><tbody>';
     baseline.forEach(function (row) {
       var scenario = codeSpans(row[0])[0];
-      h += '<tr><th scope="row">' + code(scenario) + '</th><td>' + AX.markdown(row[1]).html + '</td><td>' + coverage(scenario) + '</td></tr>';
+      h += '<tr><th scope="row">' + code(scenario) + '</th><td>' + cell(row[1]) + '</td><td>' + coverage(scenario) + '</td></tr>';
     });
     h += '</tbody></table></div><h2>Scenarios for other profiles</h2>';
     h += '<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Profile</th><th scope="col">Scenario</th><th scope="col">Trace</th></tr></thead><tbody>';
@@ -70,17 +86,25 @@
       suites.forEach(function (suite) {
         scenarios.forEach(function (scenario) {
           var label = suites.length > 1 ? suite : scenario;
-          statuses.push('<li>' + code(label) + ' · ' + coverage(scenario, suite) + '</li>');
+          statuses.push('<li>' + code(label) + ': ' + coverage(scenario, suite) + '</li>');
         });
       });
-      h += '<tr><th scope="row">' + suites.map(code).join(', ') + '</th><td>' + AX.markdown(row[1]).html + '</td><td><ul class="plain">' + statuses.join('') + '</ul></td></tr>';
+      h += '<tr><th scope="row">' + suites.map(code).join(', ') + '</th><td>' + cell(row[1]) + '</td><td><ul class="plain">' + statuses.join('') + '</ul></td></tr>';
     });
     return h + '</tbody></table></div>';
   }
 
   function matrix(documents, specs) {
     if (!documents || !documents.length) return '';
-    var h = '<h2>Reference implementation requirements</h2>';
+    var total = {};
+    documents.forEach(function (document) {
+      document.requirements.forEach(function (row) { total[row.status] = (total[row.status] || 0) + 1; });
+    });
+    var h = '<h2>Reference implementation, clause by clause</h2>';
+    h += '<p style="max-width:72ch">Every numbered clause of these documents, and how far the reference implementation meets it: ' + countTags(total) + '. Open a document to see what is outstanding.</p>';
+    h += '<dl class="conf-key">' + STATUSES.filter(function (s) { return total[s[0]]; }).map(function (s) {
+      return '<div><dt>' + tag(s[0]) + '</dt><dd>' + esc(s[2]) + '</dd></div>';
+    }).join('') + '</dl>';
     var groups = documents.map(function (document) {
       return { id: document.document.replace(/\.md$/, ''), requirements: document.requirements };
     }).sort(function (a, b) {
@@ -95,11 +119,13 @@
         counts[row.status] = (counts[row.status] || 0) + 1;
         if (row.status === 'met') return;
         var href = AX.buildHash('specs', { doc: id, at: row.id.toLowerCase() });
-        outstanding.push('<li><a href="' + esc(href) + '">' + esc(row.id) + '</a> (' + esc(row.status) + '). ' + esc(row.note) + '</li>');
+        outstanding.push('<tr><th scope="row"><a href="' + esc(href) + '">' + esc(row.id) + '</a></th><td>' + tag(row.status) + '</td><td>' + esc(row.note) + '</td></tr>');
       });
-      h += '<h3>' + esc(spec ? spec.title + ' (' + id + ')' : id) + '</h3>';
-      h += '<p>' + STATUSES.map(function (status) { return (counts[status] || 0) + ' ' + status; }).join(' · ') + '</p>';
-      if (outstanding.length) h += '<ul class="plain">' + outstanding.join('') + '</ul>';
+      h += '<details class="uc conf"><summary><h3>' + esc(spec ? spec.title + ' (' + id + ')' : id) + '</h3><span class="counts">' + countTags(counts) + '</span></summary>';
+      h += outstanding.length
+        ? '<div class="table-wrap"><table class="data"><thead><tr><th>Clause</th><th>Status</th><th>What is there, and what is missing</th></tr></thead><tbody>' + outstanding.join('') + '</tbody></table></div>'
+        : '<p>Every clause is met.</p>';
+      h += '</details>';
     });
     return h;
   }
@@ -107,8 +133,8 @@
   (AX.render = AX.render || {}).conformance = function (root) {
     var specs = AX.data.specs || [];
     var spec = specs.find(function (s) { return s.id === SPEC; });
-    var h = '<div class="page"><header><h1>Conformance</h1>';
-    h += '<p class="lede">Trace evidence is level 1. Both sides of every exchange are run by the same code base.</p></header>';
+    var h = '<div class="page"><header><p class="eyebrow">Conformance</p><h1>What has been shown, and what has not</h1>';
+    h += '<p class="lede">The specification sets levels of evidence. The runs here come close to level 1, where one implementation produces conforming traces, but the reference implementation does not claim it: its expected results have not been reviewed apart from the runs that produced them. Until then its claim stays at level 0, with these runs as partial evidence for the engine. Both sides of every exchange are run by the same code base, so nothing here shows that independent implementations interoperate. <a href="' + AX.buildHash('specs', { doc: SPEC, at: '3-levels-of-evidence' }) + '">Read about the levels</a>.</p></header>';
     h += scenarioTables(spec ? spec.markdown : '');
     h += matrix(AX.data.conformance, specs);
     root.innerHTML = h + '</div>';

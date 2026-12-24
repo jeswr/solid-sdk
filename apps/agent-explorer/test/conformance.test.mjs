@@ -49,12 +49,14 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   const ids = Array.from(required.matchAll(/^\| `([a-z-]+)` \|/gm), (match) => match[1]);
   assert.equal(ids.length, 9);
   for (const id of ids) assert.ok(html.includes(`<code>${id}</code>`), id);
-  assert.match(html, /has a trace · <a href="#\/explore\?scenario=mortgage-core&amp;config=baseline">Explore mortgage-core/);
+  assert.match(html, /<a href="#\/explore\?scenario=mortgage-core&amp;config=baseline">See mortgage-core/);
   assert.match(html, /href="#\/explore\?scenario=mortgage-over-ask&amp;config=baseline"/);
   assert.match(html, /mortgage-stale-evidence<\/code>[^]*?no trace yet/i);
   assert.doesNotMatch(html, /scenario=mortgage-stale-evidence/);
   assert.doesNotMatch(html, /scenario=mortgage-main&amp;config=baseline/);
-  assert.match(html, /level 1[^<]*both sides of every exchange are run by the same code base/i);
+  // The spec's own reading of this evidence: partial, and no claim at level 1.
+  assert.match(markdown, /They do not support a claim at level 1/);
+  assert.match(html, /claim stays at level 0[^<]*both sides of every exchange are run by the same code base/i);
 });
 
 test('Conformance reports each profile scenario under the configuration the spec calls for', () => {
@@ -86,9 +88,9 @@ test('Conformance counts matrix statuses and links outstanding rows to actual Sp
   AX.render.conformance(root);
   assert.match(root.innerHTML, /40-conformance/);
   assert.match(root.innerHTML, /\b1 met\b/);
-  assert.match(root.innerHTML, /\b1 partly\b/);
-  assert.match(root.innerHTML, /\b2 not-met\b/);
-  assert.match(root.innerHTML, /href="#\/specs\?doc=40-conformance&amp;at=cf-8"[^>]*>CF-8<\/a>[^<]*A fictional stop still needs a check/);
+  assert.match(root.innerHTML, /\b1 partly met\b/);
+  assert.match(root.innerHTML, /\b2 not met\b/);
+  assert.match(root.innerHTML, /href="#\/specs\?doc=40-conformance&amp;at=cf-8"[^>]*>CF-8<\/a>.*?Partly met<\/span><\/td><td>A fictional stop still needs a check/);
   assert.match(root.innerHTML, /A sample &lt;claim&gt; is missing\./);
   assert.doesNotMatch(root.innerHTML, /CF-1<\/a>|Satisfied example/);
   AX.render.specs(root, { doc });

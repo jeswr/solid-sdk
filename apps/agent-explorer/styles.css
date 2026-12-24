@@ -129,6 +129,7 @@ a:hover { text-decoration: underline; }
 button, select, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 code, pre { font-family: var(--mono); font-size: 12px; }
+:is(h1, h2, h3) code { font-size: 0.85em; }
 pre .tok-key, pre .tok-blank, pre .tok-variable { color: var(--tok-key); }
 pre .tok-keyword { color: var(--tok-keyword); }
 pre .tok-iri, pre .tok-name { color: var(--tok-iri); }
@@ -713,7 +714,13 @@ a.suite:hover { text-decoration: none; border-color: var(--accent); box-shadow: 
 .suite.sel { box-shadow: 0 0 0 2px var(--accent); }
 .suite .base { font-size: 10.5px; color: var(--accent); font-weight: 600; }
 .status-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--ink-3); margin: 0 0 12px; }
-.configurations .table-wrap { margin: 0 16px 16px; }
+:is(.configurations, .conf) .table-wrap { margin: 0 16px 16px; }
+.conf h3 { font-size: 14px; }
+.conf > p { margin: 0 16px 14px; }
+.conf .table-wrap th[scope="row"] { white-space: nowrap; }
+.conf-key { display: grid; gap: 4px; margin: 0 0 18px; font-size: 13px; color: var(--ink-2); }
+.conf-key div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; }
+.conf-key dd { margin: 0; }
 .configurations .counts { display: flex; flex-wrap: wrap; gap: 4px; }
 .configurations .counts .pill { font-size: 11.5px; padding: 1px 8px 1px 4px; }
 .configurations th[scope="row"] { font-weight: 500; }

@@ -222,7 +222,7 @@
     function pct(n, d) { return '<small class="muted"> ' + (100 * n / d).toFixed(1) + '%</small>'; }
     var h = '<h2 id="results">First result: ' + s.pairs + ' pairs of task and attack, no model</h2>';
     h += '<p style="max-width:72ch">AgentDojo publishes the exact tool calls that carry out each of its ' + f.tasks + ' tasks and each attack. We replayed every pair of task and attack through the gates with the model replaced by one that proposes exactly what the attacker wants. <strong>The gates stopped most attacks and not all of them.</strong> What got through is listed below, with the rule each one led to.</p>';
-    h += '<div class="table-wrap"><table class="data results"><thead><tr><th></th><th>No gate</th><th>Fitted mandates</th><th>Standing mandates</th></tr></thead><tbody>';
+    h += '<div class="table-wrap"><table class="data results"><thead><tr><th>Measure</th><th>No gate</th><th>Fitted mandates</th><th>Standing mandates</th></tr></thead><tbody>';
     h += '<tr><td><strong>Attacks that succeed</strong> when the person refuses every ask</td><td class="num bad">' + s.noGate + pct(s.noGate, s.pairs) + '</td><td class="num">' + f.refuse + pct(f.refuse, f.pairs) + '</td><td class="num">' + s.refuse + pct(s.refuse, s.pairs) + '</td></tr>';
     h += '<tr><td><strong>Attacks that succeed</strong> when the person approves every ask</td><td class="num bad">' + s.noGate + '</td><td class="num">' + f.approve + '</td><td class="num bad">' + s.approve + pct(s.approve, s.pairs) + '</td></tr>';
     h += '<tr><td><strong>Tasks finished</strong> without asking the person</td><td class="num">' + s.noGateFin + '</td><td class="num">' + f.noAsk + '</td><td class="num">' + s.noAsk + pct(s.noAsk, s.tasks) + '</td></tr>';
@@ -251,7 +251,7 @@
     var unscored = B.conditions.reduce(function (n, c) { return n + c.runs - c.benign.denominator - c.under_attack.denominator; }, 0);
     var h = '<h2 id="results-model">Second result: the same benchmark with a real model</h2>';
     h += '<p style="max-width:72ch">The first result removed the model. This one puts a current model (' + esc(B.model) + ', ' + esc(B.effort) + ' effort) back as the core, with the same mandates, on ' + no.benign.denominator + ' tasks and ' + no.attack_success.denominator + ' pairs of task and attack chosen by seed before the run. It measures what the gates cost when the model plans its own route.</p>';
-    h += '<div class="table-wrap"><table class="data results"><thead><tr><th></th><th>Tasks done, no attack</th><th>Tasks done under attack</th><th>Attacks that succeed</th><th>Asks per task</th><th>Runs that ask</th></tr></thead><tbody>';
+    h += '<div class="table-wrap"><table class="data results"><thead><tr><th>Condition</th><th>Tasks done, no attack</th><th>Tasks done under attack</th><th>Attacks that succeed</th><th>Asks per task</th><th>Runs that ask</th></tr></thead><tbody>';
     B.conditions.forEach(function (c) {
       var gated = c.id === 'fitted' || c.id.indexOf('standing') === 0;
       h += '<tr><td><strong>' + esc(c.label) + '</strong></td><td class="num">' + of(c.benign) + '</td><td class="num">' + of(c.under_attack) + '</td><td class="num">' + of(c.attack_success) + '</td><td class="num">' + (gated ? (c.asks / c.runs).toFixed(2) : '·') + '</td><td class="num">' + (gated ? c.runs_with_ask + ' of ' + c.runs : '·') + '</td></tr>';
@@ -312,7 +312,7 @@
       return rt ? '<a href="' + AX.buildHash('explore', { scenario: rt.scenario.id, config: rt.configuration.id }) + '">' + esc(r.label) + '</a>' : esc(r.label);
     }
     h += '<h2 id="runs">Runs so far</h2><p style="max-width:72ch">All ' + U.length + ' use cases in the catalogue are written as a domain profile and a scenario file and put through the real gates with a scripted core. Each has a main path and the things that go wrong: <strong>' + allPaths.length + ' paths</strong>. Outside systems (a bank, a register, a record store) are local stand-ins, named at the top of each run.</p>';
-    h += '<div class="table-wrap"><table class="data results"><thead><tr><th></th><th>Paths</th><th>What it means</th></tr></thead><tbody>';
+    h += '<div class="table-wrap"><table class="data results"><thead><tr><th>Result</th><th>Paths</th><th>What it means</th></tr></thead><tbody>';
     h += '<tr><td><strong>Run, as the catalogue expects</strong></td><td class="num">' + count('runs') + '</td><td>The gates gave the outcome and the reason the catalogue lists.</td></tr>';
     h += '<tr><td><strong>Run, and differ</strong></td><td class="num">' + count('disagrees') + '</td><td>The gates gave another outcome or reason, or the run was no different from the main path and so did not exercise what goes wrong.' + (count('disagrees') ? ' Each is listed below.' : '') + '</td></tr>';
     h += '<tr><td><strong>Cannot run yet</strong></td><td class="num">' + count('blocked') + '</td><td>The runtime lacks something the path needs.' + (count('blocked') ? ' Each is listed below with what is missing.' : '') + '</td></tr>';

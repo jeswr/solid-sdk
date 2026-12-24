@@ -336,7 +336,7 @@
     h += '<header><p class="eyebrow">Tests</p><h1>Runs under more than one configuration</h1><p class="lede">' + groups.length + ' scenarios have been run under more than one configuration.</p></header>';
     groups.forEach(function (runs) {
       var id = runs[0].scenario.id;
-      h += '<details class="uc configurations"><summary><span class="uc-title">' + esc(AX.scenarioTitle(id)) + '</span> <span class="small muted">' + runs.length + ' configurations</span></summary>' +
+      h += '<details class="uc configurations"><summary><span class="uc-title">' + esc(AX.scenarioTitle(id)) + '</span> <code class="small muted">' + esc(id) + '</code> <span class="small muted">' + runs.length + ' configurations</span></summary>' +
         '<div class="table-wrap"><table class="data"><thead><tr><th>Configuration</th><th>Events</th><th>Checks, by verdict</th><th>Differs from the baseline in</th></tr></thead><tbody>' + runs.map(configurationRow).join('') + '</tbody></table></div></details>';
     });
     h += '</div>';
