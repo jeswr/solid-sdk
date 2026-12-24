@@ -397,6 +397,21 @@ a.hm-connect-card-link:focus-visible::after {
   color: var(--foreground-muted);
   overflow-wrap: anywhere;
 }
+.hm-connect-contents:empty {
+  display: none;
+}
+.hm-connect-contents h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.hm-connect-contents ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+.hm-connect-contents li {
+  overflow-wrap: anywhere;
+}
 .hm-connect-facts {
   display: grid;
   gap: var(--space-1) var(--space-4);

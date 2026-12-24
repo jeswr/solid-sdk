@@ -78,7 +78,9 @@ export interface RecordCounts {
   readonly unchanged: number;
 }
 /** A document of one of these holds others together; nobody counts it as something they added. */
-const HOLDERS: ReadonlySet<string> = new Set(["http://www.w3.org/2006/vcard/ns#AddressBook"]);
+export const COLLECTION_CLASSES: ReadonlySet<string> = new Set([
+  "http://www.w3.org/2006/vcard/ns#AddressBook",
+]);
 const { namedNode, quad } = DataFactory;
 const RDF_TYPE = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
 /**
@@ -205,7 +207,9 @@ export function createImportSession(
   ) {
     const known = recordCounts.get(url) ?? new Map();
     recordCounts.set(url, known);
-    const main = classes.filter((name) => !HOLDERS.has(name)).map((name) => namedNode(name));
+    const main = classes
+      .filter((name) => !COLLECTION_CLASSES.has(name))
+      .map((name) => namedNode(name));
     const counted = new Set<string>();
     for (const subject of records)
       if (main.some((type) => after.has(quad(namedNode(subject), RDF_TYPE, type))))

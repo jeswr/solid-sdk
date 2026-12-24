@@ -134,7 +134,7 @@ test("filters: toggles, live count, Clear and empty states", async ({ page }, in
   await capture(page, info, "filter-chips-selected");
   await filters.getByRole("button", { name: "Clear", exact: true }).press("Enter");
   await expect(filters.getByRole("status")).toHaveText("24 results");
-  await expect(filters.getByRole("button", { name: "Clear", exact: true })).toBeDisabled();
+  await expect(filters.getByRole("button", { name: "Clear", exact: true })).toHaveCount(0);
   await page
     .getByRole("region", { name: "Filtered empty" })
     .getByRole("button", { name: "Clear", exact: true })

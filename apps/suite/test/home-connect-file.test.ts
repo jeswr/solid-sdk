@@ -10,7 +10,7 @@ import {
   zipOf,
 } from "../../../packages/pod-connectors/test/export-samples";
 import { demoResources } from "../src/apps/home/lib/connect/connection-state";
-import { takePendingFile } from "../src/apps/home/lib/connect/pending-file";
+import { setPendingFile, takePendingFile } from "../src/apps/home/lib/connect/pending-file";
 import { statementAccounts } from "../src/apps/home/lib/connect/statement";
 import { createConnectorPreferences } from "../src/apps/home/state/connectors";
 import { saveCategories } from "../src/apps/money/lib/data/categories";
@@ -55,6 +55,12 @@ const headingBecomes = (host: HTMLElement, text: string | RegExp) =>
   vi.waitFor(async () => {
     await act(() => {});
     expect(heading(host)).toMatch(text);
+  });
+const contents = (host: HTMLElement) => host.querySelector(".hm-connect-contents")?.textContent;
+const contentsBecome = (host: HTMLElement, text: string | RegExp) =>
+  vi.waitFor(async () => {
+    await act(() => {});
+    expect(contents(host)).toMatch(text);
   });
 function button(host: HTMLElement, label: string) {
   const found = [...host.querySelectorAll("button")].find((item) => item.textContent === label);
@@ -112,6 +118,39 @@ describe("dropping a file on Connect", () => {
     expect(writes).toHaveBeenCalled();
   });
 
+  it("says what is in the file before any of it is added", async () => {
+    const writes = vi.fn();
+    const real = session.fetch;
+    session.fetch = (async (input, init) => {
+      writes(String(input));
+      return real(input, init);
+    }) as typeof fetch;
+    const { host } = await mount(h(ConnectCatalogue));
+    writes.mockClear();
+    await drop(host, file("viewing.csv", NETFLIX_CSV));
+    await contentsBecome(host, /^In this file2 titles you watched \(.*2026\): “Harbour Lights/);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("counts again for another choice, and never shows the count of the last one", async () => {
+    const { host } = await mount(h(ConnectCatalogue));
+    await drop(
+      host,
+      file("downloads.zip", zipOf({ "netflix.csv": NETFLIX_CSV, "books.csv": GOODREADS_CSV })),
+    );
+    await headingBecomes(host, "This file has more than one thing in it");
+    expect(contents(host)).toBe("");
+    const option = (value: string) =>
+      [...host.querySelectorAll("label")].find(({ textContent }) => textContent === value)
+        ?.firstElementChild as Element;
+    await click(option("Goodreads"));
+    expect(contents(host)).toBe("Counting what is in it…");
+    await contentsBecome(host, /1 book .*: “The Glass Orchard”/);
+    await click(option("Netflix"));
+    expect(contents(host)).toBe("Counting what is in it…");
+    await contentsBecome(host, /2 titles you watched/);
+  });
+
   it("asks which part of a download to add first", async () => {
     const { host } = await mount(h(ConnectCatalogue));
     await drop(
@@ -135,8 +174,18 @@ describe("dropping a file on Connect", () => {
     await headingBecomes(host, "Where is this file from?");
     await set(host.querySelector("select"), "goodreads");
     expect(heading(host)).toBe("Add this as Goodreads");
-    await click(button(host, "Add to my pod"));
-    expect(push).toHaveBeenCalledWith("/connect/goodreads");
+    await contentsBecome(host, "We found nothing in this file that can be added.");
+    expect(host.textContent).not.toContain("Add to my pod");
+    // Another service can be picked in the same list, as arrow keys do on their way down it.
+    expect(host.querySelector("select")?.value).toBe("goodreads");
+    await set(host.querySelector("select"), "netflix");
+    expect(heading(host)).toBe("Add this as Netflix");
+    await contentsBecome(host, "We found nothing in this file that can be added.");
+  });
+
+  it("ends an import that finds nothing in words, and records nothing", async () => {
+    const list = file("notes.txt", "a shopping list\nbread\n");
+    setPendingFile({ file: list, match: { adapterId: "goodreads" } });
     const flow = await mount(h(ConnectFlow, { service: "goodreads" }));
     await headingBecomes(flow.host, "Goodreads sync didn't finish");
     expect(flow.host.textContent).toContain("No importable records were found in that file.");

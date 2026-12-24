@@ -14,6 +14,8 @@ export * from "./core/connections-store.js";
 export * from "./core/errors.js";
 /** File import contract and runner. */
 export * from "./core/file-import.js";
+/** What a file holds, before any of it is added. */
+export * from "./core/file-preview.js";
 export * from "./core/health.js";
 /** API import runner and reports. */
 export * from "./core/import-runner.js";

@@ -23,7 +23,12 @@
  * container under the user's pod root (the slug-escape guard below).
  */
 import { abortablePodWriter, unlessAborted } from "./abort.js";
-import { DamagedExportError, IntegrationSyncError, PrivateDestinationError } from "./errors.js";
+import {
+  DamagedExportError,
+  IntegrationSyncError,
+  NothingToImportError,
+  PrivateDestinationError,
+} from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
 import { createImportSession, type StoredRecordOptions } from "./import-session.js";
 import { type PageSession, pagedContext } from "./paged.js";
@@ -219,10 +224,7 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
       !outcome?.warnings?.length &&
       !outcome?.cursor
     ) {
-      throw new IntegrationSyncError(
-        id,
-        "No importable records were found in that file. Double-check you selected the right export file.",
-      );
+      throw new NothingToImportError(id);
     }
     const { indexUrl } = await session.registerTypes();
     signal?.throwIfAborted();

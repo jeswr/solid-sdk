@@ -961,6 +961,26 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
     expect(pod.documents.has(parent)).toBe(true);
   });
 
+  it("checks side by side that need the same new folders wait for the one that makes them", async () => {
+    const { storage, requests, deletes } = fixture();
+    const checks = createOwnerOnlyDestinationChecks({
+      podRoot: root,
+      ownerWebId,
+      openStorage: () => storage,
+    });
+    const several = ["one", "two", "three"].map((name) => `${container}${name}.ttl`);
+    expect(await Promise.all(several.map((url) => checks.verifyPrivateDestination(url)))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const made = requests().filter((request) => request.startsWith("PUT "));
+    expect(new Set(made)).toEqual(new Set([`PUT ${parent}`, `PUT ${container}`]));
+    // On their own they would ask six times.
+    expect(made.length).toBeLessThan(4);
+    expect(deletes()).toEqual([]);
+  });
+
   it("E3: a container another writer created first (412) is left alone", async () => {
     const raced = fixture(async (url, init) => {
       if (url === `${container}.acl`) return new Response(null, { status: 403 });
