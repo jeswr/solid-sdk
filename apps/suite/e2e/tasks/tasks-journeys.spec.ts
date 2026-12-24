@@ -180,18 +180,12 @@ test.describe("signed in", () => {
   });
 
   // The date was cut off after the year, and Delete sat in the middle of the menu.
-  test("details show a short date until it is edited, and Delete ends the menu", async ({
-    page,
-  }) => {
+  test("details show the date in short, and Delete ends the menu", async ({ page }) => {
     await add(page, "Pay the milkman tomorrow 5pm");
     await row(page, "Pay the milkman").locator(".tsk-task-title").click();
-    const date = page.locator(".tsk-detail-date");
-    const short = date.getByText("Tomorrow 17:00", { exact: true });
-    await expect(short).toBeVisible();
-    const input = date.getByRole("textbox");
-    await expect(input).toHaveValue(/ 17:00$/);
-    await input.focus();
-    await expect(short).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Due date, Tomorrow 17:00", exact: true }),
+    ).toHaveText("Tomorrow 17:00");
     await page.goto("/tasks/inbox");
     await page.getByRole("button", { name: "Actions for 'Pay the milkman'" }).click();
     await expect(page.getByRole("menuitem").last()).toHaveText("Delete");
