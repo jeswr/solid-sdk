@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/react";
 import { Minus, Plus } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { focusDocument } from "../editor/focus";
+import { currentFontSize, MAX_PT, MIN_PT, stepFontSize } from "../editor/formatting";
 import {
   colour,
   DOCUMENT_COLOURS,
@@ -34,15 +35,8 @@ export function FontSelect({ editor }: { editor: Editor }) {
   );
 }
 
-/** The sizes docs.css draws text without a size of its own at. */
-const BODY_PT = 11;
-const HEADING_PT: Record<number, number> = { 1: 24, 2: 18, 3: 14 };
-
 export function FontSizeControl({ editor }: { editor: Editor }) {
-  const current =
-    Number.parseFloat(editor.getAttributes("textStyle").fontSize) ||
-    HEADING_PT[editor.getAttributes("heading").level] ||
-    BODY_PT;
+  const current = currentFontSize(editor);
   const [draft, setDraft] = useState(String(current));
   useEffect(() => setDraft(String(current)), [current]);
   const apply = (value: string) => {
@@ -58,17 +52,17 @@ export function FontSizeControl({ editor }: { editor: Editor }) {
         variant="ghost"
         size="icon-sm"
         label="Decrease font size"
-        disabled={current <= 6}
+        disabled={current <= MIN_PT}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => apply(String(Math.max(6, current - 1)))}
+        onClick={() => stepFontSize(editor, -1)}
       >
         <Minus aria-hidden="true" size={14} />
       </IconButton>
       <input
         aria-label="Font size in points"
         type="number"
-        min={6}
-        max={96}
+        min={MIN_PT}
+        max={MAX_PT}
         step={0.5}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
@@ -94,9 +88,9 @@ export function FontSizeControl({ editor }: { editor: Editor }) {
         variant="ghost"
         size="icon-sm"
         label="Increase font size"
-        disabled={current >= 96}
+        disabled={current >= MAX_PT}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => apply(String(Math.min(96, current + 1)))}
+        onClick={() => stepFontSize(editor, 1)}
       >
         <Plus aria-hidden="true" size={14} />
       </IconButton>

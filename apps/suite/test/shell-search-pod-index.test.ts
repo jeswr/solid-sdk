@@ -64,7 +64,7 @@ describe("describing a document", () => {
           title: "Seedlings everywhere",
           types: [`${NS.SCHEMA}SocialMediaPosting`],
           modified: new Date("2026-12-01T10:00:00Z"),
-          body: "Second best · Peas and Dana · An old revision · Marigolds too",
+          body: "Second best · Peas and Dana · Marigolds too",
         },
       ],
     ]);
@@ -77,6 +77,8 @@ describe("describing a document", () => {
         [`${url}#it`, `${NS.DCT}title`, "Plan"],
         [`${url}#it`, `${NS.POD_DOCS}body`, "<p>Marigolds</p>"],
         [`${url}#rev-3`, `${NS.POD_DOCS}body`, "<p>Marigolds and secrets</p>"],
+        // A renamed note was still found, and shown, by the title it used to have.
+        [`${url}#rev-3`, `${NS.DCT}title`, "Divorce lawyer"],
       ),
     ).values();
     expect(item?.body).toBe("Marigolds");
@@ -210,14 +212,14 @@ describe("the pod index", () => {
     const index = new PodIndex(root);
     const report = entry("docs/report.ttl");
     const page = "<p>The ferry left the harbour on time again.</p>".repeat(5000);
-    const whole = await index.describe(
+    await index.describe(
       report,
       facts(
         [`${report.url}#it`, `${NS.DCT}title`, "Yearly report"],
         [`${report.url}#it`, `${NS.POD_DOCS}body`, `${page}<p>Seals &amp; <b>por</b>poises.</p>`],
       ),
     );
-    expect(whole).toBe(true);
+    expect(index.cut).toBe(false);
     expect(index.search("porpoi")).toMatchObject([
       { title: "Yearly report", snippet: "…on time again. Seals & porpoises." },
     ]);
@@ -227,7 +229,8 @@ describe("the pod index", () => {
     const index = new PodIndex(root);
     const file = entry("notes/a.ttl");
     const said = facts([`${file.url}#it`, `${NS.DCT}title`, "Log"]);
-    expect(await index.describe(file, said, "tide ".repeat(210_000))).toBe(false);
+    await index.describe(file, said, "tide ".repeat(210_000));
+    expect(index.cut).toBe(true);
     expect(titles(index, "tide")).toEqual(["Log"]);
   });
 

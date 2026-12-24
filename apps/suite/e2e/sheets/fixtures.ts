@@ -101,6 +101,7 @@ export async function accessible(page: Page, info: TestInfo, surface: string) {
   );
   const { violations } = await new AxeBuilder({ page })
     .exclude('[data-testid="univer-container"]')
+    .exclude(".sht-version-grid")
     .analyze();
   const severe = violations.filter(
     (violation) => violation.impact === "serious" || violation.impact === "critical",

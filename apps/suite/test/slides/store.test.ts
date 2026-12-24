@@ -503,6 +503,11 @@ describe("overlapping saves", () => {
     await store.flush();
     expect(repo.save).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().conflict?.local.name).toBe("Mine");
+    // Until the person has answered, nothing else is taken over.
+    const read = vi.fn();
+    Object.assign(repo, { read });
+    await store.refresh(item().url);
+    expect(read).not.toHaveBeenCalled();
     store.dispose();
   });
   it("stops retrying its own versions after a bounded number of attempts", async () => {
@@ -519,6 +524,78 @@ describe("overlapping saves", () => {
     await store.flush();
     expect(repo.save).toHaveBeenCalledTimes(3);
     expect(store.getSnapshot().conflict?.local.name).toBe("Mine-4");
+    store.dispose();
+  });
+  /** A store whose presentation has two slides, and the same saved by someone else meanwhile. */
+  const shared = () => {
+    const slides = ["one", "two"].map((id, position) => ({ ...newSlide(id), title: id, position }));
+    const from = { ...item(), deck: { ...item().deck, slides } };
+    const titled = (deck: Deck, id: string, title: string): Deck => ({
+      ...deck,
+      slides: deck.slides.map((slide) => (slide.id === id ? { ...slide, title } : slide)),
+    });
+    const made = setup([from, { ...item("Another"), url: `${container}two.ttl` }]);
+    const read = vi.fn();
+    Object.assign(made.repo, { read });
+    const titles = () => made.store.getSnapshot().decks[0]?.deck.slides.map(({ title }) => title);
+    const theirs = (title = "Theirs", etag = '"9"') => ({
+      ...from,
+      etag,
+      deck: titled(from.deck, "two", title),
+    });
+    return { ...made, from, titled, read, titles, theirs };
+  };
+  it("saves over someone else's version with both changes in it, and undoes only its own", async () => {
+    const { store, repo, from, titled, titles, theirs, report } = shared();
+    vi.mocked(repo.save).mockImplementationOnce(async (_current, deck) => {
+      throw new DeckConflictError(deck, theirs());
+    });
+    store.edit(from.url, titled(from.deck, "one", "Mine"));
+    await store.flush();
+    expect(repo.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ etag: '"9"' }),
+      expect.anything(),
+      false,
+    );
+    expect(titles()).toEqual(["Mine", "Theirs"]);
+    expect(store.getSnapshot()).toMatchObject({ pending: 0, conflict: null });
+    expect(report).not.toHaveBeenCalled();
+    store.undoEdit(from.url);
+    expect(titles()).toEqual(["one", "Theirs"]);
+    store.redoEdit(from.url);
+    expect(titles()).toEqual(["Mine", "Theirs"]);
+    store.dispose();
+  });
+  it("shows what someone else saved, but never over an edit not saved yet", async () => {
+    const { store, from, titled, read, titles, theirs } = shared();
+    read.mockResolvedValue(theirs());
+    await store.refresh(from.url);
+    expect(titles()).toEqual(["one", "Theirs"]);
+    // The same version again, and a presentation that isn't open, change nothing.
+    const shown = store.getSnapshot();
+    await store.refresh(from.url);
+    await store.refresh(`${container}other.ttl`);
+    expect(store.getSnapshot()).toBe(shown);
+    // An edit made while the pod was being asked stays.
+    read.mockImplementationOnce(async () => {
+      store.edit(from.url, titled(from.deck, "one", "Mine"));
+      return theirs("Later", '"10"');
+    });
+    await store.refresh(from.url);
+    expect(titles()).toEqual(["Mine", "two"]);
+    read.mockClear();
+    await store.refresh(from.url);
+    expect(read).not.toHaveBeenCalled();
+    store.dispose();
+  });
+  it("forgets steps that someone else's change has overtaken", async () => {
+    const { store, from, titled, read, titles, theirs } = shared();
+    store.edit(from.url, titled(from.deck, "two", "Mine"));
+    await store.flush();
+    read.mockResolvedValue(theirs());
+    await store.refresh(from.url);
+    expect(titles()).toEqual(["one", "Theirs"]);
+    expect(store.canUndoEdit(from.url)).toBe(false);
     store.dispose();
   });
   it("explains when the pod gives no strong version to save with", async () => {

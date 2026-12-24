@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The parts of a workbook beside its cells: names, tables, links and filters. */
-import type { CellValueType, ICellData, IRange, IWorksheetData } from "@univerjs/core";
+import type {
+  CellValueType,
+  ICellData,
+  ICustomRange,
+  IParagraph,
+  IRange,
+  IWorksheetData,
+} from "@univerjs/core";
 import { validLink } from "../../../docs/lib/editor/logic";
 import { children, fromExcelFormula, LIMITS, REL, STRICT_REL, toExcelFormula, xml } from "./common";
 import type { Table } from "./table-refs";
@@ -64,13 +71,18 @@ export interface DefinedName {
 const CELLS =
   /^(?:'(?:[^']|'')+'|[^'!"()\s,+*/&<>=-]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?$/i;
 
+/** Old workbooks gather names by the thousand, and the engine keeps a list of them all. */
+export const MAX_NAMES = 5000;
+
 /** Names people gave to cells and formulas. Excel's own hidden names are left out. */
 export function readNames(
   workbook: Document,
   sheetIds: readonly (string | undefined)[],
   formula: (text: string) => string,
+  left: LeftOut,
 ): Record<string, DefinedName> {
   const names: Record<string, DefinedName> = {};
+  let found = 0;
   for (const element of children(workbook, "definedNames", "definedName")) {
     const name = element.getAttribute("name") ?? "";
     const text = formula(fromExcelFormula(element.textContent.trim().replace(/^=/, "")));
@@ -86,7 +98,8 @@ export function readNames(
       /\[\d+\]/.test(text)
     )
       continue;
-    const id = `name${Object.keys(names).length + 1}`;
+    if (++found > MAX_NAMES) continue;
+    const id = `name${found}`;
     names[id] = {
       id,
       name,
@@ -94,6 +107,7 @@ export function readNames(
       localSheetId,
     };
   }
+  left.add("Defined names", Math.max(0, found - MAX_NAMES));
   return names;
 }
 
@@ -125,26 +139,34 @@ export function namesXml(names: readonly DefinedName[], sheetOrder: readonly str
 const HYPERLINK = 0;
 const TEXT: CellValueType = 1;
 
-/** A cell whose whole text is one web or mail link. */
+/** A cell whose whole text is one web or mail link. Each of its lines is a paragraph with the link. */
 function linkCell(cell: ICellData, label: string, url: string): void {
-  // The delimiters and the paragraph end that the engine puts round a link's text.
-  const shown = label.replace(/\r\n?|\n/g, " ");
+  let dataStream = "";
+  const paragraphs: IParagraph[] = [];
+  const customRanges: ICustomRange[] = [];
+  for (const line of label.split(/\r\n?|\n/)) {
+    if (line) {
+      const startIndex = dataStream.length;
+      // The delimiters that the engine puts round a link's text.
+      dataStream += `\u001f${line}\u001e`;
+      customRanges.push({
+        rangeType: HYPERLINK,
+        rangeId: `link${customRanges.length + 1}`,
+        startIndex,
+        endIndex: dataStream.length - 1,
+        properties: { url },
+      });
+    }
+    paragraphs.push({
+      startIndex: dataStream.length,
+      paragraphId: `paragraph${paragraphs.length + 1}`,
+    });
+    dataStream += "\r";
+  }
   cell.p = {
     id: "link",
     documentStyle: {},
-    body: {
-      dataStream: `\u001f${shown}\u001e\r\n`,
-      paragraphs: [{ startIndex: shown.length + 2, paragraphId: "paragraph" }],
-      customRanges: [
-        {
-          rangeType: HYPERLINK,
-          rangeId: "link",
-          startIndex: 0,
-          endIndex: shown.length + 1,
-          properties: { url },
-        },
-      ],
-    },
+    body: { dataStream: `${dataStream}\n`, paragraphs, customRanges },
   };
 }
 

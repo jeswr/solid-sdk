@@ -81,7 +81,6 @@ interface WalkSink {
   /** This version was read before. */
   isCurrent?(entry: Entry): boolean;
   container(url: string, entries: readonly Entry[], complete: boolean): void | Promise<void>;
-  /** Gives false when only part of its text could be taken. */
   resource(entry: Entry, dataset: DatasetCore, text?: string): unknown;
   /** The file with the text of this document, when it is kept apart, and how to read it. */
   text?(entry: Entry): (() => Promise<string>) | undefined;
@@ -186,8 +185,7 @@ async function walkPod(
       const readText = sink.text?.(item);
       const text = readText && spend() ? await readText().catch(() => undefined) : undefined;
       return async () => {
-        const whole = await sink.resource(item, dataset, text);
-        partial ||= whole === false;
+        await sink.resource(item, dataset, text);
         // Found by its name for now; its text is asked for again later.
         if (readText && text === undefined) skipped(item);
       };
@@ -393,7 +391,7 @@ export function createPodSearchSource(
       const readText = textOf(entry);
       const text = await readText?.().catch(() => undefined);
       signal.throwIfAborted();
-      if (!(await index.describe(entry, dataset, text, signal))) partial = true;
+      await index.describe(entry, dataset, text, signal);
       if (readText && text === undefined) {
         index.unread(entry);
         partial = true;
@@ -471,7 +469,7 @@ export function createPodSearchSource(
         results: rankResults(query, found.results),
         ...(updating ? { indexing: true } : {}),
         // A pod that could not be reached leaves the index as it was, which may be empty.
-        ...(partial || failed || changes.size ? { partial: true } : {}),
+        ...(partial || failed || changes.size || index.cut ? { partial: true } : {}),
       };
     },
     changed(url) {

@@ -13,9 +13,9 @@ import {
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
-import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
+import { prosemirrorJSONToYDoc, updateYFragment, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
-import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -311,6 +311,8 @@ export class DocumentPersistence {
       return generation === this.mirrorGeneration && this.local ? action(this.local) : undefined;
     }
   }
+  /** What each open copy on this device has certainly stored, as a Yjs state vector. */
+  private readonly storedIn = new WeakMap<IndexeddbPersistence, Uint8Array>();
   private async writePending(transfer = false) {
     const edit = this.pendingEdit;
     const encodedEdit = JSON.stringify(edit);
@@ -319,9 +321,12 @@ export class DocumentPersistence {
     const version = this.version;
     const updates = this.updates;
     let committed: boolean | undefined;
+    let written: IndexeddbPersistence | undefined;
+    const state = encodeStateVector(this.doc);
     try {
-      committed = await this.withMirror((mirror) =>
-        updateMirrorMetadata(
+      committed = await this.withMirror((mirror) => {
+        written = mirror;
+        return updateMirrorMetadata(
           mirror,
           (current) => {
             if (!edit) return {};
@@ -334,14 +339,17 @@ export class DocumentPersistence {
           },
           () => generation === this.mirrorGeneration,
           undefined,
-          { localUpdate: encodeStateAsUpdate(this.doc) },
-        ),
-      );
+          // Only what the copy lacks: the whole of a long document for each letter filled the
+          // copy with hundreds of them, and every save read them all.
+          { localUpdate: encodeStateAsUpdate(this.doc, this.storedIn.get(mirror)) },
+        );
+      });
     } catch (error) {
       if (generation === this.mirrorGeneration && version === this.version)
         this.localFailure = true;
       throw error;
     }
+    if (committed && written) this.storedIn.set(written, state);
     // Request success and Yjs' fire-and-forget writes do not establish durability.
     // Only this transaction's commit covers both the body and pending title intent.
     if (
@@ -363,6 +371,8 @@ export class DocumentPersistence {
   }
   private async clearPending(title: string, confirmed: Uint8Array, copiedInstead = false) {
     const generation = this.mirrorGeneration;
+    // The copy is emptied then, so it holds nothing that a later change could build on.
+    if (copiedInstead && this.local) this.storedIn.delete(this.local);
     let cleared = await this.withMirror((mirror) =>
       updateMirrorMetadata(
         mirror,
@@ -1119,6 +1129,24 @@ export class DocumentPersistence {
     this.accessConflict = undefined;
     this.state = "saved";
   }
+  /** A reader sees what the writers saved, without losing the place or the selection. */
+  private async refreshReader() {
+    if (this.accessConflict || this.trashed) return;
+    const remote = await this.activeDocument();
+    if (!remote.readOnly || this.stopped || remote.etag === this.stored?.etag) return;
+    this.stored = remote;
+    this.title = remote.data.title;
+    this.body = remote.data.body;
+    const extensions = baseExtensions(this.session.fetch);
+    const next = getSchema(extensions).nodeFromJSON(parseDocumentHtml(this.body, extensions));
+    this.doc.transact(() =>
+      updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
+        mapping: new Map(),
+        isOMark: new Map(),
+      }),
+    );
+    this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
+  }
   async resolveAccessConflict(saveCopy: boolean) {
     const remote = this.accessConflict;
     if (!remote) return;
@@ -1499,6 +1527,15 @@ export class DocumentPersistence {
   }
   private snapshot() {
     try {
+      // The editor's own document has its schema already; reading it again held up long ones.
+      if (this.drawn) {
+        this.drawn.check();
+        return {
+          body: this.body,
+          format: "text/html",
+          wordCount: wordCount(this.json).words,
+        };
+      }
       // A title can be saved before the editor creates its initial empty paragraph.
       const json =
         this.json.type === "doc" && !this.json.content?.length
@@ -1625,7 +1662,9 @@ export class DocumentPersistence {
         await this.withMirror((mirror) => storeState(mirror, true));
         await this.cacheStored();
         const saved = this.stored as StoredDocument;
-        const savedRefs = htmlChipRefs(saved.data.body).filter((ref) => mentions.has(ref.iri));
+        const savedRefs = mentions.size
+          ? htmlChipRefs(saved.data.body).filter((ref) => mentions.has(ref.iri))
+          : [];
         void notifySavedChips(this.session, saved.url, [], savedRefs, saved.data.title).catch(
           () => {},
         );
@@ -1839,6 +1878,8 @@ export class DocumentPersistence {
     }
     this.online = true;
     if (this.readOnly) {
+      // Without an answer the reader keeps what is on the screen, and it is asked for again.
+      await this.refreshReader().catch(() => {});
       this.notify();
       return;
     }

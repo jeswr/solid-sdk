@@ -69,7 +69,7 @@ apps with only private data use `ownerOnlyContainers` (`src/lib/private-containe
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
 machine: signing up, making and reopening something in every app that keeps something of yours (not
-Home, Ask, Insights or Agent), two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+Home or Insights), asking about it, two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
@@ -80,6 +80,11 @@ A page fails its test on an uncaught error, or when its owner's own pod answers 
 `SUITE_LIVE_REUSE=1` uses a stack already started with `node e2e/live/stack.mjs`;
 `SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
+
+`documents-together.spec.ts` puts two people in one document, spreadsheet, presentation and form at the same
+time, takes one of them offline or closes their tab, and takes their access away. The suite can't
+subscribe to this server's notifications (it answers 401), so an open item is looked at every 3
+seconds.
 
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several

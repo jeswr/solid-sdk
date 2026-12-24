@@ -13,7 +13,11 @@ const mocks = vi.hoisted(() => ({
   reconnect: vi.fn<() => Promise<void>>(),
   notify: vi.fn(),
   release: vi.fn(),
+  watch: vi.fn(),
+  stopWatch: vi.fn(),
+  shape: {} as object,
 }));
+vi.mock("../src/lib/session/watch-live", () => ({ watchLive: mocks.watch }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
@@ -29,7 +33,9 @@ vi.mock("../src/apps/docs/editor/persistence", () => ({
     flush = vi.fn().mockResolvedValue(undefined);
     destroy = vi.fn().mockResolvedValue(undefined);
     open = vi.fn().mockResolvedValue(undefined);
-    constructor(readonly session: PodSession) {}
+    constructor(readonly session: PodSession) {
+      Object.assign(this, mocks.shape);
+    }
   },
 }));
 
@@ -44,6 +50,9 @@ beforeEach(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   mocks.reconnect.mockReset().mockResolvedValue(undefined);
   mocks.notify.mockReset();
+  mocks.watch.mockReset().mockReturnValue(mocks.stopWatch);
+  mocks.stopWatch.mockReset();
+  mocks.shape = {};
 });
 afterEach(() => {
   cleanup();
@@ -84,4 +93,43 @@ it("merges others' changes every 30 seconds only while visible and online, one r
   expect(mocks.release).toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(120_000);
   expect(mocks.reconnect).toHaveBeenCalledTimes(2);
+});
+
+// On a server that can't push, the other person's words took up to 30 seconds to appear.
+it("merges others' changes as they are saved, once for each save", async () => {
+  const log = "https://pod.example/docs/plan/updates/";
+  const collaboration = { shouldPoll: true, store: { container: log } };
+  mocks.shape = { collaboration };
+  const hook = renderHook(() => useDocument(session, "https://pod.example/docs/plan.ttl"));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(mocks.watch).toHaveBeenCalledWith(session, log, expect.any(Function));
+  const saved = mocks.watch.mock.calls[0]?.[2] as (url: string) => void;
+  saved(log);
+  saved(`${log}1`);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.reconnect).toHaveBeenCalledTimes(1);
+  // The live channel brings the changes by itself.
+  collaboration.shouldPoll = false;
+  saved(`${log}2`);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.reconnect).toHaveBeenCalledTimes(1);
+  hook.unmount();
+  expect(mocks.stopWatch).toHaveBeenCalledTimes(1);
+});
+it("shows a reader what the writers save, and leaves the demo alone", async () => {
+  const url = "https://pod.example/docs/plan.ttl";
+  mocks.shape = { readOnly: true };
+  renderHook(() => useDocument(session, url));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(mocks.watch).toHaveBeenCalledWith(session, url, expect.any(Function));
+  const saved = mocks.watch.mock.calls[0]?.[2] as (url: string) => void;
+  saved(url);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.reconnect).toHaveBeenCalledTimes(1);
+  cleanup();
+  mocks.watch.mockClear();
+  const demo = { ...session, mode: "demo" } as PodSession;
+  renderHook(() => useDocument(demo, url));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(mocks.watch).not.toHaveBeenCalled();
 });

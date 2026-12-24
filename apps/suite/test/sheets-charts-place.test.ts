@@ -170,3 +170,10 @@ it("keeps a chart whose place is damaged, without the place", () => {
   const saved = withCharts({}, [spec, { ...spec, id: "b", place: { ...place, row: -1 } }]);
   expect(readCharts(saved)).toEqual({ charts: [spec, { ...unplaced, id: "b" }], issues: [] });
 });
+
+// A chart drawn bigger than this used to be saved with a place that no reader accepts, so it
+// jumped back to where it began.
+it("holds a chart to the largest size that is read back", () => {
+  const { width, height } = placeAt({ left: 0, top: 0, width: 9000, height: 9000 }, layout);
+  expect([width, height]).toEqual([4000, 4000]);
+});

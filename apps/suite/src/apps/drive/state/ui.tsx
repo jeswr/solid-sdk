@@ -1116,6 +1116,10 @@ export function useDriveActions() {
         if (first && result.done.length === 1) {
           toast.success(
             first.renamed ? `Restored as ${nameOf(first.url)}` : `Restored ${first.entry.name}`,
+            // Its pictures were made private with it, so it doesn't come back shared.
+            first.entry.original.startsWith(new URL("slides/", session.storageUrl).href)
+              ? { description: "Only you can open it. Share it again to let others in." }
+              : undefined,
           );
         } else if (result.done.length > 1) toast.success(`Restored ${result.done.length} items`);
         return result;

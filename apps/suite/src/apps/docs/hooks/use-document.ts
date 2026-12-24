@@ -5,10 +5,38 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
 import { startPollMerge } from "../lib/editor/poll-merge";
+
+/**
+ * What the page shows of the document besides its text. Every letter typed is reported twice
+ * (changed, then kept on this device), and drawing the whole page each time made typing lag.
+ */
+function shown(runtime: DocumentPersistence): readonly unknown[] {
+  const { state, localState, online, trashed } = runtime;
+  return [
+    state,
+    // On its way to the pod already says that it is being saved.
+    state === "saving" && localState === "saving" && online && !trashed ? "saved" : localState,
+    online,
+    trashed,
+    runtime.title,
+    runtime.lastSaved,
+    runtime.stored,
+    runtime.readOnly,
+    runtime.conflict,
+    runtime.accessConflict,
+    runtime.recoveredCopy,
+    runtime.switchingLog,
+    runtime.doc,
+    runtime.notifyAgents,
+    runtime.collaboration?.mode,
+    runtime.collaboration?.provider,
+  ];
+}
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
   const { SUITE_TEST_CAPS: caps } = useSuiteEnvironment();
@@ -52,8 +80,14 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     }
     setRuntime(null);
     setError(null);
+    let drawn: readonly unknown[] = [];
     next.notify = () => {
-      if (current.current === next) render((n) => n + 1);
+      if (current.current !== next) return;
+      const now = shown(next);
+      if (now.length === drawn.length && now.every((value, index) => value === drawn[index]))
+        return;
+      drawn = now;
+      render((n) => n + 1);
     };
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
@@ -70,6 +104,28 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       },
     );
   }, [session, resource, router, recovery, draft, caps]);
+  // Other people's changes, as they are saved, where the document can't be edited live. A reader
+  // follows the document itself, which is written a moment after its writer pauses.
+  const stored = runtime?.session === session ? runtime.stored?.url : undefined;
+  const readOnly = !!runtime?.readOnly;
+  const log = runtime?.collaboration?.store.container;
+  const topic = readOnly ? stored : log;
+  useEffect(() => {
+    if (!topic || !runtime || session.mode === "demo") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = watchLive(session, topic, () => {
+      // One save tells of itself more than once: the folder, and what was added to it.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        if (runtime.online && (readOnly || runtime.collaboration?.shouldPoll))
+          void runtime.reconnect();
+      }, 50);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [topic, readOnly, runtime, session]);
   useEffect(() => {
     const flush = () => {
       void current.current?.flush();

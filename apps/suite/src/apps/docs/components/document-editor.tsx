@@ -24,7 +24,7 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ArrowLeft, ImagePlus, Star, TableOfContents, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
@@ -122,6 +122,12 @@ export function DocumentEditor({
   historyRoute?: boolean;
 }) {
   const { runtime, error, recover } = useDocument(session, resource);
+  const [, reopened] = useState(0);
+  const withAccount = () => {
+    if (resource) openedWithAccount(session).add(resource);
+    reopened((count) => count + 1);
+    recover();
+  };
   // AUTHORED-BY Claude Opus 5.5: a 403 offers Request access only with the accessRequests
   // capability (sst-cfb6); one adapter per session and document keeps the form's state.
   const capabilities = useCapabilities();
@@ -153,7 +159,7 @@ export function DocumentEditor({
               grant={grant}
               addresses={[resource, docContainerUrls(resource).container]}
               kind="document"
-              onGranted={recover}
+              onGranted={withAccount}
             />
           )}
           {!missing && !forbidden && !grant && (
@@ -174,7 +180,34 @@ export function DocumentEditor({
       </AppFrame>
     );
   if (runtime.accessConflict) return <AccessConflict key={runtime.doc.guid} runtime={runtime} />;
-  return <HydratedEditor key={runtime.doc.guid} runtime={runtime} historyRoute={historyRoute} />;
+  const maybeEditor =
+    runtime.readOnly &&
+    session.mode === "solid" &&
+    !!resource &&
+    !resource.startsWith(session.storageUrl) &&
+    !openedWithAccount(session).has(resource);
+  return (
+    <HydratedEditor
+      key={runtime.doc.guid}
+      runtime={runtime}
+      historyRoute={historyRoute}
+      openWithAccount={
+        maybeEditor && session.mode === "solid" && session.grantResource
+          ? { grant: session.grantResource, onGranted: withAccount }
+          : undefined
+      }
+    />
+  );
+}
+/** Shared documents opened with the account since sign-in: what they allow is known. */
+const accountOpens = new WeakMap<PodSession, Set<string>>();
+function openedWithAccount(session: PodSession): Set<string> {
+  let opened = accountOpens.get(session);
+  if (!opened) {
+    opened = new Set();
+    accountOpens.set(session, opened);
+  }
+  return opened;
 }
 function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
   const [busy, setBusy] = useState(false);
@@ -211,10 +244,14 @@ function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
 function HydratedEditor({
   runtime,
   historyRoute,
+  openWithAccount,
 }: {
   runtime: DocumentPersistence;
   historyRoute: boolean;
+  /** Present while a shared document was read as any visitor would, whatever the reader may do. */
+  openWithAccount?: Pick<ComponentProps<typeof OpenSharedLink>, "grant" | "onGranted"> | undefined;
 }) {
+  const [askingAccount, setAskingAccount] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [fromTemplate, setFromTemplate] = useState(false);
   const conflictFocus = useDialogFocus();
@@ -309,6 +346,7 @@ function HydratedEditor({
           role: "textbox",
           "aria-label": "Document body",
           "aria-multiline": "true",
+          ...(runtime.readOnly && { "aria-readonly": "true" }),
           spellcheck: "true",
         },
         // ProseMirror skips handleKeyDown when editable is false.
@@ -889,7 +927,38 @@ function HydratedEditor({
         )}
         {!runtime.online && <p className="docs-view-only">{status}</p>}
         {runtime.readOnly && (
-          <p className="docs-view-only">View only. Ask the owner for edit access.</p>
+          <div className="docs-view-only">
+            <p>
+              {openWithAccount
+                ? "View only. If its owner made you an editor, open it with your account to edit."
+                : runtime.stored?.url.startsWith(runtime.session.storageUrl)
+                  ? "View only. This document was made in an older version of Docs. Make a copy to edit it."
+                  : "View only. You can read, copy and download it. Ask its owner if you need to edit."}
+            </p>
+            {openWithAccount && (
+              <Button size="sm" onClick={() => setAskingAccount(true)}>
+                Open with your account
+              </Button>
+            )}
+            <Button size="sm" variant="outline" disabled={busy || !online} onClick={controls.copy}>
+              Make a copy
+            </Button>
+          </div>
+        )}
+        {openWithAccount && runtime.stored && (
+          <Dialog open={askingAccount} onOpenChange={setAskingAccount}>
+            <DialogContent>
+              <DialogTitle>Open with your account</DialogTitle>
+              <DialogDescription>
+                You can edit this document if its owner made you an editor.
+              </DialogDescription>
+              <OpenSharedLink
+                {...openWithAccount}
+                addresses={[runtime.stored.url, docContainerUrls(runtime.stored.url).container]}
+                kind="document"
+              />
+            </DialogContent>
+          </Dialog>
         )}
         {!readOnly && !history && toolbar}
         {find && editor && !history && (

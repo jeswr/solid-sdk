@@ -37,6 +37,8 @@ function nameEditors() {
 
 /** Names them, and again whenever Univer redraws one. */
 export function nameButtons(container: HTMLElement): { dispose(): void } {
+  // A filter's list opens beside the cells, at the end of the page.
+  const page = container.ownerDocument;
   const name = () => {
     nameEditors();
     // Tab went to the canvases before anything else on the page, and could not leave them.
@@ -64,6 +66,14 @@ export function nameButtons(container: HTMLElement): { dispose(): void } {
       wrapper.removeAttribute("aria-haspopup");
     }
     for (const track of container.querySelectorAll('[role="track"]')) track.removeAttribute("role");
+    // The words are beside the box rather than in its label.
+    for (const box of page.querySelectorAll<HTMLInputElement>(
+      '[data-u-comp="sheets-filter-panel"] input[type="checkbox"]:not([aria-label])',
+    )) {
+      const label = box.closest("label");
+      const words = label?.parentElement?.querySelector(":scope > div")?.textContent;
+      if (!label?.textContent?.trim() && words) box.setAttribute("aria-label", words);
+    }
   };
   name();
   const observer = new MutationObserver(name);
@@ -72,7 +82,7 @@ export function nameButtons(container: HTMLElement): { dispose(): void } {
     subtree: true,
     attributeFilter: ["aria-expanded"],
   });
-  // The formula bar's editor is added to the page itself.
-  observer.observe(document.body, { childList: true });
+  // The formula bar's editor is added to the page itself too.
+  observer.observe(page.body, { childList: true, subtree: true });
   return { dispose: () => observer.disconnect() };
 }

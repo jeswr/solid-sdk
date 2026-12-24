@@ -65,3 +65,16 @@ it("names the formula bar's editor, which is added to the page itself", async ()
   naming.dispose();
   bar.remove();
 });
+
+// The boxes in a filter's list had no name at all.
+it("names the box of a filter's value after the words beside it", () => {
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const box = (inside: string, beside: string) =>
+    `<div><label><input type="checkbox">${inside}</label>${beside}</div>`;
+  panel.innerHTML = `<div data-u-comp="sheets-filter-panel">${box("", "<div>South</div><div>(2)</div>")}${box("Select all", "")}${box("", "")}</div>`;
+  nameButtons(document.createElement("div")).dispose();
+  expect(
+    [...panel.querySelectorAll("input")].map((input) => input.getAttribute("aria-label")),
+  ).toEqual(["South", null, null]);
+});

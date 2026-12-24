@@ -7,7 +7,7 @@ import { changedBlocks, SlideText } from "../lib/text/document";
 import { slideTextExtensions } from "../lib/text/extensions";
 import { typeOverAll } from "../lib/text/formatting";
 import { DECK_FIELD, historyShortcut } from "../state/history";
-import { RefitContext } from "./slide-canvas";
+import { RefitContext } from "./slide-text";
 
 export function SlideTitleField({
   value,

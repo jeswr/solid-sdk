@@ -34,10 +34,7 @@ const THINGS = {
   equation: ["equation", "equations"],
   ink: ["ink drawing", "ink drawings"],
   shape: ["shape or line", "shapes or lines"],
-  extraPicture: [
-    "smaller picture (a slide holds one)",
-    "smaller pictures (a slide holds one picture)",
-  ],
+  extraPicture: ["smaller picture", "smaller pictures"],
   tablePicture: ["small picture beside a table", "small pictures beside a table"],
   pictureType: ["picture of a type Slides can't show", "pictures of a type Slides can't show"],
   largePicture: ["picture that is too large", "pictures that are too large"],
@@ -51,7 +48,7 @@ const TRAITS = {
   animation: "Animations",
   transition: "Slide transitions",
   background: "Background pictures",
-  crop: "Picture cropping",
+  crop: "Picture cropping (the parts that were hidden now show)",
   comment: "Comments",
   footer: "Footers",
 } as const;

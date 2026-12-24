@@ -1001,4 +1001,9 @@ it("notifies only locally added people after save, excluding loaded/imported/rem
     runtime.stored?.data.title,
   );
   expect(mentionSaved.mock.lastCall).not.toContain("Private body");
+  // Writing on, and saving again, tells nobody a second time.
+  edit([bob, cat], true, "More words");
+  await runtime.flush();
+  await runtime.flush();
+  expect(recipients()).toEqual([cat]);
 });

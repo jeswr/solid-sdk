@@ -19,6 +19,7 @@ import {
   CHANGE_QUEUE_PREFIX,
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
+import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
 import {
   purgeCacheKey,
@@ -132,6 +133,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
+  { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.mail.account:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.notification-digest.v1.", owns: byId, atSignOut: "delete" },

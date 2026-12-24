@@ -186,7 +186,9 @@ it("downloads Markdown and PowerPoint, asking no other site for a picture unless
     ...newDeck("Plan", new Date(0)),
     slides: [picture("a", "https://pod.example/slides/a.png"), picture("b", outside)],
   };
-  downloadMarkdown(deck);
+  expect(downloadMarkdown(deck)).toMatch(
+    /^Markdown holds the text of your slides\. Their pictures only/,
+  );
   expect(await blobs[0]?.text()).toContain("---");
   const url = "https://pod.example/slides/plan.ttl";
   expect(await downloadPptx(deck, session as never, url)).toContain("1 image couldn't be included");
@@ -197,4 +199,21 @@ it("downloads Markdown and PowerPoint, asking no other site for a picture unless
   expect(saved).toEqual(["Plan.md", "Plan.pptx", "Plan.pptx"]);
   vi.runAllTimers();
   expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+});
+
+it("says what a Markdown file doesn't show, and nothing when it shows it all", () => {
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
+  vi.useFakeTimers();
+  const box = { id: "a", x: 0, y: 0, width: 10, height: 10 };
+  const told = (slide: Partial<Slide>) =>
+    downloadMarkdown({ ...newDeck("Plan"), slides: [{ ...newSlide("s"), ...slide }] });
+  expect(told({ body: "Words" })).toBeUndefined();
+  expect(told({ objects: [{ ...box, image: "https://pod.example/a.png" }] })).toContain(
+    "Their pictures only show",
+  );
+  expect(
+    told({ drawing: "https://pod.example/a.ttl", objects: [{ ...box, text: "Aside" }] }),
+  ).toContain("Their drawings and text boxes and shapes placed on slides only show");
+  vi.runAllTimers();
+  vi.unstubAllGlobals();
 });

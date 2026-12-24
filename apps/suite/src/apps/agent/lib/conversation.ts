@@ -6,7 +6,7 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { plainText } from "./chips";
 import { type AgentClient, ConflictError, isLoaded, type Loaded, type Row } from "./client";
 import { type Collection, collection, mapBounded, selectMembers } from "./collections";
-import { guardSlug } from "./paths";
+import { guardSlug, metadataNode } from "./paths";
 import { newest } from "./readers";
 
 // agent-model's shared text schema is private (records.ts); keep its exact bound here.
@@ -35,6 +35,8 @@ export function nextTurnNumber(urls: readonly string[], conversation: string): n
 export interface TurnAttempt {
   /** The lowest number it was written under. Its first copy can only be there or later. */
   from?: number | undefined;
+  /** There are messages already. If none is left, the conversation was deleted meanwhile. */
+  existing?: boolean | undefined;
 }
 const turnNumber = (url: string, conversation: string) =>
   Number(url.slice(conversation.length).replace(/\.ttl$/, ""));
@@ -65,6 +67,7 @@ export async function appendOwnerTurn(
   const at = now().toISOString();
   for (let attempt = 0; attempt < 5; attempt++) {
     const urls = (await client.list(conversation)).filter((m) => !m.container).map((m) => m.url);
+    if (tried.existing && !urls.length) throw new Error("This conversation was deleted.");
     const n = nextTurnNumber(urls, conversation);
     const from = tried.from;
     if (from !== undefined) {
@@ -126,6 +129,11 @@ function turnsOf(client: AgentClient) {
 function keep(client: AgentClient, record: ConversationTurn, etag: string | null) {
   turnsOf(client).set(record.id, { url: record.id, record, etag, verified: "unchecked" });
 }
+/** Nothing of a deleted conversation is shown again. */
+export function forgetTurns(client: AgentClient, conversation: string) {
+  const turns = turnsOf(client);
+  for (const url of [...turns.keys()]) if (url.startsWith(conversation)) turns.delete(url);
+}
 async function readTurn(client: AgentClient, url: string): Promise<Row<ConversationTurn>> {
   const turns = turnsOf(client);
   const known = turns.get(url);
@@ -169,6 +177,20 @@ export function knownThread(client: AgentClient, id: string): ConversationTurn[]
     .sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
 }
 
+export const NAME = "http://purl.org/dc/terms/title";
+/** What the owner calls each conversation. Without that file, or a name in it, there is none. */
+async function readNames(client: AgentClient, listed: readonly { url: string }[]) {
+  const file = client.paths.conversationNames;
+  if (!listed.some(({ url }) => url === file)) return () => undefined;
+  try {
+    const { dataset } = await client.graph(file);
+    return (conversation: string) => metadataNode(dataset, conversation).text(NAME)?.trim();
+  } catch {
+    // A conversation can be found by its first message too.
+    return () => undefined;
+  }
+}
+
 export interface ConversationSummary {
   id: string;
   title: string;
@@ -184,9 +206,9 @@ export interface ConversationSummary {
 export async function readConversationList(
   client: AgentClient,
 ): Promise<Collection<ConversationSummary>> {
-  const containers = selectMembers(
-    (await client.list(client.paths.conversations)).filter((member) => member.container),
-  );
+  const members = await client.list(client.paths.conversations);
+  const containers = selectMembers(members.filter((member) => member.container));
+  const name = await readNames(client, members);
   const rows = await mapBounded(
     containers.members,
     async ({ url }): Promise<Row<ConversationSummary>[]> => {
@@ -201,7 +223,7 @@ export async function readConversationList(
         if (!ending || !opening) return [];
         const record: ConversationSummary = {
           id: url,
-          title: conversationTitle(opening.text),
+          title: name(url) || conversationTitle(opening.text),
           preview: plainText(ending.text).replace(/\s+/g, " ").slice(0, 160),
           updatedAt: ending.createdAt,
           last: { role: ending.role, createdAt: ending.createdAt },

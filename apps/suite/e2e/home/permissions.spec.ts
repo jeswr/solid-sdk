@@ -257,9 +257,7 @@ test("offline permissions stay visible and disable changes with a reconnect expl
   const bob = bobCard(page);
   await bob.locator(".su-permission-trigger").click();
   await context.setOffline(true);
-  await expect(
-    page.getByText("Showing saved copies. Reconnect to change access."),
-  ).toBeVisible();
+  await expect(page.getByText("Showing saved copies. Reconnect to change access.")).toBeVisible();
   await expect(bob.getByRole("switch")).toBeDisabled();
   await expect(bob.getByRole("button", { name: "Revoke all", exact: true })).toBeDisabled();
   // Focus opens a tooltip only for someone using the keyboard.

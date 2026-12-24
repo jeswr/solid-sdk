@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
-import type { PresentationData, SlideData } from "./generated/model.js";
+// AUTHORED-BY Claude Opus 5.6
+import type { PresentationData, SlideData, SlideObjectData } from "./generated/model.js";
 
 export const THEMES = ["light", "dark", "contrast", "warm"] as const;
 export const LAYOUTS = [
@@ -13,7 +14,20 @@ export const LAYOUTS = [
 ] as const;
 export type Theme = (typeof THEMES)[number];
 export type Layout = (typeof LAYOUTS)[number];
-export type Slide = SlideData & { id: string };
+/**
+ * A picture, text box or shape placed anywhere on a slide. Places and sizes are whole numbers on a
+ * slide that is 960 wide. `image`, `text` and `shape` may be combined: a shape can hold text.
+ */
+export type SlideObject = Omit<SlideObjectData, "position"> & { id: string };
+export type Slide = Omit<SlideData, "objectUrls"> & {
+  id: string;
+  /**
+   * What was placed freely on the slide, the lowest first; absent when nothing was. If one shows the
+   * slide's own `image`, it says where that picture goes. Apps that don't know objects still show
+   * the picture where the layout puts it.
+   */
+  objects?: SlideObject[];
+};
 export type Deck = Omit<PresentationData, "slideUrls"> & { slides: Slide[] };
 
 export function newSlide(id: string = crypto.randomUUID()): Slide {
@@ -50,10 +64,25 @@ function lf<T extends object>(value: T, keys: readonly (keyof T)[]): T {
 export function normaliseLineEndings(deck: Deck): Deck {
   return {
     ...lf(deck, ["name", "description"]),
-    slides: deck.slides.map((slide) =>
-      lf(slide, ["title", "body", "secondBody", "notes", "imageAlt"]),
-    ),
+    slides: deck.slides.map((slide) => ({
+      ...lf(slide, ["title", "body", "secondBody", "notes", "imageAlt"]),
+      ...(slide.objects ? { objects: slide.objects.map((o) => lf(o, ["text", "alt"])) } : {}),
+    })),
   };
+}
+/** Every picture a slide holds, each once: its own and those placed on it. */
+export function slidePictures({ image, objects = [] }: Slide): string[] {
+  return [
+    ...new Set([image, ...objects.map((o) => o.image)].filter((url) => url !== undefined && url)),
+  ] as string[];
+}
+/** Points a slide's pictures at other addresses, such as those of copies. */
+export function movePictures(slide: Slide, to: ReadonlyMap<string, string>): Slide {
+  const moved = <T extends { image?: string }>(holder: T): T =>
+    holder.image === undefined
+      ? holder
+      : { ...holder, image: to.get(holder.image) ?? holder.image };
+  return { ...moved(slide), ...(slide.objects ? { objects: slide.objects.map(moved) } : {}) };
 }
 export function renumber(slides: readonly Slide[]): Slide[] {
   return slides.map((slide, position) => ({ ...slide, position }));

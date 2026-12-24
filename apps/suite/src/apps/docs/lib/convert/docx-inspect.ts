@@ -26,6 +26,11 @@ const widthMark = (width: number) => `\uE000${width}\uE000`;
 export const WIDTH_MARK = /^\uE000(\d+)\uE000/;
 const EMU_PER_PIXEL = 9525;
 
+/** What Word calls the box around a table of contents that it keeps up to date. */
+export const DOCX_CONTENTS = "Table of Contents";
+/** Stands alone in a paragraph where a table of contents was: ours lists the headings itself. */
+export const CONTENTS_MARK = "\uE001contents\uE001";
+
 /** Word elements to leave out, contents included, with what to tell the person about them. */
 const DROPPED: Record<string, [label: string, kept: boolean] | null> = {
   del: ["Tracked changes accepted", true],
@@ -78,15 +83,28 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
   const scope = () => scopes.at(-1) as Scope;
   const alternates: Alternate[] = [];
   const pictures: { found: boolean }[] = [];
+  const boxes: { start: number; edits: number; contents: boolean }[] = [];
+  /** The names of the elements around the current one, itself included. */
+  const names: string[] = [];
   let depth = 0;
   let dropping: { start: number; depth: number } | undefined;
   let equation:
-    | { start: number; depth: number; text: string; plain: boolean; inText: boolean }
+    | {
+        start: number;
+        depth: number;
+        text: string;
+        plain: boolean;
+        inText: boolean;
+        /** How deep the deleted part is that is being passed over. */
+        deleted?: number | undefined;
+      }
     | undefined;
   let pictureWidth = 0;
   const lost = (label: string) => reportSkipped(scope().notes, label);
   parser.on("opentag", (tag) => {
     depth++;
+    const parent = names.at(-1);
+    names.push(tag.local);
     if (depth > MAX_DEPTH)
       throw new DocxImportError(
         "This document has too many tables or boxes inside one another to import.",
@@ -99,6 +117,12 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
       dropping = { start, depth };
     };
     if (equation) {
+      if (equation.deleted) return;
+      if (uri === WORD && (local === "del" || local === "moveFrom")) {
+        reportKept(scope().notes, "Tracked changes accepted");
+        equation.deleted = depth;
+        return;
+      }
       if (uri !== WORD && !(uri === MATH && PLAIN_MATH.has(local))) equation.plain = false;
       equation.inText = local === "t";
       return;
@@ -107,7 +131,8 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
       if (local in DROPPED) {
         const note = DROPPED[local];
         if (note) (note[1] ? reportKept : reportSkipped)(scope().notes, note[0]);
-        drop();
+        // There it says that the row or paragraph itself was deleted, which mammoth acts on.
+        if (local !== "del" || (parent !== "trPr" && parent !== "rPr")) drop();
         return;
       }
       if (COUNTED[local]) reportKept(scope().notes, COUNTED[local]);
@@ -115,6 +140,10 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
         reportKept(scope().notes, "Text boxes moved into the text");
         for (const picture of pictures) picture.found = true;
       }
+      if (local === "sdt") boxes.push({ start, edits: scope().edits.length, contents: false });
+      const box = boxes.at(-1);
+      if (box && (local === "docPartGallery" || local === "alias"))
+        box.contents ||= attribute(tag, "w:val") === DOCX_CONTENTS;
       if (local === "pict" || local === "drawing") pictures.push({ found: false });
     } else if (uri === MATH && local === "oMath") {
       equation = { start, depth, text: "", plain: true, inText: false };
@@ -158,6 +187,7 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
     if (equation?.inText) equation.text += text;
   });
   parser.on("closetag", (tag) => {
+    names.pop();
     const end = parser.position;
     // A self-closing tag has no end tag of its own to edit.
     const start = tag.isSelfClosing ? end : xml.lastIndexOf("<", end - 1);
@@ -168,6 +198,7 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
       }
     } else if (equation) {
       equation.inText = false;
+      if (equation.deleted === depth) equation.deleted = undefined;
       if (equation.depth === depth) {
         if (!equation.plain) lost("Equations");
         const text = equation.plain ? equation.text : "[Equation]";
@@ -177,6 +208,17 @@ export function stripUnsupported(xml: string): { xml: string; skipped: SkippedIt
           `<w:r xmlns:w="${WORD}"><w:t xml:space="preserve">${escaped(text)}</w:t></w:r>`,
         ]);
         equation = undefined;
+      }
+    } else if (tag.uri === WORD && tag.local === "sdt") {
+      const box = boxes.pop() as (typeof boxes)[number];
+      if (box.contents) {
+        // Nothing inside it is kept, so neither are the changes made there.
+        scope().edits.length = box.edits;
+        scope().edits.push([
+          box.start,
+          end,
+          `<w:p xmlns:w="${WORD}"><w:r><w:t>${CONTENTS_MARK}</w:t></w:r></w:p>`,
+        ]);
       }
     } else if (tag.uri === WORD && (tag.local === "pict" || tag.local === "drawing")) {
       if (!pictures.pop()?.found) lost("Drawn shapes");
