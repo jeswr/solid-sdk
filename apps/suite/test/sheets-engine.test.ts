@@ -70,6 +70,7 @@ const mock = vi.hoisted(() => {
   const interceptor = {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
+    intercept: vi.fn(() => ({ dispose: vi.fn() })),
   };
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
@@ -120,7 +121,11 @@ const mock = vi.hoisted(() => {
     mergeLocales: vi.fn((...values: object[]) => Object.assign({}, ...values)),
   };
 });
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: mock.preset }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: mock.preset,
+  ILayoutService: "layout",
+  BaseFunction: class {},
+}));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: mock.dataValidationPreset,
@@ -166,10 +171,12 @@ vi.mock("@univerjs/core", async (original) => ({
   ICommandService: "command-service",
 }));
 vi.mock("@univerjs/sheets", () => ({
+  INTERCEPTOR_POINT: { CELL_CONTENT: "cell-content" },
   SheetInterceptorService: "sheet-interceptors",
   SheetsSelectionsService: "selections",
 }));
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: { MUTATION: 1 },
   createUniver: mock.create,
   LocaleType: { EN_US: "en-US" },
@@ -217,6 +224,7 @@ describe("Univer engine adapter", () => {
       { filter: "Filter" },
       { find: "Find" },
       { hyperlink: "Link" },
+      expect.objectContaining({ "sheets-ui": expect.anything() }),
     );
     expect(mock.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -230,7 +238,7 @@ describe("Univer engine adapter", () => {
           { plugins: ["hyper-link"] },
         ],
         locales: {
-          "en-US": {
+          "en-US": expect.objectContaining({
             core: "Core",
             dataValidation: "Data validation",
             conditionalFormatting: "Conditional formatting",
@@ -238,7 +246,7 @@ describe("Univer engine adapter", () => {
             filter: "Filter",
             find: "Find",
             hyperlink: "Link",
-          },
+          }),
         },
       }),
     );

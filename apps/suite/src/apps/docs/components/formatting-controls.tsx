@@ -3,7 +3,7 @@
 import { Button, IconButton, Popover, PopoverAnchor, PopoverContent } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { Minus, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { focusDocument } from "../editor/focus";
 import {
   colour,
@@ -12,28 +12,37 @@ import {
   fontSize,
   textColour,
 } from "../lib/editor/styles";
+import { DocsSelect } from "./docs-select";
+
+const FONT_OPTIONS = FONT_FAMILIES.map((font) => ({
+  ...font,
+  style: { fontFamily: font.value },
+}));
 
 export function FontSelect({ editor }: { editor: Editor }) {
   return (
-    <select
-      className="docs-font-select docs-block-select"
-      aria-label="Font family"
+    <DocsSelect
+      label="Font family"
+      className="docs-font-select"
       value={editor.getAttributes("textStyle").fontFamily ?? "var(--font-ui)"}
-      onChange={(event) => {
-        editor.chain().focus().setFontFamily(event.target.value).run();
+      options={FONT_OPTIONS}
+      change={(font) => {
+        editor.chain().setFontFamily(font).run();
       }}
-    >
-      {FONT_FAMILIES.map((font) => (
-        <option key={font.value} value={font.value}>
-          {font.label}
-        </option>
-      ))}
-    </select>
+      done={() => focusDocument(editor)}
+    />
   );
 }
 
+/** The sizes docs.css draws text without a size of its own at. */
+const BODY_PT = 11;
+const HEADING_PT: Record<number, number> = { 1: 24, 2: 18, 3: 14 };
+
 export function FontSizeControl({ editor }: { editor: Editor }) {
-  const current = Number.parseFloat(editor.getAttributes("textStyle").fontSize ?? "11");
+  const current =
+    Number.parseFloat(editor.getAttributes("textStyle").fontSize) ||
+    HEADING_PT[editor.getAttributes("heading").level] ||
+    BODY_PT;
   const [draft, setDraft] = useState(String(current));
   useEffect(() => setDraft(String(current)), [current]);
   const apply = (value: string) => {
@@ -172,19 +181,26 @@ export function ColourPopover({
   editor,
   kind,
   close,
+  anchor,
 }: {
   editor: Editor;
   kind: "color" | "backgroundColor";
   close: () => void;
+  /** The control that opened the palette, which it opens beneath. */
+  anchor?: RefObject<HTMLElement | null>;
 }) {
   const label = kind === "color" ? "Text colour" : "Highlight colour";
   // A click or Tab elsewhere already put focus where the person meant it to go.
   const outside = useRef(false);
   return (
     <Popover open onOpenChange={close}>
-      <PopoverAnchor asChild>
-        <span className="docs-colour-anchor" />
-      </PopoverAnchor>
+      {anchor?.current ? (
+        <PopoverAnchor virtualRef={anchor as RefObject<HTMLElement>} />
+      ) : (
+        <PopoverAnchor asChild>
+          <span className="docs-colour-anchor" />
+        </PopoverAnchor>
+      )}
       <PopoverContent
         aria-label={label}
         className="docs-colour-popover"

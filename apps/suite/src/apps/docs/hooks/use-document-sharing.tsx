@@ -6,16 +6,10 @@ import { isRoleError } from "@jeswr/pod-access/roles";
 import { Button } from "@jeswr/suite-ui";
 import { Share2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { encodeRef } from "@/lib/refs";
-import { DriveShareDialog } from "../../drive/components/drive-share";
 import type { SharingSession } from "../../drive/lib/sharing/adapter";
 import { Hint } from "../components/common";
-import {
-  applyDocumentSharing,
-  checkDocumentSharing,
-  documentGroupTargets,
-  loadDocumentSharing,
-} from "../lib/sharing/document-sharing";
+import { ShareDocument } from "../components/share-document";
+import { checkDocumentSharing } from "../lib/sharing/document-sharing";
 
 const OWNER_REASON = "Only the owner can change sharing.";
 
@@ -115,23 +109,17 @@ export function useDocumentSharing(
     ),
     dialog:
       shown && resource ? (
-        <DriveShareDialog
-          item={{ url: resource, name: title || "Untitled document" }}
-          kind="document"
+        <ShareDocument
+          url={resource}
+          title={title}
           collabNote={
             live
               ? "People you share with can edit at the same time."
               : "Co-editing isn't available on this storage. Changes merge when you reconnect."
           }
           session={session}
-          link={`/docs/d/${encodeRef(resource)}`}
-          load={loadDocumentSharing}
-          scopedEditor={false}
-          apply={applyDocumentSharing}
-          groupTargets={documentGroupTargets}
           disabledReason={disabledReason}
           onClose={() => setShown(false)}
-          onSaved={() => {}}
           onCloseAutoFocus={() => origin.current?.focus()}
         />
       ) : null,

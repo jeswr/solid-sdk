@@ -1,0 +1,160 @@
+// AUTHORED-BY Claude Opus 5.6
+import { type DeckRepository, newDeck, type StoredDeck } from "@jeswr/solid-slides";
+import { type ReactNode, useContext } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, click, h, mount } from "../drive-ui-dom";
+
+vi.mock("@/shell/app-frame", () => ({
+  AppFrame: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../../src/apps/drive/lib/client/ownership", () => ({
+  resolveItemOwner: async () => ({ label: "Alice Wilder" }),
+}));
+vi.mock("../../src/shell/share/request-props", () => ({
+  accessRequestProps: () => ({ caps: { accessRequests: false } }),
+}));
+vi.mock("../../src/shell/share/request-access", () => ({ RequestAccess: () => null }));
+let shared: { allowed: number; onPrivate?: (address: string) => void } | null;
+vi.mock("../../src/apps/slides/components/deck-editor", () => ({
+  DeckEditor: ({ item, notice }: { item: StoredDeck; notice: ReactNode }) => {
+    shared = useContext(SharedDeckContext);
+    return h("section", { "data-can-write": String(item.canWrite) }, notice);
+  },
+}));
+
+import { OpenDeck } from "../../src/apps/slides/components/open-deck";
+import { SharedDeckContext } from "../../src/apps/slides/components/slide-picture";
+import { readSharedDecks } from "../../src/apps/slides/state/shared-decks";
+import { SlidesContext } from "../../src/apps/slides/state/slides-context";
+import { SlidesStore } from "../../src/apps/slides/state/slides-store";
+
+const url = "https://alice.example/slides/plan.ttl";
+const deck = newDeck("Plan", new Date(0));
+const failed = (status: number) => Object.assign(new Error("no"), { status });
+const read = vi.fn<(url: string) => Promise<StoredDeck>>();
+const grant = vi.fn(async (_address: string) => ({ revoke: vi.fn() }));
+let store: SlidesStore;
+async function open(mode = "solid", url = "https://alice.example/slides/plan.ttl") {
+  const repository = {
+    container: "https://bob.example/slides/",
+    isOwn: (address: string) => address.startsWith("https://bob.example/"),
+    read,
+  } as unknown as DeckRepository;
+  store = new SlidesStore(repository, [], vi.fn());
+  const session = {
+    mode,
+    webId: "https://bob.example/card#me",
+    storageUrl: "https://bob.example/",
+    fetch: vi.fn(),
+    publicFetch: vi.fn(),
+    grantResource: grant,
+  };
+  const view = await mount(
+    h(
+      SlidesContext,
+      {
+        value: {
+          store,
+          repository,
+          session,
+          sharedKey: "shared",
+          device: () => localStorage,
+        } as never,
+      },
+      h(OpenDeck, { url, onBack: vi.fn(), onOpen: vi.fn() }),
+    ),
+  );
+  await act(async () => {});
+  const button = (name: string) =>
+    [...document.querySelectorAll("button")].find((entry) => entry.textContent === name);
+  const press = async (name: string) => {
+    await click(button(name) as HTMLButtonElement);
+    await act(async () => {});
+  };
+  const canWrite = () => view.host.querySelector("section")?.getAttribute("data-can-write");
+  return { view, button, press, canWrite };
+}
+beforeEach(() => localStorage.clear());
+afterEach(async () => {
+  await store.dispose();
+  read.mockReset();
+  grant.mockClear();
+});
+
+it("asks before a private presentation learns who the reader is", async () => {
+  read.mockRejectedValueOnce(failed(401)).mockResolvedValue({
+    url,
+    etag: '"1"',
+    deck,
+    canWrite: false,
+  });
+  const { view, press, canWrite } = await open();
+  expect(view.host.textContent).toContain("This presentation is private");
+  expect(grant).not.toHaveBeenCalled();
+  await press("Open with your account");
+  expect(grant.mock.calls).toEqual([[url]]);
+  expect(canWrite()).toBe("false");
+  expect(view.host.textContent).toContain("Alice Wilder (alice.example) shared this presentation.");
+  expect(readSharedDecks(() => localStorage, "shared")[0]).toMatchObject({
+    url,
+    name: "Plan",
+    owner: "Alice Wilder",
+  });
+  await view.unmount();
+});
+it("shows a presentation anyone may read as view only, until the reader opens it as themselves", async () => {
+  read.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ url, etag: '"1"', deck });
+  const { view, button, press, canWrite } = await open();
+  // Trying again after a failure is not agreeing to anything.
+  await press("Try again");
+  expect(canWrite()).toBe("false");
+  store.edit(url, newDeck("Changed"));
+  expect(store.getSnapshot().pending).toBe(0);
+  await press("Can you edit this? Open it with your account");
+  expect(canWrite()).toBe("false");
+  await press("Open with your account");
+  expect(grant.mock.calls).toEqual([[url]]);
+  expect(canWrite()).toBe("true");
+  expect(view.host.textContent).toContain("Your changes are saved to their copy.");
+  expect(button("Can you edit this? Open it with your account")).toBeUndefined();
+  await view.unmount();
+});
+it("asks for private pictures by exact address, and for nothing where consent isn't possible", async () => {
+  read.mockResolvedValue({ url, etag: '"1"', deck, canWrite: false });
+  const { view, press } = await open();
+  const pictures = ["https://alice.example/slides/a.png", "https://alice.example/slides/b.png"];
+  await act(async () => {
+    for (const address of [...pictures, pictures[0] as string]) shared?.onPrivate?.(address);
+  });
+  expect(shared?.allowed).toBe(0);
+  await press("Open with your account");
+  expect(grant.mock.calls.map(([address]) => address)).toEqual(pictures);
+  expect(shared?.allowed).toBe(1);
+  await view.unmount();
+  const demo = await open("demo");
+  expect(demo.button("Can you edit this? Open it with your account")).toBeUndefined();
+  await demo.view.unmount();
+});
+it("asks nothing of an address that isn't public", async () => {
+  const { view } = await open("solid", "http://192.168.0.1/slides/plan.ttl");
+  expect(view.host.textContent).toContain("This link can't be opened");
+  expect(read).not.toHaveBeenCalled();
+  await view.unmount();
+});
+it("explains a presentation that can't be opened", async () => {
+  for (const [status, words] of [
+    [403, "You don't have access to this presentation"],
+    [404, "This presentation isn't here any more"],
+    [500, "Couldn't open this presentation"],
+  ] as const) {
+    read.mockRejectedValueOnce(failed(status));
+    const { view } = await open();
+    expect(view.host.textContent).toContain(words);
+    await view.unmount();
+  }
+  // Without a way to agree, a private one is simply not open to this account.
+  read.mockRejectedValueOnce(failed(401));
+  const { view } = await open("demo");
+  expect(view.host.textContent).toContain("You don't have access to this presentation");
+  await view.unmount();
+});

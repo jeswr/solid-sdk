@@ -26,6 +26,7 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
+import type { NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
 import type { StructuralEdit } from "./refs/model";
 
@@ -64,10 +65,7 @@ export interface WorkbookVersion {
 export interface OpenedWorkbook {
   /** Confirmed lack of write access; missing permission hints remain unknown. */
   readonly readOnly?: boolean;
-  /**
-   * Read with the account's per-file grants (index and snapshot only). The cell log under
-   * `collab/` is not granted, so such a workbook shows its snapshot without collaboration.
-   */
+  /** Someone else's workbook, read with this account after the person agreed to send it there. */
   readonly account?: true;
   readonly container: string;
   readonly metadata: WorkbookMetadata;
@@ -117,7 +115,7 @@ export class WorkbookNotFoundError extends Error {
 /** Unsafe shared link or a shared resource that cannot be opened anonymously. */
 export class WorkbookLinkError extends Error {
   constructor(
-    message = "Open a direct workbook link in the owner's Sheets folder on the same origin as your pod.",
+    message = "This isn't a direct link to a spreadsheet. Ask its owner to copy the link from Share.",
   ) {
     super(message);
     this.name = "WorkbookLinkError";
@@ -150,15 +148,26 @@ export interface CreateFromCsvInput {
   readonly delimiter?: "," | ";" | "\t" | undefined;
 }
 
+export interface TrashedWorkbook {
+  /** False when only some of it moved. */
+  whole: boolean;
+  /** Put it back, and answer its address; undefined when some of it could not be. */
+  restore(): Promise<string | undefined>;
+}
 export interface WorkbookService {
   /** Pod-backed JSON snapshots, independent of the workbook RDF model. */
   versions?(container: string): import("./versions").VersionHistory;
-  /** Hydrate the append-only cell log before mounting a grid. */
+  /**
+   * Hydrate the append-only cell log before mounting a grid. Undefined for someone else's
+   * workbook that has no log of its own yet: its first save gives it one.
+   */
   collaborate?(
     container: string,
     snapshot: Snapshot,
     readOnly: boolean,
-  ): Promise<WorkbookCollaboration>;
+  ): Promise<WorkbookCollaboration | undefined>;
+  /** Drop the edits this device held for a workbook that refuses them, once they are in a copy. */
+  dropUnsent?(container: string): Promise<void>;
   /** `<storage>/sheets/` */
   readonly root: string;
   /** The signed-in account, which scopes this browser's offline copies. */
@@ -177,15 +186,31 @@ export interface WorkbookService {
   createFromXlsx(input: { title: string; data: Uint8Array }): Promise<OpenedWorkbook>;
   open(container: string): Promise<OpenedWorkbook>;
   /**
-   * Same-origin shared links, view-only, with no redirects. Anonymous by default; with
-   * `account` the session reads it, which needs a grant from `grantShared` first.
+   * Same-origin shared links, with no redirects. Anonymous by default and then view-only; with
+   * `account` (the default once `grantShared` was agreed to) the session reads it, and the
+   * workbook can be edited unless the server says this account can't write it.
    */
   openShared(container: string, options?: { account?: boolean }): Promise<OpenedWorkbook>;
   /**
-   * Present when the account can open private workbooks shared from another pod: lets the
-   * session use the index and snapshot addresses until sign-out. Call only from the consent click.
+   * Present when the account can open workbooks shared from another pod: lets the session use
+   * that one workbook's folder until sign-out. Call only from the consent click.
    */
   grantShared?(container: string): Promise<SessionResourceGrant>;
+  /**
+   * What the pod holds now, read as the workbook was last opened, once this browser's cell log
+   * has caught up with it.
+   */
+  latest?(container: string): Promise<OpenedWorkbook>;
+  /**
+   * Merge another save of a workbook open here into this screen's snapshot. Undefined when the
+   * two can't be merged without losing something.
+   */
+  merge?(
+    container: string,
+    base: Snapshot,
+    mine: Snapshot,
+    theirs: Snapshot,
+  ): import("./collaboration/merge").MergedSnapshot | undefined;
   /**
    * Writes `workbook.json` with If-Match `base.snapshotEtag` (a freshly read ETag
    * when `force`); that guarded snapshot write owns the revision. Derived CSVs and
@@ -218,6 +243,8 @@ export interface WorkbookService {
   copy(container: string, title: string): Promise<OpenedWorkbook>;
   /** Deletes the workbook container and everything in it. */
   remove(container: string): Promise<void>;
+  /** Move a workbook to Drive's Trash. `title` is the name it is listed under there. */
+  trash(container: string, title: string): Promise<TrashedWorkbook>;
 }
 
 export interface WorkbookServiceOptions {
@@ -255,6 +282,14 @@ export interface SheetEngine {
     ascending: boolean;
     header: boolean;
   }): SortResult;
+  /** Put the keyboard back in the cells, for example after a menu closes. */
+  focus?(): void;
+  /** Run one of the app menus' commands on the selection; false when editing is locked. */
+  run?(action: SheetAction): Promise<boolean>;
+  /** Show the selected cells' numbers this way. */
+  setNumberFormat?(format: NumberFormat): Promise<boolean>;
+  /** This person's own zoom, from 0.1 to 4. */
+  setZoom?(ratio: number): Promise<boolean>;
   hasFilter?(): boolean;
   toggleFilter?(): Promise<boolean>;
   clearFilter?(): Promise<boolean>;
@@ -267,6 +302,8 @@ export interface SheetEngine {
     position?: "snapshot" | "current",
     revisions?: Record<string, string | undefined>,
   ): void;
+  /** Mark the corner of each cell these comments are on, wherever rows and columns move it. */
+  markComments?(ids: readonly string[]): void;
   /** Last saved workbook ETag, recorded on new comment annotations. */
   commentRevision?(): string | undefined;
   /** Acknowledge the exact saved snapshot, even if editing continued during its write. */
@@ -287,8 +324,11 @@ export interface SheetEngine {
   load(snapshot: Snapshot, workbookRevision?: string): void;
   /** The current workbook as a JSON-safe snapshot (passes `serializeSnapshot`). */
   snapshot(): Snapshot;
-  /** Fires after every user mutation (cell edit, format, sheet add/rename/move/delete…). */
-  onChange(listener: () => void): () => void;
+  /**
+   * Fires after every mutation (cell edit, format, sheet add/rename/move/delete…). `elsewhere`
+   * means only another person's edits arrived, which they save themselves.
+   */
+  onChange(listener: (origin?: "here" | "elsewhere") => void): () => void;
   /**
    * CSV of one sheet (default: the active sheet), cached formula results as values. Pass
    * `escapeFormulas` for a file the user downloads (see `workbookToCsv`).
@@ -326,6 +366,13 @@ export interface SheetEngine {
    * pass it separately for a UI-only lock such as viewing version history.
    */
   setReadOnly(readOnly: boolean, collaborationReadOnly?: boolean): void;
+  /** Whether the person is typing in a cell or the formula bar right now. */
+  isEditing?(): boolean;
+  /**
+   * Show a workbook merged with someone else's save, keeping the sheet, selection and scroll
+   * position. The cells already match the edit log. Does not fire `onChange`.
+   */
+  adopt?(snapshot: Snapshot, workbookRevision: string): void;
   dispose(): void;
 }
 

@@ -3,9 +3,29 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@jeswr/suite-ui";
+import { MessageSquarePlus, MessageSquareText, RefreshCw, X } from "lucide-react";
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { formatAge } from "../lib/age";
 import { currentCommentAnchor, type DraftAnchor } from "../lib/comments/anchors";
 import type { CellAnchor } from "../lib/comments/selector";
 import {
@@ -14,6 +34,7 @@ import {
   type CellThread,
   type CommentPermissions,
   MAX_COMMENT_LENGTH,
+  MAX_COMMENTS,
 } from "../lib/comments/store";
 import type { SheetEngine } from "../lib/contract";
 
@@ -36,12 +57,31 @@ function CommentHint({ reason, children }: { reason: string; children: ReactNode
   );
 }
 
+/** What the editor around the panel can ask of it. */
+export interface CommentActions {
+  /** Start a comment on the selected cell. */
+  start(): void;
+}
+
+/** Where the editor shows the two comment buttons, and which side panel it has open. */
+export interface CommentPanelProps {
+  /** The header's place for the buttons; they sit above the panel without one. */
+  toolbar?: HTMLElement | null | undefined;
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  actions?: Ref<CommentActions> | undefined;
+}
+
 export function WorkbookComments({
   container,
+  account = false,
   engine,
   onLoadingChange,
-}: {
+  ...panel
+}: CommentPanelProps & {
   container: string;
+  /** Someone else's workbook, opened with this account: the store's rules decide who comments. */
+  account?: boolean;
   engine: SheetEngine | null;
   onLoadingChange?: (loading: boolean) => void;
 }) {
@@ -55,27 +95,35 @@ export function WorkbookComments({
     } catch {
       local = false;
     }
+    // The store itself keeps every request inside this workbook and follows no redirect.
+    local ||= account;
     const transport: typeof fetch = local
       ? session.fetch
       : (input, init) => {
           if (init?.method && !["GET", "HEAD"].includes(init.method))
             throw new Error("This shared spreadsheet is view only.");
-          return (("publicFetch" in session && session.publicFetch) || globalThis.fetch)(input, {
+          // The demo's other people live in this browser too.
+          const read =
+            session.mode === "demo"
+              ? session.fetch
+              : ("publicFetch" in session && session.publicFetch) || globalThis.fetch;
+          return read(input, {
             ...init,
             credentials: "omit",
           });
         };
     return { comments: new CellCommentStore(container, transport), local };
-  }, [session, container]);
+  }, [session, container, account]);
   if (!store || !session) return null;
   return (
     <CellComments
-      key={container + session.webId}
+      key={`${container} ${session.webId} ${account}`}
       store={store.comments}
       engine={engine}
       webId={session.webId}
       local={store.local}
       onLoadingChange={onLoadingChange}
+      {...panel}
     />
   );
 }
@@ -86,7 +134,11 @@ export function CellComments({
   webId,
   local,
   onLoadingChange,
-}: {
+  toolbar,
+  open: controlledOpen,
+  onOpenChange,
+  actions,
+}: CommentPanelProps & {
   store: CellCommentStore;
   engine: SheetEngine | null;
   webId: string;
@@ -99,7 +151,15 @@ export function CellComments({
     write: false,
   });
   const [selection, setSelection] = useState<CellAnchor>();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
+  const nameOf = useDisplayNames(
+    threads.flatMap(({ root, replies }) => [root.creator, ...replies.map((r) => r.creator)]),
+  );
   const [composer, setComposer] = useState<{
     kind: "add" | "reply" | "edit";
     anchor?: CellAnchor;
@@ -139,6 +199,9 @@ export function CellComments({
             Object.fromEntries(rows.map(({ root }) => [root.url, root.anchor as CellAnchor])),
             "snapshot",
             Object.fromEntries(rows.map(({ root }) => [root.url, root.workbookRevision])),
+          );
+          engine?.markComments?.(
+            rows.filter(({ root }) => !root.resolved).map(({ root }) => root.url),
           );
           setThreads(rows);
         }
@@ -209,7 +272,9 @@ export function CellComments({
   const reason = !navigator.onLine
     ? "Reconnect to comment."
     : (loadReason ??
-      (!permissions.append ? "You need Append access to the comments container." : undefined));
+      (!permissions.append
+        ? "You can read these comments, but only people the owner lets comment can add one."
+        : undefined));
   const start = (kind: "add" | "reply" | "edit", entry?: CellComment) => {
     if (lifetime.locked || !loaded) return;
     if (
@@ -241,6 +306,7 @@ export function CellComments({
   useLayoutEffect(() => {
     startLatest.current = start;
   });
+  useImperativeHandle(actions, () => ({ start: () => startLatest.current("add") }), []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.altKey && event.key.toLowerCase() === "m") {
@@ -293,32 +359,51 @@ export function CellComments({
         ? "Reconnect to comment."
         : undefined
       : reason);
+  const blocked = reason ?? (selection ? undefined : "Select a cell first.");
+  const add = (
+    <IconButton
+      label="Comment"
+      variant="ghost"
+      disabled={busy || !!blocked}
+      // While it can't be used, the hint around it takes the pointer and the focus.
+      {...(blocked && { tabIndex: -1, style: { pointerEvents: "none" as const } })}
+      onClick={() => start("add")}
+    >
+      <MessageSquarePlus />
+    </IconButton>
+  );
+  const tools = (
+    <div className="sht-comment-buttons" role="toolbar" aria-label="Cell comments">
+      {blocked ? <CommentHint reason={blocked}>{add}</CommentHint> : add}
+      <IconButton
+        ref={toggle}
+        label={`Comments (${count} on this sheet)`}
+        variant="ghost"
+        aria-expanded={open}
+        data-count={count || undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <MessageSquareText />
+      </IconButton>
+    </div>
+  );
   return (
     <>
-      <div className="sht-comment-tools" role="toolbar" aria-label="Cell comments">
-        <CommentHint
-          reason={
-            reason ??
-            (!selection ? "Select a cell first." : "Comment on the selected cell (Ctrl+Alt+M)")
-          }
-        >
-          <Button
-            variant="ghost"
-            disabled={busy || !!reason || !selection}
-            onClick={() => start("add")}
-          >
-            Comment
-          </Button>
-        </CommentHint>
-        <Button ref={toggle} variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Comments ({count} on this sheet)
-        </Button>
-      </div>
+      {toolbar ? createPortal(tools, toolbar) : tools}
       {open && (
-        <section className="sht-comments" aria-label="Comments">
-          <div className="sht-comment-tools">
+        <section className="sht-panel sht-comments" aria-label="Comments">
+          <div className="sht-panel-heading">
             <h2>Comments</h2>
-            <Button
+            <IconButton
+              label={error && !loaded ? "Retry" : "Refresh comments"}
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run()}
+            >
+              <RefreshCw />
+            </IconButton>
+            <IconButton
+              label="Close comments"
               variant="ghost"
               onClick={() => {
                 setOpen(false);
@@ -326,99 +411,11 @@ export function CellComments({
                 toggle.current?.focus();
               }}
             >
-              Close comments
-            </Button>
+              <X />
+            </IconButton>
           </div>
-          <Button variant="ghost" disabled={busy} onClick={() => void run()}>
-            {error && !loaded ? "Retry" : "Refresh comments"}
-          </Button>
           {sent && <p role="status">Comment sent.</p>}
           {error && <p role="alert">{error}</p>}
-          <ul aria-label="Comment threads">
-            {anchoredThreads.map(({ root, replies }) => {
-              const anchor = root.anchor as CellAnchor;
-              const deleted = anchor.deleted || !sheets?.[anchor.sheetId];
-              const active =
-                !deleted &&
-                anchor.sheetId === selection?.sheetId &&
-                anchor.cell === selection?.cell;
-              const entry = (comment: CellComment) => (
-                <div key={comment.url} className="sht-comment-body">
-                  <span>{comment.creator}</span>
-                  <time dateTime={comment.created}>
-                    {new Date(comment.created).toLocaleString()}
-                  </time>
-                  <p>{comment.text}</p>
-                  {local && comment.creator === webId && comment.writable && (
-                    <div className="sht-comment-tools">
-                      <Button
-                        variant="ghost"
-                        disabled={busy || !loaded}
-                        onClick={() => start("edit", comment)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={busy || !loaded}
-                        onClick={() => void run(() => store.delete(comment, webId))}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              );
-              return (
-                <li
-                  key={root.url}
-                  className={active ? "sht-comment-active" : undefined}
-                  aria-current={active ? "location" : undefined}
-                >
-                  <Button
-                    variant="ghost"
-                    disabled={deleted}
-                    onClick={() => engine?.selectCell?.(anchor)}
-                  >
-                    {sheets?.[anchor.sheetId]?.name ?? anchor.sheetId}!{anchor.cell}
-                  </Button>
-                  {deleted && <p>Cell deleted</p>}
-                  {root.resolved && <p>Resolved</p>}
-                  {entry(root)}
-                  <ul aria-label={`Replies to ${anchor.cell}`}>
-                    {replies.map((reply) => (
-                      <li key={reply.url}>{entry(reply)}</li>
-                    ))}
-                  </ul>
-                  <div className="sht-comment-tools">
-                    <CommentHint reason={reason ?? "Reply to this thread."}>
-                      <Button
-                        variant="ghost"
-                        disabled={busy || !!reason}
-                        title={reason}
-                        onClick={() => start("reply", root)}
-                      >
-                        Reply
-                      </Button>
-                    </CommentHint>
-                    <Button
-                      variant="ghost"
-                      disabled={busy || !loaded || !local || !root.writable}
-                      title={
-                        !local || !root.writable
-                          ? "You need Write access to resolve comments."
-                          : undefined
-                      }
-                      onClick={() => void run(() => store.resolve(root, !root.resolved))}
-                    >
-                      {root.resolved ? "Reopen" : "Resolve"}
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {threads.length === 0 && <p>No comments yet</p>}
           {composer && (
             <form
               onSubmit={(event) => {
@@ -485,6 +482,112 @@ export function CellComments({
                 Cancel
               </Button>
             </form>
+          )}
+          {store.partial && (
+            <p role="status">
+              This spreadsheet has more comments than can be shown. Here are{" "}
+              {MAX_COMMENTS.toLocaleString()} of them.
+            </p>
+          )}
+          <ul aria-label="Comment threads">
+            {anchoredThreads.map(({ root, replies }) => {
+              const anchor = root.anchor as CellAnchor;
+              const deleted = anchor.deleted || !sheets?.[anchor.sheetId];
+              const active =
+                !deleted &&
+                anchor.sheetId === selection?.sheetId &&
+                anchor.cell === selection?.cell;
+              const entry = (comment: CellComment) => (
+                <div key={comment.url} className="sht-comment-body">
+                  <strong title={comment.creator}>{nameOf(comment.creator)}</strong>
+                  <time
+                    dateTime={comment.created}
+                    title={new Date(comment.created).toLocaleString(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  >
+                    {formatAge(new Date(comment.created))}
+                  </time>
+                  <p>{comment.text}</p>
+                  {local && comment.creator === webId && comment.writable && (
+                    <div className="sht-comment-tools">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || !loaded}
+                        onClick={() => start("edit", comment)}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || !loaded}
+                        onClick={() => void run(() => store.delete(comment, webId))}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+              return (
+                <li
+                  key={root.url}
+                  className={active ? "sht-thread sht-comment-active" : "sht-thread"}
+                  aria-current={active ? "location" : undefined}
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={deleted}
+                    onClick={() => engine?.selectCell?.(anchor)}
+                  >
+                    {sheets?.[anchor.sheetId]?.name ?? anchor.sheetId}!{anchor.cell}
+                  </Button>
+                  {deleted && <p>Cell deleted</p>}
+                  {root.resolved && <p>Resolved</p>}
+                  {entry(root)}
+                  <ul aria-label={`Replies to ${anchor.cell}`}>
+                    {replies.map((reply) => (
+                      <li key={reply.url}>{entry(reply)}</li>
+                    ))}
+                  </ul>
+                  <div className="sht-comment-tools">
+                    <CommentHint reason={reason ?? "Reply to this thread."}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || !!reason}
+                        title={reason}
+                        onClick={() => start("reply", root)}
+                      >
+                        Reply
+                      </Button>
+                    </CommentHint>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || !loaded || !local || !root.writable}
+                      title={
+                        !local || !root.writable
+                          ? "Only people who can edit can resolve comments."
+                          : undefined
+                      }
+                      onClick={() => void run(() => store.resolve(root, !root.resolved))}
+                    >
+                      {root.resolved ? "Reopen" : "Resolve"}
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {loaded && threads.length === 0 && !composer && (
+            <p className="sht-panel-empty">
+              No comments yet. To add one, select a cell, then choose Comment in the Insert menu.
+            </p>
           )}
         </section>
       )}

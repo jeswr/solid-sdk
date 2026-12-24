@@ -3,6 +3,7 @@
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import Image from "@tiptap/extension-image";
 import type { DOMOutputSpec } from "@tiptap/pm/model";
+import { NodeSelection } from "@tiptap/pm/state";
 import { normaliseImageDestination } from "../lib/editor/destination";
 import {
   captionFromHtml,
@@ -13,6 +14,7 @@ import {
 } from "../lib/editor/image-figure";
 import { readPodImage } from "../lib/editor/image-upload";
 import type { ImageConsent } from "./document-fetch";
+import { imageHandle } from "./image-handle";
 import { imageLinkFromHtml, normaliseImageLink } from "./image-link";
 
 /** Names the host before anything is requested from it. */
@@ -85,7 +87,7 @@ export function privateImage(
       ];
     },
     addNodeView() {
-      return ({ node, editor }) => {
+      return ({ node, editor, getPos }) => {
         const dom = document.createElement("img");
         // Keep a stable node-view root while link wrappers and presentation
         // attributes change; the loaded image belongs to this source URL.
@@ -97,6 +99,12 @@ export function privateImage(
         let anchor: HTMLAnchorElement | undefined;
         let prompt: HTMLElement | undefined;
         let current = node;
+        let selected = false;
+        /** A picture waiting for consent is hidden, so it has no size to change. */
+        const offerResize = () => {
+          if (selected && editor.isEditable && !dom.hidden) handle.show();
+          else handle.hide();
+        };
         const present = () => {
           const alt = String(current.attrs.alt ?? "");
           dom.alt =
@@ -155,6 +163,7 @@ export function privateImage(
           if (!alive || !src) return;
           dom.dataset.docsImageState = "loading";
           present();
+          offerResize();
           void readPodImage(src, fetchImpl, abort.signal)
             .then((blob) => {
               if (alive) {
@@ -172,6 +181,16 @@ export function privateImage(
         };
         // Every failed request shares this recovery path. Pending and loaded
         // views retain their bytes/request; destroyed views cannot retry.
+        const handle = imageHandle(dom, wrapper, (width) => {
+          const position = getPos();
+          if (typeof position !== "number" || !editor.isEditable) return;
+          // The stored height belongs to the old width; without one the picture keeps its shape.
+          editor.commands.command(({ tr }) => {
+            tr.setNodeMarkup(position, undefined, { ...current.attrs, width, height: null });
+            tr.setSelection(NodeSelection.create(tr.doc, position));
+            return true;
+          });
+        });
         const reconnect = () => {
           if (dom.dataset.docsImageState === "error") load();
         };
@@ -193,16 +212,29 @@ export function privateImage(
         }
         return {
           dom: wrapper,
-          // The prompt's buttons are controls, not document text: the editor ignores their events.
-          stopEvent: (event) => !!prompt?.contains(event.target as Node),
           update(next) {
             if (next.type !== current.type || next.attrs.src !== current.attrs.src) return false;
             current = next;
             present();
+            offerResize();
             return true;
           },
+          selectNode() {
+            wrapper.classList.add("ProseMirror-selectednode");
+            selected = true;
+            offerResize();
+          },
+          deselectNode() {
+            wrapper.classList.remove("ProseMirror-selectednode");
+            selected = false;
+            offerResize();
+          },
+          // The handle and the prompt's buttons are controls, so the editor ignores their events.
+          stopEvent: ({ target }) =>
+            handle.element.contains(target as Node) || !!prompt?.contains(target as Node),
           destroy() {
             alive = false;
+            handle.hide();
             window.removeEventListener("online", reconnect);
             unsubscribe?.();
             abort.abort();

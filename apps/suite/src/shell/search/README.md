@@ -59,3 +59,8 @@ removed unread because it cannot be attributed to an account. With Settings › 
 "Show technical details" on, result rows also show the item's storage address.
 As someone types, the palette lists up to six matching items from the account's search source
 (or its `source` prop) after the matching apps and actions.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and
+Publish do). They are kept in memory for the signed-in account only, come before other results, and
+are the whole answer to a search within that app.

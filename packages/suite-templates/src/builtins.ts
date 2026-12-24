@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 export const TEMPLATE_APPS = ["docs", "sheets", "notes", "tasks"] as const;
 export type TemplateApp = (typeof TEMPLATE_APPS)[number];
 export type TemplateContent =
@@ -15,11 +16,25 @@ export interface BuiltinTemplate {
   source: "builtin";
   content: TemplateContent;
 }
+/** What the page will say, line by line, without the Markdown it is written in. */
+function pageText(markdown: string): string {
+  return markdown
+    .split("\n")
+    .filter(Boolean)
+    .map((line) =>
+      line
+        .replace(/^#+ /, "")
+        .replace(/^- \[ \] /, "☐ ")
+        .replace(/^- /, "• "),
+    )
+    .join("\n");
+}
 function markdown(
   app: "docs" | "notes",
   id: string,
   name: string,
   category: string,
+  description: string,
   body: string,
 ): BuiltinTemplate {
   return {
@@ -27,8 +42,8 @@ function markdown(
     name,
     app,
     category,
-    description: `Start with ${name.toLowerCase()}.`,
-    previewText: body,
+    description,
+    previewText: pageText(body),
     source: "builtin",
     content: { format: "markdown", markdown: body },
   };
@@ -69,6 +84,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "docs-meeting-notes",
     "Meeting notes",
     "Work",
+    "Who came, what you covered and what happens next.",
     "# Meeting notes\n\n## Attendees\n\nAdd attendees here.\n\n## Agenda\n\n- Updates\n- Discussion\n\n## Action items\n\n- Owner and next step\n",
   ),
   markdown(
@@ -76,6 +92,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "docs-project-brief",
     "Project brief",
     "Work",
+    "The aim, the goals and the dates on one page.",
     "# Project brief\n\n## Overview\n\nDescribe the project.\n\n## Goals\n\n- Define success\n\n## Timeline\n\nAdd milestones.\n",
   ),
   markdown(
@@ -83,6 +100,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "docs-letter",
     "Letter",
     "Personal",
+    "A greeting, your message and a closing.",
     "# Letter\n\nYour name\n\nDate\n\nDear recipient,\n\nWrite your message here.\n\nKind regards,\n\nYour name\n",
   ),
   markdown(
@@ -90,6 +108,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "docs-resume",
     "Resume",
     "Personal",
+    "Your experience, education and skills.",
     "# Your name\n\nEmail and phone\n\n## Experience\n\n### Role and organisation\n\n- Describe an achievement\n\n## Education\n\nQualification and institution\n\n## Skills\n\n- Add a skill\n",
   ),
   grid("sheets-budget", "Budget", "Personal", [
@@ -116,6 +135,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "notes-checklist",
     "Checklist",
     "Personal",
+    "Three boxes to tick, ready to rename.",
     "# Checklist\n\n- [ ] First item\n- [ ] Second item\n- [ ] Third item\n",
   ),
   markdown(
@@ -123,6 +143,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
     "notes-journal",
     "Journal entry",
     "Personal",
+    "Prompts for today, gratitude and tomorrow.",
     "# Journal entry\n\n## Today\n\nWhat happened today?\n\n## Gratitude\n\nWhat are you grateful for?\n\n## Tomorrow\n\nWhat would you like to do next?\n",
   ),
   tasks("tasks-project-plan", "Project plan", [

@@ -105,8 +105,10 @@ it("shows the name on an entered account's profile, read without credentials", a
   expect(await screen.findByText("Sage Brook")).toBeTruthy();
   expect(screen.getByText(`Account ID: ${SAGE}`)).toBeTruthy();
   expect(publicFetch.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
-  // Only the viewer's own contacts are read with their sign-in.
-  for (const [input] of authenticated.mock.calls) expect(String(input)).not.toContain("sage");
+  // The viewer's own contacts are read as the viewer; someone else's profile never is.
+  expect(authenticated.mock.calls.map(([input]) => String(input))).not.toContainEqual(
+    expect.stringContaining("people.example"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });

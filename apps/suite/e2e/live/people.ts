@@ -32,7 +32,7 @@ const onServer = (url: string) =>
     : `.${new URL(url).host}`.endsWith(`.${new URL(POD_ORIGIN).host}`);
 /** Count each page's unfinished pod requests, for `settled`. */
 const track = (page: Page) => {
-  page.on("pageerror", (error) => pageErrors.push(`${error.name}: ${error.message}`));
+  page.on("pageerror", (error) => pageErrors.push(`${page.url()} ${error.stack ?? error.message}`));
   const active = new Set<Request>();
   pending.set(page, active);
   page.on("request", (request) => {
@@ -50,6 +50,18 @@ export async function newContext(browser: Browser, options: { width?: number } =
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
     viewport: { width: options.width ?? 1280, height: 900 },
+  });
+  // Tests that run side by side share the computer's clipboard, so one could paste another's link.
+  await context.addInitScript(() => {
+    const { clipboard } = navigator;
+    if (!clipboard) return;
+    let copied = "";
+    const write = clipboard.writeText.bind(clipboard);
+    clipboard.writeText = async (text) => {
+      copied = text;
+      await write(text);
+    };
+    clipboard.readText = async () => copied;
   });
   context.on("page", track);
   return context;

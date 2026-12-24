@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { parseSceneStream, type Scene, sceneToSvg } from "@jeswr/excalidraw-scene";
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { parseSceneTtl } from "@jeswr/solid-drawing";
@@ -15,6 +16,15 @@ export interface SlideDrawing {
   title?: string;
 }
 
+/** A refusal, with the exact address refused: a drawing is a description and a canvas file. */
+export class DrawingError extends Error {
+  constructor(
+    readonly status: number,
+    readonly url: string,
+  ) {
+    super("Drawing unavailable");
+  }
+}
 async function get(session: DrawingSession, url: string, accept: string, signal?: AbortSignal) {
   // Drawings are read with the pod's credentials, so nothing outside the pod is ever asked.
   if (!isWithinPodScope(session.storageUrl, url)) throw new Error("Drawing outside this pod");
@@ -25,7 +35,7 @@ async function get(session: DrawingSession, url: string, accept: string, signal?
   });
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});
-    throw new Error("Drawing unavailable");
+    throw new DrawingError(response.status, url);
   }
   return response;
 }

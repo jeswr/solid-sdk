@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
+
 import { toast } from "@jeswr/suite-ui";
 import { Editor, EditorContent } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -22,6 +24,7 @@ import { suggestionKey, suggestions } from "../src/apps/docs/lib/editor/suggesti
 import { ABSENT } from "../src/lib/session/extension-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import type { PodSession } from "../src/lib/session/types";
+import { chooseOption } from "./helpers/docs-select";
 
 let editor: Editor;
 const author = "https://alice.example/#me";
@@ -59,17 +62,20 @@ function insert() {
 }
 const button = (name: string) => screen.getByRole("button", { name });
 
-it("switches between Editing and Suggesting and reflects the current per-document mode", () => {
+it("switches between Editing and Suggesting and reflects the current per-document mode", async () => {
   const change = vi.fn();
   const view = render(<SuggestionModeSwitch suggesting={false} change={change} />);
-  const select = screen.getByRole("combobox", { name: "Editing mode" }) as HTMLSelectElement;
-  expect(select.value).toBe("editing");
-  fireEvent.change(select, { target: { value: "suggesting" } });
+  const select = screen.getByRole("combobox", { name: "Editing mode" });
+  expect(select.textContent).toBe("Editing");
+  await chooseOption("Editing mode", "Suggesting");
   expect(change).toHaveBeenLastCalledWith(true);
-  view.rerender(<SuggestionModeSwitch suggesting change={change} />);
-  expect(select.value).toBe("suggesting");
-  fireEvent.change(select, { target: { value: "editing" } });
+  const done = vi.fn();
+  view.rerender(<SuggestionModeSwitch suggesting change={change} done={done} />);
+  expect(select.textContent).toBe("Suggesting");
+  await chooseOption("Editing mode", "Editing");
   expect(change).toHaveBeenLastCalledWith(false);
+  // The editor takes the focus back, so writing can go on at once.
+  expect(done).toHaveBeenCalledOnce();
 });
 it.each([
   true,
@@ -119,11 +125,14 @@ it("follows caret movement into a deletion, dismisses with Escape and reopens on
     expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull(),
   );
   fireEvent.click(editor.view.dom);
-  // A different suggestion resets dismissal.
+  // The popover stays out of the way of a suggestion being written, and opens on return to it.
   await act(async () => {
     editor.commands.setTextSelection(4);
     editor.commands.insertContent("another");
   });
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("insertion"));
+  expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull();
+  fireEvent.click(document.querySelector("ins") as HTMLElement);
   popup = await screen.findByRole("dialog", { name: "Review suggestion" });
   expect(popup.textContent).toContain("Suggested addition");
   await act(async () => editor.commands.setTextSelection(2));
@@ -316,7 +325,7 @@ it("leaves unrelated shortcuts alone, clears the announcement outside a suggesti
   fireEvent(editor.view.dom, new Event("docs-review-suggestion"));
   expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull();
   await act(async () => insert());
-  await screen.findByRole("dialog", { name: "Review suggestion" });
+  expect(screen.getByRole("status").textContent).toContain("insertion");
   fireEvent.keyDown(editor.view.dom, { key: "a", code: "KeyA" });
   fireEvent.keyDown(editor.view.dom, { key: "A", code: "KeyA", ctrlKey: true, altKey: true });
   await act(async () => editor.commands.setTextSelection(1));
@@ -372,6 +381,8 @@ it("keeps typing focus when a new suggestion opens after an earlier keyboard rev
   fireEvent.click(button("Accept"));
   await waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
   await act(async () => editor.commands.insertContent("again"));
+  expect(screen.queryByRole("dialog", { name: "Review suggestion" })).toBeNull();
+  fireEvent.click(document.querySelector("ins") as HTMLElement);
   await screen.findByRole("dialog", { name: "Review suggestion" });
   await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(document.activeElement).toBe(editor.view.dom);
@@ -519,4 +530,23 @@ it("names the author with the document's own account, not the shell's, and expos
   const name = popup.querySelector(`[title="${author}"]`) as HTMLElement;
   expect(name.textContent).toBe("You");
   expect(name.getAttribute("aria-description")).toBe(author);
+});
+
+it("keeps a review open when someone else's edit arrives", async () => {
+  insert();
+  render(
+    <>
+      <EditorContent editor={editor} />
+      <SuggestionPopover editor={editor} />
+    </>,
+  );
+  await screen.findByRole("dialog", { name: "Review suggestion" });
+  await act(async () =>
+    editor.view.dispatch(
+      editor.state.tr.insertText("!", 1).setMeta(ySyncPluginKey, { isChangeOrigin: true }),
+    ),
+  );
+  expect(screen.getByRole("dialog", { name: "Review suggestion" }).textContent).toContain(
+    "Suggested addition",
+  );
 });

@@ -1,0 +1,185 @@
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { Button, Tabs, TabsContent, TabsList, TabsTrigger, toast } from "@jeswr/suite-ui";
+import { ChevronLeft } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import type { Inputs } from "../lib/answers";
+import { openDraft } from "../state/autosave";
+import { AnswerForm } from "./answer-form";
+import { AnswersView, type AnswerView } from "./answers-view";
+import { Designer } from "./designer";
+import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import { accessText, ShareDialog } from "./share-dialog";
+
+export const formViews = ["questions", "preview", "answers"] as const;
+export type FormView = (typeof formViews)[number];
+
+const saveText = {
+  saved: "Saved",
+  saving: "Saving…",
+  failed: "Not saved",
+  changed: "Not saved",
+} as const;
+
+/** One form: its questions, how it looks, and what people answered. */
+export function FormPage({
+  entry,
+  view,
+  answerView,
+  go,
+}: {
+  entry: FormEntry;
+  view: FormView;
+  answerView: AnswerView;
+  go: (view: FormView, answerView?: AnswerView) => void;
+}) {
+  const { put } = useForms();
+  const { store } = useLibrary();
+  const [draft] = useState(() => openDraft(store, entry, put));
+  const { model, status } = useSyncExternalStore(draft.subscribe, draft.getState, draft.getState);
+  const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
+  const [trying, setTrying] = useState<Inputs>({});
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (draft.unsaved) event.preventDefault();
+    };
+    const hide = () => void draft.flush(true);
+    const hidden = () => {
+      if (document.visibilityState === "hidden") hide();
+    };
+    const online = () => void draft.flush();
+    window.addEventListener("beforeunload", leave);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("online", online);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("beforeunload", leave);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", hidden);
+      // Leaving the form must not lose the last words typed.
+      hide();
+    };
+  }, [draft]);
+  // Leaving for another app sends the last words. When they can't be saved, ask first; Forms itself
+  // keeps them while its own pages change.
+  useEffect(
+    () =>
+      warnBeforeLeaving(() => ["failed", "changed"].includes(draft.getState().status), {
+        within: "/forms",
+      }),
+    [draft],
+  );
+  const title = model.label?.trim() || "Untitled form";
+  useEffect(() => {
+    document.title = `${title} · Forms · Solid Suite`;
+  }, [title]);
+  const open = typeof entry.access === "object" && entry.access.status === "open";
+  const current = { ...entry, model };
+  return (
+    <section className="fm-stack">
+      <header className="fm-form-head">
+        <Link href="/forms" className="fm-back">
+          <ChevronLeft aria-hidden="true" size={16} /> All forms
+        </Link>
+        <div className="fm-toolbar">
+          <div className="fm-form-name">
+            <AppHeading>{title}</AppHeading>
+            <p className="fm-muted">
+              <span role="status">{saveText[status]}</span>
+              {" · "}
+              {accessText(entry.access)}
+            </p>
+          </div>
+          <Button ref={shareButton} onClick={() => setSharing(true)}>
+            Share
+          </Button>
+        </div>
+      </header>
+      {status === "failed" && (
+        <div role="alert" className="fm-notice">
+          <p>Your last changes aren't saved yet. Keep this page open.</p>
+          <Button size="sm" variant="outline" onClick={() => void draft.flush()}>
+            Save now
+          </Button>
+        </div>
+      )}
+      {status === "changed" && (
+        <div role="alert" className="fm-notice">
+          <p>
+            This form was changed in another tab or app while you were editing. Which version do you
+            want to keep?
+          </p>
+          <div className="fm-actions">
+            <Button size="sm" onClick={() => void draft.settle("mine")}>
+              Keep what's here
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void draft.settle("theirs")}>
+              Use the other version
+            </Button>
+          </div>
+        </div>
+      )}
+      <Tabs value={view} onValueChange={(next) => go(next as FormView)}>
+        <TabsList aria-label="Form">
+          <TabsTrigger value="questions">Questions</TabsTrigger>
+          <TabsTrigger value="preview">Preview</TabsTrigger>
+          <TabsTrigger value="answers">
+            Answers{entry.answers ? ` (${entry.answers})` : ""}
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="questions" className="fm-stack fm-narrow">
+          {open && (
+            <p className="fm-notice">
+              This form is open. People who open the link see your changes as soon as they are
+              saved.
+            </p>
+          )}
+          <Designer
+            form={model}
+            latest={() => draft.getState().model}
+            change={(next) => draft.change(next)}
+          />
+        </TabsContent>
+        <TabsContent value="preview" className="fm-stack fm-narrow">
+          <p className="fm-muted">This is what people see. Nothing you enter here is sent.</p>
+          <div className="fm-card">
+            <AnswerForm
+              heading="h2"
+              form={model}
+              inputs={trying}
+              change={setTrying}
+              submitLabel="Check answers"
+              submit={() => toast.success("These answers could be sent")}
+            />
+          </div>
+        </TabsContent>
+        <TabsContent value="answers" className="fm-answers">
+          <AnswersView
+            entry={current}
+            view={answerView}
+            onView={(next) => go("answers", next)}
+            share={() => setSharing(true)}
+          />
+        </TabsContent>
+      </Tabs>
+      {sharing && (
+        <ShareDialog
+          form={current}
+          close={() => {
+            setSharing(false);
+            requestAnimationFrame(() => shareButton.current?.focus());
+          }}
+          settle={async () => {
+            await draft.flush();
+            return !draft.unsaved;
+          }}
+        />
+      )}
+    </section>
+  );
+}

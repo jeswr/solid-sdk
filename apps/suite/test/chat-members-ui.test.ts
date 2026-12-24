@@ -136,6 +136,26 @@ it("keeps the room marked for an access check when removal can't be confirmed", 
   await act(() => undefined);
 });
 
+it("says where to look when a folder's sharing still lets in someone removed", async () => {
+  const client = setup();
+  const room = await client.createRoom({ name: "Team", members: [BOB] });
+  vi.spyOn(ChatClient.prototype, "removeMembers").mockRejectedValueOnce(
+    new ChatModelError("access-elsewhere"),
+  );
+  const { toast } = await import("@jeswr/suite-ui");
+  const error = vi.spyOn(toast, "error");
+  const { view, pane } = await details(room.url);
+  await click(buttons(pane(), "Remove")[0] as Element);
+  await click(buttons(dialog() as HTMLElement, "Remove")[0] as Element);
+  await vi.waitFor(() =>
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(/can still open this room.*in Permissions/),
+    ),
+  );
+  // A recheck of the room could not help, so none is asked for and people can still be added.
+  expect(view.host.textContent).not.toContain("Couldn't confirm who has access to this room.");
+});
+
 it("deletes the reader's own attachment from the Files list after confirmation", async () => {
   const client = setup();
   const room = await client.createRoom({ name: "Team", members: [BOB] });

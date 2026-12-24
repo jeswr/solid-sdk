@@ -12,7 +12,7 @@ async function open(session: PodSession) {
     return null;
   }
   const view = await mount(
-    h(SlidesProvider, { session, fallback: () => null, children: h(Consumer) }),
+    h(SlidesProvider, { session, children: (opening) => (opening ? null : h(Consumer)) }),
   );
   await until(() => current !== undefined);
   return { view, decks: current?.decks.map(({ url }) => url) ?? [] };

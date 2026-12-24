@@ -27,8 +27,8 @@ export function isAccountRecordKey(key: string, account: Owner): boolean {
   );
 }
 
-/** Remove this account's outdated-site notes of Publish and reply receipts of Events (sst-j25j), and
- * Recipes' notes on this device (shopping ticks, running timers). */
+/** Remove this account's outdated-site notes of Publish and reply receipts of Events (sst-j25j),
+ * and Recipes' notes on this device (shopping ticks, timers). */
 export function purgeAccountRecords(storage: Storage | undefined, account: Owner): void {
   if (!storage) return;
   for (const key of Object.keys(storage))
@@ -42,8 +42,8 @@ function closeOffers({ webId }: Pick<SuiteAccount, "webId">): void {
     if (offers.some((start) => String(id).startsWith(start))) toast.dismiss(id);
 }
 
-/** Mounted once in the shell: these records and messages must not outlive the account's session on a shared
- * device. */
+/** Mounted once in the shell: these records and messages must not outlive the account's
+ * session on a shared device. */
 export function AppDraftCleanup() {
   useEffect(
     () =>

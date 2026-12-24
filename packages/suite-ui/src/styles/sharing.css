@@ -141,6 +141,12 @@
 .su-contact-list[hidden] {
   display: none;
 }
+/* "No results" keeps its space once the field is left: giving it up would move the button being
+   pressed from under the pointer, and lose the click. */
+.su-people-picker > .su-muted[role="status"][hidden] {
+  display: block;
+  visibility: hidden;
+}
 .su-contact-option,
 .su-person-chip {
   display: flex;

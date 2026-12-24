@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { DCT, OA, PD, RDF_TYPE } from "@jeswr/solid-docs/vocab";
@@ -9,7 +9,8 @@ import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { containerExists } from "@/lib/existing-container";
-import { deleteRdf, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
+import { mapConcurrent } from "@/lib/parallel";
+import { deleteRdf, REVALIDATE_HEADERS, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
 import { type CellAnchor, formatCellSelector, parseCellSelector } from "./selector";
 
 const ANNOTATION = "http://www.w3.org/ns/oa#";
@@ -21,6 +22,10 @@ const VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
 const DELETED = "https://jeswr.org/ns/sheets#cellDeleted";
 const WORKBOOK_REVISION = "https://jeswr.org/ns/sheets#workbookRevision";
 export const MAX_COMMENT_LENGTH = 10_000;
+/** Anyone who can write to a spreadsheet's folder decides how many comments it lists. */
+export const MAX_COMMENTS = 1000;
+/** Room for the longest comment, with every character escaped, and its details. */
+const MAX_COMMENT_BYTES = 128 * 1024;
 export interface CellComment {
   url: string;
   etag: string | null;
@@ -77,6 +82,8 @@ function stamp(node: SheetResource, predicate: string, value: string) {
 export class CellCommentStore {
   readonly container: string;
   readonly workbook: string;
+  /** Whether the last list left comments out because the folder held more than MAX_COMMENTS. */
+  partial = false;
   private readonly http: typeof fetch;
   constructor(container: string, transport: typeof fetch) {
     const layout = workbookLayout(container);
@@ -96,7 +103,11 @@ export class CellCommentStore {
     url: string,
   ): Promise<{ dataset: Awaited<ReturnType<typeof readRdf>>["dataset"]; comment: CellComment }> {
     this.location(url);
-    const { dataset, etag, headers } = await readRdf(url, this.http);
+    const { dataset, etag, headers } = await fetchRdf(url, {
+      fetch: this.http,
+      headers: REVALIDATE_HEADERS,
+      maxBytes: MAX_COMMENT_BYTES,
+    });
     const node = new SheetResource(url, dataset, DataFactory);
     const motivation = node.iri(OA.motivatedBy);
     const target = node.iri(OA.hasTarget);
@@ -165,15 +176,18 @@ export class CellCommentStore {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
     }
-    const entries: CellComment[] = [];
-    for (const child of new Container(this.container, listing.dataset, DataFactory).contains) {
-      if (!isDirectChild(child.id, this.container) || !child.id.endsWith(".ttl")) continue;
-      try {
-        entries.push((await this.read(child.id)).comment);
-      } catch {
-        /* Isolate hostile, missing or inaccessible children. */
-      }
-    }
+    const urls = [...new Container(this.container, listing.dataset, DataFactory).contains]
+      .map((child) => child.id)
+      .filter((url) => isDirectChild(url, this.container) && url.endsWith(".ttl"));
+    this.partial = urls.length > MAX_COMMENTS;
+    const read = await mapConcurrent(urls.slice(0, MAX_COMMENTS), (url) =>
+      this.read(url).then(
+        ({ comment }) => [comment],
+        // Isolate hostile, missing or inaccessible children.
+        () => [],
+      ),
+    );
+    const entries = read.flat();
     const order = (a: CellComment, b: CellComment) =>
       a.created.localeCompare(b.created) || a.url.localeCompare(b.url);
     return entries

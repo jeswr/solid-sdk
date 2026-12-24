@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { addComment } from "./controls";
 
 test.beforeEach(async ({ page }) => {
   // App routes sit behind the shell session guard; start signed in to the demo account.
@@ -43,10 +44,7 @@ test("anchors, replies, resolves, reopens and persists a comment after editing b
     selection?.addRange(range);
     document.dispatchEvent(new Event("selectionchange"));
   });
-  await expect(page.getByRole("button", { name: "Add comment", exact: true })).toHaveAttribute(
-    "aria-disabled",
-    "false",
-  );
+  await expect(addComment(page)).toHaveAttribute("aria-disabled", "false");
   await page.keyboard.press("Control+Alt+m");
   const panel = page.getByRole("complementary", { name: "Comments", exact: true });
   await panel.getByRole("textbox", { name: "Add comment", exact: true }).fill("Check this word");

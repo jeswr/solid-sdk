@@ -44,7 +44,7 @@ vi.mock("../src/apps/sheets/state/service", () => ({ useWorkbookService: () => m
 vi.mock("../src/apps/sheets/lib/engine", () => ({ loadEngine: async () => mocks.mount }));
 
 import { SheetEditor } from "../src/apps/sheets/components/sheet-editor";
-import { SheetsSidebar } from "../src/apps/sheets/components/sheets-sidebar";
+import { UploadSpreadsheet } from "../src/apps/sheets/components/upload-spreadsheet";
 
 type Engine = SheetEngine & {
   importCsv: ReturnType<typeof vi.fn<SheetEngine["importCsv"]>>;
@@ -148,11 +148,13 @@ describe("delimited import in the editor and sidebar", () => {
   });
 
   it("creates a workbook from a .tsv file and reports the cell limit in the sidebar", async () => {
-    const ui = await mount(h(SheetsSidebar));
+    const ui = await mount(h(UploadSpreadsheet));
     const create = vi.spyOn(mocks.service as WorkbookService, "createFromCsv");
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Import file"]');
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Spreadsheet file to upload"]',
+    );
     expect(input?.accept).toContain(".tsv");
-    await choose("Import file", new File(["a,b\tc\n"], "Contacts.tsv"));
+    await choose("Spreadsheet file to upload", new File(["a,b\tc\n"], "Contacts.tsv"));
     await vi.waitFor(() => expect(mocks.push).toHaveBeenCalled());
     expect(create).toHaveBeenLastCalledWith({
       title: "Contacts",
@@ -164,7 +166,7 @@ describe("delimited import in the editor and sidebar", () => {
       sheet1: { cellData: { 0: { 0: { v: "a,b" }, 1: { v: "c" } } } },
     });
     const many = `${"x,".repeat(999)}x\n`.repeat(2001);
-    await choose("Import file", new File([many], "many.csv", { type: "text/csv" }));
+    await choose("Spreadsheet file to upload", new File([many], "many.csv", { type: "text/csv" }));
     await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(CSV_TOO_LARGE));
     await ui.unmount();
   });

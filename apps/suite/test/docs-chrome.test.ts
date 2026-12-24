@@ -26,6 +26,7 @@ import { InlineTitle } from "../src/apps/docs/components/inline-title";
 import { PageCanvas } from "../src/apps/docs/components/page-canvas";
 import { editorActions } from "../src/apps/docs/editor/actions";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { chooseOption } from "./helpers/docs-select";
 
 // Reuse the suite's installed RTL instead of adding application dependencies.
 const requireUi = createRequire(resolve(process.cwd(), "../../packages/suite-ui/package.json"));
@@ -417,7 +418,7 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
     ["From template…", options.fromTemplate],
     ["Make a copy", options.copy],
     ["Save as template", options.saveTemplate],
-    ["Move to trash", options.remove],
+    ["Delete", options.remove],
     ["Import to replace…", options.importFile],
     ["Print Ctrl+P", options.print],
   ] as const) {
@@ -522,9 +523,7 @@ it("edits font family and point size with typing, bounds, steppers and reset", a
   const editor = create();
   editor.commands.selectAll();
   const view = render(h("div", null, h(FontSelect, { editor }), h(FontSizeControl, { editor })));
-  fireEvent.change(screen.getByRole("combobox", { name: "Font family" }), {
-    target: { value: "Georgia, serif" },
-  });
+  await chooseOption("Font family", "Georgia");
   expect(editor.getAttributes("textStyle").fontFamily).toBe("Georgia, serif");
   const size = screen.getByRole("spinbutton", { name: "Font size in points" }) as HTMLInputElement;
   fireEvent.change(size, { target: { value: "14" } });
@@ -560,6 +559,26 @@ it("edits font family and point size with typing, bounds, steppers and reset", a
     fireEvent.click(value === "6pt" ? button("Decrease font size") : button("Increase font size"));
     expect(editor.getAttributes("textStyle").fontSize).toBe(value);
   }
+});
+
+it("shows the size a heading is drawn at, and steps from it", () => {
+  const editor = create();
+  const control = () => h("div", null, h(FontSizeControl, { editor }));
+  const view = render(control());
+  const size = screen.getByRole("spinbutton", { name: "Font size in points" }) as HTMLInputElement;
+  expect(size.value).toBe("11");
+  for (const [level, points] of [
+    [1, "24"],
+    [2, "18"],
+    [3, "14"],
+  ] as const) {
+    editor.commands.setHeading({ level });
+    view.rerender(control());
+    expect(size.value).toBe(points);
+  }
+  editor.commands.selectAll();
+  fireEvent.click(button("Increase font size"));
+  expect(editor.getAttributes("textStyle").fontSize).toBe("15pt");
 });
 
 it("offers a labelled colour grid with arrows, Home/End, selection and Reset", async () => {
@@ -655,11 +674,8 @@ it("counts the selection or document in a dialog and retains the typing-count pr
   const setPinned = vi.fn();
   const view = render(h(CountPopover, { editor, close: vi.fn(), pinned: false, setPinned }));
   expect(screen.getByRole("dialog", { name: "Word count" })).toBeDefined();
-  expect(screen.getByRole("combobox", { name: "Count scope" }).getAttribute("value")).toBeNull();
   expect(document.querySelector("dd")?.textContent).toBe("2");
-  fireEvent.change(screen.getByRole("combobox", { name: "Count scope" }), {
-    target: { value: "document" },
-  });
+  await chooseOption("Count scope", "Whole document");
   expect(document.querySelector("dd")?.textContent).toBe("3");
   fireEvent.click(screen.getByRole("checkbox", { name: "Show while typing" }));
   expect(setPinned).toHaveBeenCalledWith(true);
@@ -764,7 +780,6 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   const options = props(editor);
   const setZoom = vi.fn();
   const print = vi.fn();
-  const toggleOutline = vi.fn();
   const view = render(
     h(
       TooltipProvider,
@@ -777,7 +792,6 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
         zoom: 100,
         setZoom,
         print,
-        toggleOutline,
       }),
     ),
   );
@@ -788,8 +802,7 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   const labels = [...toolbar.querySelectorAll("button,select,input")].map((control) =>
     control.getAttribute("aria-label"),
   );
-  expect(labels.slice(0, 7)).toEqual([
-    "Hide outline",
+  expect(labels.slice(0, 6)).toEqual([
     "Undo",
     "Redo",
     "Print",
@@ -797,12 +810,10 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
     "Block type",
     "Font family",
   ]);
-  fireEvent.change(screen.getByRole("combobox", { name: "Zoom" }), { target: { value: "150" } });
+  await chooseOption("Zoom", "150%");
   expect(setZoom).toHaveBeenCalledWith(150);
   fireEvent.click(button("Print"));
   expect(print).toHaveBeenCalled();
-  fireEvent.click(button("Hide outline"));
-  expect(toggleOutline).toHaveBeenCalled();
   fireEvent.click(button("Bold"));
   expect(editor.isActive("bold")).toBe(true);
   fireEvent.click(button("Increase indent"));
@@ -821,8 +832,10 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   await act(() => {
     sizes[0]?.([{ contentRect: { width: 100 } }] as ResizeObserverEntry[], {} as ResizeObserver);
   });
-  expect(screen.getByRole("button", { name: "Redo" })).toBeDefined();
-  expect(screen.queryByRole("combobox", { name: "Block type" })).toBeNull();
+  // Even the narrowest bar can take back a slip and change the paragraph's style.
+  expect(screen.getByRole("button", { name: "Undo" })).toBeDefined();
+  expect(screen.getByRole("combobox", { name: "Block type" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Bold" })).toBeNull();
   await act(() => {
     sizes[0]?.([{ contentRect: { width: 260 } }] as ResizeObserverEntry[], {} as ResizeObserver);
   });

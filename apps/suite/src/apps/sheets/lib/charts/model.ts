@@ -77,17 +77,34 @@ function scale(numbers: number[]) {
   };
 }
 
+/** The width of one letter of a chart's text (`.sht-chart-svg text`), in viewBox units. */
+const LETTER = 9;
+function shorten(text: string, room: number) {
+  const letters = Math.max(2, Math.floor(room / LETTER));
+  return text.length <= letters ? text : `${text.slice(0, letters - 1).trimEnd()}…`;
+}
+/** An axis has room for about five characters: 1235, 12.3K, 1.2E20. */
+function axisNumber(value: number) {
+  const size = Math.abs(value);
+  return new Intl.NumberFormat("en-GB", {
+    notation: size >= 1e15 ? "scientific" : size >= 10_000 ? "compact" : "standard",
+    maximumSignificantDigits: size >= 10_000 ? 3 : 4,
+    useGrouping: false,
+  }).format(value);
+}
+
 /** Fixed SVG viewBox 480 × 280; layout has no DOM, theme or engine dependency. */
 export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel {
   const data = chartData(spec, values);
+  // A column of text beside the numbers has nothing to draw, so it is no series.
+  const numbered = data.series.filter((series) => series.values.some((value) => value !== null));
+  if (numbered.length) data.series = numbered;
   const model: SvgChartModel = {
     title: spec.title.trim() || `${spec.type} chart`,
     description: data.series
       .map((series) => {
         const numbers = series.values.filter((value): value is number => value !== null);
-        return numbers.length
-          ? `${series.name}: ${numbers.length} values, ${Math.min(...numbers)} to ${Math.max(...numbers)}.`
-          : `${series.name}: no numeric values.`;
+        return `${series.name}: ${numbers.length} values, ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
       })
       .join(" "),
     marks: [],
@@ -141,17 +158,19 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
         : all;
     const { min, max, ratio } = scale(verticalValues);
     const y = (v: number) => 230 - ratio(v) * 200;
+    // Bars have their names, which are longer than numbers, beside them.
+    const left = spec.type === "bar" ? 130 : 50;
     const x = (i: number) => 50 + ((i + 0.5) * 400) / data.labels.length;
     const baseline = y(0);
     model.labels.push(
       ...(spec.type === "bar"
         ? [
-            { x: 50, y: 255, text: String(min) },
-            { x: 450, y: 255, text: String(max) },
+            { x: left, y: 255, text: axisNumber(min) },
+            { x: 450, y: 255, text: axisNumber(max) },
           ]
         : [
-            { x: 22, y: 35, text: String(max) },
-            { x: 22, y: 230, text: String(min) },
+            { x: 24, y: 35, text: axisNumber(max) },
+            { x: 24, y: 230, text: axisNumber(min) },
           ]),
     );
     if (spec.type === "scatter") {
@@ -174,16 +193,24 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
         });
       });
       model.labels.push(
-        { x: 50, y: 255, text: String(horizontal.min) },
-        { x: 450, y: 255, text: String(horizontal.max) },
+        { x: 50, y: 255, text: axisNumber(horizontal.min) },
+        { x: 450, y: 255, text: axisNumber(horizontal.max) },
       );
       model.description += " Scatter uses the first numeric series for x coordinates.";
     } else {
+      const count = data.labels.length;
+      // Name every item while there is room, then every second, every third…
+      const step = Math.ceil(count / (spec.type === "bar" ? 9 : 6));
       data.labels.forEach((label, i) => {
+        if (i % step) return;
         model.labels.push(
           spec.type === "bar"
-            ? { x: 25, y: 35 + ((i + 0.5) * 200) / data.labels.length, text: label }
-            : { x: x(i), y: 255, text: label },
+            ? {
+                x: left / 2,
+                y: 35 + ((i + 0.5) * 200) / count,
+                text: shorten(label, left - LETTER),
+              }
+            : { x: x(i), y: 255, text: shorten(label, (400 * step) / count - LETTER) },
         );
       });
       data.series.forEach((series, s) => {
@@ -212,8 +239,8 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
                 colour,
               });
             else {
-              const zero = 50 + ratio(0) * 400;
-              const end = 50 + ratio(v) * 400;
+              const zero = left + ratio(0) * (450 - left);
+              const end = left + ratio(v) * (450 - left);
               model.marks.push({
                 kind: "rect",
                 x: Math.min(zero, end),

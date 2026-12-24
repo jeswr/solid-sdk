@@ -2,10 +2,17 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 
-import { CanceledError, ICommandService, IUndoRedoService, Rectangle } from "@univerjs/core";
+import { SHEET_PALETTE } from "@jeswr/solid-sheets";
+import {
+  CanceledError,
+  ICommandService,
+  InterceptorEffectEnum,
+  IUndoRedoService,
+  Rectangle,
+} from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
-import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import { ILayoutService, UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
 import { UniverSheetsDataValidationPreset } from "@univerjs/preset-sheets-data-validation";
 import UniverPresetSheetsDataValidationEnUS from "@univerjs/preset-sheets-data-validation/locales/en-US";
@@ -42,7 +49,11 @@ import {
   LocaleType,
   mergeLocales,
 } from "@univerjs/presets";
-import { SheetInterceptorService, SheetsSelectionsService } from "@univerjs/sheets";
+import {
+  INTERCEPTOR_POINT,
+  SheetInterceptorService,
+  SheetsSelectionsService,
+} from "@univerjs/sheets";
 import { shiftChartRanges } from "../charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../charts/spec";
 import { CollaborationBridge } from "../collaboration/bridge";
@@ -64,11 +75,16 @@ import {
   sanitizeWorkbookLinks,
 } from "../hyperlinks";
 import { serializeSnapshot } from "../model/snapshot";
+import { safeCellStyle } from "../pictures";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
 import { LIMITS } from "../xlsx/common";
 import { renameSheetReferences } from "../xlsx/sheet-refs";
+import { NUMBER_FORMATS, sheetCommand } from "./commands";
+import { SHEET_FUNCTIONS } from "./functions";
+import { viewOnlyMessages } from "./messages";
+import { sheetsTheme } from "./theme";
 
 /**
  * `formula.*` mutations are background calculation traffic, except these, which
@@ -111,6 +127,9 @@ const NAVIGATION_COMMANDS = new Set([
   "sheet.command.scroll-view-reset",
 ]);
 
+/** The corner of a cell with an open comment. */
+const COMMENT_MARK = { size: 8, color: SHEET_PALETTE.primary[500] };
+
 interface StructuralOperation {
   chartSources?: {
     sheetId: string;
@@ -144,16 +163,20 @@ export const mountUniver: MountEngine = async (container, options) => {
         UniverPresetSheetsFilterEnUS,
         UniverPresetSheetsFindReplaceEnUS,
         UniverPresetSheetsHyperLinkEnUS,
+        viewOnlyMessages(UniverPresetSheetsCoreEnUS),
       ),
     },
     darkMode: options.dark,
+    theme: sheetsTheme,
     presets: [
       UniverSheetsCorePreset({
         container,
         // Univer 1.2 renders the formula bar inside the header; compact hides only the ribbon.
         header: true,
+        ribbonType: "simple",
         toolbar: !options.compact,
         formulaBar: true,
+        formula: { function: SHEET_FUNCTIONS },
         footer: {
           sheetBar: true,
           statisticBar: !options.compact,
@@ -209,7 +232,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     univerAPI.Event.ActiveSheetChanged,
     selectionChanged,
   );
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(origin: "here" | "elsewhere") => void>();
   const valueListeners = new Set<() => void>();
   const anchors = new WorkbookCommentAnchors(options.snapshot);
   type Identity = { sheetId: string; rowId: string; colId: string };
@@ -333,14 +356,21 @@ export const mountUniver: MountEngine = async (container, options) => {
   let queued = false;
   let generation = 0;
   let editedSinceLoad = false;
-  const notify = () => {
+  // Whether anything since the last notification was done on this screen, and whether the last
+  // edit was: background formula results belong to the edit that caused them.
+  let changedHere = false;
+  let editedHere = true;
+  const notify = (here = true) => {
+    changedHere ||= here;
     if (disposed || queued) return;
     queued = true;
     const current = generation;
     queueMicrotask(() => {
       if (disposed || current !== generation) return;
       queued = false;
-      for (const listener of listeners) listener();
+      const origin = changedHere ? "here" : "elsewhere";
+      changedHere = false;
+      for (const listener of listeners) listener(origin);
       for (const listener of valueListeners) listener();
     });
   };
@@ -415,6 +445,23 @@ export const mountUniver: MountEngine = async (container, options) => {
       throw new CanceledError();
   });
   const interceptors = injector.get(SheetInterceptorService);
+  const commentMarks = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
+    effect: InterceptorEffectEnum.Style,
+    handler: (cell, { subUnitId, row, col }, next) =>
+      next(
+        anchors.hasMarks() && anchors.isMarked(subUnitId, `${indexToColumn(col + 1)}${row + 1}`)
+          ? { ...cell, markers: { ...cell?.markers, tr: COMMENT_MARK } }
+          : cell,
+      ),
+  });
+  const redrawMarks = () => {
+    if (disposed || loading) return;
+    try {
+      workbook.getActiveSheet().refreshCanvas();
+    } catch {
+      // Not on screen yet: its first drawing asks for the marks.
+    }
+  };
   const structuralMutation = "sheets.mutation.structural-metadata";
   let activeOperation: StructuralMutation | undefined;
   const structuralCommand = commands.registerCommand({
@@ -584,11 +631,13 @@ export const mountUniver: MountEngine = async (container, options) => {
         inverse = operation[direction === "undo" ? "redo" : "undo"].pop();
         if (inverse) anchors.revive(restoreAnchors(inverse));
       }
+      if (anchors.hasMarks()) queueMicrotask(redrawMarks);
       structuralLog.push({ revision: savedRevision, edit, deleted, inverse, beforeAxes });
       for (const listener of structures) listener(edit);
     }
     editedSinceLoad = true;
-    notify();
+    if (!event.options?.fromFormula) editedHere = !event.options?.fromCollab;
+    notify(editedHere);
   });
   const snapshot = (): Snapshot => {
     const data: Snapshot = JSON.parse(JSON.stringify(workbook.save()));
@@ -661,7 +710,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       options.snapshot,
       (styles) => {
         for (const [id, style] of styles)
-          workbook.getWorkbook().getStyles().addCustomStyle(id, style);
+          workbook
+            .getWorkbook()
+            .getStyles()
+            .addCustomStyle(id, safeCellStyle(style) as typeof style);
       },
       metadata,
     );
@@ -740,6 +792,29 @@ export const mountUniver: MountEngine = async (container, options) => {
       return sorted
         ? { status: "sorted" }
         : { status: "blocked", reason: "Couldn't sort this range." };
+    },
+    focus: () => injector.get(ILayoutService).focus(),
+    async run(action) {
+      if (readOnly || commentsLoading) return false;
+      const [id, params] = sheetCommand(action);
+      return commands.executeCommand(id, params);
+    },
+    async setNumberFormat(format) {
+      const range = workbook.getActiveSheet().getActiveRange();
+      if (readOnly || commentsLoading || !range) return false;
+      const { startRow, endRow, startColumn, endColumn } = range.getRange();
+      const values = [];
+      for (let row = startRow; row <= endRow; row++)
+        for (let col = startColumn; col <= endColumn; col++)
+          values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
+      return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
+    },
+    async setZoom(ratio) {
+      return commands.executeCommand("sheet.command.set-zoom-ratio", {
+        unitId: workbook.getId(),
+        subUnitId: workbook.getActiveSheet().getSheetId(),
+        zoomRatio: Math.min(4, Math.max(0.1, ratio)),
+      });
     },
     hasFilter: () => workbook.getActiveSheet().getFilter() !== null,
     async toggleFilter() {
@@ -838,6 +913,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       }
       if (anchors.register(rebased) && !readOnly) notify();
     },
+    markComments(ids) {
+      anchors.mark(ids);
+      redrawMarks();
+    },
     trackCommentDraft(anchor) {
       const draft = anchors.track(anchor);
       return {
@@ -850,6 +929,36 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     load(data, revision) {
       load(data, true, revision);
+    },
+    isEditing: () => workbook.isCellEditing(),
+    adopt(data, revision) {
+      const id = workbook.getActiveSheet().getSheetId();
+      const range = workbook.getActiveSheet().getActiveRange()?.getA1Notation();
+      const scroll = workbook.getScrollStateBySheetId(id);
+      // Which rows this person hides is their own choice, not the other person's.
+      const filters = (resources: Snapshot[string] | undefined, own: boolean) =>
+        (Array.isArray(resources) ? resources : []).filter(
+          (resource) =>
+            ((resource as { name?: unknown } | null)?.name === SHEET_FILTER_SNAPSHOT_ID) === own,
+        );
+      load(
+        {
+          ...data,
+          resources: [...filters(data.resources, false), ...filters(snapshot().resources, true)],
+        },
+        false,
+      );
+      collaboration?.reset(data);
+      savedCursors.set(revision, structuralLog.length);
+      savedRevision = revision;
+      const sheet = workbook.getSheetBySheetId(id);
+      if (sheet) {
+        workbook.setActiveSheet(id);
+        if (range) sheet.setActiveRange(sheet.getRange(range));
+        if (scroll) sheet.scrollToCell(scroll.sheetViewStartRow, scroll.sheetViewStartColumn);
+      }
+      selectionChanged();
+      for (const listener of valueListeners) listener();
     },
     snapshot,
     selectedCell,
@@ -1012,6 +1121,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       beforeStructure.dispose();
       afterStructure.dispose();
       structuralCommand.dispose();
+      commentMarks.dispose();
       selections.clear();
       structures.clear();
       listeners.clear();

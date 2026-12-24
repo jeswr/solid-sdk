@@ -23,6 +23,8 @@ vi.mock("../../src/apps/slides/demo/sample", () => ({ seedSlides: fixtures.seed 
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: fixtures.error, warning: fixtures.warning } }));
 
 import { SlidesProvider, useSlides } from "../../src/apps/slides/state/slides-context";
+import { beforeSignOut } from "../../src/shell/session/sign-out-cleanup";
+import type { SuiteAccount } from "../../src/shell/session/types";
 
 const session = {
   mode: "demo",
@@ -36,11 +38,13 @@ function Reader() {
   current = useSlides();
   return h("output", null, current.decks.map((entry) => entry.deck.name).join(","));
 }
-function node() {
+function node(given: PodSession | null = session) {
   return h(SlidesProvider, {
-    session,
-    fallback: (error, retry) => h("button", { onClick: retry }, error ? "Retry" : "Opening"),
-    children: h(Reader),
+    session: given,
+    children: (opening) =>
+      opening
+        ? h("button", { onClick: opening.retry }, opening.error ? "Retry" : "Opening")
+        : h(Reader),
   });
 }
 function repository(registration: { state: string; reason?: string } = { state: "registered" }) {
@@ -116,6 +120,66 @@ it("boots, restores drafts, exposes optimistic state and flushes on hidden/pageh
     expect(event.defaultPrevented).toBe(true);
   });
   await act(async () => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await view.unmount();
+});
+const account: SuiteAccount = {
+  id: "a",
+  name: "Alice",
+  webId: session.webId,
+  storageUrl: session.storageUrl,
+  kind: "demo",
+};
+it("forgets other people's presentations at sign-out, and keeps only unsaved work", async () => {
+  const repo = repository();
+  vi.mocked(repo.save).mockRejectedValue(new Error("offline"));
+  vi.mocked(repo.list).mockResolvedValue({
+    decks: [{ url: "https://pod.example/slides/a.ttl", etag: '"1"', deck: newDeck("Mine") }],
+    broken: [],
+  });
+  fixtures.connect.mockResolvedValue(repo);
+  const view = await mount(node());
+  await act(async () => {
+    current.store.edit("https://pod.example/slides/a.ttl", newDeck("Private"));
+  });
+  const { sharedKey } = current;
+  localStorage.setItem(sharedKey, "[]");
+  await beforeSignOut({ ...account, webId: "https://bob.example/#me" });
+  expect(localStorage.getItem(sharedKey)).toBe("[]");
+  expect(current.device()).toBe(localStorage);
+  await beforeSignOut(account);
+  expect(Object.keys(localStorage)).toEqual([key]);
+  expect(localStorage.getItem(key)).toContain("Private");
+  expect(() => current.device()).toThrow();
+  await view.unmount();
+  await vi.waitFor(() => expect(repo.save).toHaveBeenCalled());
+  await act(async () => {});
+  expect(Object.keys(localStorage)).toEqual([key]);
+  // Closed for good: a later sign-out has nothing to do here.
+  expect(beforeSignOut(account)).toBeUndefined();
+});
+it("still signs out when browser storage is blocked", async () => {
+  fixtures.connect.mockResolvedValue(repository());
+  const view = await mount(node());
+  vi.spyOn(Object.getPrototypeOf(localStorage), "removeItem").mockImplementation(() => {
+    throw Error("blocked");
+  });
+  await expect(beforeSignOut(account)).resolves.toBeUndefined();
+  await view.unmount();
+});
+it("waits without a session, and shows nothing of the last one when it changes", async () => {
+  const opened = repository();
+  vi.mocked(opened.list).mockResolvedValue({
+    decks: [{ url: "https://pod.example/slides/a.ttl", etag: '"1"', deck: newDeck("Mine") }],
+    broken: [],
+  });
+  fixtures.connect.mockResolvedValueOnce(opened).mockReturnValue(new Promise(() => {}));
+  const view = await mount(node());
+  expect(view.host.textContent).toBe("Mine");
+  await view.render(node({ ...session }));
+  expect(view.host.textContent).toBe("Opening");
+  await view.render(node(null));
+  expect(view.host.textContent).toBe("Opening");
+  expect(fixtures.connect).toHaveBeenCalledTimes(2);
   await view.unmount();
 });
 it("surfaces boot errors, retries and cleans up an opening session", async () => {

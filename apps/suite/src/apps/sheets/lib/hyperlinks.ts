@@ -10,6 +10,7 @@ import {
 } from "@univerjs/core";
 import { validLink } from "../../docs/lib/editor/logic";
 import type { Snapshot } from "./model/snapshot";
+import { dropPictureFills, dropResourceFills, safeCellStyle, webPicture } from "./pictures";
 
 // Docs owns the suite's URL policy: no credentials, controls or executable schemes.
 export { validLink };
@@ -32,11 +33,12 @@ export function presetLinkTarget(input: string): string | null {
   return validLink(input.replace(/^(?:http:\/\/)?mailto:(?:\/\/)?/i, "mailto:"));
 }
 
-/** Hyperlink delimiters are engine tokens, never part of a cell's visible text. */
+/** Hyperlink and picture delimiters are engine tokens, never part of a cell's visible text. */
 export function linkPlainText(dataStream: string): string {
   return getPlainText(dataStream)
     .replaceAll(DataStreamTreeTokenType.CUSTOM_RANGE_START, "")
-    .replaceAll(DataStreamTreeTokenType.CUSTOM_RANGE_END, "");
+    .replaceAll(DataStreamTreeTokenType.CUSTOM_RANGE_END, "")
+    .replaceAll(DataStreamTreeTokenType.CUSTOM_BLOCK, "");
 }
 
 /** CSV has no label/target pair, so linked cells project their safe URL text. */
@@ -71,15 +73,21 @@ export function linkedCellCsvText(cell: LinkCell): string | undefined {
   return `${linkPlainText(body.dataStream)} (${urls.join(" ")})`;
 }
 
-/** Strip unsafe imported/pasted links without losing their visible label. */
+/**
+ * Strip unsafe links and web pictures from imported, pasted or shared cells without losing
+ * their visible text.
+ */
 export function sanitizeCellLinks(cell: LinkCell): LinkCell {
   const result = { ...cell };
   if (cell.linkUrl !== undefined && !validLink(cell.linkUrl)) {
     delete result.linkUrl;
     delete result.linkId;
   }
+  if (cell.s) result.s = safeCellStyle(cell.s);
   const body = cell.p?.body;
+  const picture = webPicture(cell.p);
   if (
+    picture !== undefined ||
     body?.customRanges?.some(
       (range) =>
         range.rangeType === CustomRangeType.HYPERLINK &&
@@ -90,7 +98,9 @@ export function sanitizeCellLinks(cell: LinkCell): LinkCell {
     // delimiters and invalid offsets for the remaining ranges and formatting.
     // Cell mutations merge their input, so null must explicitly clear old rich text.
     result.p = null;
-    result.v = linkPlainText(body.dataStream);
+    const text = linkPlainText(body?.dataStream ?? "");
+    // A cell that was only a picture shows where the picture is.
+    result.v = picture !== undefined && !text.trim() ? picture : text;
     result.t = CellValueType.STRING;
   }
   return result;
@@ -106,5 +116,7 @@ export function sanitizeWorkbookLinks(snapshot: Snapshot): Snapshot {
       }
     }
   }
+  dropPictureFills(data);
+  dropResourceFills(data.resources);
   return data as unknown as Snapshot;
 }
