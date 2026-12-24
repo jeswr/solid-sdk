@@ -320,6 +320,44 @@ export function createTripsState(
       // Back already, whatever becomes of its bookings.
       confirmed = { ...confirmed, trips: [...confirmed.trips, saved] };
     }
+    async function putBack(): Promise<TripSnapshot> {
+      if (deletion.unsure) {
+        await reload();
+        // Adding now could make a second copy of what this read missed.
+        if (confirmed.incomplete) throw new UncheckedError();
+      }
+      const create: Reservation[] = [];
+      const link: Reservation[] = [];
+      for (const item of shown()) {
+        // One that never reached the pod has nothing to go back to.
+        if (item.id.startsWith("pending:")) continue;
+        // As it was in the pod, which can differ from what was on screen. One that had gone
+        // from there before the deletion was deleted somewhere else, and stays deleted.
+        const original = deletion.before.reservations.find(({ id }) => id === item.id);
+        const found =
+          confirmed.reservations.find(({ id }) => id === item.id) ??
+          (store.owns(item)
+            ? original &&
+              made(
+                confirmed.reservations.filter((other) => !link.includes(other)),
+                deletion.before.reservations,
+                (other) => store.owns(other) && sameDetails(other, original),
+              )
+            : item);
+        if (found) {
+          moved(item.id, found.id);
+          link.push(found);
+        } else if (original) create.push(original);
+      }
+      const there = has(confirmed.trips, tripId);
+      await bringTripBack(create);
+      const trip = confirmed.trips.find((entry) => entry.id === actual(tripId));
+      if (!trip) throw new NoTripError(link.some((item) => store.owns(item)));
+      return !create.length && link.every(({ id }) => trip.reservations.includes(id))
+        ? // A read since the deletion leaves out those from mail while no trip has them.
+          { ...confirmed, reservations: merged(confirmed.reservations, there ? [] : link) }
+        : saveOn(confirmed, trip, create, link);
+    }
     return (onSaved, onFailed) => {
       deletion.undone = true;
       enqueue({
@@ -340,41 +378,15 @@ export function createTripsState(
           );
         },
         persist: async () => {
-          if (deletion.unsure) {
-            await reload();
-            // Adding now could make a second copy of what this read missed.
-            if (confirmed.incomplete) throw new UncheckedError();
+          try {
+            return await putBack();
+          } catch (cause) {
+            if (!overtaken(cause)) throw cause;
+            // The trip was changed somewhere else, or here after leaving Trips and coming back,
+            // when nobody would see this fail. Once more, on the trip as it is now.
+            deletion.unsure = true;
+            return putBack();
           }
-          const create: Reservation[] = [];
-          const link: Reservation[] = [];
-          for (const item of shown()) {
-            // One that never reached the pod has nothing to go back to.
-            if (item.id.startsWith("pending:")) continue;
-            // As it was in the pod, which can differ from what was on screen. One that had gone
-            // from there before the deletion was deleted somewhere else, and stays deleted.
-            const original = deletion.before.reservations.find(({ id }) => id === item.id);
-            const found =
-              confirmed.reservations.find(({ id }) => id === item.id) ??
-              (store.owns(item)
-                ? original &&
-                  made(
-                    confirmed.reservations.filter((other) => !link.includes(other)),
-                    deletion.before.reservations,
-                    (other) => store.owns(other) && sameDetails(other, original),
-                  )
-                : item);
-            if (found) {
-              moved(item.id, found.id);
-              link.push(found);
-            } else if (original) create.push(original);
-          }
-          await bringTripBack(create);
-          const trip = confirmed.trips.find((entry) => entry.id === actual(tripId));
-          if (!trip) throw new NoTripError(link.some((item) => store.owns(item)));
-          return !create.length && link.every(({ id }) => trip.reservations.includes(id))
-            ? // A read since the deletion leaves out those from mail while no trip has them.
-              { ...confirmed, reservations: merged(confirmed.reservations, link) }
-            : saveOn(confirmed, trip, create, link);
         },
       });
     };

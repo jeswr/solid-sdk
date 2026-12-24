@@ -255,6 +255,43 @@ describe("undo", () => {
     expect(booking("Concert")).toBeDefined();
     expect((await stored()).trips[0]?.bookings).toEqual(["Casa Azul", "Concert", "EX 9"]);
   });
+  // The booking was written, found that its trip had changed, and was deleted again.
+  it("puts a booking back on a trip that was changed somewhere else meanwhile", async () => {
+    const { other, state, failure, trip, booking, stored } = await setup();
+    const undo = state.removeBooking(booking("Casa Azul").id, trip().id);
+    await settle();
+    await other.saveTrip({ ...((await other.load()).trips[0] as Trip), notes: "Pack a coat" });
+    const back = vi.fn();
+    undo(back);
+    await settle();
+    expect(back).toHaveBeenCalledOnce();
+    expect(failure).not.toHaveBeenCalled();
+    expect(trip().notes).toBe("Pack a coat");
+    expect(await stored()).toEqual(whole);
+  });
+  it("does not show a booking from mail that was deleted since the first try", async () => {
+    const { pod, storage, state, trip, booking } = await setup();
+    const { url, etag } = await pod.create(
+      root,
+      await serializeReservation(`${root}mail`, { kind: "EventReservation", title: "Concert" }),
+      { name: "mail", contentType: "text/turtle" },
+    );
+    const mail = { id: `${url}#it`, kind: "EventReservation", title: "Concert" } as const;
+    state.link(trip().id, [mail]);
+    const undo = state.removeBooking(mail.id, trip().id);
+    await settle();
+    storage.write = async (...args) => {
+      await pod.write(...args);
+      throw lost;
+    };
+    undo();
+    await settle();
+    storage.write = pod.write;
+    await pod.delete(url, { ifMatch: etag as string });
+    undo();
+    await settle();
+    expect(booking("Concert")).toBeUndefined();
+  });
   // The page still had the trip's old address. The deletion went ahead, and its Undo did nothing.
   it.each([
     "trip",

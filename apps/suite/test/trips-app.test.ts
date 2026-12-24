@@ -175,6 +175,12 @@ it("asks before the page closes on a change that has not reached the pod", async
   // Moving to another app lets it finish, so closing the page there asks too.
   await leave();
   expect(asks()).toBe(true);
+  // Back in Trips, a change that is saved sooner must not end the question for the first one.
+  await mount(h(TripsApp));
+  await wait();
+  await choose("More actions for this trip", "Archive");
+  expect((await other.load()).trips[0]?.archived).toBe(true);
+  expect(asks()).toBe(true);
   go();
   await wait();
   expect(asks()).toBe(false);
