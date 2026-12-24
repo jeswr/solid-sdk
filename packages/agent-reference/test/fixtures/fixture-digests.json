@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b); AUTHORED-BY Claude Opus 5.6",
   "digests": {
     "profiles/age-check.json": "sha-256:777deb775be446b630848449020571d0a56d2ffc7fcd4e2391cbfec8249e2063",
     "profiles/agent-handoff.json": "sha-256:49411e22fc92429cff94fdfaa104308db75410e95050d15ebec852a9952167d1",
@@ -127,6 +127,7 @@
     "scenarios/mortgage-replay.json": "sha-256:981058639f44b5a57bddfcde604c43bed01870fa80af2cd1eb3c8e2a81f2af4e",
     "scenarios/mortgage-selection-refusals.json": "sha-256:413f8ce0c41ded0239388cc601e2eabca48381317464fcc50d3adf9d2e0fe180",
     "scenarios/mortgage-stale-evidence.json": "sha-256:cf86590029b1642b0060c6a995a9ac17ca2b7841235b4286b34cc824c2ed751b",
+    "scenarios/mortgage-status-answer.json": "sha-256:262edd8cdcdd7403b1319c63e96e03d2324f87e7937f0504caeb2170ecc02d20",
     "scenarios/mortgage-stopped.json": "sha-256:5d489e01d97112ce674a45a5a774421f5179ae73257c2f8d0a65464dcdba5cdf",
     "scenarios/mortgage-task-budget.json": "sha-256:4bc2405f8704d1c72607144ddf31d12da54de0eee38f22760e009e47e9d10dd8",
     "scenarios/mortgage-terms-refusals.json": "sha-256:20ed3f777c81ae902e4b702ca212eff08406b250f6693152fbb8c110889c934f",
