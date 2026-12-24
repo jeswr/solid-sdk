@@ -264,6 +264,96 @@ test("turns pages, goes back, and looks through days, moods and tags", async ({ 
   await accessible(page);
 });
 
+test("styles words from the bar and the keyboard, and carries on a list", async ({ page }) => {
+  await start(page);
+  await page.getByRole("button", { name: "New entry", exact: true }).click();
+  const words = editor(page).getByLabel("Your words");
+  const bar = editor(page).getByRole("toolbar", { name: "Text style" });
+  await page.keyboard.type("A good day");
+  await words.selectText();
+  await bar.getByRole("button", { name: /^Bold/ }).click();
+  await expect(words).toHaveValue("**A good day**");
+  await expect(words).toBeFocused();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await bar.getByRole("button", { name: /^List/ }).click();
+  await page.keyboard.type("bread");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("jam");
+  await expect(words).toHaveValue("**A good day**\n- bread\n- jam");
+  await accessible(page);
+});
+
+test("finds a month in the year, and entries by place", async ({ page }) => {
+  await start(page);
+  await show(page, "Calendar");
+  const calendar = page.getByRole("region", { name: "Writing calendar" });
+  await calendar.getByRole("button", { name: "Year", exact: true }).click();
+  await expect(calendar.getByRole("heading", { name: "2026" })).toBeVisible();
+  await accessible(page);
+  await calendar.getByRole("button", { name: /^November 2026: \d+ entries/ }).click();
+  await calendar.getByRole("button", { name: /^Read \d+ entries/ }).click();
+  await expect(page.getByRole("button", { name: "Clear filter: November 2026" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filter: November 2026" }).click();
+  await page.getByRole("button", { name: "Show entries from Merewick" }).first().click();
+  await expect(page.getByRole("button", { name: "Clear filter: Merewick" })).toBeVisible();
+  // Where someone was is theirs alone: it stays out of the address.
+  await expect(page).toHaveURL(/\/journal$/);
+});
+
+test("exports everything as a ZIP that imports again, photos and all", async ({ page }) => {
+  await start(page);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Journal options" }).click();
+  await page.getByRole("menuitem", { name: "Export with photos (ZIP)" }).click();
+  const path = await (await download).path();
+  const entries = page.locator(".jn-entry");
+  const kept = await entries.count();
+  const gone = page.getByRole("button", { name: "A little room to breathe", exact: true });
+  await gone.click();
+  await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(gone).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expect(page.getByText("Deleted 'A little room to breathe'")).toHaveCount(0, {
+    timeout: 15_000,
+  });
+  await saved(page);
+  await page.getByRole("button", { name: "Journal options" }).click();
+  await page.getByRole("menuitem", { name: "Import entries" }).click();
+  const dialog = page.getByRole("dialog", { name: "Import entries" });
+  await dialog.getByLabel("ZIP file").setInputFiles({
+    name: "notes.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from("not a zip"),
+  });
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByLabel("ZIP file").setInputFiles(path);
+  await expect(dialog.getByRole("status")).toContainText("1 entry to import.");
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(gone).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(gone).toBeVisible();
+  await expect(entries).toHaveCount(kept);
+});
+
+test("prints the entries with their words, not the page around them", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.documentElement.setAttribute("data-printed", "");
+  });
+  await start(page);
+  await page.getByRole("button", { name: "Journal options" }).click();
+  await page.getByRole("menuitem", { name: "Print or save as PDF" }).click();
+  await expect(page.locator("html[data-printed]")).toHaveCount(1);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".jn-print article").last()).toBeVisible();
+  await expect(page.getByRole("button", { name: "New entry", exact: true })).toHaveCount(0);
+  await page.emulateMedia({ media: "screen" });
+  await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+  await expect(page.locator(".jn-print")).toHaveCount(0);
+});
+
 test("fits every width in both themes, words first on a phone", async ({ page }) => {
   await start(page);
   for (const width of [375, 768, 1280])

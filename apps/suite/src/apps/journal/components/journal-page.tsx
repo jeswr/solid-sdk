@@ -587,7 +587,8 @@ export function JournalPage() {
                 : ""}
         </div>
         {importing && (
-          <div className="jn-notice" role="status">
+          // The count changes all the time, which a screen reader should not read out each time.
+          <div className="jn-notice" role={importing.running ? undefined : "status"}>
             {importing.running ? (
               <span>
                 Imported {importing.done.toLocaleString()} of {importing.total.toLocaleString()}{" "}
