@@ -1031,7 +1031,11 @@ const revocation = await removeGrant([resourceUrl], grant.agent, { fetch: authFe
 role, preserving all other agents' authorization semantics, shared scopes and annotations.
 It never performs a full-set replacement or lowers an existing higher role. An equal or
 higher effective role is a successful no-op, including inherited roles; crash-recovery replays
-therefore converge. `removeGrant(urls, agent, options)` removes that agent's direct resource
+therefore converge. With `ownRule: true`, for access the owner gives here on purpose, a WAC agent
+that holds the role only through rules copied from a shared folder (see below) also gets a direct
+rule, once and without a notification, so the access stays when the folder's sharing is removed.
+Access-request approvals and `@jeswr/suite-groups` sharing set it. `setGrants` can't tell an
+unchanged row from a new grant, so it keeps copied rows as they are. `removeGrant(urls, agent, options)` removes that agent's direct resource
 role and its direct commenter Append where applicable; an absent direct grant is a no-op.
 Inherited resource grants must be removed at their source (`inherited-grant`); inherited
 comments remain intact, and comments Write cannot be discarded as Append. Both operations
@@ -1113,6 +1117,10 @@ after its copy was removed and saved, rather than in `failed`; copies below it a
 reported as remaining too. A folder
 on ACP returns `model: "acp"` without walking: ACP never copies rules. It refuses the caller's
 own WebID (`owner-lockout`), agents other than a WebID and a non-folder URL (`unsupported`) and URLs outside `root` (`scope`).
+
+With `places` (URLs below the folder) only those places are changed and reported, and only the
+folders on the way to them are opened: use it to take off copies already found, by their
+`MATERIALIZED_FROM` marker, without walking the whole folder. Pass the same `places` when resuming.
 
 Every replacement uses the fetched ETag verbatim in If-Match (weak tags are passed through);
 creation uses If-None-Match: *. Wildcard or malformed response validators are refused.

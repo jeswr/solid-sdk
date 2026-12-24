@@ -6,6 +6,7 @@ import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
+import { type LeftOverResult, leftOverPlaces } from "./left-over";
 import type { AgentRow, PermissionLine } from "./types";
 
 export type PermissionsView = "overview" | "advanced";
@@ -202,6 +203,44 @@ export function placesText(lines: readonly PermissionLine[], storage: string): s
     ? listed([...shown, `${rest} more`])
     : `${rest} ${rest === 1 ? "item" : "items"}`;
 }
+
+/** "Left over from sharing Plans": access copied from folders that no longer give it. */
+export function leftOverText(lines: readonly PermissionLine[]): string {
+  const folders = [...leftOverPlaces(lines).keys()].map(folderName);
+  return folders.length ? `Left over from sharing ${shortList([...new Set(folders)])}` : "";
+}
+
+/** The lines cut down to the left-over access in them. */
+export function leftOverLines(lines: readonly PermissionLine[]): PermissionLine[] {
+  return lines
+    .map((line) => ({ ...line, resources: line.resources.filter((r) => r.leftOver) }))
+    .filter((line) => line.resources.length);
+}
+
+/** What a clean-up of left-over access did, in plain words, failures first. */
+export function cleanUpText(
+  row: AgentRow,
+  { removed, held, failed, unchanged }: LeftOverResult,
+  storage: string,
+): string {
+  const items = (urls: readonly string[]) =>
+    shortList(urls.map((url) => placeName(url, storage, nameIn(row, url)) ?? "an item"));
+  const who = agentName(row);
+  return [
+    failed.length
+      ? `Left-over access to ${items(failed)} couldn't be removed, so ${who.replace(/^A/, "a")} may still have it.`
+      : "",
+    removed.length ? `Left-over access to ${items(removed)} was removed.` : "",
+    held.length ? `${who} still has other access to ${items(held)}.` : "",
+    unchanged.length
+      ? `Nothing was removed from ${items(unchanged)}, because the sharing there has changed.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+const nameIn = (row: AgentRow, url: string) =>
+  row.lines.flatMap((line) => line.resources).find((r) => r.url === url)?.name;
 
 /** Every data type in these lines with what it covers, such as "Files (Lisbon and Work)". */
 function dataText(lines: readonly PermissionLine[], storage: string): string {

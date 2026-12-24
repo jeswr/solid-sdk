@@ -31,10 +31,12 @@ import {
   splitGroupsFolder,
   UnsupportedAccessError,
 } from "../lib/permissions";
+import { leftOverPlaces, removeLeftOver } from "../lib/permissions/left-over";
 import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
 import {
   accessLeft,
   agentName,
+  cleanUpText,
   consequenceText,
   GROUPS_STAY_PUBLIC,
   GROUPS_STOPPED,
@@ -328,6 +330,8 @@ export interface PermissionsExtras {
   caps?: LabelCaps;
   /** Writes a new expiry for one line; absent while no access API can change one. */
   changeDuration?: (line: PermissionLine, expiresAt: string | undefined) => Promise<void>;
+  /** Takes off a row's access that was copied from folders which no longer give it. */
+  cleanUp?: (row: AgentRow) => Promise<void>;
 }
 
 export function usePermissions() {
@@ -750,6 +754,28 @@ export function usePermissions() {
     [acquire, session, sessionCache, settle, undo],
   );
 
+  /** Remove what is left over from folders that no longer give this row access. */
+  const cleanUp = useCallback(
+    async (row: AgentRow) => {
+      if (sessionCache.writing || !navigator.onLine) return;
+      const places = leftOverPlaces(
+        row.lines.filter((line) => !stateRef.current.removed[line.key]),
+      );
+      if (!places.size) return;
+      const lock = acquire();
+      try {
+        const result = await removeLeftOver(row, places, session);
+        const text = cleanUpText(row, result, session.storageUrl);
+        if (result.failed.length) toast.error(text, { duration: Infinity });
+        else toast.success(text, { duration: 8000 });
+      } finally {
+        if (mounted.current) dispatch({ type: "settled" });
+        settle(lock, mounted.current);
+      }
+    },
+    [acquire, session, sessionCache, settle],
+  );
+
   /** A new end date for one line's LWS grants; refuses while another change saves. */
   const lwsStorage = lws?.storage;
   const changeDuration = useCallback(
@@ -779,7 +805,7 @@ export function usePermissions() {
     collapse: (key: string) => dispatch({ type: "collapse", key }),
     // Only LWS grants carry an expiry the storage enforces; on WAC and ACP the control explains
     // that expiring access isn't available.
-    ...({ caps, ...(lws ? { changeDuration } : {}) } as PermissionsExtras),
+    ...({ caps, cleanUp, ...(lws ? { changeDuration } : {}) } as PermissionsExtras),
   };
 }
 export type PermissionsBinding = ReturnType<typeof usePermissions>;

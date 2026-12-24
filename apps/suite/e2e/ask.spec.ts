@@ -95,7 +95,7 @@ test("offers questions about this pod, narrows by app, and says when nothing mat
   await expect(page.locator(".ask-source")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Ask your agent instead" })).toHaveAttribute(
     "href",
-    "/agent/chat?q=unicorn%20astrophysics",
+    "/agent/chat#q=unicorn%20astrophysics",
   );
   await accessible(page);
 });
@@ -135,6 +135,48 @@ test("answers about what Health has recorded, before Health was ever opened", as
     timeout: 30_000,
   });
 });
+
+for (const [device, viewport] of [
+  ["a computer", { width: 1280, height: 800 }],
+  ["a phone", { width: 375, height: 740 }],
+] as const)
+  test(`goes on from one question to the next on ${device}`, async ({ page, context }) => {
+    // Each question used to stand alone, so "And the month before?" had no answer.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize(viewport);
+    await page.goto("/ask");
+    await expect(box(page)).toBeVisible({ timeout: 45_000 });
+    await ask(page, "How much did I spend on groceries last month?");
+    await expect(answer(page)).toContainText(/You spent £[\d.]+ on groceries in November/);
+    // The question is selected, so the next one is typed over it.
+    await page.keyboard.type("And the month before?");
+    await page.keyboard.press("Enter");
+    const october = "How much did I spend on groceries in October?";
+    await expect(answer(page).getByText(october, { exact: true })).toBeVisible();
+    await expect(answer(page)).toContainText(/You spent £[\d.]+ on groceries in October/);
+    await page.getByRole("button", { name: "Copy the answer" }).click();
+    await expect(page.getByText("Answer copied", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      /^You spent £[\d.]+ on groceries in October/,
+    );
+    await accessible(page);
+
+    await page.getByRole("button", { name: "Clear the question" }).click();
+    await page.keyboard.type("What about eating out?");
+    await page.keyboard.press("Enter");
+    await expect(answer(page)).toContainText(/on eating out in October/);
+    // Back goes through the questions, and a reload keeps the one on the page.
+    await page.goBack();
+    await expect(box(page)).toHaveValue(october);
+    await expect(answer(page)).toContainText(/on groceries in October/);
+    await page.reload();
+    await expect(answer(page)).toContainText(/on groceries in October/, { timeout: 45_000 });
+    await page.goBack();
+    await expect(answer(page)).toContainText(/on groceries in November/);
+    await page.goBack();
+    await expect(page.getByRole("region", { name: "Questions to try" })).toBeVisible();
+    await expect(box(page)).toHaveValue("");
+  });
 
 test.describe("a reader in the United States", () => {
   test.use({ locale: "en-US" });

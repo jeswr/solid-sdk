@@ -59,7 +59,7 @@ the same document, never blank nodes. A node exists only when its data was given
 | Image | `#it` | `schema:ImageObject` | name, description, contentUrl (required IRI), encodingFormat, width, height (integer, at least 1), contentSize, dateCreated (dateTime), keywords (set), thumbnail, creator, prov:wasGeneratedBy, prov:wasDerivedFrom (set), schema:isBasedOn (set) |
 | Video | `#it` | `schema:VideoObject` | the Image set plus duration (`xsd:duration`, such as `PT5.5S`) |
 | Audio | `#it` | `schema:AudioObject` | the Image set without width and height, plus duration; its thumbnail is cover art |
-| 3D model | `#it` | `schema:3DModel` | the Image set without width and height; mesh and splat differ by encodingFormat |
+| 3D model | `#it` | `schema:3DModel` | the Image set without width and height; mesh and splat differ by encodingFormat, or by the extension of contentUrl, where the server kept it, when that is `application/octet-stream` |
 | Thumbnail | `#thumbnail` | `schema:ImageObject` | contentUrl, width, height, encodingFormat |
 | Run | `#run` | `prov:Activity` | startedAtTime, endedAtTime, prov:used (set: prompt, source assets, settings), prov:wasAssociatedWith (set: model, user WebID) |
 | Prompt | `#prompt` | `schema:CreativeWork` and `prov:Entity` | text |

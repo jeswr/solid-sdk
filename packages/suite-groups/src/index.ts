@@ -1065,7 +1065,7 @@ export class GroupDirectory {
         await addGrant(
           [url],
           { agent: { type: "group", id }, role, inherited: false, source: "" },
-          this.options(url, signal),
+          { ...this.options(url, signal), ownRule: true },
         ),
       );
     }
