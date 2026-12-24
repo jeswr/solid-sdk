@@ -210,9 +210,12 @@ behind them, and both were in the engine and its recorder:
   the run that went ahead said `ask-principal` again instead of `pass` with `approval-given`
   (CORE-C-2). No recorded action went ahead without the approval it needed.
 
-The runtime now refuses to end a run in go or admit over a verdict that rules it out, and
-`scripts/run-scenarios.mjs` refuses to write a trace whose runs break these rules
-(`src/engine/gate-runs.ts`). `test/gate-runs.test.ts` holds every committed trace to them.
+The runtime now refuses to end a run in go or admit over a verdict that rules it out: anything
+but `pass` or `not-applicable`. The one exception is a `fail` or `indeterminate` of the source,
+terms or fitness check in an admitted message, because one item can fail there while the message
+is admitted (section 5.2). `src/gates/ruled-out.ts` holds the rule, and
+`scripts/run-scenarios.mjs` applies the same one, so it refuses to write a trace whose runs break
+it (`src/engine/gate-runs.ts`). `test/gate-runs.test.ts` holds every committed trace to them.
 
 What remains:
 

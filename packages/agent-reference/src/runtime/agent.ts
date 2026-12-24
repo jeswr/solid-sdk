@@ -181,8 +181,9 @@ import {
   type ProposalOrigin,
   releasePurpose,
 } from "../gates/outbound.js";
-import { paymentDigest, periodKey, sameAmount } from "../gates/payment.js";
+import { paymentDigest, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
+import { rulesOut } from "../gates/ruled-out.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
 import {
   DATASET_QUERY_OPERATION,
@@ -318,6 +319,7 @@ import {
   verifyLedgerEntrySeal,
   verifyLedgerRange,
 } from "../store/ledger.js";
+import { convertSavedPaymentTotals, periodKey } from "../store/payment-units.js";
 import type {
   ConfigurationHold,
   ConfigurationMemoryEviction,
@@ -664,6 +666,12 @@ type TransmitStep =
   | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
+/** One verdict of a gate run that is still open. */
+interface GateVerdict {
+  readonly check?: string;
+  readonly verdict?: string;
+}
+
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 export class ReentrantCallError extends Error {
   constructor() {
@@ -909,6 +917,7 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    convertSavedPaymentTotals(this.state);
     this.checkSavedPrincipal();
     const { ledgerAuditHead, ...snapshot } = this.state;
     this.loadedFresh =
@@ -965,14 +974,14 @@ export class AgentRuntime {
     // CORE-C-1d: a run is one evaluation. It opens with its first verdict (or, with none, its
     // decision), ends with its decision, and is never opened again.
     const gateRuns = {
-      "inbound-gate": { id: 1, released: 0, verdicts: new Set<string>() },
-      "outbound-gate": { id: 1, released: 0, verdicts: new Set<string>() },
+      "inbound-gate": { id: 1, released: 0, verdicts: [] as GateVerdict[] },
+      "outbound-gate": { id: 1, released: 0, verdicts: [] as GateVerdict[] },
     };
     const beginRun = (part: keyof typeof gateRuns) => {
       const run = gateRuns[part];
-      if (run.verdicts.size === 0) return;
+      if (run.verdicts.length === 0) return;
       run.id++;
-      run.verdicts.clear();
+      run.verdicts = [];
       recordChecks[part] = [];
     };
     const auditSink = {
@@ -987,22 +996,14 @@ export class AgentRuntime {
         const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
         if (event.kind === "message-in") beginRun("inbound-gate");
-        // CORE-C-2: whatever a gate worked out, a run that holds a verdict asking the principal
-        // never ends in admit or go, and an action never goes on a verdict that blocks it. The
-        // throw comes before anything is recorded or released.
-        const blocking =
-          event.kind !== "decision"
-            ? undefined
-            : event.part === "outbound-gate" && event.outcome === "go"
-              ? ["fail", "indeterminate", "ask-more", "ask-principal"]
-              : event.part === "inbound-gate" && event.outcome === "admit"
-                ? ["ask-principal"]
-                : undefined;
+        // CORE-C-2: whatever a gate worked out, a run never ends in admit or go over a verdict
+        // that blocks it. The throw comes before anything is recorded or released.
         if (
-          blocking &&
+          event.kind === "decision" &&
+          (event.outcome === "admit" || event.outcome === "go") &&
           (event.part === "inbound-gate" || event.part === "outbound-gate") &&
-          blocking.some((verdict) =>
-            gateRuns[event.part as keyof typeof gateRuns].verdicts.has(verdict),
+          gateRuns[event.part].verdicts.some(({ check, verdict }) =>
+            rulesOut(event.part, event.outcome, check, verdict),
           )
         )
           throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
@@ -1140,10 +1141,11 @@ export class AgentRuntime {
                 : undefined;
         const run = gate && gateRuns[gate];
         const gateRun = event.kind === "message-out" ? run?.released : run?.id;
-        if (run && event.kind === "check") run.verdicts.add(event.verdict ?? "");
+        if (run && event.kind === "check")
+          run.verdicts.push({ check: event.check, verdict: event.verdict });
         if (run && event.kind === "decision") {
           run.released = run.id++;
-          run.verdicts.clear();
+          run.verdicts = [];
         }
         if (!originalSink) return;
         const present = () => {
@@ -4298,11 +4300,14 @@ export class AgentRuntime {
       throw new Error("unknown-key");
     return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
   }
+  /** Runs in the turn of the message that needs it, or, called from outside, in its own. */
   verifyInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
-    return this.inbound.evaluateStatements(
-      () => this.inbound.checkInputAttestations(...args),
-      (result) => result.ok,
-    );
+    const evaluate = () =>
+      this.inbound.evaluateStatements(
+        () => this.inbound.checkInputAttestations(...args),
+        (result) => result.ok,
+      );
+    return this.inside.getStore() ? evaluate() : this.exclusive(evaluate);
   }
   async newJointSession(
     method: string,
@@ -4312,24 +4317,32 @@ export class AgentRuntime {
     if (!protocol) throw new Error("method-not-accepted");
     return protocol.newSession({ ...params, sessionId: randomBytes(32).toString("base64url") });
   }
-  async acceptJointSession(fixed: FixedJointSession): Promise<boolean> {
-    if (fixed.session.wire) {
-      const protocol = this.options.gates?.jointProtocols?.get(fixed.method);
-      if (!protocol) return false;
-      const { wire, ruleDigest, ...params } = fixed.session;
-      const made = await protocol.newSession(
-        params as unknown as import("../derive/verifiers.js").SessionParams,
-      );
-      if (made.ruleDigest !== ruleDigest || digestOf(made.session) !== digestOf(fixed.session))
+  /**
+   * Check and fix a joint session. It takes its turn with the messages this runtime receives:
+   * the check holds back the gate's events, and must never hold back another message's.
+   */
+  acceptJointSession(fixed: FixedJointSession): Promise<boolean> {
+    return this.exclusive(async () => {
+      if (fixed.session.wire) {
+        const protocol = this.options.gates?.jointProtocols?.get(fixed.method);
+        if (!protocol) return false;
+        const { wire, ruleDigest, ...params } = fixed.session;
+        const made = await protocol.newSession(
+          params as unknown as import("../derive/verifiers.js").SessionParams,
+        );
+        if (made.ruleDigest !== ruleDigest || digestOf(made.session) !== digestOf(fixed.session))
+          return false;
+        void wire;
+      }
+      if (
+        !(await this.inbound.evaluateStatements(() =>
+          this.inbound.checkJointBindings(fixed.session),
+        ))
+      )
         return false;
-      void wire;
-    }
-    if (
-      !(await this.inbound.evaluateStatements(() => this.inbound.checkJointBindings(fixed.session)))
-    )
-      return false;
-    this.fixJointSession(fixed);
-    return true;
+      this.fixJointSession(fixed);
+      return true;
+    });
   }
   fixJointSession(fixed: FixedJointSession): void {
     if (

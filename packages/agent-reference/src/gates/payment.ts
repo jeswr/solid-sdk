@@ -90,9 +90,6 @@ export function paymentBinding(
   }
   return undefined;
 }
-export function periodKey(rule: string, currency: string, at: string): string {
-  return `${rule}|${currency}|${at.slice(0, 7)}`;
-}
 
 /** All settlement decisions read RDF views, independently of protocol representation. */
 import { digestOf } from "../core/canonical.js";

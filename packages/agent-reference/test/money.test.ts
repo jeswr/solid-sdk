@@ -1,15 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { join } from "path";
 import { describe, expect, it } from "vitest";
+// By path: this package does not depend on agent-consent.
+import { minorUnitDigits as consentDigits } from "../../agent-consent/src/money.js";
 import { majorUnits, minorUnitDigits, minorUnits } from "../src/core/money.js";
 import { paymentSchema } from "../src/gates/payment.js";
 
-// Read by path: this package does not depend on agent-consent.
-const consent = join(import.meta.dirname, "../../agent-consent/src/money.ts");
-const { minorUnitDigits: consentDigits } = (await import(/* @vite-ignore */ consent)) as {
-  minorUnitDigits(currency: string): number;
-};
 const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 
 describe("minor units by currency", () => {
