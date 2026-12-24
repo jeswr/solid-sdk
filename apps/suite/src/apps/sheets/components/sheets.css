@@ -340,6 +340,11 @@
 :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main):has(.sht-editor) {
   overflow: hidden;
 }
+/* On a touch screen everything pressed is made 44px high, which cut off the name box and stretched
+   the engine's zoom slider. The bars have sizes of their own. */
+.sht-univer :is(a, button, input) {
+  min-height: 0;
+}
 @media (max-width: 639px) {
   :is(.ish-frame, .suite-shell)[data-app="sheets"],
   :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main) {
@@ -379,7 +384,11 @@
     display: none;
   }
   .sht-context {
-    gap: var(--space-1);
+    gap: 0;
+  }
+  /* "Untitled spreadsheet" just fits. */
+  .sht-title .suite-editable {
+    padding-inline-end: 0;
   }
   .sht-back {
     width: 24px;

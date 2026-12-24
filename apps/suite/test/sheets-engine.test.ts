@@ -1152,7 +1152,7 @@ it("hides the whole row of the selected cell", async () => {
   const before = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
     (command: { id: string }) => void,
   ][];
-  for (const [listener] of before) listener({ id: "sheet.command.hide-row-confirm" });
+  for (const [listener] of before) listener({ id: "sheet.command.set-rows-hidden" });
   expect(mock.commandService.syncExecuteCommand).toHaveBeenLastCalledWith(
     "sheet.operation.set-selections",
     expect.objectContaining({

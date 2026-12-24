@@ -28,7 +28,8 @@ menus in sentence case and British spelling.
 Univer's protected ranges and sheets are not offered: everyone who opens a workbook is its owner
 there, so nothing was held back from anyone. Protections in older workbooks are dropped when one
 is opened. Only a number stored as text has a green corner (`lib/engine/text-numbers.ts`); Univer
-marks times and dates typed as text too.
+marks times and dates typed as text too. Changing only the look of such a cell keeps it text, so
+a phone number made bold keeps its first 0.
 
 Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
 (`lib/engine/view.ts`) says where the cells are on screen and lends an element between the

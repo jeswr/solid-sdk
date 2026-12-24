@@ -387,8 +387,9 @@ describe("today, the time, whole rows and the next sheet", () => {
     f.select("B1:B4");
     await run("set-selected-rows-visible");
     expect(raw.getHiddenRows()).toEqual([]);
+    // Ctrl+Shift+0 asks for this one.
     f.select("C2");
-    await run("hide-col-confirm");
+    await run("set-col-hidden");
     expect(raw.getHiddenCols()).toMatchObject([{ startColumn: 2, endColumn: 2 }]);
     stop.dispose();
     f.select("E2");

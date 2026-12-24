@@ -226,9 +226,9 @@ function selectWhole(
 
 /** The engine hides and shows nothing unless whole rows or columns are selected. */
 const NEEDS_WHOLE = new Map<string, "rows" | "columns">([
-  ["sheet.command.hide-row-confirm", "rows"],
+  ["sheet.command.set-rows-hidden", "rows"],
   ["sheet.command.set-selected-rows-visible", "rows"],
-  ["sheet.command.hide-col-confirm", "columns"],
+  ["sheet.command.set-col-hidden", "columns"],
   ["sheet.command.set-selected-cols-visible", "columns"],
 ]);
 

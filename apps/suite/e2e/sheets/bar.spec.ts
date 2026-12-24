@@ -220,10 +220,16 @@ test("inserts, deletes, hides and sizes as many rows and columns as are selected
   await chooseFrom(page, "Format", "Show hidden rows");
   await expect.poll(async () => (await row()).hd ?? 0).toBe(0);
   const width = () => page.evaluate(() => window.__sheetsEngine?.look?.()?.columnWidth ?? 0);
-  await select(page, "A1");
+  await select(page, "B1");
+  await page.keyboard.type("longer than the column it is in");
+  await page.keyboard.press("Enter");
+  await select(page, "B1");
   const before = await width();
   await chooseFrom(page, "Format", "Fit to data", "Columns");
-  await expect.poll(width).toBeLessThan(before);
+  await expect.poll(width).toBeGreaterThan(before + 50);
+  await chooseFrom(page, "Edit", "Undo");
+  await expect.poll(width).toBe(before);
+  await chooseFrom(page, "Edit", "Undo");
   await expect.poll(() => csv(page)).toBe("1\r\n2\r\n3\r\n");
   await saved(page);
   await page.reload();
