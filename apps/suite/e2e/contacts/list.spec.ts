@@ -309,7 +309,7 @@ test("All contacts clears a reloaded search after visiting duplicates", async ({
 });
 
 test("stars are kept in the address book, not only on this device", async ({ page }) => {
-  await openContacts(page);
+  await open(page);
   await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
   await expect(page.locator(".con-save")).toHaveText("");
   await page.evaluate(() => {
