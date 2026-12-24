@@ -225,6 +225,21 @@ describe("a new file whose contents are refused", () => {
     expect(await text(url)).toBe("theirs");
   });
 
+  it("still says why it was refused when the server can't be reached to take it away", async () => {
+    let gone = false;
+    const { client, f } = await refuse("/a.txt", () => {
+      gone = true;
+      return full();
+    });
+    f.intercept(async () => {
+      if (gone) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    await expect(
+      ops.uploadFile(client, PRIVATE, new Blob(["mine"]), "a.txt"),
+    ).rejects.toMatchObject({ status: 507 });
+  });
+
   it("is left alone when the answer was lost, since the contents may have arrived", async () => {
     const { client, writes } = await refuse("/a.txt", () => {
       throw new TypeError("Failed to fetch");
