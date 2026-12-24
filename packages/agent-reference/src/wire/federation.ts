@@ -14,11 +14,16 @@ const jwk = z.strictObject({
   kid: z.string().optional(),
   alg: z.literal("EdDSA").optional(),
   use: z.literal("sig").optional(),
+  /** The key's window in seconds (ID-4): start inclusive, end exclusive. */
+  nbf: z.number().int().nonnegative().optional(),
+  exp: z.number().int().positive().optional(),
 });
 const metadata = z.strictObject({
   answerable: z.strictObject({
     claim_types: z.array(z.string()).max(64),
     purposes: z.array(z.string()).max(64),
+    /** The issuer's registration status for the subject (TF-5). Absent means it states none. */
+    status: z.enum(["authorized", "suspended", "withdrawn"]).optional(),
   }),
 });
 const policy = z.strictObject({
@@ -37,13 +42,27 @@ export const entityStatementSchema = z.strictObject({
   metadata,
   metadata_policy: policy.optional(),
 });
+
+/** A key from an entity statement, with the window its issuer stated for it (in seconds). */
+export interface FederationKey extends PublicKeyRecord {
+  readonly nbf?: number;
+  readonly exp?: number;
+}
+
+export function federationKeyCurrent({ nbf, exp }: FederationKey, at: string): boolean {
+  const now = Date.parse(at) / 1000;
+  return (
+    Number.isFinite(now) && !(nbf !== undefined && now < nbf) && !(exp !== undefined && now >= exp)
+  );
+}
+
 export async function admitEntityStatement(
   jwt: string,
-  keys: readonly PublicKeyRecord[],
+  keys: readonly FederationKey[],
   at: string,
-): Promise<{ node: SuiteValuesNode; keys: readonly PublicKeyRecord[]; kid: string } | undefined> {
+): Promise<{ node: SuiteValuesNode; keys: readonly FederationKey[]; kid: string } | undefined> {
   const verified = await verifyCompact(jwt, {
-    resolve: (kid) => keys.find((k) => k.kid === kid),
+    resolve: (kid) => keys.find((k) => k.kid === kid && federationKeyCurrent(k, at)),
     typ: "entity-statement+jwt",
     allowedAlgs: ["EdDSA"],
     limits: DEFAULT_LIMITS,
@@ -55,13 +74,19 @@ export async function admitEntityStatement(
     value = parsed.data;
   if (!Number.isFinite(now) || value.iat > now || value.exp <= now || value.exp <= value.iat)
     return undefined;
-  const admitted: PublicKeyRecord[] = [];
+  const admitted: FederationKey[] = [];
   for (const key of value.jwks.keys) {
     const publicJwk: JWK = { kty: key.kty, crv: key.crv, x: key.x };
     const thumb = await calculateJwkThumbprint(publicJwk, "sha256");
     if (key.kid && key.kid !== thumb) return undefined;
     if (admitted.some((k) => k.kid === thumb)) return undefined;
-    admitted.push({ kid: thumb, alg: "EdDSA", publicJwk });
+    admitted.push({
+      kid: thumb,
+      alg: "EdDSA",
+      publicJwk,
+      ...(key.nbf === undefined ? {} : { nbf: key.nbf }),
+      ...(key.exp === undefined ? {} : { exp: key.exp }),
+    });
   }
   return { node: SuiteValuesNode.fromSignedPayload(value), keys: admitted, kid: verified.kid };
 }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
+import type { JsonObject } from "../src/core/types.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
@@ -203,4 +204,142 @@ it.each([
     reason: "source-not-authoritative",
   });
   expect(recipient("urn:unlisted").outcome).toBe("no-route");
+});
+
+/** A four-statement chain whose payloads a test can change before each issuer signs them. */
+async function editableChain(edit: (payloads: JsonObject[]) => void) {
+  const names = ["root", "superior", "lender", "actor"];
+  const [root, superior, lender, actor] = await Promise.all(
+    names.map(async (name) => testKey(`federation/edit/${name}`)),
+  );
+  const at = "2026-11-13T09:00:00.000Z";
+  const input = {
+    anchor: { id: "https://federation.example/authority", key: root! },
+    superior: { id: "https://federation.example/superior", key: superior! },
+    subject: { id: "https://lender.example/", key: lender!, actorKey: actor! },
+    purpose: "urn:purpose:residential",
+    claimTypes: ["mortgage.product"],
+    at,
+  };
+  const evidence = await presentFederation(input);
+  const payloads = evidence.map(({ value }) => decodeCompactPayload(value) as JsonObject);
+  edit(payloads);
+  const signers = [root!, root!, superior!, lender!];
+  const signed = await Promise.all(
+    evidence.map(async (item, i) => ({
+      ...item,
+      value: await signCompact(signers[i]!, "entity-statement+jwt", payloads[i]!),
+    })),
+  );
+  const policy = {
+    anchor: input.anchor.id,
+    keys: [root!],
+    subject: input.subject.id,
+    purpose: input.purpose,
+    claimTypes: input.claimTypes,
+    expectedSubjectKey: actor!.kid,
+  };
+  return {
+    at,
+    policy,
+    signed,
+    actor: actor!,
+    check: (when = at) => verifyFederationChain(signed, policy, when),
+  };
+}
+const seconds = (at: string) => Date.parse(at) / 1000;
+/** Set members on one key of a statement's key set. */
+const windowKey = (
+  payload: JsonObject | undefined,
+  index: number,
+  window: { nbf?: number; exp?: number },
+) => Object.assign((payload!.jwks as { keys: JsonObject[] }).keys[index]!, window);
+const setStatus = (payload: JsonObject | undefined, status: string) =>
+  Object.assign((payload!.metadata as { answerable: JsonObject }).answerable, { status });
+
+it("ID-4: keeps the window a register states for the subject's key", async () => {
+  const from = "2026-11-13T08:00:00.000Z";
+  const until = "2026-11-13T10:00:00.000Z";
+  const f = await editableChain((payloads) => {
+    windowKey(payloads[2], 1, { nbf: seconds(from), exp: seconds(until) });
+  });
+  expect(await f.check()).toMatchObject({
+    ok: true,
+    expires: seconds(until),
+    key: { kid: f.actor.kid, validFrom: from, validUntil: until },
+  });
+  // Start inclusive, end exclusive.
+  expect((await f.check(from)).ok).toBe(false); // The statements themselves start later.
+  expect((await f.check("2026-11-13T09:59:59.000Z")).ok).toBe(true);
+  expect(await f.check(until)).toMatchObject({ ok: false, reason: "lookup-failed" });
+});
+
+it("ID-4: a subject cannot widen its key's window, and may narrow it", async () => {
+  const later = "2026-11-13T11:00:00.000Z";
+  const sooner = "2026-11-13T09:30:00.000Z";
+  const wide = await editableChain((payloads) => {
+    windowKey(payloads[2], 1, { exp: seconds(sooner) });
+    windowKey(payloads[3], 1, { exp: seconds(later) });
+  });
+  expect(await wide.check()).toMatchObject({ ok: true, key: { validUntil: sooner } });
+  const narrow = await editableChain((payloads) => {
+    windowKey(payloads[2], 1, { exp: seconds(later) });
+    windowKey(payloads[3], 1, { exp: seconds(sooner) });
+  });
+  expect(await narrow.check()).toMatchObject({ ok: true, key: { validUntil: sooner } });
+});
+
+it("ID-4: refuses a statement signed with a key outside the window its superior stated", async () => {
+  for (const window of [
+    { exp: seconds("2026-11-13T09:00:00.000Z") },
+    { nbf: seconds("2026-11-13T09:00:01.000Z") },
+  ]) {
+    const f = await editableChain((payloads) => windowKey(payloads[1], 0, window));
+    expect(await f.check()).toMatchObject({ ok: false, reason: "lookup-failed" });
+  }
+});
+
+it.each([
+  "suspended",
+  "withdrawn",
+])("TF-5: refuses a chain whose register answer is signed as %s", async (status) => {
+  for (const index of [1, 2]) {
+    const f = await editableChain((payloads) => setStatus(payloads[index], status));
+    expect(await f.check(), `statement ${index}`).toMatchObject({
+      ok: false,
+      reason: "status-withdrawn",
+    });
+    const resolver = new PresentedFederationResolver(
+      { principal: "Sam", trust: TrustStore.empty("urn:sam"), name: String },
+      f.policy,
+    );
+    expect(await resolver.present(f.signed, f.at)).toMatchObject({ reason: "status-withdrawn" });
+    expect(
+      resolver.resolveRecipient({
+        party: f.policy.subject,
+        task: "urn:mortgage",
+        taskLabel: "a mortgage",
+        at: f.at,
+      }).outcome,
+    ).toBe("not-accepted");
+  }
+});
+
+it("TF-5: accepts an explicit authorised status and refuses one it does not know", async () => {
+  const state = (status: string) => editableChain((payloads) => setStatus(payloads[2], status));
+  const accepted = await (await state("authorized")).check();
+  expect(accepted).toMatchObject({ ok: true });
+  // TF-6: what each issuer answered, and how fresh that answer is.
+  expect(accepted.answers).toHaveLength(4);
+  expect(accepted.answers[2]).toEqual({
+    issuer: "https://federation.example/superior",
+    subject: "https://lender.example/",
+    issuedAt: seconds("2026-11-13T09:00:00.000Z"),
+    expires: seconds("2026-11-14T09:00:00.000Z"),
+    status: "authorized",
+  });
+  expect(await (await state("probably-fine")).check()).toMatchObject({
+    ok: false,
+    reason: "lookup-failed",
+  });
 });
