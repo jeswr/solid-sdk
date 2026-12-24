@@ -457,6 +457,15 @@ async function run() {
   });
   await step("Delivering a link never cancels a page's secure-store reads", async () => {
     report.pausedReads = [];
+    // Real records, so that each read also decrypts.
+    await cdp.evaluate(`(async () => {
+      for (const index of [0, 1, 2, 3]) {
+        const key = "p4-e2e:early-" + index;
+        const store = (method, options) => window.Capacitor.nativePromise("SuiteSecureStore", method, options);
+        const { version } = await store("get", { key });
+        await store("set", { key, value: "x".repeat(2048), userPresence: false, version });
+      }
+    })()`);
     for (let round = 0; round < 3; round++) {
       const query = `?paused=${round}`;
       await cdp.evaluate(`location.assign("/early-read.html${query}"); true`);
