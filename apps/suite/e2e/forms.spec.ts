@@ -389,7 +389,9 @@ test("hand on the link or its QR code, and find the new answers in a chart and i
     .or(page.getByRole("link", { name: /^Notifications/ }))
     .filter({ visible: true })
     .click();
-  await expect(page.getByText("2 new answers to “Harvest supper”")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Open 2 new answers to “Harvest supper”", exact: true }),
+  ).toBeVisible();
   if (page.url().includes("/notifications")) await list(page);
   else await page.keyboard.press("Escape");
   await card.getByRole("link", { name: /^2 answers to Harvest supper/ }).click();
