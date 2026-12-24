@@ -696,3 +696,29 @@ it("opens File version history, previews independently and restores through the 
   expect(load).toHaveBeenCalled();
   await editor.unmount();
 });
+
+// The header said "Saved to your pod" while a cell held text that leaving would have lost.
+it("doesn't say saved while a cell holds text that isn't in the workbook yet", async () => {
+  const { book } = await setup();
+  let typing = (_: boolean) => {};
+  mocks.mount.mockImplementation(async (_host, options) => ({
+    ...fakeEngine(options.snapshot),
+    onTyping: (listener) => {
+      typing = listener;
+      return () => {};
+    },
+  }));
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  try {
+    await act(async () => {
+      await vi.waitFor(() => expect(editor.host.textContent).toContain("Saved to your pod"));
+    });
+    await act(() => typing(true));
+    expect(editor.host.textContent).toContain("Not saved yet");
+    expect(editor.host.textContent).not.toContain("Saved to your pod");
+    await act(() => typing(false));
+    expect(editor.host.textContent).toContain("Saved to your pod");
+  } finally {
+    await editor.unmount();
+  }
+});

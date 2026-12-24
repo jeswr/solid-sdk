@@ -375,6 +375,13 @@ export interface SheetEngine {
   /** Whether the person is typing in a cell or the formula bar right now. */
   isEditing?(): boolean;
   /**
+   * Put what is being typed into the workbook, and tell `onChange` listeners, before returning.
+   * True when there was something typed.
+   */
+  commitEdit?(): boolean;
+  /** Told when a cell starts or stops holding text that is not in the workbook yet. */
+  onTyping?(listener: (typing: boolean) => void): () => void;
+  /**
    * Show a workbook merged with someone else's save, keeping the sheet, selection and scroll
    * position. The cells already match the edit log. Does not fire `onChange`.
    */

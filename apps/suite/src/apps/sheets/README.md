@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 Sheets uses `WorkbookService` for pod storage and a lazy Univer 1.2.0 adapter for the editor.
 The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/RDF
@@ -15,6 +16,12 @@ also in a menu. `components/sheet-data-menus.tsx` lists the entries and
 closed and focus is back in the grid, so the command sees the person's selection. Charts and
 comments open in one side panel each, never both; on a phone the panel covers the grid.
 `lib/engine/theme.ts` gives Univer the suite's colours.
+
+Univer holds what is typed in a cell until Enter or a press on another cell.
+`hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
+focus lands outside the grid, and when the tab is hidden or the editor closes. A reload or
+closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
+saved yet" while a cell holds such text.
 
 The Data menu sorts the selected range or whole sheet A–Z / Z–A by a column, with
 an optional header row. It also creates/removes a range filter and clears its criteria.

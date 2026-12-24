@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import { SHEET_PALETTE } from "@jeswr/solid-sheets";
 import {
@@ -12,7 +13,11 @@ import {
 } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
-import { ILayoutService, UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import {
+  IEditorBridgeService,
+  ILayoutService,
+  UniverSheetsCorePreset,
+} from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
 import { UniverSheetsDataValidationPreset } from "@univerjs/preset-sheets-data-validation";
 import UniverPresetSheetsDataValidationEnUS from "@univerjs/preset-sheets-data-validation/locales/en-US";
@@ -126,6 +131,12 @@ const NAVIGATION_COMMANDS = new Set([
   "sheet.command.scroll-view",
   "sheet.command.scroll-view-reset",
 ]);
+
+/** How long the engine's formula editor goes on working after it was closed. */
+const SETTLE_MS = 400;
+/** Opens and closes the cell editor, which the formula bar writes to as well. */
+const SHOW_EDITOR = "sheet.operation.set-cell-edit-visible";
+const TYPED = "doc.mutation.rich-text-editing";
 
 /** The corner of a cell with an open comment. */
 const COMMENT_MARK = { size: 8, color: SHEET_PALETTE.primary[500] };
@@ -360,21 +371,56 @@ export const mountUniver: MountEngine = async (container, options) => {
   // edit was: background formula results belong to the edit that caused them.
   let changedHere = false;
   let editedHere = true;
+  const announce = () => {
+    if (disposed || !queued) return;
+    queued = false;
+    const origin = changedHere ? "here" : "elsewhere";
+    changedHere = false;
+    for (const listener of listeners) listener(origin);
+    for (const listener of valueListeners) listener();
+  };
   const notify = (here = true) => {
     changedHere ||= here;
     if (disposed || queued) return;
     queued = true;
     const current = generation;
     queueMicrotask(() => {
-      if (disposed || current !== generation) return;
-      queued = false;
-      const origin = changedHere ? "here" : "elsewhere";
-      changedHere = false;
-      for (const listener of listeners) listener(origin);
-      for (const listener of valueListeners) listener();
+      if (current === generation) announce();
     });
   };
+  // Text being typed is not in the workbook until the editor closes. `typed` is whether there is
+  // any: an editor that was only opened holds nothing to lose.
+  let editing = false;
+  let typed = false;
+  let settled: ReturnType<typeof setTimeout> | undefined;
+  const typingListeners = new Set<(typing: boolean) => void>();
+  const setTyped = (value: boolean) => {
+    if (value === typed) return;
+    typed = value;
+    for (const listener of typingListeners) listener(value);
+  };
   const commands = injector.get(ICommandService);
+  /**
+   * Put what is being typed into the workbook and tell the listeners, all before returning. The
+   * engine writes at once only while the edited cell's sheet is the one on screen; a formula may
+   * have gone to another sheet to point at its cells.
+   */
+  const commitEdit = () => {
+    if (disposed || !editing) return false;
+    const pending = typed;
+    clearTimeout(settled);
+    settled = setTimeout(() => {
+      settled = undefined;
+    }, SETTLE_MS);
+    const bridge = injector.get(IEditorBridgeService);
+    const sheetId = bridge.getEditLocation()?.sheetId;
+    if (sheetId && sheetId !== workbook.getActiveSheet().getSheetId())
+      workbook.setActiveSheet(sheetId);
+    bridge.disableForceKeepVisible();
+    commands.syncExecuteCommand(SHOW_EDITOR, { unitId: workbook.getId(), visible: false });
+    announce();
+    return pending;
+  };
   const positionOf = (sheetId: string): Axes | undefined => {
     const state = options.collaboration && sheetStates(options.collaboration.doc).get(sheetId);
     return state ? axes(state) : undefined;
@@ -568,6 +614,11 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (!disposed && !loading) for (const listener of valueListeners) listener();
   });
   const subscription = univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
+    if (event.id === SHOW_EDITOR) {
+      editing = (event.params as { visible: boolean }).visible;
+      // Backspace opens the editor on an emptied cell.
+      setTyped(editing && !readOnly && injector.get(IEditorBridgeService).getEditorDirty());
+    } else if (event.id === TYPED && editing && !readOnly) setTyped(true);
     if (
       readOnly &&
       !loading &&
@@ -687,6 +738,8 @@ export const mountUniver: MountEngine = async (container, options) => {
     editedSinceLoad = false;
     ++generation;
     queued = false;
+    editing = false;
+    setTyped(false);
     try {
       univerAPI.disposeUnit(workbook.getId());
       workbook = univerAPI.createWorkbook(sanitizeWorkbookLinks(data) as Partial<IWorkbookData>);
@@ -870,6 +923,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       return () => valueListeners.delete(listener);
     },
     setCommentsLoading(value) {
+      // The lock would refuse the edit when it is committed.
+      if (value) commitEdit();
       commentsLoading = value;
       setEditable();
     },
@@ -938,6 +993,11 @@ export const mountUniver: MountEngine = async (container, options) => {
       load(data, true, revision);
     },
     isEditing: () => workbook.isCellEditing(),
+    commitEdit,
+    onTyping(listener) {
+      typingListeners.add(listener);
+      return () => typingListeners.delete(listener);
+    },
     adopt(data, revision) {
       const id = workbook.getActiveSheet().getSheetId();
       const range = workbook.getActiveSheet().getActiveRange()?.getA1Notation();
@@ -1107,6 +1167,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     setReadOnly(value, collaborationReadOnly = value) {
       const previous = readOnly;
+      if (value) commitEdit();
       const data = snapshot();
       readOnly = value;
       if (options.collaboration) options.collaboration.readOnly = collaborationReadOnly;
@@ -1133,7 +1194,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       structures.clear();
       listeners.clear();
       valueListeners.clear();
-      univer.dispose();
+      typingListeners.clear();
+      // The formula editor's timers throw when they find the engine gone.
+      if (settled) setTimeout(() => univer.dispose(), SETTLE_MS);
+      else univer.dispose();
     },
   };
 };
