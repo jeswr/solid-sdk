@@ -139,6 +139,7 @@ beforeEach(() => {
       ...changes,
       labels: [...(changes.labels ?? note.labels)],
       reminder: changes.reminder === null ? undefined : (changes.reminder ?? note.reminder),
+      repeat: changes.repeat ?? undefined,
       etag: '"v2"',
     };
     mocks.context.notes = mocks.context.notes.map((item: StoredNote) =>

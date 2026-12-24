@@ -454,7 +454,7 @@ function Scheduler({
   account?: string;
   open: (note: StoredNote) => void;
 }) {
-  useNoteReminders(account, notes, open, mocks.context.store as NotesStore);
+  useNoteReminders(account, notes, open, mocks.context.store as NotesStore, vi.fn());
   return null;
 }
 

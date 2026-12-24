@@ -37,6 +37,8 @@ type Create = (
 
 /** First wait before sending a capture again whose create got no answer while online. */
 export const CAPTURE_RETRY_MS = 2_000;
+/** Wait before the lists are read a second time when the first failed although online. */
+const RELOAD_MS = 1_000;
 export const CAPTURE_RETRY_MAX_MS = 60_000;
 const DRAIN_LOCK = "suite.notes.capture-drain";
 
@@ -133,11 +135,20 @@ export function useNotesOffline(options: {
     views.active.fromDevice || views.archived.fromDevice || views.trashed.fromDevice
       ? snapshot?.savedAt
       : undefined;
-  // Leaving the device copy as soon as the pod is reachable again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a reconnect triggers this refresh
+  // Leaving the device copy as soon as the pod is reachable again. A read that began without a
+  // connection can fail just after it is back, so one that fails online is tried once more.
+  const loaded = !failed && active.data !== undefined;
+  const waiting = fromDevice !== undefined;
+  const tries = useRef(0);
   useEffect(() => {
-    if (online && fromDevice) void refresh();
-  }, [online]);
+    if (!online || loaded) tries.current = 0;
+  }, [online, loaded]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a reconnect or a failure starts this
+  useEffect(() => {
+    if (!online || !waiting || tries.current > 1) return;
+    const timer = setTimeout(() => void refresh(), tries.current++ ? RELOAD_MS : 0);
+    return () => clearTimeout(timer);
+  }, [online, waiting]);
 
   const [queued, setQueued] = useState<QueuedCapture[]>(() =>
     storage ? listQueuedCaptures(storage, session.webId) : [],
