@@ -5,6 +5,7 @@ import {
   addDays,
   addMonths,
   type Calendar,
+  clockText,
   daySpan,
   daysBetween,
   endOfMonth,
@@ -531,7 +532,10 @@ function atTime(text: string, today: string, found: PeriodReading): PeriodReadin
   const label = found.period?.label ?? `today, ${longDay(today, today)}`;
   const early = /^(?:before|by|until|till)$/u.test(word);
   const late = /^(?:after|from|since)$/u.test(word);
-  const said = until === undefined ? clock(at) : `${clock(at)} to ${clock(until % (24 * 60))}`;
+  const said =
+    until === undefined
+      ? clockText(clock(at))
+      : `${clockText(clock(at))} to ${clockText(clock(until % (24 * 60)))}`;
   return {
     period: {
       from: day,

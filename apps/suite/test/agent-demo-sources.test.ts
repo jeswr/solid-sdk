@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEMO_READING_MS, demoSources } from "../src/apps/agent/lib/demo-sources";
+import { fillDemoHealth } from "../src/apps/ask/lib/demo-health";
 import { readPodItems } from "../src/apps/ask/lib/pod-items";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/ask/lib/pod-items", () => ({ readPodItems: vi.fn() }));
 const ROOT = "https://alice.demo.pod/";
+vi.mock("../src/apps/ask/lib/demo-health", () => ({ fillDemoHealth: vi.fn(async () => {}) }));
 const read = vi.mocked(readPodItems);
+const fill = vi.mocked(fillDemoHealth);
 const listeners = new Set<(url: string) => void>();
 const session = () =>
   ({
@@ -26,6 +29,7 @@ beforeEach(() => {
     limited: false,
     inboxUnidentified: false,
   }));
+  fill.mockClear();
   listeners.clear();
 });
 afterEach(() => vi.useRealTimers());
@@ -48,6 +52,18 @@ it("reads the pod once until something other than the agent's own records change
   stale?.(`${ROOT}calendar/two.ttl`);
   await demoSources.items(s);
   expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("fills Health first, and doesn't take its files for a change to the pod", async () => {
+  fill.mockImplementationOnce(async () => change(`${ROOT}health/observations/one.ttl`));
+  const s = session();
+  await demoSources.items(s);
+  await demoSources.items(s);
+  expect(fill).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(1);
+  change(`${ROOT}health/observations/two.ttl`);
+  await demoSources.items(s);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("does not keep a reading that failed", async () => {

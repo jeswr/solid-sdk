@@ -2,7 +2,7 @@
 /** What the journal says about how the days were. */
 import { longDay } from "../calendar.js";
 import { type Entry, fact } from "../corpus.js";
-import { amountOf, clean, listed, quote, result, titleOf } from "../phrases.js";
+import { amountOf, clean, listed, quote, result, timesText, titleOf } from "../phrases.js";
 import { stem, stemmed } from "../words.js";
 import { type Answerer, about, during, inPeriod } from "./common.js";
 
@@ -84,10 +84,7 @@ export const mood: Answerer = ({ corpus, reading, claims }) => {
   for (const { value } of found) counts.set(value, (counts.get(value) ?? 0) + 1);
   const tally = [...counts]
     .sort((a, b) => b[1] - a[1])
-    .map(
-      ([value, count]) =>
-        `${quote(value)} ${count === 1 ? "once" : count === 2 ? "twice" : amountOf(count, "time")}`,
-    );
+    .map(([value, count]) => `${quote(value)} ${timesText(count)}`);
   return result(
     "list",
     `Your journal says ${listed(tally, 6)}${period ? ` ${period.label}` : ""}. The latest: ${quote(first.value)}, for ${line(first)}.`,

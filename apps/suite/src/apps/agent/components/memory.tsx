@@ -11,6 +11,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { useLeftUnsaved } from "../../../shell/unsaved/use-left-unsaved";
 import { ConflictError } from "../lib/client";
 import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { memoryCategoryLabel } from "../lib/mandate-rules";
@@ -138,6 +139,7 @@ export function MemoryScreen() {
     ),
     client.paths.memory,
   );
+  const leftUnsaved = useLeftUnsaved(session);
   const work = useApprovalWork();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -186,6 +188,11 @@ export function MemoryScreen() {
                 ? "It changed while you were looking at it. Check it and try again."
                 : failure,
             );
+            leftUnsaved({
+              app: "Agent",
+              what: "agent's memory",
+              detail: "Open Memory in Agent and tell it again.",
+            });
           },
         )
         .finally(() => {
@@ -238,6 +245,12 @@ export function MemoryScreen() {
             ? "Couldn't make your agent forget it. Try again."
             : "Couldn't delete it. Try again.",
       );
+      leftUnsaved({
+        app: "Agent",
+        act: "delete",
+        what: "agent's memory",
+        detail: "Your agent may still use it. Open Memory in Agent to try again.",
+      });
     } finally {
       setBusy(false);
       query.reload();

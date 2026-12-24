@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Items written out as passages, for the optional answer model. */
 import type { Passage, PodItem } from "@jeswr/pod-ask";
-import { type Clock, shortWhen } from "./source-line";
+import { type Clock, latestReading, shortWhen } from "./source-line";
 
 /** What an item says, one labelled line for each thing it holds. */
 export function passageOf(item: PodItem, clock: Clock): Passage {
@@ -17,6 +17,7 @@ export function passageOf(item: PodItem, clock: Clock): Passage {
     item.amount && `Amount: ${item.amount.value} ${item.amount.currency}`,
     item.group && `In: ${item.group}`,
     ...(item.facts ?? []).map(({ label, value }) => `${label}: ${value}`),
+    item.readings && `Latest: ${latestReading(item, clock).join(", ")}`,
     item.text,
   ];
   return {
