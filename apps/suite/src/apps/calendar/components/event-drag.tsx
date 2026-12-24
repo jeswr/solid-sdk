@@ -1,17 +1,19 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
   type ButtonHTMLAttributes,
   createContext,
   type ReactNode,
+  type RefCallback,
   useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { type CalendarEvent, CalendarHttpError, type StoredItem } from "../lib/model";
+import { type CalendarEvent, CalendarHttpError, calendarIO, type StoredItem } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import {
   type DragGesture,
@@ -23,6 +25,7 @@ import {
   sameTiming,
 } from "../state/drag";
 import {
+  accountHolding,
   applySeriesPlan,
   editorRecurrence,
   occurrenceSource,
@@ -32,6 +35,7 @@ import {
   type SeriesReplacement,
 } from "../state/editing";
 import { SharedSaveError } from "../state/shared";
+import { undoChange } from "../state/undo-change";
 import { isReadOnly, type Occurrence } from "../state/view";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
@@ -55,6 +59,7 @@ export interface ActiveDrag {
   settling?: "scope" | "saving";
 }
 export type DragSourceProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref: RefCallback<HTMLButtonElement>;
   "data-draggable": "";
   "data-dragging"?: DragKind | undefined;
 };
@@ -70,6 +75,8 @@ interface Gesture {
   kind: DragKind;
   started: boolean;
 }
+/** A finger held this long on an event picks it up; one that moves sooner scrolls. */
+const HOLD = 450;
 interface Pending {
   occurrence: Occurrence;
   next: CalendarEvent;
@@ -92,11 +99,11 @@ export function useEventDrag() {
 }
 
 /**
- * Pointer drag-and-drop for event chips. Pointer-only by design: the keyboard alternative is
+ * Drag-and-drop for event chips, with a finger once it has rested on one. The keyboard alternative is
  * the Edit dialog (WCAG 2.5.7). Saves go through the editor's series planning and mutations.
  */
 export function CalendarDragProvider({ children }: { children: ReactNode }) {
-  const { known, session, writes } = useCalendarState();
+  const { known, session, writes, reload } = useCalendarState();
   const mutations = useEventMutations();
   const [active, setActiveState] = useState<ActiveDrag>();
   const [pending, setPending] = useState<Pending>();
@@ -106,6 +113,16 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
   const activeRef = useRef<ActiveDrag | undefined>(undefined);
   const gesture = useRef<Gesture | undefined>(undefined);
   const suppressClick = useRef(false);
+  const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(hold.current), []);
+  // While a finger carries an event the page stays still; any other touch scrolls as usual.
+  const [still] = useState<RefCallback<HTMLButtonElement>>(() => (element) => {
+    const block = (event: TouchEvent) => {
+      if (gesture.current?.started && event.cancelable) event.preventDefault();
+    };
+    element?.addEventListener("touchmove", block, { passive: false });
+    return () => element?.removeEventListener("touchmove", block);
+  });
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const setActive = useCallback(
     (update: (current: ActiveDrag | undefined) => ActiveDrag | undefined) => {
@@ -176,14 +193,48 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
       };
       const plan = planSeriesEdit(source.data, occurrence.data.start, edited, mode, zone);
       setAnnouncement(dropAnnouncement(occurrence.data.name, next, kind, zone));
+      let createdUrl: string | undefined;
       await applySeriesPlan({
         plan,
         source,
         mode,
         target: occurrence.calendar,
-        mutations,
+        mutations: {
+          ...mutations,
+          create: (url, ...rest) => {
+            createdUrl = url;
+            return mutations.create(url, ...rest);
+          },
+          ...(mutations.compound && {
+            compound: (create, ...rest) => {
+              createdUrl = create.url;
+              return mutations.compound(create, ...rest);
+            },
+          }),
+        },
         replacement,
       });
+      const { fetch, storageUrl } = accountHolding(session, known, source.url);
+      const undo = undoChange({
+        mutations,
+        load: (url) => calendarIO(fetch, storageUrl).loadEvent(url),
+        source,
+        plan,
+        createdUrl,
+      });
+      if (undo)
+        toast(`${kind === "move" ? "Moved" : "Changed the end of"} '${occurrence.data.name}'`, {
+          // One at a time: Undo is for the last change.
+          id: "calendar-moved",
+          duration: 10_000,
+          action: {
+            label: "Undo",
+            onClick: () =>
+              void undo().then(reload, () =>
+                toast.error("Couldn't undo this. The event may have changed since."),
+              ),
+          },
+        });
     } catch (failure) {
       let message: string | undefined;
       if (replacement.current) {
@@ -228,6 +279,7 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
   }
   function cancel(pointerId: number) {
     if (gesture.current?.pointerId !== pointerId) return;
+    clearTimeout(hold.current);
     gesture.current = undefined;
     setActive(() => undefined);
   }
@@ -240,14 +292,13 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
     // for looking at: moving one would not last.
     if (isReadOnly(occurrence.calendar)) return undefined;
     return {
+      ref: still,
       "data-draggable": "",
       "data-dragging":
         active && !active.settling && active.occurrence.id === occurrence.id
           ? active.kind
           : undefined,
       onPointerDown: (event) => {
-        // Mouse and pen only: touch swipes on chips keep scrolling; a tap still opens details.
-        if (event.pointerType === "touch") return;
         if (event.button !== 0 || !event.isPrimary || gesture.current || pending) return;
         const kind: DragKind =
           surface === "time" && (event.target as Element).closest(".cal-resize-handle")
@@ -266,6 +317,21 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
           started: false,
         };
         suppressClick.current = false;
+        // A swipe across an event scrolls and a tap opens it: a finger has to rest on it first.
+        if (event.pointerType === "touch") {
+          const { currentTarget, pointerId } = event;
+          clearTimeout(hold.current);
+          hold.current = setTimeout(() => {
+            const current = gesture.current;
+            if (current?.pointerId !== pointerId) return;
+            current.started = true;
+            suppressClick.current = true;
+            currentTarget.setPointerCapture(pointerId);
+            navigator.vibrate?.(10);
+            setActive(() => ({ occurrence, surface, kind, preview: occurrence.data }));
+          }, HOLD);
+          return;
+        }
         event.currentTarget.setPointerCapture(event.pointerId);
       },
       onPointerMove: (event) => {
@@ -280,6 +346,11 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
             )
           )
             return;
+          if (current.pointerType === "touch") {
+            // Moved before it was picked up: this is a swipe.
+            cancel(event.pointerId);
+            return;
+          }
           current.started = true;
           suppressClick.current = true;
         }
@@ -302,8 +373,13 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
       onPointerUp: (event) => {
         const current = gesture.current;
         if (current?.pointerId !== event.pointerId) return;
+        clearTimeout(hold.current);
         gesture.current = undefined;
         if (current.started) drop(current);
+      },
+      // Holding a finger down asks some browsers for a menu.
+      onContextMenu: (event) => {
+        if (gesture.current?.pointerType === "touch") event.preventDefault();
       },
       onPointerCancel: (event) => cancel(event.pointerId),
       onLostPointerCapture: (event) => cancel(event.pointerId),

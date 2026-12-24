@@ -6,6 +6,7 @@ import {
   Calendar,
   Checkbox,
   IconButton,
+  Input,
   LoadingSkeleton,
   Popover,
   PopoverContent,
@@ -74,6 +75,7 @@ import { EventDetails } from "./event-details";
 import { CalendarEditingProvider } from "./event-editor";
 import { CalendarDialog } from "./manage-calendar";
 import { SharedCalendars, SharedCalendarsConsent } from "./shared-calendars";
+import { CalendarShortcutHelp } from "./shortcut-help";
 import { ShowTasksSetting } from "./task-chips";
 
 export function useCalendarNavigation() {
@@ -102,6 +104,30 @@ export function useCalendarNavigation() {
     [router, view, setPrefs, open],
   );
   return { date, view, navigate, weekStart: prefs.weekStart };
+}
+/** Any day, typed: the small month only steps from one month to the next. */
+function JumpToDate({ date, jump }: { date: string; jump: (day: string) => void }) {
+  const [value, setValue] = useState(date);
+  const valid = /^[12]\d{3}-\d{2}-\d{2}$/.test(value);
+  return (
+    <form
+      className="cal-jump"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) jump(value);
+      }}
+    >
+      <Input
+        type="date"
+        aria-label="Go to date"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <Button type="submit" size="sm" variant="outline" disabled={!valid}>
+        Go
+      </Button>
+    </form>
+  );
 }
 function CreateCalendar() {
   const { create } = useCalendarState();
@@ -327,6 +353,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
+      <CalendarShortcutHelp />
       {search && <h1 className="cal-page-title">Search events</h1>}
       {!bare && (
         <div
@@ -360,7 +387,14 @@ function CalendarChrome({ children }: { children: ReactNode }) {
                   <CalendarDays size={20} aria-hidden="true" />
                 </IconButton>
               </PopoverTrigger>
-              <PopoverContent className="cal-picker">
+              <PopoverContent className="cal-picker" aria-label="Choose date" role="dialog">
+                <JumpToDate
+                  date={date}
+                  jump={(day) => {
+                    navigate(day);
+                    setPicker(false);
+                  }}
+                />
                 <Calendar
                   mode="single"
                   selected={localDate(date)}

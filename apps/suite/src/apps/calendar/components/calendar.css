@@ -119,6 +119,16 @@
   width: min(308px, calc(100vw - 24px));
   padding: 8px;
 }
+.cal-jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 8px;
+}
+.cal-jump input {
+  flex: 1;
+  min-width: 0;
+}
 .cal-screen {
   min-height: 0;
 }
@@ -272,6 +282,10 @@
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.cal-chip-time {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .cal-month-chip .cal-event-time,
 .cal-month-bar .cal-event-time,
@@ -1076,8 +1090,9 @@
   }
 }
 /* AUTHORED-BY Claude Opus 5.5 */
-/* Mouse/pen drag-and-drop starts only on event chips; touch keeps native scrolling. */
+/* Drag-and-drop starts only on event chips; a finger scrolls unless it rests on one first. */
 .cal-event[data-draggable] {
+  -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
 }

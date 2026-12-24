@@ -80,6 +80,7 @@ export function EventButton({
   drag,
   resizable = false,
   note,
+  chip = false,
 }: {
   event: Occurrence;
   style?: CSSProperties;
@@ -94,6 +95,8 @@ export function EventButton({
   resizable?: boolean;
   /** Said after the time, such as how a series in search results repeats. */
   note?: string | undefined;
+  /** One line in the month: when it starts, then what it is. */
+  chip?: boolean;
 }) {
   const { openEvent } = useCalendarState();
   return (
@@ -112,6 +115,7 @@ export function EventButton({
       onClick={(e) => openEvent(event, e.currentTarget, day?.())}
     >
       <span className="cal-event-title">
+        {chip && <span className="cal-chip-time">{eventTime(event.data).split("–")[0]} </span>}
         {event.data.name}
         {compact && `, ${eventTime(event.data).split("–")[0]}`}
       </span>
@@ -497,6 +501,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
                             key={event.id}
                             event={event}
                             className="cal-month-chip"
+                            chip
                             tabIndex={focused === cell.date ? 0 : -1}
                             drag={drag?.source(event, "month", monthOrigin(cell.date))}
                           />

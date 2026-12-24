@@ -64,6 +64,7 @@ import {
   type CalendarView,
   type Occurrence,
   PALETTE,
+  preferencesKey,
   rangeKey,
   warmWindow,
 } from "../src/apps/calendar/state/view";
@@ -658,6 +659,163 @@ it("does not ask to discard an untouched editor whose calendar was picked for it
   await pressIn(editor, "Cancel");
   expect(document.body.textContent).not.toContain("Discard changes?");
   expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
+});
+async function calendarContext() {
+  const held = { context: undefined as unknown as ReturnType<typeof useCalendarState> };
+  function Probe() {
+    held.context = useCalendarState();
+    return null;
+  }
+  await mount(h(CalendarProvider, { children: h(Probe) }));
+  return held;
+}
+const titles = ({ calendars }: ReturnType<typeof useCalendarState>) =>
+  calendars.status === "ready" ? calendars.calendars.map(({ title }) => title) : [];
+it("makes a first calendar only once the calendars are known, and only where there is none", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    await gate.promise;
+    return original(input, init);
+  };
+  const held = await calendarContext();
+  await expect(held.context.createFirst()).rejects.toThrow("Your calendars are still loading");
+  gate.resolve();
+  await settle();
+  const before = titles(held.context);
+  await act(async () => {
+    expect((await held.context.createFirst()).title).toBe(before[0]);
+  });
+  expect(titles(held.context)).toEqual(before);
+});
+it("says why the first calendar can't be made where it might not stay private", async () => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    init?.method === "HEAD" ? new Response(null, { status: 403 }) : original(input, init);
+  const held = await calendarContext();
+  await settle();
+  await act(async () => {
+    await expect(held.context.createFirst()).rejects.toThrow("would stay private");
+  });
+  expect(titles(held.context)).toEqual([]);
+});
+it("renames and deletes a calendar, and keeps both as they were when the pod refuses", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  let refuse = true;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    refuse && (init?.method === "PUT" || init?.method === "DELETE")
+      ? new Response(null, { status: 500 })
+      : original(input, init);
+  const held = await calendarContext();
+  await settle();
+  const find = (title: string) => {
+    const { calendars } = held.context;
+    const found =
+      calendars.status === "ready" && calendars.calendars.find((one) => one.title === title);
+    if (!found) throw new Error(`No ${title}`);
+    return found;
+  };
+  const colour = PALETTE[2] as string;
+  await act(async () => {
+    await expect(held.context.editCalendar(find("Work"), "Office", colour)).rejects.toThrow(
+      "Couldn't save the calendar.",
+    );
+    await expect(held.context.deleteCalendar(find("Work"))).rejects.toThrow("couldn't be deleted");
+  });
+  await settle();
+  expect(titles(held.context)).toContain("Work");
+  refuse = false;
+  await act(() => held.context.editCalendar(find("Work"), "Office", colour));
+  await settle();
+  expect(find("Office").colour).toBe(colour);
+  const { url } = find("Office");
+  await act(() => held.context.setPrefs((prefs) => ({ ...prefs, hidden: [url] })));
+  await act(() => held.context.deleteCalendar(find("Office")));
+  await settle();
+  expect(titles(held.context)).not.toContain("Office");
+  // A calendar that is gone is not remembered as hidden.
+  expect(held.context.prefs.hidden).toEqual([]);
+  (account as { fetch: typeof fetch }).fetch = async (input, init) =>
+    init?.method === "GET" || !init?.method
+      ? new Response(null, { status: 500 })
+      : original(input, init);
+  await act(async () => {
+    await expect(held.context.deleteCalendar(find("Personal"))).rejects.toThrow(
+      "Couldn't delete the calendar. Check your connection and try again.",
+    );
+  });
+});
+it("does not delete a calendar while a change to one of its events is on its way", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  const gate = deferred<void>();
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "PUT") await gate.promise;
+    return original(input, init);
+  };
+  const held = await calendarContext();
+  await settle();
+  const { calendars } = held.context;
+  const work =
+    calendars.status === "ready" ? calendars.calendars.find((one) => one.title === "Work") : null;
+  if (!work) throw new Error("No Work");
+  let write: Promise<void> | undefined;
+  await act(() => {
+    write = held.context.mutate({
+      kind: "create",
+      url: `${work.container}new.ttl`,
+      data: { name: "New", start: new Date(NOW), inCalendar: `${work.url}#it` },
+    });
+  });
+  await act(async () => {
+    await expect(held.context.deleteCalendar(work)).rejects.toThrow("still being saved");
+  });
+  await act(async () => {
+    gate.resolve();
+    await write;
+  });
+});
+it("follows what another tab hides", async () => {
+  const held = await calendarContext();
+  await settle();
+  const key = preferencesKey(DEMO_WEBID);
+  const newValue = JSON.stringify({ hidden: [`${DEMO_ROOT}calendar/work.ttl`], view: "month" });
+  const view = held.context.prefs.view;
+  await act(() => {
+    window.dispatchEvent(new window.StorageEvent("storage", { key: "other", newValue: "{}" }));
+    window.dispatchEvent(new window.StorageEvent("storage", { key, newValue }));
+  });
+  expect(held.context.prefs.hidden).toEqual([`${DEMO_ROOT}calendar/work.ttl`]);
+  // Each tab keeps the view it is showing.
+  expect(held.context.prefs.view).toBe(view);
+});
+it("says Calendar isn't kept on this device when it opens offline with nothing saved", async () => {
+  const account = mocks.session as PodSession;
+  const original = account.fetch;
+  let down = true;
+  (account as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (down) throw new TypeError("Failed to fetch");
+    return original(input, init);
+  };
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  const mounted = await mount(screen());
+  await settle();
+  expect(mounted.host.textContent).toContain(
+    "You're offline. This page isn't saved on this device.",
+  );
+  expect(mounted.host.textContent).not.toContain("Check your connection");
+  down = false;
+  online.mockReturnValue(true);
+  await act(() => {
+    window.dispatchEvent(new window.Event("online"));
+  });
+  await settle();
+  expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(3);
+  online.mockRestore();
 });
 it("picks the first visible calendar, never a hidden one, and names why the list is empty (PR 616 F5, F6)", async () => {
   const account = mocks.session as PodSession;

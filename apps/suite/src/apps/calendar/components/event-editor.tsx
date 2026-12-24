@@ -341,6 +341,7 @@ function QuickCreate({
         className="cal-quick cal-form"
         aria-label="New event"
         role="dialog"
+        collisionPadding={12}
         style={{ maxHeight: `calc(100dvh - ${Math.min(rect.top, 20) + 24}px)` }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();

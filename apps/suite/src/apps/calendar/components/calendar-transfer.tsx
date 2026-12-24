@@ -254,7 +254,13 @@ export function CalendarImportButton() {
 }
 export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
   const transfer = useContext(Transfer);
-  const { session, editCalendar } = useCalendarState();
+  const { session, editCalendar, calendars, known, prefs, setPrefs } = useCalendarState();
+  const imported = calendars.status === "ready" ? calendars.imported : [];
+  const others = [...known, ...imported]
+    .map(({ url }) => url)
+    .filter((url) => url !== calendar.url);
+  const alone =
+    !prefs.hidden.includes(calendar.url) && others.every((url) => prefs.hidden.includes(url));
   const [dialog, setDialog] = useState<"edit" | "share" | "delete">();
   const close = () => setDialog(undefined);
   const menu = (
@@ -266,6 +272,13 @@ export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem onSelect={() => setDialog("edit")}>Name and colour…</DropdownMenuItem>
+        {others.length > 0 && (
+          <DropdownMenuItem
+            onSelect={() => setPrefs((current) => ({ ...current, hidden: alone ? [] : others }))}
+          >
+            {alone ? "Show all calendars" : "Show only this calendar"}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => setDialog("share")}>Share…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => transfer?.choose(calendar.url)}>Import…</DropdownMenuItem>
         <DropdownMenuItem

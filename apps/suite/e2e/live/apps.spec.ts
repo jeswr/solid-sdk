@@ -160,11 +160,8 @@ test("Calendar keeps an event", async ({ page }) => {
   await main(page).getByRole("link", { name: "New event", exact: true }).click();
   const popover = page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
-  await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
-  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
-  await create.getByLabel("Name", { exact: true }).fill("Garden");
-  await create.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("Garden");
+  // A new account has no calendar: the event's is made with it.
+  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("My calendar");
   await popover.getByRole("button", { name: "Save", exact: true }).click();
   await expect(main(page).getByText("Plant sale").first()).toBeVisible();
   await reload(page);
