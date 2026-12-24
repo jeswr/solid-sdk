@@ -36,7 +36,11 @@ export function ownWrites() {
         const own = last.get(key(record, field));
         if (own && own.at > at) continue;
         const held = current.get(field);
-        if (same(held, value)) continue;
+        if (same(held, value)) {
+          // As good as saved now: an older change tried again later must not undo it.
+          last.set(key(record, field), { at, value });
+          continue;
+        }
         if (!same(held, own ? own.value : before.get(field))) return undefined;
         rest.push([field, value]);
       }

@@ -16,6 +16,8 @@ import {
   type SkippedRecipeEntry,
 } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
+import { ownWrites } from "@/shell/lib/own-writes";
+import type { Unsaved } from "@/shell/lib/unsaved";
 
 export interface RecipeSnapshot {
   recipes: RecipeRecord[];
@@ -26,6 +28,15 @@ export interface RecipeSnapshot {
 }
 type Content = Pick<RecipeSnapshot, "recipes" | "plans">;
 interface Operation {
+  /** What this changes, for someone who has left Recipes when it fails. */
+  of: Pick<Unsaved, "what" | "act">;
+  /**
+   * `run` for another try once Recipes has closed, on recipes read afresh. It does only what is
+   * still missing and never replaces a newer change. Default: `run`.
+   */
+  again?: (value: Content) => Promise<Content>;
+  /** Takes the result of a try made once Recipes has closed. */
+  settle?: (unsaved?: Unsaved) => void;
   apply: (value: Content) => Content;
   onFailed?: (() => void) | undefined;
   run: (value: Content) => Promise<Content>;
@@ -62,6 +73,13 @@ function refused(error: unknown): boolean {
   return status >= 400 && status < 500 && status !== 408 && status !== 412;
 }
 
+const overtaken = (error: unknown) =>
+  error instanceof StorageError && error.code === "precondition-failed";
+const changedElsewhere = (url: string) =>
+  new StorageError("precondition-failed", { method: "PUT", url });
+/** What the editor doesn't change: these belong to other controls, or to the save itself. */
+const NOT_EDITED = new Set(["favourite", "created", "modified", "image"]);
+
 /** A week with some days changed. A cleared day is left out, not kept as an empty value. */
 function changeDays(plan: PlanRecord["data"], changes: DayChanges): PlanRecord["data"] {
   const next = { ...plan };
@@ -77,12 +95,14 @@ function changeDays(plan: PlanRecord["data"], changes: DayChanges): PlanRecord["
 /**
  * Recipe-specific serial queue: failed intents leave the confirmed baseline intact. Changes made
  * before `dispose` are still saved, because the person has seen them. `onBusy` is told when
- * changes begin to wait for the pod, and when none does.
+ * changes begin to wait for the pod, and when none does. `onLost` is told of a change that failed
+ * after `dispose`, when `onError` has nobody to tell.
  */
 export function createRecipeState(
   store: RecipeStore,
   onError: (error: unknown) => void,
   onBusy: (busy: boolean) => void = () => {},
+  onLost: (unsaved: Unsaved) => void = () => {},
 ) {
   let confirmed: Content = { recipes: [], plans: [] };
   let skipped: SkippedRecipeEntry[] = [];
@@ -101,9 +121,34 @@ export function createRecipeState(
     };
     for (const listener of listeners) listener();
   };
+  const own = ownWrites();
+  /** What to tell someone who has left Recipes, with the way to try again. */
+  function lost(op: Operation, error: unknown): Unsaved {
+    const unsaved: Unsaved = { app: "Recipes", ...op.of };
+    if (overtaken(error)) return { ...unsaved, changed: true };
+    return {
+      ...unsaved,
+      detail:
+        error instanceof RecipePrivacyError
+          ? "We couldn't confirm that only you can see your recipes. Check who can see them in Drive, then try again."
+          : undefined,
+      retry: () =>
+        new Promise((settle) => {
+          push({
+            ...op,
+            settle,
+            async run() {
+              take(await store.list());
+              return (op.again ?? op.run)(confirmed);
+            },
+          });
+        }),
+    };
+  }
   async function drain() {
     while (operations.length) {
       const op = operations[0] as Operation;
+      let unsaved: Unsaved | undefined;
       try {
         confirmed = await op.run(confirmed);
         if (alive) op.onSaved?.();
@@ -111,8 +156,10 @@ export function createRecipeState(
         if (alive) {
           onError(error);
           op.onFailed?.();
-        }
+        } else unsaved = lost(op, error);
       }
+      if (op.settle) op.settle(unsaved);
+      else if (unsaved) onLost(unsaved);
       operations.shift();
       emit();
     }
@@ -120,34 +167,39 @@ export function createRecipeState(
     if (snapshot.status === "loading") void refresh();
   }
   const enqueue = (op: Operation) => {
-    if (!alive) return;
+    if (alive) push(op);
+  };
+  function push(op: Operation) {
     generation++;
     operations.push(op);
     emit();
     if (operations.length > 1) return;
     onBusy(true);
     void drain();
-  };
+  }
+  function take(data: RecipeListing) {
+    // A file that didn't answer is still what it was; an open edit needs it to save.
+    const silent = new Set(
+      data.skipped.flatMap(({ url, reason }) => (reason === "unreadable" ? [url] : [])),
+    );
+    const kept: Content = {
+      recipes: confirmed.recipes.filter(({ url }) => silent.has(url)),
+      plans: confirmed.plans.filter(({ url }) => silent.has(url)),
+    };
+    const known = new Set([...kept.recipes, ...kept.plans].map(({ url }) => url));
+    confirmed = {
+      recipes: [...data.recipes, ...kept.recipes],
+      plans: [...data.plans, ...kept.plans],
+    };
+    skipped = data.skipped.filter(({ url }) => !known.has(url));
+  }
   async function refresh(load: () => Promise<RecipeListing> = store.list) {
     if (!alive || operations.length) return;
     const captured = ++generation;
     try {
       const data = await load();
       if (!alive || captured !== generation) return;
-      // A file that didn't answer is still what it was; an open edit needs it to save.
-      const silent = new Set(
-        data.skipped.flatMap(({ url, reason }) => (reason === "unreadable" ? [url] : [])),
-      );
-      const kept: Content = {
-        recipes: confirmed.recipes.filter(({ url }) => silent.has(url)),
-        plans: confirmed.plans.filter(({ url }) => silent.has(url)),
-      };
-      const known = new Set([...kept.recipes, ...kept.plans].map(({ url }) => url));
-      confirmed = {
-        recipes: [...data.recipes, ...kept.recipes],
-        plans: [...data.plans, ...kept.plans],
-      };
-      skipped = data.skipped.filter(({ url }) => !known.has(url));
+      take(data);
       emit("ready");
     } catch (error) {
       if (!alive || captured !== generation) return;
@@ -181,7 +233,22 @@ export function createRecipeState(
   }
   /** Change one field that the editor leaves alone, on whatever version is current. */
   function touch(url: string, change: Partial<RecipeData>) {
+    const at = own.begin();
+    const before = confirmed.recipes.find((item) => item.url === url);
+    const save = async (value: Content, original: RecipeRecord, fields: Partial<RecipeData>) => {
+      const saved = await store.update(original, {
+        ...original.data,
+        ...fields,
+        modified: new Date(),
+      });
+      own.saved(url, fields, at);
+      return {
+        ...value,
+        recipes: value.recipes.map((item) => (item.url === url ? saved : item)),
+      };
+    };
     enqueue({
+      of: { what: before ? `recipe ${before.data.name}` : "recipe" },
       apply: (value) => ({
         ...value,
         recipes: value.recipes.map((item) =>
@@ -191,15 +258,13 @@ export function createRecipeState(
       async run(value) {
         const original = value.recipes.find((item) => item.url === url);
         if (!original) throw new Error("Recipe no longer exists");
-        const saved = await store.update(original, {
-          ...original.data,
-          ...change,
-          modified: new Date(),
-        });
-        return {
-          ...value,
-          recipes: value.recipes.map((item) => (item.url === url ? saved : item)),
-        };
+        return save(value, original, change);
+      },
+      async again(value) {
+        const now = value.recipes.find((item) => item.url === url);
+        const fields = now && before && own.left(url, change, before.data, now.data, at);
+        if (!fields) throw changedElsewhere(url);
+        return Object.keys(fields).length ? save(value, now, fields) : value;
       },
     });
   }
@@ -211,6 +276,7 @@ export function createRecipeState(
     onFailed: (() => void) | undefined,
   ) {
     enqueue({
+      of: { what: `recipe ${original.data.name}`, act: "put back" },
       onSaved,
       onFailed,
       apply: (value) => ({
@@ -241,7 +307,11 @@ export function createRecipeState(
               : plan,
           );
         }
-        return { recipes: [...value.recipes, result], plans };
+        // The store recognises what an earlier try had already put there.
+        return {
+          recipes: [...value.recipes.filter(({ url }) => url !== result.url), result],
+          plans,
+        };
       },
     });
   }
@@ -274,32 +344,90 @@ export function createRecipeState(
           : [...value.recipes, { url: temporary, etag: "", data }],
       });
       let result: RecipeRecord;
+      const at = own.begin();
+      /** A picture that is in the pod already, so another try doesn't add it again. */
+      let stored: string | undefined;
+      const imageFor = async () => {
+        if (!picture) return data.image;
+        stored ??= await store.addPicture(picture);
+        return stored;
+      };
+      const values = (from: RecipeData) => new Map<string, unknown>(Object.entries(from));
+      /** The fields that the person changed, also those they emptied. */
+      const changes = (from: RecipeData) => {
+        const [old, now] = [values(from), values(data)];
+        return Object.fromEntries(
+          [...new Set([...old.keys(), ...now.keys()])]
+            .filter(
+              (field) =>
+                !NOT_EDITED.has(field) &&
+                JSON.stringify(old.get(field)) !== JSON.stringify(now.get(field)),
+            )
+            .map((field) => [field, now.get(field)]),
+        ) as Partial<RecipeData>;
+      };
+      async function again(value: Content): Promise<Content> {
+        // The store recognises a new recipe that an earlier try had already added.
+        if (!opened) return write(value);
+        const now = value.recipes.find((record) => record.url === url);
+        const old = opened.data;
+        const image = await imageFor();
+        const change = { ...changes(old), ...(image !== old.image && { image }) };
+        const fields = now && own.left(opened.url, change, old, now.data, at);
+        if (!fields) {
+          if (picture) await tidyPicture(image, value.recipes);
+          throw changedElsewhere(opened.url);
+        }
+        if (!Object.keys(fields).length) return value;
+        return finish(
+          value,
+          now,
+          await store.update(now, { ...now.data, ...fields, modified: data.modified }),
+        );
+      }
+      async function finish(
+        value: Content,
+        original: RecipeRecord | undefined,
+        saved: RecipeRecord,
+      ) {
+        result = saved;
+        if (opened) own.saved(opened.url, { ...changes(opened.data), image: saved.data.image }, at);
+        const recipes = original
+          ? value.recipes.map((record) => (record.url === url ? saved : record))
+          : [...value.recipes.filter((record) => record.url !== saved.url), saved];
+        await tidyPicture(original?.data.image, recipes);
+        return { ...value, recipes };
+      }
+      async function write(value: Content): Promise<Content> {
+        const original = value.recipes.find((record) => record.url === url);
+        if (url && !original) throw new Error("Recipe no longer exists");
+        if (opened && original?.etag !== opened.etag) throw changedElsewhere(opened.url);
+        const image = await imageFor();
+        try {
+          return await finish(
+            value,
+            original,
+            original
+              ? await store.update(original, { ...edited(original.data), image })
+              : await store.create({ ...data, image }),
+          );
+        } catch (error) {
+          // Nothing points at the new picture if the recipe was refused. If it may have been
+          // saved, a spare picture does no harm and a missing one would.
+          if (picture && refused(error)) {
+            stored = undefined;
+            await tidyPicture(image, value.recipes);
+          }
+          throw error;
+        }
+      }
       enqueue({
+        of: { what: `recipe ${data.name}` },
         apply,
+        run: write,
+        again,
         onFailed,
         onSaved: () => onSaved?.(result),
-        async run(value) {
-          const original = value.recipes.find((record) => record.url === url);
-          if (url && !original) throw new Error("Recipe no longer exists");
-          if (opened && original?.etag !== opened.etag)
-            throw new StorageError("precondition-failed", { method: "PUT", url: opened.url });
-          const image = picture ? await store.addPicture(picture) : data.image;
-          try {
-            result = original
-              ? await store.update(original, { ...edited(original.data), image })
-              : await store.create({ ...data, image });
-          } catch (error) {
-            // Nothing points at the new picture if the recipe was refused. If it may have been
-            // saved, a spare picture does no harm and a missing one would.
-            if (picture && refused(error)) await tidyPicture(image, value.recipes);
-            throw error;
-          }
-          const recipes = original
-            ? value.recipes.map((record) => (record.url === url ? result : record))
-            : [...value.recipes, result];
-          await tidyPicture(original?.data.image, recipes);
-          return { ...value, recipes };
-        },
       });
     },
     favourite(url: string) {
@@ -324,7 +452,16 @@ export function createRecipeState(
       const planned: { week: string; days: Day[] }[] = [];
       let original: RecipeRecord;
       let deleted: DeletedRecipe | undefined;
-      enqueue({
+      const shown = confirmed.recipes.find((item) => item.url === url);
+      let seen = shown?.etag;
+      const operation: Operation = {
+        of: { what: shown ? `recipe ${shown.data.name}` : "recipe", act: "delete" },
+        async again(value) {
+          const now = value.recipes.find((item) => item.url === url);
+          if (!now) return value;
+          if (now.etag !== seen) throw changedElsewhere(url);
+          return operation.run(value);
+        },
         onSaved() {
           const { image } = original.data;
           let restoring = false;
@@ -363,6 +500,8 @@ export function createRecipeState(
           const found = value.recipes.find((item) => item.url === url);
           if (!found) throw new Error("Recipe no longer exists");
           original = found;
+          seen = found.etag;
+          planned.length = 0;
           deleted = await store.remove(original);
           const plans: PlanRecord[] = [];
           for (const plan of value.plans) {
@@ -379,26 +518,39 @@ export function createRecipeState(
           if (!alive) await tidyPicture(original.data.image, without(value));
           return { recipes: without(value), plans };
         },
-      });
+      };
+      enqueue(operation);
     },
     /** Set, clear, move or swap days of one week in a single save. */
     arrange(week: string, changes: DayChanges, onSaved?: () => void) {
-      const patch = (plan?: PlanRecord): PlanRecord => ({
+      const patch = (plan: PlanRecord | undefined, days = changes): PlanRecord => ({
         url: plan?.url ?? `local:plan:${week}`,
         etag: plan?.etag ?? "",
-        data: changeDays({ ...plan?.data, name: week }, changes),
+        data: changeDays({ ...plan?.data, name: week }, days),
       });
       const replace = (value: Content, next: PlanRecord): Content => ({
         ...value,
         plans: [...value.plans.filter((plan) => plan.data.name !== week), next],
       });
       const find = (value: Content) => value.plans.find((plan) => plan.data.name === week);
+      const at = own.begin();
+      const before = find(confirmed)?.data ?? {};
+      const save = async (value: Content, days: DayChanges) => {
+        const previous = find(value);
+        const saved = await store.savePlan(patch(previous, days).data, previous);
+        own.saved(`plan:${week}`, days, at);
+        return replace(value, saved);
+      };
       enqueue({
+        of: { what: "meal plan" },
         onSaved,
         apply: (value) => replace(value, patch(find(value))),
-        async run(value) {
-          const previous = find(value);
-          return replace(value, await store.savePlan(patch(previous).data, previous));
+        run: (value) => save(value, changes),
+        async again(value) {
+          const now = find(value);
+          const days = own.left(`plan:${week}`, changes, before, now?.data ?? {}, at);
+          if (!days) throw changedElsewhere(store.container);
+          return Object.keys(days).length ? save(value, days) : value;
         },
       });
     },
