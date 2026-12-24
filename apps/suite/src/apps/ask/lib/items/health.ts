@@ -1,0 +1,186 @@
+// AUTHORED-BY Claude Opus 5.6
+/** Health's records, readings, workouts and doses, as Health itself reads them. */
+import type { PodFact, PodItem } from "@jeswr/pod-ask";
+import { NS } from "@jeswr/suite-vocab";
+import { DataFactory } from "n3";
+import { CATALOGUE, type MetricId, sleepDays } from "@/apps/health/lib/data/metrics";
+import {
+  type ClinicalKind,
+  type ClinicalRecord,
+  clinicalRecord,
+  nextDose,
+} from "@/apps/health/lib/data/records";
+import { metresOf, secondsOf } from "@/apps/health/lib/data/workout-stats";
+import { type DoseRecord, doses } from "@/apps/health/lib/model/doses";
+import { METRICS, type MetricKind, measurements } from "@/apps/health/lib/model/metrics";
+import { HealthDocument } from "@/apps/health/lib/model/model";
+import { records } from "@/apps/health/lib/model/records";
+import { workouts } from "@/apps/health/lib/model/workouts";
+import { createBucketer } from "@/apps/health/lib/stats/buckets";
+import { encodeRef } from "@/lib/refs";
+import { fact, isoOf, item, type PodSource, typedSubjects } from "./source";
+
+const TYPES = {
+  conditions: "condition",
+  medications: "medication",
+  immunisations: "immunisation",
+} as const satisfies Record<ClinicalKind, string>;
+const UNITS: Record<MetricId, string> = {
+  steps: "steps",
+  heartRate: "bpm",
+  sleep: "s",
+  weight: "kg",
+  "blood-pressure": "mmHg",
+};
+const EVER = { start: new Date(0), end: new Date(8.64e15) };
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const dated = (label: string, value: string | undefined) =>
+  value && DAY.test(value) ? fact(label, value, "date") : [];
+
+/** "every day" and "every Sunday". Times are told apart when they are of another time zone. */
+function repeats(record: ClinicalRecord, timeZone: string): PodFact[] {
+  const { frequency, date, times } = record;
+  if (frequency === "none") return fact("repeats", "as needed");
+  if (frequency === "other") return fact("repeats", "on a schedule of its own");
+  const weekday =
+    frequency === "weekly" && DAY.test(date)
+      ? new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", {
+          weekday: "long",
+          timeZone: "UTC",
+        })
+      : undefined;
+  const often = frequency === "daily" ? "every day" : `every ${weekday ?? "week"}`;
+  return record.timeZone === timeZone
+    ? [...fact("repeats", often), ...fact("times", times.join(", "))]
+    : fact("repeats", `${often} at ${times.join(" and ")} (${record.timeZone} time)`);
+}
+
+/** One item for each record and workout, and one for each thing that is measured. */
+export function health(source: PodSource): PodItem[] {
+  const { now, timeZone } = source;
+  const documents = source.documents.flatMap(({ url, dataset, modified }) =>
+    dataset && [...typedSubjects(dataset).values()].some((types) => [...types].some(isHealth))
+      ? [{ url, modified, document: new HealthDocument(dataset, DataFactory) }]
+      : [],
+  );
+  // A document that Health could not show either leaves out only what is in it.
+  const read = <T>(work: (document: HealthDocument, url: string, modified?: string) => T[]): T[] =>
+    documents.flatMap(({ document, url, modified }) => {
+      try {
+        return work(document, url, modified);
+      } catch {
+        return [];
+      }
+    });
+  const taken = new Map<string, DoseRecord[]>();
+  for (const dose of read(doses))
+    taken.set(dose.statement, [...(taken.get(dose.statement) ?? []), dose]);
+
+  const clinical = (Object.keys(TYPES) as ClinicalKind[]).flatMap((kind) =>
+    read((document, url, modified) =>
+      records(document, kind)
+        // Another document may mention a record. The one it is in describes it.
+        .filter(({ value }) => value.startsWith(url))
+        .map(({ value }) => {
+          const record = clinicalRecord(value, document, kind);
+          const medication = kind === "medications";
+          const next = medication && !ended(record, now) ? nextDose(record, now) : null;
+          return item({
+            url: value,
+            kind: "health",
+            app: "health",
+            href: `/health/${kind}`,
+            title: record.name,
+            text: record.note,
+            date: !medication && DAY.test(record.date) ? record.date : undefined,
+            facts: [
+              ...fact("type", TYPES[kind]),
+              ...fact("dose", record.dose),
+              ...(medication
+                ? [
+                    ...repeats(record, timeZone),
+                    ...dated("started", record.date),
+                    ...dated("ends", record.endDate),
+                    ...fact("next dose", isoOf(next ?? undefined), "date"),
+                  ]
+                : []),
+            ],
+            doses: (taken.get(value) ?? [])
+              .toSorted((a, b) => a.at.getTime() - b.at.getTime())
+              .map(({ at, outcome }) => ({ at: at.toISOString(), taken: outcome === "taken" })),
+            modified,
+          });
+        }),
+    ),
+  );
+
+  const effort = read((document) => workouts(document)).map((workout) => {
+    const metres = metresOf(workout);
+    const seconds = secondsOf(workout);
+    return item({
+      url: workout.iri,
+      kind: "health",
+      app: "health",
+      href: `/health/w/${encodeRef(workout.iri)}`,
+      title: workout.name ?? workout.activity ?? "Workout",
+      date: isoOf(workout.start),
+      group: workout.activity,
+      facts: fact("type", "workout"),
+      effort: {
+        ...(metres === null ? {} : { metres }),
+        ...(seconds === null ? {} : { seconds }),
+      },
+    });
+  });
+
+  const all = (kind: MetricKind) =>
+    read((document) => measurements(document, kind, EVER)).sort(
+      (a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri),
+    );
+  const measured = CATALOGUE.flatMap(({ id, label, kinds }) => {
+    const [kind, other] = kinds;
+    const found = all(kind);
+    const [first] = found;
+    if (!first) return [];
+    let values: { at: string; value: number; second?: number }[];
+    if (METRICS[kind].sum) {
+      const nights = kind === "sleep" ? sleepDays(found, timeZone) : undefined;
+      const dayOf = createBucketer({ period: "day", timeZone });
+      const days = new Map<string, number>();
+      for (const entry of found) {
+        const day = nights?.get(entry) ?? dayOf(entry.at.getTime());
+        days.set(day, (days.get(day) ?? 0) + entry.value);
+      }
+      values = [...days]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([at, value]) => ({ at, value }));
+    } else {
+      const seconds = new Map(
+        (other ? all(other) : []).map(({ at, value }) => [at.getTime(), value]),
+      );
+      values = found.map(({ at, value }) => {
+        const second = seconds.get(at.getTime());
+        return { at: at.toISOString(), value, ...(second === undefined ? {} : { second }) };
+      });
+    }
+    return [
+      item({
+        url: `${first.iri.split("#")[0]}#${id}`,
+        kind: "health",
+        app: "health",
+        href: `/health/m/${id}`,
+        title: label,
+        facts: fact("type", "reading"),
+        readings: { unit: UNITS[id], daily: METRICS[kind].sum, values },
+      }),
+    ];
+  });
+  return [...clinical, ...effort, ...measured];
+}
+const isHealth = (type: string) =>
+  type.startsWith(NS.HEALTH) ||
+  type.startsWith(NS.POD_HEALTH) ||
+  type === `${NS.SCHEMA}ExerciseAction` ||
+  type === `${NS.SCHEMA}ConsumeAction`;
+const ended = ({ endDate }: ClinicalRecord, now: Date) =>
+  !!endDate && endDate < now.toISOString().slice(0, 10);

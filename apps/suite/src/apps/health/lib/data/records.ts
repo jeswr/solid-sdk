@@ -254,6 +254,35 @@ function describe(iri: string, document: HealthDocument) {
     }),
   };
 }
+/** One record as its document describes it. Ask reads records with this too. */
+export function clinicalRecord(
+  iri: string,
+  document: HealthDocument,
+  kind: ClinicalKind,
+  etag: string | null = null,
+): ClinicalRecord {
+  const { fields, repeat, frequency, date, times, scheduleChanged, reminders } = describe(
+    iri,
+    document,
+  );
+  return {
+    id: ((iri.split("#")[0] as string).split("/").at(-1) as string).replace(/\.ttl$/, ""),
+    iri,
+    etag,
+    kind,
+    name: fields.name ?? "Unnamed record",
+    note: fields.note ?? "",
+    dose: fields.text("text") ?? "",
+    date,
+    endDate: fields.text("endDate") ?? "",
+    frequency,
+    ...(frequency === "other" ? { repeat } : {}),
+    times,
+    timeZone: fields.text("scheduleTimezone") ?? "UTC",
+    ...(scheduleChanged ? { scheduleChanged } : {}),
+    reminders: reminders.map(({ at }) => at),
+  };
+}
 export async function loadRecords(
   store: HealthStore,
   kind: ClinicalKind,
@@ -266,27 +295,7 @@ export async function loadRecords(
     const path = entry.value.split("#")[0] as string;
     // A record named after another document is that document's to describe.
     const { document, etag } = path === source.url ? source : await store.read(path);
-    const { fields, repeat, frequency, date, times, scheduleChanged, reminders } = describe(
-      entry.value,
-      document,
-    );
-    result.push({
-      id: (path.split("/").at(-1) as string).replace(/\.ttl$/, ""),
-      iri: entry.value,
-      etag,
-      kind,
-      name: fields.name ?? "Unnamed record",
-      note: fields.note ?? "",
-      dose: fields.text("text") ?? "",
-      date,
-      endDate: fields.text("endDate") ?? "",
-      frequency,
-      ...(frequency === "other" ? { repeat } : {}),
-      times,
-      timeZone: fields.text("scheduleTimezone") ?? "UTC",
-      ...(scheduleChanged ? { scheduleChanged } : {}),
-      reminders: reminders.map(({ at }) => at),
-    });
+    result.push(clinicalRecord(entry.value, document, kind, etag));
   }
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }

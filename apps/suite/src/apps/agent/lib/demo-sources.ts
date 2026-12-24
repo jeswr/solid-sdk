@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the demo agent shares with Ask: the same reading of the pod and the same answers. */
 import { answerQuestion, type PodItem } from "@jeswr/pod-ask";
+import { dateLocale } from "../../../lib/dates";
 import { ALICE } from "../../../lib/demo-pod/story/facts";
 import type { PodSession } from "../../../lib/session/pod-session";
+import { fillDemoHealth } from "../../ask/lib/demo-health";
 import { readPodItems } from "../../ask/lib/pod-items";
 import type { DemoSources } from "./demo-runtime";
 
@@ -20,9 +22,13 @@ export type { PodAnswer, PodItem } from "@jeswr/pod-ask";
 function items(session: PodSession): Promise<readonly PodItem[]> {
   const held = readings.get(session);
   if (held && Date.now() - held.at < DEMO_READING_MS) return held.items;
+  let filling = true;
   const reading: Reading = {
     at: Date.now(),
-    items: readPodItems(session, { signal: new AbortController().signal }).then((pod) => pod.items),
+    items: fillDemoHealth(session).then(async () => {
+      filling = false;
+      return (await readPodItems(session, { signal: new AbortController().signal })).items;
+    }),
   };
   readings.set(session, reading);
   const forget = () => {
@@ -31,7 +37,7 @@ function items(session: PodSession): Promise<readonly PodItem[]> {
   };
   // The agent's own records are not part of the reading, and change with every message.
   const unsubscribe = session.subscribe((url) => {
-    if (!url.startsWith(`${session.storageUrl}agent/`)) forget();
+    if (!filling && !url.startsWith(`${session.storageUrl}agent/`)) forget();
   });
   reading.items.catch(forget);
   return reading.items;
@@ -39,5 +45,9 @@ function items(session: PodSession): Promise<readonly PodItem[]> {
 export const demoSources: DemoSources = {
   items,
   answer: (question, found) =>
-    answerQuestion(question, found, { now: new Date(), owner: ALICE.name }),
+    answerQuestion(question, found, {
+      now: new Date(),
+      owner: ALICE.name,
+      locale: dateLocale() ?? "en-GB",
+    }),
 };

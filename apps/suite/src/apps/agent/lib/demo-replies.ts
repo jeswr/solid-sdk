@@ -6,6 +6,8 @@
  */
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH } from "@jeswr/agent-memory/contract";
 import type { ActionProposal } from "@jeswr/agent-model";
+import { plainText } from "./chips";
+import { type Addition, additionIn, type Unclear } from "./demo-additions";
 import {
   type DemoPerson,
   emailPreview,
@@ -58,11 +60,21 @@ export interface DemoReply {
 }
 
 export const DEMO_HELP =
-  "I can plan your day or week, answer questions about what is in your pod, sum up your inbox, write messages for you to approve, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
+  "I can plan your day or week, answer questions about what is in your pod, sum up your inbox, write messages for you to approve, put together a task or an event for you to add, and remember things you tell me.\n\nTry one of these:\n• What's on this week?\n• What needs my attention?\n• Reply to Dana\n• Add a task to buy milk tomorrow\n• Remember that I prefer afternoon meetings\n\nI am a demo agent. My answers come from fixed rules, not an AI model, and nothing leaves your browser.";
 const CANNOT =
-  "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve and remember things.";
+  "I can't do that in this demo. I can plan your days, answer questions about your pod, write messages for you to approve, put together a task or an event for you to add, and remember things.";
+/** What to say when the owner asks for a task or an event. The card below it does the adding. */
+const ADDITIONS: Record<Addition["kind"] | Unclear, string> = {
+  task: "Here is the task. Check it, then press Add to Tasks. I can't add it myself.",
+  event: "Here is the event. Check it, then press Add to calendar. I can't add it myself.",
+  title: "What should it say? For example: Add a task to buy milk tomorrow.",
+  date: "Which day is it? For example: Create an event for lunch with Bob on Monday at 1pm.",
+  repeats:
+    "I can't set up something that repeats in this demo. Tasks and Calendar can: open one of them and choose how often.",
+  several: "I can only take one at a time in this demo. Ask me for one, and then the next.",
+};
 const NO_REMINDERS =
-  "I can't set reminders in this demo. Add it to Tasks with a date, and it will show up when you ask me what's on.";
+  "I can't set reminders in this demo, but a task with a date shows up when you ask me what's on. Check this one, then press Add to Tasks.";
 const ONE_AT_A_TIME =
   "I can only write to one person at a time in this demo, so I haven't written anything. Ask me for one message, and then the next.";
 const CANT_CHANGE =
@@ -504,6 +516,13 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     const entry = (await k.inbox()).find(({ subject }) => subject === about);
     if (entry) return draftMessage("reply", entry.from.called[0] as string, entry.from, k);
   }
+  const addition = proposing ? undefined : additionIn(plainText(text), k.now);
+  if (addition) {
+    const kind = typeof addition === "string" ? addition : addition.kind;
+    return {
+      text: kind === "task" && /\bremind(?:er)?\b/i.test(text) ? NO_REMINDERS : ADDITIONS[kind],
+    };
+  }
   const request = REQUEST.exec(text);
   // "Can you tell Bob I am late?" asks the agent something. The message itself is no question.
   const asked = /^(?:please )?(?:can|could|would|will) you\b/i.test(text);
@@ -511,8 +530,6 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   if (request) {
     const verb = VERBS[(request[1] as string).toLowerCase()] as Verb;
     const mine = /^(?:me|us)\b/i.test(rest);
-    if (verb === "remind" && mine && !/^\w+ (?:what|when|where|who|which|how)\b/i.test(rest))
-      return { text: NO_REMINDERS };
     const to = mine ? undefined : addressee(verb, rest);
     if (to && !asksAbout(text, detailAfter(rest, to.person, verb)))
       return to.several ? { text: ONE_AT_A_TIME } : draftMessage(verb, rest, to.person, k);

@@ -274,6 +274,10 @@
 .agent-inline-proposal[data-state="expired"] {
   color: var(--foreground-muted);
 }
+.agent-inline-proposal .agent-addition-failed {
+  font-size: var(--text-sm);
+  color: var(--destructive);
+}
 .agent-proposal-never {
   color: var(--destructive);
 }

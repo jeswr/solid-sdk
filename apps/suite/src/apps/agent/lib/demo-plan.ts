@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Days laid out from the owner's calendar and tasks, for the demo agent's plans. */
+import { wordsLocale } from "@jeswr/pod-ask";
+import { dateLocale } from "../../../lib/dates";
 import { type ChipKind, chipText } from "./chips";
 import type { PodItem } from "./demo-sources";
 
@@ -9,9 +11,9 @@ export const whenOf = (date: Date) =>
   `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 const dayAfter = (now: Date, days: number) =>
   new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12);
-/** "Friday 8 January", `days` after the day of `now`. */
+/** "Friday 8 January" or "Friday, January 8", `days` after the day of `now`. */
 export const plainDay = (now: Date, days = 0) =>
-  dayAfter(now, days).toLocaleDateString("en-GB", {
+  dayAfter(now, days).toLocaleDateString(wordsLocale(dateLocale()), {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -39,6 +41,10 @@ const clock = (value: string) => {
   const date = new Date(value);
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
+
+/** "14:00" or "2:00 PM", as the reader chose in Settings. */
+const said = (value: string) =>
+  new Date(value).toLocaleTimeString(wordsLocale(dateLocale()), { timeStyle: "short" });
 
 /** Each day with something on it, from `first` days after today. Undefined when all are clear. */
 export function dayAgenda(
@@ -76,7 +82,7 @@ export function dayAgenda(
         plainDay(now, offset),
         ...events.map(
           (item) =>
-            `• ${isDay(item.start as string) ? "All day" : clock(item.start as string)}  ${itemChip(item)}${
+            `• ${isDay(item.start as string) ? "All day" : said(item.start as string)}  ${itemChip(item)}${
               item.location ? `, ${item.location}` : ""
             }`,
         ),

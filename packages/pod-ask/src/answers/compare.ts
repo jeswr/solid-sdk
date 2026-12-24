@@ -50,8 +50,14 @@ export function comparison(question: string): Comparison | undefined {
       ? { ...base, question: `How many ${thing}s ${verb} ${subject}${more}` }
       : undefined;
   }
-  return bound && things
-    ? { ...base, question: `How many ${things} ${verb} ${subject}${others}` }
+  // Nobody counts out 10,000 steps: it is a number to reach.
+  const reached = !bound && things === "steps";
+  return (bound || reached) && things
+    ? {
+        ...base,
+        ...(reached ? { bound: "at least" } : {}),
+        question: `How many ${things} ${verb} ${subject}${others}`,
+      }
     : undefined;
 }
 

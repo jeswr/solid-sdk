@@ -3,8 +3,11 @@
 import type { Account, ActionProposal, ConversationTurn } from "@jeswr/agent-model";
 import { Button } from "@jeswr/suite-ui";
 import { ArrowDown } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { PodSession } from "../../../lib/session/pod-session";
+import { additionFor } from "../lib/additions";
 import { type Outlook, proposalSentence } from "../lib/approval-details";
 import type { PendingTurn } from "../lib/chat-work";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
@@ -15,6 +18,9 @@ import type { Lookup } from "../lib/use-requests";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
 import { type InlineMemoryState, MemoryInlineCard } from "./memories";
+
+/** Loaded when it is needed: it brings what writes to Tasks and Calendar. */
+const AdditionCard = dynamic(() => import("./chat-addition").then((module) => module.AdditionCard));
 
 export interface ThreadRequests {
   find(id: string): { proposal: ActionProposal; progress: ProposalProgress } | undefined;
@@ -50,7 +56,7 @@ export function Thread({
   turns,
   pending,
   requests,
-  storage,
+  session,
   now,
   waiting,
   notice,
@@ -61,7 +67,7 @@ export function Thread({
   turns: ConversationTurn[];
   pending: readonly PendingTurn[];
   requests: ThreadRequests;
-  storage: string;
+  session: PodSession;
   now: number;
   /** The agent is running and owes an answer. */
   waiting: boolean;
@@ -70,6 +76,7 @@ export function Thread({
   retry(turn: PendingTurn): void;
   discard(turn: PendingTurn): void;
 }) {
+  const storage = session.storageUrl;
   const box = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   /** Whether to stay at the end as messages arrive. Scrolling back to read turns it off. */
@@ -171,6 +178,22 @@ export function Thread({
                           decide={decide}
                         />
                       ))}
+                  {/* The demo agent can't write to Tasks or Calendar, so the owner adds these. */}
+                  {session.mode === "demo" &&
+                    turn.role === "agent" &&
+                    answered(turns, index).map((asked) => {
+                      const addition = additionFor(asked);
+                      return (
+                        addition && (
+                          <AdditionCard
+                            key={asked.id}
+                            id={asked.id}
+                            addition={addition}
+                            session={session}
+                          />
+                        )
+                      );
+                    })}
                   <time dateTime={turn.createdAt} title={formatWhen(turn.createdAt, now)}>
                     {formatTime(turn.createdAt)}
                   </time>

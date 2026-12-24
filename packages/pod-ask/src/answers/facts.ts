@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Single values: an email address, a booking reference, an expiry date. And who people are. */
-import { daysBetween, isDay, longDay } from "../calendar.js";
+import { dateText, daysBetween, isDay, longDay } from "../calendar.js";
 import { type Corpus, type Entry, fact, type Mention } from "../corpus.js";
 import type { PodFact } from "../items.js";
 import {
@@ -137,11 +137,11 @@ const PRESENT = /\b(?:presents?|gifts?|buy|bought|getting|get|give)\b/u;
 function written({ kind, label, value }: PodFact, corpus: Corpus): string {
   const date = kind === "date" ? corpus.calendar.read(value) : undefined;
   if (!date) return clean(value, 200);
-  const day = longDay(date.day, corpus.calendar.today);
+  const { today } = corpus.calendar;
   // Nobody asks which weekday someone was born on.
   return date.day.slice(0, 4) < "2000" || label.toLowerCase() === "birthday"
-    ? day.replace(/^\p{L}+ /u, "")
-    : day;
+    ? dateText(date.day, today)
+    : longDay(date.day, today);
 }
 
 /** Labels that describe an item but are too common as words to be what a question asks for. */

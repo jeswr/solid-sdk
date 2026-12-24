@@ -7,7 +7,7 @@ Pure, dependency-free grounded question answering. No React, SDK imports, networ
 credentials, persistence, tools or conversation threads. The caller supplies passages
 and owns retrieval, consent and the `AnswerModel` implementation.
 
-- `answerQuestion(question, items, { now, timeZone, owner })` answers from `PodItem`s with
+- `answerQuestion(question, items, { now, timeZone, owner, locale })` answers from `PodItem`s with
   rules and word counts alone: no model, no network, and no clock but the one it is given.
   It reads dates and periods, kinds of thing, people, single values (an email address, a
   booking reference, an expiry date), totals per currency, and what is next. Any other
@@ -21,6 +21,11 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   thing found. A new answerer that uses a word has to claim it.
   An item that repeats says in `repeats` which days its `occurrences` were written out for, so
   that an answer about a later day can say what it did not see.
+  Health facts (`kind: "health"`) answer what medication, conditions, jabs, readings and
+  workouts are recorded, with doses and averages worked out from `readings` and `doses`. An
+  answer says what is recorded and when. It never says whether a reading is good, or what to
+  take. `locale` sets how dates and times are written: an English one as it is, and any other
+  as English on the same 12 or 24-hour clock (`wordsLocale`).
 - `suggestQuestions(items, options, limit)` gives example questions that these items can
   answer. The caller maps its RDF to `PodItem`s; `src/items.ts` documents the fields.
 - `relevantItems(question, items, options, limit)` gives the items to make the passages of

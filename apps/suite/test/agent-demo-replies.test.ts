@@ -339,6 +339,29 @@ describe("changes the demo can't make", () => {
   });
 });
 
+describe("tasks and events", () => {
+  it.each([
+    ["Add a task to buy milk tomorrow", "press Add to Tasks"],
+    ["Create an event for lunch with Bob on Monday at 1pm", "press Add to calendar"],
+    ["Remind me to call Carol tomorrow", "I can't set reminders in this demo"],
+    ["Add a task", "What should it say?"],
+    ["Create an event for lunch with Bob", "Which day is it?"],
+    ["Add a task to water the plants every Monday", "something that repeats"],
+    ["Add a task to rest and an event for lunch on Monday", "one at a time"],
+  ])("answers “%s” without saying that anything was added", async (message, part) => {
+    const reply = await say(message);
+    expect(reply.text).toContain(part);
+    expect(reply.draft).toBeUndefined();
+    expect(reply.remember).toBeUndefined();
+  });
+  it("still writes to the person a message is for", async () => {
+    expect((await say("Remind Bob to add a task for the labels")).draft?.to.name).toBe(
+      "Bob Meadow",
+    );
+    expect((await say("/propose Add a task to rest")).text).toContain("Who is it for?");
+  });
+});
+
 describe("who a message is to", () => {
   it.each([
     "Remind me to call Carol tomorrow",

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turns items into plain sentences. Text from the pod is always quoted, clipped and cleaned. */
-import { daySpan, daysBetween, longDay, type Moment, onDay } from "./calendar.js";
+import { clockText, daySpan, daysBetween, longDay, type Moment, onDay } from "./calendar.js";
 import { type Corpus, type Entry, fact, type Span } from "./corpus.js";
 import type { PodAnswer, PodItem, PodOccurrence } from "./items.js";
 
@@ -44,6 +44,33 @@ export function money(value: number, currency: string): string {
   }
 }
 
+/** "once", "twice", "three times", "no times". */
+export const timesText = (count: number): string =>
+  count === 1 ? "once" : count === 2 ? "twice" : amountOf(count, "time");
+/** A reading with its unit: "73.2 kg", "118/76 mmHg", or "7 hours 12 minutes" for seconds. */
+export function measureText(unit: string, value: number, second?: number): string {
+  if (unit === "s") {
+    const minutes = Math.round(value / 60);
+    const hours = Math.floor(minutes / 60);
+    return (
+      [
+        hours ? `${hours} hour${hours === 1 ? "" : "s"}` : "",
+        minutes % 60 ? `${minutes % 60} minute${minutes % 60 === 1 ? "" : "s"}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ") || "0 minutes"
+    );
+  }
+  const written = [value, ...(second === undefined ? [] : [second])]
+    .map((number) =>
+      new Intl.NumberFormat("en-GB", {
+        maximumFractionDigits: unit === "kg" || unit === "km" ? 1 : 0,
+      }).format(number),
+    )
+    .join("/");
+  return `${written} ${clean(unit, 20)}`;
+}
+
 export function isOver(span: Span, corpus: Corpus): boolean {
   const { now } = corpus.calendar;
   if (span.lastDay !== now.day) return span.lastDay < now.day;
@@ -57,8 +84,8 @@ export function whenOf(span: Span, corpus: Corpus): string {
   const day = onDay(start.day, today);
   if (!start.time) return day;
   return end?.time && end.at > start.at
-    ? `${day}, from ${start.time} to ${end.time}`
-    : `${day} at ${start.time}`;
+    ? `${day}, from ${clockText(start.time)} to ${clockText(end.time)}`
+    : `${day} at ${clockText(start.time)}`;
 }
 /** "14:00 to 15:00 “Design review”", for a list whose day is already said. */
 export function briefly(entry: Entry, span: Span, singleDay: boolean, today: string): string {
@@ -70,8 +97,8 @@ export function briefly(entry: Entry, span: Span, singleDay: boolean, today: str
   const elsewhere = start.elsewhere && entry.item.kind === "booking";
   const zone = elsewhere ? " (your time)" : "";
   return singleDay
-    ? `${title} at ${start.time}${zone}`
-    : `${title} (${longDay(start.day, today)}, ${start.time}${elsewhere ? ", your time" : ""})`;
+    ? `${title} at ${clockText(start.time)}${zone}`
+    : `${title} (${longDay(start.day, today)}, ${clockText(start.time)}${elsewhere ? ", your time" : ""})`;
 }
 
 export function titleOf(item: PodItem): string {
@@ -106,14 +133,14 @@ export function happening(entry: Entry, span: Span, corpus: Corpus): string {
     const to = clean(fact(item, "to")?.value ?? "", 80);
     const from = clean(fact(item, "from")?.value ?? "", 80);
     const number = fact(item, "flight number", "train number")?.value;
-    const leaving = `${onDay(span.start.day, today)}${span.start.time ? ` at ${span.start.time}` : ""}`;
+    const leaving = `${onDay(span.start.day, today)}${span.start.time ? ` at ${clockText(span.start.time)}` : ""}`;
     // Tickets show the time at the airport. This is the reader's own, so say so when they differ.
     const zone = span.start.elsewhere || span.end?.elsewhere ? " (your time)" : "";
     const next =
       span.end && span.end.day !== span.start.day ? ` ${onDay(span.end.day, today)}` : "";
     const arriving =
       span.end?.time && span.end.at > span.start.at
-        ? `, arriving${next} at ${span.end.time}${zone}`
+        ? `, arriving${next} at ${clockText(span.end.time)}${zone}`
         : zone;
     if (type === "flight" && to)
       return `You ${over ? "flew" : "fly"}${from ? ` from ${from}` : ""} to ${to} ${leaving}${arriving}${number ? `, on flight ${clean(number, 20)}` : ""}${reference(item)}.`;
@@ -149,7 +176,7 @@ export function dueOf(entry: Entry, corpus: Corpus): string {
         : away === -1
           ? "yesterday"
           : longDay(due.day, today);
-  return `due ${day}${due.time ? ` at ${due.time}` : ""}`;
+  return `due ${day}${due.time ? ` at ${clockText(due.time)}` : ""}`;
 }
 
 export function result(
