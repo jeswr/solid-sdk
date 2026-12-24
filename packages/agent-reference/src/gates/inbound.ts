@@ -54,7 +54,11 @@ import { readCarried } from "../settlement/carried.js";
 
 import { digestBytes as credentialDigest } from "../core/canonical.js";
 import { mapCodeClaim, type PublisherBlockCheck } from "../mechanisms/code-mapping.js";
-import { isClaimEvidence, verifySelectivePresentation } from "../mechanisms/selective.js";
+import {
+  isClaimEvidence,
+  unverifiedEvidenceClaim,
+  verifySelectivePresentation,
+} from "../mechanisms/selective.js";
 import { copyData } from "../model/copy.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
 import {
@@ -3216,12 +3220,13 @@ export class InboundGate {
    */
   async admitStatements(
     items: readonly { readonly jws: string; readonly format?: string }[],
-    opts: Parameters<InboundGate["admitStatementBatch"]>[1],
+    opts: Omit<Parameters<InboundGate["admitStatementBatch"]>[1], "at">,
   ): Promise<{ admitted: number; refused: number; reason?: ReasonCode }> {
     // The batch's subjects are its own; the message being admitted is attributed again after.
     const previous = this.recordSubject;
     try {
-      return await this.admitStatementBatch(items, opts);
+      // One instant decides terms, fitness and precedence for the whole batch.
+      return await this.admitStatementBatch(items, { ...opts, at: this.deps.now() });
     } finally {
       this.recordSubject = previous;
       for (const { jws } of items) this.releaseProofRequest(jws);
@@ -3231,6 +3236,7 @@ export class InboundGate {
   private async admitStatementBatch(
     items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
+      readonly at: string;
       readonly subject?: Iri;
       readonly expectedSubject?: Iri;
       readonly task: string;
@@ -3551,7 +3557,11 @@ export class InboundGate {
         return undefined;
       };
       if (needsBatch && termsPassed) {
-        const candidate = await this.corroborationCandidate(checked.get(ev.value));
+        const candidate = await this.corroborationCandidate(
+          checked.get(ev.value),
+          undefined,
+          opts.at,
+        );
         if (candidate) candidates.push(candidate);
       }
       return { finish };
@@ -3583,6 +3593,7 @@ export class InboundGate {
       opts.purpose,
       this.deps.gate.taskId ?? opts.taskId ?? "*",
       fresh,
+      opts.at,
     );
     this.recordSubject = batchSubject;
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
@@ -3717,19 +3728,44 @@ export class Admission {
     };
   }
 
-  private restrictCarriedClaims(request: FactUseRequest, freshClaims: ReadonlySet<Claim>): void {
+  private restrictCarriedClaims(
+    msg: AnyMessage,
+    request: FactUseRequest,
+    freshClaims: ReadonlySet<Claim>,
+  ): void {
     const { memory } = this.deps;
     const usableClaims = new Set<Claim>();
-    for (const [value, { claim }] of this.claimCache) {
-      if (!claim) continue;
+    for (const item of this.claims(msg)) {
+      const { value } = item;
+      let claim = this.claimCache.get(value)?.claim;
+      if (!claim) {
+        // A retained statement can come back under a proof that does not verify. The core
+        // recognises it by its content, so its retained terms still decide.
+        try {
+          claim = claimSchema.parse(unverifiedEvidenceClaim(item));
+        } catch {
+          continue;
+        }
+      }
       const digest = digestOf(claim);
-      const fact = memory.facts.get(claim.id ?? digest);
-      if (!fact || fact.digest !== digest) continue;
+      const id = claim.id ?? digest;
+      const active = memory.facts.get(id);
+      const held = memory.precedenceHolds[id];
+      const fact = active?.digest === digest ? active : held?.digest === digest ? held : undefined;
+      if (!fact) continue;
       const fresh = freshClaims.has(claim);
-      if (!this.gate.assessFactUse(fact, request, fresh).usable) {
+      const use = this.gate.assessFactUse(
+        fact,
+        // A request that states no purpose reads a held statement for the purpose it was
+        // admitted for.
+        fact === held && !request.purpose ? { ...request, purpose: fact.admittedPurpose } : request,
+        fresh,
+      );
+      if (!use.usable) {
         this.unusableEvidence.add(value);
         this.claimsAdmitted = false;
-      } else if (fresh && !this.unusableEvidence.has(value)) usableClaims.add(claim);
+      } else if (fact === active && fresh && !this.unusableEvidence.has(value))
+        usableClaims.add(claim);
     }
     this.admittedClaims = this.admittedClaims.filter((claim) => usableClaims.has(claim));
   }
@@ -4315,7 +4351,7 @@ export class Admission {
     }
     const freshClaims = new Set(this.admittedClaims);
     const fresh = new Set(this.admittedClaims.map((claim) => claim.id ?? digestOf(claim)));
-    this.restrictCarriedClaims(need, freshClaims);
+    this.restrictCarriedClaims(msg, need, freshClaims);
     // Operation support remains admitted when claim coverage needs more evidence.
     // Other message paths keep their existing runtime admission boundary.
     const task = this.deps.gate.taskId ?? conv.id;
@@ -4390,7 +4426,7 @@ export class Admission {
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
       return { ok: false, reason: "completeness-not-established", detail: conflict, askMore: true };
     }
-    this.restrictCarriedClaims(need, freshClaims);
+    this.restrictCarriedClaims(msg, need, freshClaims);
     if (required.length > 0) {
       const { missing, blocked } = this.missingClaims(required, task, subject, need);
       const sources = this.deps.gate.claimSources;
