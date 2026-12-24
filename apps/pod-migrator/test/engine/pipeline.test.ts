@@ -297,6 +297,51 @@ describe("migration with an independently enforcing LDP server", () => {
       expect(result.failed[0]?.error).toContain("widens");
     });
 
+    describe("around files whose own source permissions can't be read", () => {
+      async function guarded() {
+        const { source, target, sides } = await existing("wac");
+        const open = policy(grant(undefined, { appliesTo: "both" }));
+        const reader = policy(grant());
+        for (const pod of [source, target])
+          pod.setAcl(`${pod.root}notes/`, await acl(pod, `${pod.root}notes/`, reader));
+        source.denied.set(`GET ${source.acl(`${source.root}notes/a`)}`, 403);
+        source.denied.set(`GET ${source.acl(`${source.root}notes/deep/`)}`, 403);
+        source.setAcl(source.root, await acl(source, source.root, open));
+        source.store(`${source.root}c`, "third");
+        const plan = await planMigration(sides);
+        expect(plan.report.some((entry) => entry.widerFolder)).toBe(false);
+        return { source, target, sides, executable: finalizePlan(plan, resolve(plan)) };
+      }
+
+      it("copies them into a folder that is as open as before", async () => {
+        const { sides, executable } = await guarded();
+        const result = await executeMigration(executable, sides);
+        expect(result.failed).toEqual([]);
+        expect(result.verified).toBe(true);
+      });
+
+      it("still notices that the source folder was closed", async () => {
+        const { source, target, sides, executable } = await guarded();
+        const folder = `${source.root}notes/`;
+        source.setAcl(folder, await acl(source, folder));
+        const result = await executeMigration(executable, sides);
+        expect(result.failed[0]?.error).toContain("widens");
+        expect(target.requests.some((request) => request.method === "PUT")).toBe(false);
+      });
+    });
+
+    it("does not suggest filling an empty file that is open to more people", async () => {
+      const { target, sides } = await existing("wac");
+      const file = `${target.root}notes/a`;
+      target.store(file, "");
+      target.setAcl(file, await acl(target, file, policy(grant())));
+      const plan = await planMigration(sides);
+      expect(plan.report.find((entry) => entry.resourceUrl.endsWith("notes/a"))).toMatchObject({
+        recommended: "skip",
+      });
+      expect(() => finalizePlan(plan, resolve(plan))).not.toThrow();
+    });
+
     it("asks nothing about the permissions of a folder it will not write", async () => {
       const { source, sides } = await existing("acp");
       const folder = `${source.root}notes/`;

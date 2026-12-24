@@ -206,10 +206,20 @@ export async function executeMigration(
   }
   try {
     checkCancel();
+    // Folders that stay as they are show the names of what is copied into them.
+    const keptFolders = resources
+      .filter(({ skipped, state: { resource, exists } }) => {
+        const holds = (entry: (typeof active)[number]) =>
+          entry.state.resource.targetUrl.startsWith(resource.targetUrl);
+        return skipped && exists && resource.kind === "container" && active.some(holds);
+      })
+      .map((entry) => entry.state);
     // Re-read all relevant access documents before the first write; stale reviews fail closed.
     const sourceDocs = await currentDocuments(
       state.source,
-      active.filter((e) => !e.state.unreadable).map((e) => e.state.resource.sourceUrl),
+      [...active.map((entry) => entry.state), ...keptFolders]
+        .filter((entry) => !entry.unreadable)
+        .map((entry) => entry.resource.sourceUrl),
       state.sourceSystem,
     );
     const targetDocs = await currentDocuments(
@@ -289,10 +299,8 @@ export async function executeMigration(
         throw new TypeError("Root access document changed after review");
       if (doc?.etag) aclEtags.set(current, doc.etag);
     }
-    // Folders that stay as they are show the names of what is copied into them.
-    for (const { state: folder } of resources.filter((entry) => entry.skipped)) {
-      const { sourceUrl, targetUrl, kind } = folder.resource;
-      if (kind !== "container" || !folder.exists || !targetDocs.has(targetUrl)) continue;
+    for (const folder of keptFolders) {
+      const { sourceUrl, targetUrl } = folder.resource;
       current = targetUrl;
       requireOk(await state.target.http.head(current, { signal: opts.signal }));
       const targetEffective = effectivePolicy(

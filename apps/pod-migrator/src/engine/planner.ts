@@ -345,14 +345,14 @@ async function buildPlan(opts: {
     const targetHead = targetHeads.get(resource.targetUrl) as Response;
     const exists = targetHead.ok;
     // Contents are proven one by one, but a kept folder's own rules also show their names.
-    const wider =
+    const noWider =
       exists &&
-      resource.kind === "container" &&
-      !admits(sourceEffective, targetEffective, {
+      admits(sourceEffective, targetEffective, {
         sourceOwner: source.ownerWebId,
         targetOwner: target.ownerWebId,
         groups,
       });
+    const wider = exists && resource.kind === "container" && !noWider;
     const widerFolder = wider ? { widerFolder: true as const } : {};
     // Never written, so nothing about its own or its members' translation is left to decide.
     const kept = exists && resource.kind === "container" && resource.targetUrl !== target.root;
@@ -401,7 +401,11 @@ async function buildPlan(opts: {
                 ? ["skip", "per-resource", "abort"]
                 : ["per-resource", "skip", "abort"]
               : // An empty file where the source has content is what an interrupted copy leaves.
-                targetHead.headers.get("content-length") === "0" && resource.size
+                // Suggest finishing it only where its permissions and ETag allow that.
+                noWider &&
+                  targetHead.headers.get("etag") &&
+                  targetHead.headers.get("content-length") === "0" &&
+                  resource.size
                 ? ["overwrite", "skip", "abort"]
                 : ["skip", "overwrite", "abort"],
         ),

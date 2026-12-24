@@ -20,7 +20,7 @@ const leaveOutFolder: Words = {
 
 /** Said when a folder that stays as it is lets in more people than the old pod's folder. */
 export const widerFolder =
-  "In the new pod, this folder is open to people who can’t open it in the old pod. They could see the names of the files copied into it, or change what is in it if they can edit it. The files keep their own permissions.";
+  "The new pod’s folder may let people do more than the old pod’s folder does. They could see the names of the files copied into it, or change what is in it if they can edit it. The files keep their own permissions.";
 export const emptyFile =
   "The file in the new pod is empty. An earlier migration may have stopped before copying it.";
 
