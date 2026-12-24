@@ -95,7 +95,9 @@ export function changeSeries(
           zone,
           EXPANSION,
         ).filter((one) => +asDate(one.start) < +asDate(at)).length;
-  if (which === "all" || !earlier) {
+  if (!earlier && !edited) return { series: null };
+  // From the very start, "following" is all of it, which can keep its document.
+  if (which === "all" || +asDate(at) === +asDate(series.start)) {
     if (!edited) return { series: null };
     const start = move(series.start);
     const length =
@@ -113,7 +115,7 @@ export function changeSeries(
     };
   }
   const until = civil(at) ? addDays(at, -1) : new Date(Math.floor(+at / 1000) * 1000 - 1000);
-  const ended = { ...series, recurrence: { ...rule, count: undefined, until } };
+  const ended = earlier ? { ...series, recurrence: { ...rule, count: undefined, until } } : null;
   if (!edited) return { series: ended };
   const next = edited.recurrence;
   return {

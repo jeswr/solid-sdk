@@ -416,8 +416,9 @@ export function calendarChangeTools(
             allowShared,
             repeats: newText ? undefined : url,
           });
-          if (split) writeEvent(document.dataset, url, event, series as CalendarEvent);
-          await replaceDocument(pod, document, split ? document.dataset : null, {
+          const rest = split ? series : null;
+          if (rest) writeEvent(document.dataset, url, event, rest);
+          await replaceDocument(pod, document, rest && document.dataset, {
             listTool: "calendar_list",
             undone,
           });
@@ -426,7 +427,7 @@ export function calendarChangeTools(
             hintOf(
               which === "this" && event.recurrence && "Only this one changed; the others stay.",
               which === "following" &&
-                split &&
+                rest !== null &&
                 "This one and those after it changed; earlier ones stay as they were.",
               "It has a new id.",
             ),

@@ -4,7 +4,7 @@ import { DocumentDoc, documentSubject, parseDocument } from "@jeswr/solid-docs";
 import { expandEvent, parseEvent } from "@jeswr/solid-scheduling/events";
 import { DataFactory, Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { connect, everydayPod, seed, url } from "./everyday-pod.js";
+import { connect, everydayPod, register, seed, url } from "./everyday-pod.js";
 
 const LONDON = { timeZone: "Europe/London" };
 const FRIEND = "https://pod.example/bob/profile/card#me";
@@ -383,4 +383,54 @@ it("still expands what it wrote", async () => {
   expect(expandEvent(event as never, new Date("2027-03-01"), new Date("2027-04-01"))).toHaveLength(
     4,
   );
+});
+
+describe("a calendar imported from Google", () => {
+  const Path =
+    "integrations/google-takeout/google-calendar/Family_abc123@group.calendar.google.com.ics.ttl";
+  async function importPod() {
+    const { pod, ...rest } = await calendarPod();
+    const S = "https://schema.org/";
+    const C = "https://jeswr.org/ns/sectors/scheduling#";
+    const at = "http://www.w3.org/2001/XMLSchema#dateTime";
+    await pod.put(
+      Path,
+      `@prefix s: <${S}>. @prefix c: <${C}>.
+<#a> a s:Event; s:name "Parents evening"; s:startDate "2027-01-05T18:00:00Z"^^<${at}>; s:endDate "2027-01-05T18:00:00Z"^^<${at}>.
+<#b> a s:Event; s:startDate "2027-01-05T09:00:00Z"^^<${at}>; s:endDate "2027-01-05T10:00:00Z"^^<${at}>;
+  c:recurrence [ c:frequency "WEEKLY"; s:scheduleTimezone "Europe/London"; s:exceptDate "2027-01-12T09:00:00"^^<${at}> ].
+<#c> a s:Event; s:name "Broken"; s:startDate "soon".`,
+    );
+    await register(pod, [
+      { forClass: `${S}Event`, container: url("integrations/google-takeout/google-calendar/") },
+      { forClass: `${S}Event`, container: url("elsewhere/") },
+    ]);
+    return { pod, ...rest };
+  }
+
+  it("is listed beside the person's own, in the day's overview too", async () => {
+    const { call } = await importPod();
+    const day = await call("calendar_list", { from: "2027-01-05", to: "2027-01-19" });
+    expect(day.events.map((event: { title: string }) => event.title)).toEqual([
+      "(no title)",
+      "Dentist",
+      "Parents evening",
+      "(no title)",
+    ]);
+    expect(day.events[2]).toMatchObject({ calendar: "Family", imported: true });
+    expect(day.hint).toMatch(/1 item could not be read/);
+    expect((await call("day_overview", { date: "2027-01-05" })).events).toHaveLength(3);
+    const family = { from: "2027-01-05", calendar: "family" };
+    expect((await call("calendar_list", family)).events).toHaveLength(2);
+  });
+
+  it("is never changed", async () => {
+    const { pod, call, refuse } = await importPod();
+    const before = await pod.text(Path);
+    const [event] = (await call("calendar_list", { from: "2027-01-05", query: "parents" })).events;
+    expect(await refuse("calendar_update", { id: event.id, title: "x" })).toMatch(/imported/);
+    const removal = { type: "event", id: event.id, title: event.title };
+    expect(await refuse("item_remove", removal)).toMatch(/imported.*change it there/);
+    expect(await pod.text(Path)).toBe(before);
+  });
 });

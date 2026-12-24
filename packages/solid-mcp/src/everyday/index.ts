@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { PodPort } from "../pod-port.js";
 import { defineTool, type PodTool, READ_HINTS } from "../tool.js";
 import { bookmarkTools } from "./bookmarks.js";
-import { calendarTools, eventShape, readCalendars, readEvents } from "./calendar.js";
+import { calendarTools, eventShape, readAllCalendars, readEvents } from "./calendar.js";
 import { calendarChangeTools } from "./calendar-change.js";
 import { contactTools } from "./contacts.js";
 import { contactChangeTools } from "./contacts-change.js";
@@ -53,7 +53,7 @@ function dayOverview(pod: PodPort, readOnly: boolean, defaultZone: string | unde
         const date = resolveDay(input.date, at);
         return withAppReader(pod, async (reader) => {
           const [events, tasks] = await Promise.all([
-            readCalendars(pod, reader).then((calendars) =>
+            readAllCalendars(pod, reader).then((calendars) =>
               readEvents(pod, reader, calendars, { from: date, to: date, timeZone: at.timeZone }),
             ),
             readLists(pod, reader).then((lists) =>
