@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { defaultMandate } from "@jeswr/agent-mandate/issue";
-import { solidOdrlEngine } from "@jeswr/agent-mandate/verify";
+import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -216,7 +216,20 @@ it.each([
   memoryScope,
 }) => {
   const user = userEvent.setup();
-  mandate = { ...mandate, memoryScope };
+  // Permissions that rule everyone else out are ones where the owner saw who it may write to.
+  mandate = {
+    ...mandate,
+    memoryScope,
+    prohibitions: [
+      {
+        type: "prohibition",
+        action: `${AGENT}SendMessage`,
+        constraints: [
+          { leftOperand: `${AGENT}recipientSet`, operator: "isNoneOf", rightOperand: [HASH] },
+        ],
+      },
+    ],
+  };
   const data = {
     mandate,
     remembered: mandate,

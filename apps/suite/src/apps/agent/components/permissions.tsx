@@ -4,7 +4,19 @@
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Mandate } from "@jeswr/agent-mandate";
-import { Badge, Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  toast,
+} from "@jeswr/suite-ui";
 import { CalendarCheck, FlaskConical, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +26,9 @@ import { formatDate, formatWhen } from "../lib/format";
 import { useAgentQuery, useAgentWorkspace, useSteady } from "../lib/hooks";
 import { signedRecipients } from "../lib/mandate-rules";
 import {
+  AgentIdentityError,
   activateMandate,
+  agentIdentity,
   buildEditorMandate,
   type EditorValues,
   editorDefaults,
@@ -26,7 +40,6 @@ import {
   mandateHistory,
   PendingRevocation,
   previewMandate,
-  readAgentIdentity,
   revokeMandate,
   testsTemplate,
 } from "../lib/mandates";
@@ -72,14 +85,22 @@ const HISTORY: Record<MandateHistory["status"], string> = {
   unreadable: "Couldn't be read",
 };
 
+const SAVED = "Your permissions have been saved.";
+
 export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
   const latest = useAgentQuery(client.workspace, async (c) => {
-    const [accounts, agent, mandate] = await Promise.all([
+    // Permissions are signed for whoever the introduction names, so a stranger's ends here.
+    let stranger: string | undefined;
+    const agent = await agentIdentity(c, session.webId).catch((error) => {
+      if (!(error instanceof AgentIdentityError)) throw error;
+      stranger = error.url;
+      return undefined;
+    });
+    const [accounts, mandate] = await Promise.all([
       readAccounts(c),
-      readAgentIdentity(c),
-      loadVerifiedMandate(c, session),
+      stranger ? undefined : loadVerifiedMandate(c, session),
     ]);
     if (accounts.some((a) => "error" in a)) throw new Error("An account could not be read");
     // With no current permission, keep the owner's last signed memory choice (e.g. OFF).
@@ -89,6 +110,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
       agent,
       mandate,
       remembered,
+      stranger,
     };
   });
   const previous = useSteady(
@@ -120,7 +142,14 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
+  /** What was just changed, in place of the buttons that changed it. */
+  const [saved, setSaved] = useState("");
+  const savedNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (saved) savedNotice.current?.focus();
+  }, [saved]);
+  const [stopping, setStopping] = useState(false);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState<PendingRevocation | undefined>();
   const accountHashes =
     data?.accounts.flatMap((a) => (a.channelHandleHash ? [a.channelHandleHash] : [])) ?? [];
@@ -132,7 +161,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const show = (next: Editing | undefined, review?: typeof preview) => {
     setEditing(next);
     setPreview(review);
-    setSaved(false);
+    setSaved("");
     setError("");
     // What was asked for opens below the choices, so take the person there.
     focusWorkspace();
@@ -189,7 +218,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
   const makePreview = form.handleSubmit(async (values) => {
     if (!data?.agent) return;
     setError("");
-    setSaved(false);
+    setSaved("");
     try {
       const review = await describe(
         buildEditorMandate(values, options(data.agent, values.recipients)),
@@ -200,19 +229,19 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
       failed();
     }
   });
-  const run = (action: () => Promise<unknown>, message: string) => {
+  const run = (action: () => Promise<unknown>, message: string, notice = SAVED) => {
     if (inFlight.current) return;
     void device.requireKey(() => {
       if (inFlight.current) return;
       inFlight.current = true;
       setBusy(true);
       setError("");
-      setSaved(false);
+      setSaved("");
       setPending(undefined);
       void action()
         .then(
           () => {
-            setSaved(true);
+            setSaved(notice);
             setPreview(undefined);
             setEditing(undefined);
             setReplaced(shown.current);
@@ -319,8 +348,14 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
         </div>
       )}
       {saved && (
-        <p role="status" className="agent-notice" data-tone="good">
-          Your permissions have been saved.
+        <p
+          ref={savedNotice}
+          role="status"
+          tabIndex={-1}
+          className="agent-notice agent-focus-target"
+          data-tone="good"
+        >
+          {saved}
         </p>
       )}
       {data && (
@@ -335,9 +370,10 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
                 <MandateDescription mandate={data.mandate} accounts={data.accounts} />
                 <div className="agent-card-foot">
                   <Button
+                    ref={stopButton}
                     variant="outline"
                     disabled={busy || !!pending}
-                    onClick={() => run(() => revokeMandate(client, session), "Permissions stopped")}
+                    onClick={() => setStopping(true)}
                   >
                     Stop using these permissions
                   </Button>
@@ -346,6 +382,21 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
                   </p>
                 </div>
               </>
+            ) : data.stranger ? (
+              <div className="agent-notice" data-tone="bad" role="alert">
+                <p>
+                  <strong>Something in your pod says your agent is somebody else.</strong> You can't
+                  see or change its permissions here until that is put right, because they could go
+                  to a stranger. If you didn't write that file yourself, delete it. Then, on your
+                  agent's computer, run <code>awp setup</code> again.
+                </p>
+                <details>
+                  <summary>Technical details</summary>
+                  <p>
+                    The file is <code>{data.stranger}</code>
+                  </p>
+                </details>
+              </div>
             ) : (
               <p>Nothing. Your agent needs permissions from you before it can act.</p>
             )}
@@ -359,7 +410,7 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
                 Pick a starting point. You see exactly what it means before you sign anything.
               </p>
             </div>
-            {!data.agent && (
+            {!data.agent && !data.stranger && (
               <p role="status" className="agent-notice">
                 Your agent hasn't checked in yet. Start it once, then come back to give it
                 permissions.
@@ -440,6 +491,37 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
           )}
         </>
       )}
+      <AlertDialog open={stopping} onOpenChange={setStopping}>
+        <AlertDialogContent
+          className="agent-app"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            stopButton.current?.focus();
+          }}
+        >
+          <AlertDialogTitle>Stop using these permissions?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Your agent then can't do anything for you, including what you have already approved. To
+            start again you choose and sign new permissions.
+          </AlertDialogDescription>
+          <div className="agent-row">
+            <AlertDialogCancel>Keep them</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setStopping(false);
+                run(
+                  () => revokeMandate(client, session),
+                  "Permissions stopped",
+                  "Your agent has no permissions now, so it can't do anything until you give it new ones.",
+                );
+              }}
+            >
+              Stop using them
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </Screen>
   );
 }

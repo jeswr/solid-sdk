@@ -237,6 +237,8 @@ it("shows a draft that arrives ready to approve, and follows it until it is sent
   await f.press("Approve", f.card());
   await until(() => f.state()?.startsWith("Approved."));
   expect(f.button("Approve", f.card())).toBeUndefined();
+  // The buttons are gone; the keyboard stays on the card.
+  await until(() => document.activeElement === f.card().querySelector('footer [role="status"]'));
   await f.outcome(proposal, "sent");
   await until(() => f.state() === "Sent");
   // Once it is known, the page stops asking about it.
@@ -471,6 +473,7 @@ it("shows a declined draft as declined at once, and asks nothing more about it",
   const f = await drafted();
   await f.press("Decline", f.card());
   await until(() => f.state() === "Declined");
+  await until(() => document.activeElement === f.card().querySelector('footer [role="status"]'));
   await wait(800);
   f.requests.length = 0;
   await wait(500);

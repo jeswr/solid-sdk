@@ -5,13 +5,12 @@ import { Button } from "@jeswr/suite-ui";
 import { ArrowDown } from "lucide-react";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { proposalSentence } from "../lib/approval-details";
+import { type Outlook, proposalSentence } from "../lib/approval-details";
 import type { PendingTurn } from "../lib/chat-work";
 import { formatDay, formatTime, formatWhen } from "../lib/format";
 import type { StoredMemory } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
 import type { ProposalProgress } from "../lib/proposal-state";
-import type { AgentStatus } from "../lib/status";
 import type { Lookup } from "../lib/use-requests";
 import { ProposalCard } from "./chat-proposal";
 import { MessageText } from "./chat-text";
@@ -24,8 +23,8 @@ export interface ThreadRequests {
   /** Look for the requests again after they couldn't be read. */
   reload(): void;
   replaced(id: string): boolean;
-  /** What the agent is doing, which decides when it can act on an approval. */
-  agent: AgentStatus["state"];
+  /** What decides when the agent can act on an approval. */
+  outlook: Outlook;
   /** What the owner asked the agent to remember in this message. */
   memories(turn: string): {
     stored: StoredMemory;
@@ -167,6 +166,7 @@ export function Thread({
                           key={stored.terms.target}
                           stored={stored}
                           state={state}
+                          outlook={requests.outlook}
                           busy={requests.busy}
                           decide={decide}
                         />
@@ -266,7 +266,7 @@ function Reference({
         proposal={found.proposal}
         accounts={requests.accounts}
         progress={found.progress}
-        agent={requests.agent}
+        outlook={requests.outlook}
         replaced={requests.replaced(id)}
         busy={requests.busy}
         decide={(decision) => requests.decide(found.proposal, decision)}

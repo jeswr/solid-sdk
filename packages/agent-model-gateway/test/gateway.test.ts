@@ -1219,7 +1219,9 @@ describe("Anthropic Proposer SDK isolation", () => {
     const error = await failure(s.gateway.proposer.propose([], context()));
     expect(error.calls).toHaveLength(1);
     expect(error.calls[0]).toMatchObject({ failed: true, latencyMs: expect.any(Number) });
-    expect(error.calls[0]).not.toHaveProperty("inputTokens");
+    // The provider had read, and charges for, the input.
+    expect(error.calls[0]).toMatchObject({ inputTokens: 11 });
+    expect(error.calls[0]).not.toHaveProperty("tokens");
     expect(error.calls[0]).not.toHaveProperty("outputTokens");
   });
   it("uses default clock in SDK sessions", async () => {

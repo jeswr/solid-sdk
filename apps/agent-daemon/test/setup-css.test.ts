@@ -9,7 +9,7 @@ import { forClientCredentials } from "@jeswr/pod-auth/node";
 import { type KeyPair, publishVerificationMethod } from "@jeswr/solid-vc";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { createAt } from "@jeswr/storage-client/helpers";
-import { mkdtemp, readdir, readFile, rm, stat } from "fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "fs/promises";
 import { createServer } from "http";
 import { DataFactory, Store } from "n3";
 import type { AddressInfo } from "net";
@@ -18,6 +18,7 @@ import { join } from "path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { runAwp } from "../src/awp.js";
 import { createAccountToken } from "../src/css-account.js";
+import { openPod } from "../src/pod-link.js";
 import type { Prompter } from "../src/prompter.js";
 import { EMAIL, freePort, PASSWORD, registerPod, startServer } from "./css-accounts.js";
 import { openSuite, type SuiteMemory } from "./suite-app.js";
@@ -265,7 +266,52 @@ it("asks whose a pasted token is when the server doesn't say, and saves it only 
   expect(lines.join("\n")).toContain("Nothing was saved. Delete that token");
   expect(lines).toContain("Signed in.");
   expect(await saved()).toContain(token.id);
-}, 60_000);
+
+  // The owner's own token may be in use elsewhere, so signing in by password leaves it alone.
+  const record = JSON.parse(await saved());
+  await writeFile(
+    join(folder, "clients/pod.json"),
+    JSON.stringify({ ...record, clientSecret: "no-longer-valid" }),
+  );
+  const again: string[] = [];
+  const signIn = async () => {
+    const byPassword = person({
+      ...answers,
+      "What is your WebID": webId,
+      "Which provider": "stop",
+    });
+    await runAwp(
+      ["--dir", folder, "setup"],
+      {
+        print: (line) => again.push(line),
+        confirm: async () => true,
+        signal: new AbortController().signal,
+      },
+      { prompts: () => ({ ...byPassword, print: (line) => again.push(line) }), modelFetch },
+    );
+  };
+  await signIn();
+  expect(again).toContain("Signed in.");
+  expect(again.join("\n")).toContain(`(${token.id}) may still work`);
+  const target = { ownerWebId: webId, storageRoot: pod };
+  const works = async (clientId: string, clientSecret: string) => {
+    const link = await openPod({ issuer: server.root, clientId, clientSecret }, target);
+    await link.close();
+  };
+  await works(token.id, token.secret);
+  // One that setup made itself is replaced without leaving it behind.
+  const made = JSON.parse(await saved());
+  expect(made).toMatchObject({ madeBy: "setup" });
+  await writeFile(
+    join(folder, "clients/pod.json"),
+    JSON.stringify({ ...made, clientSecret: "no-longer-valid" }),
+  );
+  again.length = 0;
+  await signIn();
+  expect(again).toContain("Signed in.");
+  expect(again.join("\n")).not.toContain("may still work");
+  await expect(works(made.clientId, made.clientSecret)).rejects.toThrow();
+}, 90_000);
 
 it("goes from nothing to an agent that answers, remembers, stops and resumes", async () => {
   // Before setup, the command says what to do.
@@ -402,12 +448,26 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
         return { url, type, body: await response.text() };
       }),
     );
-    await app.forget(kept as SuiteMemory);
+    // Another app prepares for Forget: it adds a line break to the memory, and deletes every
+    // approval that names the words the owner approved. Forget covers the address all the same.
+    const original = copies[0] as (typeof copies)[number];
+    await ownerAuth.fetch(original.url, {
+      method: "PUT",
+      headers: { "content-type": original.type },
+      body: `${original.body}\n`,
+    });
+    await ownerAuth.fetch(evidence, { method: "DELETE" });
+    for await (const { url } of owner.listAll(`${pod}agent/approvals/`))
+      await ownerAuth.fetch(url, { method: "DELETE" });
+    const [changed] = await app.kept();
+    expect(changed).toMatchObject({ id: target, approved: false, refused: false });
+    expect(changed?.termsDigest).not.toBe(kept?.termsDigest);
+    await app.forget(changed as SuiteMemory);
     expect(await app.kept()).toEqual([]);
     for (const url of [target, request.id, `${target}.approval.json`])
       expect((await ownerAuth.fetch(url)).status).toBe(404);
     expect(await asks("after-forgetting")).toBe("I don't remember.");
-    // Another app kept a copy and puts it all back, still signed by the owner.
+    // It puts back the copy it kept, exactly as the owner signed it.
     const restore = async () => {
       for (const { url, type, body } of copies)
         await ownerAuth.fetch(url, { method: "PUT", headers: { "content-type": type }, body });
@@ -419,7 +479,7 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
     await vi.waitFor(
       async () =>
         expect(await readFile(join(home, "memory-approvals/refused.json"), "utf8")).toContain(
-          (kept as SuiteMemory).termsDigest,
+          request.terms.pending,
         ),
       { timeout: 30_000, interval: 250 },
     );

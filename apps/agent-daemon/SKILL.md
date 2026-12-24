@@ -85,7 +85,7 @@ come from trusted host configuration. Preserve the gate's own persistent state
 across restarts. Use `createTestMemory` for fixtures that have no owner mandate.
 
 A refused or forgotten memory stays refused: pass `createRefusedMemories(...).load` as
-`loadRefused`, and never drop an entry or answer an error with an empty set. Wrap a
+`loadRefused` and its result to `settle`, and never drop an entry or answer an error with an empty set. Wrap a
 gateway that costs money in `limitedGateway`; it counts on disk before each run. Text from
 the pod (such as the Type Index's addresses) goes in `ConversationInput.places`, never in
 `instructions`.

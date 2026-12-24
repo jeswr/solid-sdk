@@ -26,9 +26,9 @@ import {
 import {
   approvalExplanation,
   approvalKind,
-  approvedLabel,
   failureLabel,
   formatMoney,
+  type Outlook,
   proposalSentence,
 } from "../lib/approval-details";
 import type { Row } from "../lib/client";
@@ -62,10 +62,10 @@ import {
 } from "../lib/queue";
 import { loadedRecords, readAccounts } from "../lib/readers";
 import { createAgentSigner } from "../lib/sign";
-import type { AgentStatus } from "../lib/status";
 import { type ApprovalWork, useApprovalWork } from "../lib/use-queue";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
+import { ApprovedNote, useKeptPlace, useOutlook } from "./approved-note";
 import { EarlierRequests } from "./earlier-requests";
 import {
   MemoryPermission,
@@ -226,14 +226,21 @@ function RequestReason({ row }: { row: PendingApproval }) {
   );
 }
 
-function DecisionState({ row, agent }: { row: PendingApproval; agent: AgentStatus["state"] }) {
+function DecisionState({ row, outlook }: { row: PendingApproval; outlook: Outlook }) {
   if (row.state === "pending") return null;
   return (
     <div className="agent-decided" data-state={row.state}>
       {row.state === "approved" ? (
         <>
-          <p>{approvedLabel(row.proposal.intent.action, agent, row.overdue)}</p>
-          {agent !== "stopped" && <AgentControl stopped={false} link />}
+          <p>
+            <ApprovedNote
+              subject={row.proposal.intent}
+              outlook={outlook}
+              overdue={row.overdue}
+              control
+            />
+          </p>
+          {outlook.agent !== "stopped" && <AgentControl stopped={false} link />}
         </>
       ) : row.state === "sent" ? (
         <p>{approvalKind(row.proposal.intent.action) === "send" ? "Sent" : "Done"}</p>
@@ -248,14 +255,14 @@ function DecisionState({ row, agent }: { row: PendingApproval; agent: AgentStatu
 
 function ApprovalDetail({
   row,
-  agent,
+  outlook,
   accounts,
   decide,
   busy,
   similar,
 }: {
   row: PendingApproval;
-  agent: AgentStatus["state"];
+  outlook: Outlook;
   accounts: Account[];
   decide(row: PendingApproval, decision: "approve" | "deny"): void;
   busy: boolean;
@@ -314,7 +321,7 @@ function ApprovalDetail({
       <RequestPreview proposal={row.proposal} accounts={accounts} />
       <RequestReason row={row} />
       <div role="status">
-        <DecisionState row={row} agent={agent} />
+        <DecisionState row={row} outlook={outlook} />
       </div>
       {row.state === "approved" && (
         <div className="agent-request-actions">
@@ -457,14 +464,14 @@ function stepThroughRequests(event: ReactKeyboardEvent<HTMLAnchorElement>) {
 }
 function RequestCard({
   row,
-  agent,
+  outlook,
   accounts,
   busy,
   decide,
   selection,
 }: {
   row: PendingApproval;
-  agent: AgentStatus["state"];
+  outlook: Outlook;
   accounts: Account[];
   busy: boolean;
   decide(row: PendingApproval, decision: "approve" | "deny"): void;
@@ -472,16 +479,9 @@ function RequestCard({
 }) {
   const { title, detail } = proposalSentence(row.proposal, accounts);
   const never = row.reason === "Never";
-  const decided = useRef<HTMLDivElement>(null);
-  const acting = useRef(false);
-  // The buttons go once a decision is made, so keep the reader's place on this card.
-  useEffect(() => {
-    if (row.state === "pending" || !acting.current) return;
-    acting.current = false;
-    decided.current?.focus();
-  }, [row.state]);
+  const kept = useKeptPlace<HTMLDivElement>(row.state === "pending");
   const act = (decision: "approve" | "deny") => {
-    acting.current = true;
+    kept.act();
     decide(row, decision);
   };
   return (
@@ -499,8 +499,8 @@ function RequestCard({
       <RequestHeading row={row} accounts={accounts} />
       <RequestPreview proposal={row.proposal} accounts={accounts} />
       <RequestReason row={row} />
-      <div ref={decided} tabIndex={-1} className="agent-focus-target">
-        <DecisionState row={row} agent={agent} />
+      <div ref={kept.place} tabIndex={-1} className="agent-focus-target">
+        <DecisionState row={row} outlook={outlook} />
       </div>
       <div className="agent-request-actions">
         {row.state === "pending" && (
@@ -694,6 +694,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
         });
     });
   };
+  const outlook = useOutlook(status, accounts);
   const own = accounts.status === "ready" ? loadedRecords(accounts.data) : [];
   const rows =
     query.status === "ready"
@@ -791,7 +792,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
     <RequestCard
       key={row.proposal.id}
       row={row}
-      agent={status.state}
+      outlook={outlook}
       accounts={own}
       busy={busy}
       decide={decideHere}
@@ -823,6 +824,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
           key={request.id}
           request={request}
           busy={remember.busy}
+          outlook={outlook}
           decide={remember.decide}
           onOpen={() => saveTabState("agent.approvals.returnFocus", request.id)}
           onStep={stepThroughRequests}
@@ -899,6 +901,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                   <MemoryRequestDetail
                     request={request}
                     busy={remember.busy}
+                    outlook={outlook}
                     decide={remember.decide}
                   />
                 </>
@@ -907,7 +910,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
               <ApprovalDetail
                 key={`${row.proposal.id}:${shownProposalDigest(row.proposal)}`}
                 row={row}
-                agent={status.state}
+                outlook={outlook}
                 accounts={own}
                 busy={busy}
                 decide={(row, decision) => decide([row], decision)}
@@ -999,7 +1002,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                   {underWay.map((row) => (
                     <li key={row.proposal.id} className="agent-card agent-request">
                       <RequestHeading row={row} accounts={own} />
-                      <DecisionState row={row} agent={status.state} />
+                      <DecisionState row={row} outlook={outlook} />
                       <Link
                         aria-label={`Details: ${Object.values(proposalSentence(row.proposal, own)).filter(Boolean).join(", ")}`}
                         href={`/agent/approvals/${encodeURIComponent(resourceSlug(row.proposal.id) ?? "")}`}
@@ -1013,6 +1016,7 @@ export function ApprovalsScreen({ id }: { id?: string }) {
                       key={request.id}
                       request={request}
                       busy={remember.busy}
+                      outlook={outlook}
                       decide={remember.decide}
                       onOpen={() => saveTabState("agent.approvals.returnFocus", request.id)}
                       onStep={stepThroughRequests}

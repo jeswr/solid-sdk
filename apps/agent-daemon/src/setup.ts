@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Claude Opus 5.6
 import { type CredentialStore, HelperError } from "@jeswr/agent-credentials";
+import { agentIdentities } from "@jeswr/agent-memory/contract";
 import type { GatewayOptions } from "@jeswr/agent-model-gateway";
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -172,6 +173,7 @@ async function signIn(
         provider: "solid",
         webId: profile.webId,
         ...credentials,
+        ...(!pasted && { madeBy: "setup" as const }),
         addedAt: new Date().toISOString(),
       });
     } catch (error) {
@@ -194,7 +196,8 @@ async function signIn(
           async ({ id, secret }) => {
             link = await accept({ issuer, clientId: id, clientSecret: secret }, false);
           },
-          old,
+          // The owner may use a token they made for something else too, so only setup's own goes.
+          saved?.madeBy === "setup" ? old : undefined,
         ));
       } else {
         if (attempt === 1)
@@ -330,9 +333,7 @@ class Descriptor extends TermWrapper {
 export async function agentIdentity(workspace: PodWorkspace): Promise<string> {
   const url = workspace.url("descriptors/agent.ttl");
   const own = `${url}#agent`;
-  const expected = [own, `${workspace.url("card")}#agent`].filter(
-    (id) => id !== workspace.ownerWebId,
-  );
+  const expected = agentIdentities(workspace.url(""), workspace.ownerWebId);
   let described: string[] = [];
   try {
     const { dataset } = await workspace.storage.readRdf(url, { revalidate: true });

@@ -117,6 +117,8 @@ export const podClientSchema = z.strictObject({
   issuer: podUrl,
   clientId: z.string().regex(/^[\x21-\x7e]{1,2048}$/),
   clientSecret: z.string().regex(/^[\x21-\x7e]{8,8192}$/),
+  /** `awp setup` made this token itself, so it may delete it again. Otherwise the owner did. */
+  madeBy: z.literal("setup").optional(),
   addedAt: iso,
 });
 export type PodClient = z.infer<typeof podClientSchema>;

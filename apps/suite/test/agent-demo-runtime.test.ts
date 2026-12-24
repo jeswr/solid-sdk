@@ -420,6 +420,8 @@ it("never drafts for, or sends to, someone the permissions leave out", async () 
     "agent: I can't write to the Merewick Courier: your permissions only cover the people you chose. You can change them in Permissions.",
   );
   expect(await f.newest()).toBeUndefined();
+  await f.say("Tell Harbour News I read it");
+  expect((await f.talk()).at(-1)).toContain("I can't write to Harbour News: your permissions only");
   const courier = (await f.proposals()).find((row) => row.id.includes("prohibited-send"));
   await f.decide(courier as ActionProposal, "approve");
   await f.runtime.pass();
@@ -442,7 +444,10 @@ it("does nothing without readable permissions", async () => {
   await f.say("What do you remember?");
   expect((await f.talk()).at(-1)).toContain("Nothing yet.");
   await f.say("Reply to Dana");
-  expect((await f.talk()).at(-1)).toContain("I can't write to Dana Finch");
+  // Nobody was left out: there is nothing that lets it write to anyone.
+  expect((await f.talk()).at(-1)).toBe(
+    "agent: I can't write to anyone: I have no permissions at the moment. You can give me some in Permissions.",
+  );
 });
 
 it("waits while stopped, or when it can't tell, and answers once resumed", async () => {

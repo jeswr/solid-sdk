@@ -5,6 +5,7 @@ import { AGENT, evaluateIntent } from "@jeswr/agent-mandate/verify";
 import type { Account } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { describe, expect, it } from "vitest";
+import { DEMO_CONTACTS } from "../src/apps/agent/lib/demo-people";
 import {
   ANYTHING_ELSE,
   exactRules,
@@ -645,7 +646,23 @@ describe("limits and the exact rules", () => {
         "Only once something else has been done first",
       ],
     });
+    const known = DEMO_CONTACTS[0] as (typeof DEMO_CONTACTS)[number];
+    const named = {
+      type: "permission" as const,
+      action: `${AGENT}SendMessage`,
+      constraints: [
+        { leftOperand: `${AGENT}recipientSet`, operator: "eq" as const, rightOperand: known.hash },
+        { leftOperand: `${AGENT}costExceeds`, operator: "gt" as const, rightOperand: 2 },
+      ],
+    };
+    expect(
+      exactRules(
+        { ...m, autonomous: { ...m.autonomous, permissions: [named] } },
+        ALL,
+        NOW.getTime(),
+      )[0]?.conditions,
+    ).toEqual([`The recipient is ${known.name}`, "The cost is after or above £2.00"]);
     expect(exactRules(m, ALL).map((r) => r.mode)).toEqual(["ask", "never", "never", "never"]);
-    expect(exactRules(m, ALL).at(-1)?.conditions).toEqual(["The cost is after or above £0.00"]);
+    expect(exactRules(m, ALL).at(-1)?.conditions).toEqual(["It costs more than nothing"]);
   });
 });

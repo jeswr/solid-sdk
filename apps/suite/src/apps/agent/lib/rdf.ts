@@ -4,6 +4,14 @@ import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
 
 const MAX_BYTES = 1024 * 1024;
 
+/** Larger than anything this app or the agent writes. */
+export class RecordTooLargeError extends Error {
+  constructor() {
+    super("Record exceeds 1 MiB");
+    this.name = "RecordTooLargeError";
+  }
+}
+
 const RDF_TYPES = ["text/turtle", "application/trig"];
 /** Status lists may also be stored as JSON-LD; their parser checks the structure strictly. */
 export const STATUS_LIST_TYPES = [
@@ -24,7 +32,7 @@ export async function readRdfDocument(response: Response, allowed: readonly stri
   try {
     text = await readBoundedText(response, MAX_BYTES);
   } catch (error) {
-    if (error instanceof ResponseBodyLimitError) throw new Error("Record exceeds 1 MiB");
+    if (error instanceof ResponseBodyLimitError) throw new RecordTooLargeError();
     throw error;
   }
   return { text, contentType, etag: response.headers.get("etag") };
@@ -42,7 +50,7 @@ export async function readStoredBytes(response: Response, type: string) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) throw new Error("Record exceeds 1 MiB");
+      if (size > MAX_BYTES) throw new RecordTooLargeError();
       parts.push(value);
     }
   } finally {

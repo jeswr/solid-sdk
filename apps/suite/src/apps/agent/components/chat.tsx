@@ -62,15 +62,17 @@ import {
   useBackoffPoll,
   useSteady,
 } from "../lib/hooks";
+import { replyRequest } from "../lib/inbox";
 import { type KeptMemory, memoryRequests, readMemories, readMemoryRequests } from "../lib/memory";
-import { guardSlug } from "../lib/paths";
-import { loadedRecords, readAccounts } from "../lib/readers";
+import { resourceSlug } from "../lib/paths";
+import { loadedRecords, readAccounts, readInboxes } from "../lib/readers";
 import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
 import { useRequestRecords } from "../lib/use-requests";
 import { createAgentVerifier } from "../lib/verify";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
+import { useOutlook } from "./approved-note";
 import { Composer } from "./chat-composer";
 import { ConversationList } from "./chat-list";
 import { Thread, type ThreadRequests } from "./chat-thread";
@@ -157,20 +159,35 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
 
   useEffect(() => {
     if (!link || work.link === link) return;
-    work.link = link;
-    let words = question?.slice(0, TURN_TEXT_LIMIT) ?? "";
-    if (message) {
-      try {
-        words = `Please help me reply to message ${guardSlug(message)}. `;
-      } catch {
-        toast.error("That link doesn't point to a message.");
-        return;
-      }
-    }
     // Words already in the box are the person's own, and stay.
-    work.set((current) => (current.text.trim() ? {} : { text: words }));
+    const fill = (words: string) => {
+      work.link = link;
+      work.set((current) => (current.text.trim() ? {} : { text: words }));
+    };
     composer.current?.focus();
-  }, [link, question, message, work]);
+    if (!message) {
+      fill(question?.slice(0, TURN_TEXT_LIMIT) ?? "");
+      return;
+    }
+    // The link holds only the message's id, which means nothing to a person.
+    let active = true;
+    void (async () => {
+      const known = loadedRecords(await readAccounts(client));
+      const inbox = await readInboxes(client, [...new Set(known.map((a) => a.provider))]);
+      const found = loadedRecords(inbox).find(({ id }) => resourceSlug(id) === message);
+      if (!active) return;
+      if (found) fill(replyRequest(found, known));
+      else {
+        work.link = link;
+        toast.error("That link doesn't point to a message.");
+      }
+    })().catch(() => {
+      if (active) fill("Please help me reply to ");
+    });
+    return () => {
+      active = false;
+    };
+  }, [link, question, message, work, client]);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -368,6 +385,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   useEffect(() => {
     if (remember.failed) toast.error("Your decision wasn't saved. Try again.");
   }, [remember.failed]);
+  const outlook = useOutlook(status, accounts);
   const requests = useMemo((): Omit<ThreadRequests, "memories"> => {
     const all = proposals.status === "ready" ? loadedRecords(proposals.data) : [];
     const newer = new Set(all.map(({ intent }) => intent.parameters.replaces));
@@ -379,7 +397,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
       lookup,
       reload: records.reload,
       replaced: (ref) => newer.has(ref) && all.find((row) => row.id === ref)?.state === "expired",
-      agent: status.state,
+      outlook,
       accounts: accounts.status === "ready" ? loadedRecords(accounts.data) : [],
       busy: deciding,
       decide,
@@ -388,7 +406,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         composer.current?.focus();
       },
     };
-  }, [proposals, progress, lookup, records.reload, status.state, accounts, deciding, decide, work]);
+  }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
   const waiting = latest?.role === "owner" && unsent.length === 0;
   const stopped = status.state === "stopped";

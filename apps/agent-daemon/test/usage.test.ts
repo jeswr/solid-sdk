@@ -102,6 +102,24 @@ it("counts a run that never ended, and one that failed", async () => {
   expect((await open().today()).requests).toBe(4);
 });
 
+it("charges at least the amount held for a request that failed without saying what it cost", async () => {
+  const { tokens: _tokens, inputTokens: _in, outputTokens: _out, ...bare } = call();
+  const unfinished = { ...bare, failed: true as const };
+  const fail = async (...calls: ModelCall[]) => {
+    await rm(file(), { force: true });
+    const failing = gateway(async () => {
+      throw new GatewayError(calls, "unavailable");
+    });
+    await expect(failing.proposer.converse?.(input, ctx)).rejects.toThrow(GatewayError);
+    return (await open().today()).dollars;
+  };
+  expect(await fail(unfinished)).toBeCloseTo(0.16, 5);
+  // What is known still counts when it is more: the answer had started, so its input was read.
+  const reported = await fail(call());
+  expect(await fail(call(), unfinished)).toBeCloseTo(Math.max(reported, 0.16), 5);
+  expect(await fail({ ...unfinished, inputTokens: 1_000_000 })).toBeGreaterThan(0.16);
+});
+
 it("doesn't ask the model when the count can't be read or saved", async () => {
   const converse = vi.fn<Converse>(async () => answer());
   await writeFile(file(), "{", { mode: 0o600 });

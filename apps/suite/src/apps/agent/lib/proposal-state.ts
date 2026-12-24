@@ -16,7 +16,7 @@ export const DECIDABLE_STATES: readonly ProposalCardState[] = ["pending", "renew
 export const PROPOSAL_STATE_LABELS: Record<ProposalCardState, string> = {
   pending: "Awaiting your approval",
   renew: "Needs a new approval",
-  // Chat and the queue show approvedLabel(action, agent) instead, which says when.
+  // Chat and the queue show approvedNote instead, which says when.
   approved: "Approved",
   sent: "Sent",
   denied: "Declined",

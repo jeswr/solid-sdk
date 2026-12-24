@@ -6,14 +6,16 @@ import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate/verify";
 import type { ActionProposal } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { accountBinding } from "../src/apps/agent/lib/accounts";
 import {
   approvalExplanation,
   approvalKind,
-  approvedLabel,
+  approvedNote,
   earlierRequests,
   failureLabel,
   gateFacts,
   isEmailProposal,
+  type Outlook,
   previewParts,
   proposalSentence,
   readablePreview,
@@ -59,27 +61,101 @@ it.each([
   "toString",
 ])("gives unknown action %s a plain label", (action) =>
   expect(approvalKind(action)).toBe("Another action"));
-it.each([
-  [`${AGENT}SendMessage`, "Approved. Your agent will send it within a minute."],
-  ["send", "Approved. Your agent will send it within a minute."],
-  [`${AGENT}Remember`, "Approved. Your agent will do it within a minute."],
-  [`${AGENT}BookAppointment`, "Approved. Your agent will do it within a minute."],
-  ["urn:unknown:action", "Approved. Your agent will do it within a minute."],
-])("says only a send will be sent once %s is approved", (action, label) =>
-  expect(approvedLabel(action, "running")).toBe(label));
-it.each([
-  ["paused", "Approved. Your agent will send it after its break.", "do"],
-  ["stopped", "Approved. Your agent will send it once it is resumed.", "do"],
-  ["offline", "Approved. Your agent will send it once it is running again.", "do"],
-  ["unknown", "Approved. Your agent hasn't sent it yet.", "done"],
-] as const)("promises nothing soon from an agent that is %s", (state, send, other) => {
-  expect(approvedLabel("send", state)).toBe(send);
-  expect(approvedLabel("book", state)).toBe(send.replace(/send|sent/, other));
+const mailbox = {
+  ...exampleRecords.account,
+  provider: "gmail",
+  label: "Personal Gmail",
+  bindingState: "connected" as const,
+  restrictions: { read: true, triage: true, draft: true, send: true },
+};
+const outlook = (values: Partial<Outlook> = {}): Outlook => ({
+  agent: "running",
+  ownerHalted: false,
+  permitted: true,
+  accounts: [mailbox],
+  ...values,
 });
-
+const by = (action: string) => ({ action, binding: accountBinding(mailbox) });
+it.each([
+  [`${AGENT}SendMessage`, "send"],
+  ["send", "send"],
+  [`${AGENT}Remember`, "save"],
+  [`${AGENT}BookAppointment`, "do"],
+  ["urn:unknown:action", "do"],
+])("says what will happen once %s is approved", (action, verb) =>
+  expect(approvedNote(by(action), outlook())).toEqual({
+    text: `Approved. Your agent will ${verb} it within a minute.`,
+  }));
+it.each([
+  ["paused", "Approved. Your agent will send it after its break.", "do", "save"],
+  ["stopped", "Approved. Your agent will send it once it is resumed.", "do", "save"],
+  ["offline", "Approved. Your agent will send it once it is running again.", "do", "save"],
+  ["unknown", "Approved. Your agent hasn't sent it yet.", "done", "saved"],
+] as const)("promises nothing soon from an agent that is %s", (agent, send, other, save) => {
+  const now = outlook({ agent });
+  expect(approvedNote(by("send"), now).text).toBe(send);
+  expect(approvedNote(by("book"), now).text).toBe(send.replace(/send|sent/, other));
+  // A memory waits for the agent just as an email does.
+  expect(approvedNote("memory", now).text).toBe(send.replace(/send|sent/, save));
+  expect(approvedNote("memory", now).fix).toBe(agent === "stopped" ? "resume" : undefined);
+});
+it("says an approval can't be acted on without permissions, and where to choose them", () => {
+  for (const agent of ["running", "stopped", "offline"] as const) {
+    const now = outlook({ agent, permitted: false });
+    expect(approvedNote(by("send"), now)).toEqual({
+      text: "Approved, but your agent has no permissions, so it can't send it.",
+      fix: "permissions",
+    });
+    expect(approvedNote("memory", now)).toEqual({
+      text: "Approved, but your agent has no permissions, so it can't use this yet.",
+      fix: "permissions",
+    });
+  }
+});
+it("says when the account an approval needs is disconnected or may not send", () => {
+  const off = { ...mailbox, bindingState: "disabled" as const };
+  expect(approvedNote(by("send"), outlook({ accounts: [off] }))).toEqual({
+    text: "Approved, but Personal Gmail isn't connected, so your agent can't send it.",
+    fix: "accounts",
+  });
+  const { label: _, ...unnamed } = off;
+  for (const accounts of [[unnamed], [off, { ...off, label: "Work Gmail" }]])
+    expect(approvedNote(by("book"), outlook({ accounts })).text).toBe(
+      "Approved, but the account it uses isn't connected, so your agent can't do it.",
+    );
+  // Another connected account through the same service is enough.
+  expect(approvedNote(by("send"), outlook({ accounts: [off, mailbox] })).text).toContain(
+    "within a minute",
+  );
+  const quiet = { ...mailbox, restrictions: { ...mailbox.restrictions, send: false } };
+  expect(approvedNote(by("send"), outlook({ accounts: [quiet] }))).toEqual({
+    text: "Approved, but sending is switched off for Personal Gmail, so your agent can't send it.",
+    fix: "accounts",
+  });
+  const { label: __, ...quietUnnamed } = quiet;
+  expect(approvedNote(by("send"), outlook({ accounts: [quietUnnamed] })).text).toContain(
+    "switched off for the account it uses",
+  );
+  expect(approvedNote(by("book"), outlook({ accounts: [quiet] })).fix).toBeUndefined();
+  // A memory goes through no account.
+  expect(approvedNote("memory", outlook({ accounts: [off] })).text).toContain("within a minute");
+});
+it("doesn't say when while anything it needs is unknown", () => {
+  for (const now of [
+    outlook({ permitted: undefined }),
+    outlook({ accounts: undefined }),
+    outlook({ accounts: [] }),
+  ])
+    for (const overdue of [false, true])
+      expect(approvedNote(by("send"), now, overdue)).toEqual({
+        text: "Approved. Your agent hasn't sent it yet.",
+      });
+});
 it("says when a running agent hasn't acted on an approval it should have by now", () => {
-  expect(approvedLabel("send", "running", true)).toContain("hasn't acted on it");
-  expect(approvedLabel("send", "stopped", true)).toBe(approvedLabel("send", "stopped"));
+  expect(approvedNote(by("send"), outlook(), true).text).toContain("hasn't acted on it");
+  expect(approvedNote(by("send"), outlook({ agent: "stopped" }), true).text).toContain(
+    "once it is resumed",
+  );
 });
 it("says why something didn't go through, as far as the record tells", () => {
   expect(failureLabel("send", "not-sent")).toBe(

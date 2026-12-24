@@ -16,10 +16,16 @@ import {
   selectTrustMembers,
 } from "./collections";
 import { MEMORY_CATEGORIES, memoryScope, reissueMandate } from "./mandate-rules";
-import { activateMandate, loadVerifiedMandate, readAgentIdentity } from "./mandates";
+import {
+  AgentIdentityError,
+  activateMandate,
+  agentIdentity,
+  loadVerifiedMandate,
+} from "./mandates";
 import { resourceSlug } from "./paths";
 import type { ProfileSession } from "./profile";
 import type { PendingApproval } from "./queue";
+import { RecordTooLargeError } from "./rdf";
 import { type DisplayApproval, newest, readApprovals } from "./readers";
 import type { AgentVerifier } from "./verify";
 
@@ -46,8 +52,10 @@ export interface StoredMemory {
 export interface KeptMemory extends StoredMemory {
   /** The agent uses a memory only while the owner's signature on exactly this text holds. */
   approved: boolean;
-  /** The owner declined exactly this text or made the agent forget it. It can't be used again. */
+  /** Something in the pod says the owner declined it or had it forgotten. It can't be used again. */
   refused: boolean;
+  /** That is so, by the owner's own signature. Anyone who can write to the pod can claim it. */
+  refusedByOwner: boolean;
 }
 
 const isGone = (error: unknown) =>
@@ -75,7 +83,14 @@ async function readStored<T extends StoredMemory>(
   );
   // Nothing to remember costs one listing.
   if (!selected.members.length) return collection<T>([]);
-  const [shared, agentId] = await Promise.all([contract(), readAgentIdentity(client)]);
+  const [shared, agentId] = await Promise.all([
+    contract(),
+    agentIdentity(client, owner).catch((error) => {
+      // Whoever wrote that file must not hide what is kept. Nothing is approved for that agent.
+      if (error instanceof AgentIdentityError) return undefined;
+      throw error;
+    }),
+  ]);
   const waiting = container === client.paths.memoryPending;
   const rows = await mapBounded(selected.members, async ({ url }): Promise<Row<T>[]> => {
     try {
@@ -118,15 +133,17 @@ async function readStored<T extends StoredMemory>(
 export const readMemoryRequests = (client: AgentClient, owner: string) =>
   readStored(client, owner, client.paths.memoryPending, (stored) => stored);
 
+/** Whether something in the pod refuses a memory, and whether the owner's key signed that. */
+type Refusal = { readonly verified: boolean } | undefined;
 /**
- * Whether the owner refused exactly these terms. The signed refusals are read once, and only the
- * ones for a memory that is there are checked. A list that can't be read in full throws, because
- * a refusal could be missing from it.
+ * What refuses a memory, by its address or its exact terms. The signed refusals are read once,
+ * and only the ones for a memory that is there are checked. A list that can't be read in full
+ * throws, because a refusal could be missing from it.
  */
 async function refusals(
   client: AgentClient,
   verifier: AgentVerifier,
-): Promise<(termsDigest: string) => Promise<boolean>> {
+): Promise<(memory: StoredMemory) => Promise<Refusal>> {
   const shared = await contract();
   const { approvals, memory } = client.paths;
   const selected = selectTrustMembers(
@@ -136,29 +153,40 @@ async function refusals(
   );
   if (!selected.complete) throw new Error("Too many approvals to check");
   const found = await mapBounded(selected.members, async ({ url }) => {
-    const file = await ifPresent(() => client.stored(url, TRIG));
-    return file && { id: url, document: new TextDecoder().decode(file.bytes) };
+    try {
+      const { bytes } = await client.stored(url, TRIG);
+      return { id: url, document: new TextDecoder().decode(bytes) };
+    } catch (error) {
+      // Deleted since the listing, or so large that it is no decision: neither this app nor the
+      // agent writes one like that, and one such file must not close the whole Memory page.
+      if (isGone(error) || error instanceof RecordTooLargeError) return undefined;
+      throw error;
+    }
   });
-  const byTerms = new Map<string, MemoryEvidence[]>();
+  const named = new Map<string, Set<MemoryEvidence>>();
   await shared.refusedMemories(
     found.filter((document) => document !== undefined),
     memory,
-    async (document, { id, termsDigest }) => {
-      byTerms.set(termsDigest, [...(byTerms.get(termsDigest) ?? []), { id, document }]);
+    async (document, { id, approves, termsDigest }) => {
+      const evidence = { id, document };
+      for (const key of [approves, termsDigest])
+        named.set(key, (named.get(key) ?? new Set()).add(evidence));
       return "listed";
     },
   );
-  return async (termsDigest) =>
-    (
-      await shared.refusedMemories(
-        byTerms.get(termsDigest) ?? [],
-        memory,
-        async (document, claims) => {
-          const result = await verifier.verifyApproval(document, claims);
-          return typeof result === "string" ? result : result.invalid;
-        },
-      )
-    ).has(termsDigest);
+  return async ({ terms: { pending }, termsDigest }) => {
+    const about = [pending, termsDigest].flatMap((key) => [...(named.get(key) ?? [])]);
+    const refused = await shared.refusedMemories(
+      [...new Set(about)],
+      memory,
+      async (document, claims) => {
+        const result = await verifier.verifyApproval(document, claims);
+        return typeof result === "string" ? result : result.invalid;
+      },
+    );
+    const byAddress = refused.get(pending);
+    return byAddress?.verified ? byAddress : (refused.get(termsDigest) ?? byAddress);
+  };
 }
 
 /** What the agent remembers, each checked as the agent checks it before it uses one. */
@@ -166,14 +194,16 @@ export function readMemories(client: AgentClient, owner: string, verifier: Agent
   let refusing: ReturnType<typeof refusals> | undefined;
   return readStored(client, owner, client.paths.memory, async (stored): Promise<KeptMemory> => {
     refusing ??= refusals(client, verifier);
-    const refused = await (await refusing)(stored.termsDigest);
-    if (refused) return { ...stored, approved: false, refused };
+    const refusal = await (await refusing)(stored);
+    if (refusal)
+      return { ...stored, approved: false, refused: true, refusedByOwner: refusal.verified };
+    const ignored = { ...stored, approved: false, refused: false, refusedByOwner: false };
     const shared = await contract();
     const file = await ifPresent(() =>
       client.stored(shared.approvalEvidenceUrl(stored.id), JSON_TYPE),
     );
     const evidence = file && shared.parseMemoryEvidence(new TextDecoder().decode(file.bytes));
-    if (!evidence) return { ...stored, approved: false, refused };
+    if (!evidence) return ignored;
     const claims = await readApprovalClaims(evidence.document, evidence.id);
     const approved =
       claims?.decision === "approve" &&
@@ -182,7 +212,7 @@ export function readMemories(client: AgentClient, owner: string, verifier: Agent
         approves: stored.terms.pending,
         termsDigest: stored.termsDigest,
       })) === "verified";
-    return { ...stored, approved, refused };
+    return { ...ignored, approved };
   });
 }
 
@@ -191,8 +221,9 @@ export interface MemoryRequest extends StoredMemory {
   state: MemoryDecision;
 }
 /**
- * What the owner has decided about each request. As on the agent's computer, a refusal of the
- * exact text beats any approval of it, and nothing settles a request on incomplete evidence.
+ * What the owner has decided about each request. As on the agent's computer, a refusal covers the
+ * request's address, whatever it says now, and beats any approval. An approval covers the exact
+ * text only. Nothing settles a request on incomplete evidence.
  */
 export function memoryRequests(
   requests: readonly StoredMemory[],
@@ -205,7 +236,7 @@ export function memoryRequests(
       ? approvals.filter(
           (approval) =>
             approval.approves === request.id &&
-            approval.termsDigest === request.termsDigest &&
+            (approval.decision === "deny" || approval.termsDigest === request.termsDigest) &&
             approval.verification === "verified" &&
             Date.parse(approval.createdAt) <= now &&
             Date.parse(approval.expires) > now,
@@ -309,7 +340,7 @@ export async function addMemory(
   sign: SignMemory,
   now = new Date(),
 ): Promise<void> {
-  const [shared, agentId] = await Promise.all([contract(), readAgentIdentity(client)]);
+  const [shared, agentId] = await Promise.all([contract(), agentIdentity(client, owner)]);
   if (!agentId) throw new Error("Your agent hasn't introduced itself yet.");
   const memory = await shared.prepareOwnerMemory({
     ownerWebId: owner,
@@ -327,7 +358,8 @@ export async function addMemory(
 
 /**
  * Forget a memory for good. Its approval would still be valid in anyone's copy of the files, so
- * the owner first signs a refusal of it, which the agent and this app put before any approval.
+ * the owner first signs a refusal, which the agent and this app put before any approval of
+ * anything at this memory's address.
  * Nothing is deleted until that is stored. Then goes whatever could bring the memory back: a
  * leftover request with the same words, and the approvals in the pod that name it. The memory
  * itself is deleted only in the version the owner was shown, and its own signature last.
@@ -354,32 +386,16 @@ export async function forgetMemory(
   const approvals = await readApprovals(client, verifier);
   if (!isComplete(approvals)) throw new Error("Too many approvals to check");
   if (sign) {
-    const refuse = new Set([kept.termsDigest]);
-    // The words may have been changed after the owner approved others at this address. Only the
-    // owner's own signature adds terms here, so nobody else can have another memory refused.
-    for (const row of approvals)
-      if ("record" in row && row.record.approves === pending && row.verified === "verified")
-        refuse.add(row.record.termsDigest);
-    const file = await ifPresent(() => client.stored(evidenceUrl, JSON_TYPE));
-    const evidence = file && shared.parseMemoryEvidence(new TextDecoder().decode(file.bytes));
-    const claims = evidence && (await readApprovalClaims(evidence.document, evidence.id));
-    if (
-      evidence &&
-      claims?.approves === pending &&
-      (await verifier.verifyApproval(evidence.document, claims)) === "verified"
-    )
-      refuse.add(claims.termsDigest);
-    for (const termsDigest of refuse) {
-      const id = `${client.paths.approvals}${crypto.randomUUID()}.trig`;
-      const document = await sign({
-        id,
-        approves: pending,
-        termsDigest,
-        expires: shared.memoryApprovalExpiry(now),
-        decision: "deny",
-      });
-      await client.create(id, document, TRIG);
-    }
+    // This covers the address, so also any words the owner approved there before they were changed.
+    const id = `${client.paths.approvals}${crypto.randomUUID()}.trig`;
+    const document = await sign({
+      id,
+      approves: pending,
+      termsDigest: kept.termsDigest,
+      expires: shared.memoryApprovalExpiry(now),
+      decision: "deny",
+    });
+    await client.create(id, document, TRIG);
   }
   await drop(pending, TRIG);
   for (const row of approvals)

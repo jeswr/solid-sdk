@@ -105,8 +105,7 @@ async function agentMemory(
     async settle(options) {
       // Every pass, so that a refusal deleted from the pod soon afterwards has been seen. A pass
       // that can't read them settles nothing.
-      await refused.load();
-      return settling.settle(options);
+      return settling.settle({ ...options, refused: await refused.load() });
     },
   };
   return { memory, remember };

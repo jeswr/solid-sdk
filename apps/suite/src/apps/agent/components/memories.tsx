@@ -3,8 +3,8 @@
 import { Button } from "@jeswr/suite-ui";
 import { Brain, Check, Clock, X } from "lucide-react";
 import Link from "next/link";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { rememberSentence } from "../lib/approval-details";
+import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import { type Outlook, rememberSentence } from "../lib/approval-details";
 import { formatWhen } from "../lib/format";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import { memoryCategoryLabel } from "../lib/mandate-rules";
@@ -20,6 +20,7 @@ import {
 } from "../lib/memory";
 import { createAgentSigner } from "../lib/sign";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
+import { ApprovedNote, useKeptPlace } from "./approved-note";
 import { useAgentClock } from "./use-agent-clock";
 
 export const UNREADABLE_MEMORY = "Something this app can't show you";
@@ -148,15 +149,17 @@ function MemoryWords({ stored }: { stored: StoredMemory }) {
   );
 }
 
-const DECIDED = {
-  approved: "Approved. Your agent will save it within a minute.",
-  denied: "Declined. Your agent won't remember this.",
-} as const;
-function MemoryDecided({ request }: { request: MemoryRequest }) {
+function MemoryDecided({ request, outlook }: { request: MemoryRequest; outlook: Outlook }) {
   if (request.state === "pending") return null;
   return (
     <div className="agent-decided" data-state={request.state}>
-      <p>{DECIDED[request.state]}</p>
+      <p>
+        {request.state === "approved" ? (
+          <ApprovedNote subject="memory" outlook={outlook} control />
+        ) : (
+          "Declined. Your agent won't remember this."
+        )}
+      </p>
       {request.state === "approved" && <Link href="/agent/memory">See what it remembers</Link>}
     </div>
   );
@@ -167,36 +170,31 @@ type Decide = (request: MemoryRequest, decision: "approve" | "deny") => void;
 /** One thing to remember, in the list of approvals. */
 export function MemoryRequestCard({
   request,
+  outlook,
   busy,
   decide,
   onOpen,
   onStep,
 }: {
   request: MemoryRequest;
+  outlook: Outlook;
   busy: boolean;
   decide: Decide;
   onOpen(): void;
   onStep(event: KeyboardEvent<HTMLAnchorElement>): void;
 }) {
   const title = memoryTitle(request);
-  const decided = useRef<HTMLDivElement>(null);
-  const acting = useRef(false);
-  // The buttons go once a decision is made, so keep the reader's place on this card.
-  useEffect(() => {
-    if (request.state === "pending" || !acting.current) return;
-    acting.current = false;
-    decided.current?.focus();
-  }, [request.state]);
+  const kept = useKeptPlace<HTMLDivElement>(request.state === "pending");
   const act = (decision: "approve" | "deny") => {
-    acting.current = true;
+    kept.act();
     decide(request, decision);
   };
   return (
     <li className="agent-card agent-request">
       <MemoryHeading stored={request} />
       <MemoryWords stored={request} />
-      <div ref={decided} tabIndex={-1} className="agent-focus-target">
-        <MemoryDecided request={request} />
+      <div ref={kept.place} tabIndex={-1} className="agent-focus-target">
+        <MemoryDecided request={request} outlook={outlook} />
       </div>
       <div className="agent-request-actions">
         {request.state === "pending" && (
@@ -240,10 +238,12 @@ export function MemoryRequestCard({
 /** The same request on its own page, with what the signature covers. */
 export function MemoryRequestDetail({
   request,
+  outlook,
   busy,
   decide,
 }: {
   request: MemoryRequest;
+  outlook: Outlook;
   busy: boolean;
   decide: Decide;
 }) {
@@ -256,7 +256,7 @@ export function MemoryRequestDetail({
         nothing else.
       </p>
       <div role="status">
-        <MemoryDecided request={request} />
+        <MemoryDecided request={request} outlook={outlook} />
       </div>
       {request.state === "pending" && (
         <div className="agent-request-actions" data-sticky>
@@ -298,7 +298,7 @@ export function MemoryFile({ stored }: { stored: StoredMemory }) {
 export type InlineMemoryState = MemoryRequest["state"] | "remembered";
 const INLINE = {
   pending: { label: "Awaiting your approval", icon: Clock },
-  approved: { label: DECIDED.approved, icon: Check },
+  approved: { label: undefined, icon: Check },
   denied: { label: "Declined", icon: X },
   remembered: { label: "Remembered", icon: Check },
   ignored: { label: "Not approved. Your agent ignores this.", icon: X },
@@ -307,11 +307,13 @@ const INLINE = {
 export function MemoryInlineCard({
   stored,
   state,
+  outlook,
   busy,
   decide,
 }: {
   stored: StoredMemory & { approved?: boolean };
   state: InlineMemoryState;
+  outlook: Outlook;
   busy: boolean;
   decide(decision: "approve" | "deny"): void;
 }) {
@@ -320,6 +322,11 @@ export function MemoryInlineCard({
   const kept = state === "remembered";
   const ignored = kept && !stored.approved;
   const { label, icon: Icon } = INLINE[ignored ? "ignored" : state];
+  const place = useKeptPlace<HTMLParagraphElement>(state === "pending");
+  const act = (decision: "approve" | "deny") => {
+    place.act();
+    decide(decision);
+  };
   return (
     <article
       className="agent-inline-proposal"
@@ -340,19 +347,19 @@ export function MemoryInlineCard({
       {state === "pending" && (
         <div className="agent-proposal-actions">
           {stored.memory && (
-            <Button size="sm" disabled={busy} onClick={() => decide("approve")}>
+            <Button size="sm" disabled={busy} onClick={() => act("approve")}>
               Approve
             </Button>
           )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => decide("deny")}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("deny")}>
             Decline
           </Button>
         </div>
       )}
       <footer>
-        <p role="status">
+        <p ref={place.place} role="status" tabIndex={-1} className="agent-focus-target">
           <Icon size={14} aria-hidden="true" />
-          {label}
+          {label ?? <ApprovedNote subject="memory" outlook={outlook} />}
         </p>
         {kept ? (
           <Link className="agent-proposal-link" href="/agent/memory">

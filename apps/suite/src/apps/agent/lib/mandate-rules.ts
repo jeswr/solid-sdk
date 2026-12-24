@@ -165,10 +165,22 @@ export function buildEditorMandate(
     ],
   };
 }
-/** The recipients that signed permissions name, which the owner has therefore seen and chosen. */
+/**
+ * The recipients that signed permissions name, which the owner has therefore seen and chosen.
+ * "Try it out" takes every account in the pod without showing them, so what it asks about doesn't
+ * count. A review names people only when messages to everyone else are ruled out, as the form does.
+ */
 export function signedRecipients(m: Mandate | undefined): Set<string> {
+  const named = m?.prohibitions.some(
+    (rule) =>
+      rule.action === `${AGENT}SendMessage` &&
+      rule.constraints?.some(
+        (c) => c.leftOperand === `${AGENT}recipientSet` && c.operator === "isNoneOf",
+      ),
+  );
+  const chosen = named ? (m?.withApproval.permissions ?? []) : [];
   return new Set(
-    [...(m?.autonomous.permissions ?? []), ...(m?.withApproval.permissions ?? [])]
+    [...(m?.autonomous.permissions ?? []), ...chosen]
       .flatMap((rule) => rule.constraints ?? [])
       .filter(
         (c) => c.leftOperand === `${AGENT}recipientSet` && ["eq", "isAnyOf"].includes(c.operator),

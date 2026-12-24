@@ -32,7 +32,8 @@ awp setup
 1. **Your pod.** Your WebID, or just your pod's address.
 2. **Signing in.** Either your account's email and password, used once to make a token and
    never saved, or a token you make yourself on your server's account page. Signing in again
-   with your password replaces the old token. A token you pasted stays until you delete it.
+   with your password deletes the token `awp setup` made before. A token you pasted stays until
+   you delete it, and so does one made before setup kept a note of which is which.
 3. **You.** The name it should call you, and your time zone.
 4. **An AI model.** An Anthropic key (Claude Opus 5.6, or Claude Sonnet 5.6), an OpenAI key,
    or none for now. Your questions, and what the agent reads to answer them, go to that
@@ -42,7 +43,8 @@ awp setup
 
 Your agent stops using the model for the day after about $5.00 or 300 requests, whichever comes
 first, and says so in the conversation. Run `awp setup` again to change either limit. The cost is
-an estimate, the last answer can go a little over, and the tests that `awp setup` and `awp doctor`
+an estimate: the last answer can go a little over, a question that fails before the provider
+reports its cost counts as a typical answer, and the tests that `awp setup` and `awp doctor`
 make aren't counted. For a firm limit, also set one in your provider's account.
 
 It then tests each part and says what to do about anything that fails. Start the agent and
@@ -805,7 +807,8 @@ document again against the staged bytes and destination before it writes. Outcom
 - `approved`: the fact was written to its target.
 - `denied`: a verified denial is final. Nothing is written, and the proposal leaves
   the queue.
-- `pending`: no verified approval for those terms exists yet.
+- `pending`: no verified approval for those terms exists yet, or the owner refused this address
+  (`settle({ refused })`), in which case no approval is used up on it.
 - `failed`: `approval-unavailable` (the store failed), `approval-refused` (memory
   refused the document, which is never offered for that proposal again),
   `approval-replayed` (only approvals already consumed were found),
@@ -848,17 +851,20 @@ Approve only when it shows everything the stored file says. `test/setup-css.test
 app's own code (`test/suite-app.ts`) against a real Community Solid Server and this daemon:
 approving, giving permission to use a memory, recalling it and forgetting it.
 
-Forget first signs a refusal of the memory's exact terms, because its approval would still be
-valid in anyone's copy of the files. Then it deletes, in this order: a leftover pending copy, the approvals in the pod that name it,
+Forget first signs a refusal of the memory, because its approval would still be valid in anyone's
+copy of the files. The refusal covers the memory's address, whatever is written there, so an app
+that changes the words before Forget can't put the approved ones back afterwards. Then it deletes, in this order: a leftover pending copy, the approvals in the pod that name it,
 the memory (only in the version the owner saw) and its approval evidence. Settlement keeps a
 fact only from the pending copy, under an approval it finds in the pod, so neither a later pass
 nor a restart brings a forgotten memory back. A retry of an interrupted promotion that has already
 read the pending copy when the owner presses Forget can still write it, but it isn't recalled.
 
 The built-in host keeps every verified refusal of a memory in `memory-approvals/refused.json`
-(`src/refused.ts`) and never drops one. It reads the pod's refusals before each settlement pass and
+(`src/refused.ts`), by address and by terms, and never drops one. A list from an earlier version,
+which has only terms, is still read. It reads the pod's refusals before each settlement pass and
 each recall, and recalls nothing when the pod, the owner's keys or the file can't be read. So
-putting a forgotten memory back does nothing, even after its refusal is deleted from the pod.
+putting a forgotten memory back, in any version, does nothing, even after its refusal is deleted
+from the pod. A file over 256 KB in `approvals/` is not a decision and is skipped.
 There are two limits. A refusal deleted before this computer saw it, for example while the agent
 was off, is not known here. And a new installation starts with an empty list, so it knows only the
 refusals that are still in the pod.

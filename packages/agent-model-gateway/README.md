@@ -60,7 +60,8 @@ and never joins the instructions.
 Both contexts return call records with local UUID IRI, context, configured provider/model,
 tool-call count, latency and retry count. Measured usage supplies `tokens: { input, output }`
 and `inputTokens`/`outputTokens`, including measured zeroes. Failed requests carry `failed: true`
-and omit token counts when usage is unavailable. Anthropic input totals include uncached,
+and omit token counts when usage is unavailable. An Anthropic response that began and never
+finished keeps its `inputTokens` only. Anthropic input totals include uncached,
 cache-creation and cache-read tokens.
 SDK fragments sharing a provider message ID produce one record; its aggregate
 result is not counted again. Partial SDK events supply final output counts per message ID,

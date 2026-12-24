@@ -257,12 +257,8 @@ export async function anthropicPropose(
     } catch (error) {
       for (const entry of seen.values()) {
         if (entry.outputFinal) continue;
-        const {
-          tokens: _tokens,
-          inputTokens: _input,
-          outputTokens: _output,
-          ...call
-        } = calls[entry.index] as ModelCall;
+        // The output is only a placeholder, but the input was counted when the response began.
+        const { tokens: _tokens, outputTokens: _output, ...call } = calls[entry.index] as ModelCall;
         calls[entry.index] = { ...call, failed: true };
       }
       if (seen.size === 0 || retries > 0 || unrecordedAssistant)

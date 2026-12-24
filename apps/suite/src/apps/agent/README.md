@@ -106,8 +106,10 @@ is never changed from this dialog.
   about where it came from, because anything that can write to the pod could have put it there.
   Adding a memory there writes the memory with its signature straight away, so it works while the
   agent is offline.
-- **Forget** first signs a refusal of the exact text, which beats any approval of it, so putting
-  the files back doesn't revive it. To remember the same words again, the owner tells the agent
+- **Forget** first signs a refusal, which covers the memory's address and beats any approval of
+  anything there. So putting the files back doesn't revive it, even when another app changed the
+  words first. A refusal that isn't signed by the owner's key also keeps a memory out, but the page
+  says that it can't be checked. One file over 1 MiB in `approvals/` is skipped. To remember the same words again, the owner tells the agent
   again. A device without a key says that it can only delete the files, and offers to be set up.
   Then Forget deletes a leftover request, the approvals in the pod that name it, the memory (only
   the version shown) and its signature. Refusals stay. Messages that mention it stay in Chat.

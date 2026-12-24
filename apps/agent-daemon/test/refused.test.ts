@@ -41,6 +41,23 @@ it("respects a refusal whose key is gone, but keeps only verified ones for good"
   expect((await store.load()).has(A)).toBe(false);
 });
 
+it("keeps addresses too, and still reads a list that has only terms", async () => {
+  const address = "https://pod.example/agent/memory/pending/x.trig";
+  await writeFile(file(), JSON.stringify({ version: 1, refused: [A] }), { mode: 0o600 });
+  const current = vi.fn(async () => refusals([address, true], [B, true]));
+  const open = () => createRefusedMemories({ directory, current }).load();
+  await open();
+  expect(JSON.parse(await readFile(file(), "utf8"))).toEqual({
+    version: 2,
+    refused: [A, B],
+    addresses: [address],
+  });
+  current.mockResolvedValue(refusals());
+  const after = await open();
+  for (const key of [A, B, address]) expect(after.has(key)).toBe(true);
+  expect(after.has(`${address}x`)).toBe(false);
+});
+
 it("rejects when the pod or its own file can't be read, so nothing is recalled", async () => {
   const offline = createRefusedMemories({
     directory,

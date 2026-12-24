@@ -26,6 +26,8 @@ it("keeps one private record of the pod's client credentials", () => {
   expect(store.podClient()).toBeUndefined();
   store.putPodClient(record);
   expect(store.podClient()).toEqual(record);
+  store.putPodClient({ ...record, madeBy: "setup" });
+  expect(store.podClient()?.madeBy).toBe("setup");
   expect(statSync(join(dir, "store", "clients", "pod.json")).mode & 0o777).toBe(0o600);
 });
 it.each([
@@ -36,6 +38,7 @@ it.each([
   { clientSecret: "has space" },
   { clientId: "" },
   { extra: true },
+  { madeBy: "someone" as "setup" },
 ])("refuses an invalid record without replacing the stored one: %o", (change) => {
   const store = new CredentialStore(join(dir, "store"));
   store.putPodClient(record);
