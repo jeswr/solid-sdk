@@ -192,7 +192,7 @@ export function AccountMenu() {
             <Separator />
             <Button
               variant="ghost"
-              className="justify-start"
+              className="shell-for-keyboards justify-start"
               onClick={() => {
                 nextDialog.current = "help";
                 setOpen(false);

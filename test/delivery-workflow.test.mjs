@@ -70,6 +70,8 @@ describe("delivery plan", () => {
     // Every live journey runs: unfiltered, against its own production build.
     expect(live).toEqual({ name: "suite-live", config: "playwright.live.config.ts" });
     expect(plan({ full: true })).toContainEqual(live);
+    // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
+    expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
     // The other access-control system runs the account set-ups only.
     expect(acp).toEqual({
       name: "suite-live-acp",
@@ -156,7 +158,9 @@ describe("delivery plan", () => {
   it("runs every live journey nightly on each kind of server and in each browser", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(
-      rows.map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
+      rows
+        .filter(({ phone }) => !phone)
+        .map(({ css = "7", access = "wac", pods = "suffix", browser = "chromium" }) => [
         css,
         access,
         pods,
@@ -178,6 +182,7 @@ describe("delivery plan", () => {
       ["SUITE_CSS_ACCESS", "access"],
       ["SUITE_CSS_PODS", "pods"],
       ["SUITE_LIVE_BROWSER", "browser"],
+      ["SUITE_E2E_PHONE", "phone"],
     ])
       expect(browser.env[variable]).toBe(`\${{ matrix.${key} }}`);
   });

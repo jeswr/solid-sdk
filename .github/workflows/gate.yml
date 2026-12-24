@@ -346,6 +346,8 @@ jobs:
           SECOND_PROJECT: ${{ matrix.second.project }}
           SECOND_SPECS: ${{ matrix.second.specs }}
           SECOND_ACCESS: ${{ matrix.second.access }}
+          # The live journeys on a phone's screen, with touch.
+          SUITE_E2E_PHONE: ${{ matrix.phone }}
         run: |
           args=()
           if [[ -n "$SHARD" ]]; then args+=("--shard=$SHARD"); fi

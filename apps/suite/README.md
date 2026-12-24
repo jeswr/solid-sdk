@@ -94,11 +94,15 @@ A page fails its test on an uncaught error, or when its owner's own pod answers 
 those browsers. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
+`SUITE_E2E_PHONE=1` runs the same journeys on a phone's screen (390 by 844) with touch; they
+run nightly. Where the phone layout reaches something another way, such
+as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.ts`).
+
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
 identity providers, and type indexes made by another app.
 
-Three variables choose the server. Pull requests run every journey on the default and the account
+Three variables choose the server. Pull requests run every journey on the default (on both screen sizes) and the account
 set-ups with ACP; the nightly gate runs every journey on all five combinations below.
 
 | Variable | Values |

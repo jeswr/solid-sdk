@@ -141,6 +141,8 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
     // what is expected to fail where).
     rows.push(
       liveJourneys,
+      // On a phone's screen with touch, which many people use for everything.
+      { ...liveJourneys, name: "suite-live-phone", phone: "1" },
       { name: "suite-live-acp", config: live, access: "acp" },
       { name: "suite-live-subdomain", config: live, pods: "subdomain" },
       { name: "suite-live-css8", config: live, css: "8" },

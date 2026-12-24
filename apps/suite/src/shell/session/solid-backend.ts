@@ -441,6 +441,10 @@ export class SolidBackend implements SessionBackend {
     return watched;
   }
 
+  locked(account: SuiteAccount): boolean {
+    return this.#locked.has(account.webId);
+  }
+
   /** A copy of the WebID's read-failure counts. */
   #failures(webId: string): { refused: number; failed: number } {
     return { refused: 0, failed: 0, ...this.#readFailures.get(webId) };
@@ -1173,8 +1177,20 @@ export class SolidBackend implements SessionBackend {
       // A provider address could not know its account in advance, so an account that was live
       // when the attempt began was exempt above. If the login landed in an account whose unlock
       // the user refused during this attempt, that refusal still wins: the sign-in reports it
-      // instead of surfacing a session over the grant the user just declined to unlock.
-      if (target.kind === "issuer" && identity.webId) refused(identity.webId);
+      // instead of surfacing a session over the grant the user just declined to unlock. The new
+      // grant is stored by then and took the old one's place, so it is removed too: left behind,
+      // the next start would open the account by itself.
+      if (target.kind === "issuer" && identity.webId) {
+        const { webId, grantId } = identity;
+        try {
+          refused(webId);
+        } catch (refusal) {
+          this.#drop(webId);
+          this.#ended.set(webId, grantId);
+          this.#removeDiscarded({ ...identity, webId });
+          throw refusal;
+        }
+      }
       const epoch = this.#epoch(identity.webId ?? "");
       // Cancelling still reaches the question which storage to use. After it, display metadata
       // is best effort and cannot abandon an already committed session.

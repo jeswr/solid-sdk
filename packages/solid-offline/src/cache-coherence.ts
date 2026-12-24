@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Shared byte-cache ↔ metadata COHERENCE primitives (internal).
  *
@@ -72,6 +73,24 @@ export interface CoherenceByteCache {
   replace?(request: Request, response: Response, record: CacheMetadata): Promise<void>;
 }
 
+/** Response headers as they may be kept on the device: no credentials, and none of our own. */
+export function storedHeaders(source: Headers): Headers {
+  const headers = new Headers(source);
+  for (const name of [
+    'authorization',
+    'proxy-authorization',
+    'dpop',
+    'cookie',
+    'set-cookie',
+    'authentication-info',
+    'proxy-authentication-info',
+    'x-solid-offline-cache',
+    'x-offline',
+  ])
+    headers.delete(name);
+  return headers;
+}
+
 /** Project a `Response` onto the header-only shape the policy functions read. */
 export function resLike(response: Response): ResponseLike {
   return {
@@ -128,19 +147,7 @@ export async function putCanonicalBytes(
 ): Promise<void> {
   const varyKey = computeVaryKey(rl, resLike(response));
   const copy = response.clone();
-  const headers = new Headers(copy.headers);
-  for (const name of [
-    'authorization',
-    'proxy-authorization',
-    'dpop',
-    'cookie',
-    'set-cookie',
-    'authentication-info',
-    'proxy-authentication-info',
-    'x-solid-offline-cache',
-    'x-offline',
-  ])
-    headers.delete(name);
+  const headers = storedHeaders(copy.headers);
   const key = keyRequest(rl.url, varyKey);
   const safe = new Response(copy.body, {
     status: copy.status,

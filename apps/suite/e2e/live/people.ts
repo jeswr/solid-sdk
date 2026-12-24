@@ -68,6 +68,9 @@ const track = (page: Page) => {
     });
 };
 
+/** The same journeys on a phone's screen, with touch: SUITE_E2E_PHONE=1. */
+export const PHONE = process.env.SUITE_E2E_PHONE === "1";
+
 export async function newContext(browser: Browser, options: { width?: number } = {}) {
   const context = await browser.newContext({
     baseURL: HOST?.suite ?? SUITE_ORIGIN,
@@ -76,7 +79,9 @@ export async function newContext(browser: Browser, options: { width?: number } =
     // This machine's own certificate is self-signed.
     ignoreHTTPSErrors: (HOST?.suite ?? SUITE_ORIGIN) === SUITE_ORIGIN,
     reducedMotion: "reduce",
-    viewport: { width: options.width ?? 1280, height: 900 },
+    ...(PHONE
+      ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+      : { viewport: { width: options.width ?? 1280, height: 900 } }),
   });
   // Tests that run side by side share the computer's clipboard, so one could paste another's link.
   await context.addInitScript(() => {
@@ -357,7 +362,9 @@ export async function settled(page: Page) {
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
 export async function sheetCsv(page: Page): Promise<string> {
   await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
-  await page.getByRole("button", { name: "File", exact: true }).click();
+  // A phone has one button for all the menus.
+  if (PHONE) await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole(PHONE ? "menuitem" : "button", { name: "File", exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),

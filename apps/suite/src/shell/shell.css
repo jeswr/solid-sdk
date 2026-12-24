@@ -1,4 +1,10 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* What only a keyboard can use has no place in a phone's menus. */
+@media (max-width: 767px) and (pointer: coarse) {
+  .shell-for-keyboards {
+    display: none;
+  }
+}
 .shell-public {
   min-height: 100dvh;
   display: flex;

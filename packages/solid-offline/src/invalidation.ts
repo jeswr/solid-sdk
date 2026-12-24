@@ -131,10 +131,12 @@ async function invalidateResource(
 }
 
 /** Drop bytes + metadata for a deleted/forbidden resource; the caller broadcasts. */
-async function purge(
+export async function purge(
   url: string,
   records: CacheMetadata[],
-  deps: InvalidateDeps,
+  deps: Pick<InvalidateDeps, 'cache' | 'meta'> & {
+    storage: Pick<StorageClient, 'isWithinStorage'>;
+  },
 ): Promise<InvalidateOutcome> {
   // Retain the old pagination links until every associated cursor is evicted.
   await evictListingPages(url, records, deps, (next) => deps.storage.isWithinStorage(next));
@@ -380,7 +382,10 @@ export interface SweepResult {
   skipped: number;
 }
 
-export async function resyncSweep(deps: InvalidateDeps): Promise<SweepResult> {
+export async function resyncSweep(
+  deps: InvalidateDeps,
+  only?: ReadonlySet<string>,
+): Promise<SweepResult> {
   const result: SweepResult = { checked: 0, confirmed: 0, replaced: 0, purged: 0, skipped: 0 };
   const all = await deps.meta.getAll();
   // Dedup by URL (multiple varyKeys share an origin resource; one GET suffices).
@@ -392,6 +397,7 @@ export async function resyncSweep(deps: InvalidateDeps): Promise<SweepResult> {
   }
 
   for (const [url, records] of byUrl) {
+    if (only && !only.has(url)) continue;
     // Skip negatively-cached entries: they have no body to confirm, and a fresh
     // read of them is the page's job (read-on-demand re-checks visibility).
     if (records.every((r) => r.status === 403 || r.status === 404)) continue;

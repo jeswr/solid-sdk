@@ -33,7 +33,7 @@ import {
   signInDiagnostic,
   unrevokedSignOut,
 } from "../src/shell/session/solid-backend";
-import { SignInError } from "../src/shell/session/types";
+import { SignInError, type SuiteAccount } from "../src/shell/session/types";
 
 // Unit tests over a scripted account manager. The real manager and real credentials are in
 // shell-solid-accounts.test.ts.
@@ -776,7 +776,10 @@ describe("native Solid shell over pod-auth", () => {
       const { bobGrant, start } = lockedBob();
       const h = await start();
       const restore = restoreBob(h, bobGrant);
-      // "Sign in again" retries Bob's restore, which asks to unlock; a refusal cancels.
+      const listed = (webId: string) => ({ webId }) as SuiteAccount;
+      expect(h.backend.locked(listed(bob.webId))).toBe(true);
+      expect(h.backend.locked(listed(alice.webId))).toBe(false);
+      // "Unlock" retries Bob's restore, which asks to unlock; a refusal cancels.
       nativeBindings.secureStore.get.mockRejectedValueOnce(
         Object.assign(new Error("lockout"), { code: "lockout" }),
       );
@@ -789,6 +792,7 @@ describe("native Solid shell over pod-auth", () => {
       // Unlocked now: the stored grant restores. No login replaces it, and Alice's live core is
       // never restored again behind her back.
       expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(h.backend.locked(listed(bob.webId))).toBe(false);
       expect(h.manager.add).not.toHaveBeenCalled();
       expect(h.manager.restoreAll).not.toHaveBeenCalled();
       expect(restore).toHaveBeenCalledTimes(2);
@@ -1018,6 +1022,9 @@ describe("native Solid shell over pod-auth", () => {
           code: "cancelled",
         });
         expect(h.manager.add).toHaveBeenCalledOnce();
+        // The new grant used to stay stored, so the next start opened the account by itself.
+        expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+        expect(await h.backend.restoreAll()).toEqual([]);
       });
 
       it("a WebID sign-in is not cancelled by another account's refusal", async () => {
