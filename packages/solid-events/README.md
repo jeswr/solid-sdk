@@ -138,9 +138,11 @@ again. On a draft it withdraws whatever access a failed publication left; `isSha
 there is any. On WAC and ACP alike that covers people who aren't on the guest list, groups, signed-in agents and the
 public, whoever granted it, because a draft is private. A rule that also covers the organiser is never deleted.
 The same withdrawal follows a failed publication or `reshare`. After the draft write it withdraws access once more, so a `reshare` that read the published
-state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
-false: a check before the withdrawal refused, or the withdrawal could not be confirmed, and nothing
-was written, unless `drafted` is true: the draft was written but the second withdrawal could not be
+state before that write cannot leave a shared draft. When the check
+before the withdrawal refuses, whatever access can be withdrawn still is, and sharing counts as stopped only
+if the same check then passes and both documents are proved to be the organiser's alone. It throws `UnshareError` (`sharingWithdrawn`
+false: the withdrawal could not be confirmed, and nothing
+was written to the invitation, unless `drafted` is true: the draft was written but the second withdrawal could not be
 confirmed; true: access is withdrawn but the draft state could not be written, so `reshare` restores
 sharing if wanted). A cancelling or postponing edit whose write fails after it closed replies
 throws `RepliesClosedError`, only when the invitation was scheduled; its message says the edit was

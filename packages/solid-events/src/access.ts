@@ -416,6 +416,22 @@ export async function revokeAccess(
     await confirmParent(storage, eventUrl, owner, acpDialect);
 }
 
+/** Prove that both documents are the organiser's alone, from the rules the server applies to each.
+ * Throws when anyone else has access, or when that can't be told. On ACP `revokeAccess` has just
+ * done so, from the active rules and the folder's; unlinked ones it leaves behind give nothing. */
+export async function confirmPrivate(
+  storage: StorageClient,
+  eventUrl: string,
+  ownerWebId: string,
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  if (sharing(storage, acpDialect).model() === "acp") return;
+  for (const url of documentsOf(eventUrl)) {
+    const { private: closed } = await checkOwnerOnly({ storage, url, ownerWebId });
+    if (!closed) throw new Error("Couldn't confirm that the invitation is private");
+  }
+}
+
 /** Withdraw some named guests from an invitation that stays shared with everyone else. */
 export async function revokeGuests(
   storage: StorageClient,

@@ -30,6 +30,7 @@ import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
   checkEventRoot,
   closeReplies,
+  confirmPrivate,
   eventStorage,
   isGone,
   othersWithAccess,
@@ -176,8 +177,8 @@ function isConflict(cause: unknown): boolean {
 }
 /** Stopping sharing failed. `sharingWithdrawn` true: the audience's access was withdrawn, but the
  * invitation could not then be marked as a private draft (e.g. another writer changed it); it may
- * still say it is shared until it is reloaded. `sharingWithdrawn` false: the withdrawal (or a check
- * before it) could not be confirmed. `drafted` is true when the invitation was nevertheless marked
+ * still say it is shared until it is reloaded. `sharingWithdrawn` false: the withdrawal was tried,
+ * but could not be confirmed. `drafted` is true when the invitation was nevertheless marked
  * as a private draft (a second withdrawal after that write failed); otherwise nothing was written. */
 export class UnshareError extends Error {
   readonly sharingWithdrawn: boolean;
@@ -192,7 +193,7 @@ export class UnshareError extends Error {
           ? "Your changes to the event weren't saved, and it wasn't published. It is a private draft, but couldn't confirm that other people's access to it was withdrawn, so some people may still be able to open it. Try again."
           : drafted
             ? "The invitation is marked as a private draft, but couldn't confirm that sharing was withdrawn, so some people may still be able to open it. Try again."
-            : "Couldn't confirm that sharing was withdrawn. The invitation wasn't changed. Try again.",
+            : "Couldn't confirm that sharing was withdrawn, so some people may still be able to open it. The invitation wasn't changed. Try again.",
       { cause },
     );
     this.name = "UnshareError";
@@ -723,6 +724,20 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       );
     }
   }
+  /** Take a published invitation away from everyone but the organiser. A check that refuses first
+   * doesn't stop the withdrawal: whatever can be taken away is. It then counts as closed only if
+   * the same check passes afterwards and both documents are found to be the organiser's alone. */
+  async function close(storage: StorageClient, url: string, data: EventData): Promise<void> {
+    const check = () => preflightAccess(storage, session, url, data, acpDialect);
+    const refused = await check().then(
+      () => false,
+      () => true,
+    );
+    await revokeAccess(storage, url, owner, acpDialect);
+    if (!refused) return;
+    await check();
+    await confirmPrivate(storage, url, owner, acpDialect);
+  }
   /** Finish what a failed step of `create` or `remove` left undone: an invitation without its
    * reply folder, or either of them without access rules of its own, could never be edited, shared
    * or deleted again. Rules that exist are never touched, and new ones name the organiser alone. */
@@ -1187,11 +1202,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       }
       // Narrow first: once access is confirmed withdrawn, a failed state write only leaves an
       // invitation that says it is shared while its audience can't open it (Share again repairs
-      // it). A check that refuses before the withdrawal is reported the same way, as nothing
-      // was changed (L4).
+      // it).
       try {
-        await preflightAccess(storage, session, url, data, acpDialect);
-        await revokeAccess(storage, url, owner, acpDialect);
+        await close(storage, url, data);
       } catch (cause) {
         throw new UnshareError(false, cause);
       }
@@ -1329,8 +1342,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (data.publication === "published")
         try {
           await mend(storage, url);
-          await preflightAccess(storage, session, url, data, acpDialect);
-          await revokeAccess(storage, url, owner, acpDialect);
+          await close(storage, url, data);
         } catch (cause) {
           throw new UnshareError(false, cause);
         }
