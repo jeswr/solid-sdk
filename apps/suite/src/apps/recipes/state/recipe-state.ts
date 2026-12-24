@@ -19,6 +19,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { ownWrites } from "@/shell/lib/own-writes";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { type Access, isRecipePicture, isShared, type RecipeSharing } from "../lib/sharing";
+import { bulkRecipes } from "./import-recipes";
 
 export interface RecipeSnapshot {
   recipes: RecipeRecord[];
@@ -214,7 +215,8 @@ export function createRecipeState(
     skipped = data.skipped.filter(({ url }) => !known.has(url));
   }
   async function refresh(load: () => Promise<RecipeListing> = store.list) {
-    if (!alive || operations.length) return;
+    // While a collection is added, each new recipe would ask for the whole box again.
+    if (!alive || operations.length || bulk.busy()) return;
     const captured = ++generation;
     try {
       const data = await load();
@@ -377,7 +379,29 @@ export function createRecipeState(
       },
     });
   }
+  const bulk = bulkRecipes({
+    store,
+    refused,
+    tidyPicture: (image, gone) =>
+      tidyPicture(
+        image,
+        confirmed.recipes.filter(({ url }) => !gone?.has(url)),
+      ),
+    planned: (url) =>
+      snapshot.plans.some(({ data }) => Object.values(data).flat().includes(recipeSubject(url))),
+    /** Shows recipes that were saved or deleted already, in turn with the other changes. */
+    show: (change) =>
+      enqueue({
+        of: { what: "recipes" },
+        apply: (value) => ({ ...value, recipes: change(value.recipes) }),
+        run: async (value) => ({ ...value, recipes: change(value.recipes) }),
+      }),
+    refresh: () => refresh(),
+    open: () => alive,
+  });
   return {
+    addAll: bulk.addAll,
+    removeAll: bulk.removeAll,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {

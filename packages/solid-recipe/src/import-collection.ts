@@ -151,7 +151,9 @@ const calories = (value: unknown) =>
   /(\d[\d.,]*)\s*(?:k?cal\b|calories)/i.exec(prose(value) ?? "")?.[0] ??
   /calories\W{0,3}(\d[\d.,]*)/i.exec(prose(value) ?? "")?.[1];
 
-interface Fields extends Partial<RecipeData>, Pick<RecipeData, "ingredients" | "instructions"> {
+interface Fields
+  extends Partial<Omit<RecipeData, "ingredients" | "instructions">>,
+    Pick<RecipeData, "ingredients" | "instructions"> {
   picture?: FoundPicture | undefined;
   /** What the recipe model has no field for goes under the notes, so that nothing is lost. */
   extra?: Record<string, string | undefined>;
