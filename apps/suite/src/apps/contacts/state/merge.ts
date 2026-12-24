@@ -25,7 +25,7 @@ import {
   VCARD,
   validateAddresses,
 } from "../lib/model/data";
-import { type PointField, pointTypes } from "../lib/points";
+import { firstTypes, type PointField, pointTypes } from "../lib/points";
 import type { ContactsData, MergeOutcome } from "./controller";
 import type { StarStorage } from "./data";
 
@@ -361,6 +361,7 @@ export function mergeContactData(
   if (all.some((data) => data.emailTypes ?? data.phoneTypes)) {
     if (emails.length) merged.emailTypes = mergedTypes(all, "emails", emails);
     if (phones.length) merged.phoneTypes = mergedTypes(all, "phones", phones);
+    Object.assign(merged, firstTypes(primary, merged));
   }
   const websites = [...new Set(all.flatMap((data) => data.websites ?? []))].filter(
     (website) => website !== merged.webId,

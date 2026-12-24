@@ -8,11 +8,13 @@ import {
   contactFormSchema,
   contactFormSchemaFor,
   emptyAddress,
-  phoneForNote,
   phoneRegion,
   phoneToStore,
   secureContactUrl,
 } from "../src/apps/contacts/lib/form-schema";
+
+/** A phone or email row as the form holds it. */
+const point = (value: string, kind = "", types: string[] = []) => ({ value, kind, types });
 
 describe("contact form validation and normalization", () => {
   it.each([
@@ -35,8 +37,10 @@ describe("contact form validation and normalization", () => {
     expect(contactFormDefaults()).toEqual({
       name: "",
       organization: "",
-      emails: [{ value: "" }],
-      phones: [{ value: "" }],
+      jobTitle: "",
+      websites: [],
+      emails: [point("")],
+      phones: [point("")],
       addresses: [],
       webId: "",
       note: "",
@@ -55,17 +59,21 @@ describe("contact form validation and normalization", () => {
       },
       ["label"],
     );
-    expect(values.emails).toEqual([{ value: "mira@example.org" }, { value: "other@example.org" }]);
-    expect(values.phones).toEqual([{ value: "+12025550123" }, { value: "+442079460018" }]);
+    expect(values.emails).toEqual([
+      point("mira@example.org", "home", ["home"]),
+      point("other@example.org", "home", ["home"]),
+    ]);
+    expect(values.phones).toEqual([
+      point("+12025550123", "mobile", ["mobile"]),
+      point("+442079460018", "mobile", ["mobile"]),
+    ]);
     expect(values).toMatchObject({
       labels: ["label"],
       organization: "Org",
       note: "Note",
       webId: "https://example.org/",
     });
-    expect(contactFormDefaults({ name: "a", emails: [], phones: [] }).emails).toEqual([
-      { value: "" },
-    ]);
+    expect(contactFormDefaults({ name: "a", emails: [], phones: [] }).emails).toEqual([point("")]);
   });
   it("trims fields, drops blank rows, canonicalizes IRIs and clears optional values", () => {
     const values = {
@@ -74,12 +82,8 @@ describe("contact form validation and normalization", () => {
       organization: " Org ",
       note: " Note ",
       webId: " https://EXAMPLE.org ",
-      emails: [
-        { value: " Mira@example.org " },
-        { value: "mailto:other@example.org" },
-        { value: " " },
-      ],
-      phones: [{ value: " tel:+1 (202) 555-0123 " }, { value: "" }],
+      emails: [point(" Mira@example.org "), point("mailto:other@example.org"), point(" ")],
+      phones: [point(" tel:+1 (202) 555-0123 "), point("")],
     };
     expect(contactFormData(values)).toEqual({
       name: "Mira",
@@ -88,6 +92,8 @@ describe("contact form validation and normalization", () => {
       webId: "https://example.org/",
       emails: ["mailto:Mira@example.org", "mailto:other@example.org"],
       phones: ["tel:+12025550123"],
+      emailTypes: { "mailto:Mira@example.org": [], "mailto:other@example.org": [] },
+      phoneTypes: { "tel:+12025550123": [] },
       addresses: [],
     });
     expect(contactFormData({ ...contactFormDefaults(), name: "Mira" })).toEqual({
@@ -122,10 +128,10 @@ describe("contact form validation and normalization", () => {
         .safeParse({ ...contactFormDefaults(), name: "Mira", ...values })
         .error?.issues.map((issue) => issue.message);
     expect(messages({ birthday: "1990-02-30" })).toEqual([
-      "Enter a real date, such as 1990-04-21.",
+      "Choose a day and a month that exist. The year can be left out.",
     ]);
     expect(messages({ birthday: "21/04/1990" })).toEqual([
-      "Enter a real date, such as 1990-04-21.",
+      "Choose a day and a month that exist. The year can be left out.",
     ]);
     expect(messages({ photo: "http://a.example/p.jpg" })).toEqual([
       "Enter an image address that starts with https://.",
@@ -217,12 +223,12 @@ describe("contact form validation and normalization", () => {
     expect(contactFormData({ ...defaults, addresses: loaded }, schema).addresses).toHaveLength(17);
     expect(schema.safeParse({ ...defaults, addresses: loaded.slice(1) }).success).toBe(false);
   });
-  it("requires a name or organisation, valid email, a phone without extension and a secure WebID", () => {
+  it("requires a name or organisation, valid email and phone, and a secure WebID", () => {
     const invalid = contactFormSchema.safeParse({
       ...contactFormDefaults(),
       name: " ",
-      emails: [{ value: "broken" }],
-      phones: [{ value: "not a phone" }],
+      emails: [point("broken")],
+      phones: [point("not a phone")],
       webId: "http://example.org/",
     });
     expect(invalid.success).toBe(false);
@@ -233,13 +239,6 @@ describe("contact form validation and normalization", () => {
         "webId",
         "name",
       ]);
-    expect(
-      contactFormSchema.safeParse({
-        ...contactFormDefaults(),
-        name: "Mira",
-        phones: [{ value: "+12025550123 ext. 01" }],
-      }).success,
-    ).toBe(false);
     expect(() => contactFormData(contactFormDefaults())).toThrow();
   });
 });
@@ -264,12 +263,15 @@ describe("Phone numbers as people type them", () => {
     ["0207/9460018", "GB", "+442079460018"],
     ["020 7946 0018", undefined, "02079460018"],
     ["912 345 678", "GB", "912345678"],
+    // An extension used to be refused, and a dialling code too.
+    ["+12025550123 ext. 4", "US", "+12025550123;ext=4"],
+    ["020 7946 0018 ext 5", "GB", "+442079460018;ext=5"],
+    ["*123#", "GB", "*123%23"],
   ] as const)("reads %s in %s as %s", (input, region, stored) =>
     expect(phoneToStore(input, { region })).toBe(stored));
   it.each([
-    ["+12025550123 ext. 4", "US"],
-    ["*123#", "GB"],
     ["call me", "GB"],
+    ["+12025550123 ext. four", "US"],
   ] as const)("refuses %s in %s", (input, region) =>
     expect(phoneToStore(input, { region })).toBeUndefined());
   it("keeps a stored number another app wrote while it is unchanged", () => {
@@ -277,29 +279,24 @@ describe("Phone numbers as people type them", () => {
     const schema = contactFormSchemaFor(undefined, undefined, phone);
     const values = { ...contactFormDefaults({ name: "Mira", phones: ["tel:0123 456"] }) };
     expect(contactFormData(values, schema, phone).phones).toEqual(["tel:0123 456"]);
-    const changed = { ...values, phones: [{ value: "0123 457" }] };
+    const changed = { ...values, phones: [point("0123 457")] };
     expect(contactFormData(changed, schema, phone).phones).toEqual(["tel:0123457"]);
   });
-  it("says what can't be saved, and how the note can hold it", () => {
+  it("says what can't be saved", () => {
     const message = (value: string) =>
       contactFormSchemaFor(undefined, undefined, { region: "GB" }).safeParse({
         ...contactFormDefaults({ name: "Mira" }),
-        phones: [{ value }],
+        phones: [point(value)],
       }).error?.issues[0]?.message;
-    expect(message("+44 20 7946 0018 ext 5")).toMatch(/^An extension can't be saved/);
+    expect(message("+44 20 7946 0018 ext 5")).toBeUndefined();
     expect(message("0800 FLOWERS")).toMatch(/^Enter a phone number/);
-    expect(phoneForNote("020 7946 0018 ext 5", { region: "GB" })).toEqual({
-      phone: "+442079460018",
-      line: "Phone: 020 7946 0018 ext 5",
-    });
-    expect(phoneForNote("tel:0800 FLOWERS")).toEqual({ phone: "", line: "Phone: 0800 FLOWERS" });
   });
   it("saves a company without a person's name under its own name", () => {
     // Used to refuse a plumber with a phone number and no name.
     const company = {
       ...contactFormDefaults(),
       organization: "Ace Plumbing",
-      phones: [{ value: "87121" }],
+      phones: [point("87121")],
     };
     expect(contactFormData(company)).toMatchObject({
       name: "Ace Plumbing",
@@ -340,10 +337,14 @@ describe("Phone numbers as people type them", () => {
 });
 
 describe("values the contact already has", () => {
-  const stored = { emails: ["alice@intranet"], webId: "http://alice.example/#me" };
+  const stored = {
+    emails: ["alice@intranet"],
+    websites: ["ftp://alice.example/"],
+    webId: "http://alice.example/#me",
+  };
   const values = {
     ...contactFormDefaults({ name: "Alice" }),
-    emails: [{ value: "alice@intranet" }],
+    emails: [point("alice@intranet")],
     webId: "http://alice.example/#me",
   };
   it("accepts an unusual email or account address while it is unchanged", () => {
@@ -357,9 +358,101 @@ describe("values the contact already has", () => {
   it("still refuses a different one, or the same one on a new contact", () => {
     const schema = contactFormSchemaFor([], "", undefined, stored);
     expect(schema.safeParse({ ...values, webId: "http://bob.example/#me" }).success).toBe(false);
-    expect(schema.safeParse({ ...values, emails: [{ value: "bob@intranet" }] }).success).toBe(
-      false,
-    );
+    expect(schema.safeParse({ ...values, emails: [point("bob@intranet")] }).success).toBe(false);
     expect(contactFormSchema.safeParse(values).success).toBe(false);
   });
+});
+
+describe("what phones and emails are for", () => {
+  const before = { name: "Mira", created: new Date("2026-03-01T00:00:00Z") };
+  const after = { name: "Mira", created: new Date("2027-01-01T00:00:00Z") };
+  it("reads the label of each, and writes back what was chosen", () => {
+    const values = contactFormDefaults({
+      ...after,
+      phones: ["tel:+12025550123", "tel:+12025550124"],
+      phoneTypes: { "tel:+12025550123": ["work", "fax", "text"], "tel:+12025550124": [] },
+      emails: ["mailto:mira@example.org"],
+    });
+    expect(values.phones.map(({ kind }) => kind)).toEqual(["work fax", ""]);
+    expect(values.emails).toEqual([point("mira@example.org", "home", ["home"])]);
+    const [fax, other] = values.phones;
+    const data = contactFormData({
+      ...values,
+      phones: [{ ...fax, kind: "work" } as never, { ...other, kind: "mobile" } as never],
+    });
+    // That the number takes texts isn't what was changed, so it stays.
+    expect(data.phoneTypes).toEqual({
+      "tel:+12025550123": ["work", "text"],
+      "tel:+12025550124": ["mobile"],
+    });
+  });
+  it("shows no label nobody chose on contacts from before there were any", () => {
+    // Every phone was written as mobile and every email as home, whatever they were.
+    const values = contactFormDefaults({
+      ...before,
+      phones: ["tel:+12025550123"],
+      emails: ["mailto:mira@example.org"],
+    });
+    expect([values.phones[0]?.kind, values.emails[0]?.kind]).toEqual(["", ""]);
+  });
+  it("keeps the first label when a number is there twice", () => {
+    const data = contactFormData({
+      ...contactFormDefaults(after),
+      phones: [point("+1 202 555 0123", "home"), point("+12025550123", "work")],
+    });
+    expect(data.phones).toEqual(["tel:+12025550123"]);
+    expect(data.phoneTypes).toEqual({ "tel:+12025550123": ["home"] });
+  });
+});
+
+describe("job titles, websites and birthdays without a year", () => {
+  const save = (values: Partial<ContactFormValues>) =>
+    contactFormData({ ...contactFormDefaults(), name: "Mira", ...values });
+  it("saves and reads them", () => {
+    const data = save({
+      jobTitle: " Producer ",
+      birthday: "--02-29",
+      websites: [{ value: "example.org" }, { value: "" }, { value: "https://example.org/" }],
+    });
+    expect(data).toMatchObject({
+      jobTitle: "Producer",
+      birthday: undefined,
+      birthdayMonthDay: "--02-29",
+      websites: ["https://example.org/"],
+    });
+    expect(contactFormDefaults(data as never)).toMatchObject({
+      jobTitle: "Producer",
+      birthday: "--02-29",
+      websites: [{ value: "https://example.org/" }],
+    });
+  });
+  it.each([
+    "example",
+    "javascript:alert(1)",
+    "https://a b.example/",
+    "https://me:pw@a.example/",
+  ])("refuses %s as a website", (value) =>
+    expect(
+      contactFormSchema.safeParse({
+        ...contactFormDefaults(),
+        name: "Mira",
+        websites: [{ value }],
+      }).error?.issues[0]?.message,
+    ).toBe("Enter a web address, such as example.org."));
+  it("keeps a website another app wrote while it is unchanged", () => {
+    const stored = { emails: [], websites: ["ftp://a.example/"], webId: "" };
+    const values = contactFormDefaults({ name: "Mira", websites: ["ftp://a.example/"] });
+    const schema = contactFormSchemaFor([], "", undefined, stored);
+    expect(contactFormData(values, schema).websites).toEqual(["ftp://a.example/"]);
+  });
+  it.each([
+    ["-04-", "Choose a day and a month that exist. The year can be left out."],
+    ["--02-30", "Choose a day and a month that exist. The year can be left out."],
+    ["90-04-21", "Enter all four digits of the year, or leave it out."],
+    ["1990--", "Choose a day and a month that exist. The year can be left out."],
+  ])("asks for the rest of the birthday %s", (birthday, message) =>
+    expect(
+      contactFormSchema.safeParse({ ...contactFormDefaults(), name: "Mira", birthday }).error
+        ?.issues[0]?.message,
+    ).toBe(message));
 });

@@ -14,7 +14,7 @@ import {
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { DatasetWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { chosenTypes } from "../points";
+import { chosenTypes, comparableTypes, type PointField, TYPES_OF } from "../points";
 import { MAX_ADDRESS_COMPONENT_LENGTH, MAX_STREET_LINES } from "../postal/types";
 
 export const VCARD = "http://www.w3.org/2006/vcard/ns#";
@@ -224,10 +224,17 @@ function reconcileAddresses(contact: Contact, addresses: readonly ContactAddress
   validateAddresses(pending);
   if (pending.length && entries.length - removed.length + pending.length > MAX_ADDRESSES)
     throw new TypeError("Too many addresses.");
-  const writer = new Contact(contact.id, contact.dataset, contact.factory);
+  const writer = new Contact(contact.id, contact.dataset, contactFactory);
   for (const node of removed) writer.removeAddress(node);
   for (const address of pending) writer.addAddress(address);
 }
+
+// Parsed RDF and shared packages can use separate N3 instances whose counters overlap.
+// Give newly minted nodes unique labels, so that they never join a node already there.
+const contactFactory = {
+  ...DataFactory,
+  blankNode: (label?: string) => DataFactory.blankNode(label ?? `contacts-${crypto.randomUUID()}`),
+};
 
 /** A phone without its separators. What follows the number, such as an extension, stays. */
 const barePhone = (phone: string) =>
@@ -235,12 +242,25 @@ const barePhone = (phone: string) =>
 
 export function applyContact(contact: Contact, data: ContactData): void {
   validateContact(data, contactData(contact));
-  // The setters leave a value that stays as it is: its node, its spelling and what others added.
-  contact.setEmails(data.emails ?? [], data.emailTypes);
-  contact.setPhones((data.phones ?? []).map(barePhone), data.phoneTypes);
-  // The account first: a contact with websites and no account says so.
-  contact.setWebId(safeHttpIri(data.webId));
-  contact.setWebsites(data.websites ?? []);
+  const writer = new Contact(contact.id, contact.dataset, contactFactory);
+  // The setters tidy how even an unchanged value is written, so they run only for a change. They
+  // keep the spelling of a value that stays, and what others said about it.
+  const before = contactData(contact);
+  const same = (field: PointField) =>
+    (data[field] ?? []).join(" ") === (before[field] ?? []).join(" ") &&
+    (data[TYPES_OF[field]] === undefined ||
+      comparableTypes(field, data[TYPES_OF[field]]) ===
+        comparableTypes(field, before[TYPES_OF[field]]));
+  if (!same("emails")) writer.setEmails(data.emails ?? [], data.emailTypes);
+  if (!same("phones")) writer.setPhones((data.phones ?? []).map(barePhone), data.phoneTypes);
+  // The account first: a contact with websites and no account says so. Only when one of them
+  // changes, because it says so in the document.
+  const webId = safeHttpIri(data.webId);
+  const websites = data.websites ?? [];
+  if (webId !== contact.webId || websites.join(" ") !== contact.websites.join(" ")) {
+    writer.setWebId(webId);
+    writer.setWebsites(websites);
+  }
   reconcileAddresses(contact, data.addresses ?? []);
   contact.name = data.name;
   contact.note = data.note;

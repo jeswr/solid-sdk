@@ -201,16 +201,17 @@ describe("what a file says, in words for a note", () => {
   it.each([
     ["19900421", "1990-04-21", "21 April 1990"],
     ["1990-04-21T10:30:00Z", "1990-04-21", "21 April 1990"],
-    ["--0102", undefined, "2 January"],
-    ["--01-02", undefined, "2 January"],
+    ["--0102", "--01-02", "2 January"],
+    ["--01-02", "--01-02", "2 January"],
     // How an iPhone writes a birthday without a year.
-    ["1604-01-02", undefined, "2 January"],
-    ["1604-02-29", undefined, "29 February"],
+    ["1604-01-02", "--01-02", "2 January"],
+    ["1604-02-29", "--02-29", "29 February"],
     ["--1332", undefined, "--1332"],
     ["circa 1800", undefined, "circa 1800"],
     ["1990", undefined, "1990"],
   ])("reads the date %s", (value, date, text) => {
-    expect(readDate(value)).toEqual(date ? { date, text } : { text });
+    const read = date?.startsWith("--") ? { monthDay: date } : date ? { date } : {};
+    expect(readDate(value)).toEqual({ ...read, text });
   });
   it.each([
     ["phone", ["cell", "voice", "pref"], undefined, "Mobile phone"],

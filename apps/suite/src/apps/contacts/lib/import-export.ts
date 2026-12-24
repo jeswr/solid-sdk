@@ -6,6 +6,7 @@ import {
   contactFormData,
   contactFormDefaults,
   contactFormSchemaFor,
+  emptyPoint,
   secureContactUrl,
   shownPhone,
   websiteToStore,
@@ -228,7 +229,7 @@ function importedContact(card: ReadVCard, region: PhoneRegion | undefined) {
     const email = bare(value.trim());
     if (!email) continue;
     const name = channelName("email", parameters.TYPE ?? [], labelOf(group));
-    if (!shape.emails.safeParse([{ value: email }]).success) {
+    if (!shape.emails.safeParse([{ ...emptyPoint(), value: email }]).success) {
       keep("email", name ?? "Email", email);
       continue;
     }

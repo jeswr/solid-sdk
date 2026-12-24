@@ -22,6 +22,35 @@ export function pointTypes(data: ContactData, field: PointField, value: string) 
   return nobodyChose(data) ? [] : [USUAL[field]];
 }
 
+/** Types that say what everyone would assume, so that the usual ones were clearly written on purpose. */
+const ON_PURPOSE = { phones: "voice", emails: "http://www.w3.org/2006/vcard/ns#Internet" } as const;
+/**
+ * The types to save with a change to the phones or emails of a contact nobody has chosen any for:
+ * choosing one must not make the assumed ones of the rest look chosen, nor go unseen itself.
+ */
+export function firstTypes(before: ContactData, change: Partial<ContactData>) {
+  const after = { ...before, ...change };
+  const types: { phoneTypes?: ContactPointTypes; emailTypes?: ContactPointTypes } = {};
+  if (!nobodyChose(before) || (!change.phoneTypes && !change.emailTypes)) return types;
+  for (const field of ["phones", "emails"] as const)
+    if (after[field]?.length)
+      types[TYPES_OF[field]] =
+        change[TYPES_OF[field]] ?? Object.fromEntries(after[field].map((value) => [value, []]));
+  if (!types.phoneTypes && !types.emailTypes) return types;
+  if (
+    chosenTypes("phones", types.phoneTypes ?? {}) ||
+    chosenTypes("emails", types.emailTypes ?? {})
+  )
+    return types;
+  const field = types.phoneTypes ? "phones" : "emails";
+  const [value] = after[field] as [string];
+  types[TYPES_OF[field]] = {
+    ...types[TYPES_OF[field]],
+    [value]: [USUAL[field], ON_PURPOSE[field]],
+  };
+  return types;
+}
+
 /** What can be chosen in the form. The key is what `pointKind` gives for its types. */
 const KINDS: Record<PointField, readonly string[]> = {
   phones: ["mobile", "home", "work", "work mobile", "home fax", "work fax", "fax", "pager"],

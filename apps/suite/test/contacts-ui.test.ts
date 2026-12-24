@@ -739,7 +739,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       `BEGIN:VCARD\r\nVERSION:${version}\r\nFN:${name}\r\n${fields}\r\nEND:VCARD\r\n`;
     const file = new File(
       [
-        card("Iris Import", "TEL:020 7946 0018\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
+        card("Iris Import", "TEL:020 7946 0018\r\nTEL:my desk\r\nCATEGORIES:Family,Walkers") +
           card("Old Olga", "TEL;HOME:555", "1.0") +
           card("Ivo Import", "URL:https://shop.example/\r\nCATEGORIES:Walkers"),
       ],
@@ -757,9 +757,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const text = wizard().textContent;
     expect(text).toContain("read as United Kingdom numbers");
     expect(text).toContain("+44 20 7946 0018");
-    expect(text).toContain("2 ready, 1 website and 1 phone number kept in notes.");
-    expect(text).toContain("Kept in the note:Phone: *100#");
-    expect(text).toContain("Kept in the note:Website: https://shop.example/");
+    expect(text).toContain("2 ready, 1 phone number kept in notes.");
+    expect(text).toContain("Kept in the note:Phone: my desk");
     expect(text).toContain("Also add the labels in the file: Family, Walkers");
     view.fetch.mockClear();
     await click(button(wizard(), "Import 2 contacts"));
@@ -811,8 +810,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
     const text = wizard().textContent;
     expect(text).toContain("No contacts were found in letter.pdf.");
-    expect(text).toContain("2 ready, 1 job title and 1 birthday without a year kept in notes.");
-    expect(text).toContain("Birthday: 2 January");
+    expect(text).toContain("2 ready.");
     await view.unmount();
   });
   it("lists contacts without a table on a phone, a hundred at a time", async () => {
@@ -1468,7 +1466,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       await env.refresh();
     });
     const strip = () => view.host.querySelector('[aria-label="Upcoming birthdays"]');
-    await settle(() => expect(strip()?.textContent).toBe("Ada Fern today"));
+    await settle(() => expect(strip()?.textContent).toBe("Ada Fern turns 66 today"));
     await act(async () => env.push("/contacts/starred"));
     await settle(() => expect(strip()).toBeNull());
     await view.unmount();

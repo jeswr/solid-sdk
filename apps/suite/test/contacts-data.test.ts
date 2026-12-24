@@ -215,10 +215,16 @@ test.each([
   const web = edges[0]?.object;
   expect(web?.termType).toBe("BlankNode");
   if (web?.termType !== "BlankNode") throw new Error("Missing structured WebID node");
+  // The plain link to the account goes with it: left alone, it would be listed as a website.
   const retained = [...dataset].filter(
-    (quad) => !quad.subject.equals(web) && !edges[0]?.equals(quad),
+    (quad) =>
+      !quad.subject.equals(web) &&
+      !edges[0]?.equals(quad) &&
+      quad.object.value !== "https://alice.example/#me",
   );
-  applyContact(contact, webId === undefined ? { name: "Alice" } : { name: "Alice", webId });
+  const websites = ["https://alice.example/home", "https://alice.example/direct"];
+  expect(contactData(contact).websites).toEqual(websites);
+  applyContact(contact, { name: "Alice", websites, ...(webId === undefined ? {} : { webId }) });
   for (const quad of retained) expect(dataset.has(quad)).toBe(true);
   expect(dataset.match(DataFactory.blankNode(web.value)).size).toBe(0);
   expect(contactData(contact).webId).toBe(webId);
@@ -243,6 +249,7 @@ test.each([
   );
   expect(contactData(new Contact(`${ALICE}#this`, dataset, DataFactory))).toEqual({
     name: "Alice",
+    websites: ["https://alice.example/home", "https://alice.example/direct"],
     ...(expected === undefined ? {} : { webId: expected }),
   });
 });
@@ -304,22 +311,21 @@ test("reconciles added and removed values without rebuilding retained or shared 
   expect(contact.phones).toEqual(["tel:+44-123", "tel:+44567"]);
   expect(contact.webId).toBe("https://new.example/#me");
   expect(dataset.match(DataFactory.blankNode(removed.value)).size).toBe(0);
-  // All surviving old nodes, including the other contact's shared node, keep their RDF.
-  for (const quad of original) {
-    if (
-      quad.object.value === "mailto:direct@example.org" ||
-      quad.object.value === "mailto:work@example.org" ||
-      quad.object.value === "mailto:shared@example.org" ||
-      quad.object.value === "tel:+44-123" ||
-      quad.predicate.value === "http://www.w3.org/2006/vcard/ns#pref"
-    ) {
+  // The other contact's shared node keeps its RDF, and a node here that has to move keeps its own.
+  for (const quad of original)
+    if (["mailto:shared@example.org", "tel:+44-123"].includes(quad.object.value))
       expect(dataset.has(quad)).toBe(true);
-    }
-  }
+  const work = [...dataset.match(null, null, namedNode("mailto:work@example.org"))][0]?.subject;
+  expect([...dataset.match(work as never)].map((quad) => quad.object.value).sort()).toEqual([
+    "1",
+    "http://www.w3.org/2006/vcard/ns#Work",
+    "mailto:work@example.org",
+  ]);
   applyContact(contact, { name: "Cleared" });
   expect(contactData(contact)).toEqual({ name: "Cleared" });
-  expect(dataset.match(subject, email).size).toBe(0);
-  expect(dataset.match(null, email).size).toBe(1);
+  // What nothing here can read, the text "invalid" and a node without an address, is left alone.
+  expect(dataset.match(subject, email).size).toBe(2);
+  expect(dataset.match(namedNode(`${ALICE}#other`), email).size).toBe(1);
 });
 
 // Independent N3 instances may mint the same automatic blank-node label.
@@ -352,7 +358,10 @@ test("keeps newly minted contact nodes separate from parsed blank nodes", async 
       webId: "https://alice.example/#me",
     };
     applyContact(contact, data);
-    expect(contactData(contact)).toEqual(data);
+    expect(contactData(contact)).toEqual({
+      ...data,
+      phoneTypes: { "tel:+44123": ["work"], "tel:+44567": ["mobile"] },
+    });
     for (const quad of original) expect(dataset.has(quad)).toBe(true);
     applyContact(contact, { name: "Alice" });
     expect(contactData(contact)).toEqual({ name: "Alice" });
@@ -567,7 +576,7 @@ describe("values another app stored that Contacts would not accept", () => {
   test("are still refused when newly typed", () => {
     const contact = unusual();
     const stored = contactData(contact);
-    expect(() => applyContact(contact, { ...stored, phones: ["tel:+12025550123;ext=6"] })).toThrow(
+    expect(() => applyContact(contact, { ...stored, phones: ["tel:call me"] })).toThrow(
       "Invalid phone.",
     );
     expect(() => applyContact(contact, { ...stored, emails: ["mailto:b@c@d"] })).toThrow(

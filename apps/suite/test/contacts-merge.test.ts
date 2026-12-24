@@ -251,7 +251,13 @@ describe("merge review choices", () => {
       "https://a.example/#me",
       "https://b.example/#me",
     ]);
-    expect(mergeChoices([])).toEqual({ name: [], organization: [], note: [], webId: [] });
+    expect(mergeChoices([])).toEqual({
+      name: [],
+      organization: [],
+      jobTitle: [],
+      note: [],
+      webId: [],
+    });
   });
 
   it("defaults to the primary's own values and otherwise keeps the first offered value", () => {
@@ -938,6 +944,8 @@ describe("review follow-ups", () => {
         <#other> vcard:fn "Someone" .`,
     });
     const merged = mergeContactData(primary.data, [copy.data], { note: "Chosen away" });
+    // Websites used to be lost with the copy.
+    expect(merged.websites).toEqual(["https://d.example/home"]);
     const document = mergedDocument(primary, merged);
     expect(mergeLosses(document, id(primary), copy)).toEqual([
       "Work label on email PAT@example.org",
@@ -947,7 +955,6 @@ describe("review follow-ups", () => {
       "pref on email pat@example.org",
       "street-address on address",
       "type Extra",
-      "website https://d.example/home",
       "x",
     ]);
     // A plain copy whose contact points all carry over loses nothing.

@@ -43,7 +43,7 @@ import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
 import type { PhoneRegion } from "../lib/phone";
-import type { PointField } from "../lib/points";
+import { firstTypes, type PointField } from "../lib/points";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
 import {
@@ -91,7 +91,8 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
     ? undefined
     : {
         name: given("name"),
-        ...(email ? { emails: [email] } : {}),
+        // The link doesn't say what the address is for.
+        ...(email ? { emails: [email], emailTypes: {} } : {}),
         ...(webId ? { webId } : {}),
       };
   return (
@@ -362,6 +363,7 @@ function ContactDraft({
         for (const field of FORM_FIELDS)
           if (form.formState.dirtyFields[field] || moved.current.has(field))
             for (const own of EDITED[field]) Object.assign(patch, { [own]: data[own] });
+        Object.assign(patch, firstTypes(base.current, patch as Partial<ContactData>));
         if (Object.keys(patch).length) {
           await mutations.update(contactId, patch, base.current);
           base.current = applyContactPatch(base.current, patch);

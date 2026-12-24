@@ -57,16 +57,13 @@ describe("vCard preview and export", () => {
     expect(rows[0]?.duplicates).toEqual(["Mira"]);
     expect(rows[1]?.data).toMatchObject({
       organization: "Acme; Team",
-      note: "Hello\n\nMobile phone: +1 202 555 0124\nWork email: new@example.org",
+      note: "Hello",
       phones: ["tel:+12025550124"],
+      phoneTypes: { "tel:+12025550124": ["mobile"] },
+      emailTypes: { "mailto:new@example.org": ["work"] },
       birthday: "2000-01-01",
     });
-    // The types go in the note; the birthday is saved (sst-4b1z).
-    expect(rows[1]?.warnings).toEqual([]);
-    expect(rows[1]?.types).toEqual({
-      phones: { "tel:+12025550124": "Mobile phone" },
-      emails: { "mailto:new@example.org": "Work email" },
-    });
+    expect(rows[1]).toMatchObject({ warnings: [], kept: [] });
     expect(rows[2]?.duplicates).toEqual(["New"]);
   });
   it("handles optional fields, left-out values, malformed envelopes and empty files", () => {
@@ -91,27 +88,43 @@ describe("vCard preview and export", () => {
   });
   // These were left out of the import, with only a warning in the row.
   it.each([
-    ["BDAY:--0101", "Birthday: 1 January"],
-    // An iPhone's birthday without a year used to be saved as one in 1604.
-    ["BDAY;X-APPLE-OMIT-YEAR=1604:1604-01-02", "Birthday: 2 January"],
     ["BDAY:20000230", "Birthday: 20000230"],
     ["PHOTO:http://example.org/photo.jpg", "Photo: http://example.org/photo.jpg"],
-    ["TITLE:Captain", "Job title: Captain"],
     ["NICKNAME:Cap", "Nickname: Cap"],
     ["N:Ship;Sam;;;", "Full name: Sam Ship"],
-    ["item1.URL:http\\://a.example\r\nitem1.X-ABLabel:PROFILE", "Profile: http://a.example"],
-    [
-      "item1.URL:https://a.example\r\nitem1.X-ABLabel:_$!<HomePage>!$_",
-      "Website: https://a.example",
-    ],
-    ["TEL;TYPE=work:+44 20 7946 0000 ext 5", "Work phone: +44 20 7946 0000, extension 5"],
-    ["TEL:+44 20 7946 0000 ext 5", "Phone: +44 20 7946 0000, extension 5"],
+    ["URL:see my page", "Website: see my page"],
+    ["TEL;TYPE=work:0800 FLOWERS", "Work phone: 0800 FLOWERS"],
+    ["item1.TEL:+44 20 7946 0000\r\nitem1.X-ABLabel:Boat", "Boat: +44 20 7946 0000"],
   ])("keeps what a contact has no field for in its note: %s", (field, line) => {
     const [row] = previewVcards(card("Person", `NOTE:Mine\r\n${field}\r\n`), []);
     expect(row?.data.note).toBe(`Mine\n\n${line}`);
     expect(row?.kept.map((item) => item.line)).toEqual([line]);
     expect(row).toMatchObject({ include: true, warnings: [] });
     expect(row?.data.birthday).toBeUndefined();
+  });
+  // These went in the note, before a contact had a field for them.
+  it.each([
+    ["BDAY:--0101", { birthdayMonthDay: "--01-01" }],
+    // An iPhone's birthday without a year used to be saved as one in 1604.
+    ["BDAY;X-APPLE-OMIT-YEAR=1604:1604-01-02", { birthdayMonthDay: "--01-02" }],
+    ["TITLE:Captain", { jobTitle: "Captain" }],
+    [
+      "item1.URL:http\\://a.example\r\nitem1.X-ABLabel:PROFILE\r\nURL:b.example",
+      { websites: ["http://a.example/", "https://b.example/"] },
+    ],
+    [
+      "TEL;TYPE=work:+44 20 7946 0000 ext 5",
+      {
+        phones: ["tel:+442079460000;ext=5"],
+        phoneTypes: { "tel:+442079460000;ext=5": ["work"] },
+      },
+    ],
+  ])("reads %s into its own field, and writes it back", (field, data) => {
+    const [row] = previewVcards(card("Person", `NOTE:Mine\r\n${field}\r\n`), []);
+    expect(row).toMatchObject({ include: true, warnings: [], kept: [] });
+    expect(row?.data).toMatchObject({ note: "Mine", ...data });
+    const [again] = previewVcards(exportContacts([row?.data as ContactData]), []);
+    expect(again?.data).toEqual(row?.data);
   });
   it("says what it can't keep at all", () => {
     const [row] = previewVcards(
@@ -166,9 +179,9 @@ describe("vCard preview and export", () => {
     );
     expect(plain?.data.webId).toBeUndefined();
     expect(plain?.include).toBe(true);
-    expect(plain?.data.note).toBe("Website: https://www.ann-shop.example/");
+    expect(plain?.data.websites).toEqual(["https://www.ann-shop.example/"]);
     expect(account?.data.webId).toBe("https://ann.example/card#me");
-    expect(account?.data.note).toBe("Website: https://shop.example/");
+    expect(account?.data.websites).toEqual(["https://shop.example/"]);
     expect(unsafe).toMatchObject({ include: true, data: { webId: undefined } });
     expect(unsafe?.data.note).toBe("Solid account: javascript:alert(1)");
     expect(two?.data.webId).toBe("https://a.example/#me");
@@ -182,7 +195,7 @@ describe("vCard preview and export", () => {
           "TEL:020 7946 0018",
           "TEL:+44 20 7946 0018",
           "TEL:07911 123456",
-          "TEL:*100#",
+          "TEL:my desk",
           "TEL:",
           "EMAIL:ann@example",
           "EMAIL:mailto:ann@example.org",
@@ -198,7 +211,7 @@ describe("vCard preview and export", () => {
         organization: "Acme",
         emails: ["mailto:ann@example.org"],
         phones: ["tel:+442079460018", "tel:+447911123456"],
-        note: "Phone: *100#\nEmail: ann@example",
+        note: "Phone: my desk\nEmail: ann@example",
       },
       warnings: [],
     });
@@ -410,7 +423,7 @@ describe("who is imported", () => {
       "2 ready",
       "1 to check",
       "1 photo",
-      "2 job titles, 1 website, 1 phone extension and 2 other details kept in notes",
+      "1 other detail kept in notes",
     ]);
     expect(importSummary(rows.slice(2))).toEqual(["1 ready", "1 photo"]);
     expect(importSummary([])).toEqual(["0 ready"]);
@@ -468,7 +481,6 @@ describe("importing the chosen contacts as one batch", () => {
     duplicates: [],
     sharedPhone: [],
     kept: [],
-    types: { phones: {}, emails: {} },
     valid: true,
   });
   const target = () => ({

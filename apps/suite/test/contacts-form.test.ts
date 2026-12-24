@@ -84,6 +84,17 @@ async function fill(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+async function choose(select: HTMLSelectElement | HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(select), "value")?.set?.call(
+      select,
+      value,
+    );
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+const part = (name: "day" | "month" | "year") =>
+  document.getElementById(`con-birthday-${name}`) as HTMLInputElement;
 async function submit(form: HTMLFormElement) {
   await act(async () => {
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -144,15 +155,15 @@ for (const width of [375, 1280]) {
 // AUTHORED-BY Claude Opus 5.5
 it("adds a contact with a birthday and a photo address, labelled and validated (sst-4b1z)", async () => {
   const view = await editor(1280);
-  expect(view.field("birthday").type).toBe("date");
-  expect(view.form.querySelector('label[for="con-birthday"]')?.textContent).toBe("Birthday");
   expect(view.form.querySelector('label[for="con-photo"]')?.textContent).toBe("Photo address");
   await fill(view.field("name"), "Dated");
   await fill(view.field("photo"), "http://img.example/p.jpg");
   await submit(view.form);
   expect(document.activeElement).toBe(view.field("photo"));
   expect(mutations.create).not.toHaveBeenCalled();
-  await fill(view.field("birthday"), "1990-04-21");
+  await fill(part("day"), "21");
+  await choose(part("month"), "04");
+  await fill(part("year"), "19x90");
   await fill(view.field("photo"), "https://img.example/p.jpg");
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
@@ -191,6 +202,8 @@ it("opens filled in from another app's link, and saves what it was given", async
     {
       name: "Bram Kerst",
       emails: ["mailto:bram@example.org"],
+      // Nobody said what this address is for.
+      emailTypes: { "mailto:bram@example.org": [] },
       phones: [],
       webId: "https://bram.example/card#me",
     },
@@ -267,21 +280,91 @@ it("saves a company with a short number and no person's name", async () => {
   );
 });
 
-it("offers to keep an extension, or anything that isn't a number, in the note", async () => {
+it("saves an extension, and offers to keep anything that isn't a number in the note", async () => {
   const view = await editor(375);
   await fill(view.field("name"), "Mira");
   await fill(view.field("note"), "Works mornings");
   await fill(view.field("phones.0.value"), "+44 20 7946 0018 ext 5");
-  await click(view.button("Keep it in the note: phone 1"));
-  expect(document.activeElement).toBe(view.field("phones.0.value"));
+  await click(view.button("Add phone"));
+  await fill(view.field("phones.1.value"), "ask at the desk");
+  await click(view.button("Keep it in the note: phone 2"));
+  expect(document.activeElement).toBe(view.field("phones.1.value"));
+  expect(view.field("phones.1.value").value).toBe("");
   await submit(view.form);
   expect(mutations.create).toHaveBeenCalledWith(
     expect.objectContaining({
-      phones: ["tel:+442079460018"],
-      note: "Works mornings\nPhone: +44 20 7946 0018 ext 5",
+      phones: ["tel:+442079460018;ext=5"],
+      note: "Works mornings\nPhone: ask at the desk",
     }),
     expect.any(String),
   );
+});
+
+it("saves what each number is for, a job title, websites and a birthday without a year", async () => {
+  const view = await editor(1280);
+  await fill(view.field("name"), "Mira");
+  await fill(view.field("jobTitle"), "Producer");
+  await fill(view.field("phones.0.value"), "+44 20 7946 0018");
+  await choose(view.field("phones.0.kind"), "work");
+  expect(document.querySelector('label[for="con-phones.0.kind"]')?.textContent).toBe(
+    "Phone 1 Label",
+  );
+  await click(view.button("Add website"));
+  await fill(view.field("websites.0.value"), "mira.example");
+  await fill(part("day"), "29");
+  await submit(view.form);
+  expect(mutations.create).not.toHaveBeenCalled();
+  expect(document.getElementById("con-birthday-error")?.textContent).toContain("Choose a day");
+  // The first of the birthday's boxes has the focus.
+  expect(document.activeElement).toBe(part("day"));
+  await choose(part("month"), "02");
+  await submit(view.form);
+  expect(mutations.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      jobTitle: "Producer",
+      phoneTypes: { "tel:+442079460018": ["work"] },
+      websites: ["https://mira.example/"],
+      birthdayMonthDay: "--02-29",
+    }),
+    expect.any(String),
+  );
+});
+
+it("clears a birthday, and keeps the focus in it", async () => {
+  env.contact = person("mira", { name: "Mira", birthday: "1990-04-21" });
+  const view = await editor(375, "mira");
+  expect([part("day").value, part("month").value, part("year").value]).toEqual([
+    "21",
+    "04",
+    "1990",
+  ]);
+  await click(view.form.querySelector('[aria-label="Clear birthday"]') as Element);
+  expect(part("day").value).toBe("");
+  expect(document.activeElement?.closest(".con-birthday")).not.toBeNull();
+  await submit(view.form);
+  expect(mutations.update.mock.calls[0]?.[1]).toEqual({
+    birthday: undefined,
+    birthdayMonthDay: undefined,
+  });
+});
+
+it("leaves the other numbers of an old contact without a label when one gets its first", async () => {
+  // Every phone used to be written as mobile and every email as home, whatever they were.
+  env.contact = person("mira", {
+    name: "Mira",
+    created: new Date("2026-03-01T00:00:00Z"),
+    phones: ["tel:+442079460018", "tel:+442079460019"],
+    emails: ["mailto:mira@example.org"],
+  });
+  const view = await editor(1280, "mira");
+  expect(view.field("phones.0.kind").value).toBe("");
+  await choose(view.field("phones.1.kind"), "work");
+  await submit(view.form);
+  expect(mutations.update.mock.calls[0]?.[1]).toEqual({
+    phones: ["tel:+442079460018", "tel:+442079460019"],
+    phoneTypes: { "tel:+442079460018": [], "tel:+442079460019": ["work"] },
+    emailTypes: { "mailto:mira@example.org": [] },
+  });
 });
 
 it("changes labels with plain check boxes", async () => {
