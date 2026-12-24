@@ -77,6 +77,8 @@ export function createAudioEngine(
   let broken = false;
   /** The file that is expected next, fetched while this one plays. */
   let ahead: Ahead | undefined;
+  /** A next file that could not be fetched. It is asked for again when its turn comes. */
+  let missed: string | undefined;
   const publish = () =>
     update({
       // The element can only move once the file is known; until then this is where it will start.
@@ -199,6 +201,7 @@ export function createAudioEngine(
   const dropAhead = () => {
     ahead?.controller.abort();
     ahead = undefined;
+    missed = undefined;
   };
   const show = (blob: Blob) => {
     const former = objectUrl;
@@ -280,6 +283,8 @@ export function createAudioEngine(
             if (request !== generation) return;
             continue;
           }
+          // A file that was fetched ahead took over from a song that still plays.
+          if (objectUrl) release();
           loading = false;
           reconnecting = false;
           wanted = false;
@@ -297,7 +302,8 @@ export function createAudioEngine(
     },
     /** Fetch the song that comes next, so that it begins without a gap or a connection. */
     prepare(url: string | undefined) {
-      if (ahead?.url === url) return;
+      // The player asks several times a second.
+      if (url === (ahead?.url ?? missed)) return;
       dropAhead();
       if (!url) return;
       const next = new AbortController();
@@ -313,7 +319,9 @@ export function createAudioEngine(
         },
         () => {
           // Tried again when its turn comes, which also says what is wrong.
-          if (ahead === mine) ahead = undefined;
+          if (ahead !== mine) return;
+          dropAhead();
+          missed = url;
         },
       );
     },

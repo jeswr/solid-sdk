@@ -446,3 +446,41 @@ it("says how much has arrived, and treats a file that stops arriving as a lost c
     vi.useRealTimers();
   }
 });
+it.each([
+  ["is refused", async () => new Response(null, { status: 404 })],
+  ["can't be reached", async () => Promise.reject(new TypeError("Failed to fetch"))],
+])("asks once for a next song that %s, however often it is prepared", async (_how, answer) => {
+  const requests: string[] = [];
+  const { engine, status } = await two((fetch) => (input, init) => {
+    requests.push(String(input));
+    return String(input) === song("b") ? answer() : fetch(input, init);
+  });
+  await engine.load(song("a"));
+  // The player asks for the next song at every report of the one that plays.
+  for (let report = 0; report < 5; report++) {
+    engine.prepare(song("b"));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(requests).toEqual([song("a"), song("b")]);
+  expect(status()).toMatchObject({ playing: true, error: "" });
+  // Another song came between them, so it is worth asking again.
+  engine.prepare(song("a"));
+  engine.prepare(song("b"));
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+});
+it("stops the song before when the next one turns out not to be audio", async () => {
+  const { engine, pod, status, audio } = await two();
+  await pod.fetch(song("page"), {
+    method: "PUT",
+    headers: { "Content-Type": "text/html" },
+    body: "<p>Page</p>",
+  });
+  await engine.load(song("a"));
+  engine.prepare(song("page"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await engine.load(song("page"));
+  expect(status()).toMatchObject({ playing: false, broken: true });
+  expect(status().error).toContain("isn't an audio file");
+  expect(audio.hasAttribute("src")).toBe(false);
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:owned-audio");
+});
