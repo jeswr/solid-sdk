@@ -191,23 +191,35 @@ describe("what waits for an answer", () => {
     const { trig } = await f.prepare("I like tea");
     await f.client.create(kept.terms.pending, trig, TRIG);
     const planted = async () => (await f.waiting()).find(({ id }) => id === kept.terms.pending);
-    expect((await planted())?.replaces?.memory?.fact).toBe("I travel by train where I can");
+    expect((await planted())?.replaces).toMatchObject({
+      memory: { fact: "I travel by train where I can" },
+    });
     expect((await f.waiting()).filter(({ replaces }) => replaces)).toHaveLength(1);
-    // The request is still shown when what is kept can't be checked.
+    // Another app breaks the check with a file that isn't a decision. That is never silence.
+    const junk = `${f.client.paths.approvals}zz.trig`;
+    await f.pod.fetch(junk, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "x",
+    });
+    expect((await planted())?.replaces).toBe("unknown");
+    await f.pod.fetch(junk, { method: "DELETE" });
     const read = f.client.list;
     const list = vi.spyOn(f.client, "list").mockImplementation(async (url) => {
       if (url === f.client.paths.memory) throw new AgentReadError(503);
       return read(url);
     });
-    const unchecked = await planted();
-    expect(unchecked).toBeDefined();
-    expect(unchecked?.replaces).toBeUndefined();
+    expect((await planted())?.replaces).toBe("unknown");
     list.mockRestore();
-    // Only what the owner approved is named: anything else there was never in use.
-    await f.client.remove(
-      approvalEvidenceUrl(kept.id),
-      await etagOf(f, approvalEvidenceUrl(kept.id), "application/json"),
-    );
+    // So does hiding the signature for a while.
+    const evidence = approvalEvidenceUrl(kept.id);
+    await f.client.remove(evidence, await etagOf(f, evidence, "application/json"));
+    expect((await planted())?.replaces).toBe("unknown");
+    // What the owner already made the agent forget is not lost again.
+    await forgetMemory(f.client, kept, f.verifier, f.sign);
+    await f.client.create(kept.id, kept.terms.trig, TRIG);
+    await f.client.create(kept.terms.pending, trig, TRIG);
+    expect(await planted()).toBeDefined();
     expect((await planted())?.replaces).toBeUndefined();
   });
   it("counts only current, verified decisions about exactly these words", async () => {

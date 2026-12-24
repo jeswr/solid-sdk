@@ -202,6 +202,17 @@ it("says what the agent would forget too, before a request in its place is decli
   expect(card.textContent).not.toContain("forgets that too");
 });
 
+it("warns in general words when what is kept there can't be checked", async () => {
+  const f = await fixture();
+  // Without a signature: another app may have taken it away for as long as this takes.
+  await f.client.create(f.request.terms.target, f.request.terms.trig, "application/trig");
+  const host = await f.show(h(ApprovalsScreen, {}));
+  await says(
+    host,
+    "it couldn't be checked. If your agent remembers it, declining this makes it forget",
+  );
+});
+
 it("offers only Decline for something it can't show, as text", async () => {
   const f = await fixture();
   await f.client.replace(

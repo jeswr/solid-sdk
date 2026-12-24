@@ -531,7 +531,7 @@ export const spending: Answerer = (context) => {
       { amount: chosen.length, exact: true },
     );
   const text = [
-    `You ${income ? "received" : "spent"} ${written(totals(chosen))}${on}${range}${chosen.length > 1 ? `, in ${amountOf(chosen.length, "payment")}` : `: ${quote(titleOf(chosen[0]?.item ?? ({ title: "" } as Entry["item"])))}`}.`,
+    `You ${income ? "received" : "spent"} ${`${written(totals(chosen))}${on}${range}`.replace(/,$/u, "")}${chosen.length > 1 ? `, in ${amountOf(chosen.length, "payment")}` : `: ${quote(titleOf(chosen[0]?.item ?? ({ title: "" } as Entry["item"])))}`}.`,
   ];
   if (
     !income &&

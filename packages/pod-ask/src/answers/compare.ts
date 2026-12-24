@@ -4,6 +4,7 @@ import { MONTHS, WEEKDAYS } from "../calendar.js";
 import type { PodAnswer } from "../items.js";
 import { amountIn, type Measure, measureOf } from "../measures.js";
 import { capital, clean, money } from "../phrases.js";
+import { REPEATED } from "./common.js";
 
 const NUMBERS =
   "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(
@@ -127,6 +128,8 @@ function split(part: string): [thing: string, time: string] {
 }
 /** "More on groceries in November than in October" is one question asked of two months. */
 export function versus(question: string): Versus | undefined {
+  // "More on Fridays than on Mondays" is about all of them, and each side would be one day.
+  if (REPEATED.test(question)) return undefined;
   const at = VERSUS.findIndex((pattern) => pattern.test(question));
   const [, ...parts] = VERSUS[at]?.exec(question) ?? [];
   if (!parts.length) return undefined;
@@ -185,10 +188,12 @@ export function without(question: string): { question: string; rest: string } | 
   return asked && rest
     ? {
         question: `${asked}?`,
-        rest: rest.replace(
-          /^(?:(?:the )?(?:ones?|those|things?) )?(?:for|about|with|in|on|from|at|to) /iu,
-          "",
-        ),
+        rest: rest
+          .replace(
+            /^(?:(?:the )?(?:ones?|those|things?) )?(?:for|about|with|in|on|from|at|to) /iu,
+            "",
+          )
+          .replace(/^(?:the |my )?(.+) (?:ones?|things?)$/iu, "$1"),
       }
     : undefined;
 }

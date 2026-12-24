@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Days compared with each other, and the last time that something was done. */
-import { addDays, longDay, onDay } from "../calendar.js";
+import { addDays, daysBetween, longDay, onDay } from "../calendar.js";
 import type { Entry } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
 import { amountOf, appName, listed, quote, result, titleOf } from "../phrases.js";
@@ -22,9 +22,12 @@ export const busiest: Answerer = ({ corpus, reading, claims }) => {
   const from = period?.from ?? addDays(today, past ? -7 : 0);
   // Nobody is free on the days of this week that are over.
   const start = free && !past && from < today ? today : from;
-  const to = period?.to ?? addDays(start, 6);
+  // "Since October" runs until today.
+  const to = period?.to ?? (period?.from && start < today ? today : addDays(start, 6));
+  // A list of free days is only of use for a month or two, and nobody's busiest day needs a decade.
+  if (daysBetween(start, to) >= (free ? 62 : 800)) return undefined;
   const days: { day: string; entries: Entry[] }[] = [];
-  for (let day = start; day <= to && days.length < 62; day = addDays(day, 1))
+  for (let day = start; day <= to; day = addDays(day, 1))
     days.push({
       day,
       entries: corpus.entries.filter(

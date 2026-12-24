@@ -377,10 +377,16 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
     if (!short || !until || !terms.length || !paper || more.length || !day) return undefined;
     claims.period();
     claims.terms(terms);
-    claims.says(/\b(?:still|valid|last|cover(?:ed|s)?)\b/gu);
+    claims.says(/\b(?:still|valid|last|until|till|cover(?:ed|s)?)\b/gu);
+    const verdict =
+      day >= until
+        ? "Yes"
+        : period?.from && day >= period.from
+          ? "Only for part of that time"
+          : "No";
     return result(
       "fact",
-      `${day >= until ? "Yes" : "No"}. ${quote(titleOf(paper.entry.item))} ${day < corpus.calendar.today ? "expired" : "expires"} on ${longDay(day, corpus.calendar.today)}.`,
+      `${verdict}. ${quote(titleOf(paper.entry.item))} ${day < corpus.calendar.today ? "expired" : "expires"} on ${longDay(day, corpus.calendar.today)}.`,
       [paper.entry],
       `Whether ${quote(typed(reading, terms), 80)} is valid${during(period)}`,
     );

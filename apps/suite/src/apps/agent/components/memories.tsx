@@ -135,9 +135,20 @@ function MemoryReplaces({ replaces, state }: Pick<MemoryRequest, "replaces"> & {
   if (state !== "pending" || !replaces) return null;
   return (
     <p className="agent-notice" data-tone="warn">
-      Another app may have put this here, in the place of something your agent already remembers:{" "}
-      {replaces.memory ? <q>{replaces.memory.fact}</q> : UNREADABLE_MEMORY}. If you decline this,
-      your agent forgets that too. You can add it again in <Link href="/agent/memory">Memory</Link>.
+      {replaces === "unknown" ? (
+        <>
+          Something is already kept in the place where this would go, and it couldn't be checked. If
+          your agent remembers it, declining this makes it forget that too.
+        </>
+      ) : (
+        <>
+          Another app may have put this here, in the place of something your agent already
+          remembers: {replaces.memory ? <q>{replaces.memory.fact}</q> : UNREADABLE_MEMORY}. If you
+          decline this, your agent forgets that too. Your agent can't save this in the same place,
+          so approving it changes nothing.
+        </>
+      )}{" "}
+      See <Link href="/agent/memory">what it remembers</Link>.
     </p>
   );
 }

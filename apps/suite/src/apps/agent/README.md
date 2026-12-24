@@ -111,12 +111,14 @@ is never changed from this dialog.
   words first. A refusal that isn't signed by the owner's key also keeps a memory out, but the page
   says that it can't be checked. One file over 1 MiB in `approvals/` is skipped. To remember the same words again, the owner tells the agent
   again. A device without a key says that it can only delete the files, and offers to be set up.
-  A refusal is about one memory, not its words: if another app hides an approved memory and leaves a
-  copy of the words elsewhere, deleting the copy doesn't refuse the original, which is listed again
-  when it comes back. A request that another app puts at a kept memory's address says that declining
-  it ends that memory too.
   Then Forget deletes a leftover request, the approvals in the pod that name it, the memory (only
   the version shown) and its signature. Refusals stay. Messages that mention it stay in Chat.
+  A refusal is about one memory, not its words: if another app hides an approved memory and leaves a
+  copy of the words elsewhere, deleting the copy doesn't refuse the original, which is listed again
+  when it comes back.
+- **A request at the address of something that is kept** can only come from another app. Declining it
+  would end what is kept too, so the request names that memory, or says that something is there which
+  couldn't be checked.
 - **Permissions** decide whether a memory may be used. When none cover it, Approvals and Memory
   say so and offer one step: choose permissions, or add that kind of memory to the current ones.
   Only approved memories count for this, the button names the kinds it adds, and nothing is added

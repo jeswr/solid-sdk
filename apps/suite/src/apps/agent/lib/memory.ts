@@ -74,11 +74,14 @@ async function readStored<T extends StoredMemory>(
   owner: string,
   container: string,
   finish: (stored: StoredMemory) => T | Promise<T>,
+  only?: ReadonlySet<string>,
 ): Promise<Collection<T>> {
   const selected = selectMembers(
     (await client.list(container)).filter(
       (member) =>
-        !member.container && /^[A-Za-z0-9._~-]+\.trig$/.test(member.url.slice(container.length)),
+        !member.container &&
+        (!only || only.has(member.url)) &&
+        /^[A-Za-z0-9._~-]+\.trig$/.test(member.url.slice(container.length)),
     ),
   );
   // Nothing to remember costs one listing.
@@ -133,9 +136,11 @@ async function readStored<T extends StoredMemory>(
 export interface StagedMemory extends StoredMemory {
   /**
    * What the agent already remembers at the address where this would be kept. A refusal covers the
-   * address, so it ends that memory too. Only another app puts a request there.
+   * address, so it ends that memory too. Only another app puts a request there. It is "unknown"
+   * when something is there that can't be shown to be the owner's: an app that can write to the
+   * pod can also break the check.
    */
-  replaces?: KeptMemory | undefined;
+  replaces?: KeptMemory | "unknown" | undefined;
 }
 /**
  * What the agent has asked to remember, whether or not it has been decided. With a verifier, each
@@ -154,17 +159,16 @@ export async function readMemoryRequests(
   );
   const records = requests.flatMap((row) => ("record" in row ? [row.record] : []));
   if (!verifier || !records.length) return requests;
-  try {
-    const members = new Set((await client.list(client.paths.memory)).map(({ url }) => url));
-    if (!records.some(({ terms }) => members.has(terms.target))) return requests;
-    const kept = new Map(
-      (await readMemories(client, owner, verifier)).flatMap((row) =>
-        "record" in row && row.record.approved ? [[row.url, row.record] as const] : [],
-      ),
-    );
-    for (const record of records) record.replaces = kept.get(record.terms.target);
-  } catch {
-    // What can't be read here must not hide the request. The Memory page says what is wrong.
+  const targets = new Set(records.map(({ terms }) => terms.target));
+  // What can't be read must not hide the request, and must not pass for nothing either.
+  const kept = await readMemories(client, owner, verifier, targets).catch(() => undefined);
+  for (const record of records) {
+    if (!kept) record.replaces = "unknown";
+    for (const row of kept ?? []) {
+      if (row.url !== record.terms.target) continue;
+      if (!("record" in row)) record.replaces = "unknown";
+      else if (!row.record.refused) record.replaces = row.record.approved ? row.record : "unknown";
+    }
   }
   return requests;
 }
@@ -226,30 +230,41 @@ async function refusals(
 }
 
 /** What the agent remembers, each checked as the agent checks it before it uses one. */
-export function readMemories(client: AgentClient, owner: string, verifier: AgentVerifier) {
+export function readMemories(
+  client: AgentClient,
+  owner: string,
+  verifier: AgentVerifier,
+  only?: ReadonlySet<string>,
+) {
   let refusing: ReturnType<typeof refusals> | undefined;
-  return readStored(client, owner, client.paths.memory, async (stored): Promise<KeptMemory> => {
-    refusing ??= refusals(client, verifier);
-    const refusal = await (await refusing)(stored);
-    if (refusal)
-      return { ...stored, approved: false, refused: true, refusedByOwner: refusal.verified };
-    const ignored = { ...stored, approved: false, refused: false, refusedByOwner: false };
-    const shared = await contract();
-    const file = await ifPresent(() =>
-      client.stored(shared.approvalEvidenceUrl(stored.id), JSON_TYPE),
-    );
-    const evidence = file && shared.parseMemoryEvidence(new TextDecoder().decode(file.bytes));
-    if (!evidence) return ignored;
-    const claims = await readApprovalClaims(evidence.document, evidence.id);
-    const approved =
-      claims?.decision === "approve" &&
-      (await verifier.verifyApproval(evidence.document, {
-        id: evidence.id,
-        approves: stored.terms.pending,
-        termsDigest: stored.termsDigest,
-      })) === "verified";
-    return { ...ignored, approved };
-  });
+  return readStored(
+    client,
+    owner,
+    client.paths.memory,
+    async (stored): Promise<KeptMemory> => {
+      refusing ??= refusals(client, verifier);
+      const refusal = await (await refusing)(stored);
+      if (refusal)
+        return { ...stored, approved: false, refused: true, refusedByOwner: refusal.verified };
+      const ignored = { ...stored, approved: false, refused: false, refusedByOwner: false };
+      const shared = await contract();
+      const file = await ifPresent(() =>
+        client.stored(shared.approvalEvidenceUrl(stored.id), JSON_TYPE),
+      );
+      const evidence = file && shared.parseMemoryEvidence(new TextDecoder().decode(file.bytes));
+      if (!evidence) return ignored;
+      const claims = await readApprovalClaims(evidence.document, evidence.id);
+      const approved =
+        claims?.decision === "approve" &&
+        (await verifier.verifyApproval(evidence.document, {
+          id: evidence.id,
+          approves: stored.terms.pending,
+          termsDigest: stored.termsDigest,
+        })) === "verified";
+      return { ...ignored, approved };
+    },
+    only,
+  );
 }
 
 export type MemoryDecision = "pending" | "approved" | "denied";

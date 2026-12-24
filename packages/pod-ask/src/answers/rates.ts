@@ -12,15 +12,27 @@ import {
 } from "../calendar.js";
 import { type Entry, fact } from "../corpus.js";
 import { measured } from "../measures.js";
+import type { Period } from "../period.js";
 import { amountOf, clean, join, listed, money, quote, result, titleOf } from "../phrases.js";
 import { stem, stemmed, stems } from "../words.js";
-import { type Answerer, about, type Context, during, having, inPeriod } from "./common.js";
+import {
+  type Answerer,
+  about,
+  type Context,
+  during,
+  having,
+  inPeriod,
+  REPEATED,
+} from "./common.js";
 import { isTransfer, MONEY_WORDS, pick, say, totals, value, written } from "./money.js";
 import { LIMIT, linesOf, rowOf } from "./passage.js";
 
 const PAYING =
   /\b(?:spen[dt]|spending|pay|pays|paid|costs?|bills?|payments?|purchases?|expenses?|shop|outgoings)\b/u;
 const EARNING = /\b(?:earn\w*|income|salary|wages|get paid|receive\w*)\b/u;
+/** "My average monthly pay" is wages, and "what I pay" is not. */
+const WAGES =
+  /\b(?:salary|salaries|wages?)\b|\bget paid\b|\bmy (?:(?:average|typical|usual|normal|mean|weekly|monthly) )+pay\b/u;
 const AVERAGE = /\b(?:on average|averages?|typical(?:ly)?|usual(?:ly)?|normal(?:ly)?|mean)\b/gu;
 const UNIT =
   /\b(?:(?:a|an|per|each|every|by) (day|week|month)|(dai|week|month)ly|(month|week) by (?:month|week))\b/gu;
@@ -38,6 +50,17 @@ const outgoing = ({ corpus }: Context, income = false) =>
       value(entry) > 0 === income,
   );
 const dayOf = (entry: Entry) => entry.date?.day as string;
+const wagesOf = (entries: readonly Entry[]) =>
+  entries.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""));
+/** What came back from those who were paid, said beside a total that doesn't take it off. */
+function refunds(context: Context, paid: readonly Entry[], period: Period | undefined): Entry[] {
+  const names = new Set(paid.map(({ item }) => item.title));
+  return outgoing(context, true).filter(
+    (entry) => names.has(entry.item.title) && (!period || inPeriod(entry.date, period)),
+  );
+}
+const returned = (entries: readonly Entry[]) =>
+  entries.length ? ` You also got ${written(totals(entries))} back.` : "";
 /** The currency that all of them are in. */
 function oneCurrency(entries: readonly Entry[]): string | undefined {
   const all = new Set(entries.map(({ item }) => item.amount?.currency ?? ""));
@@ -67,20 +90,22 @@ export const averages: Answerer = (context) => {
   const average = full.search(AVERAGE) >= 0;
   const [, one, two, three] = [...full.matchAll(UNIT)][0] ?? [];
   const named = one ?? three ?? (two === "dai" ? "day" : two);
-  const income = EARNING.test(full);
+  const wages = WAGES.test(full);
+  const income = wages || EARNING.test(full);
   if (
+    REPEATED.test(full) ||
     !(average || named) ||
     !(PAYING.test(full) || income) ||
     /\b(?:most|least|biggest|largest|budgets?|how (?:many|often)|when|who|where)\b/u.test(full) ||
     reading.kind?.kinds.some((kind) => kind !== "transaction")
   )
     return undefined;
-  const all = outgoing(context, income);
+  const all = wages ? wagesOf(outgoing(context, true)) : outgoing(context, income);
   const terms = reading.subject.filter(
     (term) =>
       !RATE_WORDS.has(term) &&
       !MONEY_WORDS.has(term) &&
-      !(income && /^(?:salary|wage)$/u.test(term)),
+      !(income && /^(?:salar|wage|pay)/u.test(term)),
   );
   const { matches, filedAs, category } = pick(context, terms, all);
   const { today } = corpus.calendar;
@@ -98,14 +123,19 @@ export const averages: Answerer = (context) => {
   claims.terms(terms);
   claims.period();
   const did = income ? "received" : "spent";
-  const on = terms.length ? ` ${income ? "from" : "on"} ${filedAs}` : "";
+  const on = `${wages ? " in pay" : ""}${terms.length ? ` ${income ? "from" : "on"} ${filedAs}` : ""}`;
   const byMonth = /\b(?:each|every|by|(?:month|week) by) (?:month|week)\b/u.test(full) && !average;
   if (byMonth && named === "month") {
     const last = period?.to && period.to < today ? period.to : today;
     const months: Entry[][] = [];
     for (let month = startOfMonth(from); month <= last; month = startOfMonth(month, 1))
       months.push(
-        matches.filter((entry) => startOfMonth(dayOf(entry)) === month && dayOf(entry) <= last),
+        matches.filter(
+          (entry) =>
+            startOfMonth(dayOf(entry)) === month &&
+            dayOf(entry) <= last &&
+            (!period || inPeriod(entry.date, period)),
+        ),
       );
     const shown = months.slice(-12);
     const first = startOfMonth(last, 1 - shown.length);
@@ -115,7 +145,7 @@ export const averages: Answerer = (context) => {
     });
     return result(
       "list",
-      `You ${did}${on}: ${listed(parts, 12)}.`,
+      `You ${did}${on}${say(period)}: ${listed(parts, 12)}.${income ? "" : returned(refunds(context, shown.flat(), period))}`,
       shown.flat().reverse(),
       `${income ? "Money received" : "Spending"}${category ? ` in ${category}` : on} by month${during(period)}`,
     );
@@ -131,7 +161,7 @@ export const averages: Answerer = (context) => {
     return measured(
       result(
         "total",
-        `On average you paid ${money(mean, currency)} a time${terms.length ? ` for ${filedAs}` : ""}: ${money(sum(within), currency)} in ${amountOf(within.length, "payment")}${period ? say(period) : ` since ${longDay(since, today)}`}.`,
+        `On average you paid ${money(mean, currency)} a time${terms.length ? ` for ${filedAs}` : ""}: ${money(sum(within), currency)} in ${amountOf(within.length, "payment")}${period ? say(period) : ` since ${longDay(since, today)}`}.${returned(refunds(context, within, period))}`,
         [...within].sort((a, b) => dayOf(b).localeCompare(dayOf(a))),
         `The average payment${terms.length ? ` for ${filedAs}` : ""}${during(period)}`,
       ),
@@ -146,6 +176,8 @@ export const averages: Answerer = (context) => {
   const high = spans.at(-1)?.[1];
   if (!low || !high) return undefined;
   const counted = matches.filter((entry) => dayOf(entry) >= low && dayOf(entry) <= high);
+  // Nothing in the whole months is not an average of nothing: there are payments outside them.
+  if (!counted.length) return undefined;
   const amount = unit === "day" ? daysBetween(low, high) + 1 : spans.length;
   const mean = Math.round((sum(counted) / amount) * 100) / 100;
   const range =
@@ -157,7 +189,7 @@ export const averages: Answerer = (context) => {
   return measured(
     result(
       "total",
-      `On average you ${did} ${money(mean, currency)} a ${unit}${on}: ${money(sum(counted), currency)} in ${amountOf(amount, `${unit === "day" ? "" : "whole "}${unit}`)}, ${range}.`,
+      `On average you ${did} ${money(mean, currency)} a ${unit}${on}: ${money(sum(counted), currency)} in ${amountOf(amount, `${unit === "day" ? "" : "whole "}${unit}`)}, ${range}.${income ? "" : returned(refunds(context, counted, { from: low, to: high, label: "" }))}`,
       [...counted].sort((a, b) => dayOf(b).localeCompare(dayOf(a))),
       `The average ${unit === "day" ? "day" : unit}'s ${income ? "income" : "spending"}${on}${during(period)}`,
     ),
@@ -213,7 +245,7 @@ export const topPayees: Answerer = (context) => {
               .map(([name, entries]) => `${quote(name, 80)}, ${written(totals(entries))}`),
           )}.`
         : ""
-    }`,
+    }${returned(refunds(context, first[1], period))}`,
     first[1],
     `Spending by who was paid${terms.length ? ` for ${filedAs}` : ""}${during(period)}`,
   );
@@ -269,13 +301,16 @@ export const billDay: Answerer = (context) => {
       full,
     );
   if ((period && !whether) || !(paidMe || due || whether)) return undefined;
+  // "Did I get paid by Dana?" is not about the salary.
+  if ((paidMe || whether) && (reading.mentions.length || /\bpaid (?:back|by|from)\b/u.test(full)))
+    return undefined;
   const drop = stemmed("due pay paid bill payment go come out leave taken next last");
   const terms = reading.subject.filter((term) => !drop.has(term));
   const mine = paidMe || whether;
   if (!mine && !terms.length) return undefined;
   const all = outgoing(context, mine);
   const { matches, filedAs } = pick(context, terms, all);
-  const wages = matches.filter(({ item }) => /\b(?:salary|wages?|pay)\b/iu.test(item.group ?? ""));
+  const wages = terms.length ? [] : wagesOf(matches);
   const paid = (mine && wages.length ? wages : matches)
     .filter(({ date }) => !period || inPeriod(date, period))
     .sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
@@ -390,10 +425,18 @@ export const moved: Answerer = (context) => {
       understood,
     );
   const since = into.map(dayOf).sort()[0] as string;
+  const out = corpus.entries.filter(
+    (entry) =>
+      isTransfer(entry) &&
+      value(entry) < 0 &&
+      fact(entry.item, "account")?.value === account &&
+      !!entry.date &&
+      (!period || inPeriod(entry.date, period)),
+  );
   return result(
     "total",
-    `You moved ${written(totals(into))} into ${name}${period ? say(period) : ` since ${longDay(since, corpus.calendar.today)}`}, in ${amountOf(into.length, "transfer")}.`,
-    [...into].sort((a, b) => dayOf(b).localeCompare(dayOf(a))),
+    `You moved ${written(totals(into))} into ${name}${period ? say(period) : ` since ${longDay(since, corpus.calendar.today)}`}, in ${amountOf(into.length, "transfer")}.${out.length ? ` You also moved ${written(totals(out))} out of it.` : ""}`,
+    [...into, ...out].sort((a, b) => dayOf(b).localeCompare(dayOf(a))),
     understood,
   );
 };
@@ -424,7 +467,7 @@ export const topDay: Answerer = (context) => {
     "fact",
     `You spent the most${terms.length ? ` on ${filedAs}` : ""} ${unit === "month" ? `in ${monthName(day)}` : onDay(day, today)}: ${written(totals(entries))} in ${amountOf(entries.length, "payment")}. The biggest: ${listed(
       ranked.slice(0, 3).map((entry) => `${quote(payee(entry), 80)}, ${written(totals([entry]))}`),
-    )}.`,
+    )}.${returned(refunds(context, entries, period))}`,
     ranked,
     `The ${unit} with the most spending${terms.length ? ` on ${filedAs}` : ""}${during(period)}`,
   );

@@ -340,7 +340,7 @@ export const unanswered: Answerer = ({ corpus, reading, claims }) => {
   claims.says(/\b(?:need|have|got|should|must|ought|not|yet|still)\b/gu);
   const understood = "Emails from your contacts that you have not written back to";
   if (!waiting.length)
-    return emails.length
+    return emails.some(({ item }) => !corpus.isOwner(item.from) && contact(item.from))
       ? result(
           "not-found",
           "You have written back to every email from your contacts.",

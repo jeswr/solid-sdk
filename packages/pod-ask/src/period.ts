@@ -65,7 +65,7 @@ const monthIndex = (word: string) => MONTHS.findIndex((name) => name.startsWith(
 const dayIndex = (word: string) => WEEKDAYS.findIndex((name) => name.startsWith(word.slice(0, 3)));
 /** Where summer is in December. */
 const SOUTH =
-  /^(?:Australia|Antarctica)\/|Auckland|Johannesburg|Sao_Paulo|Buenos_Aires|Argentina|Santiago|Montevideo|Asuncion|Harare|Maputo/u;
+  /^(?:Australia|Antarctica)\/|Auckland|Johannesburg|Sao_Paulo|Buenos_Aires|Argentina|Santiago|Punta_Arenas|Coyhaique|Montevideo|Asuncion|La_Paz|Lima|Harare|Maputo|Lusaka|Blantyre|Windhoek|Gaborone|Maseru|Mbabane|Antananarivo|Mauritius|Reunion|Chatham|Noumea|Fiji|Tongatapu|Rarotonga|Tahiti|Easter|Stanley|South_Georgia|Bahia|Campo_Grande|Cuiaba|Porto_Velho|Rio_Branco|Araguaina|Recife|Maceio/u;
 const PART: Record<string, [from: string, to: string]> = {
   morning: ["00:00", "11:59"],
   afternoon: ["12:00", "17:59"],
@@ -79,7 +79,11 @@ interface Found extends Period {
 }
 type Rule = readonly [
   RegExp,
-  (match: RegExpExecArray) => Omit<Period, "label"> & { label?: string },
+  (
+    match: RegExpExecArray,
+    before: string,
+    after: string,
+  ) => Omit<Period, "label"> & { label?: string },
 ];
 
 /** Named days and spans, longest wording first. `past` decides an unqualified weekday or month. */
@@ -336,19 +340,40 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
       ? []
       : [
           [
-            /\b(?:in |over |during )?(?:the )?(?:(this|next|last) )?(summer|autumn|winter)\b/gu,
-            ([, which, season]: RegExpMatchArray) => {
+            /\b(?:(in|over|during) )?(?:the )?(?:(this|next|last) )?(summer|autumn|winter)\b(?: (?:of )?(20\d{2}|(last|this|next) year)\b)?/gu,
+            (
+              [, prefix, which, season, year, yearly]: RegExpExecArray,
+              before: string,
+              after: string,
+            ) => {
+              // "My winter reading note" and "the summer house" are names of things.
+              if (
+                !(
+                  prefix ||
+                  which ||
+                  year ||
+                  /\b(?:since|until|till|before|after|by|from|and|or|than|to|with) $/u.test(before)
+                ) ||
+                !/^(?:\W*$|[,;]| (?:on|at|for|from|to|with|and|or|than|compared|versus|did|do|have|was|were|is|are|i|we|by)\b)/u.test(
+                  after,
+                )
+              )
+                return {};
               const first = { summer: "06", autumn: "09", winter: "12" }[season as "summer"];
               const begin = (offset: number) => `${Number(today.slice(0, 4)) + offset}-${first}-01`;
               const last = (from: string) => endOfMonth(startOfMonth(from, 2));
               const years = [-2, -1, 0, 1, 2].map(begin);
               const now = years.find((from) => from <= today && last(from) >= today);
+              const said = yearly
+                ? begin(yearly === "last" ? -1 : yearly === "next" ? 1 : 0)
+                : year && `${year}-${first}-01`;
               const from =
-                which !== "last" && which !== "next" && now
+                said ||
+                (which !== "last" && which !== "next" && now
                   ? now
                   : past || which === "last"
                     ? years.findLast((from) => last(from) < today)
-                    : years.find((from) => from > today);
+                    : years.find((from) => from > today));
               return from
                 ? { from, to: last(from), label: `from ${daySpan(from, last(from), today)}` }
                 : {};
@@ -389,7 +414,11 @@ function find(text: string, calendar: Calendar, past: boolean): Found | undefine
   let best: Found | undefined;
   for (const [pattern, read] of rules(calendar, past)) {
     for (const match of text.matchAll(pattern)) {
-      const span = read(match);
+      const span = read(
+        match,
+        text.slice(0, match.index),
+        text.slice(match.index + match[0].length),
+      );
       if (!span.from || !span.to) continue;
       const start = match.index;
       const end = start + match[0].length;

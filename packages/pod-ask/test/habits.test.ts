@@ -651,3 +651,84 @@ describe("what the second fresh set of questions got wrong", () => {
     expect(text).not.toContain("£3.00 on coffee");
   });
 });
+
+describe("what the review of these answers found", () => {
+  const event = (title: string, day: string) =>
+    make("event", title, { start: `${day}T10:00:00Z`, end: `${day}T11:00:00Z` });
+  const transfer = (day: string, amount: number) =>
+    make("transaction", amount > 0 ? "From Everyday" : "To Everyday", {
+      date: `${day}T09:00:00Z`,
+      amount: { value: amount, currency: "GBP" },
+      group: "Transfer",
+      also: { account: "Savings", type: "transfer" },
+    });
+  const items = [
+    event("New year walk", "2026-01-10"),
+    event("Breakfast", "2026-07-04"),
+    event("Boat", "2026-07-04"),
+    event("Fireworks", "2026-07-04"),
+    pay("The Studio", "2026-10-01", 2000, "Salary"),
+    pay("The Studio", "2026-11-01", 2000, "Salary"),
+    pay("Dana Finch", "2026-10-23", 180, "Income"),
+    make("contact", "Dana Finch"),
+    pay("Bean Bar", "2026-10-01", -1, "Coffee"),
+    pay("Bean Bar", "2026-11-02", -10, "Coffee"),
+    pay("Bean Bar", "2026-11-20", -4, "Coffee"),
+    pay("Bean Bar", "2026-12-04", -5, "Coffee"),
+    pay("Thread", "2026-10-05", -100, "Clothes"),
+    pay("Thread", "2026-10-09", 100, "Clothes"),
+    pay("Thread", "2026-11-05", -60, "Clothes"),
+    pay("Fizz", "2026-12-02", -7, "Drinks"),
+    pay("Ice Hut", "2025-07-05", -40, "Treats"),
+    transfer("2026-10-02", 300),
+    transfer("2026-11-02", -250),
+    make("note", "Winter reading", { text: "Moby Dick, Dracula" }),
+    make("other", "Driving licence", { also: { type: "licence", expires: "2033-05-03" } }),
+    make("email", "Hello", { from: "Nobody Known", date: "2026-12-20T10:00:00Z", text: "Hi" }),
+  ];
+  holds(
+    [
+      // Only the first two months of the year used to be looked at.
+      ["What was my busiest day this year?", "Saturday 4 July", "three things"],
+      // The salary used to be the answer.
+      ["Have I been paid by Dana?", "!The Studio", "!Yes"],
+      // The whole of November used to be counted.
+      [
+        "What did I spend on coffee each month since 15 November?",
+        "£4.00 in November",
+        "£5.00 in December",
+        "!£14",
+      ],
+      // "Since October" used to be next October.
+      ["How much have I saved since October?", "£300.00", "£250.00 out of it", "!2027"],
+      // A payment from a friend used to count as salary.
+      ["What is my average salary?", "£2,000.00 a month"],
+      ["What is my average monthly pay?", "£2,000.00 a month"],
+      // One Friday used to stand for all of them.
+      ["Did I spend more on Fridays than on Mondays?", "!Yes", "!more than"],
+      // A season in a title is part of a name.
+      ["What is in my winter reading note?", "Moby Dick"],
+      ["How much did I spend in summer 2025?", "£40.00"],
+      ["How much did I spend in the summer last year?", "£40.00"],
+      [
+        "Which month did I spend the most on clothes?",
+        "in October: £100.00",
+        "also got £100.00 back",
+      ],
+      ["What is my average monthly spend on clothes?", "also got £100.00 back"],
+      ["Is my driving licence valid in 2033?", "Only for part of that time.", "3 May 2033"],
+    ],
+    items,
+  );
+
+  // Each used to have a confident answer: one Friday, an average of nothing, and "every email".
+  it.each([
+    ["How much do I spend on average on Fridays?", "On average you"],
+    ["How much do I spend on drinks a month?", "£0.00"],
+    ["Which emails do I need to reply to?", "every email"],
+  ])("%s", (question, wrong) => {
+    const answer = answerQuestion(question, items, options);
+    expect(answer.text).not.toContain(wrong);
+    expect(answer.unchecked ?? answer.kind === "not-found").toBeTruthy();
+  });
+});

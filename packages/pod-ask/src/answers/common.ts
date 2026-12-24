@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { Moment } from "../calendar.js";
+import { type Moment, WEEKDAYS } from "../calendar.js";
 import type { Claims } from "../claims.js";
 import type { Corpus, Entry, Span } from "../corpus.js";
 import type { PodAnswer, PodItemKind } from "../items.js";
@@ -32,6 +32,12 @@ export const about = (reading: Reading, terms: readonly string[] = reading.subje
   return subject ? ` about ${quote(subject)}` : "";
 };
 export const during = (period: Period | undefined): string => (period ? `, ${period.label}` : "");
+
+/** "On Fridays", "every weekend": days that come back, which no single period holds. */
+export const REPEATED = new RegExp(
+  `\\b(?:${WEEKDAYS.join("|")}|weekend|weekday)s\\b|\\b(?:each|every|per|an?) (?:${WEEKDAYS.join("|")}|weekend|weekday)\\b`,
+  "iu",
+);
 
 export function inPeriod(moment: Moment | undefined, period: Period): boolean {
   if (!moment) return false;
