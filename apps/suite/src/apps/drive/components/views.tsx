@@ -11,6 +11,7 @@ import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
+import Link from "next/link";
 import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
@@ -30,10 +31,13 @@ import {
   parentOf,
 } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
+import { listDocuments } from "../lib/documents/documents";
+import { keeperOf } from "../lib/documents/rules";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { withInboxShares } from "../lib/sharing/inbox-rows";
-import { formatSize } from "../lib/view/view";
+import { formatLocalDay, formatSize } from "../lib/view/view";
+import { loadTitles, useTitledItems, withTitles } from "../state/documents";
 import {
   ForeignPreviewScope,
   useDrive,
@@ -48,9 +52,11 @@ import { useSharedInbox } from "../state/shared-inbox";
 import { type AllTrash, listAllTrash } from "../state/storage-services";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
+import { KeptBanner } from "./documents-view";
 import { type BrowserItem, FileBrowser } from "./file-browser";
 import { trashMenu } from "./item-menu";
 import { PreviewPage } from "./preview";
+import { RecentTiles } from "./recent-tiles";
 
 function useRefParam(pattern: string): string | undefined {
   const params = usePageRouteParams<{ ref: string }>(pattern);
@@ -73,6 +79,13 @@ export function FolderView({ url }: { url?: string }) {
   const listing = useFolder(folder);
   const consent = useForeignConsent();
   const isRoot = folder === driveRoot;
+  // The top of the pod, which My Drive is one folder of.
+  const isPod = !isRoot && folder === session.storageUrl;
+  const keeper =
+    folder && ownFolder && !isRoot && !(driveRoot && folder.startsWith(driveRoot))
+      ? keeperOf(folder, session.storageUrl)
+      : undefined;
+  const items = useTitledItems(listing.status === "ready" ? listing.items : undefined);
   const recordOpen = useRecordSharedOpen();
   useEffect(() => {
     if (folder && listing.status === "ready")
@@ -92,16 +105,22 @@ export function FolderView({ url }: { url?: string }) {
   if (folder && grant) return <PrivateItem grant={grant} url={folder} onGranted={consent} />;
   return (
     <>
-      {folder && driveRoot && !isRoot ? <Breadcrumbs folder={folder} /> : null}
+      {folder && driveRoot && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
       <FileBrowser
-        title={!folder || isRoot ? "My Drive" : nameOf(folder)}
-        items={listing.status === "ready" ? listing.items : undefined}
+        title={!folder || isRoot ? "My Drive" : isPod ? "All files" : nameOf(folder)}
+        items={items}
+        {...(isRoot ? { lead: <RecentTiles /> } : {})}
+        {...(keeper ? { banner: <KeptBanner keeper={keeper} /> } : {})}
         error={listing.status === "error" ? listing.error : undefined}
         onRetry={listing.reload}
         refreshing={listing.status === "ready" && listing.refreshing}
         {...(folder ? { folder } : {})}
         columns={
-          ownFolder ? ["owner", "modified", "size", "shared"] : ["owner", "modified", "size"]
+          isPod || keeper
+            ? ["modified", "size"]
+            : ownFolder
+              ? ["owner", "modified", "size", "shared"]
+              : ["owner", "modified", "size"]
         }
         empty={
           isRoot
@@ -125,7 +144,7 @@ export function FolderView({ url }: { url?: string }) {
               }
             : {
                 title: "This folder is empty",
-                body: "Drag files here or use New",
+                ...(keeper ? {} : { body: "Drag files here or use New" }),
                 icon: <FolderOpen size={32} />,
               }
         }
@@ -159,6 +178,12 @@ export function FolderRefView() {
   );
 }
 
+const RECENT_SHOWN = 50;
+const latest = (items: readonly BrowserItem[]) =>
+  [...items]
+    .sort((a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0))
+    .slice(0, RECENT_SHOWN);
+
 /** A cancellable tree scan; results are tied to the root, query and request generation. */
 function useTreeFiles(query?: string) {
   const { client, driveRoot, changes, updatePrefs } = useDrive();
@@ -168,9 +193,14 @@ function useTreeFiles(query?: string) {
     query: string | undefined;
     items?: BrowserItem[];
     error?: unknown;
+    /** Documents from other apps may still join the items. */
+    checking?: boolean;
+    /** Documents whose titles could not be compared with the search. */
+    unread?: number;
   }>();
   const [tick, setTick] = useState(0);
   const generation = useRef(0);
+  const found = useRef<{ client: DriveClient; items: BrowserItem[] }>(undefined);
   const active = useRef<AbortController | undefined>(undefined);
   const load = useCallback(() => {
     active.current?.abort();
@@ -213,18 +243,78 @@ function useTreeFiles(query?: string) {
         return items;
       },
     };
-    const result =
-      query === undefined
-        ? recentFiles(scoped, [driveRoot])
-        : searchByName(scoped, driveRoot, query);
-    result.then(
+    const isLive = () => !controller.signal.aborted && request === generation.current;
+    const needle = query?.trim().toLocaleLowerCase();
+    // Documents from the other apps are part of what someone has been working on or looks for.
+    // They are read beside the walk of Drive, join its rows as they arrive and never hold them
+    // back. Until they have, the ones found last time stay.
+    let own: BrowserItem[] | undefined;
+    let documents = found.current?.client === client ? found.current.items : [];
+    let settled = needle === "";
+    let failure: unknown;
+    let unread = 0;
+    const show = () => {
+      if (!own || !isLive()) return;
+      const urls = new Set(own.map((item) => item.url));
+      const more = documents.filter(
+        (item) =>
+          !urls.has(item.url) &&
+          (needle === undefined
+            ? item.modified !== undefined
+            : needle !== "" && item.name.toLocaleLowerCase().includes(needle)),
+      );
+      const items = needle === undefined ? latest([...own, ...more]) : [...own, ...more];
+      // Nothing yet is not the same as nothing found.
+      if (items.length === 0 && !settled) return;
+      setSnapshot({
+        client,
+        root: driveRoot,
+        query,
+        items,
+        checking: !settled,
+        unread,
+        ...(failure ? { error: failure } : {}),
+      });
+    };
+    const readDocuments = async () => {
+      // An app that was never used has no folder, which is no reason to touch preferences.
+      const { items, failed } = await listDocuments({
+        ...client,
+        list: (url, options) => client.list(url, { ...options, signal: controller.signal }),
+      });
+      if (!isLive()) return;
+      failure = failed[0]?.error;
+      const lost = new Set(failed.map(({ folder }) => folder));
+      const listed = [...items, ...documents.filter((item) => lost.has(item.folder ?? ""))];
+      const fill = () => {
+        documents = withTitles(client, listed);
+        found.current = { client, items: documents };
+        show();
+      };
+      fill();
+      // Recent has room for the newest; a search has to know every title.
+      const wanted = needle === undefined ? latest(listed) : listed;
+      unread = await loadTitles(client, wanted, isLive, fill);
+    };
+    if (needle !== "")
+      void readDocuments()
+        .catch((error: unknown) => {
+          failure = error;
+        })
+        .finally(() => {
+          settled = true;
+          show();
+        });
+    (query === undefined
+      ? recentFiles(scoped, [driveRoot])
+      : searchByName(scoped, driveRoot, query)
+    ).then(
       (items) => {
-        if (!controller.signal.aborted && request === generation.current)
-          setSnapshot({ client, root: driveRoot, query, items });
+        own = items;
+        show();
       },
       (error: unknown) => {
-        if (!controller.signal.aborted && request === generation.current)
-          setSnapshot({ client, root: driveRoot, query, error });
+        if (isLive()) setSnapshot({ client, root: driveRoot, query, error });
       },
     );
     return () => controller.abort();
@@ -237,7 +327,13 @@ function useTreeFiles(query?: string) {
     snapshot?.client === client && snapshot.root === driveRoot && snapshot.query === query
       ? snapshot
       : undefined;
-  return { items: current?.items, error: current?.error, load };
+  return {
+    items: current?.items,
+    error: current?.error,
+    checking: current?.checking === true,
+    unread: current?.unread ?? 0,
+    load,
+  };
 }
 
 /** Recent's Today / Yesterday / Earlier this week / Earlier headers (04-drive §2.3). */
@@ -262,7 +358,7 @@ export function RecentView() {
         icon: <Clock size={32} />,
       }}
       footer={
-        items && items.length >= 50 ? (
+        items && items.length >= RECENT_SHOWN ? (
           <p className="drv-footnote">Showing your 50 most recent items</p>
         ) : null
       }
@@ -329,10 +425,11 @@ export function StarredView() {
   }, [client, starred, version, updatePrefs]);
   // Keep controls mounted during same-account refreshes so removal can restore focus.
   const current = snapshot?.client === client ? snapshot : undefined;
+  const items = useTitledItems(current?.items);
   return (
     <FileBrowser
       title="Starred"
-      items={current?.items}
+      items={items}
       error={current?.starred === starred ? current.error : undefined}
       onRetry={load}
       columns={["location", "modified", "size"]}
@@ -460,7 +557,7 @@ export function SharedView() {
 
 export function SearchView() {
   const query = useSearchParams().get("q") ?? "";
-  const { items, error, load } = useTreeFiles(query);
+  const { items, error, checking, unread, load } = useTreeFiles(query);
   return (
     <FileBrowser
       title={query ? `Results for "${query}"` : "Search"}
@@ -473,6 +570,20 @@ export function SearchView() {
         body: query ? "Try another name" : "Type a name in the search box",
         icon: <Search size={32} />,
       }}
+      footer={
+        query ? (
+          <p className="drv-footnote">
+            {items && checking ? <span role="status">Still checking your documents. </span> : null}
+            {!checking && unread > 0
+              ? `${unread === 1 ? "1 document's title" : `${unread} documents' titles`} couldn't be checked. `
+              : null}
+            These are matches by name.{" "}
+            <Link href={`/search?${new URLSearchParams({ q: query })}`}>
+              Search inside files and other apps
+            </Link>
+          </p>
+        ) : null
+      }
     />
   );
 }
@@ -825,12 +936,10 @@ export function TrashView() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="drv-col-location">{originalLabel(entry.original, driveRoot)}</td>
-                    <td className="drv-col-modified">
-                      {new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
-                        entry.trashedAt,
-                      )}
+                    <td className="drv-col-location">
+                      {originalLabel(entry.original, driveRoot, session.storageUrl)}
                     </td>
+                    <td className="drv-col-modified">{formatLocalDay(entry.trashedAt)}</td>
                     <td className="drv-col-size">
                       {formatSize({
                         kind: entry.original.endsWith("/") ? "folder" : "file",
@@ -870,8 +979,13 @@ export function TrashView() {
   );
 }
 
-function originalLabel(original: string, driveRoot: string | undefined): string {
+function originalLabel(
+  original: string,
+  driveRoot: string | undefined,
+  storageUrl: string,
+): string {
   const parent = parentOf(original);
+  if (parent === storageUrl && parent !== driveRoot) return "All files";
   if (!parent || parent === driveRoot) return "My Drive";
   return nameOf(parent);
 }

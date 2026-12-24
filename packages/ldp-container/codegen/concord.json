@@ -12,10 +12,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/profiles/container-listing",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "9693a6623e4bebb98e10f31b8f614826fe404eee3f793d83dc488b8d835258ef",
-      "ontology.shacl.ttl": "3f9e0ff785ca4c82223ca9fa64bb5b1e368ef24205e88abc0dd05290257d67e7"
+      "ontology.ttl": "853065a51cb98a4afc80421ac8f8ebbb69917aa29e5d1d98da5407bd57ac2d87",
+      "ontology.shacl.ttl": "692877b85e9fb760c4c250338ed9984e9b7ecb5a74c4a79d038a14bcb7b896cd"
     }
   }
 }

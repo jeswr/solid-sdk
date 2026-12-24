@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/calendar 0.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/calendar 1.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -75,8 +75,8 @@
   sh:name "organizer";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#organizer>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "summary";
   sh:datatype xsd:string;
@@ -109,8 +109,8 @@
   sh:name "until";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#until>;
-  sh:datatype xsd:dateTime;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:dateTime
 ].
 <https://jeswr.org/ns/profiles/calendar/shapes#TaskShape> a sh:NodeShape;
     sh:targetClass <https://w3id.org/jeswr/sectors/scheduling#Task>;
@@ -124,8 +124,8 @@
   sh:name "completedAt";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#completedAt>;
-  sh:datatype xsd:dateTime;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:dateTime
 ], [
   sh:name "description";
   sh:datatype xsd:string;
@@ -136,33 +136,33 @@
   sh:name "dueTime";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#dueTime>;
-  sh:datatype xsd:dateTime;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:dateTime
 ], [
   sh:name "inCalendar";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#inCalendar>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "organizer";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#organizer>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "recurrence";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#recurrence>;
+  sh:severity sh:Info;
   sh:class <https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule>;
-  sh:nodeKind sh:IRI;
-  sh:severity sh:Info
+  sh:nodeKind sh:IRI
 ], [
   sh:name "startTime";
   sh:maxCount 1;
   sh:path <https://w3id.org/jeswr/sectors/scheduling#startTime>;
-  sh:datatype xsd:dateTime;
-  sh:severity sh:Info
+  sh:severity sh:Info;
+  sh:datatype xsd:dateTime
 ], [
   sh:name "summary";
   sh:datatype xsd:string;

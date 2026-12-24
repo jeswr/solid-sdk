@@ -31,6 +31,7 @@ import {
   AppWindow,
   Check,
   Circle,
+  ClipboardCopy,
   CloudDownload,
   Copy,
   Download,
@@ -41,6 +42,7 @@ import {
   Link,
   Link2,
   type LucideIcon,
+  Music,
   Palette,
   Pencil,
   RotateCcw,
@@ -57,11 +59,16 @@ import { isWorkbookLike } from "../lib/client/workbook";
 import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
+import { useOpenWithMusic } from "../state/open-with-music";
 import { useOpenWithSheets } from "../state/open-with-sheets";
 import { pinItem, unpin } from "../state/pins";
+import { useDriveRules } from "../state/rules";
 import { pinRoot, toggleShortcut, useSavedItems } from "../state/saved-items";
 import type { DriveActions } from "../state/ui";
 import { useDriveUi } from "../state/ui";
+
+const COPY_SHORTCUT =
+  typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform) ? "⌘C" : "Ctrl+C";
 
 export interface MenuItemEntry {
   id: string;
@@ -94,11 +101,19 @@ export function useItemMenu(
 ): MenuEntry[] {
   const ui = useDriveUi();
   const { session } = useDrive();
+  const rules = useDriveRules();
   const saved = useSavedItems(session);
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
+  const openWithMusic = useOpenWithMusic(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
-  const writable = targets.every((item) => isOwnStorage(item.url, session.storageUrl));
+  const movable = rules.canMove(targets);
+  const deletable = rules.canDelete(targets);
+  // Another app's files are moved, renamed and deleted in that app, and Drive's folder stays.
+  const kept = targets.some(
+    (item) => isOwnStorage(item.url, session.storageUrl) && !rules.canDelete([item]),
+  );
+  const personal = targets.every((item) => rules.canAddTo(item.url));
   const online = useOnline();
   const [first] = targets;
   if (!first) return [];
@@ -113,7 +128,7 @@ export function useItemMenu(
       shortcut: "Enter",
       onSelect: () => actions.open(first, siblings, ui.setPreview),
     });
-    if (openWithDocs || openWithSheets) {
+    if (openWithDocs || openWithSheets || openWithMusic) {
       const disabledReason =
         openWithDocs?.kind === "convert" ? openWithDocs.disabledReason : undefined;
       entries.push({
@@ -150,6 +165,18 @@ export function useItemMenu(
                 },
               ]
             : []),
+          ...(openWithMusic
+            ? [
+                {
+                  id: "open-with-music",
+                  label: "Music",
+                  icon: Music,
+                  disabled: openWithMusic.pending || !online,
+                  ...(online ? {} : { hint: OFFLINE_REASON }),
+                  onSelect: () => void openWithMusic.run(),
+                },
+              ]
+            : []),
         ],
       });
     }
@@ -159,8 +186,12 @@ export function useItemMenu(
       label: "Share",
       icon: Share2,
       // 04-drive §6: Share is requiresOnline.
-      ...(online ? {} : { disabled: true, hint: OFFLINE_REASON }),
-      onSelect: () => ui.openDialog({ kind: "share", item: first }),
+      ...(online
+        ? rules.canShare(first)
+          ? {}
+          : { disabled: true, hint: rules.whyNotShare(first) }
+        : { disabled: true, hint: OFFLINE_REASON }),
+      onSelect: () => actions.share(first),
     });
     entries.push({
       id: "copy-link",
@@ -186,10 +217,10 @@ export function useItemMenu(
       });
     }
     entries.push("separator");
-    if (!hasWorkbook)
+    if (!hasWorkbook && !kept)
       entries.push({
         id: "rename",
-        disabled: !writable,
+        disabled: !movable,
         label: "Rename",
         icon: Pencil,
         shortcut: "F2",
@@ -205,19 +236,28 @@ export function useItemMenu(
       hint: "As a ZIP file",
       onSelect: () => void actions.downloadZip(targets),
     });
-  if (!hasWorkbook)
+  if (!hasWorkbook && !kept)
     entries.push({
       id: "move",
-      disabled: !writable,
+      disabled: !movable,
       label: "Move to…",
       icon: FolderInput,
       shortcut: "M",
       onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
     });
-  if (single && first.kind === "file") {
+  if (!hasWorkbook && !kept)
+    entries.push({
+      id: "copy-items",
+      disabled: !movable,
+      label: "Copy",
+      icon: ClipboardCopy,
+      shortcut: COPY_SHORTCUT,
+      onSelect: () => actions.copyItems(targets),
+    });
+  if (single && !hasWorkbook && !kept) {
     entries.push({
       id: "copy",
-      disabled: !writable,
+      disabled: !movable,
       label: "Make a copy",
       icon: Copy,
       onSelect: () => void actions.makeCopy(first),
@@ -235,7 +275,7 @@ export function useItemMenu(
     !hasWorkbook &&
     !first.protectionRequired &&
     !("announced" in first && first.announced) &&
-    (writable || (first.kind === "file" && "publicFetch" in session)) &&
+    (personal || (first.kind === "file" && "publicFetch" in session)) &&
     pinRoot(first.url, session.storageUrl)
   ) {
     const pinned = saved.pins.some((pin) => pin.url === first.url);
@@ -265,7 +305,7 @@ export function useItemMenu(
         }
       },
     });
-    if (writable)
+    if (personal)
       entries.push({
         id: "shortcut",
         label: saved.shortcuts.some((row) => row.item === first.url)
@@ -315,15 +355,16 @@ export function useItemMenu(
       ui.setDetailsOpen(true);
     },
   });
-  entries.push({
-    id: "trash",
-    disabled: !writable,
-    label: "Move to trash",
-    icon: Trash2,
-    shortcut: "Del",
-    destructive: true,
-    onSelect: () => void actions.trash(targets),
-  });
+  if (!kept)
+    entries.push({
+      id: "trash",
+      disabled: !deletable,
+      label: "Delete",
+      icon: Trash2,
+      shortcut: "Del",
+      destructive: true,
+      onSelect: () => void actions.trash(targets),
+    });
   return entries;
 }
 

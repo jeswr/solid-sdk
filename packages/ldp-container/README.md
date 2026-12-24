@@ -63,7 +63,7 @@ and pinned in `codegen/concord.json` through
 class and property comes from LDP, Dublin Core or the POSIX file status vocabulary, and the ontology
 says only which of them this package's files need, and in what form. To change the model, change it
 in Concord, pull the release, then run `pnpm run codegen --update-lock`. Never edit
-`codegen/concord/` or `codegen/shapes.ttl`.
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 
 `codegen.config.json` is the other generation input. There is no federation-sector profile to
 narrow. The release says each field may be absent ("at least 0"), as the hand-written shapes did.

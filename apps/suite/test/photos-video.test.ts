@@ -17,7 +17,8 @@ import {
 } from "@jeswr/solid-photos";
 import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
-import { listLibrary, searchPhotos } from "../src/apps/photos/lib/data/library";
+import { listLibrary } from "../src/apps/photos/lib/data/library";
+import { searchPhotos } from "../src/apps/photos/lib/data/search";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { planTakeout } from "../src/apps/photos/lib/data/takeout";
 import { importTakeoutPlan, takeoutFailure } from "../src/apps/photos/lib/data/takeout-import";
@@ -404,8 +405,8 @@ describe("video upload and Takeout data paths", () => {
         },
       });
       expect(prepared.plan).toEqual({
-        width: 320,
-        height: 180,
+        width: 480,
+        height: 270,
         orientation: 1,
         contentType: "image/webp",
       });

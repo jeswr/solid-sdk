@@ -190,6 +190,24 @@ describe("Modified and size copy", () => {
   });
 });
 
+describe("documents kept by other apps", () => {
+  const slides = file("Pitch", {
+    app: "slides",
+    kind: "folder",
+    contentType: "text/turtle",
+  });
+  it("are named for what they are, whatever file or folder holds them", () => {
+    expect(friendlyType(slides)).toBe("Presentation");
+    expect(friendlyType({ ...slides, app: "notes", kind: "file" })).toBe("Note");
+  });
+  it("are found with the Documents filter, not among data files", () => {
+    const note = file("Ideas", { app: "notes", contentType: "text/turtle" });
+    const data = file("contacts.ttl", { contentType: "text/turtle" });
+    expect(viewItems([note, data], { types: ["documents"] })).toEqual([note]);
+    expect(viewItems([note, data], { types: ["data"] })).toEqual([data]);
+  });
+});
+
 describe("friendly types and preview dispatch", () => {
   it("calls folders Folder regardless of MIME", () => {
     expect(friendlyType({ kind: "folder", name: "Work", contentType: "image/png" })).toBe("Folder");

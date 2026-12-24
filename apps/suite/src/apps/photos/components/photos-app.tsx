@@ -16,18 +16,49 @@ import {
   Toaster,
   UploadDock,
 } from "@jeswr/suite-ui";
-import { Album, FolderInput, HardDrive, Heart, Images, Trash2, Upload } from "lucide-react";
+import {
+  Album,
+  FolderInput,
+  HardDrive,
+  Heart,
+  Images,
+  MapPin,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
+import { AlbumDialog } from "./album-dialogs";
 
-const UploadContext = createContext<() => void>(() => {});
+const UploadContext = createContext<{ request: () => void; stripLocation: boolean }>({
+  request: () => {},
+  stripLocation: true,
+});
 export function useRequestUpload() {
-  return useContext(UploadContext);
+  return useContext(UploadContext).request;
+}
+/** Whether the person has uploads lose their location. */
+export function useUploadChoice() {
+  const { stripLocation } = useContext(UploadContext);
+  return { stripLocation };
+}
+/** The section that a page belongs to: an album's page is in Albums. */
+function active(pathname: string) {
+  return pathname.startsWith("/photos/a/") ? "/photos/albums" : pathname;
 }
 function Chrome({ children }: { children: ReactNode }) {
   const photos = usePhotos();
@@ -43,14 +74,22 @@ function Chrome({ children }: { children: ReactNode }) {
     }
   }, []);
   const request = () => picker.current?.click();
-  const uploadMenu = (className: string) => (
+  // biome-ignore lint/correctness/useExhaustiveDependencies: request only reads a ref
+  const uploading = useMemo(() => ({ request, stripLocation: strip }), [strip]);
+  const uploadMenu = (className: string, floating = false) => (
     <div className={className}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button>
-            <Upload size={18} aria-hidden="true" />
-            Upload
-          </Button>
+          {floating ? (
+            <Button aria-label="Upload" title="Upload">
+              <Plus size={24} aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button>
+              <Upload size={18} aria-hidden="true" />
+              Upload
+            </Button>
+          )}
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem onSelect={request}>Upload files</DropdownMenuItem>
@@ -81,6 +120,12 @@ function Chrome({ children }: { children: ReactNode }) {
       </DropdownMenu>
     </div>
   );
+  /** What has just been uploaded and is in the library, to put in an album together. */
+  const uploaded = photos.uploads
+    .filter(({ status }) => status === "done")
+    .map(({ id }) => `${photos.io.root}items/${id}.ttl#it`)
+    .filter((ref) => photos.photos.some((photo) => photo.ref === ref));
+  const [filing, setFiling] = useState<string[]>([]);
   const navigation = [
     { href: "/photos", name: "Photos", icon: Images, count: photos.photos.length },
     { href: "/photos/albums", name: "Albums", icon: Album, count: photos.albums.length },
@@ -90,12 +135,13 @@ function Chrome({ children }: { children: ReactNode }) {
       icon: Heart,
       count: photos.photos.filter((photo) => photos.favourites.includes(photo.ref)).length,
     },
+    { href: "/photos/places", name: "Places", icon: MapPin, count: undefined },
     { href: "/photos/trash", name: "Trash", icon: Trash2, count: photos.trash.length },
     { href: "/photos/storage", name: "Storage", icon: HardDrive, count: undefined },
     { href: "/photos/import", name: "Import", icon: FolderInput, count: undefined },
   ];
   return (
-    <UploadContext value={request}>
+    <UploadContext value={uploading}>
       <AppFrame
         app="photos"
         flush
@@ -106,7 +152,7 @@ function Chrome({ children }: { children: ReactNode }) {
               <ul>
                 {navigation.map(({ href, name, icon: Icon, count }) => (
                   <li key={href}>
-                    <Link href={href} aria-current={pathname === href ? "page" : undefined}>
+                    <Link href={href} aria-current={active(pathname) === href ? "page" : undefined}>
                       <Icon size={20} aria-hidden="true" />
                       <span>{name}</span>
                       {count !== undefined && (
@@ -119,11 +165,6 @@ function Chrome({ children }: { children: ReactNode }) {
                 ))}
               </ul>
             </nav>
-            <p className="pho-sidebar-note">
-              A little space for your memories.
-              <br />
-              Saved in your pod.
-            </p>
           </div>
         }
         search={{
@@ -131,7 +172,7 @@ function Chrome({ children }: { children: ReactNode }) {
           action: "/photos/search",
           scopeLabel: "in Photos",
         }}
-        actions={uploadMenu("pho-upload-mobile")}
+        actions={uploadMenu("pho-upload-mobile", true)}
       >
         <input
           ref={picker}
@@ -170,11 +211,16 @@ function Chrome({ children }: { children: ReactNode }) {
           {children}
         </DropZoneOverlay>
         <div className="pho-save-status" role="status">
-          {photos.saving ? "Saving…" : photos.announcement}
+          {photos.accessProgress
+            ? `Updating who can open your photos: ${photos.accessProgress.done} of ${photos.accessProgress.total}`
+            : photos.saving
+              ? "Saving…"
+              : photos.announcement}
         </div>
         {photos.uploads.length > 0 && (
           <div className="pho-dock">
             <UploadDock
+              inline
               items={photos.uploads}
               canPause={false}
               onPause={() => {}}
@@ -185,16 +231,26 @@ function Chrome({ children }: { children: ReactNode }) {
             {photos.uploads.every((item) =>
               ["done", "skipped", "failed"].includes(item.status),
             ) && (
-              <Button
-                variant="outline"
-                className="pho-dismiss-uploads"
-                onClick={photos.dismissUploads}
-              >
-                Dismiss uploads
-              </Button>
+              <div className="pho-dock-actions">
+                {uploaded.length > 0 && (
+                  <Button onClick={() => setFiling(uploaded)}>
+                    <Plus size={18} aria-hidden="true" />
+                    Add to album
+                  </Button>
+                )}
+                <Button variant="outline" onClick={photos.dismissUploads}>
+                  Dismiss
+                </Button>
+              </div>
             )}
           </div>
         )}
+        <AlbumDialog
+          open={filing.length > 0}
+          refs={filing}
+          onClose={() => setFiling([])}
+          onDone={photos.dismissUploads}
+        />
       </AppFrame>
     </UploadContext>
   );
@@ -207,19 +263,26 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (session.status === "signed-out")
     return (
       <div className="pho-page">
-        <h1>Photos</h1>
+        <AppHeading>Photos</AppHeading>
         <p role="status">Sign in to open your Photos</p>
       </div>
     );
   if (session.status === "error")
     return (
       <div className="pho-page">
-        <h1>Photos</h1>
+        <AppHeading>Photos</AppHeading>
         <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />
       </div>
     );
   return (
-    <PhotosProvider session={session.session}>
+    <PhotosProvider
+      key={JSON.stringify([
+        session.session.mode,
+        session.session.webId,
+        session.session.storageUrl,
+      ])}
+      session={session.session}
+    >
       <Chrome>{children}</Chrome>
     </PhotosProvider>
   );

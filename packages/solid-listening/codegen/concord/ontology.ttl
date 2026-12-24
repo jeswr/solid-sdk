@@ -4,6 +4,7 @@
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -13,15 +14,18 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/music> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/music/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/music/1.0.0> ;
+    owl:versionInfo "1.0.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/music/0.1.0> ;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/music/0.1.0> ;
     dcterms:title "Music library and listening"@en ;
-    dcterms:description "What the Suite Music app keeps in a person’s Solid pod: tracks, artists, albums, playlists and plays, and the listening history they import. The terms come from the Solid Media & Activity vocabulary and its core, schema.org, FOAF, Dublin Core and OWL-Time. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for files that follow this profile, so do not use it to reason over other data."@en ;
+    dcterms:description "What the Suite Music app keeps in a person’s Solid pod: tracks, artists, albums, playlists and plays, and the listening history they import. The terms come from the Solid Media & Activity vocabulary and its core, schema.org, FOAF, Dublin Core and OWL-Time. This says which of them a file that follows this profile has, and in what form."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Music library and listening. Version 0.1.0. https://jeswr.org/ns/profiles/music" ;
+    dcterms:bibliographicCitation "Music library and listening. Version 1.0.0. https://jeswr.org/ns/profiles/music" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "music" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/music#"^^xsd:anyURI .
 
@@ -30,13 +34,7 @@
 #################################################################
 
 <http://www.w3.org/2006/time#Instant> a owl:Class ;
-    rdfs:label "Instant"@en ;
-    rdfs:subClassOf [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTime> ;
-            owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTime> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:label "Instant"@en .
 
 <https://jeswr.org/ns/core#Agent> a owl:Class ;
     rdfs:label "Agent"@en .
@@ -47,12 +45,10 @@
 <https://jeswr.org/ns/core#InformationResource> a owl:Class ;
     rdfs:label "Information resource"@en .
 
-<https://jeswr.org/ns/sectors/media#Album> a owl:Class ;
-    rdfs:label "Album"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/core#InformationResource> ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:allValuesFrom xsd:string ] ,
+music:Album-may a owl:Class ;
+    rdfs:label "Album with optional details"@en ;
+    rdfs:comment "Any Album described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Album> ,
         [ a owl:Restriction ;
             owl:onProperty schema:name ;
             owl:allValuesFrom xsd:string ] ,
@@ -72,27 +68,70 @@
             owl:onProperty schema:url ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:byArtist ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Album> .
+
+music:Album-should a owl:Class ;
+    rdfs:label "Album as advised"@en ;
+    rdfs:comment "Any Album described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#Album> ,
+        [ a owl:Restriction ;
             owl:onProperty dcterms:title ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+            owl:allValuesFrom xsd:string ] ,
         [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/media#performedByArtist> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:byArtist ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:image ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:url ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Warning ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#Album> .
 
-<https://jeswr.org/ns/sectors/media#Artist> a owl:Class ;
-    rdfs:label "Artist"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/core#Agent> ,
+music:Album-should-2 a owl:Class ;
+    rdfs:label "Album as advised"@en ;
+    rdfs:comment "Any Album described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Album> ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Warning ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Album> .
+
+music:Artist-may a owl:Class ;
+    rdfs:label "Artist with optional details"@en ;
+    rdfs:comment "Any Artist described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#Artist> ,
+        [ a owl:Restriction ;
+            owl:onProperty foaf:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty foaf:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#Artist> .
+
+music:Artist-may-2 a owl:Class ;
+    rdfs:label "Artist with optional details"@en ;
+    rdfs:comment "Any Artist described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Artist> ,
         [ a owl:Restriction ;
             owl:onProperty foaf:name ;
             owl:allValuesFrom xsd:string ] ,
@@ -128,29 +167,60 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:url ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Artist> .
 
-<https://jeswr.org/ns/sectors/media#MusicRecording> a owl:Class ;
-    rdfs:label "Music recording"@en .
+music:Instant-rules a owl:Class ;
+    rdfs:label "Instant in this profile"@en ;
+    rdfs:comment "Any Instant as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <http://www.w3.org/2006/time#Instant> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTime> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/2006/time#inXSDDateTime> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:targetClass <http://www.w3.org/2006/time#Instant> .
 
-<https://jeswr.org/ns/sectors/media#PlaybackEvent> a owl:Class ;
-    rdfs:label "Playback event"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/core#Event> ,
+music:PlaybackEvent-may a owl:Class ;
+    rdfs:label "PlaybackEvent with optional details"@en ;
+    rdfs:comment "Any PlaybackEvent described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#PlaybackEvent> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#loved> ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#completionFraction> ;
+            owl:allValuesFrom music:CompletionFractionRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#msPlayed> ;
+            owl:allValuesFrom music:MsPlayedRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#completionFraction> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#loved> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#msPlayed> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#PlaybackEvent> .
+
+music:PlaybackEvent-may-2 a owl:Class ;
+    rdfs:label "PlaybackEvent with optional details"@en ;
+    rdfs:comment "Any PlaybackEvent described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#PlaybackEvent> ,
         [ a owl:Restriction ;
             owl:onProperty schema:endTime ;
             owl:allValuesFrom xsd:dateTime ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:startTime ;
             owl:allValuesFrom xsd:dateTime ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/core#atTime> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/core#hadParticipant> ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/media#playedWork> ;
-            owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:agent ;
             owl:allValuesFrom owl:Thing ] ,
@@ -161,15 +231,6 @@
             owl:onProperty <https://jeswr.org/ns/sectors/media#msPlayed> ;
             owl:allValuesFrom music:MsPlayedRange ] ,
         [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/core#atTime> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/core#hadParticipant> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/media#playedWork> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/media#msPlayed> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -183,33 +244,103 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:startTime ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#PlaybackEvent> .
 
-<https://jeswr.org/ns/sectors/media#Playlist> a owl:Class ;
-    rdfs:label "Playlist"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/core#InformationResource> ,
+music:PlaybackEvent-rules a owl:Class ;
+    rdfs:label "PlaybackEvent in this profile"@en ;
+    rdfs:comment "Any PlaybackEvent as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#PlaybackEvent> ,
         [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:name ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            owl:onProperty <https://jeswr.org/ns/core#atTime> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
-            owl:onProperty schema:byArtist ;
+            owl:onProperty <https://jeswr.org/ns/sectors/media#playedWork> ;
             owl:allValuesFrom owl:Thing ] ,
         [ a owl:Restriction ;
-            owl:onProperty schema:image ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty schema:url ;
-            owl:allValuesFrom owl:Thing ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
+            owl:onProperty <https://jeswr.org/ns/core#atTime> ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/media#playedWork> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#PlaybackEvent> .
+
+music:PlaybackEvent-rules-2 a owl:Class ;
+    rdfs:label "PlaybackEvent in this profile"@en ;
+    rdfs:comment "Any PlaybackEvent as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#PlaybackEvent> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/core#atTime> ;
+            owl:allValuesFrom <http://www.w3.org/2006/time#Instant> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#playedWork> ;
+            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#Track> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/core#atTime> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#playedWork> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#PlaybackEvent> .
+
+music:PlaybackEvent-should a owl:Class ;
+    rdfs:label "PlaybackEvent as advised"@en ;
+    rdfs:comment "Any PlaybackEvent described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#PlaybackEvent> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/core#hadParticipant> ;
+            owl:allValuesFrom <https://w3id.org/jeswr/core#Agent> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#onAccount> ;
+            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#MediaAccount> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#onAccount> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/core#hadParticipant> ;
+            owl:minCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Warning ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#PlaybackEvent> .
+
+music:PlaybackEvent-should-2 a owl:Class ;
+    rdfs:label "PlaybackEvent as advised"@en ;
+    rdfs:comment "Any PlaybackEvent described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#PlaybackEvent> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/core#hadParticipant> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/core#hadParticipant> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Warning ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#PlaybackEvent> .
+
+music:Playlist-may a owl:Class ;
+    rdfs:label "Playlist with optional details"@en ;
+    rdfs:comment "Any Playlist described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Playlist> ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://jeswr.org/ns/sectors/media#performedByArtist> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:byArtist ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:image ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:url ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/media#performedByArtist> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -223,11 +354,55 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:url ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Playlist> .
 
-<https://jeswr.org/ns/sectors/media#Track> a owl:Class ;
-    rdfs:label "Track"@en ;
-    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#MusicRecording> ,
+music:Playlist-should a owl:Class ;
+    rdfs:label "Playlist as advised"@en ;
+    rdfs:comment "Any Playlist described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Playlist> ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Warning ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Playlist> .
+
+music:Track-may a owl:Class ;
+    rdfs:label "Track with optional details"@en ;
+    rdfs:comment "Any Track described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#Track> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#durationSeconds> ;
+            owl:allValuesFrom music:DurationSecondsRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#inAlbum> ;
+            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#Album> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#performedByArtist> ;
+            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#Artist> ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#durationSeconds> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#inAlbum> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#performedByArtist> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#Track> .
+
+music:Track-may-2 a owl:Class ;
+    rdfs:label "Track with optional details"@en ;
+    rdfs:comment "Any Track described with the details this ontology suggests. Data without them is still valid."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Track> ,
         [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/media#loved> ;
             owl:allValuesFrom xsd:boolean ] ,
@@ -268,12 +443,6 @@
             owl:onProperty <https://jeswr.org/ns/sectors/media#durationSeconds> ;
             owl:allValuesFrom music:DurationSecondsRange ] ,
         [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:allValuesFrom music:TitleRange ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
             owl:onProperty <https://jeswr.org/ns/sectors/media#durationSeconds> ;
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
@@ -311,7 +480,73 @@
             owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
         [ a owl:Restriction ;
             owl:onProperty schema:url ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Info ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Track> .
+
+music:Track-rules a owl:Class ;
+    rdfs:label "Track in this profile"@en ;
+    rdfs:comment "Any Track as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#Track> ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom music:TitleRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:targetClass <https://jeswr.org/ns/sectors/media#Track> .
+
+music:Track-rules-2 a owl:Class ;
+    rdfs:label "Track in this profile"@en ;
+    rdfs:comment "Any Track as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#Track> ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom music:TitleRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#Track> .
+
+music:Track-should a owl:Class ;
+    rdfs:label "Track as advised"@en ;
+    rdfs:comment "Any Track described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#Track> ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#isrc> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <https://w3id.org/jeswr/sectors/media#isrc> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music> ;
+    sh:severity sh:Warning ;
+    sh:targetClass <https://w3id.org/jeswr/sectors/media#Track> .
+
+<https://jeswr.org/ns/sectors/media#Album> a owl:Class ;
+    rdfs:label "Album"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#InformationResource> .
+
+<https://jeswr.org/ns/sectors/media#Artist> a owl:Class ;
+    rdfs:label "Artist"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Agent> .
+
+<https://jeswr.org/ns/sectors/media#MusicRecording> a owl:Class ;
+    rdfs:label "Music recording"@en .
+
+<https://jeswr.org/ns/sectors/media#PlaybackEvent> a owl:Class ;
+    rdfs:label "Playback event"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Event> .
+
+<https://jeswr.org/ns/sectors/media#Playlist> a owl:Class ;
+    rdfs:label "Playlist"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#InformationResource> .
+
+<https://jeswr.org/ns/sectors/media#Track> a owl:Class ;
+    rdfs:label "Track"@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#MusicRecording> .
 
 <https://w3id.org/jeswr/core#Agent> a owl:Class ;
     rdfs:label "Agent (older address)"@en .
@@ -324,23 +559,11 @@
 
 <https://w3id.org/jeswr/sectors/media#Album> a owl:Class ;
     rdfs:label "Album (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource> ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource> .
 
 <https://w3id.org/jeswr/sectors/media#Artist> a owl:Class ;
     rdfs:label "Artist (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/core#Agent> ,
-        [ a owl:Restriction ;
-            owl:onProperty foaf:name ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty foaf:name ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:subClassOf <https://w3id.org/jeswr/core#Agent> .
 
 <https://w3id.org/jeswr/sectors/media#MediaAccount> a owl:Class ;
     rdfs:label "Media account (older address)"@en .
@@ -350,83 +573,11 @@
 
 <https://w3id.org/jeswr/sectors/media#PlaybackEvent> a owl:Class ;
     rdfs:label "Playback event (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/core#Event> ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#loved> ;
-            owl:allValuesFrom xsd:boolean ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/core#atTime> ;
-            owl:allValuesFrom <http://www.w3.org/2006/time#Instant> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#completionFraction> ;
-            owl:allValuesFrom music:CompletionFractionRange ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#msPlayed> ;
-            owl:allValuesFrom music:MsPlayedRange ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/core#hadParticipant> ;
-            owl:allValuesFrom <https://w3id.org/jeswr/core#Agent> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#onAccount> ;
-            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#MediaAccount> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#playedWork> ;
-            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#Track> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/core#atTime> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#playedWork> ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#completionFraction> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#loved> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#msPlayed> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#onAccount> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/core#hadParticipant> ;
-            owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:subClassOf <https://w3id.org/jeswr/core#Event> .
 
 <https://w3id.org/jeswr/sectors/media#Track> a owl:Class ;
     rdfs:label "Track (older address)"@en ;
-    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#MusicRecording> ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#isrc> ;
-            owl:allValuesFrom xsd:string ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#durationSeconds> ;
-            owl:allValuesFrom music:DurationSecondsRange ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:allValuesFrom music:TitleRange ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#inAlbum> ;
-            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#Album> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#performedByArtist> ;
-            owl:allValuesFrom <https://w3id.org/jeswr/sectors/media#Artist> ] ,
-        [ a owl:Restriction ;
-            owl:onProperty dcterms:title ;
-            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#durationSeconds> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#inAlbum> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#isrc> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
-        [ a owl:Restriction ;
-            owl:onProperty <https://w3id.org/jeswr/sectors/media#performedByArtist> ;
-            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#MusicRecording> .
 
 #################################################################
 ### Object properties
@@ -564,11 +715,17 @@ dcterms:modified a owl:AnnotationProperty .
 
 dcterms:provenance a owl:AnnotationProperty .
 
+dcterms:type a owl:AnnotationProperty .
+
 vann:preferredNamespacePrefix a owl:AnnotationProperty .
 
 vann:preferredNamespaceUri a owl:AnnotationProperty .
 
 skos:definition a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
 
 #################################################################
 ### Datatypes
