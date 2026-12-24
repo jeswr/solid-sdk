@@ -3,16 +3,33 @@
 import type { NavigationLinkProps } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, useCallback } from "react";
+import { type ComponentProps, useCallback, useState } from "react";
 import { leaveBy, leavingNeedsWarning } from "./lib/leave-warning";
+import { useOpened } from "./lib/opened";
 
-/** The shell's own links: client navigation, unless leaving has to show the browser's warning. */
+/**
+ * The shell's own links: client navigation, unless leaving has to show the browser's warning.
+ * Preparing a route downloads and runs that app's code, so the rail prepares the other apps only
+ * once the open one has had time to start, or when the person points at or focuses a link.
+ */
 export function ShellLink({ href, ...props }: NavigationLinkProps) {
   const router = useRouter();
+  const opened = useOpened();
+  const [wanted, setWanted] = useState(false);
+  const link = props as Omit<ComponentProps<typeof Link>, "href">;
   return (
     <Link
-      {...(props as Omit<ComponentProps<typeof Link>, "href">)}
+      {...link}
       href={href}
+      prefetch={opened || wanted ? null : false}
+      onPointerEnter={(event) => {
+        setWanted(true);
+        link.onPointerEnter?.(event);
+      }}
+      onFocus={(event) => {
+        setWanted(true);
+        link.onFocus?.(event);
+      }}
       onNavigate={(event) => {
         if (!leavingNeedsWarning()) return;
         event.preventDefault();

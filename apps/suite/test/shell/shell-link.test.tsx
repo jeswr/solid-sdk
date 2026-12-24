@@ -3,19 +3,24 @@
 
 import { BottomTabBar, NavigationLinkProvider } from "@jeswr/suite-ui";
 import type { ComponentProps } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 
-type LinkProps = ComponentProps<"a"> & { onNavigate: (event: { preventDefault(): void }) => void };
+type LinkProps = ComponentProps<"a"> & {
+  onNavigate: (event: { preventDefault(): void }) => void;
+  prefetch?: boolean | null;
+};
 const links = vi.hoisted(() => ({ onNavigate: new Map<string, LinkProps["onNavigate"]>() }));
 vi.mock("next/link", () => ({
-  default: ({ onNavigate, ...props }: LinkProps) => {
+  default: ({ onNavigate, prefetch, ...props }: LinkProps) => {
     links.onNavigate.set(String(props.href), onNavigate);
-    return <a {...props} data-client-link="" />;
+    return <a {...props} data-client-link="" data-prepared={String(prefetch !== false)} />;
   },
 }));
 
@@ -121,4 +126,55 @@ it("closes the page without asking once everything is saved", () => {
   expect(close()).toBe(false);
   expect(leavingNeedsWarning()).toBe(false);
   release();
+});
+
+describe("preparing the other apps", () => {
+  // Each prepared route downloads and runs that app's code. Every app in the rail used to be
+  // prepared while the open one was starting, which held back its first read of the pod.
+  const prepared = (name: string) =>
+    screen.getByRole("link", { name }).getAttribute("data-prepared") === "true";
+  async function open() {
+    vi.resetModules();
+    const { ShellLink: Fresh } = await import("../../src/shell/shell-link");
+    return render(
+      <>
+        <Fresh href="/drive">Drive</Fresh>
+        <Fresh href="/docs">Docs</Fresh>
+        <Fresh href="/home">Home</Fresh>
+      </>,
+    );
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it("waits until the open app has had time to start", async () => {
+    vi.useFakeTimers();
+    let idle: (() => void) | undefined;
+    vi.stubGlobal("requestIdleCallback", (run: () => void) => {
+      idle = run;
+    });
+    await open();
+    act(() => vi.advanceTimersByTime(2999));
+    expect(["Drive", "Docs", "Home"].filter(prepared)).toEqual([]);
+    act(() => vi.advanceTimersByTime(1));
+    expect(prepared("Drive")).toBe(false);
+    act(() => idle?.());
+    expect(["Drive", "Docs", "Home"].filter(prepared)).toEqual(["Drive", "Docs", "Home"]);
+  });
+
+  it("prepares every app in a browser without idle callbacks", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestIdleCallback", undefined);
+    await open();
+    act(() => vi.advanceTimersByTime(3000));
+    expect(["Drive", "Docs", "Home"].filter(prepared)).toEqual(["Drive", "Docs", "Home"]);
+  });
+
+  it("prepares an app at once when the person points at or focuses its link", async () => {
+    vi.useFakeTimers();
+    await open();
+    fireEvent.pointerEnter(screen.getByRole("link", { name: "Drive" }));
+    expect(["Drive", "Docs", "Home"].filter(prepared)).toEqual(["Drive"]);
+    fireEvent.focus(screen.getByRole("link", { name: "Docs" }));
+    expect(["Drive", "Docs", "Home"].filter(prepared)).toEqual(["Drive", "Docs"]);
+  });
 });
