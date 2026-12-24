@@ -229,6 +229,8 @@ const view = vi.hoisted(() => ({ dispose: vi.fn() }));
 vi.mock("../src/apps/sheets/lib/engine/view", () => ({
   gridView: vi.fn((_container, _api, _injector, current: () => unknown) => ({ ...view, current })),
 }));
+const completion = vi.hoisted(() => ({ dispose: vi.fn() }));
+vi.mock("../src/apps/sheets/lib/engine/complete", () => ({ completeFunctions: () => completion }));
 
 import { loadEngine } from "../src/apps/sheets/lib/engine";
 
@@ -554,6 +556,7 @@ it("lets charts be drawn over the live cells, without a copy of the workbook", a
   engine.dispose();
   expect(mock.clipboard.legacyPaste).not.toBe(legacyPaste);
   expect(view.dispose).toHaveBeenCalledOnce();
+  expect(completion.dispose).toHaveBeenCalledOnce();
 });
 
 it("retains app chart specs on snapshots, CSV import and reload and exposes the current selection", async () => {

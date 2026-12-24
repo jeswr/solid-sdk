@@ -106,6 +106,52 @@ describe("adding an Excel file's sheets to an open spreadsheet", () => {
     expect(renameNames("=Rate", new Map())).toBe("=Rate");
   });
 
+  const named = (data: Book) =>
+    Object.values<{ name: string; formulaOrRefString: string }>(read(data, NAMES)).map(
+      ({ name, formulaOrRefString }) => `${name}${formulaOrRefString}`,
+    );
+
+  // "Gross" was the same in both by its words, so the file's formulas used the 0.2 of this one.
+  it("does not take a name for the same when a name it uses is another", () => {
+    const data = book({
+      [NAMES]: defined(
+        ["Total", "=2*Gross"],
+        ["Gross", "=1+Rate"],
+        ["Rate", "=0.2"],
+        ["Days", "=7"],
+      ),
+    });
+    const incoming = book({
+      [NAMES]: defined(
+        ["Total", "=2*Gross"],
+        ["Gross", "=1+Rate"],
+        ["Rate", "=0.25"],
+        ["Days", "=7"],
+      ),
+    });
+    const { formula } = combineExtras(data, incoming, placed);
+    expect(named(data).slice(4)).toEqual(["Total_2=2*Gross_2", "Gross_2=1+Rate_2", "Rate_2=0.25"]);
+    expect(formula("=100*Gross*Days")).toBe("=100*Gross_2*Days");
+  });
+
+  // It was skipped, and the file's formulas had no such name.
+  it("does not take a name of one sheet for one of the whole spreadsheet", () => {
+    const data = book({ [NAMES]: defined(["Rate", "=0.2", "mine"], ["Vat", "=0.2"]) });
+    const incoming = book({ [NAMES]: defined(["Rate", "=0.2"], ["Vat", "=0.2", "s1"]) });
+    combineExtras(data, incoming, placed);
+    expect(named(data)).toEqual(["Rate=0.2", "Vat=0.2", "Rate_2=0.2", "Vat_2=0.2"]);
+  });
+
+  it("follows a name behind the name of its sheet, but not one of another file", () => {
+    const data = book({ [NAMES]: defined(["Rate", "=1"]) });
+    const { formula } = combineExtras(data, book({ [NAMES]: defined(["Rate", "=2"]) }), placed);
+    expect(formula("=Data!Rate+Other!Rate+'My ''own'!Rate+Data!A1")).toBe(
+      "='Data (2)'!Rate_2+Other!Rate_2+'My ''own'!Rate_2+'Data (2)'!A1",
+    );
+    for (const text of ["=[1]Data!Rate", "='[Other file.xlsx]Data'!Rate"])
+      expect(formula(text)).toBe(text);
+  });
+
   it("stops at the charts a spreadsheet can hold, and says so", () => {
     const many = (count: number, at: string) =>
       Array.from({ length: count }, (_, i) => ({ ...chart, id: `${at}${i}` }));
