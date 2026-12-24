@@ -77,6 +77,7 @@ const toasts = () =>
 let storage: StorageClient;
 let pod: StorageClient;
 let other: TripsStore;
+let leave: () => Promise<void>;
 beforeEach(async () => {
   pod = createMemoryStorage({ protocol: "solid", root: "https://pod.example/" });
   storage = { ...pod };
@@ -100,7 +101,7 @@ beforeEach(async () => {
   await store.initialise();
   mocks.store = store;
   mocks.search = new URLSearchParams({ trip: trip.id }).toString();
-  await mount(h(TripsApp));
+  ({ unmount: leave } = await mount(h(TripsApp)));
   await wait();
 });
 
@@ -170,6 +171,9 @@ it("asks before the page closes on a change that has not reached the pod", async
   await press("Undo");
   await wait();
   expect(document.querySelector("article")?.textContent).toContain("Casa Azul");
+  expect(asks()).toBe(true);
+  // Moving to another app lets it finish, so closing the page there asks too.
+  await leave();
   expect(asks()).toBe(true);
   go();
   await wait();

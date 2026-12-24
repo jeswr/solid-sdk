@@ -15,6 +15,8 @@ import { openTrips } from "../lib/data/open";
 import { createTripsState, type TripsState } from "./trips-state";
 
 type Ready = { state: TripsState; store: TripsStore; session: PodSession };
+/** Changes on their way finish when the person moves to another app, but not when the page closes. */
+const askBeforeClosing = (event: BeforeUnloadEvent) => event.preventDefault();
 const Context = createContext<Ready | null>(null);
 export function TripsProvider({
   session,
@@ -37,7 +39,15 @@ export function TripsProvider({
     void openTrips(session).then(
       ({ store, snapshot }) => {
         if (!active) return;
-        state = createTripsState(store, snapshot, (message) => toast.error(message));
+        state = createTripsState(
+          store,
+          snapshot,
+          (message) => toast.error(message),
+          (busy) =>
+            busy
+              ? addEventListener("beforeunload", askBeforeClosing)
+              : removeEventListener("beforeunload", askBeforeClosing),
+        );
         setReady({ state, store, session });
       },
       () => {

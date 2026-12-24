@@ -19,7 +19,12 @@ class PartialMoveError extends Error {}
 /** The record is no longer what the person was looking at when they began to change it. */
 class ChangedSinceOpenedError extends Error {}
 /** A deleted booking has no trip to go back to. */
-class NoTripError extends Error {}
+class NoTripError extends Error {
+  /** `kept`: the booking's own document was never removed. */
+  constructor(readonly kept: boolean) {
+    super();
+  }
+}
 /** What an earlier try of an undo put back can't be read just now. */
 class UncheckedError extends Error {}
 export interface TripsView extends TripSnapshot {
@@ -58,7 +63,9 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
   if (cause instanceof PartialMoveError)
     return "Part of this move reached your pod. Check both trips before trying again.";
   if (cause instanceof NoTripError)
-    return "Couldn't put this booking back because its trip has been deleted. Put the trip back first.";
+    return `Couldn't put this booking back because its trip has been deleted. Put the trip back first.${
+      cause.kept ? " Until then you can find its details in Drive, in trips/reservations." : ""
+    }`;
   if (cause instanceof TripsPrivacyError)
     return "Couldn't save this change because your Trips folder is shared or its sharing couldn't be checked. Look at its sharing in Drive, then try again.";
   if (cause instanceof UncheckedError)
@@ -89,6 +96,8 @@ export function createTripsState(
   store: TripsStore,
   initial: TripSnapshot,
   onFailure: (message: string) => void,
+  /** Told when changes begin to wait for the pod, and when none does, even after `dispose`. */
+  onBusy: (busy: boolean) => void = () => {},
 ) {
   let confirmed = initial;
   let pending: Pending[] = [];
@@ -102,6 +111,8 @@ export function createTripsState(
     for (let next = ids.get(at); next !== undefined; next = ids.get(at)) at = next;
     return at;
   };
+  /** Whether `item` is the one called `id`. The view can still hold the address it had before. */
+  const is = (item: { id: string }, id: string) => item.id === actual(id) || item.id === id;
   const moved = (from: string, to: string) => {
     // What lives at an address now has not moved on from it, even if a server reuses the address.
     ids.delete(to);
@@ -168,6 +179,7 @@ export function createTripsState(
       settled = () => next.onFailed?.(cause);
     }
     pending = pending.slice(1);
+    if (!pending.length) onBusy(false);
     publish(error);
     if (alive) settled();
     const following = pending[0];
@@ -176,6 +188,7 @@ export function createTripsState(
   function enqueue(operation: Pending) {
     const start = !pending.length;
     pending.push(operation);
+    if (start) onBusy(true);
     publish();
     if (start) void drain(operation);
   }
@@ -357,9 +370,10 @@ export function createTripsState(
           }
           await bringTripBack(create);
           const trip = confirmed.trips.find((entry) => entry.id === actual(tripId));
-          if (!trip) throw new NoTripError();
+          if (!trip) throw new NoTripError(link.some((item) => store.owns(item)));
           return !create.length && link.every(({ id }) => trip.reservations.includes(id))
-            ? confirmed
+            ? // A read since the deletion leaves out those from mail while no trip has them.
+              { ...confirmed, reservations: merged(confirmed.reservations, link) }
             : saveOn(confirmed, trip, create, link);
         },
       });
@@ -407,8 +421,8 @@ export function createTripsState(
    * connector keeps its own document. Returns the way back.
    */
   function removeBooking(reservationId: string, tripId: string): Undo {
-    const selected = view.reservations.find((item) => item.id === actual(reservationId));
-    const trip = view.trips.find((entry) => entry.id === actual(tripId));
+    const selected = view.reservations.find((item) => is(item, reservationId));
+    const trip = view.trips.find((entry) => is(entry, tripId));
     // Every document that confirms the same booking: leaving one would bring it straight back.
     const same = view.reservations.filter(
       (item) =>
@@ -427,9 +441,7 @@ export function createTripsState(
       },
       apply: (snapshot) => ({
         ...snapshot,
-        trips: snapshot.trips.map((entry) =>
-          entry.id === actual(tripId) ? without(entry) : entry,
-        ),
+        trips: snapshot.trips.map((entry) => (is(entry, tripId) ? without(entry) : entry)),
       }),
       persist: async (snapshot) => {
         const before = snapshot.trips.find((entry) => entry.id === actual(tripId));
@@ -543,7 +555,7 @@ export function createTripsState(
      * Returns the way back, which gives the trip and those bookings new documents.
      */
     removeTrip(id: string): Undo {
-      const shown = view.trips.find((trip) => trip.id === actual(id));
+      const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
       enqueue({
@@ -552,7 +564,7 @@ export function createTripsState(
         },
         apply: (snapshot) => ({
           ...snapshot,
-          trips: snapshot.trips.filter((trip) => trip.id !== actual(id) && trip.id !== id),
+          trips: snapshot.trips.filter((trip) => !is(trip, id)),
         }),
         persist: async (snapshot) => {
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
