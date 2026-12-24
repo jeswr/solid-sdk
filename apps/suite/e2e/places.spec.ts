@@ -722,6 +722,7 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await expect(details.getByRole("heading", { name: /^\d+ visits?$/ })).toBeVisible();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(names).toHaveCount(all - 1);
+  await page.waitForTimeout(1000); console.log("DBG", at, await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200)), await names.allTextContents());
   // On to the next place in the list, rather than back to the top of the page.
   await expect(placeRows(page).getByRole("button").nth(at)).toBeFocused();
   await show(page, "Stats");

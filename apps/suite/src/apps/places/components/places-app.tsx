@@ -166,6 +166,7 @@ function useUndo() {
     const run = () => {
       offers.current.delete(id);
       toast.dismiss(id);
+      setTimeout(() => keepFocus());
       void undo().then((restored) => {
         if (restored) toast.success(`${what[0]?.toUpperCase()}${what.slice(1)} ${back}`);
         else offer(deletion);
@@ -331,9 +332,18 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     deleted(await controller.removeJourney(journey), { what: `'${name}'` }, next);
   };
   const deletePlace = async (target: RecordValue<PlaceData>) => {
-    const next = neighbour(row.current);
+    // A place opened by its address, or whose row has been drawn again, is still marked in the list.
+    const opened = row.current?.isConnected
+      ? row.current
+      : document.querySelector<HTMLElement>('.pl-rows [aria-pressed="true"]');
+    const next = neighbour(opened);
+    // The place leaves the list, and its details close, before the server has answered.
+    const goneTo = next ?? null;
+    row.current = goneTo;
     const { name } = target.data;
     const records = await controller.removePlace(target);
+    if (!records?.some(({ kind }) => kind === "Place") && row.current === goneTo)
+      row.current = opened;
     if (records?.length && !records.some(({ kind }) => kind === "Place")) {
       deleted(records, {
         what: `${plural(records.length, "visit")} to '${name}'`,
@@ -343,10 +353,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
       return;
     }
     const now = readRoute(new URLSearchParams(window.location.search));
-    if (records && now.place === placeKey(target.url)) {
-      row.current = next ?? null;
-      move({ place: undefined });
-    }
+    if (records && now.place === placeKey(target.url)) move({ place: undefined });
     const visits = (records?.length ?? 0) - 1;
     deleted(
       records,
