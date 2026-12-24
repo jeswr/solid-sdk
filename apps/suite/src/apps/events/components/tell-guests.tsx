@@ -2,7 +2,7 @@
 "use client";
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
 import { Button } from "@jeswr/suite-ui";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { changedText, changesBetween, type WhenWhere } from "../lib/changes";
 import { count } from "../lib/format";
 
@@ -29,8 +29,11 @@ export function TellGuests({
 }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLElement>(null);
+  // On a phone the photo and the buttons can fill the window, and leave the question below it.
+  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
   return (
-    <section className="ev-panel ev-tell" aria-labelledby={id}>
+    <section ref={box} className="ev-panel ev-tell" aria-labelledby={id}>
       <h2 id={id}>Tell your guests?</h2>
       <p>
         You changed {changedText(changesBetween(before, event))}. Guests see it when they next open

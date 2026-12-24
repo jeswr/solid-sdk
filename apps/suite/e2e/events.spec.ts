@@ -278,7 +278,7 @@ test.describe("organising and being invited", () => {
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const edit = page.getByRole("dialog", { name: "Edit event" });
     await edit.getByRole("button", { name: "Remove photo", exact: true }).click();
-    await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+    await edit.getByRole("button", { name: "Save draft", exact: true }).click();
     await expect(page.getByText("Changes saved", { exact: true })).toBeVisible();
     await expect(page.locator(".ev-cover-image")).toHaveCount(0);
     // The one it was copied from keeps its own.
@@ -307,6 +307,7 @@ test.describe("organising and being invited", () => {
     await expect(ask).toHaveCount(0);
     await edit("Place", "The Glasshouse");
     await expect(ask).toContainText("You changed the place.");
+    await expect(ask).toBeInViewport({ ratio: 1 });
     await accessible(page);
     await ask.getByRole("button", { name: "Not now", exact: true }).click();
     await expect(ask).toHaveCount(0);

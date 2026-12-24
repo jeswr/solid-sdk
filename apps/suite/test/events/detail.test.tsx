@@ -1195,3 +1195,13 @@ it("says how many extra guests are coming, and tells guests how many places are 
   const unsure = await mount(h(Replies, { about, fetch: vi.fn(), organiser: false }));
   expect(unsure.host.textContent).not.toContain("places left");
 });
+it("shows ten people who haven't answered, and the rest when asked", async () => {
+  const guests = Array.from({ length: 12 }, (_, index) => guest(`g${index}`, `Guest ${index}`));
+  const view = await mount(h(Replies, { fetch: vi.fn(), invitees: guests }));
+  const names = () => view.host.querySelectorAll(".ev-people li").length;
+  expect(names()).toBe(10);
+  await press(view.host, "Show all 12");
+  expect(names()).toBe(12);
+  await press(view.host, "Show fewer");
+  expect(names()).toBe(10);
+});

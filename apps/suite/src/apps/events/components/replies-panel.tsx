@@ -8,7 +8,7 @@ import {
   summariseRsvps,
 } from "@jeswr/solid-events";
 import { Badge, Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
 import { count, hostOf } from "../lib/format";
 import { responseText } from "../lib/invitations";
@@ -16,6 +16,8 @@ import { replyOverview, tallyText } from "../lib/overview";
 import { allRead, type useReplies } from "../state/replies";
 
 const READ_LIMIT = 200;
+/** Most people without an answer shown until the host asks for the rest. */
+const WAITING_SHOWN = 10;
 
 /** How many are coming, who, what they need, and who has not answered. */
 export function RepliesPanel({
@@ -35,6 +37,7 @@ export function RepliesPanel({
   waitingAction?: React.ReactNode;
 }) {
   const id = useId();
+  const [showAll, setShowAll] = useState(false);
   const summary = summariseRsvps(state.replies, {
     ...event,
     url: entities.Event.subject(event.url),
@@ -125,7 +128,7 @@ export function RepliesPanel({
                 {waitingAction}
               </div>
               <ul className="ev-people">
-                {waiting.map((invitee) => (
+                {(showAll ? waiting : waiting.slice(0, WAITING_SHOWN)).map((invitee) => (
                   <li key={invitee.webId}>
                     <Avatar name={invitee.displayName ?? shortWebId(invitee.webId)} />
                     <span>
@@ -134,6 +137,16 @@ export function RepliesPanel({
                   </li>
                 ))}
               </ul>
+              {waiting.length > WAITING_SHOWN && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={showAll}
+                  onClick={() => setShowAll(!showAll)}
+                >
+                  {showAll ? "Show fewer" : `Show all ${waiting.length}`}
+                </Button>
+              )}
             </div>
           )}
           {replies > 0 && !checked && (

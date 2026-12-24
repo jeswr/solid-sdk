@@ -273,6 +273,8 @@
   content: ", ";
 }
 .ev-tell {
+  /* Clear of the messages and the tabs along the bottom of the window. */
+  scroll-margin-block: var(--space-4) 10.5rem;
   margin-bottom: var(--space-5);
   border-color: var(--primary);
 }
@@ -531,9 +533,19 @@
   padding: 0;
   font-weight: 600;
 }
+/* A long guest list scrolls by itself, so that what follows it stays in reach. */
+.ev-dialog [aria-label="Selected people"] {
+  max-height: 19rem;
+  overflow-y: auto;
+}
 .ev-choices {
   display: grid;
   gap: var(--space-2);
+}
+@media (min-width: 640px) {
+  .ev-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .ev-form .ev-choice {
   display: flex;
