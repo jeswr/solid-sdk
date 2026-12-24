@@ -775,6 +775,17 @@ it("keeps the keyboard's place when rows are filed or deleted", async () => {
   expect(document.activeElement).toBe(trash.host.querySelector("h1"));
   await trash.unmount();
 });
+it("fills the reading pane beside search results, and not beside none", async () => {
+  mocks.pathname = "/mail/search";
+  mocks.params.set("q", "garden");
+  const view = await mount(h(SearchPage));
+  const pane = () => view.host.querySelector(".mail-reading-panel")?.textContent;
+  expect(pane()).toContain("Choose a conversation");
+  rows = [];
+  await view.render(h(SearchPage));
+  expect(pane()).toBe("");
+  await view.unmount();
+});
 it("shows formatted mail in a frame that can't run or load anything", async () => {
   conversation.messages[0]!.html =
     '<p>Hi <a href="mailto:mira@example.org">Mira</a><img alt=""></p>';

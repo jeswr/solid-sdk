@@ -27,6 +27,7 @@ import {
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { usePeople } from "../state/people";
+import { readSignature, signed, writingEnd } from "../state/signature";
 import { ConfirmDelete } from "./filing";
 import { Handoff } from "./handoff";
 import { RecipientField } from "./recipient-field";
@@ -136,11 +137,12 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [carry, setCarry] = useState<{ from: string; count: number }>();
   /** People are read only once someone types an address; it can be a large read. */
   const [wantPeople, setWantPeople] = useState(false);
+  const [signature] = useState(() => readSignature(session));
   const [fields, setFields] = useState<Fields>({
     to: start.to,
     cc: "",
     subject: start.subject,
-    text: "",
+    text: editing || answering ? "" : signed(signature),
   });
   /** What the pod has, or for a message not saved yet, what the form opened with. */
   const [savedFields, setSavedFields] = useState<Fields>(fields);
@@ -209,7 +211,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     if (!field) return;
     // Above what is quoted, or after what was written so far.
     const quoted = /^(?:>|-{5,})/m.test(field.value);
-    const at = quoted || answering ? 0 : field.value.length;
+    const at = quoted || !editing ? 0 : writingEnd(field.value);
     field.focus();
     field.setSelectionRange(at, at);
     if (at === 0) field.scrollTop = 0;
@@ -230,7 +232,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
           subject: prefill.subject,
-          text: prefill.text,
+          text: signed(signature, prefill.text),
         };
         setFields(next);
         setSavedFields(next);
@@ -253,7 +255,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     return () => {
       live = false;
     };
-  }, [client, answering, mode]);
+  }, [client, answering, mode, signature]);
   useEffect(() => {
     if (!editing) return;
     let live = true;

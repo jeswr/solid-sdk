@@ -3,10 +3,11 @@ import { createRequire } from "node:module";
 import type AxeBuilder from "@axe-core/playwright";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MailClient } from "../src/apps/mail/lib/client";
+import { MAILTO_LIMIT, MailClient } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, type SavedDraft } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
+import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +39,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
 }));
 
 import { AUTOSAVE_MS, ComposePage } from "../src/apps/mail/components/compose";
+import { MAX_SIGNATURE, saveSignature } from "../src/apps/mail/state/signature";
 import { leaveBy } from "../src/shell/lib/leave-warning";
 
 const requireSuite = createRequire(new URL("../package.json", import.meta.url));
@@ -653,4 +655,43 @@ it("asks before leaving what isn't an address yet, which no save keeps", async (
   await act(async () => leaveBy(go, load));
   await vi.waitFor(() => expect(go).toHaveBeenCalledOnce());
   await view.unmount();
+});
+
+it("opens a new message with the signature, the cursor above it, and saves none for it alone", async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+  vi.useFakeTimers();
+  try {
+    const owner = mocks.session as unknown as PodSession;
+    expect(saveSignature(owner, "Mira Vale\nAllotment 12\n")).toBe(true);
+    mocks.params.set("to", "bob@example.org");
+    const view = await mount(h(ComposePage));
+    const message = control(view.host, "Message") as HTMLTextAreaElement;
+    expect(message.value).toBe("\n\n-- \nMira Vale\nAllotment 12");
+    expect([document.activeElement, message.selectionStart]).toEqual([message, 0]);
+    const save = vi.spyOn(client, "saveDraft");
+    await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_MS * 2));
+    expect(save).not.toHaveBeenCalled();
+    await view.unmount();
+    // A saved draft goes on above it as well, and doesn't get it twice.
+    vi.useRealTimers();
+    const { iri } = await client.saveDraft("personal", { ...fields, text: `Hi${message.value}` });
+    mocks.params = new URLSearchParams({ draft: encodeRef(iri) });
+    const again = await mount(h(ComposePage));
+    const draft = () => control(again.host, "Message") as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(draft().value).toBe(`Hi${message.value}`));
+    expect(draft().selectionStart).toBe(2);
+    await again.unmount();
+    // Emptied, it leaves nothing behind.
+    saveSignature(owner, "  ");
+    expect(store.size).toBe(0);
+    expect(MAX_SIGNATURE).toBeLessThan(MAILTO_LIMIT);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });
