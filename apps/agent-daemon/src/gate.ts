@@ -1171,7 +1171,20 @@ const lookupRecord = z.object({
   checkedAt: time,
   expires: time.optional(),
   cached: z.literal(true).optional(),
-  path: z.array(z.object({ at: z.string(), kind: z.string(), says: z.string() })).max(64),
+  path: z
+    .array(
+      z.object({
+        at: z.string(),
+        kind: z.string(),
+        says: z.string(),
+        // Records written before each answer kept its own times have none.
+        checkedAt: time.optional(),
+        fetchedAt: time.optional(),
+        issuedAt: time.optional(),
+        expires: time.optional(),
+      }),
+    )
+    .max(64),
 });
 const STATUS_LOOKUPS = 20;
 

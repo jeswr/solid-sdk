@@ -344,8 +344,10 @@ match the configured WebIDs when the daemon starts.
   It reads the last register lookups (`trustLookups`) from the checkpointed gate ledger.
   Each lookup reports a digest of the declared party (the party itself only when a
   verified answer named it), the matching configured block or accepted register, key
-  thumbprint, each source asked and what it said, when it was checked and when it
-  expires, and the decision it supported. No message content, unverified sender text,
+  thumbprint, each source asked, what it said and how fresh that answer was, and the
+  decision it supported. For each answer, `checkedAt` is when this lookup checked it,
+  `fetchedAt` when the register gave it, `issuedAt` when it was signed and `expires` when
+  it stops being usable. No message content, unverified sender text,
   statements or key material appear.
   Ask the sender for a new message when a check for that digest was interrupted.
   Identical raw-byte retries reuse their finalized verdicts when the verdict, commit
@@ -439,11 +441,15 @@ scope; no acceptance outlives it.
 - **Verification** uses the reference `verifyFederationChain` at the time the answer
   arrived: every signature from the operator's root key down, expiry, hop order, the
   scoped delegation (the message's purpose and the register's `claimTypes`) and that the
-  answer lists the sender's key. A route through a register other than the configured one
+  answer lists the sender's key. An answer may state `nbf` and `exp` on a key; outside that
+  window the key verifies nothing. A route through a register other than the configured one
   refuses `lookup-failed` before scope is interpreted.
 - **Order and outcomes (TF-7):** no entry moves to the next register; an unreachable,
-  timed-out or unverifiable answer refuses `lookup-failed` and stops; an answer outside the
-  scope refuses `source-not-authoritative`; no register listing the party refuses
+  timed-out or unverifiable answer refuses `lookup-failed` and stops, and the engine records
+  its integrity check as `indeterminate`; an answer outside the
+  scope refuses `source-not-authoritative`; an answer whose signed
+  `metadata.answerable.status` is `suspended` or `withdrawn` refuses `status-withdrawn`
+  (TF-5; an answer that states no status is read as authorized); no register listing the party refuses
   `source-unknown`. Each call waits at most 5 s (`registerTimeoutMs`), and one deadline
   (8 s, `registerDeadlineMs`) bounds all register calls of a lookup.
 - **Caching and budget:** a chain is kept per register, party, purpose and key, verified

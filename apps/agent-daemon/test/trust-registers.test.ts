@@ -164,6 +164,10 @@ async function answer(
     partyKeys?: SigningKey[];
     iat?: number;
     exp?: number;
+    /** The registration status the register signs for the party. */
+    status?: string;
+    /** The window the register signs for the party's first key. */
+    keyWindow?: { nbf?: number; exp?: number };
   } = {},
 ): Promise<string[]> {
   const iat = o.iat ?? Math.floor(now().getTime() / 1000) - 60;
@@ -222,9 +226,11 @@ async function answer(
         sub: party,
         iat: o.expiredEntry ? iat - 7200 : iat,
         exp: o.expiredEntry ? iat - 3600 : exp,
-        jwks: jwks(...partyKeys),
+        jwks: {
+          keys: jwks(...partyKeys).keys.map((k, i) => (i ? k : { ...k, ...o.keyWindow })),
+        },
         authority_hints: [issuer.id],
-        metadata: scope(),
+        metadata: { answerable: { ...scope().answerable, ...(o.status && { status: o.status }) } },
       },
     },
     {
@@ -421,6 +427,23 @@ describe("register-chain lookups in the daemon gate", () => {
         ],
         decision: { outcome: "admit", reason: "admit", messageDigest: expect.any(String) },
       });
+      // TF-6: each answer keeps its own times.
+      const signed = {
+        checkedAt: now().toISOString(),
+        fetchedAt: now().toISOString(),
+        issuedAt: new Date(START.getTime() - 60_000).toISOString(),
+        expires: new Date(START.getTime() - 60_000 + 86_400_000).toISOString(),
+      };
+      expect(first?.path).toEqual([
+        {
+          at: OWN_LIST,
+          kind: "own-list",
+          says: "no-entry",
+          checkedAt: now().toISOString(),
+        },
+        { at: ROOT, kind: "root", says: "delegates", ...signed },
+        { at: REGISTER, kind: "register", says: "accepted", ...signed },
+      ]);
       expect(first?.decision?.messageDigest).toBe(`sha-256:${input.message.rawSha256}`);
       // The cached signed answer was verified again for this message, at this time.
       expect(cached).toMatchObject({
@@ -464,7 +487,7 @@ describe("register-chain lookups in the daemon gate", () => {
     let gate = await daemon.openGate({ ...o, registerFetch });
     try {
       await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
-      expect((await gate.status()).trustLookups.at(-1)?.path).toEqual([
+      expect((await gate.status()).trustLookups.at(-1)?.path).toMatchObject([
         { at: "urn:awp:own-list", kind: "own-list", says: "no-entry" },
         { at: ROOT, kind: "root", says: "delegates" },
         { at: REGISTER, kind: "register", says: "delegates" },
@@ -576,6 +599,10 @@ describe("register-chain lookups in the daemon gate", () => {
         ],
         decision: { outcome: "refuse", reason: "lookup-failed" },
       });
+      // TF-7: the check itself is undecided, not failed.
+      expect(
+        engineRecords(o).filter((r) => r.type === "gate-check" && r.check === "integrity"),
+      ).toEqual([expect.objectContaining({ verdict: "indeterminate", reason: "lookup-failed" })]);
     } finally {
       await gate.close();
     }
@@ -664,7 +691,7 @@ describe("register-chain lookups in the daemon gate", () => {
     try {
       await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
       expect(noEntryFirst.mock.calls.map(([q]) => q.register)).toEqual([REGISTER, OTHER_REGISTER]);
-      expect((await gate.status()).trustLookups.at(-1)?.path).toEqual([
+      expect((await gate.status()).trustLookups.at(-1)?.path).toMatchObject([
         { at: "urn:awp:own-list", kind: "own-list", says: "no-entry" },
         { at: REGISTER, kind: "register", says: "no-entry" },
         { at: ROOT, kind: "root", says: "delegates" },
@@ -731,9 +758,34 @@ describe("register-chain lookups in the daemon gate", () => {
       ],
       blocked: ["https://blocked.example/agent#id"],
     });
-    expect(offline.trustLookups).toHaveLength(1);
+    // TF-6: the saved path, its times and the decision it supported survive the restart.
+    expect(offline.trustLookups).toEqual([
+      expect.objectContaining({
+        outcome: "accepted",
+        register: REGISTER,
+        checkedAt: START.toISOString(),
+        path: [
+          expect.objectContaining({ at: OWN_LIST, checkedAt: START.toISOString() }),
+          ...[ROOT, REGISTER].map((at) =>
+            expect.objectContaining({
+              at,
+              checkedAt: START.toISOString(),
+              fetchedAt: START.toISOString(),
+              issuedAt: expect.any(String),
+              expires: expect.any(String),
+            }),
+          ),
+        ],
+        decision: {
+          outcome: "admit",
+          reason: "admit",
+          messageDigest: `sha-256:${input.message.rawSha256}`,
+        },
+      }),
+    ]);
     const reopened = await daemon.openGate({ ...o, registerFetch });
     try {
+      expect((await reopened.status()).trustLookups).toEqual(offline.trustLookups);
       expect(await reopened.check(input)).toEqual(verdict);
       await expectAdmission(o, async () => reopened.check((await signedInput(o)).input));
       expect(registerFetch).toHaveBeenCalledTimes(2);
@@ -1264,7 +1316,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
       });
       expect(Date.now() - started).toBeLessThan(1_000);
       expect(registerFetch.mock.calls.map(([q]) => q.register)).toEqual([REGISTER, OTHER_REGISTER]);
-      expect((await gate.status()).trustLookups.at(-1)?.path).toEqual([
+      expect((await gate.status()).trustLookups.at(-1)?.path).toMatchObject([
         { at: "urn:awp:own-list", kind: "own-list", says: "no-entry" },
         { at: REGISTER, kind: "register", says: "no-entry" },
         { at: OTHER_REGISTER, kind: "register", says: "unreachable" },
@@ -1617,6 +1669,143 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     gate = await daemon.openGate(o);
     try {
       expect(gate.facts()).toEqual([fact]);
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("records when each register answered, however old its cached answer is", async () => {
+    const o = options();
+    await configure(o, [REGISTER, OTHER_REGISTER]);
+    const registerFetch = fetcher({
+      [REGISTER]: async () => null,
+      [OTHER_REGISTER]: () =>
+        answer({ register: { id: OTHER_REGISTER, key: keys.other }, iat: START.getTime() / 1000 }),
+    });
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      clock = new Date(START.getTime() + 70_000);
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      // The "no entry" answer had lapsed and was asked again. The signed answer was reused.
+      expect(registerFetch.mock.calls.map(([q]) => q.register)).toEqual([
+        REGISTER,
+        OTHER_REGISTER,
+        REGISTER,
+      ]);
+      const lookup = (await gate.status()).trustLookups.at(-1);
+      expect(lookup?.path).toMatchObject([
+        { at: OWN_LIST, checkedAt: now().toISOString() },
+        {
+          at: REGISTER,
+          says: "no-entry",
+          checkedAt: now().toISOString(),
+          fetchedAt: now().toISOString(),
+          expires: new Date(START.getTime() + 130_000).toISOString(),
+        },
+        { at: ROOT, checkedAt: now().toISOString(), fetchedAt: START.toISOString() },
+        {
+          at: OTHER_REGISTER,
+          says: "accepted",
+          checkedAt: now().toISOString(),
+          fetchedAt: START.toISOString(),
+          issuedAt: START.toISOString(),
+        },
+      ]);
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it.each([
+    "suspended",
+    "withdrawn",
+  ] as const)("TF-5: refuses a sender whose registration is signed as %s", async (status) => {
+    const o = options();
+    await configure(o, [REGISTER, OTHER_REGISTER]);
+    const registerFetch = fetcher({
+      [REGISTER]: () => answer({ status }),
+      [OTHER_REGISTER]: () => answer({ register: { id: OTHER_REGISTER, key: keys.other } }),
+    });
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject({
+        outcome: "refused",
+        reason: "status-withdrawn",
+      });
+      // The first register that answers decides.
+      expect(registerFetch).toHaveBeenCalledTimes(1);
+      expect((await gate.status()).trustLookups.at(-1)).toMatchObject({
+        outcome: "not-accepted",
+        reason: "status-withdrawn",
+        path: [
+          { at: OWN_LIST },
+          { at: REGISTER, says: status, issuedAt: expect.any(String), expires: expect.any(String) },
+        ],
+        decision: { outcome: "refuse", reason: "status-withdrawn" },
+      });
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("ID-4: stops using a register's key at the end of the window the register signed", async () => {
+    const o = options();
+    await configure(o);
+    const until = new Date(START.getTime() + 120_000);
+    const registerFetch = fetcher({
+      [REGISTER]: () => answer({ keyWindow: { exp: until.getTime() / 1000 } }),
+    });
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, async () => gate.check((await signedInput(o)).input));
+      expect((await gate.status()).trustLookups.at(-1)?.expires).toBe(until.toISOString());
+      clock = until;
+      expect(await gate.check((await signedInput(o)).input)).toMatchObject({
+        outcome: "refused",
+        reason: "lookup-failed",
+      });
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("ID-4: records a pin basis for a pinned key that states a current window", async () => {
+    const o = options();
+    await configure(o);
+    await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
+    const { trust } = await readGate(o.directory);
+    const windowed = (validUntil: string) =>
+      saveTrust(root, "gate", {
+        ...trust,
+        keys: trust.keys.map((key) =>
+          key.kid === peer.actorKey.kid
+            ? { ...key, validFrom: "2026-01-01T00:00:00Z", validUntil }
+            : key,
+        ),
+      });
+    await windowed("2100-01-01T00:00:00Z");
+    const { input } = await signedInput(o);
+    let gate = await daemon.openGate(o);
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+      expect(engineRecords(o).filter((r) => r.type === "trust-admission")).toEqual([
+        expect.objectContaining({ basis: "pin", kid: peer.actorKey.kid }),
+      ]);
+    } finally {
+      await gate.close();
+    }
+    // The saved admission is reused while the pin holds, and needs fresh evidence once it ends.
+    gate = await daemon.openGate(o);
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
+    } finally {
+      await gate.close();
+    }
+    await windowed(START.toISOString());
+    gate = await daemon.openGate(o);
+    try {
+      expect(await gate.check(input)).toMatchObject({ outcome: "refused" });
     } finally {
       await gate.close();
     }
