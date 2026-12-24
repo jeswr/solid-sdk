@@ -17,6 +17,12 @@ closed and focus is back in the grid, so the command sees the person's selection
 charts and comments open in one side panel each, never both; on a phone the panel covers the grid.
 `lib/engine/theme.ts` gives Univer the suite's colours.
 
+The list page starts a spreadsheet from a blank one or one of five templates
+(`components/start-sheet.tsx`), which File > From template lists too. `lib/templates` builds each
+as a whole workbook with its formulas' results, so it is right before the engine has run; dates
+follow the reader's settings. The list keeps what it last showed (`lib/shown-list.ts`) and copies,
+downloads, renames, shares and deletes without opening the workbook.
+
 Charts lie on their sheet, over the cells (`components/chart-layer.tsx`). `engine.view()`
 (`lib/engine/view.ts`) says where the cells are on screen and lends an element between the
 engine's canvas and its cell editor and menus, and `engine.peek()` reads the live cells without
@@ -285,7 +291,9 @@ Anyone with inherited Write can modify or delete resources directly, including
 another creator's comments. Servers enforce resource permissions, not this client
 policy. This implementation does not add signatures.
 
-Comments refresh when the window gains focus or via Refresh comments. Cutting
+Comments refresh when the window gains focus, via Refresh comments, and by themselves: with
+somebody at the screen, the panel asks every five seconds whether the comments folder's listing
+changed, and reads the comments again only if it did. What is being written stays as it is. Cutting
 rectangular cell ranges remains outside the row/column mutation bridge.
 
 ## Collaboration
@@ -366,10 +374,18 @@ collaboration that skipped both (sst-bp7e F6).
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
 The existing shared-link credential and origin boundaries still apply.
-The current authenticated session feed forwards focus events; the demo feed also forwards
-resource changes. Dedicated Solid push is not exposed by that session feed, and
-`@jeswr/pod-notifications` is not an installed Suite dependency. Under this slice's no-new-
-dependencies constraint, those pods use focus/reconnection and visible polling.
+Many servers send no notification to a browser, so an open workbook also glances at the log:
+a `HEAD` of `workbook.json` and the log's listing, and a `sync()` only when either names something
+new. It glances every 4 seconds, every 1.5 seconds for two minutes after someone else's edit, and
+not at all once nobody has touched the screen for two minutes (`lib/attention.ts`).
+
+People who have the workbook open are shown in the header, and their cells are outlined on the
+grid with their name (`components/sheet-presence.tsx`, `lib/presence`). A selection is told by the
+lasting ids of its rows and columns, so it moves with inserted rows. What others tell is checked
+before it is shown. It travels through a `y-protocol-v1` relay on the storage's server where there
+is one, as in Docs, and between the windows of one browser. **A server without a relay, such as an
+ordinary Community Solid Server, doesn't carry it between devices.** Nothing about it is stored,
+and a workbook opened by link alone takes no part in it.
 
 Sheet add, rename, delete and reorder are outside collaboration in this slice, as are
 merges, chart creation/editing, data validation, conditional formatting and comment-anchor

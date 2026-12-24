@@ -329,6 +329,7 @@ describe("downloading every sheet as CSV", () => {
     const { ui, engine } = await editor(snapshot("Title\nData", true));
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const timers = vi.spyOn(globalThis, "setTimeout");
     let downloaded = "";
     vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
@@ -346,7 +347,10 @@ describe("downloading every sheet as CSV", () => {
     expect(Object.keys(files)).toEqual(["Data.csv", "Other.csv"]);
     expect(strFromU8(files["Data.csv"] as Uint8Array)).toBe(`csv of ${order[0]}\r\n`);
     expect(strFromU8(files["Other.csv"] as Uint8Array)).toBe(`csv of ${order[1]}\r\n`);
-    await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:zip"));
+    // Kept for as long as a slow browser may need to start saving it, and then let go.
+    const letGo = timers.mock.calls.find(([, delay]) => delay === 30_000)?.[0] as () => void;
+    letGo();
+    expect(revoke).toHaveBeenCalledWith("blob:zip");
     createUrl.mockClear();
     await click(await menuItem("Download current sheet as CSV"));
     expect(downloaded).toBe("Budget - 2026 - Data.csv");

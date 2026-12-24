@@ -1294,6 +1294,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       }
       return view;
     },
+    axes: positionOf,
     selection() {
       const sheet = workbook.getActiveSheet();
       return {

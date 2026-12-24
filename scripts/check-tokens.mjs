@@ -82,13 +82,14 @@ export function scanColours(source, extension = ".ts") {
 }
 /**
  * Pictures, not interface: sample files a person could have made, and the fixed palettes that
- * covers are drawn from. Their colours are content and stay the same in every theme.
+ * covers and ready-made spreadsheets are drawn from. Their colours are content and stay the same in every theme.
  */
 export const PICTURES = [
   "public/samples/",
   "src/apps/media/components/year-picture.tsx",
   "src/apps/media/lib/cover-art.ts",
   "src/apps/music/lib/cover.ts",
+  "src/apps/sheets/lib/templates/colours.ts",
 ];
 export const isPicture = (path) =>
   PICTURES.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry));

@@ -89,7 +89,8 @@ export async function waitForEngine(page: Page, editable = true) {
 
 export async function accessible(page: Page, info: TestInfo, surface: string) {
   // Univer's canvas, ribbon and sheet bar are third-party DOM we cannot fix here (main's
-  // spec excluded them too). The app's own chrome, menus, dialogs and states are scanned.
+  // spec excluded them too), nor can we in a version's preview, which is Univer's as well.
+  // The app's own chrome, menus, dialogs and states are scanned.
   // A dialog halfway through fading in has colours that nobody reads.
   await page.evaluate(() =>
     Promise.all(

@@ -168,6 +168,14 @@ describe("the view of the cells", () => {
   });
 
   // The engine's shortcuts hear every key on the page: Delete on a chart emptied the cells too.
+  // Restoring a version replaces the grid: asking the old one where its cells are broke the page.
+  it("has no cells to point at once it is let go", () => {
+    const g = grid();
+    expect(g.view.layout()).toBeDefined();
+    g.view.dispose();
+    expect(g.view.layout()).toBeUndefined();
+  });
+
   it("keeps the engine's shortcuts off while something over the cells has the keyboard", () => {
     const g = grid();
     g.view.layout();

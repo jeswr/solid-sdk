@@ -26,7 +26,6 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -54,12 +53,14 @@ import {
   WorkbookNotFoundError,
 } from "../lib/contract";
 import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
+import { downloadAsExcel, saveFile } from "../lib/download";
 import { loadEngine } from "../lib/engine";
 import { easeLists } from "../lib/engine/lists";
 import { nameButtons } from "../lib/engine/names";
 import { showCurrency } from "../lib/engine/toolbar";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
+import { shownList } from "../lib/shown-list";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
@@ -69,6 +70,7 @@ import { tellLeftOut } from "./left-out";
 import { Preparing } from "./preparing";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
+import { SheetPresence } from "./sheet-presence";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
@@ -496,7 +498,7 @@ export function SheetEditor({ container }: { container: string }) {
       setReturnConflictFocus(false);
     }
   }, [returnConflictFocus, busy, state.status]);
-  const title = state.metadata?.title ?? "Untitled spreadsheet";
+  const title = state.metadata?.title ?? shownList.title(container) ?? "Untitled spreadsheet";
   const loadedTitle = state.metadata?.title;
   useEffect(() => {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
@@ -618,17 +620,9 @@ export function SheetEditor({ container }: { container: string }) {
   }, [conflicted, service, container]);
   const restoredElsewhere =
     storedId !== undefined && mountedId.current !== undefined && storedId !== mountedId.current;
-  const saveFile = (name: string, parts: BlobPart[], type: string) => {
-    const url = downloadBlobUrl(new Blob(parts, { type }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name.replace(/[\\/]/g, "-");
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
   const download = () => {
     if (!engine.current) return;
-    saveFile(
+    void saveFile(
       `${title} - ${engine.current.activeSheet().name}.csv`,
       [engine.current.exportCsv(undefined, { escapeFormulas: true })],
       "text/csv;charset=utf-8",
@@ -649,18 +643,12 @@ export function SheetEditor({ container }: { container: string }) {
           csv: current.exportCsv(id, { escapeFormulas: true }),
         })),
       );
-      saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
+      await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
-      const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.forFile?.() ?? engine.current.snapshot());
-      saveFile(
-        `${title}.xlsx`,
-        [new Uint8Array(data)],
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
+      await downloadAsExcel(title, engine.current.forFile?.() ?? engine.current.snapshot());
     });
   const importExcel = async (file: File) => {
     setBusy(true);
@@ -918,6 +906,15 @@ export function SheetEditor({ container }: { container: string }) {
               <BarChart3 aria-hidden="true" />
             </IconButton>
           )}
+          {/* A link is opened without saying who opened it, so nobody is shown there either. */}
+          {templateSession && state.workbook && (!state.shared || state.workbook.account) && (
+            <SheetPresence
+              session={templateSession}
+              container={container}
+              engine={chartEngine}
+              editing={!state.readOnly}
+            />
+          )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1103,6 +1100,7 @@ export function SheetEditor({ container }: { container: string }) {
               if (pending && pending.status !== "saved") throw new Error("Save changes first");
             }}
             restore={reloadGrid}
+            current={() => engine.current?.snapshot()}
             copy={async (snapshot) => {
               const copy = await service.create({ title: `${title} (copy)`, snapshot });
               router.push(workbookHref(copy.container));

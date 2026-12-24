@@ -339,6 +339,7 @@ it("downloads the current engine snapshot as Excel from File", async () => {
   await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled());
   const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:excel");
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const timers = vi.spyOn(globalThis, "setTimeout");
   let downloaded = "";
   vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -358,7 +359,10 @@ it("downloads the current engine snapshot as Excel from File", async () => {
   const exported = readXlsx(new Uint8Array(await blob.arrayBuffer()), { title: "Export" });
   expect(exported.sheetOrder).toEqual(["sheet1", "sheet2"]);
   expect(exported.sheets).toMatchObject({ sheet1: { name: "Data" }, sheet2: { name: "Other" } });
-  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:excel"));
+  // Kept for as long as a slow browser may need to start saving it, and then let go.
+  const letGo = timers.mock.calls.find(([, delay]) => delay === 30_000)?.[0] as () => void;
+  letGo();
+  expect(revoke).toHaveBeenCalledWith("blob:excel");
   await ui.unmount();
 });
 

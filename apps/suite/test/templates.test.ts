@@ -82,7 +82,9 @@ describe("suite template creation through real app models", () => {
     "sheets-budget",
     "sheets-weekly-schedule",
     "sheets-invoice",
-  ])("imports %s through the CSV grid converter", async (id) => {
+    "sheets-todo",
+    "sheets-project-tracker",
+  ])("makes a workbook from %s", async (id) => {
     const href = await createFromTemplate(session, builtin(id));
     const workbook = await createWorkbookService({
       fetch: session.fetch,
@@ -91,7 +93,13 @@ describe("suite template creation through real app models", () => {
     }).open(resource(href));
     expect(workbook.metadata.title).toBe(builtin(id).name);
     expect(JSON.stringify(workbook.snapshot)).toContain(
-      id === "sheets-budget" ? "Housing" : id === "sheets-invoice" ? "Service" : "Monday",
+      {
+        "sheets-budget": "Housing",
+        "sheets-invoice": "Service",
+        "sheets-weekly-schedule": "Monday",
+        "sheets-todo": "Priority",
+        "sheets-project-tracker": "Progress",
+      }[id] as string,
     );
   });
   it.each([

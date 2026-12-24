@@ -13,7 +13,11 @@ import {
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
-import { CellComments, WorkbookComments } from "../src/apps/sheets/components/cell-comments";
+import {
+  CellComments,
+  COMMENTS_GLANCE_MS,
+  WorkbookComments,
+} from "../src/apps/sheets/components/cell-comments";
 import { WorkbookCommentAnchors } from "../src/apps/sheets/lib/comments/anchors";
 import type { CellAnchor } from "../src/apps/sheets/lib/comments/selector";
 import { type CellComment, CellCommentStore } from "../src/apps/sheets/lib/comments/store";
@@ -843,4 +847,68 @@ it("marks the cells of open comments, dates them, and says when some are left ou
   fireEvent.click(button("Comments (2 on this sheet)"));
   expect(screen.getAllByText("Just now")).toHaveLength(2);
   expect(screen.getByText(/more comments than can be shown/)).toBeTruthy();
+});
+
+/** Let the panel ask whether anything changed, and wait for its answer. */
+async function glance(times = 1) {
+  await act(() => vi.advanceTimersByTimeAsync(COMMENTS_GLANCE_MS * times));
+}
+it("shows other people's comments and replies within seconds, without a focus or a refresh", async () => {
+  await seed();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await mount();
+    fireEvent.click(button(/^Comments \(/));
+    const list = vi.spyOn(store, "list");
+    await glance(2);
+    // Nothing changed: nothing is read again.
+    expect(list).not.toHaveBeenCalled();
+    fireEvent.click(button("Comment"));
+    fireEvent.change(screen.getByLabelText("Comment on B3"), { target: { value: "My draft" } });
+    const other = new CellCommentStore(container, pod.fetch);
+    await other.reply(root, "From afar", "https://bob.example/#me");
+    await glance();
+    await waitFor(() => expect(screen.getByText("From afar")).toBeTruthy());
+    // It didn't disturb what this person was doing.
+    expect((screen.getByLabelText("Comment on B3") as HTMLTextAreaElement).value).toBe("My draft");
+    expect(isDisabled(button("Send"))).toBe(false);
+    await other.resolve(((await other.list())[0] as { root: CellComment }).root, true);
+    await glance();
+    await waitFor(() => expect(button("Reopen")).toBeTruthy());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("keeps the comments it has when a glance fails, and asks again", async () => {
+  await seed();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await mount();
+    fireEvent.click(button(/^Comments \(/));
+    const changed = vi.spyOn(store, "changed").mockRejectedValueOnce(new Error("Offline"));
+    await glance();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Offline")).toBeNull();
+    changed.mockResolvedValueOnce(true);
+    vi.spyOn(store, "list").mockRejectedValueOnce(new Error("Offline"));
+    await glance();
+    expect(screen.queryByText("Offline")).toBeNull();
+    expect(isDisabled(button("Reply"))).toBe(false);
+    // One question at a time, however slow the answer; and none with nobody there.
+    let answer: (value: boolean) => void = () => {};
+    changed.mockClear();
+    changed.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await glance(3);
+    expect(changed).toHaveBeenCalledOnce();
+    await act(async () => answer(false));
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await glance(3);
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
