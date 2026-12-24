@@ -252,6 +252,20 @@ describe("people validation", () => {
       "Bram from profile",
     );
   });
+  it("matches addresses only as someone would type them, not by a part that isn't shown", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    const found = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      return screen.queryAllByRole("option").length;
+    };
+    expect(found("bram")).toBe(1);
+    expect(found("bram@ex")).toBe(1);
+    expect(found("bram.example/")).toBe(1);
+    expect(found("https")).toBe(0);
+    expect(found("example")).toBe(0);
+  });
   it("updates search results when a filtered contact's profile resolves or changes", () => {
     const updates = new Map<string, (profile: SharingProfile) => void>();
     function useLiveProfile(webId: string) {

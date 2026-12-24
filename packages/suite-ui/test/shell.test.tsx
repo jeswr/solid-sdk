@@ -221,11 +221,21 @@ describe("shell layout", () => {
     const toggle = screen.getByRole("button", {
       name: region === "sidebar" ? "Toggle sidebar" : "Toggle details pane",
     });
+    const find = () =>
+      screen.getByRole("button", {
+        name: region === "sidebar" ? "Close drive sections" : "Close details",
+      });
+    // After a click no tooltip covers the sheet, so the first Escape closes it.
     await user.click(toggle);
-    const close = screen.getByRole("button", {
-      name: region === "sidebar" ? "Close drive sections" : "Close details",
-    });
-    await waitFor(() => expect(document.activeElement).toBe(close));
+    await waitFor(() => expect(document.activeElement).toBe(find()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(find()));
+    const close = find();
     expect(close.dataset.slot).toBe("shell-sheet-close");
     expect((await screen.findByRole("tooltip")).textContent).toBe(
       region === "sidebar" ? "Close drive sections" : "Close details",

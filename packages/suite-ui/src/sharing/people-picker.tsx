@@ -179,10 +179,16 @@ export function PeoplePicker({
           !value.some((selected) => selected.webId === person.webId),
       )
     : [];
-  const results = candidates.filter((person) =>
-    `${personName(person, profiles[person.webId])} ${person.displayName ?? ""} ${person.webId} ${person.emails?.join(" ") ?? ""}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+  const sought = query.trim().toLowerCase();
+  // A name that is an address is matched as shown. Otherwise addresses aren't on screen, so they
+  // match only as a person would type one: from the start of an email, or as part of an account ID.
+  const results = candidates.filter(
+    (person) =>
+      `${personName(person, profiles[person.webId])} ${person.displayName ?? ""}`
+        .toLowerCase()
+        .includes(sought) ||
+      person.emails?.some((email) => email.toLowerCase().startsWith(sought)) ||
+      (/[/:.]/.test(sought) && person.webId.toLowerCase().includes(sought)),
   );
   const active = results.findIndex((person) => person.webId === activeWebId);
   const activePerson = results[active];
