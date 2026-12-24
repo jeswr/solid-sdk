@@ -22,6 +22,41 @@ async function login(name = 'alice') {
   return { ...credentials, profile };
 }
 
+describe('accounts a web page added', () => {
+  const add = async (name: string, byPage: boolean) => {
+    const { session, keyPair, display } = await profileCredentials(name);
+    return (await store.login(session, keyPair, display, byPage)).id;
+  };
+  const marks = async () => (await store.list()).profiles.map((p) => p.addedByPage === true);
+
+  it('never replace the default, and give way to the first the person adds', async () => {
+    await add('mallory', true);
+    expect(await marks()).toEqual([true]);
+    const alice = await add('alice', false);
+    expect((await store.list()).defaultProfileId).toBe(alice);
+    await add('trudy', true);
+    expect(await store.list()).toMatchObject({ defaultProfileId: alice });
+    expect(await marks()).toEqual([true, false, true]);
+    // Removing the default falls back to an account the person added.
+    const bob = await add('bob', false);
+    await store.remove(alice);
+    expect((await store.list()).defaultProfileId).toBe(bob);
+  });
+
+  it('keep the mark until the person signs in or chooses, and never mark the person’s own', async () => {
+    const mallory = await add('mallory', true);
+    await add('mallory', true);
+    expect(await marks()).toEqual([true]);
+    await store.setDefault(mallory);
+    expect(await marks()).toEqual([false]);
+    await add('mallory', true);
+    expect(await marks()).toEqual([false]);
+    await add('trudy', true);
+    await add('trudy', false);
+    expect(await marks()).toEqual([false, false]);
+  });
+});
+
 describe('ProfileStore migration', () => {
   it('migrates the legacy session to profile 1 exactly once, preserving its key and grants', async () => {
     const a = await profileCredentials();

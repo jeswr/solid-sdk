@@ -86,15 +86,24 @@ describe.each([
       const names = tools.map((t) => t.name).sort();
       expect(names).toEqual([
         "address_get",
+        "bookmarks_add",
+        "bookmarks_list",
+        "calendar_add",
+        "calendar_list",
         ...(mode === "legacy config + aliases"
           ? ["chat_export", "chat_get", "chat_list", "chat_save"]
           : []),
+        "contacts_find",
         "context_read",
+        "day_overview",
         "fetch",
         "health_query",
         "memory_forget",
         "memory_recall",
         "memory_remember",
+        "notes_add",
+        "notes_read",
+        "notes_search",
         "pod_list",
         "pod_read",
         "pod_write",
@@ -104,6 +113,9 @@ describe.each([
         "solid_read",
         "solid_search",
         "solid_write",
+        "tasks_add",
+        "tasks_list",
+        "tasks_update",
       ]);
     });
 

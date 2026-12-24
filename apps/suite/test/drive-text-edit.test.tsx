@@ -369,6 +369,9 @@ test("Markdown and an exactly 1 MiB plain text file can be edited", async () => 
 
 test("Markdown stays readable and editable as plain text when its formatter cannot load", async () => {
   const formatter = "../src/apps/drive/lib/preview/markdown";
+  // The test before may leave the real formatter still loading; a slow runner then handed that
+  // load to this test and never asked for the mock.
+  await import(formatter);
   const load = vi.fn(() => {
     throw new Error("Loading chunk failed");
   });

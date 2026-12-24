@@ -57,6 +57,9 @@ export function createCliFetch(config: CliConfig, fetchImpl?: typeof fetch): Pro
 export function createContextToolRegistry(pod: PodPort): readonly PodTool[];
 
 // @public
+export function createEverydayTools(pod: PodPort, readOnly?: boolean, timeZone?: string): readonly PodTool[];
+
+// @public
 export function createFetchPodPort(input: SolidMcpConfig): PodPort;
 
 // @public
@@ -176,6 +179,7 @@ export interface PodTool {
     handler(input: unknown): Promise<CallToolResult>;
     inputSchema: z.ZodObject;
     name: string;
+    outputSchema?: z.ZodObject;
     readOnly: boolean;
     title: string;
 }
@@ -237,6 +241,9 @@ export interface SearchOptions {
     maxTimeMs?: number;
     scope?: string;
 }
+
+// @public
+export function serverInstructions(readOnly: boolean): string;
 
 // @public
 export function setupSharedContext(pod: PodPort, options: {
@@ -304,6 +311,7 @@ export type SolidMcpServerConfig = ((SolidMcpConfig & {
     readOnly?: boolean;
 }) & {
     clientInfo?: MemoryClientInfo;
+    timeZone?: string;
 };
 
 // @public

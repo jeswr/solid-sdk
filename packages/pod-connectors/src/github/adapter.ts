@@ -10,11 +10,13 @@
  * code→token exchange requires the client secret, so live mode needs the
  * maintainer's token proxy as well as the client id.
  */
+import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import { DataFactory, Store } from "n3";
 import type { RunLimits } from "../core/budget.js";
 import { IntegrationSyncError } from "../core/errors.js";
 import { getJson } from "../core/fixture-fetch.js";
 import { copyDataset } from "../core/incremental.js";
+import { Provenance } from "../core/provenance.js";
 import { arr, optionalDate, optionalText, SkipCounter } from "../core/safe.js";
 import type { ImportContext, ImportOutcome, IntegrationAdapter } from "../core/types.js";
 import { CLASSES, OnlineAccount, SoftwareSourceCode } from "../core/vocab.js";
@@ -25,8 +27,21 @@ const ID = "github";
 const API = "https://api.github.com";
 const SCOPES = ["read:user", "repo"] as const;
 
+export interface GithubAdapterOptions {
+  /**
+   * The token is a key the person made and pasted in, which may see fewer repositories than the
+   * last one, or belong to someone else. GitHub then answers 404 for a repository the key cannot
+   * see, so nothing it leaves out is taken as deleted: stored repositories stay, and a key for
+   * another account is refused before anything is written.
+   */
+  readonly accessKey?: boolean;
+}
+
 /** Create an adapter with host-selected per-run source limits. */
-export function createGithubAdapter(limits?: RunLimits): IntegrationAdapter {
+export function createGithubAdapter(
+  limits?: RunLimits,
+  { accessKey = false }: GithubAdapterOptions = {},
+): IntegrationAdapter {
   return {
     limits: limits && { ...limits },
     vocabMap,
@@ -68,6 +83,7 @@ export function createGithubAdapter(limits?: RunLimits): IntegrationAdapter {
       const profile = new Store();
       const account = new OnlineAccount(`${profileDoc}#account`, profile, DataFactory).mark();
       const login = optionalText(user.login);
+      if (accessKey) await refuseOtherAccount(ctx, login, optionalDate(user.created_at));
       account.accountName = login;
       account.name = optionalText(user.name) ?? login;
       // description, html_url, bio are all commonly null on the live API.
@@ -123,7 +139,16 @@ export function createGithubAdapter(limits?: RunLimits): IntegrationAdapter {
       const previous = copyDataset(await ctx.read("work/repositories.ttl"));
       // A deletion can shift an unseen repository into a numbered page already read.
       // Verify omissions before replacing the snapshot; only a 404 confirms removal.
-      for (const subject of previous.getSubjects(null, null, null)) {
+      // An access key cannot confirm one: a repository it may not see is a 404 too.
+      const kept = accessKey
+        ? [...previous.getSubjects(null, null, null)]
+            .map(({ value }) => value)
+            .filter((subject) => {
+              const id = /#repo-(\d+)$/.exec(subject)?.[1];
+              return id !== undefined && !seen.has(Number(id));
+            })
+        : [];
+      for (const subject of accessKey ? [] : previous.getSubjects(null, null, null)) {
         if (subject.termType !== "NamedNode") continue;
         const previousRepo = new SoftwareSourceCode(subject.value, previous, DataFactory);
         if (!previousRepo.types.has(CLASSES.SoftwareSourceCode)) continue;
@@ -186,11 +211,14 @@ export function createGithubAdapter(limits?: RunLimits): IntegrationAdapter {
         repo.sourceUrl = optionalText(r.html_url);
         repo.dateModified = optionalDate(r.pushed_at);
       }
+      for (const subject of kept)
+        dataset.addQuads(previous.getQuads(DataFactory.namedNode(subject), null, null, null));
       await ctx.write({
         slug: "work/repositories.ttl",
         category: "work-education",
         forClass: CLASSES.SoftwareSourceCode,
         dataset,
+        carriedForward: kept,
         sourceUrl: `${API}/user/repos`,
       });
 
@@ -198,6 +226,25 @@ export function createGithubAdapter(limits?: RunLimits): IntegrationAdapter {
       return { skipped: skipped.value };
     },
   };
+}
+
+/** A renamed account keeps its creation date; another person's account has a different one. */
+async function refuseOtherAccount(
+  ctx: ImportContext,
+  login: string | undefined,
+  created: Date | undefined,
+): Promise<void> {
+  const subject = `${ctx.resolve("work/profile.ttl")}#account`;
+  const dataset = await ctx.read("work/profile.ttl");
+  if (!dataset) return;
+  const { accountName, dateCreated } = new OnlineAccount(subject, dataset, DataFactory);
+  const sample = new Provenance(subject, dataset, DataFactory).attributedTo.has(DEMO_CONNECTOR.iri);
+  if (!accountName || sample || accountName.toLowerCase() === login?.toLowerCase()) return;
+  if (dateCreated && created && dateCreated.getTime() === created.getTime()) return;
+  throw new IntegrationSyncError(
+    ID,
+    `This access key is for ${login ? `the GitHub account ${login}` : "another GitHub account"}, but what you have here came from ${accountName}. Nothing was changed. Use a key from ${accountName}.`,
+  );
 }
 
 export const githubAdapter: IntegrationAdapter = createGithubAdapter();

@@ -62,7 +62,7 @@ body {
   font-weight: var(--weight-lg);
   letter-spacing: var(--tracking-lg);
 }
-jeswr-theme-toggle, #login-panel, #account-menu { font-family: var(--font-ui); }
+jeswr-theme-toggle, #account-menu { font-family: var(--font-ui); }
 jeswr-theme-toggle::part(button) {
   min-width: var(--space-6);
   min-height: var(--control-h, 36px);
@@ -73,59 +73,6 @@ jeswr-theme-toggle::part(button) {
   line-height: var(--lh-sm);
 }
 jeswr-theme-toggle::part(icon) { width: var(--space-4); height: var(--space-4); stroke-width: 1.75; }
-#login-panel { display: block; width: 100%; }
-#login-panel::part(panel) {
-  max-width: none;
-  padding: var(--space-4);
-  gap: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  font: var(--weight-base) var(--text-base)/var(--lh-base) var(--font-ui);
-}
-#login-panel::part(heading) {
-  font-size: var(--text-lg);
-  line-height: var(--lh-lg);
-  font-weight: var(--weight-lg);
-  letter-spacing: var(--tracking-lg);
-}
-#login-panel::part(form) { gap: var(--space-2); }
-#login-panel::part(webid-input) {
-  height: var(--control-h, 36px);
-  min-width: 0;
-  width: 100%;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--input);
-  border-radius: var(--radius-md);
-  background: var(--background);
-  color: var(--foreground);
-  font: inherit;
-}
-/* The browser default placeholder grey misses AA on both surfaces. */
-#login-panel::part(webid-input)::placeholder {
-  color: var(--foreground-muted);
-  opacity: 1;
-}
-/* Keep filled login actions scoped so account/menu controls remain ghost buttons. */
-#login-form #login-panel::part(login-button) {
-  height: var(--control-h, 36px);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font: inherit;
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-#login-form #login-panel::part(login-button):hover { filter: none; }
-#login-panel::part(account) {
-  min-height: var(--row-h, 44px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  font: inherit;
-}
-#login-panel::part(account):hover { background: var(--surface-2); color: var(--foreground); }
-#login-panel::part(add-account) { min-height: var(--space-6); font: inherit; }
-#login-panel::part(avatar) { width: var(--space-8); height: var(--space-8); }
 .account-card {
   display: flex;
   align-items: center;
@@ -232,10 +179,6 @@ jeswr-theme-toggle::part(icon) { width: var(--space-4); height: var(--space-4); 
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 jeswr-theme-toggle::part(button):focus-visible,
-#login-panel::part(webid-input):focus-visible,
-#login-panel::part(login-button):focus-visible,
-#login-panel::part(add-account):focus-visible,
-#login-panel::part(account):focus-visible,
 #account-menu::part(trigger):focus-visible,
 #account-menu::part(sign-out):focus-visible {
   outline: 2px solid var(--ring);
@@ -243,8 +186,6 @@ jeswr-theme-toggle::part(button):focus-visible,
 }
 @media (pointer: coarse) {
   :is(a, button, input), jeswr-theme-toggle::part(button),
-  #login-panel::part(webid-input), #login-form #login-panel::part(login-button),
-  #login-panel::part(add-account), #login-panel::part(account),
   #account-menu::part(trigger), #account-menu::part(sign-out) {
     min-width: 44px;
     min-height: 44px;

@@ -60,7 +60,7 @@ body {
   font: inherit;
   overflow-wrap: anywhere;
 }
-.permission-surface select { display: block; width: 100%; margin: var(--space-2) 0 var(--space-4); }
+.permission-surface select { display: block; width: 100%; margin: var(--space-2) 0 var(--space-4); overflow: hidden; text-overflow: ellipsis; }
 .permission-surface button { cursor: pointer; }
 .permission-surface button:hover { background: var(--surface-2); }
 .permission-surface button:disabled { cursor: default; color: var(--foreground-muted); }

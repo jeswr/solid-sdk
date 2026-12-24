@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -14,6 +15,33 @@
   <main id="content" class="permission-surface options-page" aria-labelledby="options-title" tabindex="-1">
     <p class="eyebrow">Solid extension</p>
     <h1 id="options-title">Settings</h1>
+    <form id="save-defaults" aria-labelledby="save-defaults-title">
+      <h2 id="save-defaults-title">Saving pages</h2>
+      <p id="save-error" class="error" role="alert" hidden></p>
+      <div class="data-card">
+        <label class="card-check card-title" for="save-suggest"><input id="save-suggest" type="checkbox" aria-describedby="save-suggest-hint" disabled> Offer recipes and events</label>
+        <p id="save-suggest-hint" class="hint">When a page describes a recipe or an event, offer to save that first. You can still save a bookmark.</p>
+      </div>
+      <div class="data-card">
+        <label class="card-title" for="save-tags">Tags to add to every save</label>
+        <input id="save-tags" type="text" maxlength="500" autocomplete="off" aria-describedby="save-tags-hint" disabled>
+        <p id="save-tags-hint" class="hint">Separate tags with commas. You can change them on each save.</p>
+      </div>
+      <div class="options-actions"><button id="save-defaults-save" type="submit" aria-describedby="save-status" disabled>Save</button></div>
+      <p id="save-status" class="hint" role="status" aria-live="polite"></p>
+    </form>
+
+    <section aria-labelledby="shortcut-title">
+      <h2 id="shortcut-title">Keyboard shortcut</h2>
+      <div class="data-card shortcut-card">
+        <p id="shortcut-text">Save the page you are on: <kbd id="shortcut-key">not set</kbd></p>
+        <button id="shortcut-change" type="button">Change shortcut</button>
+      </div>
+    </section>
+
+    <h2 id="advanced-title">Advanced</h2>
+    <details id="advanced">
+    <summary>Sign-in identity</summary>
     <p id="error" class="error" role="alert" hidden></p>
     <form id="settings">
       <fieldset id="modes" class="modes" role="radiogroup" aria-labelledby="modes-title" aria-describedby="modes-intro">
@@ -36,6 +64,7 @@
       <div class="options-actions"><button id="save" type="submit" aria-describedby="effect-hint status" disabled>Save</button></div>
       <p id="status" class="hint" role="status" aria-live="polite"></p>
     </form>
+    </details>
   </main>
   <script type="module" src="options.js"></script>
 </body>

@@ -1,0 +1,691 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The form that saves a page, shared by the popup, the side panel and the save window. What
+ * came from the page is shown and edited as text only: it is never parsed as HTML, followed
+ * or loaded.
+ */
+import type { SessionState } from '../shared/messages';
+import {
+  type CalendarAudience,
+  type PageDraft,
+  type SaveAccount,
+  type SaveCalendar,
+  type SaveCalendarsResponse,
+  type SaveCheckResponse,
+  type SaveCommitResponse,
+  type SaveDraftResponse,
+  type SaveItem,
+  type SaveKind,
+  type SaveRequest,
+  type SaveUndoResponse,
+  UNCONFIRMED,
+} from '../shared/save';
+
+const KIND: Record<SaveKind, { button: string; choice: string; saved: string; open: string }> = {
+  bookmark: {
+    button: 'Save bookmark',
+    choice: 'Bookmark',
+    saved: 'Saved to your bookmarks',
+    open: 'Open bookmarks',
+  },
+  recipe: {
+    button: 'Save recipe',
+    choice: 'Recipe',
+    saved: 'Saved to your recipes',
+    open: 'Open recipes',
+  },
+  event: {
+    button: 'Save event',
+    choice: 'Event',
+    saved: 'Saved to your calendar',
+    open: 'Open calendar',
+  },
+};
+const CHECK_DELAY_MS = 300;
+/** Each check of a large library reads a few seconds' worth of it. */
+const MAX_CHECKS = 10;
+const PRIVATE = 'Only you can see it.';
+const SEEN_BY: Record<CalendarAudience, string> = {
+  private: PRIVATE,
+  shared: 'Other people can see or change this calendar.',
+  public: 'Anyone can see this calendar.',
+  unknown: 'We couldn’t check who can see this calendar.',
+};
+
+export type SaveSource = { readonly tabId: number } | { readonly draftId: string };
+export interface SaveFormOptions {
+  /** Shown when nobody is signed in. */
+  readonly onSignedOut: (root: HTMLElement) => void;
+  /** A last button once saved, such as closing the window. */
+  readonly finish?: { readonly label: string; readonly run: () => void };
+}
+export interface SaveForm {
+  load(source: SaveSource): Promise<void>;
+  dispose(): void;
+}
+
+type Values = Record<string, string>;
+
+export function sendSave<T extends { error?: string }>(message: SaveRequest): Promise<T> {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage(message, (reply?: T) =>
+      resolve(
+        chrome.runtime.lastError || !reply
+          ? // A save may have been stored before the extension stopped answering.
+            ((message.type === 'SOLID_SAVE_COMMIT'
+              ? { error: UNCONFIRMED, unconfirmed: true }
+              : { error: 'The extension didn’t answer. Try again.' }) as unknown as T)
+          : reply,
+      ),
+    );
+  });
+}
+
+export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): SaveForm {
+  const doc = root.ownerDocument;
+  let generation = 0;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function h<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    props: Partial<Omit<HTMLElementTagNameMap[K], 'style'>> & Record<string, unknown> = {},
+    ...children: (Node | string)[]
+  ): HTMLElementTagNameMap[K] {
+    const element = doc.createElement(tag);
+    for (const [name, value] of Object.entries(props)) {
+      if (value === undefined) continue;
+      if (name.includes('-') || name === 'role' || name === 'for')
+        element.setAttribute(name, String(value));
+      else (element as unknown as Record<string, unknown>)[name] = value;
+    }
+    element.append(...children);
+    return element;
+  }
+  const heading = (text: string) =>
+    h('h2', { id: 'save-heading', className: 'save-heading', tabIndex: -1 }, text);
+  const show = (...children: Node[]) => root.replaceChildren(...children);
+  const say = (title: string, message: string, ...more: Node[]) =>
+    show(heading(title), h('p', { className: 'save-message' }, message), ...more);
+
+  async function load(source: SaveSource): Promise<void> {
+    const current = ++generation;
+    clearTimeout(checkTimer);
+    root.setAttribute('aria-busy', 'true');
+    show(
+      heading('Save this page'),
+      h('p', { className: 'form-hint', role: 'status' }, 'Reading this page…'),
+    );
+    const reply = await sendSave<SaveDraftResponse>({ type: 'SOLID_SAVE_DRAFT', ...source });
+    if (current !== generation) return;
+    root.removeAttribute('aria-busy');
+    if (!reply.draft) say('This page can’t be saved', reply.error ?? 'Try again.');
+    else if (!reply.accounts?.length) options.onSignedOut(root);
+    else edit(reply.draft, reply.accounts, reply.profileId ?? '', reply.defaults?.tags ?? '');
+  }
+
+  function edit(
+    draft: PageDraft,
+    accounts: readonly SaveAccount[],
+    defaultAccount: string,
+    defaultTags: string,
+  ): void {
+    const view = generation;
+    const kinds: SaveKind[] = [
+      ...(draft.recipe ? (['recipe'] as const) : []),
+      ...(draft.event ? (['event'] as const) : []),
+      'bookmark',
+    ];
+    let kind: SaveKind = kinds[0];
+    let profileId = defaultAccount;
+    let checking = 0;
+    /** The account's calendars, once known. Saving an event waits for them. */
+    let calendars: readonly SaveCalendar[] | undefined;
+    let calendarsAsked = 0;
+    /** Whether this page is already in the pod; undefined until a check has settled it. */
+    let known: boolean | undefined;
+    let saving = false;
+    const tags = (extra: readonly string[] = []) =>
+      [...new Set([...extra, ...defaultTags.split(',').map((tag) => tag.trim())])]
+        .filter(Boolean)
+        .join(', ');
+    const values: Record<SaveKind, Values> = {
+      bookmark: {
+        title: draft.title,
+        description: draft.description,
+        note: draft.note,
+        tags: tags(),
+      },
+      recipe: {
+        title: draft.recipe?.name ?? '',
+        description: draft.recipe?.description ?? '',
+        tags: tags(draft.recipe?.keywords),
+      },
+      event: {
+        title: draft.event?.name ?? '',
+        start: draft.event?.start ?? '',
+        end: draft.event?.end ?? '',
+        location: draft.event?.location ?? '',
+        description: draft.event?.description ?? '',
+        calendar: '',
+      },
+    };
+
+    const title = heading('');
+    const accountName = (account: SaveAccount) => `${account.label} (${account.host})`;
+    // One account of the person's own needs no choice; one a website added always does.
+    const onlyAccount = accounts.length === 1 && defaultAccount !== '';
+    const accountHint = h('p', { id: 'save-account-hint', className: 'form-hint' });
+    const fields = h('div', { className: 'save-fields' });
+    const notice = h('div', { className: 'save-notice', role: 'status' });
+    const error = h('p', { id: 'save-error', className: 'form-error', role: 'alert' });
+    const submit = h('button', { type: 'submit', className: 'primary' });
+
+    function field(
+      name: string,
+      label: string,
+      type: 'text' | 'area' | 'date' | 'datetime-local' = 'text',
+      hint?: string,
+    ): HTMLElement {
+      const id = `save-${name}`;
+      const held = values[kind];
+      const control =
+        type === 'area'
+          ? h('textarea', { id, rows: 3, value: held[name] })
+          : h('input', { id, type, value: held[name], autocomplete: 'off' });
+      if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
+      control.addEventListener('input', () => {
+        held[name] = control.value;
+        if (name === 'start') scheduleCheck();
+      });
+      return h(
+        'div',
+        { className: 'field' },
+        h('label', { for: id }, label),
+        control,
+        ...(hint ? [h('p', { id: `${id}-hint`, className: 'form-hint' }, hint)] : []),
+      );
+    }
+    const more = (label: string, ...children: Node[]) =>
+      h('details', { className: 'save-more' }, h('summary', {}, label), ...children);
+
+    function drawFields(): void {
+      title.textContent = {
+        bookmark: 'Save this page',
+        recipe: 'Save this recipe',
+        event: 'Save this event',
+      }[kind];
+      error.textContent = '';
+      if (kind === 'bookmark') {
+        fields.replaceChildren(
+          field('title', 'Title'),
+          ...(draft.note ? [field('note', 'Note', 'area')] : []),
+          field('tags', 'Tags', 'text', 'Separate tags with commas.'),
+          more(
+            draft.note ? 'Description' : 'Description and note',
+            field('description', 'Description', 'area'),
+            ...(draft.note ? [] : [field('note', 'Note', 'area')]),
+          ),
+        );
+      } else if (kind === 'recipe' && draft.recipe) {
+        const { ingredients, instructions } = draft.recipe;
+        const facts = draft.recipeFacts ?? [];
+        const count = (number: number, one: string, many: string) =>
+          `${number} ${number === 1 ? one : many}`;
+        fields.replaceChildren(
+          field('title', 'Name'),
+          field('tags', 'Tags', 'text', 'Separate tags with commas.'),
+          more(
+            `${count(ingredients.length, 'ingredient', 'ingredients')}, ${count(instructions.length, 'step', 'steps')}`,
+            h('ul', { className: 'save-lines' }, ...ingredients.map((text) => h('li', {}, text))),
+            h('ol', { className: 'save-lines' }, ...instructions.map((text) => h('li', {}, text))),
+          ),
+          ...(facts.length
+            ? [
+                more(
+                  'Times, picture and more',
+                  h(
+                    'dl',
+                    { className: 'save-facts' },
+                    ...facts.map(([name, value]) =>
+                      h('div', {}, h('dt', {}, name), h('dd', {}, value)),
+                    ),
+                  ),
+                ),
+              ]
+            : []),
+          more('Description', field('description', 'Description', 'area')),
+        );
+      } else if (kind === 'event' && draft.event) {
+        const type = draft.event.allDay ? 'date' : 'datetime-local';
+        fields.replaceChildren(
+          field('title', 'Name'),
+          h(
+            'div',
+            { className: 'field-pair' },
+            field('start', draft.event.allDay ? 'First day' : 'Starts', type),
+            field('end', draft.event.allDay ? 'Last day (optional)' : 'Ends (optional)', type),
+          ),
+          field('location', 'Where'),
+          calendarField,
+          more('Description', field('description', 'Description', 'area')),
+        );
+      }
+      drawAccount();
+      refreshSubmit();
+      if (kind === 'event' && !calendars) void loadCalendars();
+      scheduleCheck(0);
+    }
+
+    /** Where the save goes and who can see it there; a calendar says who for itself. */
+    function drawAccount(): void {
+      const account = accounts.find(({ id }) => id === profileId);
+      accountHint.textContent = account
+        ? [
+            `Saves to the pod of ${accountName(account)}.`,
+            // The bookmark and recipe folders are checked to be private.
+            ...(kind === 'event' ? [] : [PRIVATE]),
+            ...(account.addedByPage ? ['A website added this account.'] : []),
+          ].join(' ')
+        : '';
+    }
+    /** An event waits for its calendars, so nothing is saved before saying who can see it. */
+    function refreshSubmit(): void {
+      submit.disabled = saving || (kind === 'event' && profileId !== '' && !calendars);
+    }
+
+    const calendarField = h('div', { id: 'save-calendar-field', className: 'field' });
+    async function loadCalendars(): Promise<void> {
+      const id = ++calendarsAsked;
+      if (!profileId) {
+        calendars = undefined;
+        calendarField.replaceChildren();
+        return;
+      }
+      // Asked again after a failed save: the last answer stays on show meanwhile.
+      if (!calendars)
+        calendarField.replaceChildren(
+          h('p', { className: 'form-hint', role: 'status' }, 'Finding your calendars…'),
+        );
+      const reply = await sendSave<SaveCalendarsResponse>({
+        type: 'SOLID_SAVE_CALENDARS',
+        profileId,
+      });
+      if (id !== calendarsAsked || view !== generation) return;
+      // Not being able to read a calendar is not the same as having none.
+      const failed = !reply.calendars || (reply.incomplete && reply.calendars.length === 0);
+      calendars = failed ? undefined : reply.calendars;
+      if (calendars) drawCalendars(calendars, reply.incomplete === true);
+      else {
+        const retry = h('button', { type: 'button', className: 'secondary' }, 'Try again');
+        retry.addEventListener('click', () => void loadCalendars());
+        calendarField.replaceChildren(
+          h(
+            'p',
+            { className: 'form-error', role: 'alert' },
+            reply.error ?? 'Your calendars couldn’t be loaded.',
+          ),
+          h('div', { className: 'save-actions' }, retry),
+        );
+      }
+      refreshSubmit();
+    }
+
+    function drawCalendars(found: readonly SaveCalendar[], incomplete: boolean): void {
+      const held = values.event;
+      const chosen = () => found.find(({ url }) => url === held.calendar);
+      // Only a calendar nobody else can see is ever chosen for the person.
+      if (!chosen())
+        held.calendar = found.find(({ audience }) => audience === 'private')?.url ?? '';
+      const missing = incomplete
+        ? [h('p', { className: 'form-hint' }, 'Some of your calendars couldn’t be loaded.')]
+        : [];
+      const only = found.length < 2 ? found.at(0) : undefined;
+      if (found.length === 0 || only?.audience === 'private') {
+        calendarField.replaceChildren(
+          h(
+            'p',
+            { className: 'form-hint' },
+            only
+              ? `Goes in your “${only.title}” calendar. ${PRIVATE}`
+              : `You don’t have a calendar yet, so this makes one called “My calendar”. ${PRIVATE}`,
+          ),
+          ...missing,
+        );
+        return;
+      }
+      const audience = h('p', {
+        id: 'save-calendar-hint',
+        className: 'form-hint',
+        'aria-live': 'polite',
+      });
+      const tell = () => {
+        const calendar = chosen();
+        audience.textContent = calendar ? SEEN_BY[calendar.audience] : '';
+        audience.classList.toggle(
+          'save-warning',
+          calendar !== undefined && calendar.audience !== 'private',
+        );
+      };
+      const select = h(
+        'select',
+        { id: 'save-calendar', 'aria-describedby': 'save-calendar-hint' },
+        ...(chosen() ? [] : [h('option', { value: '', selected: true }, 'Choose a calendar')]),
+        ...found.map(({ url, title: name }) =>
+          h('option', { value: url, selected: url === held.calendar }, name),
+        ),
+      );
+      select.addEventListener('change', () => {
+        held.calendar = select.value;
+        error.textContent = '';
+        tell();
+      });
+      tell();
+      calendarField.replaceChildren(
+        h('label', { for: 'save-calendar' }, 'Calendar'),
+        select,
+        audience,
+        ...missing,
+      );
+    }
+
+    function scheduleCheck(delay = CHECK_DELAY_MS): void {
+      clearTimeout(checkTimer);
+      const id = ++checking;
+      known = undefined;
+      notice.replaceChildren();
+      submit.textContent = KIND[kind].button;
+      if (profileId) checkTimer = setTimeout(() => void check(id), delay);
+    }
+    /**
+     * Says when this page is already in the pod. A first save never waits for the answer. Resolves
+     * to whether it is there, or undefined when that isn't known.
+     */
+    async function check(id: number): Promise<boolean | undefined> {
+      const checked = kind;
+      let reply: SaveCheckResponse;
+      let asked = 0;
+      do {
+        reply = await sendSave<SaveCheckResponse>({
+          type: 'SOLID_SAVE_CHECK',
+          kind: checked,
+          profileId,
+          url: draft.url,
+          ...(checked === 'event' ? { start: values.event.start } : {}),
+        });
+        if (id !== checking || view !== generation || !form.isConnected) return undefined;
+      } while (reply.more && ++asked < MAX_CHECKS);
+      if (reply.error) {
+        notice.replaceChildren(h('p', {}, reply.error));
+        return undefined;
+      }
+      known = reply.saved ? true : reply.checked ? false : undefined;
+      if (!reply.saved) return known;
+      const when = reply.saved.savedAt ? new Date(reply.saved.savedAt) : undefined;
+      notice.replaceChildren(
+        h(
+          'p',
+          {},
+          when && !Number.isNaN(+when)
+            ? `You already saved this on ${when.toLocaleDateString(undefined, { dateStyle: 'long' })}. `
+            : 'You already saved this. ',
+          h(
+            'a',
+            { href: reply.saved.openUrl, target: '_blank', rel: 'noopener noreferrer' },
+            KIND[checked].open,
+          ),
+        ),
+      );
+      if (!saving) submit.textContent = 'Save another copy';
+      return true;
+    }
+
+    function item(): SaveItem {
+      const held = values[kind];
+      const base = { url: draft.url, title: held.title, description: held.description };
+      if (kind === 'recipe' && draft.recipe)
+        return { kind, ...base, tags: held.tags, recipe: draft.recipe };
+      if (kind === 'event' && draft.event)
+        return {
+          kind,
+          ...base,
+          allDay: draft.event.allDay,
+          start: held.start,
+          end: held.end,
+          location: held.location,
+          calendarUrl: held.calendar,
+          audience: calendars?.find(({ url }) => url === held.calendar)?.audience,
+        };
+      return { kind: 'bookmark', ...base, note: held.note, tags: held.tags };
+    }
+
+    async function commit(): Promise<void> {
+      if (submit.disabled) return;
+      error.textContent = '';
+      const missing = !profileId
+        ? ['save-account', 'Choose an account.']
+        : kind === 'event' && calendars?.length && !values.event.calendar
+          ? ['save-calendar', 'Choose a calendar.']
+          : undefined;
+      if (missing) {
+        error.textContent = missing[1];
+        form.querySelector<HTMLElement>(`#${missing[0]}`)?.focus();
+        return;
+      }
+      const done = kind;
+      const label = submit.textContent;
+      const before = known;
+      // An answer that arrives during the save couldn't tell this copy from an earlier one.
+      clearTimeout(checkTimer);
+      checking++;
+      setSaving(true);
+      submit.textContent = 'Saving…';
+      const reply = await sendSave<SaveCommitResponse>({
+        type: 'SOLID_SAVE_COMMIT',
+        profileId,
+        item: item(),
+      });
+      if (view !== generation) return;
+      if (reply.openUrl) {
+        saved(done, reply.openUrl, reply.undoId);
+        return;
+      }
+      let message = reply.error ?? 'We couldn’t save this. Try again.';
+      let focus: HTMLElement = submit;
+      if (reply.unconfirmed) {
+        // Look before offering to save again, or a lost answer would become a second copy.
+        submit.textContent = 'Checking your pod…';
+        const there = await check(++checking);
+        if (view !== generation) return;
+        if (there && before === false) {
+          message = '';
+          focus = title;
+          notice.replaceChildren(
+            h('p', {}, 'This save reached your pod. ', ...(notice.querySelectorAll('a') ?? [])),
+          );
+        } else if (there === false) message = 'This page isn’t in your pod. You can save it again.';
+      }
+      setSaving(false);
+      submit.textContent = known
+        ? 'Save another copy'
+        : reply.unconfirmed
+          ? KIND[done].button
+          : label;
+      error.textContent = message;
+      focus.focus();
+      if (known === undefined && !reply.unconfirmed) scheduleCheck(0);
+      // Who can see a calendar may be the very thing that changed.
+      if (done === 'event') void loadCalendars();
+    }
+    function setSaving(value: boolean): void {
+      saving = value;
+      for (const control of form.querySelectorAll<HTMLInputElement>('input, textarea, select'))
+        control.disabled = value;
+      refreshSubmit();
+    }
+
+    function saved(done: SaveKind, openUrl: string, undoId?: string): void {
+      clearTimeout(checkTimer);
+      checking++;
+      const status = h('p', { className: 'form-error', role: 'alert' });
+      const undo = h('button', { type: 'button', className: 'secondary' }, 'Undo');
+      undo.addEventListener('click', async () => {
+        if (!undoId || undo.disabled) return;
+        undo.disabled = true;
+        const reply = await sendSave<SaveUndoResponse>({ type: 'SOLID_SAVE_UNDO', undoId });
+        if (view !== generation) return;
+        if (!reply.ok) {
+          undo.remove();
+          status.textContent = reply.error ?? 'We couldn’t undo this save.';
+          return;
+        }
+        const again = h('button', { type: 'button', className: 'secondary' }, 'Back to the form');
+        // The same form, with the account and everything the person had changed.
+        again.addEventListener('click', () => {
+          show(form);
+          setSaving(false);
+          if (kind === 'event') {
+            calendars = undefined;
+            void loadCalendars();
+          }
+          refreshSubmit();
+          scheduleCheck(0);
+          title.focus();
+        });
+        const removed = heading('Removed from your pod');
+        show(removed, h('div', { className: 'save-actions' }, again, ...finishButton()));
+        removed.focus();
+      });
+      const text = heading(KIND[done].saved);
+      const account = accounts.find(({ id }) => id === profileId);
+      show(
+        h(
+          'div',
+          { className: 'save-done' },
+          text,
+          h(
+            'p',
+            { className: 'form-hint' },
+            values[done].title || draft.url,
+            account ? ` · ${accounts.length > 1 ? accountName(account) : account.label}` : '',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'save-actions' },
+          h(
+            'a',
+            { className: 'primary', href: openUrl, target: '_blank', rel: 'noopener noreferrer' },
+            KIND[done].open,
+          ),
+          ...(undoId ? [undo] : []),
+          ...finishButton(),
+        ),
+        status,
+      );
+      text.focus();
+    }
+    const finishButton = (): Node[] => {
+      const { finish } = options;
+      if (!finish) return [];
+      const button = h('button', { type: 'button', className: 'secondary' }, finish.label);
+      button.addEventListener('click', finish.run);
+      return [button];
+    };
+
+    const accountField = h('div', { className: 'field' });
+    if (onlyAccount) accountField.append(accountHint);
+    else {
+      const select = h(
+        'select',
+        { id: 'save-account', 'aria-describedby': 'save-account-hint' },
+        ...(profileId ? [] : [h('option', { value: '', selected: true }, 'Choose an account')]),
+        ...accounts.map((account) =>
+          h(
+            'option',
+            { value: account.id, selected: account.id === profileId },
+            `${accountName(account)}${account.addedByPage ? ', added by a website' : ''}`,
+          ),
+        ),
+      );
+      select.addEventListener('change', () => {
+        profileId = select.value;
+        error.textContent = '';
+        calendars = undefined;
+        values.event.calendar = '';
+        drawAccount();
+        refreshSubmit();
+        if (kind === 'event') void loadCalendars();
+        scheduleCheck(0);
+      });
+      accountField.append(h('label', { for: 'save-account' }, 'Save to'), select, accountHint);
+    }
+
+    const form = h(
+      'form',
+      { id: 'save-form', noValidate: true, 'aria-labelledby': 'save-heading' },
+      title,
+      h('p', { className: 'save-address', title: draft.url }, readable(draft.url)),
+    );
+    if (draft.limited)
+      form.append(
+        h(
+          'p',
+          { className: 'form-hint' },
+          'Chrome doesn’t let extensions read this page, so only its address and title are filled in.',
+        ),
+      );
+    if (kinds.length > 1) {
+      const choices = h(
+        'fieldset',
+        { className: 'save-kinds' },
+        h('legend', {}, 'Save as'),
+        ...kinds.map((value) => {
+          const radio = h('input', {
+            type: 'radio',
+            name: 'save-kind',
+            value,
+            checked: value === kind,
+          });
+          radio.addEventListener('change', () => {
+            kind = value;
+            drawFields();
+          });
+          return h('label', {}, radio, h('span', {}, KIND[value].choice));
+        }),
+      );
+      form.append(choices);
+    }
+    form.append(
+      notice,
+      fields,
+      accountField,
+      error,
+      h('div', { className: 'save-actions' }, submit),
+    );
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void commit();
+    });
+    show(form);
+    drawFields();
+  }
+
+  return {
+    load,
+    dispose() {
+      generation++;
+      clearTimeout(checkTimer);
+    },
+  };
+}
+
+/** The address without its scheme, for reading; the full one is in the tooltip. */
+function readable(address: string): string {
+  const url = new URL(address);
+  return `${url.host}${url.pathname === '/' ? '' : url.pathname}${url.search}`;
+}
+
+/** Whether someone is signed in, for surfaces that show their own sign-in form. */
+export function readState(): Promise<SessionState> {
+  return new Promise((resolve) => chrome.runtime.sendMessage({ type: 'SOLID_GET_STATE' }, resolve));
+}

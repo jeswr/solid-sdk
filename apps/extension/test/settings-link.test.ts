@@ -60,24 +60,18 @@ describe.each(surfaces)('%s account controls', (surface) => {
   it.each([
     false,
     true,
-  ])('labels the sign-in input Account ID (recent account %s)', async (recent) => {
+  ])('offers providers and one labelled address field (recent account %s)', async (recent) => {
     load(surface, recent);
     await vi.waitFor(() => expect(document.getElementById('signed-out')?.hidden).toBe(false));
-    const panel = document.querySelector('jeswr-login-panel')!;
-    await panel.updateComplete;
-    expect(panel.shadowRoot!.querySelector('p')?.textContent).toBe('Your account ID is a URL.');
-    if (recent) {
-      const alternate = panel.shadowRoot!.querySelector<HTMLButtonElement>(
-        'button[part="add-account"]',
-      )!;
-      expect(alternate.textContent?.trim()).toBe('Use a different account');
-      alternate.click();
-      await panel.updateComplete;
-    }
-    const input = panel.shadowRoot!.querySelector('input[type="url"]') as HTMLInputElement;
+    const form = document.getElementById('login-form')!;
+    const input = form.querySelector('input')!;
     expect(input.labels).toHaveLength(1);
-    expect(input.labels![0].textContent?.trim()).toBe('Account ID');
-    expect(input.labels![0].control).toBe(input);
+    expect(input.labels![0].textContent).toBe('Another provider, or your account address');
+    expect(form.querySelector('[data-provider="https://solidcommunity.net/"]')).not.toBeNull();
+    expect(document.getElementById('sign-in-recent')!.hidden).toBe(!recent);
+    expect(form.textContent).not.toMatch(/WebID|URL|OIDC/);
+    // Signed out, there is no second way to add an account under the form.
+    expect(document.getElementById('profiles')?.hidden ?? true).toBe(true);
   });
 
   it('is a named native button outside the signed-in and signed-out sections', () => {

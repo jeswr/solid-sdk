@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 /**
  * The MV3 background service worker — the session manager + message router + the one
  * holder of the access token. It:
@@ -56,10 +57,11 @@ import type {
   SetClientIdRequest,
   SettingsRequest,
   SettingsResponse,
+  SignInRequest,
   WorkerRequest,
 } from '../shared/messages';
 import { setSignedInIcon, setSignedOutIcon } from './action-icon';
-import { initiateLogin, refreshSession } from './auth-flow';
+import { type InitiateLoginOptions, initiateLogin, refreshSession } from './auth-flow';
 import { authenticatedFetch, type FetchSession } from './core/authenticated-fetch';
 import {
   type ClassGrant,
@@ -83,6 +85,7 @@ import {
   type PendingConsent,
   validateApprovedTargets,
 } from './core/consent';
+import { sameIssuer } from './core/id-token';
 import {
   canonicalOrigin,
   liveOriginGrant,
@@ -117,16 +120,21 @@ import { loadFormFillData } from './formfill-data-loader';
 import { makeFormFillFetch } from './formfill-fetch';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
+import { openSavePod } from './save/pod';
+import { SaveWorker } from './save/worker';
 import {
   loadClientIdMode,
   loadClientIds,
   loadRecentAccounts,
+  loadSaveDefaults,
   rememberAccount,
   type StoredSession,
   saveClientId,
   saveClientIdMode,
+  saveSaveDefaults,
 } from './session-store';
 import { registerSidePanel } from './side-panel';
+import { signInMessage, signInUrl } from './sign-in-address';
 
 const ALLOW_INSECURE_LOOPBACK = true; // dev CSS over http://localhost; harmless for https issuers.
 const EXPIRY_BUFFER_MS = 30_000;
@@ -259,7 +267,8 @@ async function reconcileOriginGrants(): Promise<void> {
   });
   await purgeGrantSlices(expired, live);
   for (const g of gone) {
-    cancelProfileOperations(g.profileId);
+    // An expired grant ends that site's requests only: a save on the same account goes on.
+    cancelProfileOperations(g.profileId, active.has(g.profileId) ? g.origin : undefined);
     const profile = profiles.find((p) => p.id === g.profileId);
     // Signed-out/removing profiles retain metadata until their mandatory lifecycle purge succeeds.
     if (profile?.sessionState === 'active') await purgeOriginSlice(g, profile.webId);
@@ -491,7 +500,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
                 cancelProfileOperations(id);
                 try {
                   try {
-                    await formFill.revokeProfile(id);
+                    await forgetProfileUse(id);
                     await store.signOut(id);
                   } finally {
                     await syncOriginGrants();
@@ -571,6 +580,16 @@ async function ensureSession(
 /** Statuses whose Response must have a null body (Fetch standard). */
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
+/** Withdraw what an account's sign-in allowed, and forget what its saves left in memory. */
+async function forgetProfileUse(profileId: string): Promise<void> {
+  savePods.delete(profileId);
+  try {
+    await formFill.revokeProfile(profileId);
+  } finally {
+    await saves.forget(profileId).catch(() => {});
+  }
+}
+
 async function teardownSession(sender?: MessageSender, stamp?: string): Promise<void> {
   const store = await getProfiles();
   const origin = resolveRequestingOrigin(sender, stamp);
@@ -585,7 +604,7 @@ async function teardownSession(sender?: MessageSender, stamp?: string): Promise<
     if (record)
       await withProfileLifecycle(record.profile.id, async () => {
         try {
-          await formFill.revokeProfile(record.profile.id);
+          await forgetProfileUse(record.profile.id);
           await store.signOut(record.profile.id);
         } finally {
           await syncOriginGrants();
@@ -1224,6 +1243,9 @@ function handleLoginDecision(
   return { ok: true };
 }
 
+/** Why the last sign-in from the extension's form failed; shown when the form opens again. */
+let signInError: string | undefined;
+
 /**
  * Only storing a finished sign-in is queued. The provider window and the hosts involved can take
  * as long as they like without holding up another sign-in.
@@ -1231,15 +1253,16 @@ function handleLoginDecision(
 let loginCommits: Promise<unknown> = Promise.resolve();
 function commitLogin(
   { session, keyPair, name, photoUrl }: Awaited<ReturnType<typeof initiateLogin>>,
-  makeDefault: boolean,
+  { makeDefault, byPage }: { readonly makeDefault: boolean; readonly byPage: boolean },
 ): Promise<void> {
   const { webId } = session;
   const run = loginCommits.then(async () => {
     const store = await getProfiles();
     const existing = (await store.list()).profiles.find((p) => p.webId === webId);
     const commit = async () => {
-      const profile = await store.login(session, keyPair, { webId, name, photoUrl });
-      if (makeDefault) await store.setDefault(profile.id);
+      // The store applies the limit on accounts again, now that the provider has named this one.
+      const profile = await store.login(session, keyPair, { webId, name, photoUrl }, byPage);
+      if (makeDefault && !byPage) await store.setDefault(profile.id);
       await rememberAccount({ webId, name, photoUrl });
       void refreshProfile(profile.id, webId);
     };
@@ -1250,26 +1273,49 @@ function commitLogin(
   return run;
 }
 
+/** What to sign in to, from the extension's own form or from a request that names an account. */
+async function loginRequest(
+  message: LoginRequest | SignInRequest,
+  sender: MessageSender | undefined,
+): Promise<InitiateLoginOptions> {
+  if (message.type === 'SOLID_SIGN_IN')
+    return message.account === true ? { webId: message.address } : { address: message.address };
+  const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
+  const clientIds = await loadClientIds();
+  const candidate =
+    message.clientId || (requestingOrigin ? clientIds[requestingOrigin] : undefined);
+  const clientId = candidate && isValidClientIdUrl(candidate) ? candidate : undefined;
+  return { webId: message.webId, clientId };
+}
+
 async function handleLogin(
-  message: LoginRequest,
+  message: LoginRequest | SignInRequest,
   sender: MessageSender | undefined,
   makeDefault = true,
 ): Promise<ActionResult> {
+  const typed = message.type === 'SOLID_SIGN_IN';
+  // A page may ask to sign in, but only the person decides which account is theirs to use.
+  const byPage = !isExtensionContext(sender);
+  if (typed) signInError = undefined;
   try {
     const { profiles } = await (await getProfiles()).list();
-    if (profiles.length >= 8 && !profiles.some((p) => p.webId === message.webId)) {
+    const wanted = typed ? signInUrl(message.address).href : message.webId;
+    // Signing back in stays possible when full.
+    if (
+      profiles.length >= 8 &&
+      !profiles.some((p) => p.webId === wanted || (typed && sameIssuer(p.issuer, wanted)))
+    ) {
       throw new Error('At most 8 profiles.');
     }
-    const requestingOrigin = resolveRequestingOrigin(sender, message.origin);
-    const clientIds = await loadClientIds();
-    const candidate =
-      message.clientId || (requestingOrigin ? clientIds[requestingOrigin] : undefined);
-    const clientId = candidate && isValidClientIdUrl(candidate) ? candidate : undefined;
-    const signedIn = await initiateLogin({ webId: message.webId, clientId });
-    await commitLogin(signedIn, makeDefault);
+    const signedIn = await initiateLogin(await loginRequest(message, sender));
+    await commitLogin(signedIn, { makeDefault, byPage });
     await updateDefaultIconAndBroadcast();
     return { ok: true, webId: signedIn.session.webId };
   } catch (err) {
+    if (typed) {
+      signInError = signInMessage(err);
+      return { error: signInError };
+    }
     return { error: err instanceof Error ? err.message : 'Login failed' };
   }
 }
@@ -1307,7 +1353,7 @@ async function handleProfiles(
     switch (message.type) {
       case 'SOLID_PROFILE_ADD': {
         const result = await handleLogin(
-          { type: 'SOLID_LOGIN', webId: message.webId },
+          { type: 'SOLID_SIGN_IN', address: message.address },
           sender,
           false,
         );
@@ -1322,7 +1368,7 @@ async function handleProfiles(
         await revokeThenPublish(() =>
           withProfileLifecycle(message.profileId, async () => {
             try {
-              await formFill.revokeProfile(message.profileId);
+              await forgetProfileUse(message.profileId);
               await store.remove(message.profileId);
             } finally {
               await syncOriginGrants();
@@ -1398,8 +1444,14 @@ async function handleSettings(
   try {
     if (message.type === 'SOLID_SETTINGS_SET_CLIENT_ID_MODE') {
       await saveClientIdMode(message.clientIdMode);
+    } else if (message.type === 'SOLID_SETTINGS_SET_SAVE_DEFAULTS') {
+      await saveSaveDefaults(message.saveDefaults);
     }
-    return { ok: true, clientIdMode: await loadClientIdMode() };
+    return {
+      ok: true,
+      clientIdMode: await loadClientIdMode(),
+      saveDefaults: await loadSaveDefaults(),
+    };
   } catch (err) {
     return { error: err instanceof Error ? err.message : 'Settings are unavailable.' };
   }
@@ -1426,12 +1478,15 @@ async function handleGetState(
 
   if (isExtensionContext(sender)) {
     const recentAccounts = await loadRecentAccounts();
+    const failure = signInError;
+    signInError = undefined;
     return {
       webId: ctx?.session.webId ?? null,
       isActive: ctx !== null,
       name: profile?.label ?? null,
       photoUrl: profile?.avatar ?? null,
       recentAccounts,
+      ...(failure ? { signInError: failure } : {}),
     };
   }
 
@@ -2329,6 +2384,7 @@ chrome.runtime.onMessage.addListener(
         return true;
       case 'SOLID_SETTINGS_GET':
       case 'SOLID_SETTINGS_SET_CLIENT_ID_MODE':
+      case 'SOLID_SETTINGS_SET_SAVE_DEFAULTS':
         respond(handleSettings(message, sender));
         return true;
       case 'SOLID_PROFILES_LIST':
@@ -2349,6 +2405,21 @@ chrome.runtime.onMessage.addListener(
             ? handleLogin(message, sender)
             : handlePageLogin(message, sender),
         );
+        return true;
+      case 'SOLID_SIGN_IN':
+        // Signing in by provider starts here only from the extension's own form.
+        respond(
+          isExtensionContext(sender)
+            ? handleLogin(message, sender)
+            : Promise.resolve({ error: 'Sign-in by provider requires extension context.' }),
+        );
+        return true;
+      case 'SOLID_SAVE_DRAFT':
+      case 'SOLID_SAVE_CHECK':
+      case 'SOLID_SAVE_CALENDARS':
+      case 'SOLID_SAVE_COMMIT':
+      case 'SOLID_SAVE_UNDO':
+        respond(saves.handle(message, sender));
         return true;
       case 'SOLID_GET_PENDING_LOGIN':
         sendResponse(handleGetPendingLogin(message, sender));
@@ -2419,6 +2490,38 @@ const formFill = new FormFillWorker({
   commit: withProfileTask,
 });
 
+/** Where each account's pod is, for its current session key only. Rebuilt on wake. */
+const savePods = new Map<string, { jkt: string | undefined; storageUrl: string }>();
+
+const saves = new SaveWorker({
+  profiles: async () => (await getProfiles()).list(),
+  defaults: loadSaveDefaults,
+  withPod: (profileId, task) =>
+    withProfileOperation(profileId, async (signal) => {
+      const ctx = await ensureSession(profileId, signal);
+      if (!ctx) return null;
+      const session = await buildFetchSession(ctx.session, ctx.keyPair, profileId, signal);
+      const known = savePods.get(profileId);
+      const pod = await openSavePod({
+        session,
+        webId: ctx.session.webId,
+        // Never the issuer's origin: a sign-in service is not somewhere to save.
+        podOrigins: await podOriginsFor(ctx.session, profileId, signal),
+        signal,
+        current: () => checkProfileSession(ctx, signal),
+        ...(known?.jkt === ctx.session.dpopJkt ? { storageUrl: known?.storageUrl } : {}),
+      });
+      savePods.set(profileId, { jkt: ctx.session.dpopJkt, storageUrl: pod.storageUrl });
+      try {
+        return await task(pod);
+      } catch (error) {
+        // The pod may have moved; look it up again next time.
+        savePods.delete(profileId);
+        throw error;
+      }
+    }),
+});
+
 /** First-run onboarding: prompt the user to PIN the toolbar action (extensions can't self-pin). */
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') {
@@ -2432,6 +2535,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 // + its open handler. The toolbar action keeps its existing popup unchanged.
 registerSidePanel();
 registerFormFillMenu();
+saves.register();
 // Local settings/grants are worker-owned; content scripts only receive explicit responses.
 void chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
 

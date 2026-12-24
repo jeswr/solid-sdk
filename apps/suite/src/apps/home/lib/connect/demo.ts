@@ -9,7 +9,10 @@ export function isDemoImport(
   connections: Connections = connectionsForResource(url),
 ): boolean {
   const document = url.slice(0, url.indexOf("#") < 0 ? url.length : url.indexOf("#"));
-  return Object.values(connections).some((connection) =>
-    demoResources(connection).includes(document),
+  // A file that holds both says nothing about one item; the item's own provenance does.
+  return Object.values(connections).some(
+    (connection) =>
+      demoResources(connection).includes(document) &&
+      (connection.demoResourceUrls === undefined || !connection.resourceUrls.includes(document)),
   );
 }

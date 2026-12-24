@@ -82,6 +82,7 @@ test("catalogue filters use the URL, search matches descriptions, n focuses sear
   await expect(page).toHaveURL("/connect");
   const columns = await page
     .locator(".hm-connect-grid")
+    .first()
     .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
   expect(columns).toBe(
     (info.project.use.viewport?.width ?? 0) >= 1280
@@ -93,58 +94,51 @@ test("catalogue filters use the URL, search matches descriptions, n focuses sear
   await accessible(page);
 });
 
-test("Spotify demo writes real items, records demo provenance and syncing again keeps URLs and counts", async ({
+test("sample data is only added when asked for, keeps its URLs when repeated and goes again in one click", async ({
   page,
 }) => {
+  const add = async () => {
+    await page.getByText("See an example with sample data").click();
+    await page.getByRole("button", { name: "Add sample data" }).click();
+    const added = page.getByRole("heading", { name: "Added 25 items to Music" });
+    await expect(added).toBeFocused();
+  };
   await page.goto("/connect/spotify");
-  await expect(page.getByText("Demo data", { exact: true })).toBeVisible();
-  const checkboxes = page.getByRole("checkbox");
-  await expect(checkboxes).toHaveCount(6);
-  for (const box of await checkboxes.all()) await expect(box).toBeChecked();
   await accessible(page);
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.locator('ol [aria-current="step"]')).toHaveText(/Sign in to Spotify/);
-  await expect(page.getByText(/No sign-in is needed/)).toBeVisible();
-  await page.getByRole("button", { name: "Continue with Spotify" }).click();
-  await expect(page.getByRole("heading", { name: "Added 25 items to Media" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Added 25 items to Media" })).toBeFocused();
+  await add();
+  await expect(page.getByRole("link", { name: "Open Music" })).toHaveAttribute("href", "/music");
   await expect(page.getByRole("link", { name: "See in Media" })).toHaveAttribute(
     "href",
     "/home/media",
   );
   const first = await connection(page, "spotify");
-  expect(first.mode).toBe("demo");
-  expect(first.lastOutcome).toBe("ok");
-  expect(first.resourceUrls).toEqual([]);
+  expect(first).toMatchObject({ mode: "demo", lastOutcome: "ok", resourceUrls: [] });
   expect(first.demoResourceUrls).toHaveLength(10);
   await accessible(page);
-  await page.getByRole("button", { name: "Sync again" }).click();
-  await expect(page.getByRole("heading", { name: "Choose what to sync" })).toBeFocused();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByRole("button", { name: "Continue with Spotify" }).click();
-  await expect(page.getByRole("heading", { name: "Added 25 items to Media" })).toBeVisible();
-  const second = await connection(page, "spotify");
-  expect(second.resourceUrls).toEqual(first.resourceUrls);
-  expect(second.demoResourceUrls).toEqual(first.demoResourceUrls);
-  expect(second.added).toBe(first.added);
+
   await page.goto("/connect");
-  const card = page
-    .locator("article")
-    .filter({ has: page.getByRole("heading", { name: "Spotify", exact: true }) });
-  await expect(card.getByText("Synced just now")).toBeVisible();
-  await expect(card.getByRole("link", { name: "Sync now — Spotify" })).toBeVisible();
+  const card = page.getByRole("article", { name: "Spotify", exact: true });
+  await expect(card.getByText("Synced just now with sample data")).toBeVisible();
+  await card
+    .getByRole("link", { name: /Spotify$/ })
+    .last()
+    .click();
+  await page.getByRole("button", { name: "Remove sample data" }).click();
+  await expect(page.getByText("Sample data removed.", { exact: true })).toBeFocused();
+  await accessible(page);
+  expect((await connection(page, "spotify")).demoResourceUrls).toEqual([]);
+
+  await add();
+  expect((await connection(page, "spotify")).demoResourceUrls).toEqual(first.demoResourceUrls);
 });
 
 test("Netflix accepts its CSV fixture, reports one malformed row and can retry an invalid export", async ({
   page,
 }) => {
   await page.goto("/connect/netflix");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Choose file", exact: true })).toBeVisible();
-  await page.getByText("How to export from Netflix", { exact: true }).click();
-  await expect(page.getByRole("link", { name: "Export your Netflix data" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Open Netflix/ })).toBeVisible();
   await accessible(page);
-  await page.getByLabel(/Export file/).setInputFiles({
+  await page.getByLabel(/Drop your Netflix file here/).setInputFiles({
     name: "NetflixViewingHistory.csv",
     mimeType: "text/csv",
     buffer: Buffer.from(
@@ -153,13 +147,12 @@ test("Netflix accepts its CSV fixture, reports one malformed row and can retry a
   });
   await expect(page.getByRole("heading", { name: "Added 2 items to Media" })).toBeVisible();
   await expect(
-    page.getByText("1 item couldn't be read and was skipped", { exact: true }),
+    page.getByText("1 item couldn't be read and was skipped.", { exact: true }),
   ).toBeVisible();
   await accessible(page);
-  await page.getByRole("button", { name: "Sync again" }).click();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByLabel(/Export file/).setInputFiles({
-    name: "empty.csv",
+  await page.getByRole("button", { name: "Add another file" }).click();
+  await page.getByLabel(/Drop your Netflix file here/).setInputFiles({
+    name: "NetflixViewingHistory (1).csv",
     mimeType: "text/csv",
     buffer: Buffer.from('Title,Date\n"unfinished'),
   });
@@ -172,8 +165,7 @@ test("Netflix accepts its CSV fixture, reports one malformed row and can retry a
 
 test("Calendar-only Takeout reports Calendar and links to its Home domain", async ({ page }) => {
   await page.goto("/connect/google-takeout");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByLabel(/Export file/).setInputFiles({
+  await page.getByLabel(/Drop your Google Takeout file here/).setInputFiles({
     name: "MyActivity.json",
     mimeType: "application/json",
     buffer: Buffer.from(
@@ -197,9 +189,9 @@ test("offline catalogue disables every action and the flow is replaced until rec
   await expect(page.getByRole("heading", { level: 1, name: "Connect services" })).toBeVisible();
   await context.setOffline(true);
   const actions = page.locator(".hm-connect-card-action button");
-  await expect(actions).toHaveCount(18);
+  expect(await actions.count()).toBeGreaterThan(18);
   for (const action of await actions.all()) await expect(action).toBeDisabled();
-  await expect(page.locator('[title="Reconnect to connect services"]')).toHaveCount(18);
+  await expect(page.getByLabel(/Drop a file you downloaded/)).toBeDisabled();
   await expect(
     page.getByText("You're offline. Reconnect to connect services.", { exact: true }),
   ).toBeVisible();
@@ -209,15 +201,16 @@ test("offline catalogue disables every action and the flow is replaced until rec
     page.getByText("You're offline. Reconnect to connect services.", { exact: true }),
   ).toHaveCount(0);
   await page.goto("/connect/spotify");
-  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+  const picker = page.getByLabel(/Drop your Spotify file here/);
+  await expect(picker).toBeEnabled();
   await context.setOffline(true);
   await expect(
     page.getByRole("heading", { name: "Connecting services needs a connection" }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
   await accessible(page);
   await context.setOffline(false);
-  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+  await expect(picker).toBeEnabled();
 });
 
 test("unknown connectors are not found", async ({ page }) => {
@@ -229,19 +222,18 @@ test("cancelling a pending file import preserves incomplete status across reload
   page,
 }) => {
   await page.goto("/connect/netflix");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.evaluate(() => {
     // A source that has not produced its first bytes makes cancellation
     // observable without timing sleeps or changing production session code.
     File.prototype.stream = () => new ReadableStream<Uint8Array<ArrayBuffer>>();
   });
-  await page.getByLabel(/Export file/).setInputFiles({
+  await page.getByLabel(/Drop your Netflix file here/).setInputFiles({
     name: "NetflixViewingHistory.csv",
     mimeType: "text/csv",
     buffer: Buffer.from("Title,Date\nExample,10/25/2026\n"),
   });
   await expect(page.getByRole("progressbar", { name: "Import progress" })).toBeVisible();
-  await expect(page.locator('ol [aria-current="step"]')).toHaveText(/Importing/);
+  await expect(page.getByRole("heading", { name: "Adding your data" })).toBeFocused();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Last sync incomplete" })).toBeVisible();
   expect((await connection(page, "netflix")).lastOutcome).toBe("incomplete");
@@ -252,28 +244,52 @@ test("cancelling a pending file import preserves incomplete status across reload
   await expect(page.getByText("Last sync incomplete", { exact: true })).toBeVisible();
 });
 
-for (const service of ["discord", "reddit", "dropbox"]) {
-  test(`${service} requires identity permission and explains why`, async ({ page }) => {
-    await page.goto(`/connect/${service}`);
-    const identity = page.getByRole("checkbox", { name: /Required to identify your account/ });
-    await expect(identity).toBeChecked();
-    await expect(identity).toBeDisabled();
-    for (const box of await page.getByRole("checkbox").all()) {
-      if (await box.isEnabled()) await box.uncheck();
-    }
-    await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
-    await accessible(page);
-  });
-}
-
-test("Discord completes in Socials and links to its Home domain", async ({ page }) => {
-  await page.goto("/connect/discord");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByRole("button", { name: "Continue with Discord" }).click();
+test("a service that isn't set up here says so, and its sample lands in Home", async ({ page }) => {
+  await page.goto("/connect");
+  await page.getByText(/^Not available here yet/).click();
+  await page.getByRole("link", { name: /Discord$/ }).click();
+  await expect(page.getByRole("heading", { name: "Not available here yet" })).toBeVisible();
+  await accessible(page);
+  await page.getByText("See an example with sample data").click();
+  await page.getByRole("button", { name: "Add sample data" }).click();
   await expect(page.getByRole("heading", { name: "Added 3 items to Socials" })).toBeVisible();
   await expect(page.getByRole("link", { name: "See in Socials" })).toHaveAttribute(
     "href",
     "/home/socials",
   );
   await accessible(page);
+});
+
+test("GitHub asks for an access key, refuses anything else and never keeps it", async ({
+  page,
+}) => {
+  const key = `github_pat_${"a1B2".repeat(10)}`;
+  const sent: string[] = [];
+  await page.route("https://api.github.com/**", (route) => {
+    sent.push(route.request().headers().authorization ?? "");
+    return route.fulfill({
+      status: 401,
+      headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      json: { message: "Bad credentials" },
+    });
+  });
+  await page.goto("/connect/github");
+  await accessible(page);
+  const field = page.getByLabel("Access key");
+  await field.fill("not a key");
+  await field.press("Enter");
+  await expect(page.getByText(/That isn't a GitHub access key/)).toBeVisible();
+  await expect(field).toBeFocused();
+  expect(sent).toEqual([]);
+  await field.fill(key);
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "GitHub sync didn't finish" })).toBeFocused();
+  await expect(page.locator(".hm-connect-result")).toContainText("GitHub didn't accept");
+  await accessible(page);
+  expect(sent.length).toBeGreaterThan(0);
+  expect(
+    await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }])),
+  ).not.toContain(key);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(field).toHaveValue("");
 });

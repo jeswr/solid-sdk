@@ -132,11 +132,11 @@ export function ConnectedAssistants({
               <h3>{connectionName(record)}</h3>
               {!cimd && record.title && <small>Name given by the app</small>}
               <dl>
-                <dt>Client ID</dt>
+                <dt>App ID</dt>
                 <dd>{record.client}</dd>
                 {record.redirectOrigin && (
                   <>
-                    <dt>Redirect origin</dt>
+                    <dt>Returns to</dt>
                     <dd>{new URL(record.redirectOrigin).origin}</dd>
                   </>
                 )}
@@ -149,13 +149,13 @@ export function ConnectedAssistants({
                 <dt>Last used</dt>
                 <dd>{record.lastUsed ? formatDay(record.lastUsed) : "Not used yet"}</dd>
                 <dt>Access</dt>
-                <dd>{record.access === `${MCP}ReadOnly` ? "Read only" : "Read and write"}</dd>
+                <dd>{record.access === `${MCP}ReadOnly` ? "Read only" : "Read and change"}</dd>
                 <dt>Personal data</dt>
                 <dd>
                   {record.personalDataMode === `${MCP}OwnerPolicy`
-                    ? "Owner policy"
+                    ? "Follows your pod's rules"
                     : record.personalDataMode === `${MCP}Mandate`
-                      ? "Mandate"
+                      ? "Only what you agreed"
                       : "No personal data"}
                   {record.purposes?.length
                     ? ` · ${record.purposes.map((p) => dpvPurposeLabel(p) ?? "Other purpose").join(", ")}`
@@ -200,15 +200,13 @@ export function ConnectedAssistants({
       ) : (
         <>
           {!!current.result?.unreadable && (
-            <p role="status">{current.result.unreadable} connection records couldn't be read.</p>
+            <p role="status">{current.result.unreadable} connections couldn't be read.</p>
           )}
-          {current.result?.truncated && (
-            <p role="status">Showing the first 100 connection records.</p>
-          )}
+          {current.result?.truncated && <p role="status">Showing the first 100 connections.</p>}
           {!rows.length && (
             <EmptyState
               title="No connected assistants"
-              body="Assistants you connect with OAuth will appear here."
+              body="Assistants you connect will appear here."
             />
           )}
           {!!active.length && list(active, "Active assistants")}

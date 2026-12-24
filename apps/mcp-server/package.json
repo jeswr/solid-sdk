@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "test": "vitest run",
-    "test:e2e": "vitest run test/css.e2e.test.ts test/connectors.e2e.test.ts",
+    "test:e2e": "vitest run test/css.e2e.test.ts test/connectors.e2e.test.ts test/everyday.e2e.test.ts",
     "test:e2e:connectors": "vitest run test/connectors.e2e.test.ts",
     "start": "node dist/index.js"
   },
@@ -34,6 +34,18 @@
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12",
-    "@types/node": "^25.9.2"
+    "@types/node": "^25.9.2",
+    "@jeswr/ldp-container": "workspace:*",
+    "@jeswr/pod-access": "workspace:*",
+    "@jeswr/rdf-serialize": "workspace:*",
+    "@jeswr/solid-bookmark": "workspace:*",
+    "@jeswr/solid-docs": "workspace:*",
+    "@jeswr/solid-scheduling": "workspace:*",
+    "@jeswr/solid-task-model": "workspace:*",
+    "@jeswr/storage-client": "workspace:*",
+    "@jeswr/suite-groups": "workspace:*",
+    "@jeswr/suite-sdk": "workspace:*",
+    "@jeswr/suite-ui": "workspace:*",
+    "@jeswr/suite-vocab": "workspace:*"
   }
 }

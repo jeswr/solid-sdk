@@ -1,21 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
-import { NS } from "@jeswr/suite-vocab";
-import type { DatasetCore } from "@rdfjs/types";
-import { DatasetWrapper, LiteralAs, TermWrapper } from "@rdfjs/wrapper";
-import { DataFactory } from "n3";
 import {
   type CalendarDate,
   type CalendarEvent,
-  calendarIO,
   EventDoc,
   expandEvent,
   fromWallClock,
   type RecurrenceRule,
   readEvent,
   type StoredItem,
-} from "../lib/model";
+} from "@jeswr/solid-scheduling/events";
+import { NS } from "@jeswr/suite-vocab";
+import type { DatasetCore } from "@rdfjs/types";
+import { DatasetWrapper, LiteralAs, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
+import { calendarIO } from "../lib/model/io";
 import type { CalendarAccount, CalendarWarning } from "./repository";
 import { type CalendarInfo, calendarColour } from "./view";
 

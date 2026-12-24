@@ -20,8 +20,12 @@ LWS exact create-only operations fail closed because its names are hints.
 Routes: `/mcp`, `/healthz`, `/client-id.jsonld`, `/auth/{authorize,login,callback,consent,
 register,token,revoke,jwks}`, `/.well-known/oauth-authorization-server/auth`, and
 `/.well-known/oauth-protected-resource/mcp`. The authorize form collects a WebID/issuer;
-upstream Solid-OIDC login precedes explicit approval of the MCP client. Consent shows the exact
-redirect URI for this request and emphasizes its host. Dynamically registered names carry an
+upstream Solid-OIDC login precedes explicit approval of the MCP client. Consent (`src/consent.ts`)
+lists in plain words what the assistant will and won't be able to do, naming changes only when
+writes are on, and always shows the host it returns to; the exact redirect URI and other request
+values are under Technical details. An address that doesn't work on the sign-in form brings the form
+back with one plain message, whatever the cause, so the page can't be used to probe other servers;
+the attempt keeps its original deadline. Dynamically registered names carry an
 "unverified (self-declared)" label; metadata-document clients are identified by their client_id
 URL host, with their self-declared name shown separately. The shared `consentDisplay` helper
 escapes and isolates each untrusted value with `<bdi>`, strips Unicode control/format characters from names,
@@ -30,8 +34,8 @@ control/format characters in names. Vault-backed OAuth records check absolute ex
 and consumption even when a backing store ignores TTL hints. Registration accepts at most ten
 redirect URIs and expires after thirty days. Forms require the
 browser's HttpOnly SameSite cookie, same-origin POST and CSRF secret. Callback state and
-consent are consumed atomically. HTML escapes metadata, has no script or inline styles,
-and carries CSP, frame denial, nosniff, no-referrer and no-store headers.
+consent are consumed atomically. HTML escapes metadata, has no script and
+one fixed style sheet that the CSP permits by hash, and carries CSP, frame denial, nosniff, no-referrer and no-store headers.
 After login and approval POSTs, follow the native continuation link. This avoids
 cross-origin form redirects being blocked by `form-action 'self'`.
 
@@ -112,6 +116,10 @@ scripted native forms and CSS account controls complete consent. Every exposed t
 alias is called, with health policy denial expected. Separate owner-isolation/revocation
 and single-user scenarios run on the same CSS.
 
+`test/everyday.e2e.test.ts` passes data both ways between the everyday tools and the suite apps'
+own libraries, imported from `apps/suite/src` (the `@/` alias in `vitest.config.ts`). The packages
+those files need are devDependencies here so that Turbo builds them first.
+
 `test/connectors.e2e.test.ts` exercises remote connector protocol profiles, using the
 SDK's Streamable HTTP client for initialization, tool listing and calls:
 
@@ -138,9 +146,9 @@ SDK's Streamable HTTP client for initialization, tool listing and calls:
 The connector harness refuses non-local fetches. Generic tools currently expose `agent/`
 and its context document; the explicitly named `it.todo` tracks the agent/context wall in
 sst-5ax.38. These are deterministic local protocol simulations, not runs of vendor UIs.
-The existing `agent-daemon-container` CSS CI workflow also runs both MCP e2e files.
+The existing `agent-daemon-container` CSS CI workflow also runs all three MCP e2e files.
 
-Run both suites with `pnpm --filter @jeswr/app-mcp-server test:e2e`, or only connector
+Run the suites with `pnpm --filter @jeswr/app-mcp-server test:e2e`, or only connector
 acceptance with `pnpm --filter @jeswr/app-mcp-server test:e2e:connectors`.
 `pnpm run gate` runs the affected workspace gate. No publish or deploy is needed.
 

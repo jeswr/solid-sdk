@@ -10,7 +10,7 @@ import {
   RDF_MEDIA_TYPES,
   resourceTitle,
 } from "./content.js";
-import { PodOutput, withholdRegisteredContext } from "./output.js";
+import { PodOutput, withholdRegistered } from "./output.js";
 import { withPodReadLimits, withPodReadMode } from "./pod-operation.js";
 import { asPodPort, isFetchPodRead, type PodSource } from "./pod-port.js";
 
@@ -38,12 +38,13 @@ export async function fetchDocument(source: PodSource, id: string): Promise<Fetc
     // CSS convert non-RDF documents (Markdown) into empty Turtle.
     const readMethod = pod.read;
     const output = new PodOutput(pod);
+    await withholdRegistered(pod, [target], source);
     const read = await withPodReadMode(
       isFetchPodRead(readMethod) ? "fetch" : "fetch-complete",
       () => output.read(target, {}),
     );
     const finalUrl = requirePodScopedUrl({ podRoot: pod.root }, read.url ?? target);
-    await withholdRegisteredContext(pod, [target, finalUrl], source);
+    await withholdRegistered(pod, [target, finalUrl], source);
     const response = new Response(
       new ReadableStream<Uint8Array>({
         start(controller) {

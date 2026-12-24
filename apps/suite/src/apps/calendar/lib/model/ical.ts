@@ -1,17 +1,25 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // Calendar-only port of Pod Manager ical.ts: TEXT escaping, unfolding and UTF-8 folding.
-import { RRule } from "rrule";
-import { dateLine } from "../ics/dates";
-import { fromWallClock, wallClock } from "./recurrence";
-import type { CalendarDate, CalendarEvent, RecurrenceRule, Reminder, Weekday } from "./types";
+
+import type {
+  CalendarDate,
+  CalendarEvent,
+  RecurrenceRule,
+  Reminder,
+  Weekday,
+} from "@jeswr/solid-scheduling/events";
 import {
   asDate,
   durationMilliseconds,
+  fromWallClock,
   validateEvent,
   validateRule,
   validateTimeZone,
-} from "./validation";
+  wallClock,
+} from "@jeswr/solid-scheduling/events";
+import { RRule } from "rrule";
+import { dateLine } from "../ics/dates";
 
 function escapeText(value: string): string {
   return value

@@ -1,14 +1,101 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { IntegrationError } from "@jeswr/pod-connectors";
+// AUTHORED-BY Claude Opus 5.6
+import {
+  IntegrationError,
+  IntegrationSyncError,
+  type ReplacementLoss,
+} from "@jeswr/pod-connectors";
+
+/** Refusals by Money and Bookmarks to save where other people could read, written for people. */
+const PRIVACY_REFUSALS: readonly string[] = ["PrivateContainerError", "BookmarkPrivacyError"];
 export function connectorErrorCopy(error: unknown, service: string): string {
+  if (error instanceof Error && PRIVACY_REFUSALS.includes(error.name)) return error.message;
+  // Only the service's own answers carry a status; a pod's refusal never does.
+  if (error instanceof IntegrationSyncError && error.status === 401)
+    return `${service} didn't accept the sign-in or access key. It may be incomplete, or it may have ended. Try again with a new one.`;
   if (
     error instanceof IntegrationError &&
     !/(?:https?:|urn:|[/\\]|RDF|container|Type Index)/i.test(error.message)
   )
     return error.message;
   return `Couldn't import your ${service} data. Please try again.`;
+}
+/** Adapters report limits as codes or as sentences; people only ever see sentences. */
+export function warningCopy(warning: string): string {
+  if (warning === "row-cap")
+    return "This file has more than we can add in one go, so it was left out. Export a shorter period.";
+  return warning.includes(" ") ? warning : "Some of this file was too large to add.";
+}
+export function sizeCopy(bytes: number): string {
+  if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value < 10 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)} ${units[unit]}`;
+}
+/** Names in a sentence: "Health", "Health and Mobility", "Health, Mobility and Finance". */
+export function listCopy(names: readonly string[]): string {
+  return names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+const lossDay = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+/** The question before stored items are replaced. It names what would go, and how much. */
+export function replacementCopy(loss: ReplacementLoss, service: string) {
+  if (loss.sample) return sampleCopy(loss, service);
+  const one = loss.items === 1;
+  const items = `${loss.items.toLocaleString("en-GB")} ${one ? "item" : "items"}`;
+  const rest = loss.items - loss.names.length;
+  const names = [
+    ...loss.names.map((name) => `“${name}”`),
+    ...(rest > 0 ? [`${rest.toLocaleString("en-GB")} more`] : []),
+  ];
+  const [from, to] = [loss.from, loss.to].map((date) => date && lossDay.format(date));
+  return {
+    heading: `Keep what you already have from ${service}?`,
+    details: [
+      `Your pod has ${items} from ${service} that ${one ? "isn't" : "aren't"} in what you're adding now${
+        loss.names.length ? `: ${listCopy(names)}` : ""
+      }.`,
+      ...(from && to
+        ? [
+            from === to
+              ? `${one ? "It is" : "They are"} from ${from}.`
+              : `${one ? "It has" : "They have"} dates from ${from} to ${to}.`,
+          ]
+        : []),
+      `If you remove ${one ? "it, you can't get it" : "them, you can't get them"} back here.`,
+    ],
+    keep: one ? "Keep it" : "Keep them",
+    remove: `Remove ${items}`,
+  };
+}
+/** Examples that somebody may have edited, before the person's own data arrives beside them. */
+function sampleCopy({ names }: ReplacementLoss, service: string) {
+  const examples = names.map((name) => `“${name}”`);
+  return {
+    heading: "Remove the invented examples first?",
+    details: [
+      `Your pod has sample data for ${service} in it${
+        examples.length ? `, such as ${listCopy(examples)}` : ""
+      }. None of it is about you.`,
+      "If you changed any of the examples, your changes go with them.",
+      "If you keep them, they will be mixed in with your own data. You can still remove them afterwards.",
+    ],
+    keep: "Keep the examples",
+    remove: "Remove the examples",
+  };
 }
 export function addedCopy(count: number, domain: string): string {
   return `Added ${count} ${count === 1 ? "item" : "items"} to ${domain}`;

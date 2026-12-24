@@ -4,6 +4,7 @@
 // these are the tests that say an app works for a person with their own pod.
 
 import type { Page } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
 import { markKnownGap } from "./known-gaps";
 import { expect, settled, sheetCsv, test } from "./people";
 
@@ -161,6 +162,77 @@ test("Calendar keeps an event", async ({ page }) => {
   await expect(main(page).getByText("Plant sale").first()).toBeVisible();
   await reload(page);
   await expect(main(page).getByText("Plant sale").first()).toBeVisible();
+});
+
+// The server describes its storage above each pod, and the check for a private folder used to
+// refuse to read that, so nothing at all could be imported here.
+test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ page }) => {
+  const calendar = [
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT",
+    "UID:barn-dance",
+    "SUMMARY:Barn dance",
+    "DTSTART:20270115T190000Z",
+    "DTEND:20270115T210000Z",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+  await page.goto("/connect/google-takeout");
+  await page.getByLabel(/Drop your .*file here/).setInputFiles({
+    name: "takeout.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(zipSync({ "Takeout/Calendar/Village hall.ics": strToU8(calendar) })),
+  });
+  // Several documents, each checked to be private before and after its write.
+  await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible({
+    timeout: 45_000,
+  });
+  await reload(page, "/calendar/month?d=2027-01-01");
+  await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  await main(page)
+    .getByRole("button", { name: /^Barn dance,/ })
+    .first()
+    .click();
+  await expect(page.getByText(/^Imported from Google\./)).toBeVisible();
+});
+
+const dropped = async (page: Page, name: string, text: string) => {
+  await page.goto("/connect");
+  await page
+    .getByLabel(/Drop a file you downloaded from another service/)
+    .setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await button(page, "Add to my pod").click();
+};
+
+test("Connect adds a bank statement to Money, once", async ({ page }) => {
+  // Money opens an account on this month.
+  const today = new Date().toLocaleDateString("en-GB");
+  const statement = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency
+tx-1,${today},12:00:00,Card payment,Seed merchant,,Shopping,-5.25,GBP,-5.25,GBP
+`;
+  await dropped(page, "statement.csv", statement);
+  await button(page, "Add 1 transaction").click();
+  await expect(page.getByRole("heading", { name: "Added 1 item to Money" })).toBeVisible();
+  await reload(page, "/money/accounts");
+  await main(page).getByRole("link", { name: /Monzo/ }).first().click();
+  await expect(main(page).getByText("Seed merchant").first()).toBeVisible();
+  await dropped(page, "statement.csv", statement);
+  await button(page, "Add 1 transaction").click();
+  await expect(
+    page.getByRole("heading", { name: "You already have everything in this file" }),
+  ).toBeVisible();
+});
+
+test("Connect turns saved links into bookmarks", async ({ page }) => {
+  await dropped(
+    page,
+    "pocket.csv",
+    "title,url,time_added,tags,status\nGrowing leeks,https://example.org/leeks,1767225600,,unread\n",
+  );
+  await expect(page.getByRole("heading", { name: "Added 1 item to Bookmarks" })).toBeVisible();
+  await reload(page, "/bookmarks");
+  await expect(main(page).getByText("Growing leeks").first()).toBeVisible();
 });
 
 test("Contacts keeps a contact", async ({ page }) => {
