@@ -44,3 +44,43 @@ test("Undo brings a merged category back with its transactions and its budget", 
   await expect(assigned).not.toHaveValue("0.00");
   await expect(page.getByText(/^Removed category/)).toHaveCount(0);
 });
+
+test("Overview compares with last month only when Money has records of all of it", async ({
+  page,
+}) => {
+  await openMoney(page, "/money");
+  const spent = page.getByRole("region", { name: "Spent in November", exact: true });
+  await expect(spent).toContainText(/(more|less) than this point in October/);
+  // As for someone whose first statement starts in October: nothing is known from before it.
+  await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing demo fixture hook");
+    const months = new URL("money/transactions/", pod.root).href;
+    for (const [url] of pod.snapshot().resources) {
+      if (!url.startsWith(months) || !url.endsWith(".ttl") || url.endsWith("2026-11.ttl")) continue;
+      const etag = (await pod.fetch(url)).headers.get("etag") ?? "";
+      const gone = await pod.fetch(url, { method: "DELETE", headers: { "if-match": etag } });
+      if (!gone.ok) throw new Error(`Can't delete fixture: ${url}`);
+    }
+  });
+  await page.reload();
+  await expect(spent).toContainText("Nothing recorded in October to compare with yet.");
+  await page
+    .getByRole("button", { name: "Add transaction", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const add = page.getByRole("dialog", { name: "Add transaction", exact: true });
+  await add.getByLabel("Amount (GBP)", { exact: true }).fill("20");
+  await add.getByRole("combobox", { name: "Paid to", exact: true }).fill("Corner Shop");
+  await add.getByLabel("Date", { exact: true }).fill("2026-10-12");
+  await add.getByRole("button", { name: "Add transaction", exact: true }).click();
+  await expect(add).toBeHidden();
+  await expect(spent).toContainText(
+    "Money's records start on 12 Oct 2026, partway through the same days last month.",
+  );
+  await expect(spent).not.toContainText("this point in October");
+  await expect(page.getByRole("region", { name: "Where it went", exact: true })).not.toContainText(
+    "this point in October",
+  );
+});

@@ -688,6 +688,44 @@ it("doesn't say on Overview that nothing was spent before its records start", as
   expect(went.textContent).not.toContain("None by");
 });
 
+it.each([
+  [
+    "2026-11-12",
+    `Money's records start on ${dateText("2026-11-12")}, partway through the same days last month.`,
+  ],
+  [
+    "2026-11-27",
+    `Money has no records from the same days last month. They start on ${dateText("2026-11-27")}.`,
+  ],
+  ["2026-12-02", "Nothing recorded in November to compare with yet."],
+] as const)("compares no spending with a November that starts on %s", async (first, says) => {
+  // It used to say "£20.00 more than this point in November".
+  await open(() => <OverviewScreen />, {
+    paid: [
+      ["Shop", "-30", first, "Food"],
+      ["Shop", "-50", "2026-12-03", "Food"],
+    ],
+  });
+  const spent = screen.getByRole("region", { name: "Spent in December" });
+  expect(spent.textContent).toContain(says);
+  expect(spent.textContent).not.toContain("this point");
+  // The chart has no line for it either, and the categories below say as little.
+  expect(spent.querySelector(".mon-line-before")).toBeNull();
+  expect(screen.getByRole("region", { name: "Where it went" }).textContent).not.toContain("point");
+});
+
+it("compares with last month on Overview once all of it is recorded", async () => {
+  await open(() => <OverviewScreen />, {
+    paid: [
+      ["Shop", "-30", "2026-11-05", "Food"],
+      ["Shop", "-50", "2026-12-03", "Food"],
+    ],
+  });
+  const text = (name: string) => screen.getByRole("region", { name }).textContent;
+  expect(text("Spent in December")).toContain("£20.00 more than this point in November");
+  expect(text("Where it went")).toContain("£20.00 more than this point in November");
+});
+
 it("adds up what bills will cost at the price it says they went up to", async () => {
   await open(() => <RecurringScreen />, {
     paid: ["06", "07", "08", "09", "10", "11", "12"].map(
