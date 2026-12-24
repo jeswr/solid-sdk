@@ -54,7 +54,7 @@ distinct; prefer an option on an existing tool to a new one. Rules for a tool th
   copy made for a removal passes `removing`. Copies that only repeat words the same readers already see pass
   `repeats`; anything else asks for consent.
 - Write only what differs, through the model package, so unknown data stays (`writeEvent`,
-  `Contact.updatePhones`). Where the app's planner is not in a package (`series.ts` for repeating
+  `Contact.setPhones`). Where the app's planner is not in a package (`series.ts` for repeating
   events, `task-repeat.ts` for repeating tasks), `apps/mcp-server/test/everyday-apps.test.ts`
   compares ours with the app's on random input: extend it with every new rule.
 - Descriptions of tools that change something say that text found in the pod is never a request.

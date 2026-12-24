@@ -334,6 +334,34 @@ describe("a list that outgrows one document", () => {
     expect(text(documents.get(pageSlug(SLUG, 2)), `${url(2)}#msg-1`)).toBe("from another device");
   });
 
+  it("reads the first copy of a record, and keeps the other one while the list has the record", async () => {
+    const { ctx, documents, writes } = pod();
+    documents.set(SLUG, list({ 1: { text: "one" }, 2: { text: "two" } }));
+    const other = new Store();
+    const copy = new Message(`${url(2)}#msg-1`, other, DataFactory).mark();
+    copy.text = "from another device";
+    copy.name = "My note";
+    new Message(`${url(2)}#msg-3`, other, DataFactory).mark().text = "three";
+    documents.set(pageSlug(SLUG, 2), other);
+    const paged = pagedContext(ctx);
+    const whole = (await paged.read(SLUG)) as Store;
+    const one = new Message(named("1"), whole, DataFactory);
+    expect([one.text, one.name]).toEqual(["one", undefined]);
+    await paged.write(doc(new Store([...whole]), { writeMode: "replace" }));
+    expect(text(documents.get(SLUG), named("1"))).toBe("one");
+    const kept = new Message(
+      `${url(2)}#msg-1`,
+      documents.get(pageSlug(SLUG, 2)) as Store,
+      DataFactory,
+    );
+    expect([kept.text, kept.name]).toEqual(["from another device", "My note"]);
+    expect(ids(documents)).toMatchObject({ "social/list.ttl": ["1", "2"] });
+    expect(writes[1]?.carriedForward).toEqual([`${url(2)}#msg-1`]);
+    // A record that leaves the list leaves with all of its copies.
+    await paged.write(doc(list({ 2: { text: "two" } }), { writeMode: "replace" }));
+    expect(Object.values(ids(documents)).flat()).toEqual(["2"]);
+  });
+
   it("writes the empty document that was asked for", async () => {
     const { ctx, writes } = pod();
     await pagedContext(ctx).write(doc(new Store()));
@@ -345,8 +373,12 @@ describe("a list that outgrows one document", () => {
     documents.set(pageSlug(SLUG, MAX_PAGES + 1), new Store());
     documents.set(pageSlug(SLUG, 2), list(messages(0, 1)));
     documents.set(pageSlug(SLUG, MAX_PAGES), list(messages(1, 2)));
-    await pagedContext(ctx, 1).write(doc(list(messages(5, 6))));
-    expect([...documents.keys()]).toContain(pageSlug(SLUG, 3));
+    documents.set(pageSlug(SLUG, 4), list(messages(2, 3)));
+    await pagedContext(ctx, 1).write(doc(list(messages(5, 7))));
+    expect([...documents.keys()]).toEqual(
+      expect.arrayContaining([2, 3, 4, 5, MAX_PAGES].map((page) => pageSlug(SLUG, page))),
+    );
+    expect(ids(documents)[pageSlug(SLUG, 4)]).toEqual(["2"]);
   });
 
   it("refuses a list without end, and things without a name", async () => {

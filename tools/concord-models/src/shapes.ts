@@ -8,6 +8,8 @@
  */
 import type { NamedNode, Quad, Quad_Object, Quad_Subject, Term } from "@rdfjs/types";
 import { DataFactory, Parser, Store, Writer } from "n3";
+import { fieldRules } from "./rules.ts";
+import { conjoin } from "./split.ts";
 
 const SH = "http://www.w3.org/ns/shacl#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
@@ -94,6 +96,7 @@ const KEPT = new Set([
   "class",
   "node",
   "severity",
+  "message",
 ]);
 
 /**
@@ -166,6 +169,15 @@ export function toCodegenShapes(
   }
 
   const read = new Set<string>();
+  const unchecked: string[] = [];
+  const rules = fieldRules(store, writer, (cls, path, where) => {
+    const field = fieldOf(bindings[cls]?.[path], `${path} on ${cls}`);
+    if (field.also)
+      throw new Error(
+        `${where} is about ${path}, which has older addresses ("also"). A rule reads one address, so data that uses an older one would escape it`,
+      );
+    return field;
+  });
   const property = (shape: Term, targetClass: string) => {
     read.add(shape.value);
     const path = one(shape, "path");
@@ -199,7 +211,9 @@ export function toCodegenShapes(
       }
       if (rule === "class" && (field.separate || field.nested === true)) continue;
       if (rule === "codeIdentifier" || rule === "name" || rule === "description") continue;
-      if (rule === "or") {
+      if (rule === "or" && isLinkOrText(lists[object.value] ?? [])) {
+        say("or", linkOrText(lists[object.value] ?? [], field, where));
+      } else if (rule === "or") {
         const types = (lists[object.value] ?? []).map((alternative) => {
           const [only, ...rest] = of(alternative);
           const type = only && local(only.predicate) === "datatype" ? only.object.value : "";
@@ -215,6 +229,12 @@ export function toCodegenShapes(
         say("datatype", namedNode(XSD + (whole ? "integer" : base)));
       } else if (rule === "nodeKind") {
         // Apps link to things by address; a blank node has none to store or follow.
+        // "A link with an address, or text": the choice beside it says so for its link already.
+        if (
+          object.value === `${SH}IRIOrLiteral` &&
+          isLinkOrText(lists[one(shape, "or")?.value ?? ""] ?? [])
+        )
+          continue;
         if (object.value !== `${SH}IRI` && object.value !== `${SH}BlankNodeOrIRI`)
           throw new Error(`${where} has a node kind that is not a link: ${object.value}`);
         say("nodeKind", namedNode(`${SH}IRI`));
@@ -252,7 +272,7 @@ export function toCodegenShapes(
     }
     if (out.filter((q) => q.predicate.value === `${SH}datatype`).length > 1)
       throw new Error(`${where} asks for a datatype twice`);
-    if (field.separate && !one(shape, "class"))
+    if (field.separate && !one(shape, "class") && !one(shape, "or"))
       throw new Error(`${where} is bound as separate but has no class`);
     // Concord gives a link to a class no node kind, as the class says enough there.
     if (one(shape, "class") && !one(shape, "nodeKind")) say("nodeKind", namedNode(`${SH}IRI`));
@@ -273,7 +293,11 @@ export function toCodegenShapes(
       if (one(shape, "severity")) throw new Error(`${where} already has a severity`);
       say("severity", namedNode(SH + SEVERITY[field.severity]));
     }
-    if (field.links) {
+    // A link-or-text property keeps the pattern of its links on their alternative.
+    const either = out.some((q) => q.predicate.value === `${SH}or`);
+    if (either && (field.nested || field.alsoValues || one(shape, "pattern")))
+      throw new Error(`${where} takes a link or text, which can't be nested or have a pattern`);
+    if (field.links && !either) {
       if (!out.some((q) => q.predicate.value === `${SH}nodeKind`))
         throw new Error(`${where} is bound as a link but its shape doesn't ask for one`);
       if (out.some((q) => q.predicate.value === `${SH}pattern`))
@@ -283,13 +307,58 @@ export function toCodegenShapes(
     return { path: path.value, node: writer.blank(out) };
   };
 
-  const shapes = store
+  const kindOf = (alternative: Term): "link" | "text" | undefined => {
+    const [only] = of(alternative);
+    const rule = only && local(only.predicate);
+    if (rule === "class" || only?.object.value === `${SH}BlankNodeOrIRI`) return "link";
+    if (rule === "nodeKind" && only?.object.value === `${SH}IRI`) return "link";
+    return rule === "datatype" || rule === "nodeKind" ? "text" : undefined;
+  };
+  const isLinkOrText = (list: Term[]) =>
+    ["link", "text"].every((kind) => list.some((one) => kindOf(one) === kind));
+  /** Concord names every class and datatype a value may have; an app reads an address or a string. */
+  const linkOrText = (list: Term[], field: Partial<FieldBinding>, where: string): Quad_Object => {
+    const types = new Set<string>();
+    for (const alternative of list) {
+      const [only, ...rest] = of(alternative);
+      if (!only || rest.length || !kindOf(alternative))
+        throw new Error(`${where} takes a link or text, with a rule the code generator can't take`);
+      if (local(only.predicate) === "class" && !field.separate)
+        throw new Error(
+          `${where} may link to ${only.object.value}. Bind it with "separate": true, as the class of a link that may also be text isn't checked`,
+        );
+      if (kindOf(alternative) === "text") types.add(only.object.value);
+    }
+    if (![...types].every((t) => t.startsWith(XSD) && isDerivedFrom(t.slice(XSD.length), "string")))
+      throw new Error(
+        `${where} takes a link or ${[...types].join(" or ")}; only xsd:string can be read`,
+      );
+    if (!types.has(`${XSD}string`)) throw new Error(`${where} takes a link or a kind of string`);
+    const link: { predicate: NamedNode; object: Quad_Object }[] = [
+      { predicate: namedNode(`${SH}nodeKind`), object: namedNode(`${SH}IRI`) },
+    ];
+    if (field.links)
+      link.push({
+        predicate: namedNode(`${SH}pattern`),
+        object: literal("^https?://"),
+      });
+    const text = [{ predicate: namedNode(`${SH}datatype`), object: namedNode(`${XSD}string`) }];
+    return writer.list([
+      writer.blank(link) as Quad_Object,
+      writer.blank(text) as Quad_Object,
+    ]) as unknown as Quad_Object;
+  };
+
+  const all = store
     .getSubjects(namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`), null)
     .map((shape) => {
       const target = one(shape, "targetClass");
       if (target?.termType !== "NamedNode") throw new Error(`${shape.value} has no target class`);
       return { shape: shape as Quad_Subject, target };
     });
+  // A rule about several properties has a node shape of its own, beside the one of its class.
+  const between = all.filter(({ shape }) => rules.isRuleShape(shape));
+  const shapes = all.filter(({ shape }) => !rules.isRuleShape(shape));
   if (!shapes.length) throw new Error("The release has no shapes");
   // Concord makes no shape for a class without rules, but the generator can't read one without.
   for (const [type, fields] of Object.entries(bindings)) {
@@ -307,9 +376,14 @@ export function toCodegenShapes(
   for (const { shape, target } of shapes) {
     read.add(shape.value);
     const properties = [];
+    const written: Quad_Object[] = [];
+    const described: Term[] = [];
     for (const { predicate, object } of of(shape)) {
       const rule = local(predicate);
-      if (rule === "property") properties.push(property(object, target.value));
+      if (rule === "property" && rules.isRuleProperty(object)) {
+        read.add(object.value);
+        written.push(rules.property(object, target.value));
+      } else if (rule === "property") described.push(object);
       else if (
         !(predicate.value === RDF_TYPE && object.value === `${SH}NodeShape`) &&
         !["targetClass", "name", "description", "codeIdentifier"].includes(rule ?? "")
@@ -317,6 +391,16 @@ export function toCodegenShapes(
         throw new Error(
           `The shape of ${target.value} uses ${predicate.value}, which the code generator can't take`,
         );
+    }
+    for (const one of conjoin(store, described, lists)) {
+      for (const part of one.from) read.add(part.value);
+      for (const advice of one.advice) {
+        read.add(advice.value);
+        unchecked.push(
+          `${store.getObjects(advice, namedNode(`${SH}path`), null)[0]?.value} on ${target.value}`,
+        );
+      }
+      properties.push(property(one.shape, target.value));
     }
     properties.sort((a, b) => (a.path < b.path ? -1 : 1));
     writer.addQuad(shape, namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`));
@@ -326,6 +410,16 @@ export function toCodegenShapes(
     unused.delete(target.value);
     for (const { node } of properties)
       writer.addQuad(shape, namedNode(`${SH}property`), node as Quad_Object);
+    for (const node of written) writer.addQuad(shape, namedNode(`${SH}property`), node);
+  }
+  between.sort((a, b) => (a.shape.value < b.shape.value ? -1 : 1));
+  for (const { shape, target } of between) {
+    for (const node of rules.termsOf(shape)) read.add(node);
+    writer.addQuad(shape, namedNode(RDF_TYPE), namedNode(`${SH}NodeShape`));
+    for (const type of [target.value, ...(olderTypes[target.value] ?? [])])
+      writer.addQuad(shape, namedNode(`${SH}targetClass`), namedNode(type));
+    for (const { predicate, object } of rules.node(shape, target.value))
+      writer.addQuad(shape, predicate, object);
   }
   for (const name of ["targetClass", "property", "path"])
     for (const subject of store.getSubjects(namedNode(SH + name), null, null))
@@ -339,5 +433,10 @@ export function toCodegenShapes(
     if (error) throw error;
     out = result;
   });
-  return `${header}${out}`;
+  // Advice never refuses a value a must allows, so nothing would act on it. Say so where it is seen.
+  const notes = [...new Set(unchecked)].sort();
+  const said = notes.length
+    ? `# Advice beside a must about the same property is not here: ${notes.join("; ")}.\n`
+    : "";
+  return `${header}${said}${out}`;
 }
