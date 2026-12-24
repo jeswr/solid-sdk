@@ -26,7 +26,6 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -54,6 +53,7 @@ import {
   WorkbookNotFoundError,
 } from "../lib/contract";
 import { fileDelimiter, importTitle } from "../lib/csv/import";
+import { downloadAsExcel, saveFile } from "../lib/download";
 import { loadEngine } from "../lib/engine";
 import { nameButtons } from "../lib/engine/names";
 import { rememberWorkbook } from "../lib/opened-shared";
@@ -612,17 +612,9 @@ export function SheetEditor({ container }: { container: string }) {
   }, [conflicted, service, container]);
   const restoredElsewhere =
     storedId !== undefined && mountedId.current !== undefined && storedId !== mountedId.current;
-  const saveFile = (name: string, parts: BlobPart[], type: string) => {
-    const url = downloadBlobUrl(new Blob(parts, { type }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name.replace(/[\\/]/g, "-");
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
   const download = () => {
     if (!engine.current) return;
-    saveFile(
+    void saveFile(
       `${title} - ${engine.current.activeSheet().name}.csv`,
       [engine.current.exportCsv(undefined, { escapeFormulas: true })],
       "text/csv;charset=utf-8",
@@ -643,18 +635,12 @@ export function SheetEditor({ container }: { container: string }) {
           csv: current.exportCsv(id, { escapeFormulas: true }),
         })),
       );
-      saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
+      await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
-      const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.snapshot());
-      saveFile(
-        `${title}.xlsx`,
-        [new Uint8Array(data)],
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
+      await downloadAsExcel(title, engine.current.snapshot());
     });
   const importExcel = async (file: File) => {
     setBusy(true);

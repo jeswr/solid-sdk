@@ -1,0 +1,119 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.sht-start {
+  margin-bottom: var(--space-6);
+}
+.sht-start h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.sht-start ul {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 11rem));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sht-start :is(a, button) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--foreground);
+  font: 500 var(--text-sm) / 1.3 var(--font-ui);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.sht-start :is(a, button):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.sht-start button[aria-disabled="true"] {
+  cursor: default;
+}
+.sht-start button[aria-disabled="true"]:not([aria-busy]) .sht-start-picture {
+  opacity: 0.6;
+}
+.sht-start-picture {
+  display: grid;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.sht-start-picture[data-blank] {
+  place-items: center;
+  color: var(--app-sheets);
+}
+.sht-start :is(a, button:not([aria-disabled="true"])):hover .sht-start-picture,
+.sht-start button[aria-busy] .sht-start-picture {
+  border-color: var(--app-sheets);
+  box-shadow: 0 0 0 1px var(--app-sheets);
+}
+.sht-start-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 0 0 10px;
+  color: var(--foreground-muted);
+  font-size: 8px;
+  font-weight: 400;
+  line-height: 14px;
+}
+.sht-start-sheet b {
+  margin-bottom: 4px;
+  color: var(--foreground);
+  font-size: 11px;
+}
+.sht-start-sheet > span {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  border-top: 1px solid var(--border);
+}
+.sht-start-sheet > [data-head] {
+  background: var(--app-sheets-soft);
+  color: var(--app-sheets);
+  font-weight: 600;
+}
+.sht-start-sheet i {
+  overflow: hidden;
+  padding-inline: 3px;
+  border-inline-start: 1px solid var(--border);
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-start button[aria-busy] .sht-start-sheet {
+  animation: sht-start-making 1s ease-in-out infinite alternate;
+}
+@keyframes sht-start-making {
+  to {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sht-start button[aria-busy] .sht-start-sheet {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+@media (max-width: 1100px) {
+  /* One row to swipe through, so the person's own spreadsheets stay in view. */
+  .sht-start ul {
+    grid-template-columns: none;
+    grid-auto-columns: 8.5rem;
+    grid-auto-flow: column;
+    margin-inline: calc(var(--space-4) * -1);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 4px var(--space-4);
+    scroll-padding-inline: var(--space-4);
+    scrollbar-width: thin;
+  }
+}

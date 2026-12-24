@@ -9,9 +9,14 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { SheetsList } from "../src/apps/sheets/components/sheets-list";
 import type { WorkbookSummary } from "../src/apps/sheets/lib/contract";
+import { shownList } from "../src/apps/sheets/lib/shown-list";
 
 const state = vi.hoisted(() => ({
+  webId: undefined as string | undefined,
   list: vi.fn(),
+  open: vi.fn(),
+  copy: vi.fn(),
+  rename: vi.fn(),
   trash: vi.fn(),
   offline: false,
   push: vi.fn(),
@@ -31,6 +36,17 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 vi.mock("../src/apps/sheets/state/service", () => ({
   useWorkbookService: () => state,
 }));
+const downloads = vi.hoisted(() => ({ downloadAsExcel: vi.fn(), saveFile: vi.fn() }));
+vi.mock("../src/apps/sheets/lib/download", () => downloads);
+const loadEngine = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../src/apps/sheets/lib/engine", () => ({ loadEngine }));
+const session = vi.hoisted(() => ({ webId: "https://alice.demo.pod/profile/card#me" }));
+vi.mock("@/lib/session/pod-session", async (original) => ({
+  ...(await original<typeof import("@/lib/session/pod-session")>()),
+  usePodSessionState: () => ({ status: "ready", session }),
+}));
+const createFromTemplate = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/templates/create", () => ({ createFromTemplate }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: state.push }),
 }));
@@ -65,7 +81,11 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
+let accounts = 0;
 beforeEach(() => {
+  // Each test starts as somebody whose list was never shown.
+  state.webId = `https://alice.demo.pod/${accounts++}#me`;
+  for (const mock of [state.open, state.copy, state.rename, createFromTemplate]) mock.mockReset();
   state.offline = false;
   state.push.mockReset();
   state.trash.mockReset();
@@ -173,4 +193,88 @@ it("keeps the spreadsheet listed, and says so, when it could not be deleted", as
   );
   expect(notes).not.toHaveBeenCalled();
   expect(screen.getByRole("link", { name: /^Budget/ })).toBeTruthy();
+});
+
+it("copies and downloads from the list without leaving it", async () => {
+  const snapshot = { id: "book" };
+  state.open.mockResolvedValue({ snapshot });
+  state.copy.mockResolvedValue({ container: "https://alice.demo.pod/sheets/budget-copy/" });
+  render(<SheetsList />);
+  await choose("Download as Excel (.xlsx)");
+  await vi.waitFor(() =>
+    expect(downloads.downloadAsExcel).toHaveBeenCalledWith("Budget", snapshot),
+  );
+  await choose("Make a copy");
+  await vi.waitFor(() =>
+    expect(notes.success).toHaveBeenCalledWith("Made “Budget (copy)”", expect.anything()),
+  );
+  expect(state.copy).toHaveBeenCalledWith(row.container, "Budget (copy)");
+  await vi.waitFor(() => expect(state.list).toHaveBeenCalledTimes(2));
+  // It used to open the copy at once, which took the person away from the list.
+  expect(state.push).not.toHaveBeenCalled();
+  notes.success.mock.lastCall?.[1].action.onClick();
+  expect(state.push).toHaveBeenCalledWith(expect.stringContaining("budget-copy"));
+  state.open.mockRejectedValueOnce(new Error("Pod unavailable"));
+  await choose("Download as Excel (.xlsx)");
+  await vi.waitFor(() =>
+    expect(notes.error).toHaveBeenCalledWith("Couldn't download “Budget”. Try again."),
+  );
+  state.copy.mockRejectedValueOnce(new Error("Pod unavailable"));
+  await choose("Make a copy");
+  await vi.waitFor(() =>
+    expect(notes.error).toHaveBeenCalledWith("Couldn't copy “Budget”. Try again."),
+  );
+});
+
+it("shows the list at once when coming back to it, without what was deleted meanwhile", async () => {
+  const first = render(<SheetsList />);
+  await screen.findByRole("link", { name: /^Budget/ });
+  first.unmount();
+  state.list.mockReturnValue(new Promise(() => {}));
+  const second = render(<SheetsList />);
+  // It used to start from an empty frame each time.
+  expect(screen.getByRole("link", { name: /^Budget/ })).toBeTruthy();
+  second.unmount();
+  shownList.drop(row.container);
+  render(<SheetsList />);
+  expect(screen.queryByRole("link", { name: /^Budget/ })).toBeNull();
+});
+
+it("shows a new name before the list is read again", async () => {
+  state.open.mockResolvedValue({ version: "v1" });
+  render(<SheetsList />);
+  await choose("Rename");
+  fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), {
+    target: { value: "Household" },
+  });
+  state.list.mockReturnValue(new Promise(() => {}));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("link", { name: /^Household/ });
+  expect(state.rename).toHaveBeenCalledWith(row.container, "Household", "v1");
+});
+
+it("starts from a template, once, and says so when it can't", async () => {
+  state.list.mockResolvedValue([]);
+  render(<SheetsList />);
+  expect(screen.getByRole("link", { name: "Blank spreadsheet" }).getAttribute("href")).toBe(
+    "/sheets/new",
+  );
+  for (const name of ["To-do list", "Invoice", "Weekly schedule", "Project tracker"])
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+  const budget = screen.getByRole("button", { name: "Monthly budget" });
+  createFromTemplate.mockRejectedValueOnce(new Error("Pod unavailable"));
+  fireEvent.click(budget);
+  await vi.waitFor(() => expect(notes.error).toHaveBeenCalled());
+  createFromTemplate.mockResolvedValue("/sheets/s/new");
+  loadEngine.mockClear();
+  fireEvent.focus(budget);
+  expect(loadEngine).toHaveBeenCalled();
+  fireEvent.click(budget);
+  fireEvent.click(screen.getByRole("button", { name: "Invoice" }));
+  await vi.waitFor(() => expect(state.push).toHaveBeenCalledWith("/sheets/s/new"));
+  expect(createFromTemplate).toHaveBeenCalledTimes(2);
+  expect(createFromTemplate).toHaveBeenLastCalledWith(
+    session,
+    expect.objectContaining({ id: "sheets-budget" }),
+  );
 });
