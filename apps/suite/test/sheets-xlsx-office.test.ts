@@ -8,6 +8,7 @@ import { readXlsx, writeXlsx } from "../src/apps/sheets/lib/xlsx";
 import { drawingXml } from "../src/apps/sheets/lib/xlsx/charts";
 import { MAIN, REL } from "../src/apps/sheets/lib/xlsx/common";
 import { MAX_NAMES } from "../src/apps/sheets/lib/xlsx/extras";
+import { validationsXml } from "../src/apps/sheets/lib/xlsx/rules";
 import { isDatePattern } from "../src/apps/sheets/lib/xlsx/styles";
 import { resolveTables, type Table } from "../src/apps/sheets/lib/xlsx/table-refs";
 import "./drive-ui-dom";
@@ -625,7 +626,7 @@ describe("rules", () => {
       );
     const { book, leftOut } = open({
       "xl/worksheets/data.xml": sheetXml(
-        `<sheetData/>${scale("$A$1")}${scale("7")}${rule(
+        `<sheetData/>${scale("$A$1")}${scale("7")}${scale(" ")}${rule(
           'type="colorScale"',
           '<colorScale><cfvo type="percent" val="x"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale>',
         )}`,
@@ -639,7 +640,7 @@ describe("rules", () => {
       { type: "formula", value: "=$A$1" },
       { type: "num", value: 7 },
     ]);
-    expect(leftOut).toEqual(["Conditional formatting of a kind Sheets doesn't have (1)"]);
+    expect(leftOut).toEqual(["Conditional formatting of a kind Sheets doesn't have (2)"]);
     expect(partsOf(book as unknown as Snapshot)["xl/worksheets/sheet1.xml"]).toContain(
       '<cfvo type="formula" val="$A$1"/>',
     );
@@ -743,6 +744,17 @@ describe("rules", () => {
       // An unknown way to show an error is written as Excel's first.
       first,
     );
+  });
+
+  // Excel offered the choices of a list made here as ["Paid" and "Owed"].
+  it("writes the choices of a list as Excel reads them", () => {
+    const list = (formula1: string) =>
+      validationsXml([
+        { uid: "a", type: "list", formula1, formula2: "", ranges: [range(0, 0, 0, 0)] },
+      ] as never);
+    expect(list('["Paid","Owed"]')).toContain("<formula1>&quot;Paid,Owed&quot;</formula1>");
+    expect(list("Yes,No")).toContain("<formula1>&quot;Yes,No&quot;</formula1>");
+    expect(list("5")).toContain("<formula1>&quot;5&quot;</formula1>");
   });
 
   it("writes only checks that Excel can open", () => {

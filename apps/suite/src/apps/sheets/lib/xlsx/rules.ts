@@ -378,6 +378,17 @@ export function readValidations(doc: Document, context: RuleContext) {
   return { rules, skipped };
 }
 
+/** The choices of a list with commas between them, as Excel has them; the engine keeps JSON. */
+function choices(value: string): string {
+  try {
+    const list: unknown = JSON.parse(value);
+    if (Array.isArray(list)) return list.join(",");
+  } catch {
+    // Read from Excel, with its commas.
+  }
+  return value;
+}
+
 export function validationsXml(rules: readonly ISheetDataValidationRule[]): string {
   const written = rules.flatMap((rule) => {
     const type = rule.type === "listMultiple" ? "list" : rule.type;
@@ -386,7 +397,7 @@ export function validationsXml(rules: readonly ISheetDataValidationRule[]): stri
       const value = rule[name];
       if (value === undefined || value === "") return "";
       const inner =
-        type === "list" && !value.startsWith("=") ? quoted(value) : toExcelFormula(value);
+        type === "list" && !value.startsWith("=") ? quoted(choices(value)) : toExcelFormula(value);
       // Excel can't open a rule with more than 255 characters of written-out choices.
       return inner.length > 257 && type === "list" ? undefined : `<${name}>${xml(inner)}</${name}>`;
     };

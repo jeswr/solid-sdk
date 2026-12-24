@@ -1315,6 +1315,15 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
+  // With no value of its own a ticked box became 100, which its own rule then refused.
+  await engine.run?.("tickBoxes");
+  const [, given] = mock.commandService.executeCommand.mock.lastCall ?? [];
+  expect(Object.keys((given as { rule: object }).rule)).toEqual([
+    "type",
+    "operator",
+    "formula1",
+    "formula2",
+  ]);
   for (const [look, ...command] of [
     [{ size: 18 }, "sheet.command.set-range-fontsize", { value: 18 }],
     [{ text: "#c00000" }, "sheet.command.set-range-text-color", { value: "#c00000" }],

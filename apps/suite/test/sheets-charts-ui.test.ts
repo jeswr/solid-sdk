@@ -463,6 +463,9 @@ it("starts from the whole table around one cell, with its name and a look at the
     [...document.querySelectorAll("label")]
       .find((label) => label.textContent?.startsWith("Stack"))
       ?.querySelector("input") as HTMLInputElement;
+  await fill("Chart type", "bar");
+  expect(stack().closest("label")?.textContent).toContain("Stack the bars");
+  await fill("Chart type", "column");
   await click(stack());
   expect(stack().checked).toBe(true);
   await click(stack());

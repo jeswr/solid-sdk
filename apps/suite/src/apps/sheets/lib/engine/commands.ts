@@ -56,11 +56,25 @@ const COMMANDS = {
   newFormattingRule: ["sheet.operation.open.conditional.formatting.panel", { value: 3 }],
   // Univer ignores this one unless it is given an object, even an empty one.
   dataValidation: ["data-validation.operation.open-validation-panel", {}],
+  // What a rule leaves out comes from the engine's own first rule, a number of 100.
   dropDownList: [
     "data-validation.command.addRuleAndOpen",
-    { rule: { type: "list", formula1: `${FIRST_OPTION},Option 2`, formula2: "", renderMode: 2 } },
+    {
+      rule: {
+        type: "list",
+        operator: undefined,
+        formula1: `${FIRST_OPTION},Option 2`,
+        formula2: "",
+        renderMode: 2,
+      },
+    },
   ],
-  tickBoxes: ["data-validation.command.insert-quick-rule", { rule: { type: "checkbox" } }],
+  tickBoxes: [
+    "data-validation.command.insert-quick-rule",
+    {
+      rule: { type: "checkbox", operator: undefined, formula1: undefined, formula2: undefined },
+    },
+  ],
 } as const satisfies Record<string, readonly [string, object?]>;
 
 export type SheetAction = keyof typeof COMMANDS;
