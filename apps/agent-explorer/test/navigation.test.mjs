@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6 (risks, tour claims, browser checks)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { openSite } from "./browser-site.mjs";
 
 const site = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, site), "utf8");
@@ -313,6 +315,41 @@ test("navigation anchors exist in the bundled production views", async (t) => {
       }
     }
     assert.ok(anchored > 0);
+  });
+
+  await t.test("with every group open, the page stays put and headings skip no level", async (st) => {
+    const site = await openSite(dataDir);
+    if (site.skip) return st.skip(site.skip);
+    try {
+      const hashes = [...ax.views.map(({ id }) => id), "usecases?tab=struggles", "usecases?tab=coverage"];
+      for (const width of [1440, 390]) {
+        const page = await site.page("home", width);
+        for (const hash of hashes) {
+          await page.evaluate((h) => window.AX.go(`#/${h}`), hash);
+          const size = await page.evaluate(() => {
+            for (const group of document.querySelectorAll("details")) group.open = true;
+            const { scrollHeight, scrollWidth } = document.documentElement;
+            let level = 0;
+            const skips = [];
+            for (const heading of document.querySelectorAll("#view :is(h1, h2, h3, h4, h5, h6)")) {
+              if (!heading.checkVisibility() || heading.closest("nav")) continue;
+              const next = Number(heading.tagName[1]);
+              if (next > level + 1) skips.push(`h${level} to h${next}: ${heading.textContent}`);
+              level = next;
+            }
+            return { scrollHeight, scrollWidth, skips };
+          });
+          assert.deepEqual(
+            size,
+            { scrollHeight: 900, scrollWidth: width, skips: [] },
+            `${hash} at ${width}px`,
+          );
+        }
+        await page.close();
+      }
+    } finally {
+      await site.close();
+    }
   });
 
   await t.test("letter-suffixed clause IDs render lowercase anchors", () => {

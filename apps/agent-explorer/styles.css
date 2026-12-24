@@ -241,7 +241,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .evidence .local-evidence { font-weight: 700; color: var(--ink); }
 
 /* ---- Views ---- */
-.view { flex: 1; min-height: 0; overflow: auto; }
+/* Positioned, so that .sr-only text inside scrolls with the view and cannot stretch the page. */
+.view { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .page {
   max-width: 1180px; margin: 0 auto;
   padding-block: 28px 64px;
@@ -908,12 +909,12 @@ details.uc summary::-webkit-details-marker { display: none; }
 details.uc summary::before { content: '▸'; color: var(--ink-3); font-size: 12px; }
 details.uc[open] summary::before { content: '▾'; }
 details.uc summary:focus-visible { outline: 2px solid var(--accent); border-radius: var(--r); }
-.uc-title { font-weight: 650; font-size: 14.5px; flex: 1 1 260px; min-width: 0; }
+.uc .uc-title { font-weight: 650; font-size: 14.5px; letter-spacing: normal; line-height: inherit; margin: 0; flex: 1 1 260px; min-width: 0; }
 .uc-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fit-pill { padding: 1px 9px; font-size: 11.5px; }
 .uc-body { padding: 2px 18px 16px 34px; max-width: 86ch; }
 .uc-body p { margin: 8px 0; font-size: 14px; }
-.uc-body h4, .strain h4 { font-size: 11.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); margin: 16px 0 4px; }
+.uc-body h3, .strain h4 { font-size: 11.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); margin: 16px 0 4px; }
 .uc-body .outcome-list li { grid-template-columns: 150px 1fr; }
 .uc-body .outcome-list .pill { justify-self: start; }
 .uc-facts { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 8px 14px; margin: 16px 0 4px; font-size: 13px; }

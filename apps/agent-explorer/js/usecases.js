@@ -55,13 +55,13 @@
 
   function useCase(u, open) {
     var h = '<details class="uc" id="uc-' + esc(u.id) + '"' + (open ? ' open' : '') + '><summary>';
-    h += '<span class="uc-title">' + esc(u.title) + '</span>';
+    h += '<h2 class="uc-title">' + esc(u.title) + '</h2>';
     h += '<span class="uc-meta"><span class="chip quiet">' + esc(SECTOR[u.sector].name) + '</span><span class="chip quiet">' + esc(SETTING[u.setting].name) + '</span>' + fitTag(u) + runTag(u) + '</span>';
     h += '</summary><div class="uc-body">';
     h += '<p>' + esc(u.story) + '</p>';
     h += '<p><strong>What makes it hard.</strong> ' + esc(u.hard) + '</p>';
     if (u.fitNote) h += '<p><strong>' + esc(FIT[u.fit].name) + '.</strong> ' + esc(u.fitNote) + '</p>';
-    h += '<h4>What goes wrong, and what the agent does</h4><ul class="outcome-list">';
+    h += '<h3>What goes wrong, and what the agent does</h3><ul class="outcome-list">';
     u.branches.forEach(function (b) {
       var o = OUT[b.outcome];
       h += '<li><span class="pill v-' + o[1] + '">' + esc(o[0]) + '</span><span>' + esc(b.what) + '</span><span class="t"><code>' + esc(b.reason) + '</code></span></li>';
@@ -97,7 +97,7 @@
     var t = traceFor(u);
     var runs = (u.runs || []).filter(function (r) { return r.status === 'blocked' || runTrace(r); });
     if (runs.length) {
-      h += '<h4>Runs</h4><ul class="run-list">' + runs.map(function (r) {
+      h += '<h3>Runs</h3><ul class="run-list">' + runs.map(function (r) {
         if (r.status === 'blocked') return '<li><span class="tag">Not run</span><span>' + esc(r.label) + '. ' + esc(r.reason.charAt(0).toUpperCase() + r.reason.slice(1)) + (/[.!?]$/.test(r.reason) ? '' : '.') + '</span></li>';
         var rt = runTrace(r);
         var link = '<a href="' + AX.buildHash('explore', { scenario: rt.scenario.id, config: rt.configuration.id }) + '">' + esc(r.label) + '</a>';

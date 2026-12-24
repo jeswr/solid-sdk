@@ -290,6 +290,9 @@ importers:
       '@jeswr/agent-reference':
         specifier: workspace:*
         version: link:../../packages/agent-reference
+      playwright:
+        specifier: 1.61.1
+        version: 1.61.1
 
   apps/app-store: {}
 
