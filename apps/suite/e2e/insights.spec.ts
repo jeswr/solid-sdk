@@ -58,6 +58,24 @@ test("a source turned off is not read, stays off after a reload, and comes back"
   });
 });
 
+test("a source turned off in one tab is left alone in another, which can't turn it back on", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/sources");
+  const other = await context.newPage();
+  await open(other, "/sources");
+  await page.getByRole("switch", { name: "Read Money" }).click();
+  await expect(other.getByRole("switch", { name: "Read Money" })).not.toBeChecked();
+  await other.getByRole("switch", { name: "Read Music" }).click();
+  await expect(page.getByRole("switch", { name: "Read Music" })).not.toBeChecked();
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "Read Music" })).not.toBeChecked({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("switch", { name: "Read Money" })).not.toBeChecked();
+});
+
 test("with one app in use, or none, it says what to do next", async ({ page }) => {
   await open(page, "/sources");
   await readOnly(page, "Money");
@@ -100,11 +118,16 @@ test("a day is read off a trend by touch, mouse and keyboard, and opens in its a
   await expect(plot.locator(":focus")).not.toHaveAttribute("aria-label", told);
   const day = spending.getByRole("link", { name: /^See .* in Money$/ });
   await expect(day).toHaveAttribute("href", /period=custom&from=2026-\d\d-\d\d&to=2026/);
+  await expect(spending.getByText(/^On average .* a day over \d+ days/)).toBeVisible();
   await noOverflow(page);
+  // Leaving by the link and coming Back returns to the day as well as the period.
+  await expect(page).toHaveURL(/period=150&money\.spending\.GBP=2026-\d\d-\d\d$/);
+  const link = await day.innerText();
   await day.click();
   await expect(page.getByRole("heading", { name: "Transactions", level: 1 })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("radio", { name: "5 months" })).toBeChecked({ timeout: 30_000 });
+  await expect(day).toHaveText(link);
 });
 
 test("a comparison survives a reload, trades sides, and leads to the days behind it", async ({
@@ -140,8 +163,12 @@ test("a comparison survives a reload, trades sides, and leads to the days behind
     ).toBe(true);
   }
   await noOverflow(page);
+  await expect(page).toHaveURL(/&lag=0&day=2026-\d\d-\d\d$/);
+  const told = await page.getByText(/Sleep: \d+ h.*Steps: [\d,]+ steps\./).innerText();
   await page.getByRole("link", { name: "Open sleep in Health" }).click();
   await expect(page).toHaveURL(/\/health\/m\/sleep/);
+  await page.goBack();
+  await expect(page.getByText(told, { exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
 test("refreshing says when it was read, and a new day starts a new week", async ({ page }) => {

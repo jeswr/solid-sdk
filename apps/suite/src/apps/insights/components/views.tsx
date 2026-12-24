@@ -40,11 +40,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDay, formatDays } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { APPS } from "../lib/apps";
-import { drawn, inSentence, metric } from "../lib/metrics";
+import { drawn, inSentence, type Metric, metric } from "../lib/metrics";
 import {
   availableSeries,
   changeText,
@@ -258,6 +258,23 @@ function Choice({
     </div>
   );
 }
+/**
+ * Keeps what was asked in the address, so that a reload, Back or a bookmark asks the same again. A
+ * held arrow key passes dozens of days a second, more than browsers let an address change, so a
+ * run of days is written `soon`, once it rests on one.
+ */
+function useAddress() {
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Left waiting, it would change the address of the next page.
+  useEffect(() => () => clearTimeout(waiting.current), []);
+  return (asked: Record<string, string>, soon = false) => {
+    clearTimeout(waiting.current);
+    const write = () =>
+      window.history.replaceState(null, "", `?${new URLSearchParams(asked).toString()}`);
+    if (soon) waiting.current = setTimeout(write, 150);
+    else write();
+  };
+}
 const LAGS = Array.from({ length: 2 * FURTHEST + 1 }, (_, i) => {
   const lag = i - FURTHEST;
   const days = Math.abs(lag);
@@ -299,11 +316,9 @@ export function Explore() {
   const { coefficient = null, n = 0 } = result?.pearson ?? {};
   const told = result && pickedPair(result, Number(lag), series.length);
   const linked = Boolean(told?.linked);
-  // A day chosen on one comparison says nothing about the next.
-  const asking = `${x?.id} ${y?.id} ${lag}`;
-  const [chosen, setChosen] = useState<{ asking: string; day: string }>();
-  const pair = chosen?.asking === asking && result?.pairs.find((p) => p.day === chosen.day);
-  /** Keeps the choice in the address, so that a reload, Back or a bookmark asks the same again. */
+  const [chosen, setChosen] = useState(asked?.get("day"));
+  const pair = result?.pairs.find((p) => p.day === chosen);
+  const keep = useAddress();
   const ask = (next: { x?: string; y?: string; lag?: string }) => {
     const to = { x: x?.id ?? xId, y: y?.id ?? yId, lag, ...next };
     // Choosing what is already on the other side trades places.
@@ -314,7 +329,9 @@ export function Explore() {
     setX(to.x);
     setY(to.y);
     setLag(to.lag);
-    window.history.replaceState(null, "", `?${new URLSearchParams(to)}`);
+    // A day chosen on one comparison says nothing about the next.
+    setChosen(null);
+    keep(to);
   };
   return (
     <>
@@ -380,7 +397,10 @@ export function Explore() {
                 labelColumn="Day"
                 trend={linked}
                 statistics={false}
-                onSelect={(day) => setChosen({ asking, day })}
+                onSelect={(day) => {
+                  setChosen(day);
+                  keep({ x: x.id, y: y.id, lag, day }, true);
+                }}
               />
             )}
             {n > 0 && (
@@ -432,13 +452,27 @@ function typical(series: Series, values: readonly number[]) {
   return {
     usual: total ? mean(values) : robustSummary(values).median,
     recorded: total ? values.filter((value) => value > 0).length : values.length,
+    over: values.length,
   };
+}
+const daysOf = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+/** "from 30 days", or for what is counted how many it is spread over and how many had any. */
+function daysBehind({ some }: Metric, recorded: number, over: number): string {
+  if (!some) return `, from ${daysOf(recorded)}`;
+  return ` over ${daysOf(over)}${recorded < over ? `, with ${some} on ${recorded || "none"}` : ""}`;
 }
 export function Trends() {
   const { sources, timeZone, now } = useInsights();
-  const asked = Number(useSearchParams()?.get("period"));
-  const [period, setPeriod] = useState<number>(PERIODS.find((days) => days === asked) ?? 90);
-  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const asked = useSearchParams();
+  const [period, setPeriod] = useState<number>(
+    PERIODS.find((days) => days === Number(asked?.get("period"))) ?? 90,
+  );
+  /** The day chosen on each chart, by what it shows. In the address each has its own name too. */
+  const [chosen, setChosen] = useState<Record<string, string>>(() => {
+    const { period: _, ...days } = Object.fromEntries(asked ?? []);
+    return days;
+  });
+  const keep = useAddress();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const trends = useMemo(() => {
     const start = shiftDay(calendarDay(now, timeZone), -period);
@@ -473,7 +507,7 @@ export function Trends() {
                   checked={period === days}
                   onChange={() => {
                     setPeriod(days);
-                    window.history.replaceState(null, "", `?period=${days}`);
+                    keep({ period: String(days), ...chosen });
                   }}
                 />
                 <span>{days === 150 ? "5 months" : days === 90 ? "3 months" : "30 days"}</span>
@@ -485,8 +519,9 @@ export function Trends() {
       {!series.length ? (
         <NothingYet sources={sources} />
       ) : (
-        trends.map(({ s, byDay, usual, recorded, rolling, weekdays }) => {
-          const { format, daily, total } = metric(s);
+        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays }) => {
+          const told = metric(s);
+          const { format, daily, total } = told;
           const draw = drawn(s);
           const chosenDay = chosen[s.id];
           const day = rolling.some((p) => p.day === chosenDay) ? chosenDay : undefined;
@@ -510,7 +545,7 @@ export function Trends() {
                 <p className="ins-muted">
                   {usual === null
                     ? "Nothing recorded in this period."
-                    : `${total ? "On average" : "Usually"} ${format(usual)}${daily}, from ${recorded} ${recorded === 1 ? "day" : "days"}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
+                    : `${total ? "On average" : "Usually"} ${format(usual)}${daily}${daysBehind(told, recorded, over)}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
                 </p>
               </div>
               {recorded >= ENOUGH_TO_DRAW && (
@@ -541,7 +576,10 @@ export function Trends() {
                         columns={["Day", "7-day average", "That day"]}
                         onSelect={(_, index) => {
                           const at = rolling[index]?.day;
-                          if (at) setChosen((days) => ({ ...days, [s.id]: at }));
+                          if (!at) return;
+                          const days = { ...chosen, [s.id]: at };
+                          setChosen(days);
+                          keep({ period: String(period), ...days }, true);
                         }}
                       />
                     )}

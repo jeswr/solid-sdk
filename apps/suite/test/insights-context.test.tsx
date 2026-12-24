@@ -145,6 +145,47 @@ describe("Insights provider", () => {
     localStorage.clear();
     host.remove();
   });
+  it("follows a source turned off in another tab", async () => {
+    const session = {
+      mode: "demo",
+      storageUrl: "https://a.test/",
+      webId: "https://a.test/#me",
+      displayName: "Fictional",
+      fetch: vi.fn(),
+      reset: async () => {},
+      subscribe: () => () => {},
+    } satisfies PodSession;
+    function Child() {
+      return <p>{useInsights().sources.map((s) => s.status)}</p>;
+    }
+    mocks.load.mockResolvedValue([
+      { id: "health", label: "Health", status: "found", days: 1, series: [] },
+    ]);
+    const host = document.createElement("div");
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <InsightsProvider session={session}>
+          <Child />
+        </InsightsProvider>,
+      ),
+    );
+    const key = `suite.insights.off.${session.webId}`;
+    const told = (changed: string | null) =>
+      act(async () => {
+        window.dispatchEvent(new StorageEvent("storage", { key: changed }));
+      });
+    localStorage.setItem(key, '["health"]');
+    await told("something.else");
+    expect(host.textContent).toBe("found");
+    await told(key);
+    expect(host.textContent).toBe("off");
+    // Everything stored for the site was cleared.
+    localStorage.clear();
+    await told(null);
+    expect(host.textContent).toBe("found");
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+  });
   it("requires a provider", () => {
     function Invalid() {
       useInsights();

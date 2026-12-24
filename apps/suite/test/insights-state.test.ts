@@ -248,6 +248,93 @@ describe("a refresh that fails, and sources turned off", () => {
     expect(store.getSnapshot().sources[1]?.status).toBe("found");
     expect(load).toHaveBeenLastCalledWith({ session, now, timeZone: "UTC" });
   });
+  /** A load that says of each source whether it was asked for, and can be held back. */
+  const answering = () => {
+    const held: (() => void)[] = [];
+    let hold = false;
+    const load = vi.fn(async ({ off = [] }: { off?: readonly string[] }) => {
+      if (hold) await new Promise<void>((resolve) => held.push(resolve));
+      return ["health", "money", "music"].map((id) => of(id, off.includes(id) ? "off" : "found"));
+    });
+    return {
+      load,
+      hold: () => {
+        hold = true;
+      },
+      release: () => {
+        hold = false;
+        for (const go of held.splice(0)) go();
+      },
+    };
+  };
+  const statuses = (store: ReturnType<typeof createInsightsStore>) =>
+    store
+      .getSnapshot()
+      .sources.map((s) => s.status)
+      .join();
+  // Each tab has its own store. One used to go on reading what another had turned off, and to
+  // write its own old list over the other's choice.
+  it("doesn't read what another tab turned off, nor turn it back on", async () => {
+    const { load } = answering();
+    const [a, b] = [0, 1].map(() => createInsightsStore(session, "UTC", dependencies(load)));
+    if (!a || !b) throw new Error("Two tabs are needed");
+    await a.refresh();
+    await b.refresh();
+    await a.setOn("money", false);
+    await b.refresh();
+    expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ off: ["money"] }));
+    expect(statuses(b)).toBe("found,off,found");
+    await a.setOn("health", false);
+    await b.setOn("music", false);
+    expect(JSON.parse([...stored.values()][0] as string)).toEqual(["money", "health", "music"]);
+    expect(statuses(b)).toBe("off,off,off");
+  });
+  it("follows another tab at once, reading only what it hasn't got", async () => {
+    const { load } = answering();
+    const a = createInsightsStore(session, "UTC", dependencies(load));
+    await a.setOn("music", false);
+    const b = createInsightsStore(session, "UTC", dependencies(load));
+    await b.refresh();
+    await a.setOn("money", false);
+    await b.follow();
+    expect(statuses(b)).toBe("found,off,off");
+    await a.setOn("money", true);
+    await b.follow();
+    expect(statuses(b)).toBe("found,found,off");
+    expect(load).toHaveBeenCalledTimes(1);
+    await a.setOn("music", true);
+    await b.follow();
+    expect(statuses(b)).toBe("found,found,found");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+  // The refresh in flight had left it out, and landed on top of the copy that was still there.
+  it("reads a source that was turned on while a refresh without it was under way", async () => {
+    const { load, hold, release } = answering();
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    await store.refresh();
+    await store.setOn("money", false);
+    hold();
+    const pending = store.refresh();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await store.setOn("money", true);
+    release();
+    await pending;
+    expect(statuses(store)).toBe("found,found,found");
+    expect(store.getSnapshot().refreshing).toBe(false);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+  it("leaves out a source that was turned off while it was being read", async () => {
+    const { load, hold, release } = answering();
+    const store = createInsightsStore(session, "UTC", dependencies(load));
+    hold();
+    const pending = store.refresh();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    await store.setOn("money", false);
+    release();
+    await pending;
+    expect(statuses(store)).toBe("found,off,found");
+    expect(load).toHaveBeenCalledTimes(1);
+  });
   it("is an error only if every source that is on fails", async () => {
     const load = vi.fn().mockResolvedValue([of("health", "off"), of("money", "error")]);
     const store = createInsightsStore(session, "UTC", dependencies(load));
@@ -270,6 +357,10 @@ describe("a refresh that fails, and sources turned off", () => {
     const store = createInsightsStore(session, "UTC", dependencies(load));
     await store.refresh();
     await store.setOn("health", false);
+    expect(store.getSnapshot().sources[0]?.status).toBe("off");
+    // It couldn't be kept, so what is stored must not turn it back on.
+    await store.refresh();
+    expect(load).toHaveBeenLastCalledWith(expect.objectContaining({ off: ["health"] }));
     expect(store.getSnapshot().sources[0]?.status).toBe("off");
     set.mockRestore();
   });

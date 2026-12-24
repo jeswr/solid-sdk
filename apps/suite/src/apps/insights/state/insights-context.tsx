@@ -14,6 +14,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { createInsightsStore } from "./store";
+import { offKey } from "./switched-off";
 
 const Context = createContext<{
   store: ReturnType<typeof createInsightsStore>;
@@ -44,9 +45,15 @@ export function InsightsProvider({
       if (document.visibilityState !== "visible" || connection !== "online" || refreshing) return;
       if (calendarDay(new Date(), timeZone) !== calendarDay(now, timeZone)) void store.refresh();
     };
+    // Another tab turned a source on or off, or, with no key, cleared all that was stored.
+    const stored = ({ key }: StorageEvent) => {
+      if (key === null || key === offKey(session.webId)) void store.follow();
+    };
+    window.addEventListener("storage", stored);
     document.addEventListener("visibilitychange", newDay);
     window.addEventListener("focus", newDay);
     return () => {
+      window.removeEventListener("storage", stored);
       document.removeEventListener("visibilitychange", newDay);
       window.removeEventListener("focus", newDay);
       clearTimeout(timer);

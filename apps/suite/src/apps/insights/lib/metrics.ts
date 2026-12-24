@@ -15,6 +15,8 @@ export interface Metric {
    * total. For the rest, a day without a record is unknown.
    */
   total: boolean;
+  /** What a day with a record had, for something counted: "with spending on 12". */
+  some?: string;
   /**
    * Counted as it happens, so a quiet day right up to yesterday had none. Without this the records
    * may simply stop, as spending does at the last statement brought in.
@@ -108,6 +110,7 @@ const METRICS: Record<string, Metric> = {
     most: "you play most music",
     daily: " a day",
     total: true,
+    some: "music",
     format: counted("play", "plays"),
     axis: (value) => number(value, 1),
   },
@@ -117,6 +120,7 @@ const METRICS: Record<string, Metric> = {
     most: "you finish most tasks",
     daily: " a day",
     total: true,
+    some: "tasks finished",
     current: true,
     format: counted("task", "tasks"),
     axis: (value) => number(value, 1),
@@ -127,6 +131,7 @@ const METRICS: Record<string, Metric> = {
     most: "your calendar is fullest",
     daily: " a day",
     total: true,
+    some: "events",
     current: true,
     format: counted("event", "events"),
     axis: (value) => number(value, 1),
@@ -145,6 +150,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
       most: "you spend most",
       daily: " a day",
       total: true,
+      some: "spending",
       format: money(series.unit),
       axis: (value) =>
         value.toLocaleString(dateLocale(), {

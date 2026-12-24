@@ -36,6 +36,11 @@ export function createInsightsStore(
   };
   let generation = 0;
   let off = readOff(session.webId);
+  /** Whether what is stored is what was chosen, and so also what another tab chose. */
+  let kept = true;
+  const reread = () => {
+    if (kept) off = readOff(session.webId);
+  };
   /** As read. What is shown leaves out the sources turned off since. */
   let loaded: Source[] = [];
   const listeners = new Set<() => void>();
@@ -62,11 +67,13 @@ export function createInsightsStore(
     try {
       const now = dependencies.now();
       await dependencies.seed(session, now);
+      reread();
+      const left = off;
       const sources = await dependencies.load({
         session,
         now,
         timeZone,
-        ...(off.length > 0 && { off }),
+        ...(left.length > 0 && { off: left }),
       });
       if (captured !== generation) return;
       const wanted = sources.filter((source) => source.status !== "off");
@@ -74,9 +81,20 @@ export function createInsightsStore(
         return failed(sources);
       loaded = sources;
       publish({ status: "ready", sources: shown(), now, refreshing: false });
+      // Turned on while the rest was being read without it.
+      if (left.some((id) => !off.includes(id))) await refresh();
     } catch {
       if (captured === generation) failed([]);
     }
+  };
+  /** Shows a changed choice at once, and reads a source that is wanted and was never read. */
+  const choose = async (change: () => void) => {
+    const before = off;
+    change();
+    publish({ ...snapshot, sources: shown() });
+    const wanted = before.filter((id) => !off.includes(id));
+    if (loaded.some((source) => source.status === "off" && wanted.includes(source.id)))
+      await refresh();
   };
   return {
     getSnapshot: () => snapshot,
@@ -92,12 +110,13 @@ export function createInsightsStore(
     },
     refresh,
     /** Turns a source on or off here. One that was off when the rest was read is read now. */
-    async setOn(id: string, on: boolean) {
-      off = on ? off.filter((other) => other !== id) : [...new Set([...off, id])];
-      writeOff(session.webId, off);
-      publish({ ...snapshot, sources: shown() });
-      if (on && loaded.some((source) => source.id === id && source.status === "off"))
-        await refresh();
-    },
+    setOn: (id: string, on: boolean) =>
+      choose(() => {
+        reread();
+        off = on ? off.filter((other) => other !== id) : [...new Set([...off, id])];
+        kept = writeOff(session.webId, off);
+      }),
+    /** Takes up what another tab chose. */
+    follow: () => choose(reread),
   };
 }

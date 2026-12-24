@@ -385,6 +385,48 @@ describe("the week", () => {
     expect(screen.getByText(/Nothing in the last 30 days goes beyond/)).toBeTruthy();
   });
 });
+describe("an average over every day", () => {
+  const spent = (amounts: readonly number[]) => {
+    current.sources = [
+      {
+        id: "money",
+        label: "Money",
+        status: "found",
+        days: 12,
+        series: [
+          {
+            id: "money.spending.GBP",
+            label: "Spending (GBP)",
+            unit: "GBP",
+            aggregation: "sum",
+            points: amounts.map((value, i) => ({
+              at: shiftDay("2026-11-11", i - amounts.length),
+              value,
+            })),
+          },
+        ],
+      },
+    ];
+    const { unmount } = show(<Trends />);
+    const text = screen.getByText(/^On average/).textContent;
+    unmount();
+    return text;
+  };
+  // It said "from 12 days", which would make it £75 a day.
+  it("says how many days it is over, and on how many there was anything", () => {
+    const days = Array.from({ length: 90 }, (_, i) => (i % 8 === 0 ? 75 : 0));
+    expect(spent(days)).toBe("On average £10 a day over 90 days, with spending on 12");
+  });
+  it("needs no second number when there was something every day", () => {
+    expect(spent(Array.from({ length: 30 }, () => 20))).toBe("On average £20 a day over 30 days");
+  });
+  it("still says when that is too few to draw", () => {
+    expect(spent([20, ...Array.from({ length: 19 }, () => 0)])).toBe(
+      "On average £1 a day over 20 days, with spending on 1. Too few to draw yet",
+    );
+    expect(spent([20])).toBe("On average £20 a day over 1 day. Too few to draw yet");
+  });
+});
 describe("a day behind the numbers", () => {
   it("reads a day off a trend and leads to it in its app", () => {
     current.sources = [
@@ -467,6 +509,78 @@ describe("coming back to what was asked", () => {
     expect((screen.getByRole("radio", { name: "30 days" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "5 months" }));
     expect(location.search).toBe("?period=150");
+  });
+});
+describe("coming back to a day chosen on a chart", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    window.history.replaceState(null, "", "/");
+  });
+  const settle = () => vi.advanceTimersByTime(500);
+  const dots = (name: string) => [
+    ...screen.getByRole("figure", { name }).querySelectorAll<SVGGElement>(".sc-point"),
+  ];
+  const told = (name: string) =>
+    screen.getByRole("region", { name }).querySelector(".ins-day")?.textContent;
+  /** Leaves for another app and comes Back to the address as it was left. */
+  const leaveAndReturn = (view: ReactNode) => {
+    cleanup();
+    asked = new URLSearchParams(location.search);
+    show(view);
+  };
+  it("keeps the day of each trend beside the period", () => {
+    show(<Trends />);
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    fireEvent.focus(dots("Sleep, 7-day average").at(-2) as SVGGElement);
+    settle();
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      period: "90",
+      "health.steps": "2026-11-10",
+      "health.sleep": "2026-11-09",
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+    const [steps, sleep] = [told("Steps"), told("Sleep")];
+    expect(steps).toMatch(/Steps: [\d,]+ steps/);
+    leaveAndReturn(<Trends />);
+    expect((screen.getByRole("radio", { name: "30 days" }) as HTMLInputElement).checked).toBe(true);
+    expect([told("Steps"), told("Sleep")]).toEqual([steps, sleep]);
+  });
+  it("keeps the day chosen in a comparison, until something else is compared", () => {
+    show(<Explore />);
+    fireEvent.focus(dots("Steps and Sleep")[3] as SVGGElement);
+    settle();
+    expect(location.search).toBe("?x=health.steps&y=health.sleep&lag=1&day=2026-10-10");
+    const before = document.querySelector(".ins-day")?.textContent;
+    expect(before).toContain("Steps: ");
+    leaveAndReturn(<Explore />);
+    expect(document.querySelector(".ins-day")?.textContent).toBe(before);
+    fireEvent.click(screen.getByRole("combobox", { name: "When" }));
+    fireEvent.click(screen.getByRole("option", { name: "On the same day" }));
+    expect(location.search).toBe("?x=health.steps&y=health.sleep&lag=0");
+  });
+  it("ignores a day in the address that the chart doesn't have", () => {
+    asked = new URLSearchParams({ "health.steps": "2020-01-01", day: "soon" });
+    show(<Trends />);
+    expect(told("Steps")).toContain("Choose a day on the chart");
+    cleanup();
+    show(<Explore />);
+    expect(document.querySelector(".ins-day")?.textContent).toContain("Choose a day on the chart");
+  });
+  // A held arrow key passes dozens of days a second. Safari throws after 100 changes in 30 s.
+  it("writes the address once for a run of days, and never after leaving the page", () => {
+    show(<Trends />);
+    const replace = vi.spyOn(window.history, "replaceState");
+    for (const dot of dots("Steps, 7-day average").slice(0, 20)) fireEvent.focus(dot);
+    settle();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace.mock.calls[0]?.[0]).toBeNull();
+    replace.mockClear();
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    cleanup();
+    settle();
+    expect(replace).not.toHaveBeenCalled();
+    replace.mockRestore();
   });
 });
 describe("sources and refreshing", () => {
