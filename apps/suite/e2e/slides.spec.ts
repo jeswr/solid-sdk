@@ -556,7 +556,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await choose(page, "Options for Spring fair", "Delete");
   const deleted = page.getByText("Deleted “Spring fair”");
   await expect(deleted).toBeVisible();
-  // It moves once it can no longer be undone.
+  // It moves once it can no longer be undone, and the message stays under a resting pointer.
+  await page.mouse.move(0, 0);
   await expect(deleted).toBeHidden({ timeout: 20_000 });
   const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
   await expect(async () => {
