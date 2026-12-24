@@ -161,10 +161,10 @@ export async function readCollection(
       if (!alone) return { picture: async () => fromBase64(base64) };
       return {
         picture: async () => {
-          const [again] = fromText(await (await load()).text()).recipes as [
-            { picture: { base64: string } },
-          ];
-          return fromBase64(again.picture.base64);
+          const again = fromText(await (await load()).text()).recipes;
+          return fromBase64(
+            again.map(({ picture }) => (picture as { base64: string }).base64).join(""),
+          );
         },
       };
     }

@@ -217,6 +217,7 @@ describe("taking a collection back", () => {
     const { state, add, store, names } = setup();
     await add([item("Mine")]);
     const added = records(await add([item("A", { picture }), item("B")]));
+    await vi.waitFor(() => expect(store.list).toHaveBeenCalledTimes(2));
     store.list.mockClear();
     const [stayed] = await Promise.all([state.removeAll(added), add(items(9))]);
     expect(stayed).toBe(0);

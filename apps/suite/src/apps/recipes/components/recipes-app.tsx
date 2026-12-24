@@ -16,6 +16,8 @@ import { isElsewhere } from "../lib/shared-recipe";
 import type { RemovedRecipe } from "../state/recipe-state";
 import { RecipesProvider, useRecipes } from "../state/recipes-context";
 import { ImportDialog } from "./import-dialog";
+import { ImportStrip } from "./import-progress";
+import { DownloadAll, useFileDrop, useImports } from "./import-tools";
 import { MealPlan } from "./meal-plan";
 import { RecipeBox } from "./recipe-box";
 import { RecipeDetail } from "./recipe-detail";
@@ -56,6 +58,8 @@ const VIEWS = [
 interface Editing {
   title: string;
   data?: RecipeData;
+  /** The photo that came with an imported recipe. */
+  photo?: File | undefined;
   record?: RecipeRecord;
   unsaved?: boolean;
   /** Other people can open the recipe. */
@@ -172,13 +176,15 @@ function Workspace() {
   const [route, go] = useRecipesRoute();
   const [editing, setEditing] = useState<Editing>();
   const [saving, setSaving] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const imports = useImports();
+  const importing = imports.open;
   const openedCooking = useRef(false);
   const { remove, copy } = useUndo(actions, go);
   useAlarms();
   usePagePosition(route, status === "ready");
   const record = recipes.find((item) => item.url === route.recipe);
   const locked = offline || status !== "ready";
+  const dropping = useFileDrop(!locked && !editing && !imports.run, imports.show);
   const add = () => setEditing({ title: "New recipe" });
   // Leaving cook mode is the same as Back when it was opened from here, so that Back afterwards
   // doesn't open it again.
@@ -301,7 +307,7 @@ function Workspace() {
         go={navigate}
         offline={offline}
         onAdd={add}
-        onImport={() => setImporting(true)}
+        onImport={() => imports.show()}
       />
     );
   };
@@ -322,15 +328,18 @@ function Workspace() {
         onSubmit: (query) => go({ view: "box", recipe: undefined, cook: false, factor: 1, query }),
       }}
       actions={
-        <Button
-          variant="outline"
-          className="recipes-import-button"
-          onClick={() => setImporting(true)}
-          disabled={locked}
-        >
-          <Upload aria-hidden="true" />
-          <span>Import</span>
-        </Button>
+        <>
+          <Button
+            variant="outline"
+            className="recipes-import-button"
+            onClick={() => imports.show()}
+            disabled={locked}
+          >
+            <Upload aria-hidden="true" />
+            <span>Import</span>
+          </Button>
+          <DownloadAll />
+        </>
       }
     >
       <div className="recipes-app">
@@ -347,6 +356,9 @@ function Workspace() {
               ? "One file in your recipes folder could not be read as a recipe, so it is not shown."
               : `${skipped.length} files in your recipes folder could not be read as recipes, so they are not shown.`}
           </p>
+        )}
+        {imports.run && !importing && (
+          <ImportStrip run={imports.run} onShow={() => imports.show()} />
         )}
         {!route.cook && (
           <Timers onOpen={(recipe) => navigate({ view: "box", recipe, cook: true, factor: 1 })} />
@@ -366,6 +378,7 @@ function Workspace() {
           offline={offline}
           saving={saving}
           initial={editing.data}
+          found={editing.photo}
           unsaved={editing.unsaved ?? false}
           shared={editing.shared ?? false}
           onClose={() => setEditing(undefined)}
@@ -388,13 +401,21 @@ function Workspace() {
       )}
       {importing && (
         <ImportDialog
+          // Files dropped while it is open start it again.
+          key={imports.dropped}
           offline={offline}
-          onClose={() => setImporting(false)}
-          onImport={(data) => {
-            setImporting(false);
-            setEditing({ title: "Check your recipe", data, unsaved: true });
+          imports={imports}
+          onOne={(data, photo) => {
+            imports.hide();
+            setEditing({ title: "Check your recipe", data, photo, unsaved: true });
           }}
         />
+      )}
+      {dropping && (
+        <div className="recipes-drop" aria-hidden="true">
+          <Upload />
+          <p>Drop to import recipes</p>
+        </div>
       )}
     </AppFrame>
   );
