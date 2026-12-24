@@ -40,6 +40,34 @@ export function nameBeside(url: string, attempt: number): string {
 export const withoutReservedEnding = (url: string): string =>
   url.endsWith("/") ? nameBeside(url, 1) : `${url}.txt`;
 
+/** The name that `nameBeside` made this one from, if it could be such a name. */
+export const nameBefore = (url: string): string | undefined => {
+  const parts = /^(.*\/[^/]+?)-from-old-pod(?:-\d+)?(\.[^./]+)?$/.exec(url);
+  return parts ? `${parts[1]}${parts[2] ?? ""}` : undefined;
+};
+
+/** Whether something is one of these, or in a folder that is. */
+export const isUnder = (url: string, places: readonly string[]): boolean =>
+  places.some((place) => url === place || (place.endsWith("/") && url.startsWith(place)));
+/** Whether the person left out everything that an item of the report is about. */
+export const isLeftOut = (item: ReportItem, leaveOut: readonly string[]): boolean =>
+  (item.affected ?? [item.resourceUrl]).every((url) => isUnder(url, leaveOut));
+
+/** The question about copies that only their new owner can open. */
+export const shareAgainId = (root: string): string => `not-shared:${root}:`;
+
+/** Where a run keeps its own record in this browser. */
+export const RUN_RECORD = "pod-migrator:last-run";
+/** Copies that the last run recorded in this browser made, and could not share before it ended. */
+export function leftUnshared(): string[] {
+  try {
+    const record = JSON.parse(globalThis.sessionStorage.getItem(RUN_RECORD) as string);
+    return record.unshared.filter((url: unknown) => typeof url === "string");
+  } catch {
+    return []; // No record, or none that can be read: then the person is asked.
+  }
+}
+
 /** Whether this question's "per-resource" copies a file next to the one that is there. */
 const keepsBoth = (item: ReportItem) =>
   item.kind === "target-exists" || item.kind === "protected-target";

@@ -669,7 +669,99 @@ describe("Solid discovery and bootstrap adversarial cases", () => {
         IDX,
         expect.objectContaining({ method: "HEAD", credentials: "omit", redirect: "manual" }),
       );
+      expect(await secret(storage)).toEqual([]);
+    });
+
+    it("takes its blank back also when the person stops during the check", async () => {
+      const stop = new AbortController();
+      const publicFetch = async () => {
+        stop.abort();
+        throw new TypeError("aborted");
+      };
+      const { storage, index } = await setup("", { publicFetch });
+      const remove = vi.spyOn(storage, "delete");
+      await expect(index.register(CLASS, LOCATION, { signal: stop.signal })).rejects.toThrow();
+      expect(remove.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+      expect(await secret(storage)).toEqual([]);
+    });
+
+    it.each([
+      "is open",
+      "can't be checked",
+    ])("never fills a blank that an earlier try left behind, when it %s", async (why) => {
+      const publicFetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("offline"));
+      const { storage, index } = await setup("", { publicFetch });
+      const remove = vi.spyOn(storage, "delete").mockRejectedValue(fail("network"));
+      await expect(index.register(CLASS, LOCATION)).rejects.toThrow("offline");
+      expect(await secret(storage)).toEqual([IDX]);
+      remove.mockRestore();
+      if (why === "is open") publicFetch.mockResolvedValue(new Response(null));
+      await expect(index.register(CLASS, LOCATION)).rejects.toThrow();
+      // It is not known to be this app's any more, so it stays, and stays empty.
       expect(await (await storage.read(IDX)).text()).not.toContain("documents/");
+      publicFetch.mockResolvedValue(new Response(null, { status: 401 }));
+      await index.register(CLASS, LOCATION);
+      expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+    });
+
+    describe("documents that are there already", () => {
+      const linked = async (more: Partial<TypeIndexOptions>) => {
+        const made = await setup(`<${WEBID}> pim:preferencesFile <${PREF}>.`, more);
+        await put(made.storage, PREF, `<${WEBID}> solid:privateTypeIndex <${IDX}>.`);
+        await put(made.storage, IDX, "<> a solid:TypeIndex.");
+        return made;
+      };
+      it.each([
+        ["an open list", IDX, 200],
+        ["open preferences", PREF, 206],
+        ["a list whose server fails", IDX, 500],
+        ["preferences that lead elsewhere", PREF, 302],
+      ])("get nothing private with %s", async (_name, open, status) => {
+        const publicFetch = vi.fn<typeof fetch>(
+          async (url) => new Response(null, { status: url === open ? status : 403 }),
+        );
+        const { storage, index } = await linked({ publicFetch });
+        const write = vi.spyOn(storage, "writeRdf");
+        await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
+        expect(write).not.toHaveBeenCalled();
+        expect(await secret(storage)).toEqual([IDX, PREF]);
+        // What is meant for everyone needs no such check.
+        publicFetch.mockClear();
+        await index.register(CLASS, LOCATION, { index: "public" });
+        expect(publicFetch).not.toHaveBeenCalled();
+      });
+
+      it("are asked for once, and only when something is added", async () => {
+        const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
+        const { storage, index } = await linked({ publicFetch });
+        const write = storage.writeRdf;
+        const spy = vi.spyOn(storage, "writeRdf").mockImplementationOnce(async () => {
+          throw fail("precondition-failed", 412);
+        });
+        spy.mockImplementation(write);
+        await index.register(CLASS, LOCATION);
+        expect(publicFetch.mock.calls.map(([url]) => url)).toEqual([IDX, PREF]);
+        publicFetch.mockResolvedValue(new Response(null));
+        await index.register(CLASS, LOCATION);
+        // Taking something out of an open list is always right.
+        await index.unregister(CLASS, LOCATION);
+        expect(publicFetch).toHaveBeenCalledTimes(2);
+        expect(await index.find(CLASS)).toEqual([]);
+      });
+
+      it("checks a list that the profile itself leads to, not the profile", async () => {
+        const publicFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
+        const { storage, index } = await setup("", { publicFetch });
+        await linkLegacy(storage, "");
+        await index.register(CLASS, LOCATION);
+        expect(publicFetch.mock.calls.map(([url]) => url)).toEqual([IDX]);
+      });
+
+      it("are written as before without a way to ask", async () => {
+        const { index } = await linked({ fetch: async () => header('public="read"') });
+        await index.register(CLASS, LOCATION);
+        expect(await index.find(CLASS)).toEqual([LOCATION.container]);
+      });
     });
   });
 

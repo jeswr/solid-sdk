@@ -190,6 +190,7 @@ describe("the new account", () => {
     storage.write(url, prefixes + body, { contentType: "text/turtle", ifMatch: "*" });
   const text = async (url: string) => (await storage.read(url)).text();
   beforeEach(async () => {
+    publicFetch.mockReset().mockResolvedValue(new Response(null, { status: 401 }));
     storage = createMemoryStorage({ root: fresh });
     client.create.mockReset().mockImplementation(async () => ({
       storage,
@@ -249,6 +250,15 @@ describe("the new account", () => {
     });
     publicFetch.mockResolvedValue(new Response(null, { status: 401 }));
     expect(await addRegistrations(account, [tasks])).toEqual({ added: [tasks], failed: [] });
+  });
+
+  it("puts no private place in a list that is there and that everyone can read", async () => {
+    publicFetch.mockResolvedValue(new Response(null));
+    expect(await addRegistrations(account, [tasks, contacts])).toEqual({
+      added: [contacts],
+      failed: [tasks],
+    });
+    expect(await text(`${fresh}settings/privateTypeIndex.ttl`)).not.toContain("tasks/");
   });
 
   it("reports what could not be added, and everything when the account cannot be reached", async () => {

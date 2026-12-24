@@ -26,7 +26,7 @@ import {
   planMigration,
   type Resolutions,
 } from "./engine/index.js";
-import { RAN_OUT, reasons, withPlaces } from "./engine/places.js";
+import { isLeftOut, leftUnshared, RAN_OUT, reasons, withPlaces } from "./engine/places.js";
 import {
   type AccountOutcome,
   AccountResult,
@@ -641,7 +641,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         "Give the address of a folder in your new pod, with / at the end. It can’t be inside the old pod.";
     }
   }
-  const questions = plan?.report.filter((item) => !inside(item.resourceUrl, leftOut)) ?? [];
+  const questions = plan?.report.filter((item) => !isLeftOut(item, leftOut)) ?? [];
   const unresolved = questions.filter(
     (item) =>
       item.severity === "needs-decision" &&
@@ -703,6 +703,12 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setProgress(null);
     setError(null);
     setCancelling(false);
+    const last = readPreviousRun();
+    const goesOn =
+      last?.source.root === source.root &&
+      last.source.webId === source.ownerWebId &&
+      last.target.root === target.root &&
+      last.target.webId === target.ownerWebId;
     try {
       const next = await planMigration({
         source,
@@ -711,6 +717,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         rewriteIris,
         rewriteWebId: leaving && rewriteWebId,
         leaving,
+        unshared: goesOn ? leftUnshared() : [],
         signal: controller.signal,
         onProgress: (value) => {
           if (generation.current === current) setProgress(value);

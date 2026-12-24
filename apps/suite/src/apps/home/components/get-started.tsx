@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@jeswr/suite-ui";
 import { FileText, Plug, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -55,9 +55,21 @@ export function GetStarted({ account }: { account: { webId: string; storageUrl: 
     <section className="hm-today-card hm-get-started" aria-labelledby="hm-get-started">
       <div className="hm-section-heading">
         <h2 id="hm-get-started">Get started</h2>
-        <Button variant="ghost" size="icon" aria-label="Dismiss Get started" onClick={dismiss}>
-          <X aria-hidden="true" size={18} />
-        </Button>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Dismiss Get started"
+                onClick={dismiss}
+              >
+                <X aria-hidden="true" size={18} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Dismiss</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
       <p className="hm-muted">Your pod is empty. Here are some things to put in it.</p>
       <ul>

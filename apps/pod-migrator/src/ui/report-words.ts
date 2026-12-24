@@ -25,6 +25,9 @@ export const widerTop =
   "More people can look into the top folder of your new pod than into the old one. They can see the names of what you copy there, and may be able to add things. They can open a file only if they could before.";
 export const emptyFile =
   "The file in the new pod is empty. An earlier move may have stopped before copying it.";
+/** What replacing such a file does, unlike replacing one that has something in it. */
+export const fillEmpty =
+  "If its permissions are still as the earlier move left them, it also gets the sharing it had. Otherwise they stay as they are.";
 
 const copyIntoFolder: Words = {
   label: "Copy into the folder that is there",
@@ -102,6 +105,22 @@ export const kindWords: Record<ReportKind, KindWords> = {
         effect: "Nothing about them changes. Your other files are still copied.",
       },
       "per-resource": keepBoth,
+    },
+  },
+  "not-shared": {
+    title: "Files that only you can open now",
+    about:
+      "These files are in your new pod already, and only you can open them there. In the old pod other people, or your old account, could open them too. This app can’t tell why: an earlier move may have stopped too soon, for example on another device, or you made them private yourself.",
+    options: {
+      "owner-only": {
+        label: "Keep them private",
+        effect: "Choose this if you made them private. You can still share them later.",
+      },
+      "per-resource": {
+        label: "Share them again as in the old pod",
+        effect:
+          "Choose this to finish a move that stopped. The people who could open them in the old pod can then open them in the new one.",
+      },
     },
   },
   "group-unsupported": {
@@ -206,7 +225,7 @@ export function noteWords({ kind, id }: Pick<ReportItem, "kind" | "id">): KindWo
     return {
       title: "Already in your new pod",
       about:
-        "The new pod has the same files, so they are not copied again. Where only you can open the copy, it gets the sharing it had.",
+        "The new pod has the same files, so they are not copied again. If your last move in this tab stopped before it shared some of them, they are shared now as in the old pod.",
     };
   return kindWords[kind];
 }

@@ -3,9 +3,18 @@ import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr
 import { inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
-import { detectAccessSystem, readAccess } from "./access.js";
+import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
 import { type MovedContent, movedContent } from "./content.js";
-import { nameBeside, notCopied, withoutReservedEnding, withPlaces } from "./places.js";
+import {
+  isLeftOut,
+  isUnder,
+  nameBefore,
+  nameBeside,
+  notCopied,
+  shareAgainId,
+  withoutReservedEnding,
+  withPlaces,
+} from "./places.js";
 import {
   assertNotWider,
   effectiveMembers,
@@ -17,6 +26,7 @@ import {
 } from "./policy.js";
 import { aclLink, links, parent, parse, requireOk } from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { linkedDocuments } from "./rewrite.js";
 import { type AcpDialect, isPolicyTooComplex } from "./systems/acp.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import { isMovableName, isReservedName, reservedNames, targetUrlFor } from "./target-url.js";
@@ -48,6 +58,10 @@ export interface ResourceState {
   targetEffective: EffectivePolicy;
   targetEtag?: string;
   targetUnreadable: boolean;
+  /** Its copy is private: whether to share it again is settled by this app's record, or asked. */
+  sharing?: "again" | "ask";
+  /** An interrupted run left it empty, with this app's own rules, so it gets its sharing too. */
+  leftover: boolean;
 }
 export interface PlanState {
   sourceSystem: MigrationPlan["sourceSystem"];
@@ -78,12 +92,19 @@ export interface ExecutionState {
     kept: boolean;
     /** The new pod has this very file, still private, so only its old sharing is missing. */
     shareOnly: boolean;
+    /** An empty file that an interrupted run left, which is filled and then shared. */
+    finishes: boolean;
+    /** Somebody besides the new owner may open the copy. */
+    opens: boolean;
     /** Somebody besides the owner, with either account, could open it in the old pod, and may in the new one. */
     shared: boolean;
     /** What is there stays private to the new owner, although the old one was shared. */
     staysPrivate: boolean;
   }[];
 }
+/** Whether this run sets the sharing of what it copies. Otherwise its rules stay as they are. */
+export const getsSharing = (entry: ExecutionState["resources"][number]): boolean =>
+  entry.decision !== "overwrite" || entry.finishes;
 const plans = new WeakMap<MigrationPlan, PlanState>();
 export const executions = new WeakMap<ExecutablePlan, ExecutionState>();
 function bound(side: PodSide): PodSide {
@@ -138,6 +159,8 @@ async function buildPlan(opts: {
   rewriteWebId?: boolean;
   /** The source owner stops using that WebID, so it gets no access to the copies. */
   leaving?: boolean;
+  /** Copies in the new pod that a run recorded in this browser made, and did not get to share. */
+  unshared?: readonly string[];
   signal?: AbortSignal;
   onProgress?: (p: Progress) => void;
 }): Promise<MigrationPlan> {
@@ -497,21 +520,37 @@ async function buildPlan(opts: {
     signal: opts.signal,
     onGraphProofOnly: () => {}, // Only compared here. The copy reads it again, and says so.
   };
+  const planAt = new Map([...content.places].map(([from, to]) => [to, from]));
   /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
+    const holds = (there: Response, expected: Uint8Array) =>
+      readResourceBytes(there, to, { expected }).then(
+        () => true,
+        () => false,
+      );
     try {
-      const { bytes, contentType } = await movedContent(from, to, content);
+      // What a file says about itself is about the place it is in.
+      const places = new Map([...content.places, [from, to]]);
+      const { bytes, contentType } = await movedContent(from, to, { ...content, places });
       const length = (targetHeads.get(to) as Response).headers.get("content-length");
       if (length === "0" && bytes.length) return "empty";
       const there = await target.http.get(to, { accept: contentType, signal: opts.signal });
-      await readResourceBytes(there, to, { expected: bytes });
-      return "same";
+      if (await holds(there.clone(), bytes)) return "same";
+      if (!content.rewriteIris) return "different";
+      // An earlier run may have put what it links to under a name beside another file.
+      for (const address of await linkedDocuments(there, to)) {
+        const item = planAt.get(nameBefore(address) ?? "");
+        if (item !== undefined && item !== from && !planAt.has(address)) places.set(item, address);
+      }
+      const again = await movedContent(from, to, { ...content, places });
+      const response = await target.http.get(to, { accept: contentType, signal: opts.signal });
+      return (await holds(response, again.bytes)) ? "same" : "different";
     } catch {
       opts.signal?.throwIfAborted();
       return "different"; // Nothing is lost by keeping both.
     }
   };
-  const unfinished = new Set<string>();
+  const empty = new Set<string>();
   for (const [index, resource] of planned.entries()) {
     if (
       resource.kind !== "resource" ||
@@ -526,7 +565,7 @@ async function buildPlan(opts: {
       current: resource.sourceUrl,
     });
     const found = await compare(resource.sourceUrl, resource.targetUrl);
-    if (found === "empty") unfinished.add(resource.sourceUrl);
+    if (found === "empty") empty.add(resource.sourceUrl);
     if (found === "same") resource.already = true;
     const beside = namesBeside(resource);
     while (!resource.already && !resource.besideUrl) {
@@ -576,6 +615,9 @@ async function buildPlan(opts: {
     taken.add(targetUrl);
   }
   const states: ResourceState[] = [];
+  const dialect = target.implementation === "ess" ? "ess" : "css";
+  const recorded = new Set(opts.unshared);
+  const unshared: string[] = [];
   const owned = ownerPolicy(target.ownerWebId);
   for (const { resource } of resources) {
     const unreadable = hasError(resource.sourceUrl, source.root, sourceErrors);
@@ -645,7 +687,7 @@ async function buildPlan(opts: {
         reportItem(
           "target-exists",
           resource.sourceUrl,
-          `The same file is already at ${resource.targetUrl}, so it is not copied again. If only its new owner can open it there, it gets the sharing it had.`,
+          `The same file is already at ${resource.targetUrl}, so it is not copied again.`,
           ["acknowledge"],
           "already",
         ),
@@ -678,7 +720,7 @@ async function buildPlan(opts: {
               ? ["per-resource", "skip", "abort"]
               : // An empty file where the source has content is what an interrupted copy leaves.
                 // Suggest finishing it only where its permissions and ETag allow that.
-                noWider && targetHead.headers.get("etag") && unfinished.has(resource.sourceUrl)
+                noWider && targetHead.headers.get("etag") && empty.has(resource.sourceUrl)
                 ? ["overwrite", "per-resource", "skip", "abort"]
                 : ["per-resource", "skip", "overwrite", "abort"],
         ),
@@ -731,6 +773,36 @@ async function buildPlan(opts: {
           ),
         );
     }
+    const targetPrivate =
+      exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof);
+    const targetDocument = targetDocs.get(resource.targetUrl);
+    const locked =
+      targetPrivate &&
+      targetDocument !== undefined &&
+      targetDocument.etag !== null &&
+      targetHead.headers.has("etag") &&
+      resource.kind === "resource" &&
+      (await isOwnLock(target, resource.targetUrl, targetDocument, targetSystem, dialect));
+    let sharing: ResourceState["sharing"];
+    // Rules somebody else wrote are never replaced. A file without its own can be given some.
+    if (
+      resource.already &&
+      targetPrivate &&
+      targetHead.headers.has("etag") &&
+      (locked || !targetDocument)
+    ) {
+      const first = translatePolicy(sourceEffective, targetSystem, context).report;
+      const widest = Object.fromEntries(
+        first
+          .filter((item) => item.options.some((option) => option.id === "expand"))
+          .map((item) => [item.id, "expand" as const]),
+      );
+      const { policy } = translatePolicy(sourceEffective, targetSystem, context, widest);
+      if (!admits(owned, policy, context)) {
+        sharing = locked && recorded.has(resource.targetUrl) ? "again" : "ask";
+        if (sharing === "ask") unshared.push(resource.sourceUrl);
+      }
+    }
     states.push({
       resource,
       sourceEffective,
@@ -738,11 +810,12 @@ async function buildPlan(opts: {
       sourceDocument,
       unreadable,
       exists,
-      targetDocument: targetDocs.get(resource.targetUrl),
+      targetDocument,
       targetEffective,
       widerFolder: wider,
-      targetPrivate:
-        exists && !guarded && !targetUnreadable && admits(owned, targetEffective, proof),
+      targetPrivate,
+      ...(sharing ? { sharing } : {}),
+      leftover: locked && empty.has(resource.sourceUrl),
       targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
@@ -761,7 +834,18 @@ async function buildPlan(opts: {
   ] as const)
     if (affected.length)
       report.push({ ...reportItem(kind, source.root, explanation, ["acknowledge"]), affected });
-  const dialect = target.implementation === "ess" ? "ess" : "css";
+  if (unshared.length)
+    report.push({
+      ...reportItem(
+        "target-exists",
+        source.root,
+        "The source shared these files, and the target copies are owner-only. No record in this browser shows that an earlier run ended before it shared them.",
+        ["owner-only", "per-resource"],
+      ),
+      id: shareAgainId(source.root),
+      kind: "not-shared",
+      affected: unshared,
+    });
   const agents = [
     ...new Set(
       [...sourceDocs.values()].flatMap((doc) =>
@@ -851,11 +935,9 @@ export function finalizePlan(
   answers: Resolutions,
   leaveOut: readonly string[] = [],
 ): ExecutablePlan {
-  const left = (url: string) =>
-    leaveOut.some((out) => url === out || (out.endsWith("/") && url.startsWith(out)));
-  const report = plan.report.filter((item) => !left(item.resourceUrl));
+  const report = plan.report.filter((item) => !isLeftOut(item, leaveOut));
   const unasked = new Set(
-    plan.report.filter((item) => left(item.resourceUrl)).map((item) => item.id),
+    plan.report.filter((item) => isLeftOut(item, leaveOut)).map((item) => item.id),
   );
   const resolutions = Object.fromEntries(
     Object.entries(answers).filter(([id]) => !unasked.has(id)),
@@ -892,7 +974,7 @@ export function finalizePlan(
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
     const kept = existingDecision === "per-resource" && resource.kind === "container";
-    const leftOut = left(resource.sourceUrl);
+    const leftOut = isUnder(resource.sourceUrl, leaveOut);
     const translationContext: TranslationContext = {
       resourceUrl: resource.sourceUrl,
       sourceOwner: state.source.ownerWebId,
@@ -948,14 +1030,16 @@ export function finalizePlan(
     // Whoever moves knows their own old account: for them that is not sharing.
     const shared = opens([state.source.ownerWebId]);
     const lacksSharing = !isOut && resourceState.targetPrivate;
-    // An earlier run may have ended between copying a file and sharing it. Without an ETag, rules
-    // that are there can't be replaced safely.
+    // An earlier run may have ended between copying a file and sharing it. Only this app's record
+    // of that run tells it from a file that the person made private later.
     const shareOnly =
-      resource.already === true &&
       lacksSharing &&
       opens() &&
-      resourceState.targetEtag !== undefined &&
-      (!resourceState.targetDocument || resourceState.targetDocument.etag !== null);
+      (resourceState.sharing === "again" ||
+        (resourceState.sharing === "ask" &&
+          resolutions[shareAgainId(state.source.root)] === "per-resource"));
+    const replaces = existingDecision === "overwrite";
+    const finishes = replaces && lacksSharing && resourceState.leftover;
     const skip = kept || isOut || (resource.already === true && !shareOnly);
     if (!skip) {
       if (protectedDecision === "merge" && !resourceState.targetDocument?.etag)
@@ -970,8 +1054,15 @@ export function finalizePlan(
       leftOut,
       kept,
       shareOnly,
+      finishes,
+      opens: opens(),
       shared,
-      staysPrivate: lacksSharing && shared && !shareOnly && (kept || resource.already === true),
+      staysPrivate:
+        lacksSharing &&
+        shared &&
+        !shareOnly &&
+        !finishes &&
+        (kept || replaces || resource.already === true),
       decision: protectedDecision ?? existingDecision,
     };
   });
@@ -1029,7 +1120,7 @@ export function proveExecutionPhases(
     prove(); // Lock, before any descendant creation or content copy.
   }
   for (const entry of active
-    .filter((entry) => entry.decision !== "overwrite")
+    .filter(getsSharing)
     .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length)) {
     documents.set(entry.state.resource.targetUrl, {
       policy:

@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { type ReportItem, reportItem } from "@jeswr/pod-access";
+import { reportItem } from "@jeswr/pod-access";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ReportItem } from "../../src/engine/types.js";
 import { PlanReport } from "../../src/ui/Report.js";
 import { kindWords, optionWords, podPath } from "../../src/ui/report-words.js";
 import { samplePlan, sourceRoot } from "./fixtures.js";
@@ -93,6 +94,27 @@ it("warns about a kept folder more people can open, and a file left empty", () =
   expect(screen.getByText(/can look into the new pod’s folder.*: notes\//)).toBeVisible();
   expect(screen.getByText(/can see the names of the files/)).toBeVisible();
   expect(screen.getByText(/The file in the new pod is empty/)).toBeVisible();
+  // Filling it also shares it, unlike replacing a file that has something in it.
+  expect(screen.getByRole("radio", { name: /^Replace it/ })).toHaveAccessibleName(
+    /also gets the sharing it had/,
+  );
+});
+
+it("asks once whether copies that only the person can open are shared again", () => {
+  const onChange = show([
+    {
+      ...reportItem("target-exists", sourceRoot, "Owner-only.", ["owner-only", "per-resource"]),
+      id: "ask",
+      kind: "not-shared",
+      affected: [`${sourceRoot}a.txt`, `${sourceRoot}photos/b.jpg`],
+    },
+  ]);
+  const about = screen.getByRole("region", { name: "Files that only you can open now" });
+  expect(about).toHaveTextContent("a.txt, photos/b.jpg");
+  expect(about).toHaveTextContent("on another device, or you made them private yourself");
+  expect(screen.getByRole("radio", { name: /Keep them private.*Suggested/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("radio", { name: /Share them again as in the old pod/ }));
+  expect(onChange).toHaveBeenCalledWith({ ask: "per-resource" });
 });
 
 it("blames the unreadable file, not the destination's permission system", () => {

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // What changes when a person leaves the old pod's service.
-import { notCopied } from "../engine/places.js";
+import { isUnder, notCopied } from "../engine/places.js";
 import type { MigrationPlan, Resolutions } from "../engine/types.js";
 
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "");
@@ -21,13 +21,9 @@ export function peopleLeftBehind(plan: MigrationPlan, webId: string): string[] {
 }
 
 /** Whether something is in what the person left out: itself, or a folder around it. */
-export const inside = (address: string, folders: readonly string[]): boolean => {
+export const inside = (address: string, folders: readonly string[]): boolean =>
   // `list.ttl#this` is in `list.ttl`.
-  const url = address.split("#", 1)[0] as string;
-  return folders.some(
-    (folder) => url === folder || (folder.endsWith("/") && url.startsWith(folder)),
-  );
-};
+  isUnder(address.split("#", 1)[0] as string, folders);
 
 /** Old addresses of the files that stay in the old pod only, as things are answered now. */
 export function staysBehind(
