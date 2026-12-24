@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createWacView } from "@jeswr/pod-access";
+import { createWacView, wacViewRefusal } from "@jeswr/pod-access";
 
 type Fetch = typeof globalThis.fetch;
 const views = new WeakMap<Fetch, Map<string, Fetch>>();
@@ -34,4 +34,23 @@ export function wacView(fetch: Fetch, storageUrl: string): Fetch {
     transports.set(view, fetch);
   }
   return view;
+}
+
+const REFUSALS: Partial<Record<NonNullable<ReturnType<typeof wacViewRefusal>>, string>> = {
+  open: "Your storage lets anyone read everything in it, so sharing can't be managed here.",
+  inherited: "A folder above this one gives that access. Change that folder's sharing instead.",
+  unsupported: "This has access rules that can't be shown or changed here.",
+  unavailable: "The access rules for this couldn't be read. Try again.",
+};
+/**
+ * What to tell someone when the view refused to show or change access, or undefined when `error`
+ * has another reason. Apps wrap a refusal in errors of their own, so its causes are asked too.
+ */
+export function refusalMessage(error: unknown): string | undefined {
+  let current = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    const refusal = wacViewRefusal(current);
+    if (refusal) return REFUSALS[refusal];
+    current = current.cause;
+  }
 }

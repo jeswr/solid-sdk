@@ -191,8 +191,8 @@ describe("WAC scope and comments", () => {
     mem.attach(resource);
     mem.attach(`${root}folder/`, await fixture("wac", `${root}folder/`, [manager]));
     mem.attach(root, await fixture("wac", root, [manager], true));
-    // The root's defaults would make the owner a manager here.
     expect(await grantsWithRoles(resource, mem.options)).toEqual([]);
+    expect(mem.calls.some((c) => c.url === root)).toBe(false);
   });
   it("retains shared agents, unrelated foreign targets, defaults, and metadata during a diff", async () => {
     const mem = memoryAccess();

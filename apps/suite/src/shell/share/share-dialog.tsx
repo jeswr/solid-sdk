@@ -42,6 +42,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
 import { useDateFormat } from "@/lib/use-date-format";
+import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
 import { useBackLayer } from "../lib/back-layer";
@@ -370,10 +371,11 @@ function SharingContent({
       (cause) => {
         if (controller.signal.aborted) return;
         setError(
-          cause instanceof ShareError &&
+          refusalMessage(cause) ??
+            (cause instanceof ShareError &&
             (cause.code === "forbidden" || cause.code === "unsupported")
-            ? cause.message
-            : "Can't load sharing. Try again.",
+              ? cause.message
+              : "Can't load sharing. Try again."),
         );
       },
     );
@@ -510,13 +512,14 @@ function SharingContent({
         return;
       }
       setError(
-        cause instanceof ShareError
-          ? cause.message
-          : unknown
-            ? "Saving is taking too long. Check who has access before trying again."
-            : wrote
-              ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
-              : "Couldn't change sharing. Try again.",
+        (!wrote && refusalMessage(cause)) ||
+          (cause instanceof ShareError
+            ? cause.message
+            : unknown
+              ? "Saving is taking too long. Check who has access before trying again."
+              : wrote
+                ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
+                : "Couldn't change sharing. Try again."),
       );
       if (cause instanceof ShareError && cause.code === "forbidden")
         setState((before) => before && { ...before, readOnly: "forbidden" });

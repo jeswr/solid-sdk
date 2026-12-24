@@ -176,50 +176,6 @@ export async function readAccessDocuments(
   const snapshot = await discover(resource, options, true);
   return { model: snapshot.model ?? "unknown", ownUrl: snapshot.ownUrl, documents: snapshot.raw };
 }
-const READ_RDF = { headers: { accept: "text/turtle, application/ld+json;q=0.9" } };
-/**
- * A walk's transport that can ask for the folders above a resource, and their access documents,
- * all at once. Each answer, or failure, is handed over once, to the walk's own request for it,
- * which checks it as any other.
- */
-function aheadOf(options: Pick<RolesOptions, "fetch">, root: string, detecting: boolean) {
-  const asked = new Map<string, Promise<Response>>();
-  const ask = (url: string, init: RequestInit) => {
-    const answer = request(url, options, init);
-    asked.set(`${init.method ?? "GET"} ${url}`, answer);
-    return answer;
-  };
-  let started = false;
-  return {
-    fetch: (async (input, init) => {
-      const key = `${init?.method ?? "GET"} ${input}`;
-      const answer = asked.get(key) ?? options.fetch(input, init);
-      asked.delete(key);
-      return answer;
-    }) as typeof globalThis.fetch,
-    above(resource: string) {
-      if (started) return;
-      started = true;
-      let current = resource;
-      for (let depth = 0; current !== root && depth < 63; depth++) {
-        current = new URL(current.endsWith("/") ? ".." : ".", current).href;
-        const url = current;
-        void ask(url, { method: "HEAD" })
-          .then((head) => {
-            if (!head.ok) return;
-            const [endpoint, ...more] = new Set([
-              ...links(head.headers, url, "acl"),
-              ...links(head.headers, url, `${ACP}accessControl`),
-            ]);
-            if (endpoint === undefined || more.length) return;
-            return ask(scoped(endpoint, root, detecting), READ_RDF);
-          })
-          // The walk meets the same failure if it gets here.
-          .catch(() => {});
-      }
-    },
-  };
-}
 /**
  * Bounded HEAD walk shared with records-folder discovery. Only strict privacy proofs may skip
  * not-yet-created folders at the start; a missing parent of an existing resource is never skipped.
@@ -269,11 +225,7 @@ async function discover(
   let resourceEtag: string | null = null;
   let own: Document | undefined;
   let model: "wac" | "acp" | undefined;
-  const reads = aheadOf(options, root, detecting);
-  for await (const { resource: current, head } of walkResources(resource, {
-    ...options,
-    fetch: reads.fetch,
-  })) {
+  for await (const { resource: current, head } of walkResources(resource, options)) {
     const strictAncestor = options.requireAncestorAccess;
     const parentRefusal = () =>
       roleError(
@@ -300,7 +252,9 @@ async function discover(
       throw roleError("unsupported", resource, "Resource advertises no access document");
     if (endpoint !== undefined) {
       scoped(endpoint, root, detecting);
-      const response = await request(endpoint, { fetch: reads.fetch }, READ_RDF);
+      const response = await request(endpoint, options, {
+        headers: { accept: "text/turtle, application/ld+json;q=0.9" },
+      });
       const exists = response.status !== 404;
       if (strictAncestor && exists && !response.ok) throw parentRefusal();
       if (exists) {
@@ -391,8 +345,6 @@ async function discover(
       }
       if (exists && decides && model === "wac") break;
     }
-    // What decides is above: ask for all of it at once, and take the answers in order.
-    reads.above(current);
   }
   return { resource, resourceEtag, ownUrl, own, model, documents, raw };
 }
