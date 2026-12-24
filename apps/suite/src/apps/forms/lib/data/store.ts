@@ -229,8 +229,7 @@ export function createFormsStore(options: {
       });
       return { etag, graph: dataset };
     } catch (error) {
-      // Right answers that can't be read must not take the form away with them. They are never
-      // written over: saving asks for a place where there is nothing yet.
+      // Right answers that can't be read must not take the form away with them.
       if (interrupted(error)) throw error;
       return missing(error) ? undefined : "unread";
     }

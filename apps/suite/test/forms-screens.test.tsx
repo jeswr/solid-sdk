@@ -547,7 +547,7 @@ it("takes no more thanks than people will be shown", async () => {
 });
 
 /** An answer that came with more than most people send. */
-async function withFiles() {
+async function withFiles(mentioned = 12, others = 1) {
   const all = await setup();
   const base = buildForm("https://x.example/quiz.ttl#form", { label: "Sky" }, [
     ["choice", "Team?", { options: [literal("Red"), literal("Blue")] }],
@@ -570,7 +570,7 @@ async function withFiles() {
   await all.access.open(form.model.shape, { kind: "anyone" });
   const folder = answersFolder(form.model.shape);
   const names = new Map<string, string>();
-  for (let i = 0; i < 13; i++) {
+  for (let i = 0; i < mentioned + others; i++) {
     const url = `${folder}a-file-${crypto.randomUUID()}`;
     names.set(url, `drawing ${i}.png`);
     await all.pod.fetch(url, {
@@ -579,7 +579,8 @@ async function withFiles() {
       body: "x",
     });
   }
-  const [taken, ...kept] = names.keys();
+  const [taken] = names.keys();
+  const kept = [...names.keys()].slice(others);
   const { body } = await storeModule.writeAnswer(
     form.model,
     `${folder}a.ttl#it`,
@@ -626,4 +627,17 @@ it("says so when a quiz's right answers can't be read, and offers no marks to ch
   show(session);
   await screen.findByText(/^The right answers couldn't be read just now, so they can't be changed/);
   expect(screen.queryByText("Not marked: no right answer chosen")).toBeNull();
+});
+
+it("lists no more files than anyone would send, however many a stranger sent", async () => {
+  const { session } = await withFiles(1, 53);
+  show(session);
+  const others = (await screen.findByText("Files that the answer doesn't mention")).parentElement;
+  expect(within(others as HTMLElement).getAllByRole("button")).toHaveLength(50);
+});
+
+it("stops reading a picture that is larger than a form takes", async () => {
+  const { store, form, taken } = await withFiles();
+  expect((await store.file(taken, form.model, { maxBytes: 1 })).size).toBe(1);
+  await expect(store.file(taken, form.model, { maxBytes: 0 })).rejects.toThrow();
 });
