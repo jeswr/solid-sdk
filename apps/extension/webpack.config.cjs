@@ -75,7 +75,7 @@ module.exports = {
         { from: 'src/options/options.css', to: 'options/options.css' },
         { from: 'src/save/save.html', to: 'save/save.html' },
         { from: 'src/save/save.css', to: 'save/save.css' },
-        { from: 'src/icons', to: 'icons' },
+        { from: 'src/icons/*.png', to: 'icons/[name][ext]' },
         // Generated from client-id-template.ts and the manifest's pinned public key.
         { from: 'public/clientid.jsonld', to: 'clientid.jsonld' },
       ],
