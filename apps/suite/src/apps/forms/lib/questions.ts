@@ -17,6 +17,8 @@ export interface FormModel extends Omit<StoredForm, "fields"> {
   fields: FieldDescriptor[];
 }
 
+type Options = NonNullable<FieldDescriptor["options"]>;
+
 /** What the person building a form chooses from. Each is an existing kind of stored question. */
 export const questionTypes = {
   text: "Short answer",
@@ -163,7 +165,7 @@ function foldOthers(form: StoredForm): FormModel {
       .filter(({ path }) => !texts.has(path))
       .map((field) =>
         others.has(field.path)
-          ? { ...field, options: field.options?.slice(0, -1) ?? [], other: true as const }
+          ? { ...field, options: (field.options as Options).slice(0, -1), other: true as const }
           : field,
       ),
   };
@@ -265,7 +267,7 @@ export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormMo
     old.length === now.length
       ? old.flatMap(({ value }, index) =>
           old.filter((option) => option.value === value).length === 1
-            ? [[value, now[index]?.value ?? value] as const]
+            ? [[value, (now[index] as Options[number]).value] as const]
             : [],
         )
       : [],
@@ -403,11 +405,11 @@ export function askIf(
 ): FormModel {
   return {
     ...form,
-    groups: form.groups.map(({ askedIf, ...group }) =>
-      group.iri === iri
-        ? { ...group, ...(condition ? { askedIf: condition } : {}) }
-        : { ...group, ...(askedIf ? { askedIf } : {}) },
-    ),
+    groups: form.groups.map((group) => {
+      if (group.iri !== iri) return group;
+      const { askedIf: _old, ...open } = group;
+      return condition ? { ...open, askedIf: condition } : open;
+    }),
   };
 }
 /** Put back a section that was deleted a moment ago, with the questions it had. */

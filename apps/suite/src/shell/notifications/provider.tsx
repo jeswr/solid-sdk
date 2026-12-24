@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { readNotes } from "@/apps/forms/lib/new-answers";
 import { onBlockedListChange } from "../../lib/chat-blocked";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
@@ -100,6 +101,8 @@ function PodNotificationSource({
           })
         : undefined;
     let notices: Promise<NotificationSource> | undefined;
+    // Forms is loaded only for somebody who has a form open for answers.
+    const hasOpenForm = (webId: string) => Object.values(readNotes(webId)).some(({ open }) => open);
     const answerNotices = (person: SuiteAccount & { webId: string }) =>
       import("@/apps/forms/lib/data/answer-notices").then(({ createAnswerNotices }) =>
         createAnswerNotices({
@@ -141,6 +144,7 @@ function PodNotificationSource({
               id: `form-answers:${account.id}`,
               optional: true,
               async list(signal) {
+                if (!hasOpenForm(account.webId)) return [];
                 notices ??= answerNotices(account);
                 return (await notices).list(signal);
               },

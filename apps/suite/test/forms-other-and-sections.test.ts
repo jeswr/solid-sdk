@@ -170,6 +170,11 @@ describe("a section that follows an answer", () => {
     expect(Object.keys(problems(strict, { [diet.key]: ["Vegan"] }, validate))).toEqual([
       coming.key,
     ]);
+    const phone = { ...coming, key: "phone", path: `${coming.path}p`, minCount: 1 };
+    const both = { ...form, fields: [coming, phone, diet] };
+    expect(Object.keys(problems(both, { [coming.key]: "Yes" }, validate)).sort()).toEqual(
+      ["phone", diet.key].sort(),
+    );
     // Ticked before the person changed their mind.
     const changed = { [coming.key]: "No", [diet.key]: ["Vegan"] };
     expect(toValues(form, changed)).toEqual({ [coming.key]: "No" });
