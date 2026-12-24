@@ -7,12 +7,19 @@ export interface Told {
   reached: InviteeData[];
   missed: InviteeData[];
 }
-/** Tell guests through their own inboxes that an event is off, and say who that did not reach.
- * Only ever called because the person ticked it. */
-export async function tellCancelled(
+/** What guests are told. It names neither the event nor its date: an inbox can be readable by
+ * others, and the event page says them. */
+const NEWS = {
+  cancelled: "An event you were invited to is cancelled",
+  changed: "The time or place of an event you were invited to has changed",
+} as const;
+/** Tell guests something through their own inboxes, and say who that did not reach. Only ever
+ * called because the person asked for it. */
+export async function tellGuests(
   session: Pick<PodSession, "fetch" | "webId" | "storageUrl">,
   event: Pick<Invitation, "url">,
   guests: readonly InviteeData[],
+  news: keyof typeof NEWS,
 ): Promise<Told> {
   const notify = createNotify({
     fetch: session.fetch,
@@ -22,10 +29,9 @@ export async function tellCancelled(
   const results = await Promise.all(
     guests.map(async ({ webId }) => {
       if (!webId) return false;
-      // No name or date: an inbox can be readable by others, and the event page says them.
       return notify(webId, {
         ...roomInvitation(event.url),
-        summary: "An event you were invited to is cancelled",
+        summary: NEWS[news],
         actor: session.webId,
       }).then(
         ({ delivered }) => delivered,

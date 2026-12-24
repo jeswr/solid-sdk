@@ -4,6 +4,13 @@ import { expect, it, vi } from "vitest";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
 import { count, hostOf, moment, nameList, period } from "../../src/apps/events/lib/format";
 import {
+  changeText,
+  planOf,
+  readReceipt,
+  receiptKey,
+  writeReceipt,
+} from "../../src/apps/events/lib/invitations";
+import {
   calendarFileName,
   cancellationEmail,
   eventsHref,
@@ -210,4 +217,58 @@ it("sends no sign-in to a stranger's pod, and keeps the demo inside the browser"
   expect(ownEventFetch(solid)).not.toBe(own);
   expect(ownEventFetch(solid)).toBe(ownEventFetch(solid));
   vi.unstubAllGlobals();
+});
+
+/** The event with a plan; a field given as undefined isn't part of it. */
+const plan = (patch: { [K in keyof Invitation]?: Invitation[K] | undefined } = {}) =>
+  Object.fromEntries(
+    Object.entries({
+      ...event,
+      endDate: new Date(2027, 0, 9, 22),
+      location: "The Blue Door",
+      ...patch,
+    }).filter(([, value]) => value !== undefined),
+  ) as unknown as Invitation;
+it("says what changed since somebody replied, and what it was", () => {
+  const before = planOf(plan());
+  expect(changeText(undefined, plan())).toBeUndefined();
+  expect(changeText(before, plan({ name: "Dinner", description: "New" }))).toBeUndefined();
+  expect(changeText(before, plan({ startDate: new Date(2027, 0, 9, 20) }))).toEqual({
+    title: "The time has changed since you replied.",
+    before: `It was ${period(before)}.`,
+  });
+  expect(changeText(before, plan({ endDate: undefined }))?.title).toContain("The time has");
+  expect(changeText(planOf(plan({ endDate: undefined })), plan())?.title).toContain("The time has");
+  expect(changeText(before, plan({ address: "Quay Street" }))).toEqual({
+    title: "The place has changed since you replied.",
+    before: "It was at The Blue Door.",
+  });
+  expect(
+    changeText(planOf(plan({ location: undefined })), plan({ startDate: new Date(2027, 0, 8) })),
+  ).toMatchObject({
+    title: "The time and place have changed since you replied.",
+    before: expect.stringMatching(/, without a place\.$/),
+  });
+});
+it("keeps the plan somebody answered with their reply", () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => kept.set(key, value),
+  });
+  const event = plan({ endDate: undefined, location: undefined });
+  const reply = {
+    event: `${event.url}#it`,
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: new Date(),
+  };
+  writeReceipt(undefined, event.url, reply, event);
+  expect(readReceipt(undefined, event.url)?.plan).toEqual(planOf(event));
+  writeReceipt(undefined, event.url, reply, plan());
+  expect(readReceipt(undefined, event.url)?.plan).toEqual(planOf(plan()));
+  for (const broken of [undefined, null, {}, { startDate: "never" }]) {
+    kept.set(receiptKey(undefined, event.url), JSON.stringify({ plan: broken }));
+    expect(readReceipt(undefined, event.url)?.plan).toBeUndefined();
+  }
 });

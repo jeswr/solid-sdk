@@ -52,11 +52,9 @@ model and the host supplies the ACP dialect from trusted deployment settings.
 
 Publishing grants invitees (or the public for link invitations) Read on the invitation and **Append only
 on the reply container**. The public, or anyone holding a link, **never gets Read on `rsvps/` or on a
-reply**: link invitations accept anonymous Append only, so a guest list is not available for them
-(`guestListAvailable(event)` is false, a requested list is stored hidden, and the host UI says so). A visible
-guest list is offered only for invitation-only events, as inherited Read for the named invited WebIDs.
-(A host-written summary document would let link visitors see names or counts without exposing raw replies;
-that is not built yet.) Publishing verifies the reply container afterwards and fails closed if it is
+reply**: link invitations accept anonymous Append only. For invitation-only events a visible guest list is
+inherited Read on the replies for the named invited WebIDs (`guestListAvailable(event)`). For link
+invitations it is a separate document (`showsGuestList(event)`, see [below](#guest-list-for-link-holders)). Publishing verifies the reply container afterwards and fails closed if it is
 readable beyond that audience. Editing a published link invitation withdraws any public (or signed-in) guest-list Read an
 earlier version granted, and only that: the organiser's and every named agent's access is kept, a rule that
 also covers another agent is refused rather than revoked whole, and nothing is written when there is nothing
@@ -130,7 +128,7 @@ The explicit `demo: true` adapter ignores any supplied client and requires the i
 non-enforcement header. It is never selected automatically for real storage and does not establish
 actual access enforcement.
 
-Visibility and the guest-list setting are fixed after creation. Saved drafts can be published after
+Visibility is fixed after creation, and so is the guest-list setting of an invitation for named guests. Saved drafts can be published after
 confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
 invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes every grant on the invitation
 and its replies except the organiser's and confirms that none is left, then writes the invitation back as a private draft, which can be published
@@ -138,9 +136,11 @@ again. On a draft it withdraws whatever access a failed publication left; `isSha
 there is any. On WAC and ACP alike that covers people who aren't on the guest list, groups, signed-in agents and the
 public, whoever granted it, because a draft is private. A rule that also covers the organiser is never deleted.
 The same withdrawal follows a failed publication or `reshare`. After the draft write it withdraws access once more, so a `reshare` that read the published
-state before that write cannot leave a shared draft. It throws `UnshareError` (`sharingWithdrawn`
-false: a check before the withdrawal refused, or the withdrawal could not be confirmed, and nothing
-was written, unless `drafted` is true: the draft was written but the second withdrawal could not be
+state before that write cannot leave a shared draft. When the check
+before the withdrawal refuses, whatever access can be withdrawn still is, and sharing counts as stopped only
+if the same check then passes and both documents are proved to be the organiser's alone. It throws `UnshareError` (`sharingWithdrawn`
+false: the withdrawal could not be confirmed, and nothing
+was written to the invitation, unless `drafted` is true: the draft was written but the second withdrawal could not be
 confirmed; true: access is withdrawn but the draft state could not be written, so `reshare` restores
 sharing if wanted). A cancelling or postponing edit whose write fails after it closed replies
 throws `RepliesClosedError`, only when the invitation was scheduled; its message says the edit was
@@ -190,6 +190,35 @@ invitation is saved and fully usable, and `registerInTypeIndex(invitation)` retr
 Foreign URLs are read only in the browser. Node consumers must inject a DNS-pinned transport according to
 guarded-fetch's contract. Remote descriptions are plain text. Validated HTTP(S) cover images load only on the organiser
 detail and invite page, with lazy loading and no referrer.
+
+An event can also keep a small picture itself. `EventData.image` is then a base64 `data:` URL of a JPEG, PNG or WebP
+of at most `MAX_PICTURE_BYTES` (60 KiB), which `isEventPicture` recognises; other `data:` URLs are refused. In the
+document, `schema:image` names a `schema:ImageObject` at `#picture` whose `schema:contentUrl` holds the picture. It has
+the event's own audience, is withdrawn and deleted with it, and can be shown to a guest at once, because showing it
+contacts nobody. Every reader of the event downloads it, hence the limit. Writing one needs the `factory` option.
+
+## Guest list for link holders
+
+`guestListVisible` on a link invitation means that the organiser shows who is coming to everyone with the
+link. It is off unless asked for. `events/<id>/guest-list.ttl` is then a public, read-only document that only
+the organiser's app writes: `dct:created`, and one `schema:RsvpAction` for each guest with the event
+(`schema:object`), the answer and a name. It has no WebID, email address, note, number of extra guests, reply
+address or time of an answer; a name that looks like an address is left out (`publicName`). It uses the generated
+accessors and adds no vocabulary. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
+without one there are no such lists, and a requested one is stored hidden.
+
+- The invitation says that there is a list before there is one, so guests are told before they answer.
+  `dct:created` is when it began to say so, by the server's clock where it gives a date. `listedGuests` leaves out
+  everyone whose latest answer is not newer than that: they were told that only the organiser sees it.
+- `showGuestList` and `hideGuestList` change it for a published event; a draft is changed with `update`.
+  Hiding deletes the document, confirms that it is gone, saves the invitation without it, and then checks again. `GuestListError`
+  says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
+- `updateGuestList` writes conditionally and never creates, so a tab that still shows an old state can't bring back a list that was hidden.
+- `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
+  and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
+- Guests read it with `readGuestList(fetch, eventUrl, factory)`, which bounds the size, the number of guests and each name.
+
+The list changes only when the organiser's app is open: nothing else can write it.
 
 ## Reply trust model
 

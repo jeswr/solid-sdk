@@ -199,6 +199,18 @@
   object-fit: cover;
   border-radius: var(--radius-lg);
 }
+.ev-picture {
+  display: grid;
+  gap: var(--space-2);
+}
+.ev-picture .ev-cover-image {
+  max-height: 11rem;
+}
+.ev-picture-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .ev-facts {
   display: grid;
   gap: var(--space-2);
@@ -362,6 +374,25 @@
   font-size: var(--text-sm);
 }
 
+/* What others will see of an answer: read before it is sent. */
+.ev-seen {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.ev-changed {
+  display: grid;
+  gap: 2px;
+}
+.ev-list-switch {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
 .ev-rsvp form,
 .ev-form {
   display: grid;
@@ -464,6 +495,16 @@
   margin: 0;
   font-weight: 400;
   line-height: 1.4;
+}
+.ev-check:has(small) {
+  align-items: start;
+}
+.ev-check > span {
+  display: grid;
+}
+.ev-check small {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
 }
 .ev-choice input,
 .ev-check input {
