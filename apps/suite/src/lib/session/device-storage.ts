@@ -25,6 +25,7 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
 import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import type { SuiteAccount } from "@/shell/session/types";
 
@@ -228,8 +229,24 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
   },
   // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
-  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
-  // Other people's presentations opened here (`slides/state/shared-decks.ts`).
+  {
+    prefix: "recipes:device:",
+    owns: byWebId,
+    shared: true,
+    signedOut: (rest) => rest.startsWith("anonymous:"),
+    atSignOut: "delete",
+  },
+  // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: SAVED_TRIPS_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Other people's presentations opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
@@ -393,6 +410,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],
       ["suite:calendar:second-zone:", byWebId, "a Calendar setting"],
       ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
+      ["suite:calendar:default-view:", byWebId, "a Calendar setting"],
+      ["suite:calendar:settings:", byWebId, "which of those settings the pod already has"],
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],

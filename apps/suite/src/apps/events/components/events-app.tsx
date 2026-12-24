@@ -258,6 +258,7 @@ function EventsWorkspace() {
                         key={row.url}
                         event={row}
                         fetch={fetch}
+                        controller={controller}
                         now={now}
                         href={eventsHref({ view: place.view, event: row.url })}
                       />

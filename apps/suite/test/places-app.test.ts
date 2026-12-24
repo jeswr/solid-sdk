@@ -288,6 +288,64 @@ it.each([
   await click(named("Discard"));
   expect(document.querySelector("[role=dialog]")).toBeNull();
 });
+// Leaving for the new place form used to lose the notes and times that were typed already.
+it("keeps a new visit as it was while its place is added, or is not", async () => {
+  const repo = setup();
+  window.history.replaceState(null, "", "/places?view=places");
+  await openApp();
+  const added = {
+    ...place,
+    url: "https://pod.example/places/places/pier.ttl",
+    data: { ...place.data, name: "Pier" },
+  };
+  repo.addPlace.mockResolvedValueOnce(added);
+  repo.addVisit.mockResolvedValueOnce({
+    ...visit,
+    data: { ...visit.data, place: entities.Place.subject(added.url) },
+  });
+  await click(named("New visit"));
+  await type("Notes", "Windy");
+  const search = document.querySelector<HTMLInputElement>("[placeholder='Search your places']");
+  if (!search) throw new Error("Missing search");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Pier");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const nameField = () =>
+    [...document.querySelectorAll("label")]
+      .filter((item) => item.textContent === "Name")
+      .map((item) => document.getElementById(item.htmlFor) as HTMLInputElement)[0];
+  await click(named("It’s a new place"));
+  expect(nameField()?.value).toBe("Pier");
+  const dialogs = () => [...document.querySelectorAll<HTMLElement>("[role=dialog]")];
+  const cancel = () =>
+    [...(dialogs().at(-1)?.querySelectorAll("button") ?? [])].find(
+      ({ textContent }) => textContent === "Cancel",
+    ) as HTMLElement;
+  await click(cancel());
+  expect(dialogs()).toHaveLength(1);
+  expect(field("Notes")?.value).toBe("Windy");
+  await click(named("It’s a new place"));
+  await type("Or paste coordinates or a map link", "52.1, 1.5");
+  await act(async () => {
+    nameField()
+      ?.closest("form")
+      ?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(repo.addPlace).toHaveBeenCalledExactlyOnceWith({
+    name: "Pier",
+    category: "other",
+    latitude: 52.1,
+    longitude: 1.5,
+    saved: false,
+  });
+  expect(dialogs()).toHaveLength(1);
+  await submit();
+  expect(repo.addVisit).toHaveBeenCalledExactlyOnceWith(
+    added.url,
+    expect.objectContaining({ notes: "Windy" }),
+  );
+});
 it("offers to put back the visits of a place that could not be deleted", async () => {
   const repo = setup();
   const shown = vi.spyOn(toast, "success");

@@ -2,14 +2,20 @@
 "use client";
 import { DAYS, type RecipeRecord } from "@jeswr/solid-recipe";
 import { Button, EmptyState, IconButton } from "@jeswr/suite-ui";
-import { ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
+import { BookOpen, ChefHat, Clock, Heart, Plus, Users, X } from "lucide-react";
+import { useState } from "react";
+import { OpenedFromOthers } from "@/components/opened-from-others";
+import { forgetOpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
-import { HOME, type RecipesRoute, SORTS } from "../lib/address";
+import { HOME, type RecipesRoute, routeHref, SORTS, TIMES } from "../lib/address";
 import { facet, filterRecipes, isoDay, totalTime, weekDays } from "../lib/recipes";
+import { openedKey } from "../lib/shared-recipe";
 import { subjectOf } from "../lib/shopping";
 import { useRecipes } from "../state/recipes-context";
 import { RecipeImage, useWebPictures } from "./recipe-image";
 import { type Go, RouteLink } from "./use-route";
+
+const device = () => localStorage;
 
 export function RecipeBox({
   route,
@@ -24,13 +30,16 @@ export function RecipeBox({
   onAdd: () => void;
   onImport: () => void;
 }) {
-  const { recipes, plans, actions, pictures } = useRecipes();
+  const { recipes, plans, actions, pictures, session } = useRecipes();
+  const key = openedKey(session.webId);
+  const [opened, setOpened] = useState(() => readOpenedItems(device, key));
   const [web, setWeb] = useWebPictures();
   const shown = filterRecipes(recipes, route);
-  const { query, category, cuisine, tag, favourites } = route;
-  const filtered = !!(query || category || cuisine || tag || favourites);
+  const { query, category, cuisine, tag, favourites, within } = route;
+  const filtered = !!(query || category || cuisine || tag || favourites || within);
   const filter = (change: Partial<RecipesRoute>) => go(change, { replace: true });
-  const clear = () => filter({ query: "", category: "", cuisine: "", tag: "", favourites: false });
+  const clear = () =>
+    filter({ query: "", category: "", cuisine: "", tag: "", favourites: false, within: 0 });
   const today = isoDay(new Date());
   const days = weekDays(today);
   const plan = plans.find((item) => item.data.name === days[0]);
@@ -58,6 +67,18 @@ export function RecipeBox({
         ))}
       </select>
     );
+  const others = opened.length > 0 && !filtered && (
+    <section className="recipes-others">
+      <h2>Opened from other people</h2>
+      <OpenedFromOthers
+        items={opened}
+        href={(recipe) => routeHref({ ...HOME, recipe })}
+        untitled="Untitled recipe"
+        icon={<BookOpen aria-hidden="true" />}
+        onForget={(url) => setOpened(forgetOpenedItem(device, key, url))}
+      />
+    </section>
+  );
   if (!recipes.length)
     return (
       <>
@@ -79,6 +100,7 @@ export function RecipeBox({
             </Button>
           }
         />
+        {others}
       </>
     );
   return (
@@ -126,6 +148,19 @@ export function RecipeBox({
           <Heart aria-hidden="true" fill={favourites ? "currentColor" : "none"} />
           Favourites
         </Button>
+        <select
+          aria-label="Time"
+          value={within}
+          data-active={!!within || undefined}
+          onChange={(event) => filter({ within: Number(event.target.value) })}
+        >
+          <option value={0}>Any time</option>
+          {Object.entries(TIMES).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
         {menu("category", "Category", "All categories", facet(recipes, "category"))}
         {menu("cuisine", "Cuisine", "All cuisines", facet(recipes, "cuisine"))}
         {menu("tag", "Tag", "All tags", facet(recipes, "keywords"))}
@@ -180,6 +215,7 @@ export function RecipeBox({
           </Button>
         </p>
       )}
+      {others}
     </>
   );
 }

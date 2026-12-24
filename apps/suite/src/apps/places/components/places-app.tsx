@@ -33,12 +33,12 @@ import { reportUnsaved } from "@/shell/lib/unsaved";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type PlacesRoute, placeKey, readRoute, routeHref, type View } from "../lib/address";
 import { openPlaces } from "../lib/data";
-import { plural } from "../lib/format";
+import { brief, plural } from "../lib/format";
 import type { Position } from "../lib/map";
 import { type PlacesController, placesController } from "../state/controller";
 import { ImportView } from "./import-view";
 import { PlaceDetail } from "./place-detail";
-import { AddPlaceDialog } from "./place-form";
+import { AddPlaceDialog, placeFrom } from "./place-form";
 import { MapView, NO_FILTER, PlacesList } from "./places-list";
 import { StatsView } from "./stats-view";
 import { TimelineView } from "./timeline-view";
@@ -92,12 +92,18 @@ function ViewLinks({
   );
 }
 type Task =
-  | { kind: "add-place"; position?: Position | undefined; thenVisit?: boolean }
+  | {
+      kind: "add-place";
+      position?: Position | undefined;
+      name?: string;
+      notes?: string | undefined;
+      /** Another one follows, so stay where the person is. */
+      stay?: boolean;
+    }
   | {
       kind: "visit";
       visit?: RecordValue<VisitData>;
       place?: RecordValue<PlaceData> | undefined;
-      here?: boolean;
     };
 
 /** What to go back to after a dialog. A menu closes with the choice, so that is its button. */
@@ -246,7 +252,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   );
   const deleted = useUndo(controller);
   const deleteVisit = async (visit: RecordValue<VisitData>, name: string) => {
-    deleted(`the visit to '${name}'`, await controller.removeVisit(visit));
+    deleted(`the visit to '${brief(name)}'`, await controller.removeVisit(visit));
   };
   const deleteJourney = async (journey: RecordValue<JourneyData>, name: string) => {
     deleted(`'${name}'`, await controller.removeJourney(journey));
@@ -255,7 +261,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     const records = await controller.removePlace(target);
     if (records?.length && !records.some(({ kind }) => kind === "Place")) {
       deleted(
-        `${plural(records.length, "visit")} to '${target.data.name}'`,
+        `${plural(records.length, "visit")} to '${brief(target.data.name)}'`,
         records,
         "The place itself is still here.",
         records.length === 1 ? undefined : "are back",
@@ -266,7 +272,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     if (records && now.place === placeKey(target.url)) move({ place: undefined });
     const visits = (records?.length ?? 0) - 1;
     deleted(
-      `'${target.data.name}'`,
+      `'${brief(target.data.name)}'`,
       records,
       visits > 0
         ? `${visits === 1 ? "Its visit was" : `Its ${plural(visits, "visit")} were`} deleted with it.`
@@ -276,7 +282,12 @@ function Connected({ controller, session }: { controller: PlacesController; sess
   const ready = state.status === "ready";
   const locked = !ready || offline;
   const logVisit = () => setTask({ kind: "visit", place });
-  const newPlace = () => setTask({ kind: "add-place" });
+  const newPlace = (position?: Position) => setTask({ kind: "add-place", position });
+  /** Show everything with one tag, on the map if that is open. */
+  const showTag = (tag: string) => {
+    setFilter({ ...NO_FILTER, tag });
+    go({ view: view === "map" ? "map" : "places", place: undefined, query: undefined });
+  };
   const listProps = {
     snapshot,
     query: route.query ?? "",
@@ -286,6 +297,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     selected: place?.url,
     select,
     newPlace,
+    showImport: () => goTo("import"),
     offline,
   };
   return (
@@ -309,7 +321,12 @@ function Connected({ controller, session }: { controller: PlacesController; sess
         onSubmit: search,
       }}
       actions={
-        <Button variant="outline" className="pl-new-place" disabled={locked} onClick={newPlace}>
+        <Button
+          variant="outline"
+          className="pl-new-place"
+          disabled={locked}
+          onClick={() => newPlace()}
+        >
           <MapPinPlus size={16} aria-hidden="true" />
           <span>New place</span>
         </Button>
@@ -342,6 +359,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
             removeVisit={(visit) => void deleteVisit(visit, shown.data.name)}
             remove={() => void deletePlace(shown)}
             showDay={(day) => go({ view: "timeline", day, place: undefined })}
+            showTag={showTag}
           />
         ) : undefined
       }
@@ -410,6 +428,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 offline={offline}
                 editVisit={(visit) => setTask({ kind: "visit", visit })}
                 removeVisit={(...visit) => void deleteVisit(...visit)}
+                showImport={() => goTo("import")}
                 removeJourney={(...journey) => void deleteJourney(...journey)}
               />
             )}
@@ -429,6 +448,8 @@ function Connected({ controller, session }: { controller: PlacesController; sess
                 offline={offline}
                 showDay={(day) => go({ view: "timeline", day, place: undefined })}
                 showMap={() => goTo("map")}
+                places={snapshot.places}
+                find={(place) => setTask({ kind: "add-place", ...place, stay: true })}
               />
             )}
           </>
@@ -447,39 +468,29 @@ function Connected({ controller, session }: { controller: PlacesController; sess
           webId={webId}
           snapshot={snapshot}
           position={task.position}
+          name={task.name}
+          notes={task.notes}
           offline={offline}
-          submit={async ({ address, notes, ...data }) => {
-            const added = await controller.addPlace({
-              name: data.name,
-              category: data.category,
-              latitude: data.latitude,
-              longitude: data.longitude,
-              saved: !task.thenVisit,
-              ...(address ? { address } : {}),
-              ...(notes ? { notes } : {}),
-            });
+          submit={async (data) => {
+            const added = await controller.addPlace(placeFrom(data, true));
             if (!added) return;
-            if (task.thenVisit) {
-              setTask({ kind: "visit", place: added, here: !!task.position });
-              return;
-            }
             setTask(null);
-            go({ place: placeKey(added.url), ...(view === "map" ? {} : { view: "places" }) });
-            toast.success(`Added ${added.data.name}`);
+            if (!task.stay)
+              go({ place: placeKey(added.url), ...(view === "map" ? {} : { view: "places" }) });
+            toast.success(`Added ${brief(added.data.name)}`);
           }}
         />
       )}
       {task?.kind === "visit" && (
         <VisitDialog
           key={task.visit?.url ?? "new"}
+          webId={webId}
           snapshot={snapshot}
           controller={controller}
           visit={task.visit}
           place={task.place}
-          here={task.here ?? false}
           offline={offline}
           close={() => setTask(null)}
-          addPlace={(position) => setTask({ kind: "add-place", position, thenVisit: true })}
           saved={({ data }) => {
             setTask(null);
             if (!task.visit)

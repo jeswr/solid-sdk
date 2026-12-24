@@ -2,7 +2,6 @@
 import {
   EVENT_STATUS,
   type EventData,
-  guestListAvailable,
   type Invitation,
   type InviteeData,
   validateEvent,
@@ -30,13 +29,11 @@ export function invitationForm(
     capacity: text("capacity") ? Number(text("capacity")) : undefined,
     rsvpDeadline: text("rsvpDeadline") ? new Date(text("rsvpDeadline")) : undefined,
     visibility: existing?.visibility ?? (text("visibility") === "link" ? "link" : "invitees"),
-    // Only invitation-only events can show a guest list; a link holder never reads raw replies.
+    // A draft for anyone with the link can still change this; otherwise it isn't in the form.
     guestListVisible:
-      existing?.guestListVisible ??
-      guestListAvailable({
-        visibility: text("visibility") === "link" ? "link" : "invitees",
-        guestListVisible: form.get("guestListVisible") === "on",
-      }),
+      existing && !(existing.publication === "draft" && existing.visibility === "link")
+        ? existing.guestListVisible
+        : form.get("guestListVisible") === "on",
     publication: existing
       ? existing.publication === "draft" && text("publication") === "published"
         ? "published"

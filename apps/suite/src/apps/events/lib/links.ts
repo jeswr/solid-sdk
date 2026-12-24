@@ -3,6 +3,7 @@ import type { Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { period } from "./format";
 import type { EventFilter } from "./forms";
+import { planChange, planOf } from "./invitations";
 
 export type EventsView = EventFilter | "invited";
 export const VIEWS: readonly { view: EventsView; label: string; heading: string }[] = [
@@ -84,6 +85,26 @@ export function cancellationEmail(event: Invitation, to: readonly string[] = [])
     `${event.name} is cancelled.`,
     `It was planned for: ${period(event)}`,
   ]);
+}
+/** The same, to say what is different now from the event as it was. */
+export function changeEmail(
+  before: Invitation,
+  event: Invitation,
+  link: string,
+  to: readonly string[] = [],
+): string {
+  const change = planChange(planOf(before), event);
+  const now = planOf(event).where;
+  return addressed(to, `Changed: ${event.name}`, [
+    `The plan for ${event.name} has changed.`,
+    `When: ${period(event)}${change?.when ? ` (it was ${period(before)})` : ""}`,
+    now && `Where: ${now}`,
+    `See the details, and change your reply if you need to:\n${link}`,
+  ]);
+}
+/** An empty note to the guests, with the link at the end. */
+export function noteEmail(event: Invitation, link: string, to: readonly string[] = []): string {
+  return addressed(to, event.name, ["\n", `The event page:\n${link}`]);
 }
 /** A file name for an event's calendar file, on any system. */
 export function calendarFileName(name: string): string {

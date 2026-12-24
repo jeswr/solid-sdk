@@ -1,13 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  bookingName,
+  includes,
+  isTrusted,
+  NOBODY,
   type Reservation,
   type Trip,
   tripBookings,
-  tripDays,
 } from "@jeswr/solid-trips";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -16,19 +18,24 @@ import {
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, MoreHorizontal, Plus } from "lucide-react";
+import { ArrowLeft, MoreHorizontal, Users } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { formatDays } from "@/lib/dates";
-import { plainTextLinks } from "@/lib/plain-text-links";
 import { AppHeading } from "@/shell/app-frame";
+import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { readView, viewHref, viewLabels } from "../lib/address";
 import { tripEntries } from "../lib/calendar-entries";
-import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
-import { useTrips } from "../state/trips-context";
-import { BookingCard, NEXT_ID } from "./booking-card";
+import { countdown, localDay } from "../lib/when";
+import { useReadOnly, useTrips } from "../state/trips-context";
+import { BookingActions, Unverified } from "./booking-actions";
+import { Itinerary } from "./itinerary";
 import { offerUndo } from "./offer-undo";
+import { ShareTrip, SharingNotice } from "./share-trip";
+
+const TripMap = dynamic(() => import("./trip-map"), { ssr: false });
 
 export function TripPage({
   trip,
@@ -48,25 +55,22 @@ export function TripPage({
   /** Go back to the list the trip was on, after deleting. */
   leave: (list: string) => void;
 }) {
-  const { reservations, state, session } = useTrips();
+  const { reservations, saving, state, session, store } = useTrips();
   const today = localDay(now);
-  const { days, undated } = tripDays(trip, reservations);
   const bookings = tripBookings(trip, reservations);
   const away = countdown(trip, today);
-  // Before the day itself the date and the countdown say enough.
-  const next = away && !away.startsWith("In ") ? upcoming(days, now) : undefined;
-  const nextAt =
-    next && (next.moment.phase === "end" ? next.moment.item.end : next.moment.item.start);
+  const readers = trip.id.startsWith("pending:") ? undefined : store.readers(trip.id);
+  const [sharing, setSharing] = useState(false);
+  const [mapping, setMapping] = useState(false);
+  const online = !useNeedsConnection().disabled;
+  // Access is changed on what the pod holds, so a change on its way there goes first.
+  const busy = saving > 0 || trip.id.startsWith("pending:");
+  const connection = useReadOnly();
+  const share = {
+    disabled: busy || connection.disabled,
+    title: connection.disabled ? connection.reason : undefined,
+  };
   const back = readView(trip.archived ? "archive" : trip.endDate < today ? "past" : null);
-  const card = (moment: (typeof days)[number]["moments"][number]) => (
-    <BookingCard
-      key={`${moment.item.id} ${moment.phase}`}
-      moment={moment}
-      trip={trip}
-      highlight={next?.moment === moment ? (next.now ? "Now" : "Next") : undefined}
-      edit={(booking) => book({ booking })}
-    />
-  );
   return (
     <div className="tr-trip-page">
       <Link className="tr-back" href={viewHref(back)}>
@@ -81,11 +85,29 @@ export function TripPage({
               .filter(Boolean)
               .join(" · ")}
             {away && <span className="tr-away">{away}</span>}
+            {readers && !includes(NOBODY, readers) && (
+              <span className="tr-shared">
+                <Users size={15} aria-hidden="true" />
+                {readers.link
+                  ? "Anyone with the link can view it"
+                  : `Shared with ${readers.people.length === 1 ? "1 person" : `${readers.people.length} people`}`}
+              </span>
+            )}
           </p>
         </div>
         <div className="tr-actions tr-trip-actions">
           {add}
           <AddToCalendar session={session} entries={tripEntries(trip, bookings)} />
+          {/* On a phone it is in the menu, which keeps the actions on one line. */}
+          <Button
+            variant="outline"
+            className="tr-share"
+            onClick={() => setSharing(true)}
+            {...share}
+          >
+            <Users size={16} aria-hidden="true" />
+            Share
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton variant="outline" label="More actions for this trip">
@@ -93,12 +115,25 @@ export function TripPage({
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={edit}>Edit trip</DropdownMenuItem>
+              <DropdownMenuItem
+                className="tr-share-item"
+                disabled={share.disabled}
+                onSelect={() => setSharing(true)}
+              >
+                Share
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={connection.disabled} onSelect={edit}>
+                Edit trip
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!online} onSelect={() => setMapping(true)}>
+                Show on a map
+              </DropdownMenuItem>
               {/* Once the menu has gone, so that it is not on the paper. */}
               <DropdownMenuItem onSelect={() => setTimeout(() => window.print(), 100)}>
                 Print or save as PDF
               </DropdownMenuItem>
               <DropdownMenuItem
+                disabled={connection.disabled}
                 onSelect={() => {
                   const archived = !trip.archived;
                   state.edit(trip.id, { archived });
@@ -115,6 +150,7 @@ export function TripPage({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
+                disabled={connection.disabled}
                 onSelect={() => {
                   const undo = state.removeTrip(trip.id);
                   leave(viewHref(back));
@@ -127,53 +163,32 @@ export function TripPage({
           </DropdownMenu>
         </div>
       </header>
-      {next && nextAt && (
-        <a className="tr-jump" href={`#${NEXT_ID}`}>
-          <strong>{next.now ? "Now" : "Next"}</strong>
-          <span>
-            {next.moment.phase === "end" && "Leaving "}
-            {bookingName(next.moment.item)},{" "}
-            {nextAt.slice(0, 10) === today ? "today" : shortDay(nextAt)}
-            {clock(nextAt) && ` at ${clock(nextAt)}`}
-          </span>
-        </a>
-      )}
-      {trip.notes && <p className="tr-notes">{plainTextLinks(trip.notes)}</p>}
-      <div className="tr-days">
-        {days.map((day) => (
-          <section className="tr-day" key={day.date} aria-label={longDay(day.date)}>
-            <div className="tr-day-head">
-              <h2>{longDay(day.date)}</h2>
-              {day.date === today && <span className="tr-today">Today</span>}
-              {day.outside && <span className="tr-muted">Outside your trip dates</span>}
-              <IconButton
-                variant="ghost"
-                label={`Add a booking on ${longDay(day.date)}`}
-                onClick={() => book({ day: day.date })}
-              >
-                <Plus size={18} aria-hidden="true" />
-              </IconButton>
-            </div>
-            {day.moments.map(card)}
-            {!day.moments.length && !day.staying.length && (
-              <p className="tr-free">Nothing booked</p>
-            )}
-            {day.staying.map((item) => (
-              <p className="tr-free" key={item.id}>
-                Staying at {bookingName(item)}
-              </p>
-            ))}
-          </section>
-        ))}
-        {undated.length > 0 && (
-          <section className="tr-day" aria-label="No date yet">
-            <div className="tr-day-head">
-              <h2>No date yet</h2>
-            </div>
-            {undated.map((item) => card({ item, phase: "start" }))}
-          </section>
+      <SharingNotice trip={trip} busy={busy} openShare={() => setSharing(true)} />
+      <Itinerary
+        trip={trip}
+        bookings={reservations}
+        now={now}
+        reader={session.displayName}
+        mark={(item) => !isTrusted(item) && <Unverified item={item} />}
+        actions={(item) => (
+          <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />
         )}
-      </div>
+        add={(day) => book({ day })}
+        disabled={connection.disabled}
+        write={(change) => {
+          const now = state.getSnapshot().trips.find(({ id }) => id === state.resolveId(trip.id));
+          state.edit(trip.id, { notes: change((now ?? trip).notes) });
+        }}
+      />
+      {mapping && (
+        <TripMap
+          trip={trip}
+          bookings={bookings}
+          webId={session.webId}
+          close={() => setMapping(false)}
+        />
+      )}
+      {sharing && <ShareTrip trip={trip} close={() => setSharing(false)} />}
     </div>
   );
 }

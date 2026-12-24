@@ -12,7 +12,12 @@ import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/recipes/demo/sample";
 import { deviceKey } from "../src/apps/recipes/state/device";
-import { RecipesProvider, useRecipes } from "../src/apps/recipes/state/recipes-context";
+import { PictureAccessError } from "../src/apps/recipes/state/recipe-state";
+import {
+  RecipesProvider,
+  useRecipeReader,
+  useRecipes,
+} from "../src/apps/recipes/state/recipes-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { beforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import { act, h, mount } from "./drive-ui-dom";
@@ -23,7 +28,7 @@ vi.mock("@jeswr/solid-recipe", async (original) => ({
 }));
 vi.mock("../src/apps/recipes/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("@jeswr/suite-ui", () => ({
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), warning: vi.fn() },
   LoadingSkeleton: () => h("p", { children: "Loading" }),
   ErrorState: ({ actions }: { actions: { retry: () => void } }) =>
     h("button", { onClick: actions.retry, children: "Retry" }),
@@ -71,7 +76,7 @@ it("opens a session-scoped store, subscribes, surfaces registration/write failur
   await act(async () => {
     await vi.waitFor(() => expect(current?.status).toBe("ready"));
   });
-  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Type Index"));
+  expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("Type Index"));
   await act(async () => {
     notify();
   });
@@ -129,6 +134,37 @@ it("asks before the page closes while a recipe is saved, also after leaving Reci
   expect(asks()).toBe(true);
   await act(async () => save());
   expect(asks()).toBe(false);
+});
+
+it("says when a picture's access couldn't follow its recipe", async () => {
+  const { session, store } = fixture();
+  vi.mocked(store.create).mockRejectedValueOnce(new PictureAccessError("hidden"));
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let current: ReturnType<typeof useRecipes> | undefined;
+  function Consumer() {
+    current = useRecipes();
+    return null;
+  }
+  await mount(h(RecipesProvider, { session, children: h(Consumer) }));
+  await act(async () => {
+    current?.actions.save(data);
+  });
+  expect(toast.error).toHaveBeenLastCalledWith(new PictureAccessError("hidden").message);
+});
+
+it("gives a recipe on screen its reader, and refuses to guess one", async () => {
+  const { session, store } = fixture();
+  vi.mocked(openRecipeStore).mockResolvedValueOnce(store);
+  let reader: ReturnType<typeof useRecipeReader> | undefined;
+  function Page() {
+    reader = useRecipeReader();
+    return null;
+  }
+  await mount(h(RecipesProvider, { session, children: h(Page) }));
+  await act(async () => {
+    await vi.waitFor(() => expect(reader?.webId).toBe(session.webId));
+  });
+  await expect(mount(h(Page))).rejects.toThrow("RecipeReaderProvider is required");
 });
 
 it("explains privacy refusals and edit conflicts without exposing pod URLs", async () => {
@@ -217,7 +253,7 @@ it("ignores a seed completion or opening error after the session is gone", async
 });
 
 it("shows recipes before registration settles, then warns only while still open", async () => {
-  vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.warning).mockClear();
   for (const leaves of [false, true]) {
     const { session, store } = fixture();
     let settle!: () => void;
@@ -234,11 +270,11 @@ it("shows recipes before registration settles, then warns only while still open"
     await act(async () => {
       await vi.waitFor(() => expect(current?.status).toBe("ready"));
     });
-    expect(toast.error).toHaveBeenCalledTimes(leaves ? 1 : 0);
+    expect(toast.warning).toHaveBeenCalledTimes(leaves ? 1 : 0);
     if (leaves) await view.unmount();
     store.registrationError = new Error("index");
     await act(async () => settle());
-    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledTimes(1);
   }
 });
 

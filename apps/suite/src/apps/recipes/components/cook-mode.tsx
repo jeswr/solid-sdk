@@ -7,6 +7,7 @@ import {
   ingredientsInStep,
   isHeading,
   type RecipeRecord,
+  splitNotes,
   type UnitSystem,
 } from "@jeswr/solid-recipe";
 import {
@@ -23,9 +24,9 @@ import { ArrowLeft, ArrowRight, ListChecks, Sun, SunDim, Timer, X } from "lucide
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearProgress, goToStep, progressOf, startTimer, toggleIngredient } from "../lib/kitchen";
 import { methodSteps } from "../lib/method";
-import { useRecipes } from "../state/recipes-context";
 import { prepareSound } from "./alarm";
 import { StarInput } from "./bits";
+import { NoteLines, NotesButton } from "./notes";
 import { Timers, useKitchen } from "./timers";
 import { useWakeLock } from "./use-wake-lock";
 
@@ -37,16 +38,20 @@ export function CookMode({
   factor,
   units,
   disabled,
+  onRate,
+  onNotes,
   onClose,
 }: {
-  record: RecipeRecord;
+  record: Pick<RecipeRecord, "url" | "data">;
   factor: number;
   units: UnitSystem | undefined;
   disabled: boolean;
+  /** Absent for someone else's recipe. */
+  onRate?: ((rating: number | undefined) => void) | undefined;
+  onNotes?: ((notes: string[]) => void) | undefined;
   onClose: () => void;
 }) {
   const { url, data } = record;
-  const { actions } = useRecipes();
   const [kitchen, change] = useKitchen();
   const steps = useMemo(() => methodSteps(data.instructions), [data.instructions]);
   const progress = progressOf(kitchen, url);
@@ -90,7 +95,7 @@ export function CookMode({
         }}
         onKeyDown={(event) => {
           if (event.altKey || event.ctrlKey || event.metaKey) return;
-          if ((event.target as Element).closest("input")) return;
+          if ((event.target as Element).closest("input, textarea")) return;
           if (event.key === "ArrowRight") move(at + 1);
           else if (event.key === "ArrowLeft") move(at - 1);
         }}
@@ -168,6 +173,12 @@ export function CookMode({
                 ),
               )}
             </ul>
+            {splitNotes(data.instructions).notes.length > 0 && (
+              <div className="recipes-cook-notes">
+                <h3>Notes</h3>
+                <NoteLines recipe={data} />
+              </div>
+            )}
           </section>
           <section
             className="recipes-cook-step"
@@ -238,12 +249,13 @@ export function CookMode({
                 <p ref={heading} tabIndex={-1} className="recipes-cook-text">
                   {steps.length ? "All done. Enjoy your meal." : "This recipe has no method yet."}
                 </p>
-                {steps.length > 0 && (
-                  <StarInput
-                    value={data.rating}
-                    disabled={disabled}
-                    onChange={(rating) => actions.rate(url, rating)}
-                  />
+                {steps.length > 0 && onRate && (
+                  <StarInput value={data.rating} disabled={disabled} onChange={onRate} />
+                )}
+                {steps.length > 0 && onNotes && (
+                  <div>
+                    <NotesButton recipe={data} disabled={disabled} onSave={onNotes} />
+                  </div>
                 )}
               </>
             )}

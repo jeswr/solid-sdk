@@ -2,7 +2,8 @@
 import { haversine, type PlaceData, type RecordValue } from "@jeswr/solid-places";
 import type { Position } from "./map";
 
-export type ParsedPosition = { position: Position } | { problem: string };
+/** `name` is what a link calls the place. */
+export type ParsedPosition = { position: Position; name?: string } | { problem: string };
 const NUMBER = String.raw`[+-]?\d{1,3}(?:\.\d+)?`;
 const PAIR = new RegExp(String.raw`^\s*(${NUMBER})°?\s*(?:,|;|\s)\s*(${NUMBER})°?\s*$`);
 const ANGLE = String.raw`(\d{1,3})\s*°\s*(?:(\d{1,2}(?:\.\d+)?)\s*['′’]\s*)?(?:(\d{1,2}(?:\.\d+)?)\s*(?:["″”]|'')\s*)?`;
@@ -45,12 +46,22 @@ function fromLink(url: URL): ParsedPosition | undefined {
   }
   return undefined;
 }
+/** What Google Maps calls the place in its link, unless that is only its coordinates. */
+function nameIn({ pathname }: URL): string | undefined {
+  const part = /\/maps\/place\/([^/@]+)/.exec(pathname)?.[1];
+  // Reads + and %20 as spaces, and never fails on a broken escape.
+  const name = new URLSearchParams(`n=${part?.replaceAll("&", "%26") ?? ""}`).get("n")?.trim();
+  return name && !pair(name) && !DEGREES.test(name) ? name.slice(0, 256) : undefined;
+}
 /** Read coordinates or a map link in the browser. The link is never opened. */
 export function parsePosition(text: string): ParsedPosition {
   const input = text.trim();
   if (!input) return { problem: "Paste coordinates or a map link." };
   if (input.length > 4096) return { problem: "That text is too long to be a map link." };
-  const plain = pair(/^geo:([^;?]*)/i.exec(input)?.[1] ?? input);
+  // Android shares a chosen place as geo:0,0?q=latitude,longitude(Name).
+  const plain =
+    pair(/^geo:[^?]*\?(?:[^#]*&)?q=([^&(#]*)/i.exec(input)?.[1]?.replace(/%2C/i, ",")) ??
+    pair(/^geo:([^;?]*)/i.exec(input)?.[1] ?? input);
   if (plain) return plain;
   const degrees = DEGREES.exec(input);
   if (degrees) {
@@ -63,7 +74,8 @@ export function parsePosition(text: string): ParsedPosition {
   }
   let url: URL | undefined;
   try {
-    url = new URL(input);
+    // Apps share a link with the place's name above it.
+    url = new URL(/https?:\/\/\S+/i.exec(input)?.[0] ?? input);
   } catch {}
   if (url && /^https?:$/.test(url.protocol)) {
     if (SHORT_LINKS.has(url.hostname))
@@ -71,8 +83,11 @@ export function parsePosition(text: string): ParsedPosition {
         problem:
           "Short links don’t contain the position. Open the link, then copy the full address from your browser.",
       };
-    if (SITES.test(url.hostname))
-      return fromLink(url) ?? { problem: "This link doesn’t contain a position." };
+    if (SITES.test(url.hostname)) {
+      const found = fromLink(url) ?? { problem: "This link doesn’t contain a position." };
+      const name = nameIn(url);
+      return "position" in found && name ? { ...found, name } : found;
+    }
   }
   return {
     problem:
@@ -82,6 +97,15 @@ export function parsePosition(text: string): ParsedPosition {
 export function formatPosition({ latitude, longitude }: Position): string {
   // Five decimal places are about a metre.
   return `${Number(latitude.toFixed(5))}, ${Number(longitude.toFixed(5))}`;
+}
+/** Links that ask a map service for the way to a position. Following one tells it the position. */
+export function directions({ latitude, longitude }: Position) {
+  const to = encodeURIComponent(`${latitude},${longitude}`);
+  return [
+    { name: "Google Maps", href: `https://www.google.com/maps/dir/?api=1&destination=${to}` },
+    { name: "Apple Maps", href: `https://maps.apple.com/?daddr=${to}` },
+    { name: "OpenStreetMap", href: `https://www.openstreetmap.org/directions?to=${to}` },
+  ];
 }
 export interface Nearby {
   place: RecordValue<PlaceData>;

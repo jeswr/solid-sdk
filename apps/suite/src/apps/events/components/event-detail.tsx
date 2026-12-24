@@ -10,6 +10,7 @@ import {
   type InviteeData,
   PublicationError,
   readReplies,
+  summariseRsvps,
 } from "@jeswr/solid-events";
 import {
   AlertDialog,
@@ -40,6 +41,7 @@ import {
   CopyPlus,
   ExternalLink,
   Mail,
+  MailPlus,
   MoreHorizontal,
   Pencil,
   RefreshCw,
@@ -56,14 +58,22 @@ import { count, moment } from "../lib/format";
 import { guestPage, invitationEmail } from "../lib/links";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
+import { useHostedList } from "../state/guest-list";
 import { allRead, useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
 import { EventForm, type GuestChanges } from "./event-form";
 import { EventHeader } from "./event-view";
+import { GuestListSwitch } from "./guest-list";
 import { GuestsDialog, guestName } from "./guests-dialog";
 import { RepliesPanel } from "./replies-panel";
 import { RsvpPanel } from "./rsvp-panel";
-import { afterCancelling, copyInviteLink, sendInvitations } from "./send-invitations";
+import {
+  afterCancelling,
+  copyInviteLink,
+  emailGuests,
+  offerToTell,
+  sendInvitations,
+} from "./send-invitations";
 
 /** A phone or tablet that can hand the link to another app. */
 function useShareSheet(): boolean {
@@ -145,6 +155,8 @@ export function OrganiserDetail({
   // A publication that failed part way can leave people able to open what is a draft again.
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
+  const hosted = useHostedList(controller, fetch, event, replies.state, settled);
+  const current = summariseRsvps(replies.state.replies, event);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
   useEffect(() => {
     if (!stored || !draft || !settled) return;
@@ -182,6 +194,12 @@ export function OrganiserDetail({
       return undefined;
     }
     if (changes.added.length || changes.removed.length) reread();
+    offerToTell(
+      session,
+      opened,
+      saved,
+      guests.filter(({ webId }) => !webId || !changes.removed.includes(webId)),
+    );
     if (!changes.send || saved.publication !== "published") return saved;
     // Publishing tells everyone on the list; an edit tells only the people it added.
     void (
@@ -374,6 +392,18 @@ export function OrganiserDetail({
                         See what guests see
                       </a>
                     </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        void emailGuests(
+                          session,
+                          event,
+                          guests.filter(({ webId }) => webId !== session.webId),
+                        )
+                      }
+                    >
+                      <MailPlus aria-hidden="true" />
+                      Write to guests
+                    </DropdownMenuItem>
                     <DropdownMenuSeparator />
                   </>
                 )}
@@ -504,7 +534,26 @@ export function OrganiserDetail({
                   </Button>
                 )
               }
-            />
+            >
+              {event.visibility === "link" && (live || event.guestListVisible) && (
+                <GuestListSwitch
+                  shown={event.guestListVisible}
+                  list={hosted}
+                  answered={current.latest.length + current.unverified.length}
+                  disabled={busy}
+                  onShow={() =>
+                    void controller.showGuests(event, true).then((done) => {
+                      if (done) toast.success("Guests can see who's coming");
+                    })
+                  }
+                  onHide={() =>
+                    void controller.showGuests(event, false).then((done) => {
+                      if (done) toast.success("The list is hidden from guests again");
+                    })
+                  }
+                />
+              )}
+            </RepliesPanel>
           )}
         </div>
         <div className="ev-column">
@@ -522,9 +571,9 @@ export function OrganiserDetail({
                       : "Only the people you invited"}
                 </dd>
               </div>
-              {event.visibility === "invitees" && (
+              {(event.visibility === "invitees" || draft) && (
                 <div>
-                  <dt>Guests see each other's replies</dt>
+                  <dt>{`Guests see ${event.visibility === "link" ? "who's coming" : "each other's replies"}`}</dt>
                   <dd>{event.guestListVisible ? "Yes" : "No"}</dd>
                 </div>
               )}

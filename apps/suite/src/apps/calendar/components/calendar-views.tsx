@@ -34,6 +34,7 @@ import {
   monthEventRange,
   monthRangeLabel,
 } from "../state/month-layout";
+import { findReturnPlace } from "../state/return-focus";
 import { type SearchDay, searchEvents } from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { type DueTask, useDueTasks } from "../state/task-due";
@@ -46,6 +47,7 @@ import {
   calendarHref,
   dateKey,
   eventTime,
+  isReadOnly,
   localDate,
   type Occurrence,
   occursOn,
@@ -79,6 +81,7 @@ export function EventButton({
   drag,
   resizable = false,
   note,
+  chip = false,
 }: {
   event: Occurrence;
   style?: CSSProperties;
@@ -93,6 +96,8 @@ export function EventButton({
   resizable?: boolean;
   /** Said after the time, such as how a series in search results repeats. */
   note?: string | undefined;
+  /** One line in the month: when it starts, then what it is. */
+  chip?: boolean;
 }) {
   const { openEvent } = useCalendarState();
   return (
@@ -111,6 +116,7 @@ export function EventButton({
       onClick={(e) => openEvent(event, e.currentTarget, day?.())}
     >
       <span className="cal-event-title">
+        {chip && <span className="cal-chip-time">{eventTime(event.data).split("–")[0]} </span>}
         {event.data.name}
         {compact && `, ${eventTime(event.data).split("–")[0]}`}
       </span>
@@ -122,7 +128,7 @@ export function EventButton({
           {note && ` · ${note}`}
         </span>
       )}
-      {resizable && !event.calendar.imported && (
+      {resizable && !isReadOnly(event.calendar) && (
         <span className="cal-resize-handle" aria-hidden="true" />
       )}
     </button>
@@ -386,9 +392,11 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
                     data-today={cell.date === dateKey(new Date()) || undefined}
                     data-day={cell.date}
                     aria-selected={phone ? cell.date === agendaDay : undefined}
-                    // On desktop the cell is named by its date alone, not by every bar and chip
-                    // in it. The phone layout keeps the content name of its "Show events" button.
-                    aria-label={phone ? undefined : label}
+                    // On desktop the cell is named by its date and how much is on it, not by every
+                    // bar and chip. The phone layout keeps the content name of "Show events".
+                    aria-label={
+                      phone ? undefined : label + countLabel(dayEvents.length, cell.due.length)
+                    }
                     data-drop-target={target || undefined}
                     tabIndex={cell.date === focused ? 0 : -1}
                     onFocus={(event) => {
@@ -496,6 +504,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
                             key={event.id}
                             event={event}
                             className="cal-month-chip"
+                            chip
                             tabIndex={focused === cell.date ? 0 : -1}
                             drag={drag?.source(event, "month", monthOrigin(cell.date))}
                           />
@@ -682,6 +691,11 @@ function TimeView({
     })),
     count,
   );
+  /** What a half-hour of the grid is taken by. */
+  const eventsAt = (day: number, slot: number) =>
+    projected
+      .filter((e) => e.day === day && e.startMinute < (slot + 1) * 30 && e.endMinute > slot * 30)
+      .map((e) => e.event.data.name);
   const allDay = events.filter((e) => spansDays(e.data));
   const bars = layoutAllDayEvents(
     allDay.map((event) => ({ id: event.id, ...monthEventRange(event.data) })),
@@ -814,7 +828,12 @@ function TimeView({
       className={`cal-time-scroll cal-time-${view}`}
       style={{ "--cal-gutter": `${gutter}px` } as CSSProperties}
       onFocusCapture={(event) => {
-        if ((event.target as HTMLElement).closest("button.cal-event")) setEventMode(true);
+        const target = event.target as HTMLElement;
+        if (!target.closest("button.cal-event")) return;
+        setEventMode(true);
+        // Tab goes on through this event's own day, however the event came to have focus.
+        const day = target.closest<HTMLElement>("[data-event-day]")?.dataset.eventDay;
+        if (day) setFocus((current) => (current.day === day ? current : { ...current, day }));
       }}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEventMode(false);
@@ -875,6 +894,7 @@ function TimeView({
                 <button
                   type="button"
                   key={day}
+                  data-all-day={day}
                   data-today={day === dateKey(now) || undefined}
                   aria-label={`New all-day event on ${longDay(day)}`}
                   onClick={(event) => editing?.openQuick(day, addDays(day, 1), event.currentTarget)}
@@ -953,7 +973,7 @@ function TimeView({
             <tbody>
               {Array.from({ length: 48 }, (_, slot) => (
                 <tr className="cal-slot-row" key={String(slot)}>
-                  {days.map((day) => (
+                  {days.map((day, index) => (
                     <td
                       // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: focusable cell in an interactive ARIA grid
                       role="gridcell"
@@ -961,7 +981,11 @@ function TimeView({
                       className="cal-slot"
                       data-slot={`${day}:${slot}`}
                       tabIndex={!eventMode && focus.day === day && focus.slot === slot ? 0 : -1}
-                      aria-label={`${longDay(day)}, ${clockLabel(slotTime(slot))}`}
+                      aria-label={[
+                        longDay(day),
+                        clockLabel(slotTime(slot)),
+                        ...eventsAt(index, slot),
+                      ].join(", ")}
                       onFocus={() => {
                         setFocus({ day, slot });
                         setEventMode(false);
@@ -1054,7 +1078,7 @@ function TimeView({
     </div>
   );
 }
-function Agenda({
+export function Agenda({
   events,
   tasks,
   from,
@@ -1093,21 +1117,43 @@ function Agenda({
 }
 const NO_TASKS: DueTask[] = [];
 const NO_EVENTS: Occurrence[] = [];
-export function CalendarScreen({ view }: { view: CalendarView }) {
+export function CalendarScreen({
+  view,
+  background = false,
+}: {
+  view: CalendarView;
+  /** Behind the editor, where it never takes focus. */
+  background?: boolean;
+}) {
   const { date, weekStart } = useCalendarNavigation();
   const [agendaDays, setAgendaDays] = useState(30);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new anchor resets pagination
   useEffect(() => setAgendaDays(30), [date]);
   const range = visibleRange(view, date, weekStart, agendaDays);
   const calendars = useCalendars();
+  const { shared, returnPlace } = useCalendarState();
   const state = useEventsInRange(range.from, range.to);
+  const root = useRef<HTMLDivElement>(null);
+  // Back from the editor: on to the event, or to its day and time, unless the person has moved on.
+  // A frame later, because the month first measures itself and then may show less.
+  useEffect(() => {
+    if (background || !returnPlace.current || state.status !== "ready") return;
+    const frame = requestAnimationFrame(() => {
+      const place = returnPlace.current;
+      returnPlace.current = undefined;
+      const { activeElement, body } = document;
+      if (activeElement && activeElement !== body && activeElement.id !== "main-content") return;
+      if (place && root.current) findReturnPlace(root.current, place)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [background, returnPlace, state.status]);
   const due = useDueTasks(range.from, range.to);
   const tasks = due.status === "ready" ? due.tasks : NO_TASKS;
   return (
     <CalendarDragProvider>
-      <div className="cal-screen">
+      <div className="cal-screen" ref={root}>
         <CalendarWarnings state={state} />
-        <TasksNotice state={due} />
+        <TasksNotice state={due} retry={due.retry} />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (
@@ -1123,6 +1169,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
             calendars.status === "ready" &&
             calendars.calendars.length === 0 &&
             calendars.imported.length === 0 &&
+            shared.rows.length === 0 &&
             !calendars.warnings.length ? (
               <CalendarFirstRun date={date} view={view} />
             ) : undefined,

@@ -1,52 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  bookingName,
-  isTrusted,
-  type Reservation,
-  type Trip,
-  type TripMoment,
-} from "@jeswr/solid-trips";
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-  IconButton,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  toast,
-} from "@jeswr/suite-ui";
-import {
-  Bus,
-  Car,
-  Copy,
-  Hotel,
-  MapPin,
-  MoreHorizontal,
-  Plane,
-  Ticket,
-  TrainFront,
-  TriangleAlert,
-  Utensils,
-} from "lucide-react";
-import { useState } from "react";
-import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
+import { bookingName, type Reservation, type TripMoment } from "@jeswr/solid-trips";
+import { toast } from "@jeswr/suite-ui";
+import { Bus, Car, Copy, Hotel, MapPin, Plane, Ticket, TrainFront, Utensils } from "lucide-react";
+import type { ReactNode } from "react";
 import { endpoint, kindLabels } from "../lib/booking-form";
-import { bookingEntry, placeOf } from "../lib/calendar-entries";
+import { placeOf } from "../lib/calendar-entries";
 import { changesClocks, clock, daysLater, duration, nights, shortDay } from "../lib/when";
-import { useTrips } from "../state/trips-context";
-import { bookingInput } from "../state/trips-state";
-import { offerUndo } from "./offer-undo";
 
 export const kindIcons = {
   FlightReservation: Plane,
@@ -58,7 +18,7 @@ export const kindIcons = {
   EventReservation: Ticket,
 };
 /** A map search on OpenStreetMap: a plain link, so nothing is asked of it until it is opened. */
-function MapLink({ place, label }: { place: string; label?: string | undefined }) {
+export function MapLink({ place, label }: { place: string; label?: string | undefined }) {
   return (
     <a
       className="tr-place"
@@ -74,7 +34,7 @@ function MapLink({ place, label }: { place: string; label?: string | undefined }
     </a>
   );
 }
-function Confirmation({ value }: { value: string }) {
+export function Confirmation({ value }: { value: string }) {
   return (
     <p className="tr-confirmation">
       <span>Confirmation</span>
@@ -92,132 +52,6 @@ function Confirmation({ value }: { value: string }) {
         <Copy size={15} aria-hidden="true" />
       </button>
     </p>
-  );
-}
-/** Why a booking is marked, and the way for its owner to say it is right. */
-function Unverified({ item }: { item: Reservation }) {
-  const { state, store } = useTrips();
-  const [open, setOpen] = useState(false);
-  const own = store.owns(item);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button type="button" className="tr-unverified">
-          <TriangleAlert size={14} aria-hidden="true" />
-          Not verified
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="tr-explain" align="start" aria-label="Why this isn't verified">
-        <p>
-          <strong>Check this booking before you rely on it.</strong>
-        </p>
-        <p>
-          {own
-            ? "Its details came from an email or file, and Trips can't tell who wrote that."
-            : "Its details came from an email whose sender couldn't be confirmed, or from a folder other people can write to."}{" "}
-          Compare them with your account at {item.provider ?? "the company you booked with"}.
-        </p>
-        {own && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setOpen(false);
-              state.editBooking(
-                item.id,
-                { ...bookingInput(item), trust: undefined },
-                state.version(item.id),
-              );
-            }}
-          >
-            I've checked it
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-function Actions({
-  item,
-  trip,
-  edit,
-}: {
-  item: Reservation;
-  trip: Trip;
-  edit: (item: Reservation) => void;
-}) {
-  const { trips, state, store, session } = useTrips();
-  const [calendar, setCalendar] = useState(false);
-  const name = bookingName(item);
-  const entry = bookingEntry(item);
-  // Its own document goes with it, unless another trip or Mail still needs that.
-  const deletes =
-    store.owns(item) &&
-    !trips.some((other) => other.id !== trip.id && other.reservations.includes(item.id));
-  const others = trips.filter((entry) => entry.id !== trip.id && !entry.archived);
-  return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton variant="ghost" label={`Actions for ${name}`} className="tr-booking-menu">
-            <MoreHorizontal size={18} aria-hidden="true" />
-          </IconButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {store.owns(item) && (
-            <DropdownMenuItem onSelect={() => edit(item)}>Edit</DropdownMenuItem>
-          )}
-          {entry && (
-            <DropdownMenuItem onSelect={() => setCalendar(true)}>Add to calendar</DropdownMenuItem>
-          )}
-          {others.length > 0 && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Move to another trip</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {others.map((other) => (
-                  <DropdownMenuItem
-                    key={other.id}
-                    onSelect={() => {
-                      state.move(item.id, trip.id, other.id);
-                      toast.success(`Moved to ${other.name}`, {
-                        action: {
-                          label: "Undo",
-                          onClick: () => state.move(item.id, other.id, trip.id),
-                        },
-                      });
-                    }}
-                  >
-                    {other.name}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => {
-              const undo = state.removeBooking(item.id, trip.id);
-              offerUndo(
-                deletes ? `Deleted '${name}'` : `Removed '${name}' from this trip`,
-                name,
-                undo,
-              );
-            }}
-          >
-            {deletes ? "Delete" : "Remove from trip"}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {entry && calendar && (
-        <Dialog open onOpenChange={setCalendar}>
-          <DialogContent aria-describedby={undefined}>
-            <DialogTitle>{name}</DialogTitle>
-            <AddToCalendar session={session} entries={[entry]} />
-          </DialogContent>
-        </Dialog>
-      )}
-    </>
   );
 }
 const JOURNEYS = new Set(["FlightReservation", "TrainReservation", "BusReservation"]);
@@ -286,16 +120,19 @@ const lead = ({ item, phase }: TripMoment) =>
 
 export function BookingCard({
   moment,
-  trip,
+  reader,
   highlight,
-  edit,
+  mark,
+  actions,
 }: {
   moment: TripMoment;
-  trip: Trip;
+  /** The name of whoever is looking, which a booking in it doesn't need to repeat. */
+  reader?: string | undefined;
   highlight?: string | undefined;
-  edit: (item: Reservation) => void;
+  /** A warning about the booking, beside its type. */
+  mark?: ReactNode;
+  actions?: ReactNode;
 }) {
-  const { session } = useTrips();
   const { item, phase } = moment;
   const Icon = kindIcons[item.kind];
   const name = bookingName(item);
@@ -322,7 +159,7 @@ export function BookingCard({
         <p className="tr-lead">
           {highlight && <span className="tr-next">{highlight}</span>}
           <span>{lead(moment)}</span>
-          {!brief && !isTrusted(item) && <Unverified item={item} />}
+          {!brief && mark}
         </p>
         <h3>{name}</h3>
         {!brief && (
@@ -333,12 +170,12 @@ export function BookingCard({
         )}
         {pickUp && <MapLink place={pickUp} />}
         {place && !brief && <MapLink place={place} />}
-        {!brief && item.underName && item.underName !== session.displayName && (
+        {!brief && item.underName && item.underName !== reader && (
           <p>Booked under {item.underName}</p>
         )}
         {!brief && item.reservationNumber && <Confirmation value={item.reservationNumber} />}
       </div>
-      {!brief && <Actions item={item} trip={trip} edit={edit} />}
+      {!brief && actions}
     </article>
   );
 }

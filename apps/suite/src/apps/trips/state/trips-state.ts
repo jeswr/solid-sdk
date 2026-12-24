@@ -3,6 +3,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
   BookingChangedError,
+  both,
+  includes,
+  isTrusted,
+  NOBODY,
+  type Readers,
   type Reservation,
   type ReservationInput,
   sameDetails,
@@ -12,9 +17,11 @@ import {
   TripsPrivacyError,
   type TripsStore,
   UnconfirmedWriteError,
+  without,
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import type { TripAccess } from "../lib/sharing";
 
 class PartialMoveError extends Error {}
 /** The record is no longer what the person was looking at when they began to change it. */
@@ -28,6 +35,8 @@ class NoTripError extends Error {
     super();
   }
 }
+/** Who can open something could not be changed as asked. The message is for the person. */
+class SharingError extends Error {}
 /** What an earlier try of an undo put back can't be read just now. */
 class UncheckedError extends Error {}
 export interface TripsView extends TripSnapshot {
@@ -47,6 +56,10 @@ type Pending = {
   again?(snapshot: TripSnapshot): Promise<TripSnapshot>;
   /** This puts back something that was deleted. */
   restores?: boolean;
+  /** The records this changes, which decide whether the latest version of them is on screen. */
+  about?(): readonly string[];
+  /** Tells the person instead of the usual message, while Trips is open. */
+  onRefused?: Refused | undefined;
   /** Notes a failure for a later try, also once Trips has closed. */
   failed?(cause: unknown): void;
   onSaved?: (() => void) | undefined;
@@ -54,6 +67,8 @@ type Pending = {
   /** Takes the result of a try made once Trips has closed. */
   settle?(unsaved?: Unsaved): void;
 };
+/** Told why a form's changes were not saved, once the form has closed. */
+export type Refused = (message: string) => void;
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
 export type Undo = (onSaved?: () => void, onFailed?: () => void) => void;
 /** What the undo of a deletion needs to know about it. */
@@ -69,6 +84,8 @@ interface Deletion {
   undone?: boolean;
   /** Nothing was deleted: these are new, and may never have reached the pod. */
   unsaved?: boolean;
+  /** Who could open each of the records, by the address it had. */
+  readers?: Map<string, Readers>;
 }
 /** Someone (or another tab) changed the document first, so this change was refused. */
 const overtaken = (cause: unknown) =>
@@ -83,8 +100,11 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
     return `Couldn't put this booking back because its trip has been deleted. Put the trip back first.${
       cause.kept ? " Until then you can find its details in Drive, in trips/reservations." : ""
     }`;
+  if (cause instanceof SharingError) return cause.message;
+  if (cause instanceof TripsPrivacyError && cause.reason === "readers")
+    return "Couldn't save this change because someone can open this who couldn't before. Check who it's shared with, then try again.";
   if (cause instanceof TripsPrivacyError)
-    return "Couldn't save this change because your Trips folder is shared or its sharing couldn't be checked. Look at its sharing in Drive, then try again.";
+    return "Couldn't save this change because your Trips folder is shared, someone else can change this trip, or that couldn't be checked. Look at its sharing in Drive, then try again.";
   if (cause instanceof UncheckedError)
     return "Couldn't put everything back yet, because some of your trips can't be read just now. Try again in a moment.";
   if (restores) return "Couldn't put everything back. Check your connection, then try again.";
@@ -98,6 +118,7 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
     }`;
   return "Couldn't save this change. Your itinerary has been restored.";
 }
+const documentOf = (id: string) => id.split("#")[0] as string;
 const bookingName = ({ title, provider }: ReservationInput) =>
   ["booking", title ?? provider].filter(Boolean).join(" ");
 const sameTrip = (a: Trip, b: Trip) =>
@@ -119,6 +140,8 @@ export function createTripsState(
   onBusy: (busy: boolean) => void = () => {},
   /** Told of a change that failed after `dispose`, when `onFailure` has nobody to tell. */
   onLost: (unsaved: Unsaved) => void = () => {},
+  /** Changes who can view a trip or booking. Without it, nothing here does. */
+  access?: TripAccess,
 ) {
   let confirmed = initial;
   let pending: Pending[] = [];
@@ -196,7 +219,9 @@ export function createTripsState(
       ...unsaved,
       detail:
         cause instanceof TripsPrivacyError
-          ? "Your Trips folder is shared, or its sharing couldn't be checked. Look at its sharing in Drive, then try again."
+          ? cause.reason === "readers"
+            ? "Someone can open it who couldn't before. Check who it's shared with, then try again."
+            : "Your Trips folder is shared, someone else can change this trip, or that couldn't be checked. Look at its sharing in Drive, then try again."
           : cause instanceof NoTripError
             ? "Its trip has been deleted. Put the trip back first."
             : undefined,
@@ -237,7 +262,11 @@ export function createTripsState(
       ) {
         try {
           await reload(next.apply(confirmed));
-          latest = !(confirmed.incomplete || confirmed.outdated);
+          // A record that couldn't be read keeps its last version. Others are no matter here.
+          const { stale = [], incomplete, outdated } = confirmed;
+          latest = next.about
+            ? !next.about().some((id) => stale.includes(actual(id)))
+            : !(incomplete || outdated);
         } catch {
           // Keep the last confirmed view until a reload succeeds.
           latest = false;
@@ -245,7 +274,7 @@ export function createTripsState(
       }
       error = explain(cause, !!next.restores, latest);
       next.failed?.(cause);
-      if (alive) onFailure(error);
+      if (alive) (next.onRefused ?? onFailure)(error);
       else unsaved = lost(next, cause);
       settled = () => next.onFailed?.();
     }
@@ -266,7 +295,12 @@ export function createTripsState(
     if (start) void drain(operation);
   }
   /** `opened` is the `version` of the trip that the person was shown when they began. */
-  function edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>, opened?: number) {
+  function edit(
+    id: string,
+    patch: Partial<Omit<Trip, "id" | "etag">>,
+    opened?: number,
+    onRefused?: Refused,
+  ) {
     const at = ++order;
     const seen = opened ?? versionOf(id);
     const save = async (snapshot: TripSnapshot, change: typeof patch, expected?: number) => {
@@ -282,6 +316,8 @@ export function createTripsState(
     };
     enqueue({
       of: { what: tripName(id) },
+      about: () => [id],
+      onRefused,
       apply: (snapshot) => ({
         ...snapshot,
         trips: snapshot.trips.map((trip) =>
@@ -326,7 +362,13 @@ export function createTripsState(
   ): Promise<TripSnapshot> {
     const added: Reservation[] = [];
     try {
-      for (const item of create) added.push(await store.addReservation(bookingInput(item)));
+      for (const item of create)
+        added.push(
+          await (item.id.startsWith("pending:")
+            ? store.addReservation(bookingInput(item))
+            : // One that was deleted goes back where it was.
+              store.addReservation(bookingInput(item), item.id)),
+        );
       const saved = await store.saveTrip(onto(trip, [...link, ...added]));
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
       return {
@@ -349,7 +391,12 @@ export function createTripsState(
     }
   }
   /** Put bookings on a trip, shown at once. */
-  function put(tripId: string, create: readonly Reservation[], link: readonly Reservation[]) {
+  function put(
+    tripId: string,
+    create: readonly Reservation[],
+    link: readonly Reservation[],
+    onRefused?: Refused,
+  ) {
     const all = [...create, ...link];
     const [first] = all;
     const withThese = (snapshot: TripSnapshot): TripSnapshot => ({
@@ -366,6 +413,8 @@ export function createTripsState(
             ? bookingName(first as Reservation)
             : `${all.length} bookings for ${tripName(tripId)}`,
       },
+      about: () => [tripId],
+      onRefused,
       again: () => wayBack(tripId, all, false, lost)(),
       apply: (snapshot) => showOn(snapshot, tripId, [...create, ...link]),
       persist: async (snapshot) => {
@@ -444,6 +493,7 @@ export function createTripsState(
       );
       if (again) return moved(trip.id, again.id);
       const { etag: _etag, ...rest } = trip;
+      // It goes back where it was, so that a link to it works again.
       const saved = await store.saveTrip({
         ...rest,
         reservations: trip.reservations
@@ -494,18 +544,141 @@ export function createTripsState(
         : saveOn(confirmed, trip, create, link);
     }
     return async () => {
+      let back: TripSnapshot;
       try {
-        return await putBack();
+        back = await putBack();
       } catch (cause) {
         if (!overtaken(cause)) throw cause;
         // The trip was changed somewhere else, or here after leaving Trips and coming back,
         // when nobody would see this fail. Once more, on the trip as it is now.
         deletion.unsure = true;
-        return putBack();
+        back = await putBack();
       }
+      await shareAgain(tripId, deletion);
+      return back;
     };
   }
-  function addBookings(tripId: string, inputs: readonly ReservationInput[]) {
+  const isShared = (readers: Readers | undefined) => !!readers && !includes(NOBODY, readers);
+  /** Notes who could open these, for the undo of their deletion. */
+  const noteReaders = (deletion: Deletion, ids: readonly string[]) => {
+    if (!access) return;
+    deletion.readers ??= new Map();
+    for (const id of ids) {
+      const readers = store.readers(id);
+      if (readers && isShared(readers)) deletion.readers.set(id, readers);
+    }
+  };
+  /**
+   * Gives back the access that a deletion ended, to the trip first. A booking gets back no more
+   * than who can open the trip now, which may have been closed to someone since. Everything is
+   * back already, and private, so a failure here is only told.
+   */
+  async function shareAgain(tripId: string, deletion: Deletion) {
+    const before = deletion.readers;
+    if (!access || !before?.size) return;
+    const failed = new Set<string>();
+    const trip = actual(tripId);
+    const wanted = [...before].map(([id, readers]) => ({ id: actual(id), readers }));
+    wanted.sort((a, b) => Number(b.id === trip) - Number(a.id === trip));
+    await store.look([trip, ...wanted.map(({ id }) => id)]);
+    for (const { id, readers } of wanted) {
+      const allowed = id === trip ? readers : both(readers, store.readers(trip) ?? NOBODY);
+      try {
+        const now = store.readers(id);
+        if (!now || !includes(now, allowed)) {
+          await access.give(documentOf(id), allowed);
+          await store.look([id]);
+        }
+      } catch {
+        // Told below, by who can open it.
+      }
+      const now = store.readers(id);
+      if (!now || !includes(now, readers)) failed.add(id);
+    }
+    before.clear();
+    if (!failed.size) return;
+    if (alive)
+      onFailure(
+        failed.has(trip)
+          ? "The trip is back, but not everyone who could open it can open it now. Choose Share to look at who has access."
+          : "It's back, but not everyone who could open it can open it now. Look at the trip to share it again.",
+      );
+    else
+      onLost({
+        app: "Trips",
+        what: `sharing of ${tripName(tripId)}`,
+        act: "put back",
+        detail: "It is back in your trips. Open it to share it again.",
+      });
+  }
+  /** Those of `readers` who can't be shown to open any trip that has this booking. */
+  const unlisted = (readers: Readers, item: Reservation, trips: readonly Trip[]) =>
+    trips
+      .filter((trip) => trip.reservations.includes(item.id))
+      .reduce((rest, trip) => without(rest, store.readers(trip.id) ?? NOBODY), readers);
+  /**
+   * Bookings that have left a trip are closed to the people who could open them there, except
+   * those who can open another trip that has them.
+   */
+  async function closeTo(from: string, items: readonly Reservation[], trips: readonly Trip[]) {
+    const left = access && store.readers(from);
+    if (!access || !left || !isShared(left)) return;
+    let failed = 0;
+    for (const item of items) {
+      if (!store.owns(item)) continue;
+      const gone = unlisted(left, item, trips);
+      const now = store.readers(item.id);
+      if (!isShared(gone) || (now && !isShared(both(now, gone)))) continue;
+      try {
+        await access.take(documentOf(item.id), gone);
+        await store.look([item.id]);
+      } catch {
+        failed++;
+      }
+    }
+    if (!failed) return;
+    const what = failed === 1 ? "A booking" : `${failed} bookings`;
+    const next = "Look at the sharing of trips/reservations in Drive.";
+    if (alive)
+      onFailure(`${what} can still be opened by people this trip was shared with. ${next}`);
+    else
+      onLost({
+        app: "Trips",
+        what: failed === 1 ? "sharing of a booking" : `sharing of ${failed} bookings`,
+        detail: `People the trip was shared with can still open ${failed === 1 ? "it" : "them"}. ${next}`,
+      });
+  }
+  /** Changes who can open the bookings on a trip. The itinerary stays as it is meanwhile. */
+  function changeAccess(
+    tripId: string,
+    bookingIds: readonly string[],
+    failure: string,
+    change: (trip: Trip, items: Reservation[], access: TripAccess) => Promise<void>,
+  ) {
+    if (!access) return;
+    enqueue({
+      of: { what: `sharing of ${tripName(tripId)}` },
+      apply: (snapshot) => snapshot,
+      persist: async (snapshot) => {
+        const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
+        if (!trip) throw missing(tripId, "Trip no longer exists");
+        const wanted = bookingIds.map(actual);
+        const items = snapshot.reservations.filter(
+          (item) =>
+            wanted.includes(item.id) && trip.reservations.includes(item.id) && store.owns(item),
+        );
+        try {
+          await change(trip, items, access);
+        } catch (cause) {
+          throw cause instanceof SharingError ? cause : new SharingError(failure);
+        } finally {
+          await store.look([trip.id, ...items.map(({ id }) => id)]);
+        }
+        return snapshot;
+      },
+    });
+  }
+  function addBookings(tripId: string, inputs: readonly ReservationInput[], onRefused?: Refused) {
     // Mirror the store's result: a booking in the owner-only manual container that
     // claims no email trust is trusted (isTrusted), so the pending copy must not show
     // the unverified badge or rank below a trusted duplicate while it saves.
@@ -516,7 +689,7 @@ export function createTripsState(
         ...(input.trust === undefined ? { origin: "manual" as const } : {}),
       }),
     );
-    put(tripId, create, []);
+    put(tripId, create, [], onRefused);
   }
   /** The bookings among `linked` that Trips keeps for this trip alone, so nothing else needs them. */
   const ownedOnlyBy = (snapshot: TripSnapshot, tripId: string, linked: readonly string[]) =>
@@ -564,6 +737,7 @@ export function createTripsState(
     const unchanged = asSeen(same);
     const operation: Pending = {
       of: { what: selected ? bookingName(selected) : "booking", act: "delete" },
+      about: () => [tripId, ...same.map(({ id }) => id)],
       failed: (cause) => {
         deletion.unsure = cause instanceof UnconfirmedWriteError;
       },
@@ -598,6 +772,7 @@ export function createTripsState(
           if (deletion.undone) break;
           try {
             await store.removeReservation(item);
+            noteReaders(deletion, [item.id]);
             removed.push(item);
           } catch (error) {
             // One document is gone already, or this one may be: only a reload can tell.
@@ -611,9 +786,18 @@ export function createTripsState(
             throw error;
           }
         }
+        const trips = snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry));
+        const kept = same.flatMap(({ id }) =>
+          snapshot.reservations.filter((item) => item.id === actual(id) && !removed.includes(item)),
+        );
+        noteReaders(
+          deletion,
+          kept.map(({ id }) => id),
+        );
+        await closeTo(saved.id, kept, trips);
         return {
           ...snapshot,
-          trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
+          trips,
           reservations: snapshot.reservations.filter((item) => !removed.includes(item)),
         };
       },
@@ -645,10 +829,11 @@ export function createTripsState(
       return opened === versionOf(id) ? undefined : "changed";
     },
     edit,
-    add(trip: Trip) {
+    add(trip: Trip, onRefused?: Refused) {
       const lost: Deletion = { before: view, unsure: true };
       enqueue({
         of: { what: `trip ${trip.name}` },
+        onRefused,
         again: wayBack(trip.id, [], true, lost),
         apply: (snapshot) => ({ ...snapshot, trips: [...snapshot.trips, trip] }),
         persist: async (snapshot) => {
@@ -660,11 +845,17 @@ export function createTripsState(
       });
     },
     addBookings,
-    addBooking: (tripId: string, input: ReservationInput) => addBookings(tripId, [input]),
+    addBooking: (tripId: string, input: ReservationInput, onRefused?: Refused) =>
+      addBookings(tripId, [input], onRefused),
     /** Put bookings that already have a document of their own (from mail) on a trip. */
     link: (tripId: string, items: readonly Reservation[]) => put(tripId, [], items),
     removeBooking,
-    editBooking(reservationId: string, input: ReservationInput, opened?: number) {
+    editBooking(
+      reservationId: string,
+      input: ReservationInput,
+      opened?: number,
+      onRefused?: Refused,
+    ) {
       const at = ++order;
       const seen = opened ?? versionOf(reservationId);
       const save = async (snapshot: TripSnapshot, expected?: number) => {
@@ -681,6 +872,8 @@ export function createTripsState(
       };
       enqueue({
         of: { what: bookingName(input) },
+        about: () => [reservationId],
+        onRefused,
         apply: (snapshot) => ({
           ...snapshot,
           reservations: snapshot.reservations.map((item) =>
@@ -705,6 +898,7 @@ export function createTripsState(
       const unchanged = asSeen([{ id }, ...bookings]);
       const operation: Pending = {
         of: { what: tripName(id), act: "delete" },
+        about: () => [id, ...bookings.map((item) => item.id)],
         failed: (cause) => {
           deletion.unsure = cause instanceof UnconfirmedWriteError;
         },
@@ -727,6 +921,7 @@ export function createTripsState(
           deletion.before = snapshot;
           if (deletion.undone) return snapshot;
           await store.deleteTrip(trip);
+          noteReaders(deletion, [trip.id]);
           const { free: doomed, unsure } = await unused(
             ownedOnlyBy(snapshot, trip.id, trip.reservations),
             deletion,
@@ -737,6 +932,7 @@ export function createTripsState(
             if (deletion.undone) break;
             try {
               await store.removeReservation(item);
+              noteReaders(deletion, [item.id]);
               removed.push(item);
             } catch {
               kept.add(item);
@@ -748,9 +944,18 @@ export function createTripsState(
             onFailure(
               `The trip was deleted, but ${kept.size === 1 ? "one of its bookings" : `${kept.size} of its bookings`} couldn't be. You can find ${kept.size === 1 ? "it" : "them"} in Drive, in trips/reservations.`,
             );
+          const trips = snapshot.trips.filter((entry) => entry !== trip);
+          const left = snapshot.reservations.filter(
+            (item) => trip.reservations.includes(item.id) && !removed.includes(item),
+          );
+          noteReaders(
+            deletion,
+            left.map((item) => item.id),
+          );
+          await closeTo(trip.id, left, trips);
           return {
             ...snapshot,
-            trips: snapshot.trips.filter((entry) => entry !== trip),
+            trips,
             reservations: snapshot.reservations.filter((item) => !removed.includes(item)),
           };
         },
@@ -783,6 +988,7 @@ export function createTripsState(
       });
       const operation: Pending = {
         of: { what: selected ? bookingName(selected) : "booking", act: "move" },
+        about: () => [fromId, toId],
         apply,
         again: async (snapshot) => {
           const holds = (id: string) =>
@@ -807,12 +1013,15 @@ export function createTripsState(
               ...from,
               reservations: from.reservations.filter((id) => !equivalent(id)),
             });
-            return {
-              ...snapshot,
-              trips: snapshot.trips.map((trip) =>
-                trip.id === source.id ? source : trip.id === target.id ? target : trip,
-              ),
-            };
+            const trips = snapshot.trips.map((trip) =>
+              trip.id === source.id ? source : trip.id === target.id ? target : trip,
+            );
+            await closeTo(
+              source.id,
+              snapshot.reservations.filter((item) => equivalent(item.id)),
+              trips,
+            );
+            return { ...snapshot, trips };
           } catch (error) {
             // The source PUT may have committed (booking already removed from it): rolling
             // the target back then would leave the booking in neither trip. Reload instead.
@@ -827,6 +1036,104 @@ export function createTripsState(
         },
       };
       enqueue(operation);
+    },
+    /** Look again at who can open a trip and what is on it, after the Share dialog. */
+    async lookAgain(tripId: string) {
+      const trip = view.trips.find((entry) => is(entry, tripId));
+      if (!trip || !access) return;
+      await store.look([
+        trip.id,
+        ...view.reservations
+          .filter((item) => trip.reservations.includes(item.id) && store.owns(item))
+          .map(({ id }) => id),
+      ]);
+      publish(view.error);
+    },
+    /**
+     * Let everyone who can open a trip open these bookings on it too. Refused when someone can
+     * open the trip who couldn't when the person was shown who can.
+     */
+    shareBookings(tripId: string, bookingIds: readonly string[]) {
+      const shown = store.readers(actual(tripId));
+      const failure =
+        "Couldn't share every booking. Check your connection, then try again, or choose Share to look at who has access.";
+      changeAccess(tripId, bookingIds, failure, async (trip, items, access) => {
+        await store.look([trip.id, ...items.map(({ id }) => id)]);
+        const now = store.readers(trip.id);
+        if (!shown || !now) throw new Error("Not known who can open the trip");
+        if (!includes(shown, now))
+          throw new SharingError(
+            "Nothing was shared, because someone can open this trip who couldn't before. Check who it's shared with, then try again.",
+          );
+        for (const { id } of items) {
+          const readers = store.readers(id);
+          if (readers && includes(readers, now)) continue;
+          await access.give(documentOf(id), now);
+        }
+        await store.look(items.map(({ id }) => id));
+        if (items.some(({ id }) => !includes(store.readers(id) ?? NOBODY, now)))
+          throw new Error("Not everyone can open every booking");
+      });
+    },
+    /** Close these bookings to whoever can open no trip that they are on. */
+    closeBookings(tripId: string, bookingIds: readonly string[]) {
+      const failure =
+        "Couldn't close every booking. Look at the sharing of trips/reservations in Drive.";
+      changeAccess(tripId, bookingIds, failure, async (_trip, items, access) => {
+        await store.look([...confirmed.trips.map(({ id }) => id), ...items.map(({ id }) => id)]);
+        for (const item of items) {
+          const readers = store.readers(item.id);
+          if (!readers) throw new Error("Not known who can open it");
+          const gone = unlisted(readers, item, confirmed.trips);
+          if (isShared(gone)) await access.take(documentOf(item.id), gone);
+        }
+      });
+    },
+    /**
+     * Put a copy of a booking that Mail or another app keeps on the trip instead of it, as a
+     * booking of the person's own, which can be shared and edited. The first one stays where it is
+     * and the copy doesn't name it.
+     */
+    copyBooking(reservationId: string, tripId: string) {
+      const item = view.reservations.find((entry) => is(entry, reservationId));
+      if (!item || store.owns(item)) return;
+      const { source: _source, ...details } = bookingInput(item);
+      const copy: Reservation = {
+        ...details,
+        // What an email says is no truer for being copied.
+        trust: isTrusted(item) ? "verified" : "unverified",
+        modified: new Date().toISOString(),
+        id: `pending:${crypto.randomUUID()}`,
+      };
+      const drop = new Set(
+        view.reservations
+          .filter((entry) => entry === item || (standsFor(item, entry) && !store.owns(entry)))
+          .map(({ id }) => id),
+      );
+      const instead = (trip: Trip) => ({
+        ...trip,
+        reservations: trip.reservations.filter((id) => !drop.has(id)),
+      });
+      enqueue({
+        of: { what: bookingName(item) },
+        about: () => [tripId],
+        apply: (snapshot) =>
+          showOn(
+            {
+              ...snapshot,
+              trips: snapshot.trips.map((trip) => (is(trip, tripId) ? instead(trip) : trip)),
+            },
+            tripId,
+            [copy],
+          ),
+        persist: async (snapshot) => {
+          const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
+          if (!trip) throw missing(tripId, "Trip no longer exists");
+          // Taken off since, or copied already by an earlier try.
+          if (!trip.reservations.some((id) => drop.has(id))) return snapshot;
+          return saveOn(snapshot, instead(trip), [copy], []);
+        },
+      });
     },
     accept(trip: Trip, reservations: TripSnapshot["reservations"]) {
       const draft = { ...trip, id: `pending:${crypto.randomUUID()}` };

@@ -46,6 +46,15 @@ export function Servings({
   );
 }
 
+/** The web page a recipe came from, by its site's name. */
+export function SourceLink({ url }: { url: string }) {
+  return (
+    <a href={url} rel="noopener noreferrer" target="_blank">
+      {new URL(url).host.replace(/^www\./, "")}
+    </a>
+  );
+}
+
 export function Stars({ value }: { value: number }) {
   return (
     <span className="recipes-stars" role="img" aria-label={`Rated ${value} out of 5`}>

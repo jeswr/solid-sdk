@@ -20,6 +20,8 @@ export {
   serializeRecipe,
   validateRecipe,
 } from "./model.js";
+export * from "./notes.js";
+export * from "./paprika.js";
 export { recipeFromText } from "./plain-text.js";
 export {
   convertTemperatures,

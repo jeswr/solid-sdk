@@ -1,0 +1,138 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * The guest list that people who open an event by its link can see. It is one public document that
+ * the organiser writes beside the invitation: each guest's name and answer, as schema:RsvpAction,
+ * and when the list was opened. No WebID, note, number of extra guests, time of an answer or
+ * address of a reply is ever written to it.
+ */
+import { fetchRdf } from "@jeswr/fetch-rdf";
+import type { DataFactory, DatasetCore } from "@rdfjs/types";
+import { entities, eventDocumentUrl, RDF, RSVP_RESPONSE, type RsvpData } from "./model.js";
+import { type Reply, summariseRsvps } from "./summary.js";
+
+const LIST_NAME = "guest-list.ttl";
+const LIST_BYTES = 256 * 1024;
+/** Most guests one list shows. */
+export const MAX_LISTED = 500;
+const MAX_NAME = 100;
+
+export interface ListedGuest {
+  /** Absent when they gave none, or one that would give away how to reach them. */
+  name?: string;
+  response: RsvpData["response"];
+}
+export interface GuestList {
+  /** Guests who answered before this were not told that others would see it, and are left out. */
+  since: Date;
+  guests: ListedGuest[];
+}
+
+/** Where the list of an event is. */
+export const guestListUrl = (eventUrl: string): string =>
+  new URL(LIST_NAME, eventDocumentUrl(eventUrl)).href;
+
+/** A name as it may be shown to everyone: one line, and never an address of any kind. */
+export function publicName(name: string | undefined): string | undefined {
+  const line = (name ?? "")
+    .replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
+    .trim()
+    .slice(0, MAX_NAME)
+    .trim();
+  return !line || /@|:\/\/|\bwww\./i.test(line) ? undefined : line;
+}
+
+const ORDER = [RSVP_RESPONSE.yes, RSVP_RESPONSE.maybe, RSVP_RESPONSE.no] as readonly string[];
+/** By answer and then by name, which says nothing about who answered when. */
+function sorted(guests: readonly ListedGuest[]): ListedGuest[] {
+  return [...guests].sort(
+    (a, b) =>
+      ORDER.indexOf(a.response) - ORDER.indexOf(b.response) ||
+      +!a.name - +!b.name ||
+      (a.name ?? "").localeCompare(b.name ?? ""),
+  );
+}
+export const sameGuests = (a: readonly ListedGuest[], b: readonly ListedGuest[]): boolean => {
+  const text = (guests: readonly ListedGuest[]) =>
+    JSON.stringify(sorted(guests).map(({ name, response }) => [name, response]));
+  return text(a) === text(b);
+};
+
+/** What the list says, from the replies: everyone's latest answer, if it was sent after the list
+ * was opened. */
+export function listedGuests(
+  replies: readonly Reply[],
+  event: Parameters<typeof summariseRsvps>[1],
+  since: Date,
+  now = new Date(),
+): ListedGuest[] {
+  const { latest, unverified } = summariseRsvps(replies, event, now);
+  return sorted(
+    [...latest, ...unverified]
+      .filter((reply) => +(reply.receivedAt ?? reply.repliedAt) > +since)
+      .map(({ displayName, response }) => {
+        const name = publicName(displayName);
+        return { ...(name && { name }), response };
+      }),
+  ).slice(0, MAX_LISTED);
+}
+
+/** The document, through the generated accessors: each guest is an RsvpAction that says its
+ * event, name and answer only, so nothing is claimed that the list leaves out. */
+export async function serializeGuestList(
+  eventUrl: string,
+  { since, guests }: GuestList,
+  factory: DataFactory,
+): Promise<string> {
+  const url = guestListUrl(eventUrl);
+  // An empty store of the kind the serializer takes.
+  const store = entities.Event.build(url, {} as never);
+  for (const quad of [...store]) store.delete(quad);
+  new entities.Event.Wrapper(url, store, factory).created = since;
+  sorted(guests).forEach(({ name, response }, index) => {
+    const guest = new entities.Rsvp.Wrapper(`${url}#guest-${index + 1}`, store, factory).mark();
+    const entry = guest as InstanceType<typeof entities.Rsvp.Wrapper>;
+    entry.event = entities.Event.subject(eventDocumentUrl(eventUrl));
+    entry.response = response;
+    if (name) entry.displayName = name;
+  });
+  return entities.Rsvp.storeToTurtle(store);
+}
+
+/** What a list document says. Whoever wrote it, it is bounded and its names are cleaned again. */
+export function parseGuestList(
+  eventUrl: string,
+  dataset: DatasetCore,
+  factory: DataFactory,
+): GuestList | undefined {
+  const url = guestListUrl(eventUrl);
+  const since = new entities.Event.Wrapper(url, dataset, factory).created;
+  if (!since) return undefined;
+  const event = entities.Event.subject(eventDocumentUrl(eventUrl));
+  const guests: ListedGuest[] = [];
+  for (const { subject, predicate, object } of dataset) {
+    if (predicate.value !== RDF.type || object.value !== entities.Rsvp.typeIri) continue;
+    if (guests.length === MAX_LISTED) break;
+    if (subject.termType !== "NamedNode" || !subject.value.startsWith(`${url}#`)) continue;
+    const entry = new entities.Rsvp.Wrapper(subject.value, dataset, factory);
+    if (entry.event !== event || !entry.response) continue;
+    const name = publicName(entry.displayName);
+    guests.push({ ...(name && { name }), response: entry.response });
+  }
+  return { since, guests: sorted(guests) };
+}
+
+/** Read the list as a guest does. Undefined when there is none, or it can't be opened. */
+export async function readGuestList(
+  fetch: typeof globalThis.fetch,
+  eventUrl: string,
+  factory: DataFactory,
+): Promise<GuestList | undefined> {
+  try {
+    const { dataset } = await fetchRdf(guestListUrl(eventUrl), { fetch, maxBytes: LIST_BYTES });
+    return parseGuestList(eventUrl, dataset, factory);
+  } catch (error) {
+    const { status } = Object(error) as { status?: unknown };
+    if (status === 401 || status === 403 || status === 404) return undefined;
+    throw error;
+  }
+}

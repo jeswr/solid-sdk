@@ -6,9 +6,9 @@
  */
 import {
   bookingFromEvent,
-  bookingFromText,
   bookingName,
   bookingsFromMarkup,
+  bookingsFromText,
   groupIntoTrips,
   importEmail,
   MAX_IMPORTED,
@@ -27,6 +27,8 @@ export interface ImportResult {
   bookings: ReservationInput[];
   /** Read from its words instead: a start on the form, for the person to check. */
   guess?: ReservationInput | undefined;
+  /** Whether `bookings` came from its words too, as when they give a way out and a way back. */
+  guessed?: boolean | undefined;
   /** Calendar events that could not be read. */
   skipped: number;
 }
@@ -80,8 +82,10 @@ async function fromCalendar(text: string, today: string): Promise<ImportResult> 
   return { bookings, skipped };
 }
 function fromWords(text: string, today: string): ImportResult {
-  const guess = bookingFromText(text, { today });
-  return { ...nothing, guess: guess && unverified(guess) };
+  const found = bookingsFromText(text, { today }).map(unverified);
+  return found.length > 1
+    ? { bookings: found, guessed: true, skipped: 0 }
+    : { ...nothing, guess: found[0] };
 }
 async function fromHtml(html: string, today: string): Promise<ImportResult> {
   const bookings = await fromMarkup(html);
@@ -106,7 +110,7 @@ async function fromMessage(source: string, today: string): Promise<ImportResult>
   }
   const body = [mail.subject, mail.text].filter(Boolean).join("\n");
   const read = fromWords(body, today);
-  return read.guess || !mail.html ? read : fromHtml(mail.html, today);
+  return read.guess || read.guessed || !mail.html ? read : fromHtml(mail.html, today);
 }
 /** Header lines at the very top, among them ones that only a saved or copied message has. */
 const isMessage = (text: string) => {

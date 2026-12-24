@@ -276,17 +276,66 @@ test("Calendar keeps an event", async ({ page }) => {
   // A phone opens the form as a page.
   const popover = PHONE ? main(page) : page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
-  await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
-  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
-  await create.getByLabel("Name", { exact: true }).fill("Garden");
-  await create.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("Garden");
+  // A new account has no calendar: the event's is made with it.
+  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("My calendar");
   await popover.getByRole("button", { name: "Save", exact: true }).click();
   // A phone's month shows dots; the chosen day lists what is on it.
   const event = main(page).getByText("Plant sale").filter({ visible: true }).first();
   await expect(event).toBeVisible();
   await reload(page);
   await expect(event).toBeVisible();
+});
+
+test("Calendar's settings, names and deletions are kept in the pod", async ({ page }) => {
+  await page.goto("/calendar/settings");
+  const section = page.getByRole("region", { name: "Calendar settings", exact: true });
+  const weekStart = section.getByLabel("Week starts on", { exact: true });
+  const saved = page.waitForResponse(
+    (answer) =>
+      answer.url().endsWith("/settings/suite/calendar.json") && answer.request().method() === "PUT",
+  );
+  await weekStart.selectOption("Saturday");
+  expect((await saved).ok()).toBe(true);
+  // A new device: nothing of Calendar's is kept there.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("suite:calendar:")) localStorage.removeItem(key);
+  });
+  await reload(page);
+  await expect(weekStart).toHaveValue("6");
+  await expect(section).toContainText("kept in your pod");
+
+  await page.goto("/calendar/week?d=2027-01-06");
+  await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
+  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
+  await create.getByLabel("Name", { exact: true }).fill("Allotment");
+  await create.getByRole("button", { name: "Create", exact: true }).click();
+  const box = (name: string) => page.getByRole("checkbox", { name: `Show ${name} calendar` });
+  await expect(box("Allotment")).toBeVisible();
+  const choose = async (name: string, item: string) => {
+    await page.getByRole("button", { name: `${name} calendar menu`, exact: true }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  await choose("Allotment", "Name and colour…");
+  const edit = page.getByRole("dialog", { name: "Edit calendar", exact: true });
+  await edit.getByLabel("Name", { exact: true }).fill("Garden");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(box("Garden")).toBeVisible();
+  await reload(page);
+  await choose("Garden", "Delete…");
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("It has no events.");
+  await ask.getByRole("button", { name: "Delete calendar", exact: true }).click();
+  await expect(ask).toBeHidden();
+  await reload(page);
+  // The list has loaded: another journey may have left a calendar in this account.
+  await expect(
+    page
+      .getByRole("heading", { name: "Your calendar starts here", exact: true })
+      .or(page.getByRole("checkbox", { name: /^Show .* calendar$/ }))
+      .first(),
+  ).toBeVisible();
+  await expect(box("Garden")).toHaveCount(0);
 });
 
 // The server describes its storage above each pod, and the check for a private folder used to

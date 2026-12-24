@@ -40,7 +40,13 @@ Freezes well.`),
       cookTime: "PT1H5M",
       author: "Rowan Finch",
       ingredients: ["2 leeks, sliced", "1.5 litres stock", "For the top:", "1 handful chives"],
-      instructions: ["Soften the leeks.", "Add the stock", "Simmer for 1 hour."],
+      instructions: [
+        "Soften the leeks.",
+        "Add the stock",
+        "Simmer for 1 hour.",
+        "Notes:",
+        "Freezes well.",
+      ],
     });
   });
   it("copes with a copied page: menus, labels on their own lines and what follows the recipe", () => {

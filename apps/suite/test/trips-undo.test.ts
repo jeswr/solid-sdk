@@ -188,9 +188,9 @@ describe("undo while the deletion is still on its way", () => {
     undo();
     go();
     await settle();
-    // The trip's own document had gone, and it has a new one. Its bookings never left.
+    // The trip's own document had gone, and is back where it was. Its bookings never left.
     expect(held).toHaveBeenCalledOnce();
-    expect(trip().id).not.toBe(id);
+    expect(trip().id).toBe(id);
     expect(trip().reservations).toContain(kept);
     expect(await stored()).toEqual(whole);
     expect(failure).not.toHaveBeenCalled();

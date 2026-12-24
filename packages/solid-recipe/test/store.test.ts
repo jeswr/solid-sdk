@@ -211,6 +211,21 @@ it("refuses personal writes when the collection or allocated resource is public"
   }
 });
 
+// Many servers send no version with a save. An edited recipe then couldn't be changed again.
+it("changes and deletes a recipe again after a save whose response has no version", async () => {
+  const { store, storage } = await setup();
+  const write = storage.write.bind(storage);
+  vi.spyOn(storage, "write").mockImplementation(async (...args) => ({
+    ...(await write(...args)),
+    etagSource: "follow-up",
+  }));
+  const saved = await store.create(recipe);
+  const once = await store.update(saved, { ...recipe, rating: 4 });
+  const twice = await store.update(once, { ...recipe, rating: 5 });
+  await store.remove(twice);
+  expect((await store.list()).recipes).toEqual([]);
+});
+
 it("keeps an acknowledged create after the write even when no usable ETag or GET is available", async () => {
   const { store, storage } = await setup();
   const write = storage.write.bind(storage);
@@ -379,6 +394,24 @@ describe("opening an existing recipe box", () => {
     });
     await openRecipeStore(input);
     expect(wiring.register).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the index in the public profile, and writes nothing to an index others can read", async () => {
+    const storage = pod();
+    const writeRdf = vi.spyOn(storage, "writeRdf").mockResolvedValue({} as never);
+    await openRecipeStore(input);
+    const guarded = wiring.index.mock.calls.at(-1)?.[0].storage;
+    vi.mocked(checkOwnerOnly).mockResolvedValue({ private: false, reasons: [] });
+    try {
+      await guarded.writeRdf("https://pod.example/profile", undefined, {});
+      expect(writeRdf).toHaveBeenCalledOnce();
+      await expect(
+        guarded.writeRdf("https://pod.example/settings/index.ttl", undefined, {}),
+      ).rejects.toMatchObject({ name: "RecipePrivacyError" });
+      expect(writeRdf).toHaveBeenCalledOnce();
+    } finally {
+      vi.mocked(checkOwnerOnly).mockResolvedValue({ private: true });
+    }
   });
 
   it("can return before registration finishes, and reports its failure later", async () => {

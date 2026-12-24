@@ -423,6 +423,7 @@
   gap: var(--space-10);
 }
 .recipes-columns h2,
+.recipes-notes h2,
 .recipes-shopping h2 {
   margin: 0 0 var(--space-3);
   font-size: var(--text-xl);
@@ -456,6 +457,9 @@
 .recipes-checklist li > button {
   margin-top: 10px;
 }
+.recipes-checklist li > button:last-child:not(:first-child) {
+  margin-top: 0;
+}
 .recipes-checklist label {
   display: block;
   flex: 1;
@@ -466,7 +470,7 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.recipes-checklist button[data-state="checked"] ~ label {
+.recipes-checklist:not(.recipes-import-list) button[data-state="checked"] ~ label {
   color: var(--foreground-muted);
   text-decoration: line-through;
 }
@@ -591,6 +595,34 @@
   content: "";
   position: absolute;
   inset: -10px;
+}
+
+/* Someone else's recipe, without an account */
+.recipes-public {
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-6) var(--space-8);
+  color: var(--foreground);
+}
+.recipes-public > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+@media (max-width: 767px) {
+  .recipes-public {
+    padding: var(--space-4);
+  }
+}
+.recipes-others {
+  margin-top: var(--space-6);
+}
+.recipes-others h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
 }
 
 /* Stars */
@@ -1307,6 +1339,50 @@
   .recipes-cook-body[data-list] .recipes-cook-ingredients {
     display: block;
   }
+}
+
+.recipes-notes {
+  margin-top: var(--space-6);
+  max-width: 44rem;
+}
+.recipes-notes > p,
+.recipes-cook-notes > p {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.recipes-notes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  margin-top: var(--space-4);
+}
+.recipes-cook-notes {
+  margin-top: var(--space-6);
+}
+.recipes-add-item {
+  display: flex;
+  gap: var(--space-2);
+  max-width: 34rem;
+  margin-bottom: var(--space-5);
+}
+.recipes-device {
+  margin-top: var(--space-5);
+}
+.recipes-import-all {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.recipes-import-list {
+  max-height: 45dvh;
+  overflow-y: auto;
+}
+.recipes-import-list small {
+  display: block;
+  color: var(--foreground-muted);
 }
 
 @media print {

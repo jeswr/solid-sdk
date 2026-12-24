@@ -52,6 +52,7 @@ const everything: RecipeFilter = {
   cuisine: "",
   tag: "",
   favourites: false,
+  within: 0,
   sort: "name",
 };
 function deferred<T>() {
@@ -154,6 +155,11 @@ describe("recipe view helpers", () => {
     expect(names("newest")).toEqual(["New", "Old", "Another", "Undated"]);
     expect(names("quickest")).toEqual(["New", "Old", "Another", "Undated"]);
     expect(names("rating")).toEqual(["Another", "Old", "New", "Undated"]);
+    // A recipe that doesn't say how long it takes can't be promised to be quick.
+    const within = (minutes: number) =>
+      filterRecipes(recipes, { ...everything, within: minutes }).map((item) => item.data.name);
+    expect(within(15)).toEqual(["New"]);
+    expect(within(120)).toEqual(["New", "Old"]);
     expect(recipes.map((item) => totalTime(item.data))).toEqual(["", "2 hr", "15 min", ""]);
   });
   it("says dates the way people do", () => {
@@ -223,13 +229,14 @@ describe("recipe view helpers", () => {
     form.set("ingredients", "beans\n\n water ");
     form.set("instructions", "Boil\r\nServe");
     form.set("keywords", "quick, , easy");
+    form.set("notes", "Less salt\n\nMore beans");
     form.set("rating", "4.5");
     form.set("prepTime", "10");
     const now = new Date("2026-11-11T12:00:00Z");
     expect(recipeFromForm(form, undefined, now)).toMatchObject({
       name: "Soup",
       ingredients: ["beans", "water"],
-      instructions: ["Boil", "Serve"],
+      instructions: ["Boil", "Serve", "Notes:", "Less salt", "More beans"],
       keywords: ["quick", "easy"],
       rating: 4.5,
       created: now,
@@ -256,6 +263,25 @@ describe("recipe view helpers", () => {
   });
 });
 describe("recipe optimistic state", () => {
+  it("saves notes after the method and takes them away again", async () => {
+    const { state, store } = setup();
+    await state.refresh();
+    state.annotate(record.url, ["Less salt"]);
+    expect(state.getSnapshot().recipes[0]?.data.instructions).toEqual([
+      "Boil",
+      "Notes:",
+      "Less salt",
+    ]);
+    await vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+    state.annotate(record.url, []);
+    await vi.waitFor(() => expect(store.update).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(store.update).mock.calls.map(([, next]) => next.instructions)).toEqual([
+      ["Boil", "Notes:", "Less salt"],
+      ["Boil"],
+    ]);
+    state.annotate("https://pod.example/recipes/gone", ["x"]);
+    expect(store.update).toHaveBeenCalledTimes(2);
+  });
   it("replaces an initial list invalidated by a save and retains the saved recipe", async () => {
     const { state, store } = setup();
     const old = deferred<{ recipes: RecipeRecord[]; plans: []; skipped: [] }>();

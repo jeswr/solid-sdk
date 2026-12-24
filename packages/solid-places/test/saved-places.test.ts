@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { IMPORT_LIMITS, parsePlacesFile } from "../src/timeline.js";
 
 const names = (source: string) => parsePlacesFile(source).places.map(({ data }) => data.name);
@@ -164,4 +164,55 @@ it("recognises a Timeline by its content, including the bare array an iPhone exp
   expect(names(JSON.stringify({ semanticSegments: [segment] }))).toEqual(["Home"]);
   expect(() => parsePlacesFile("{")).toThrow("valid JSON");
   expect(() => parsePlacesFile("{}")).toThrow("Google Timeline");
+});
+
+describe("a list from Google Takeout as CSV", () => {
+  const list = (body: string, name = "Want to go.csv") => parsePlacesFile(body, name);
+  it("keeps positions, notes and tags, and hands back places without a position", () => {
+    const { places, unplaced, skipped } = list(
+      [
+        "\uFEFFTitle,Note,URL,Tags,Comment",
+        ",,,,",
+        '"Harbour ""old"" tearoom","Scones, and jam",https://www.google.com/maps/place/x/data=!3d52.26!4d1.59,"Sea side,#1,Tea",By the quay',
+        "Dropped pin,,https://www.google.com/maps/search/-33.5%2C+151.25,,",
+        'Dropped pin,,"https://www.google.com/maps/search/-33.5,151.25",,',
+        "Heron bridge,,https://www.google.com/maps/place/Heron/data=!4m2!3m1!1s0x1:0x2,,",
+        ',,"https://www.google.com/maps/place/",,',
+      ].join("\r\n"),
+    );
+    expect(places.map(({ data }) => data)).toEqual([
+      {
+        name: 'Harbour "old" tearoom',
+        latitude: 52.26,
+        longitude: 1.59,
+        category: "other",
+        saved: true,
+        notes: "Scones, and jam\nBy the quay\n#want-to-go #sea-side #tea",
+      },
+      expect.objectContaining({ name: "Dropped pin", latitude: -33.5, longitude: 151.25 }),
+    ]);
+    expect(unplaced).toEqual([{ name: "Heron bridge", notes: "#want-to-go" }]);
+    expect(skipped).toBe(1);
+  });
+  it("reads a described list in another language, and columns of coordinates", () => {
+    expect(list("Zomer 2026\n\nTitel,Notitie,URL\nDuinpad,,x\n", "2026.csv").unplaced).toEqual([
+      { name: "Duinpad" },
+    ]);
+    const { places } = list("name,latitude,longitude,address\nPier,52.1,1.5,1 Quay\n", "x.csv");
+    expect(places[0]?.data).toMatchObject({ name: "Pier", latitude: 52.1, address: "1 Quay" });
+  });
+  it("keeps the content's own format whatever the file is called", () => {
+    expect(list('{"type":"FeatureCollection","features":[]}').places).toEqual([]);
+  });
+  it.each([
+    ["a file without a list", "one,two\n".repeat(20), "URL column"],
+    ["an empty file", "", "URL column"],
+    ["a quote that never ends", 'Title,URL\n"Pier,x', "not valid CSV"],
+  ])("refuses %s", (_name, body, problem) => {
+    expect(() => list(body)).toThrow(problem);
+  });
+  it("reads no more columns than a list can have", () => {
+    const { unplaced } = list(`Title,URL\nPier${",x".repeat(5000)}\n`);
+    expect(unplaced).toHaveLength(1);
+  });
 });

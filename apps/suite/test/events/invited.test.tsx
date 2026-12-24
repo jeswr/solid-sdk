@@ -169,12 +169,17 @@ it("survives storage that is missing, full or holds something else", () => {
   });
   expect(remember(ME, event("a"))[0]?.name).toBe("Event a");
   expect(() =>
-    writeReceipt(ME, url, {
-      event: `${url}#it`,
-      response: RSVP_RESPONSE.yes,
-      additionalGuests: 0,
-      repliedAt: now,
-    }),
+    writeReceipt(
+      ME,
+      url,
+      {
+        event: `${url}#it`,
+        response: RSVP_RESPONSE.yes,
+        additionalGuests: 0,
+        repliedAt: now,
+      },
+      event("a"),
+    ),
   ).not.toThrow();
 });
 it("lists unanswered invitations first, then answered, then those that are over", () => {
@@ -275,12 +280,17 @@ it("reads the inbox once the app is ready, then keeps what was opened, answered 
   expect(fetch.mock.calls.every(([input]) => String(input).startsWith(STORAGE))).toBe(true);
   await act(() => invited.opened(event("a")));
   expect(invited.rows[0]?.known?.name).toBe("Event a");
-  writeReceipt(ME, event("a").url, {
-    event: `${event("a").url}#it`,
-    response: RSVP_RESPONSE.maybe,
-    additionalGuests: 0,
-    repliedAt: now,
-  });
+  writeReceipt(
+    ME,
+    event("a").url,
+    {
+      event: `${event("a").url}#it`,
+      response: RSVP_RESPONSE.maybe,
+      additionalGuests: 0,
+      repliedAt: now,
+    },
+    event("a"),
+  );
   await act(() => invited.replied());
   expect(invited.rows[0]?.response).toBe(RSVP_RESPONSE.maybe);
   const row = invited.rows[0];

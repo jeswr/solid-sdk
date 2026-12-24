@@ -4,14 +4,15 @@
 "use client";
 import { type RecipeData, type RecipeRecord, recipeSubject } from "@jeswr/solid-recipe";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { BookOpen, CalendarDays, ShoppingBasket, Upload } from "lucide-react";
+import { ArrowLeft, BookOpen, CalendarDays, ShoppingBasket, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import type { RecipesRoute } from "../lib/address";
+import { HOME, parseRoute, type RecipesRoute } from "../lib/address";
 import { listDays, plannedDays } from "../lib/recipes";
+import { isElsewhere } from "../lib/shared-recipe";
 import type { RemovedRecipe } from "../state/recipe-state";
 import { RecipesProvider, useRecipes } from "../state/recipes-context";
 import { ImportDialog } from "./import-dialog";
@@ -19,9 +20,10 @@ import { MealPlan } from "./meal-plan";
 import { RecipeBox } from "./recipe-box";
 import { RecipeDetail } from "./recipe-detail";
 import { RecipeForm } from "./recipe-form";
+import { SharedRecipe } from "./shared-recipe";
 import { ShoppingList } from "./shopping-list";
 import { Timers, useAlarms } from "./timers";
-import { RouteLink, useRecipesRoute } from "./use-route";
+import { type Go, RouteLink, useRecipesRoute } from "./use-route";
 
 export function RecipesApp() {
   return (
@@ -54,8 +56,11 @@ const VIEWS = [
 interface Editing {
   title: string;
   data?: RecipeData;
+  picture?: Blob | undefined;
   record?: RecipeRecord;
   unsaved?: boolean;
+  /** Other people can open the recipe. */
+  shared?: boolean;
 }
 
 /** Each page opens at its top; coming back to the box finds the place and the recipe again. */
@@ -88,23 +93,40 @@ function usePagePosition(route: RecipesRoute, ready: boolean) {
   }, [page, ready]);
 }
 
-/** Says that a recipe was deleted, and puts it back when asked. */
-function useUndo(actions: ReturnType<typeof useRecipes>["actions"]) {
+/** What Undo does about the people a deleted recipe was shared with, when that needs saying. */
+const ACCESS = {
+  private: "",
+  shared: "The people you shared it with can't open it any more. Undo shares it with them again.",
+  unknown: "We couldn't check who you had shared it with, so Undo brings it back for only you.",
+};
+/** Says that a recipe was deleted or copied, with a way to undo it. */
+function useUndo(actions: ReturnType<typeof useRecipes>["actions"], go: Go) {
   const open = useRef(new Set<string | number>());
   // The picture goes when the person leaves Recipes, so the offer goes too.
   useEffect(() => {
     const offers = open.current;
     return () => offers.forEach((id) => void toast.dismiss(id));
   }, []);
-  return ({ url, data: { name } }: RecipeRecord, days: readonly string[]) => {
+  const remove = ({ url, data: { name } }: RecipeRecord, days: readonly string[]) => {
     const offer = (removed: RemovedRecipe) => {
+      const description = [
+        days.length > 0 && `It was planned for ${listDays(days)}.`,
+        ACCESS[removed.access],
+      ]
+        .filter(Boolean)
+        .join(" ");
       const id = toast.success(`Deleted '${name}'`, {
-        ...(days.length > 0 && { description: `It was planned for ${listDays(days)}.` }),
+        ...(description && { description }),
         action: {
           label: "Undo",
           onClick: () =>
             removed.restore(
-              () => toast.success(`'${name}' is back`),
+              (shared) =>
+                removed.access === "private" || shared
+                  ? toast.success(`'${name}' is back`)
+                  : toast.warning(`'${name}' is back, but only you can open it`, {
+                      description: "Share it again if other people should see it.",
+                    }),
               () => offer(removed),
             ),
         },
@@ -115,17 +137,65 @@ function useUndo(actions: ReturnType<typeof useRecipes>["actions"]) {
     };
     actions.remove(url, offer);
   };
+  /** Keeps a private copy of someone else's recipe, and opens it. */
+  const copy = (data: RecipeData, picture: Blob | undefined) =>
+    new Promise<void>((settle) => {
+      const back = parseRoute(new URLSearchParams(location.search)).recipe;
+      actions.save(data, {
+        picture,
+        onFailed: settle,
+        onSaved: (saved) => {
+          settle();
+          const id = toast.success("Saved to your recipes. This is your copy.", {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                actions.remove(saved.url, (removed) => {
+                  removed.forget();
+                  toast.success(`Removed your copy of '${data.name}'`);
+                });
+                const open = parseRoute(new URLSearchParams(location.search)).recipe;
+                if (open === saved.url) go({ recipe: back, cook: false }, { replace: true });
+              },
+            },
+          });
+          open.current.add(id);
+          go({ recipe: saved.url, cook: false });
+        },
+      });
+    });
+  /** Says how many recipes of a file were added, and takes them all out again on Undo. */
+  const added = (saved: readonly RecipeRecord[], chosen: number) => {
+    const count = (n: number) => `${n} ${n === 1 ? "recipe" : "recipes"}`;
+    if (!saved.length) return;
+    const undo = {
+      label: "Undo",
+      onClick: () => {
+        for (const { url } of saved) actions.remove(url);
+        toast.success(`Took out ${count(saved.length)}`);
+      },
+    };
+    const id =
+      saved.length === chosen
+        ? toast.success(`Added ${count(chosen)}`, { action: undo })
+        : toast.warning(`Added ${saved.length} of ${count(chosen)}`, {
+            description: "Import the file again to add the rest. It skips the ones you have.",
+            action: undo,
+          });
+    open.current.add(id);
+  };
+  return { remove, copy, added };
 }
 
 function Workspace() {
-  const { recipes, plans, skipped, status, pending, actions } = useRecipes();
+  const { recipes, plans, skipped, status, pending, actions, session } = useRecipes();
   const offline = useConnectionState() !== "online";
   const [route, go] = useRecipesRoute();
   const [editing, setEditing] = useState<Editing>();
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const openedCooking = useRef(false);
-  const remove = useUndo(actions);
+  const { remove, copy, added } = useUndo(actions, go);
   useAlarms();
   usePagePosition(route, status === "ready");
   const record = recipes.find((item) => item.url === route.recipe);
@@ -164,6 +234,31 @@ function Workspace() {
     </nav>
   );
   const page = () => {
+    // Someone else's recipe doesn't wait for this box, or need it.
+    if (route.view === "box" && route.recipe && isElsewhere(session, route.recipe))
+      return (
+        <SharedRecipe
+          key={route.recipe}
+          url={route.recipe}
+          session={session}
+          route={route}
+          go={navigate}
+          offline={offline}
+          onLeaveCooking={leaveCooking}
+          onSave={status === "ready" ? copy : undefined}
+          back={
+            <RouteLink
+              className="recipes-back"
+              route={route}
+              to={{ recipe: undefined, cook: false, factor: 1 }}
+              go={go}
+            >
+              <ArrowLeft aria-hidden="true" />
+              All recipes
+            </RouteLink>
+          }
+        />
+      );
     if (status === "loading") return <LoadingSkeleton preset="grid" label="Loading your recipes" />;
     if (status === "error")
       return <ErrorState error="unreachable" actions={{ retry: () => void actions.refresh() }} />;
@@ -192,7 +287,9 @@ function Workspace() {
           route={route}
           go={navigate}
           disabled={offline || record.url.startsWith("local:")}
-          onEdit={() => setEditing({ title: "Edit recipe", data: record.data, record })}
+          onEdit={(shared) =>
+            setEditing({ title: "Edit recipe", data: record.data, record, shared })
+          }
           onDuplicate={() => {
             const now = new Date();
             const { rating: _, ...copied } = record.data;
@@ -290,13 +387,17 @@ function Workspace() {
           offline={offline}
           saving={saving}
           initial={editing.data}
+          picture={editing.picture}
           unsaved={editing.unsaved ?? false}
+          shared={editing.shared ?? false}
           onClose={() => setEditing(undefined)}
           onSave={(data, picture) => {
             setSaving(true);
             actions.save(data, {
               opened: editing.record,
               picture,
+              // The form said so beside the new photo.
+              sharePicture: editing.shared,
               onFailed: () => setSaving(false),
               onSaved: (saved) => {
                 setSaving(false);
@@ -310,10 +411,25 @@ function Workspace() {
       {importing && (
         <ImportDialog
           offline={offline}
+          box={recipes}
           onClose={() => setImporting(false)}
-          onImport={(data) => {
+          onImport={(data, picture) => {
             setImporting(false);
-            setEditing({ title: "Check your recipe", data, unsaved: true });
+            setEditing({ title: "Check your recipe", data, picture, unsaved: true });
+          }}
+          onSave={(data, picture) =>
+            new Promise((settle) =>
+              actions.save(data, {
+                picture,
+                onSaved: settle,
+                onFailed: () => settle(undefined),
+              }),
+            )
+          }
+          onAdded={(saved, chosen) => {
+            setImporting(false);
+            added(saved, chosen);
+            if (saved.length) go({ ...HOME });
           }}
         />
       )}

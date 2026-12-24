@@ -7,14 +7,14 @@ import { useCapabilities } from "@jeswr/suite-ui/sync";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { mayOpenAddress } from "@/lib/other-pods/address";
+import { rememberOpenedItem } from "@/lib/other-pods/opened-items";
 import { AppFrame } from "@/shell/app-frame";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { plainFileHref } from "../../drive/lib/files/urls";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
 import { forgetPictures } from "../lib/data/pictures";
-import { mayOpenDeck } from "../lib/deck-link";
-import { rememberSharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
 import { DeckEditor } from "./deck-editor";
 import { SharedDeckContext } from "./slide-picture";
@@ -71,7 +71,7 @@ export function OpenDeck({
   const { store, repository, session, decks, refused, sharedKey, device } = useSlides();
   const item = decks.find((entry) => entry.url === url);
   const foreign = !repository.isOwn(url);
-  const allowedAddress = mayOpenDeck(session, url);
+  const allowedAddress = mayOpenAddress(session, url);
   const [attempt, setAttempt] = useState(0);
   /** Whether the reader agreed to open this address with their account. */
   const [consented, setConsented] = useState(false);
@@ -109,7 +109,7 @@ export function OpenDeck({
   const name = item?.deck.name;
   useEffect(() => {
     if (!foreign || name === undefined) return;
-    rememberSharedDeck(device, sharedKey, {
+    rememberOpenedItem(device, sharedKey, {
       url,
       name,
       ...(owner ? { owner } : {}),

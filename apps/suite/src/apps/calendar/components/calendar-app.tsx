@@ -5,10 +5,6 @@ import {
   Button,
   Calendar,
   Checkbox,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
   IconButton,
   Input,
   LoadingSkeleton,
@@ -21,7 +17,15 @@ import {
   toast,
   useDirection,
 } from "@jeswr/suite-ui";
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, Printer, Settings } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Printer,
+  Settings,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -37,9 +41,21 @@ import { CreateButton } from "@/components/create-button";
 import { PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
-import { CalendarProvider, useCalendarState, useCalendars } from "../state/calendar-context";
-import { CalendarPrivacyError } from "../state/repository";
-import { isSelected, loadSelection, SELECTION_PARAMS, selectionHref } from "../state/selection";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
+import {
+  CalendarProvider,
+  useAudience,
+  useCalendarState,
+  useCalendars,
+} from "../state/calendar-context";
+import {
+  isSelected,
+  loadSelection,
+  SELECTION_PARAMS,
+  selectionHref,
+  sharedRow,
+} from "../state/selection";
+import { audienceText } from "../state/sharing";
 import { localZone } from "../state/time-zone";
 import {
   type CalendarInfo,
@@ -48,7 +64,6 @@ import {
   dateKey,
   isView,
   localDate,
-  PALETTE,
   parseDate,
   rangeTitle,
   stepDate,
@@ -59,6 +74,9 @@ import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders"
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
 import { EventDetails } from "./event-details";
 import { CalendarEditingProvider } from "./event-editor";
+import { CalendarDialog } from "./manage-calendar";
+import { SharedCalendars, SharedCalendarsConsent } from "./shared-calendars";
+import { CalendarShortcutHelp } from "./shortcut-help";
 import { ShowTasksSetting } from "./task-chips";
 
 export function useCalendarNavigation() {
@@ -88,83 +106,39 @@ export function useCalendarNavigation() {
   );
   return { date, view, navigate, weekStart: prefs.weekStart };
 }
-export function CreateCalendar({ compact = false }: { compact?: boolean }) {
+/** Any day, typed: the small month only steps from one month to the next. */
+function JumpToDate({ date, jump }: { date: string; jump: (day: string) => void }) {
+  const [value, setValue] = useState(date);
+  const valid = /^[12]\d{3}-\d{2}-\d{2}$/.test(value);
+  return (
+    <form
+      className="cal-jump"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) jump(value);
+      }}
+    >
+      <Input
+        type="date"
+        aria-label="Go to date"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <Button type="submit" size="sm" variant="outline" disabled={!valid}>
+        Go
+      </Button>
+    </form>
+  );
+}
+function CreateCalendar() {
   const { create } = useCalendarState();
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [colour, setColour] = useState(PALETTE[0] as string);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
   return (
     <>
-      {compact ? (
-        <IconButton variant="ghost" label="Create calendar" onClick={() => setOpen(true)}>
-          <Plus size={16} aria-hidden="true" />
-        </IconButton>
-      ) : (
-        <Button variant="outline" onClick={() => setOpen(true)}>
-          <Plus size={16} aria-hidden="true" />
-          Create calendar
-        </Button>
-      )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="cal-create">
-          <DialogTitle>Create calendar</DialogTitle>
-          <DialogDescription>Choose a name and colour for your calendar.</DialogDescription>
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              setSaving(true);
-              setError("");
-              try {
-                await create(name, colour);
-                setOpen(false);
-                setName("");
-              } catch (failure) {
-                // A privacy refusal names its real reason; another name would not help.
-                setError(
-                  failure instanceof CalendarPrivacyError
-                    ? failure.message
-                    : "Couldn't create this calendar. Try another name or retry.",
-                );
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            <label htmlFor="cal-name">Name</label>
-            <Input
-              id="cal-name"
-              required
-              maxLength={120}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <fieldset>
-              <legend>Colour</legend>
-              <div className="cal-colour-options">
-                {PALETTE.map((value, index) => (
-                  <label key={value} title={`Colour ${index + 1}`}>
-                    <input
-                      type="radio"
-                      name="calendar-colour"
-                      aria-label={`Colour ${index + 1}`}
-                      checked={value === colour}
-                      onChange={() => setColour(value)}
-                    />
-                    <span className="cal-swatch" style={{ backgroundColor: value }} />
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            {error && <p role="alert">{error}</p>}
-            <Button type="submit" disabled={saving || !name.trim()}>
-              {saving ? "Creating…" : "Create"}
-            </Button>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <IconButton variant="ghost" label="Create calendar" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+      </IconButton>
+      {open && <CalendarDialog save={create} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -191,6 +165,18 @@ function CalendarChoice({ calendar }: { calendar: CalendarInfo }) {
     </label>
   );
 }
+/** Marks one of the person's own calendars that others can see. */
+function SharedMark({ calendar }: { calendar: CalendarInfo }) {
+  const audience = useAudience(calendar);
+  const text = audience && audienceText(audience);
+  if (!text) return null;
+  return (
+    <span className="cal-shared-mark" title={text}>
+      <Users size={14} aria-hidden="true" />
+      <span className="sr-only">{text}</span>
+    </span>
+  );
+}
 function Sidebar({ onCreate }: { onCreate: () => void }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
   const calendars = useCalendars();
@@ -207,12 +193,13 @@ function Sidebar({ onCreate }: { onCreate: () => void }) {
       />
       <div className="cal-sidebar-heading">
         <h3>My calendars</h3>
-        <CreateCalendar compact />
+        <CreateCalendar />
       </div>
       {calendars.status === "ready" &&
         calendars.calendars.map((calendar) => (
           <div className="cal-calendar-row" key={calendar.url}>
             <CalendarChoice calendar={calendar} />
+            <SharedMark calendar={calendar} />
             <CalendarMenu calendar={calendar} />
           </div>
         ))}
@@ -227,8 +214,7 @@ function Sidebar({ onCreate }: { onCreate: () => void }) {
           ))}
         </>
       )}
-      <h3>Shared with me</h3>
-      <Link href="/shared?app=calendar">View shared calendars</Link>
+      <SharedCalendars />
       <Link className="cal-settings-link" href="/calendar/settings">
         <Settings size={16} aria-hidden="true" />
         Calendar settings
@@ -252,23 +238,29 @@ function usePhone() {
   );
 }
 /** Open the event the address names: a shared link, a reload, or Back and Forward. */
-function useSelectionFromAddress() {
+function useSelectionFromAddress(page: string) {
   const params = useSearchParams();
   const ref = params.get("event");
   const at = params.get("at");
-  const { session, calendars, selected, showEvent } = useCalendarState();
+  const { session, calendars, known, shared, selected, showEvent } = useCalendarState();
   const latest = useRef(selected);
   latest.current = selected;
-  const list =
-    calendars.status === "ready" ? [...calendars.calendars, ...calendars.imported] : undefined;
-  const ready = Boolean(list);
+  const list = calendars.status === "ready" ? [...known, ...calendars.imported] : undefined;
+  // An event in someone else's calendar waits for that calendar to open; their pod decides.
+  const elsewhere = ref ? sharedRow(shared.rows, ref) : undefined;
+  const ready = Boolean(list && (!elsewhere || elsewhere.calendar));
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the address decides; a selection made on the page has already written it
   useEffect(() => {
     if (!ref) {
       if (latest.current) showEvent(undefined);
       return;
     }
-    if (!list || isSelected(latest.current, ref, at)) return;
+    if (!list || !ready || isSelected(latest.current, ref, at)) return;
+    // On the page of a calendar that isn't on the list yet, there is nothing to open it from.
+    if (page === "/calendar/shared" && !elsewhere) {
+      window.history.replaceState(null, "", selectionHref(window.location.href, undefined));
+      return;
+    }
     let live = true;
     void loadSelection(session, list, ref, at, localZone()).then(
       (occurrence) => {
@@ -294,12 +286,14 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   const page = pathname.replace(/\/+$/, "");
   const search = page === "/calendar/search";
   const settings = page === "/calendar/settings";
+  const sharedPage = page === "/calendar/shared";
+  const bare = search || settings || sharedPage;
   const [picker, setPicker] = useState(false);
   const dir = useDirection();
   const router = useRouter();
   const phone = usePhone();
   const editor = page.startsWith("/calendar/e/");
-  useSelectionFromAddress();
+  useSelectionFromAddress(page);
   const create = useCallback(
     () =>
       router.push(
@@ -309,8 +303,12 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
       if (event.key === "Escape" && selected) {
-        closeEvent();
+        // A menu or question on top of the event closes alone. `defaultPrevented` can't tell: the
+        // tooltip of the focused Close button sets it too.
+        const layer = target.closest?.("[role=alertdialog], [role=dialog], [role=menu]");
+        if (!layer || layer.querySelector(".cal-details")) closeEvent();
         return;
       }
       if (
@@ -320,9 +318,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        (event.target as HTMLElement).closest(
-          "input, textarea, select, [contenteditable], [role=dialog]",
-        )
+        isShortcutLayerTarget(target)
       )
         return;
       const key = event.key.toLowerCase();
@@ -360,8 +356,9 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
+      <CalendarShortcutHelp />
       {search && <h1 className="cal-page-title">Search events</h1>}
-      {!search && !settings && (
+      {!bare && (
         <div
           className="cal-toolbar"
           role="toolbar"
@@ -393,11 +390,32 @@ function CalendarChrome({ children }: { children: ReactNode }) {
                   <CalendarDays size={20} aria-hidden="true" />
                 </IconButton>
               </PopoverTrigger>
-              <PopoverContent className="cal-picker">
+              <PopoverContent
+                className="cal-picker"
+                aria-label="Choose date"
+                role="dialog"
+                collisionPadding={8}
+                onOpenAutoFocus={(event) => {
+                  const day = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
+                    '[aria-selected="true"] button',
+                  );
+                  if (!day) return;
+                  event.preventDefault();
+                  day.focus();
+                }}
+              >
+                <JumpToDate
+                  date={date}
+                  jump={(day) => {
+                    navigate(day);
+                    setPicker(false);
+                  }}
+                />
                 <Calendar
                   mode="single"
                   selected={localDate(date)}
                   defaultMonth={localDate(date)}
+                  labels={{ labelNav: () => "Choose a month" }}
                   weekStartsOn={weekStart as 0 | 1 | 2 | 3 | 4 | 5 | 6}
                   onSelect={(day) => {
                     if (day) {
@@ -449,21 +467,24 @@ function CalendarChrome({ children }: { children: ReactNode }) {
           </IconButton>
         </div>
       )}
-      {!search && !settings && (
+      {!bare && (
         // The shell's top bar, which holds the range title, is not printed.
         <p className="cal-print-title" aria-hidden="true">
           {rangeTitle(view, date, weekStart)}
         </p>
       )}
-      {(search || settings) && status}
+      {bare && status}
       {offlineCopy && (
         <p className="cal-offline-notice" role="status">
           You're offline. These are the events saved on this device; they update when you're back
           online.
         </p>
       )}
+      {!editor && !sharedPage && <SharedCalendarsConsent />}
       <CalendarDropArea>{children}</CalendarDropArea>
-      {!editor && !settings && <CreateButton label="New event" place="phone" onClick={create} />}
+      {!editor && !settings && !sharedPage && (
+        <CreateButton label="New event" place="phone" onClick={create} />
+      )}
     </AppFrame>
   );
 }

@@ -142,6 +142,7 @@ describe("purging and counting", () => {
     const keys = ({ webId }: typeof alice) => [
       `suite.notes.labels.${webId}`,
       `events:reply:${webId}:https://host.example/e.ttl`,
+      `recipes:opened:${webId}`,
     ];
     // The only copy of unsaved boards stays.
     const board = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
@@ -257,6 +258,7 @@ describe("purging and counting", () => {
       `suite.prefs.v1.${alice.id}`,
       `suite:calendar:outbox:${bob.webId}`,
       "events:reply:anonymous:https://host.example/e.ttl",
+      "recipes:device:anonymous:kitchen",
       "unrelated",
     ];
     for (const key of [

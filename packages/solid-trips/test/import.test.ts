@@ -4,6 +4,7 @@ import {
   bookingFromEvent,
   bookingFromText,
   bookingsFromMarkup,
+  bookingsFromText,
   type MarkupNode,
   prepareReservationInput,
 } from "./import-helpers.js";
@@ -241,6 +242,82 @@ Check-out: Mon, Jan 11, 2027 by 11:00 AM
   });
 });
 
+describe("a return journey from plain text", () => {
+  const both = (text: string) => bookingsFromText(text, { today });
+  it("reads both flights, with the reference they share", () => {
+    expect(
+      both(`Return flights to Lisbon
+Booking reference: EX4Q8R
+Outbound: Friday 8 January 2027
+Flight EX204 London Heathrow (LHR) to Lisbon (LIS)
+Departs 09:30 Arrives 12:15
+Return: Sunday 10 January 2027
+Flight EX205 Lisbon (LIS) to London Heathrow (LHR)
+Departs 13:00 Arrives 15:45`),
+    ).toMatchObject([
+      {
+        kind: "FlightReservation",
+        reservationNumber: "EX4Q8R",
+        number: "EX204",
+        fromCode: "LHR",
+        toCode: "LIS",
+        start: "2027-01-08T09:30:00",
+        end: "2027-01-08T12:15:00",
+      },
+      {
+        kind: "FlightReservation",
+        reservationNumber: "EX4Q8R",
+        number: "EX205",
+        fromCode: "LIS",
+        toCode: "LHR",
+        start: "2027-01-10T13:00:00",
+        end: "2027-01-10T15:45:00",
+      },
+    ]);
+  });
+  it("turns the route round when the way back names no places", () => {
+    expect(
+      both(`Your train ticket, booking ref RAIL88
+From York to Leeds on 8 January 2027, departs 10:00
+Return 9 January 2027, departs 17:10`),
+    ).toMatchObject([
+      { kind: "TrainReservation", from: "York", to: "Leeds", start: "2027-01-08T10:00:00" },
+      {
+        kind: "TrainReservation",
+        from: "Leeds",
+        to: "York",
+        start: "2027-01-09T17:10:00",
+        reservationNumber: "RAIL88",
+      },
+    ]);
+    expect(
+      both(`Flight EX204 LHR to LIS, 8 January 2027 09:30
+Inbound EX205, 10 January 2027 13:00`)[1],
+    ).toMatchObject({ number: "EX205", fromCode: "LIS", toCode: "LHR" });
+  });
+  it.each([
+    ["no way back", "Flight EX204 LHR to LIS, 8 January 2027 09:30"],
+    ["no date for it", "Flight EX204 LHR to LIS, 8 January 2027 09:30\nReturns are not allowed"],
+    ["an earlier date", "Flight EX204 LHR to LIS, 8 January 2027\nReturn 2 January 2027"],
+    ["no route", "Flight EX204, 8 January 2027 09:30\nReturn 10 January 2027 13:00"],
+    [
+      "the same journey again",
+      "Flight EX204 LHR to LIS, 8 January 2027\nReturn this slip: LHR to LIS, 8 January 2027",
+    ],
+    [
+      "a stay",
+      "Hotel Example, 3 nights, check-in 8 January 2027\nReturn the key by 9 January 2027",
+    ],
+  ])("stays one booking with %s", (_, text) => {
+    expect(both(text)).toEqual([read(text)]);
+  });
+  it("says nothing without a booking, and stays quick on a hostile message", () => {
+    expect(both("Return to sender")).toEqual([]);
+    const before = performance.now();
+    both(`flight 8 January 2027\n${"return\n".repeat(20_000)}`);
+    expect(performance.now() - before).toBeLessThan(3000);
+  });
+});
 describe("a booking from a calendar event", () => {
   const zone = "Europe/London";
   it("keeps the event's own times, on the clock of each end", () => {

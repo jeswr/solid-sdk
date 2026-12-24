@@ -28,8 +28,18 @@ import {
   toRRule,
   type RecurrenceRule as UiRule,
 } from "@jeswr/suite-ui/date-time";
+import { Users } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  type Ref,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { dateLocale } from "@/lib/dates";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
@@ -43,10 +53,12 @@ import {
   type StoredItem,
   validateEvent,
 } from "../lib/model";
-import { useCalendarState, useEventMutations } from "../state/calendar-context";
+import { useAudience, useCalendarState, useEventMutations } from "../state/calendar-context";
 import { useDefaultReminder, withDefaultReminder } from "../state/default-reminder";
 import {
+  accountHolding,
   applySeriesPlan,
+  calendarHolding,
   decodeEventRef,
   editorRecurrence,
   localEventItem,
@@ -56,8 +68,14 @@ import {
   type SeriesMode,
   type SeriesReplacement,
   storedEvent,
+  timeUnread,
   withSourceCalendar,
 } from "../state/editing";
+import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
+import { placeOf, type ReturnPlace } from "../state/return-focus";
+import { sharedRow } from "../state/selection";
+import { sharedProblem } from "../state/shared";
+import { audienceText } from "../state/sharing";
 import { editedInstant, fieldDay, localZone, zoneFieldDate } from "../state/time-zone";
 import {
   addDays,
@@ -65,13 +83,15 @@ import {
   calendarHref,
   dateKey,
   eventDateRange,
+  isReadOnly,
   newEventTimes,
   recurrenceSummary,
   reminderSummary,
 } from "../state/view";
 import { moveStart, optionsSummary, readWhen, type When, whenFields } from "../state/when";
-import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
+import { useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
+import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useDeleteEvent } from "./event-actions";
 import { ReminderFields } from "./event-reminders";
 import { EventTimeZoneField } from "./event-time-zone";
@@ -107,7 +127,7 @@ function useLarge() {
   return large;
 }
 export function CalendarEditingProvider({ children }: { children: ReactNode }) {
-  const { calendars, prefs, session } = useCalendarState();
+  const { calendars, prefs, session, reload } = useCalendarState();
   const [quick, setQuick] = useState<Quick>();
   const [draft, setDraft] = useState<CalendarEvent>();
   const [lastCalendar, setLast] = useState("");
@@ -137,11 +157,16 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
               ? calendars.calendars.filter((c) => !prefs.hidden.includes(c.url))
               : [];
           const calendar = visible.find((c) => c.url === lastCalendar) ?? visible[0];
-          if (!calendar) {
-            toast.error("Create or show a calendar first");
+          if (calendars.status === "ready" && !calendars.calendars.length && calendars.unread) {
+            toast.error(NOT_LOADED, { action: { label: "Retry", onClick: reload } });
             return;
           }
-          setQuick({ data: { name: "", start, end, inCalendar: `${calendar.url}#it` }, anchor });
+          if (!calendar && (calendars.status !== "ready" || calendars.calendars.length)) {
+            toast.error("Show one of your calendars first");
+            return;
+          }
+          const inCalendar = calendar ? `${calendar.url}#it` : FIRST_CHOICE;
+          setQuick({ data: { name: "", start, end, inCalendar }, anchor });
         },
       }}
     >
@@ -172,50 +197,92 @@ export function CalendarSelect({
   onAutoSelect?: (value: string) => void;
   label?: string;
 }) {
-  const { calendars, prefs } = useCalendarState();
-  const list = calendars.status === "ready" ? calendars.calendars : [];
+  const { prefs, calendars, writable: list, reload } = useCalendarState();
+  const own = list.filter(({ shared }) => !shared);
+  const others = list.filter(({ shared }) => shared);
   const selected = list.find((c) => `${c.url}#it` === value);
   // Never pick a hidden calendar unasked: what is saved there would be out of sight (#616 F5).
-  const first = list.find((c) => !prefs.hidden.includes(c.url))?.url;
+  // Nor someone else's: they and everyone they share it with would see the event.
+  const visible = own.find((c) => !prefs.hidden.includes(c.url));
+  const unread = calendars.status === "ready" && !own.length && calendars.unread;
+  // Without a calendar yet, one is made as the event is saved.
+  const none = calendars.status === "ready" && !own.length && !unread;
+  const first = visible ? `${visible.url}#it` : none ? FIRST_CHOICE : undefined;
   const choose = onAutoSelect ?? onChange;
   useEffect(() => {
-    if (!value && first) choose(`${first}#it`);
-  }, [value, first, choose]);
+    if (first && (!value || (value === FIRST_CHOICE && !none))) choose(first);
+  }, [value, first, none, choose]);
+  const making = none && value === FIRST_CHOICE;
   const placeholder =
     calendars.status === "loading"
       ? "Loading calendars…"
-      : calendars.status === "error"
+      : calendars.status === "error" || unread
         ? "Calendars could not be loaded"
-        : !list.length
-          ? "Create a calendar first"
-          : !selected
-            ? "Choose a calendar"
-            : undefined;
+        : !selected && !making
+          ? "Choose a calendar"
+          : undefined;
   return (
     <div className="cal-field">
       <label>
         <span>{label}</span>
         <span className="cal-calendar-select">
-          <span className="cal-swatch" style={{ backgroundColor: selected?.colour }} />
+          {/* Without a colour it would be an empty box, which looks like a checkbox. */}
+          {(making || selected) && (
+            <span
+              className="cal-swatch"
+              style={{ backgroundColor: making ? FIRST_CALENDAR.colour : selected?.colour }}
+            />
+          )}
           <select
             aria-label={label}
-            value={selected ? value : ""}
+            value={selected || making ? value : ""}
             required
-            disabled={!list.length}
+            disabled={!list.length && !none}
             onChange={(e) => onChange(e.target.value)}
           >
             {placeholder && <option value="">{placeholder}</option>}
-            {list.map((c) => (
+            {none && <option value={FIRST_CHOICE}>{FIRST_CALENDAR.title}</option>}
+            {own.map((c) => (
               <option key={c.url} value={`${c.url}#it`}>
                 {c.title}
               </option>
             ))}
+            {others.length > 0 && (
+              <optgroup label="Shared with me">
+                {others.map((c) => (
+                  <option key={c.url} value={`${c.url}#it`}>
+                    {`${c.title} · ${c.shared?.owner ?? c.shared?.host}`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </span>
       </label>
-      {calendars.status === "ready" && !list.length && <CreateCalendar />}
+      {selected && <WhoElse calendar={selected} />}
+      {unread && (
+        <div role="alert">
+          {NOT_LOADED}{" "}
+          <Button type="button" variant="outline" size="sm" onClick={reload}>
+            Retry
+          </Button>
+        </div>
+      )}
     </div>
   );
+}
+/** Says beside the calendar that an event saved there is not the person's alone. */
+function WhoElse({ calendar }: { calendar: CalendarInfo }) {
+  const audience = useAudience(calendar);
+  const text = calendar.shared
+    ? `${calendar.shared.owner ?? calendar.shared.host} keeps this calendar. Everyone who can open it sees the event.`
+    : audience && audienceText(audience);
+  return text ? (
+    <p className="cal-who-else">
+      <Users size={14} aria-hidden="true" />
+      <span>{text}</span>
+    </p>
+  ) : null;
 }
 function QuickCreate({
   quick,
@@ -230,7 +297,12 @@ function QuickCreate({
   const [calendar, setCalendar] = useState(quick.data.inCalendar ?? "");
   const [parsed, setParsed] = useState<CalendarEvent>();
   const [error, setError] = useState("");
-  const { calendars, session } = useCalendarState();
+  const [saving, setSaving] = useState(false);
+  /** The title whose time couldn't be read, once the person has been told. */
+  const told = useRef("");
+  // Known at the first press, before anything is redrawn.
+  const working = useRef(false);
+  const { writable, session, createFirst } = useCalendarState();
   const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const mutations = useEventMutations();
@@ -238,16 +310,59 @@ function QuickCreate({
   const pathname = usePathname();
   const params = useSearchParams();
   const anchor = useRef(quick.anchor);
-  const parse = () => {
+  const parse = (title: string) => {
     const data = quickDraft(
       title,
       { ...quick.data, inCalendar: calendar },
       new Date(),
       Intl.DateTimeFormat().resolvedOptions().timeZone,
     );
-    validateEvent(data);
+    validateEvent({ ...data, inCalendar: undefined });
     setParsed(data);
     return data;
+  };
+  const save = async () => {
+    setError("");
+    let data: CalendarEvent;
+    try {
+      data = parse(title);
+    } catch {
+      setError("Check the title and date phrase before saving.");
+      return;
+    }
+    if (timeUnread(title, data) && told.current !== title) {
+      told.current = title;
+      setError(
+        `The time in the title couldn't be read. Change it, or save again to keep the event at ${eventDateRange(data)}.`,
+      );
+      return;
+    }
+    let target = writable.find((c) => `${c.url}#it` === calendar);
+    if (!target && calendar !== FIRST_CHOICE) {
+      setError("Choose a calendar.");
+      return;
+    }
+    // Not kept on this device yet, so what was typed stays here until there is a place for it.
+    working.current = true;
+    setSaving(true);
+    try {
+      target ??= await createFirst();
+      data = { ...data, inCalendar: `${target.url}#it` };
+      const url = new URL(`${crypto.randomUUID()}.ttl`, target.container).href;
+      const uid = crypto.randomUUID();
+      if (target.shared) await mutations.create(url, { ...data, uid });
+      else {
+        editing?.remember(target.url);
+        void mutations
+          .create(url, { ...withDefaultReminder(data, defaultReminder), uid })
+          .catch(() => {});
+      }
+      close();
+    } catch (failure) {
+      working.current = false;
+      setSaving(false);
+      setError((failure as Error).message);
+    }
   };
   const rect = quick.anchor.getBoundingClientRect();
   return (
@@ -262,6 +377,7 @@ function QuickCreate({
         className="cal-quick cal-form"
         aria-label="New event"
         role="dialog"
+        collisionPadding={12}
         style={{ maxHeight: `calc(100dvh - ${Math.min(rect.top, 20) + 24}px)` }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -272,24 +388,7 @@ function QuickCreate({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            setError("");
-            try {
-              const data = parse();
-              const target =
-                calendars.status === "ready" &&
-                calendars.calendars.find((c) => `${c.url}#it` === calendar);
-              if (!target) throw new Error("Choose a calendar");
-              editing?.remember(target.url);
-              void mutations
-                .create(new URL(`${crypto.randomUUID()}.ttl`, target.container).href, {
-                  ...withDefaultReminder(data, defaultReminder),
-                  uid: crypto.randomUUID(),
-                })
-                .catch(() => {});
-              close();
-            } catch {
-              setError("Check the title and date phrase before saving.");
-            }
+            if (!working.current) void save();
           }}
         >
           <label className="cal-field" htmlFor="cal-quick-title">
@@ -303,13 +402,19 @@ function QuickCreate({
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
+                setError("");
                 setParsed(undefined);
+                // The line below shows, as it is typed, when the event would be. Half a phrase
+                // that means nothing yet is no mistake until the field is left.
+                if (e.target.value.trim())
+                  try {
+                    parse(e.target.value);
+                  } catch {}
               }}
               onBlur={() => {
                 if (title.trim())
                   try {
-                    parse();
-                    setError("");
+                    parse(title);
                   } catch {
                     setError("Check the date phrase, or choose More options.");
                   }
@@ -323,13 +428,18 @@ function QuickCreate({
           <CalendarSelect value={calendar} onChange={setCalendar} />
           {error && <p role="alert">{error}</p>}
           <div className="cal-actions">
-            <Button type="submit">Save</Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
             <Button
               variant="outline"
               type="button"
+              disabled={saving}
               onClick={() => {
                 try {
-                  const data = title.trim() ? parse() : { ...quick.data, inCalendar: calendar };
+                  const data = title.trim()
+                    ? parse(title)
+                    : { ...quick.data, inCalendar: calendar };
                   more(data);
                   router.push(newEventHref(data, `${pathname}?${params}`));
                 } catch {
@@ -345,15 +455,31 @@ function QuickCreate({
     </Popover>
   );
 }
+/** The end is before the start, or missing: said beside the message and on the end's own fields. */
+class EndError extends Error {}
+const ERROR_ID = "cal-event-error";
 /** Start and end as the browser's own date and time pickers; the end follows the start. */
-function WhenFields({ when, onChange }: { when: When; onChange: (when: When) => void }) {
+function WhenFields({
+  when,
+  onChange,
+  endDate,
+  endWrong,
+}: {
+  when: When;
+  onChange: (when: When) => void;
+  endDate: Ref<HTMLInputElement>;
+  /** The message with the id `ERROR_ID` is about the end. */
+  endWrong: boolean;
+}) {
   const field = (
     label: string,
     type: "date" | "time",
     value: string,
     change: (value: string) => void,
+    more: ComponentProps<typeof Input> = {},
   ) => (
     <Input
+      {...more}
       type={type}
       aria-label={label}
       required
@@ -362,6 +488,7 @@ function WhenFields({ when, onChange }: { when: When; onChange: (when: When) => 
       onChange={(event) => change(event.target.value)}
     />
   );
+  const end = endWrong ? { "aria-invalid": true, "aria-describedby": ERROR_ID } : {};
   return (
     <div className="cal-when">
       <label className="cal-switch" htmlFor="cal-event-all-day">
@@ -385,9 +512,12 @@ function WhenFields({ when, onChange }: { when: When; onChange: (when: When) => 
       </div>
       <div className="cal-when-row">
         <span aria-hidden="true">Ends</span>
-        {field("End date", "date", when.endDay, (endDay) => onChange({ ...when, endDay }))}
+        {field("End date", "date", when.endDay, (endDay) => onChange({ ...when, endDay }), {
+          ...end,
+          ref: endDate,
+        })}
         {!when.allDay &&
-          field("End time", "time", when.endTime, (endTime) => onChange({ ...when, endTime }))}
+          field("End time", "time", when.endTime, (endTime) => onChange({ ...when, endTime }), end)}
       </div>
     </div>
   );
@@ -411,7 +541,10 @@ function modelRule(value: UiRule | null, data: CalendarEvent) {
   return { ...result.events[0].recurrence, exceptDate: data.recurrence?.exceptDate };
 }
 export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
-  const { session, calendars, writes, prefs } = useCalendarState();
+  const { session, calendars, known, shared, writes, prefs } = useCalendarState();
+  const elsewhere = sharedRow(shared.rows, eventRef);
+  // Someone else's calendar opens in its own time, after the person's.
+  const opening = Boolean(elsewhere && !elsewhere.calendar && elsewhere.error === undefined);
   const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const { view: backgroundView } = useCalendarNavigation();
@@ -428,7 +561,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     dateKey(new Date());
   // biome-ignore lint/correctness/useExhaustiveDependencies: a loaded editor owns a stable snapshot until save or reload
   useEffect(() => {
-    if (calendars.status !== "ready") return;
+    if (calendars.status !== "ready" || opening) return;
     let live = true;
     setError("");
     setLoaded(undefined);
@@ -447,7 +580,8 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
             : typeof begin === "string"
               ? addDays(begin, 1)
               : new Date(+begin + 3600000),
-          inCalendar: cal ?? (first ? `${first.url}#it` : ""),
+          inCalendar:
+            cal ?? (first ? `${first.url}#it` : calendars.calendars.length ? "" : FIRST_CHOICE),
         };
         asDate(data.start);
         if (data.end !== undefined) asDate(data.end);
@@ -456,13 +590,20 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         setLoaded({ url: "", etag: null, data: withDefaultReminder(data, defaultReminder) });
         editing?.consumeDraft();
       } else {
-        const url = decodeEventRef(eventRef, session.storageUrl, calendars.calendars);
-        const prepare = (item: StoredItem<CalendarEvent>) =>
-          withSourceCalendar(item, calendars.calendars);
+        if (elsewhere && (!elsewhere.calendar || isReadOnly(elsewhere.calendar))) {
+          setError(
+            elsewhere.calendar
+              ? `You can view ${elsewhere.title}, not change it.`
+              : `Couldn't open ${elsewhere.title}. ${sharedProblem(elsewhere.error)}.`,
+          );
+          return;
+        }
+        const url = decodeEventRef(eventRef, session.storageUrl, known);
+        const prepare = (item: StoredItem<CalendarEvent>) => withSourceCalendar(item, known);
         const local = localEventItem(url, writes);
         if (local) setLoaded(prepare(local));
         else
-          void storedEvent(session, url).then(
+          void storedEvent(accountHolding(session, known, url), url).then(
             (item) => {
               if (!live) return;
               if (item) setLoaded(prepare(item));
@@ -477,13 +618,13 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     return () => {
       live = false;
     };
-  }, [eventRef, session, calendars.status, start, end, cal, date]);
+  }, [eventRef, session, calendars.status, opening, start, end, cal, date]);
   return (
     <>
       <div className="cal-editor-background">
-        <CalendarScreen view={backgroundView} />
+        <CalendarScreen view={backgroundView} background />
       </div>
-      {error ? (
+      {calendars.status === "error" ? null : error ? (
         <div role="alert">{error}</div>
       ) : loaded ? (
         <EventEditor key={`${eventRef}:${loaded.etag}`} item={loaded} occurrence={occurrence} />
@@ -500,7 +641,7 @@ function EventEditor({
   item: StoredItem<CalendarEvent>;
   occurrence: string | null;
 }) {
-  const { calendars, closeEvent, session } = useCalendarState();
+  const { calendars, known, writable, returnPlace, session, createFirst } = useCalendarState();
   const confirmed = useRef(item);
   const replacement = useRef<SeriesReplacement["current"]>(undefined);
   const editing = useCalendarEditing();
@@ -543,6 +684,8 @@ function EventEditor({
   const [options, setOptions] = useState(false);
   const [ruleError, setRuleError] = useState("");
   const [error, setError] = useState("");
+  const [endWrong, setEndWrong] = useState(false);
+  const endDate = useRef<HTMLInputElement>(null);
   const [discard, setDiscard] = useState(false);
   const [scope, setScope] = useState<"save" | "delete">();
   const [busy, setBusy] = useState(false);
@@ -563,8 +706,11 @@ function EventEditor({
       rule,
     }) !== originalSignature.current;
   useEffect(() => (dirty && !busy ? warnBeforeLeaving() : undefined), [dirty, busy]);
-  const close = () => {
-    closeEvent();
+  const leaving = useRef(false);
+  /** Back to the calendar, with the keyboard on the event or on where it was. */
+  const close = (place: ReturnPlace | undefined = item.url ? placeOf(initial) : undefined) => {
+    returnPlace.current = place;
+    leaving.current = Boolean(place);
     const back = params.get("return");
     router.push(
       back && /^\/calendar\/(month|week|day|agenda)\?d=\d{4}-\d{2}-\d{2}$/.test(back)
@@ -575,10 +721,25 @@ function EventEditor({
   const cancel = () => {
     if (!busy) dirty ? setDiscard(true) : close();
   };
-  const calendar =
-    calendars.status === "ready"
-      ? calendars.calendars.find((c) => `${c.url}#it` === data.inCalendar)
-      : undefined;
+  const calendar = writable.find((c) => `${c.url}#it` === data.inCalendar);
+  /** The person whose calendar an existing event is in, when it isn't theirs. */
+  const holder = item.url ? calendarHolding(known, item.url)?.shared : undefined;
+  const [asking, setAsking] = useState(false);
+  const chooseCalendar = (inCalendar: string) => {
+    const reminders = (into: string) =>
+      writable.find((c) => `${c.url}#it` === into)?.shared ? undefined : initial.reminders;
+    setData((current) => {
+      // The person's usual reminder is theirs: it isn't put in a calendar that others keep.
+      const usual =
+        !item.url &&
+        JSON.stringify(current.reminders) === JSON.stringify(reminders(current.inCalendar ?? ""));
+      const { reminders: _, ...rest } = current;
+      const next = reminders(inCalendar);
+      return usual
+        ? { ...rest, inCalendar, ...(next ? { reminders: next } : {}) }
+        : { ...current, inCalendar };
+    });
+  };
   function assembled(): CalendarEvent {
     if (snapshot.error) throw new Error(snapshot.error);
     const read = (
@@ -601,7 +762,7 @@ function EventEditor({
     if (!begin || !finish)
       throw new Error(allDay ? "Enter a start and end date." : "Enter a start and end time.");
     if (+new Date(finish) <= +new Date(begin))
-      throw new Error(
+      throw new EndError(
         allDay ? "The last day can't be before the first." : "End must be after start.",
       );
     if (ruleError) throw new Error(ruleError);
@@ -613,43 +774,53 @@ function EventEditor({
       recurrence: editorRecurrence(data.recurrence, begin, data.timeZone ?? localZone()),
     };
     // Before validation, which would report the missing calendar as a malformed address.
-    if (!calendar)
+    if (!calendar && data.inCalendar !== FIRST_CHOICE)
       throw new Error(
-        calendars.status === "ready" && !calendars.calendars.length
-          ? "Create a calendar to keep this event in, then save."
-          : "Choose a calendar.",
+        calendars.status === "loading" ? "Your calendars are still loading." : "Choose a calendar.",
       );
-    validateEvent(result);
+    validateEvent(calendar ? result : { ...result, inCalendar: undefined });
     return result;
   }
+  /** Set at the first press, so that a second one before anything is redrawn saves nothing more. */
+  const working = useRef(false);
   async function persist(action: "save" | "delete", mode: SeriesMode) {
-    if (busy) return;
+    if (working.current) return;
+    working.current = true;
     try {
       const source = confirmed.current;
       if (action === "delete") {
         setBusy(true);
         setScope(undefined);
         await remove(source, initial.start, mode);
-        close();
+        close(placeOf(initial, true));
         return;
       }
       const edited = assembled();
-      const plan = planSeriesEdit(source.data, initial.start, edited, mode, zone);
       setBusy(true);
       setScope(undefined);
       setError("");
-      const target = calendar as CalendarInfo;
+      const target: CalendarInfo = calendar ?? (await createFirst());
+      const plan = planSeriesEdit(
+        source.data,
+        initial.start,
+        { ...edited, inCalendar: `${target.url}#it` },
+        mode,
+        zone,
+      );
       await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
-      if (target) editing?.remember(target.url);
-      close();
+      // A new event never starts in someone else's calendar by itself.
+      if (!target.shared) editing?.remember(target.url);
+      close(placeOf(edited));
     } catch (failure) {
+      working.current = false;
       let message =
         failure instanceof Error ? failure.message : "Couldn't save this event. Please retry.";
       // applySeriesPlan already tried to remove any replacement; one left means that failed.
       if (replacement.current)
         message = "Couldn't finish saving. Save again to retry cleanup; your draft is still here.";
       if (failure instanceof Error && "status" in failure && failure.status === 412) {
-        const latest = await calendarIO(session.fetch, session.storageUrl)
+        const { fetch, storageUrl } = accountHolding(session, known, item.url);
+        const latest = await calendarIO(fetch, storageUrl)
           .loadEvent(item.url)
           .catch(() => null);
         if (latest) confirmed.current = latest;
@@ -669,9 +840,13 @@ function EventEditor({
       if (action === "save") assembled();
     } catch (failure) {
       setError((failure as Error).message);
+      const wrong = failure instanceof EndError;
+      setEndWrong(wrong);
+      if (wrong) endDate.current?.focus();
       return;
     }
     if (item.data.recurrence) setScope(action);
+    else if (action === "delete" && holder) setAsking(true);
     else void persist(action, "all");
   }
   const form = (
@@ -693,12 +868,23 @@ function EventEditor({
             onChange={(e) => setData({ ...data, name: e.target.value })}
           />
         </label>
-        <WhenFields when={when} onChange={setWhen} />
+        <WhenFields
+          when={when}
+          onChange={(next) => {
+            setWhen(next);
+            if (endWrong) setError("");
+            setEndWrong(false);
+          }}
+          endDate={endDate}
+          endWrong={endWrong}
+        />
         <CalendarSelect
           value={data.inCalendar ?? ""}
-          onChange={(inCalendar) => setData({ ...data, inCalendar })}
+          onChange={chooseCalendar}
           onAutoSelect={(inCalendar) => {
             autoCalendar.current = inCalendar;
+            // What was said while there was no calendar to save in is over.
+            setError("");
             setData({ ...data, inCalendar });
           }}
         />
@@ -771,7 +957,11 @@ function EventEditor({
           </div>
         </details>
         {ruleError && <p role="alert">{ruleError}</p>}
-        {(error || snapshot.error) && <p role="alert">{error || snapshot.error}</p>}
+        {(error || snapshot.error) && (
+          <p role="alert" id={ERROR_ID}>
+            {error || snapshot.error}
+          </p>
+        )}
         <div className="cal-actions">
           <Button type="submit" disabled={busy}>
             Save
@@ -802,7 +992,14 @@ function EventEditor({
             if (!open) cancel();
           }}
         >
-          <SheetContent className="cal-editor" showCloseButton={false}>
+          <SheetContent
+            className="cal-editor"
+            showCloseButton={false}
+            onCloseAutoFocus={(event) => {
+              // The calendar takes focus as it comes back (CalendarScreen).
+              if (leaving.current) event.preventDefault();
+            }}
+          >
             <SheetTitle>{item.url ? "Edit event" : "New event"}</SheetTitle>
             <SheetDescription className="sr-only">
               Title, dates, calendar, place, description, repeat and reminders.
@@ -821,7 +1018,7 @@ function EventEditor({
           <AlertDialogTitle>Discard changes?</AlertDialogTitle>
           <AlertDialogDescription>Your unsaved edits will be discarded.</AlertDialogDescription>
           <AlertDialogCancel>Keep editing</AlertDialogCancel>
-          <AlertDialogAction onClick={close}>Discard</AlertDialogAction>
+          <AlertDialogAction onClick={() => close()}>Discard</AlertDialogAction>
         </AlertDialogContent>
       </AlertDialog>
       <SeriesScopeDialog
@@ -830,6 +1027,17 @@ function EventEditor({
           if (scope) void persist(scope, mode);
         }}
         onCancel={() => setScope(undefined)}
+        note={scope === "delete" && holder ? NO_UNDO : undefined}
+      />
+      <DeleteSharedEvent
+        open={asking}
+        name={initial.name}
+        calendar={calendarHolding(known, item.url)?.title ?? ""}
+        onDelete={() => {
+          setAsking(false);
+          void persist("delete", "all");
+        }}
+        onCancel={() => setAsking(false)}
       />
     </>
   );

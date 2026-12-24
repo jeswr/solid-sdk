@@ -43,3 +43,64 @@ this/following from replacement recurrence without changing the saved write plan
 Fallback snapshots learn persistent deletions, including those observed after a quota failure,
 without replacing dirty checkpoints with old storage values. An ordinary save queued during
 a compound edit waits for a new recovery-ordered drain after the compound settles.
+
+# Shared calendars
+
+A calendar is a document and a folder with one file per event. `CalendarSharingAdapter`
+(`sharing.ts`) gives both the same access. The folder's rule covers events added later. Access
+that is taken away leaves the folder first, and access that is given reaches it last, so a change
+that stops halfway leaves no events open. An event with rules of its own keeps them; after a
+removal the dialog looks for such events and offers to remove the person there too. Anyone with a
+link can only view: a link that lets anyone write would let anyone fill the pod.
+
+What other apps add by themselves still goes only into a calendar that is the owner's alone
+(`isPrivateCalendar`). By hand, a person may add to any calendar they can write to, and the
+editor says who else sees it.
+
+## Calendars that other people keep
+
+`/calendar/shared?calendar=<ref>` opens one. Nothing there tells the other pod who is reading
+until the person agrees, for that calendar's document and folder. Whether they may change it is what
+the folder's `WAC-Allow` says. Where that says nothing about them (as on servers with ACP), the calendar
+document is asked with `withWriteAccess`, once they agreed; still not known, it is shown as view only.
+
+"Add to my calendars" writes a registration into the person's private Type Index (`added.ts`).
+Calendar reads that index anyway when it opens, only its owner can read it, and it follows them to
+another device. Whether it is hidden is one of the account's settings (below); its reminders are turned on for each device.
+
+Each added calendar is opened and read on its own (`shared-calendars.ts`), beside the person's own
+and never before it is shown, with limits on time, events and dates. After a new sign-in one
+button agrees for all of them. The copy kept for offline use is under its own key, so it never
+pushes out the person's own, and it goes at sign-out with theirs.
+
+Changes to someone else's calendar are sent at once or refused, and never wait in the outbox. The
+agreement to use the person's account there ends with the sign-in, and a change that waited could
+arrive long after the owner had taken the access back.
+
+## Undo
+
+Deleting an event reads its document and its access rules first (`deletion.ts`). Undo puts back
+the same document with the same rules, the rules before the contents. When the rules can't be read,
+or the calendar is someone else's, there is no Undo and the message says so. A deletion that is
+still waiting in the outbox is taken out of it instead.
+
+Moving or resizing an event, and deleting one date of a series, also offer Undo (`undo-change.ts`).
+It writes the event as it was over exactly the version that change wrote. A later change, by anybody
+or from this same tab, makes it refuse. A pod that names no version when it saves is asked for it
+right after the change, and what is there must be what the change wrote. A change still waiting in
+the outbox is taken out of it. A repeat that became an event of its own is deleted once the series
+is whole again, unless it was changed meanwhile: then both stay as they are.
+
+## Settings
+
+`pod-settings.ts` keeps the account's settings (default view, first day of the week, default
+reminder, second time zone, tasks, hidden calendars) in `settings/suite/calendar.json` through
+`@/lib/app-settings`, which merges what two devices changed and writes only where nobody else is
+shown to be able to read. Each device keeps its own copy in localStorage and paints from it. The
+view last looked at, the calendar last used and reminders stay on the device.
+
+## The first calendar
+
+An account with no calendar is offered "My calendar" (`first-calendar.ts`) as the one to save in.
+`createFirst` makes it when the first event is saved or a file is imported, not before. It makes none
+while one of the person's calendars is there but can't be read: the form says so, with Retry.
