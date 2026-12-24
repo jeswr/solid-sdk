@@ -179,6 +179,7 @@ export default defineConfig({
         "src/apps/docs/lib/markdown/**/*.ts",
         "src/apps/docs/lib/outline/**/*.ts",
         "src/apps/drive/lib/files/**/*.ts",
+        "src/apps/drive/lib/find/**/*.ts",
         "src/apps/sheets/lib/refs/**/*.ts",
         "src/apps/sheets/lib/structure/**/*.ts",
         "src/apps/sheets/lib/csv/**/*.ts",

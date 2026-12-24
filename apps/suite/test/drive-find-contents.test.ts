@@ -38,6 +38,10 @@ const file = (name: string, change: Partial<DriveItem> = {}): DriveItem => {
     ...change,
   };
 };
+const undated = (name: string): DriveItem => {
+  const { modified: _, ...item } = file(name);
+  return item;
+};
 const live = () => new AbortController().signal;
 
 /** A client that reads from `bodies`, by name; anything else can't be read. */
@@ -134,7 +138,8 @@ describe("searching inside files", () => {
     });
     const client = { readLimited } as unknown as DriveClient;
     const files = [
-      file("undated.txt", { modified: undefined }),
+      undated("undated.txt"),
+      undated("undated too.txt"),
       file("old.txt", { modified: new Date(1000) }),
       file("new.txt", { modified: new Date(2000) }),
     ];
@@ -143,16 +148,17 @@ describe("searching inside files", () => {
       signal: live(),
       onHits: (hits) => {
         seen.push(hits.map(({ item }) => item.name));
-        if (hits.length === 2) release();
+        if (hits.length === 3) release();
       },
     });
     expect((await search).hits.map(({ item }) => item.name)).toEqual([
       "new.txt",
       "old.txt",
       "undated.txt",
+      "undated too.txt",
     ]);
     expect(seen[0]).toHaveLength(1);
-    expect(seen.at(-1)).toHaveLength(3);
+    expect(seen.at(-1)).toHaveLength(4);
   });
 
   it("reads a file again only when it has changed, and never for another account", async () => {
@@ -168,7 +174,7 @@ describe("searching inside files", () => {
     expect(await search(first.client, { ...item, etag: '"2"' }, "wall")).toBe(1);
     expect(first.readLimited).toHaveBeenCalledTimes(2);
     // Without a version of its own, the date and size tell.
-    const plain = { ...item, etag: undefined };
+    const { etag: _, ...plain } = item;
     await search(first.client, plain, "wall");
     await search(first.client, { ...plain, size: 11 }, "wall");
     expect(first.readLimited).toHaveBeenCalledTimes(4);
@@ -188,7 +194,7 @@ describe("searching inside files", () => {
       file("huge.txt", { size: 2 * MB }),
       file("gone.txt"),
       file("grew.txt"),
-      file("fine.txt", { size: undefined }),
+      { url: `${ROOT}fine.txt`, name: "fine.txt", kind: "file" as const },
     ];
     const { hits, unsearched } = await searchInside(client, files, ["lantern"], { signal: live() });
     expect(hits.map(({ item }) => item.name)).toEqual(["fine.txt"]);

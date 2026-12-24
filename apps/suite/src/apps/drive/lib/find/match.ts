@@ -1,9 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** How Drive decides that a name or a text matches what someone typed. */
 
-/** Case and accents don't count: "resume" finds "Résumé". */
+/** Case and accents don't count: "resume" finds "Résumé". Nor does the Greek s that ends a word. */
 export const fold = (text: string): string =>
-  text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ς", "σ");
 
 /** The words of a search, each to be found somewhere. Quotation marks keep words together. */
 export function queryWords(query: string): string[] {
@@ -77,7 +77,7 @@ function firstMatch(text: string, words: readonly string[]): number {
   if (!first) return 0;
   // Folding seldom changes a length, and following every character of a long text is slow.
   if (fold(text.slice(first.at, first.at + first.word.length)) === first.word) return first.at;
-  return marksIn(text, words)[0]?.[0] ?? 0;
+  return (marksIn(text, words)[0] as readonly [number, number])[0];
 }
 
 const BEFORE = 40;

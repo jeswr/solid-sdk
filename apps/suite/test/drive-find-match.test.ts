@@ -34,6 +34,10 @@ describe("matching", () => {
     expect(matchesWords("resume.docx", queryWords("RÉSUMÉ"))).toBe(true);
     expect(matchesWords("Harbour budget.xlsx", queryWords("budget lease"))).toBe(false);
   });
+  it("knows both forms of the Greek s", () => {
+    expect(matchesWords("ΟΔΟΣ ΕΡΜΟΥ", queryWords("οδος"))).toBe(true);
+    expect(marked("ΟΔΟΣ ΕΡΜΟΥ", "οδος")).toEqual(["ΟΔΟΣ"]);
+  });
   it("needs a phrase in its own order", () => {
     expect(matchesWords("Lease agreement.pdf", queryWords('"lease agreement"'))).toBe(true);
     expect(matchesWords("Agreement on the lease.pdf", queryWords('"lease agreement"'))).toBe(false);
@@ -56,6 +60,7 @@ describe("marks", () => {
   it("joins matches that touch or overlap", () => {
     expect(marked("bananas", "anan nas")).toEqual(["ananas"]);
     expect(marked("abcabc", "abc")).toEqual(["abcabc"]);
+    expect(marked("banana", "ban banana")).toEqual(["banana"]);
     expect(marked("banana", "ana banana")).toEqual(["banana"]);
   });
   it("marks the whole of a character that stands for several letters", () => {

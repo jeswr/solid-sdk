@@ -65,10 +65,10 @@ const versionOf = (item: DriveItem) =>
 function keep(cache: Map<string, Kept>, key: string, kept: Kept): void {
   cache.set(key, kept);
   let total = 0;
-  for (const { text } of cache.values()) total += text?.length ?? 0;
-  for (const [oldest, { text }] of cache) {
+  for (const { folded } of cache.values()) total += folded.length;
+  for (const [oldest, { folded }] of cache) {
     if (total <= MAX_KEPT || oldest === key) return;
-    total -= text?.length ?? 0;
+    total -= folded.length;
     cache.delete(oldest);
   }
 }

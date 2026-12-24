@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { zlibSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pdfText } from "../src/apps/drive/lib/find/pdf-text";
 
 const bytes = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0) & 0xff);
@@ -38,6 +38,7 @@ function page(
   const body = Object.entries(all).map(([id, value]) => `${id} 0 obj\n${value}\nendobj\n`);
   return `%PDF-1.7\n${body.join("")}trailer << /Root 1 0 R >>\n%%EOF`;
 }
+afterEach(() => vi.restoreAllMocks());
 const text = (drawing: string) => `BT /F1 10 Tf ${drawing} ET`;
 
 describe("the words of a PDF", () => {
@@ -217,7 +218,15 @@ describe("the words of a PDF", () => {
       }
       return `${out}\n~>`;
     };
-    for (const words of ["(four) Tj", "(three) Tj", "(sixes) Tj ", "(\0\0\0\0\0\0\0\0zeros) Tj"]) {
+    for (const words of [
+      "(four) Tj",
+      "(even) Tj ",
+      "(even) Tj  ",
+      "(even) Tj   ",
+      "(three) Tj",
+      "(sixes) Tj ",
+      "(\0\0\0\0\0\0\0\0zeros) Tj",
+    ]) {
       const body = encode(text(words));
       const file = page("", { objects: { 4: stream(body, "/Filter [/ASCII85Decode]") } });
       expect(read(file).replaceAll("\0", ""), words).toBe(/\(\0*(\w+)\)/.exec(words)?.[1]);
@@ -255,6 +264,27 @@ describe("the words of a PDF", () => {
     expect(read(page(text("(ok) Tj )) >> ] } null true false .5 -1. +2 --3")))).toBe("ok");
   });
 
+  it("passes over what is out of place", () => {
+    expect(read(page(text("(flat) Tj 0 0 0 1 9 0 Tm")))).toBe("flat");
+    const odd = `BT /F#31 0 Tf 5 Tj 5 TJ (odd) 0 Td 5 6 Tf ET ${text("(kept) Tj")} (open\\`;
+    expect(read(page(odd))).toBe("kept");
+    expect(read(page(`${text("(kept) Tj")} BT /F1 1 Tf <48`))).toBe("kept");
+    const font = "<< 1 2 /Type /Font /Encoding << /Differences [(x) 1 /H] >> >>";
+    const file = page(text("<01> Tj"), { font, objects: { 9: "1 2 3", 10: "4 (x)" } });
+    expect(read(file)).toBe("H");
+    expect(read(file.replaceAll("stream\n", "stream\r"))).toBe("H");
+  });
+
+  it("keeps the first of two objects with one number in a packed stream", () => {
+    const parts = "1 0 1 34 7 900 << /Type /Catalog /Pages 2 0 R >> << /Type /Catalog >>";
+    const packed = stream(parts, "/Type /ObjStm /N 3 /First 15");
+    const file = page(text("(first) Tj")).replace(
+      /1 0 obj\n.*\nendobj/,
+      `10 0 obj\n${packed}\nendobj`,
+    );
+    expect(read(file)).toBe("first");
+  });
+
   it("stops at the length that was asked for", () => {
     expect(read(page(text("(harbour) Tj T* (wall) Tj")), 10)).toBe("harbour\nwa");
     expect(read(page(text("[(har) (bour) (wall)] TJ")), 4)).toBe("harb");
@@ -277,6 +307,25 @@ describe("a PDF that is made to hold up the page", () => {
     const spaces = zlibSync(new Uint8Array(40 * 1024 * 1024).fill(0x20), { level: 1 });
     const bomb = stream(binary(spaces), "/Filter /FlateDecode");
     quickly(page("", { objects: { 4: bomb, 6: bomb }, contents: "[4 0 R 6 0 R 4 0 R 6 0 R]" }));
+  });
+  it("ends wherever its time runs out, with what it has read", () => {
+    const file = page("", { objects: { 4: flate(text("(in time) Tj")) } });
+    const ends = new Set<string>();
+    for (let looks = 1; looks < 40; looks += 1) {
+      let now = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => (now++ < looks ? 0 : 1e6));
+      ends.add(read(file));
+    }
+    expect([...ends]).toEqual(["", "in time"]);
+  });
+  it("unpacks only so much, however quick that is", () => {
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    const start = zlibSync(new Uint8Array(17 * 1024 * 1024).fill(0x20), { level: 1 });
+    const objects = {
+      4: stream(binary(start), "/Filter /FlateDecode"),
+      6: stream(text("(after it) Tj")),
+    };
+    expect(read(page("", { objects, contents: "[4 0 R 6 0 R]" }))).toBe("");
   });
   it("does not fill a font's table for ever", () => {
     const table = `beginbfrange ${"<0000> <FFFF> <0061> ".repeat(20_000)} endbfrange`;

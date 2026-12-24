@@ -10,7 +10,7 @@ import { Unzlib } from "fflate";
 const MAX_OBJECTS = 100_000;
 const MAX_PAGES = 500;
 /** Bytes unpacked, and read again, in all: a small file can't fill the memory or hold up the page. */
-const MAX_UNPACKED = 32 * 1024 * 1024;
+const MAX_UNPACKED = 16 * 1024 * 1024;
 /** Entries in a font's tables. */
 const MAX_CODES = 0x20000;
 /** Characters of a trailer that are read. */
@@ -51,6 +51,10 @@ class Clock {
     this.#steps += 1;
     if (this.#steps % LOOK_EVERY === 0) this.look();
   }
+  /** For what goes on within one value: a file can hold millions of spaces, or one endless word. */
+  at(place: number): void {
+    if (place % 0x10000 === 0) this.look();
+  }
   look(): void {
     if (performance.now() > this.#end) throw new OutOfTime();
   }
@@ -66,10 +70,13 @@ class Reader {
 
   skipSpace(): void {
     for (; this.at < this.text.length; this.at += 1) {
+      this.clock.at(this.at);
       const character = this.text[this.at] as string;
       if (character === "%") {
-        while (this.at < this.text.length && !/[\r\n]/.test(this.text[this.at] as string))
+        while (this.at < this.text.length && !/[\r\n]/.test(this.text[this.at] as string)) {
+          this.clock.at(this.at);
           this.at += 1;
+        }
       } else if (!SPACE.test(character)) return;
     }
   }
@@ -132,6 +139,7 @@ class Reader {
   #run(): string {
     const start = this.at;
     while (this.at < this.text.length) {
+      this.clock.at(this.at);
       const character = this.text[this.at] as string;
       if (SPACE.test(character) || DELIMITER.test(character)) break;
       this.at += 1;
@@ -176,6 +184,7 @@ class Reader {
     let depth = 1;
     this.at += 1;
     for (; this.at < this.text.length; this.at += 1) {
+      this.clock.at(this.at);
       const character = this.text[this.at] as string;
       if (character === "\\") {
         const octal = /^[0-7]{1,3}/.exec(this.text.slice(this.at + 1, this.at + 4))?.[0];
@@ -358,7 +367,8 @@ class PdfFile {
     try {
       for (let at = 0; at < packed.length; at += 0x4000)
         inflate.push(packed.subarray(at, at + 0x4000), at + 0x4000 >= packed.length);
-    } catch {
+    } catch (error) {
+      if (error instanceof OutOfTime) throw error;
       // A damaged end leaves what came before it readable.
     }
     const whole = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
@@ -605,7 +615,8 @@ function drawnText(
   let operands: Value[] = [];
   /** How far the text has come since the last move, to tell a new word from the next letters. */
   let drawn = 0;
-  let matrix = [1, 0, 0, 1, 0, 0];
+  /** Where the line starts, and how the letters are scaled. */
+  let [x, y, across, up] = [0, 0, 1, 1];
   const number = (fromEnd: number) => {
     const value = operands.at(-fromEnd);
     return typeof value === "number" ? value : 0;
@@ -658,18 +669,19 @@ function drawnText(
       case "Td":
       case "TD":
         more = move(number(2), number(1) === 0);
-        matrix[4] = (matrix[4] ?? 0) + number(2) * (matrix[0] ?? 1);
-        matrix[5] = (matrix[5] ?? 0) + number(1) * (matrix[3] ?? 1);
+        x += number(2) * across;
+        y += number(1) * up;
         break;
       case "Tm": {
-        const next = [6, 5, 4, 3, 2, 1].map(number);
-        const [scale = 1, , , , x = 0, y = 0] = next;
-        more = move((x - (matrix[4] ?? 0)) / (scale || 1), y === matrix[5]);
-        matrix = next;
+        const [nextX, nextY] = [number(2), number(1)];
+        across = number(6);
+        up = number(3);
+        more = move((nextX - x) / (across || 1), nextY === y);
+        [x, y] = [nextX, nextY];
         break;
       }
       case "BT":
-        matrix = [1, 0, 0, 1, 0, 0];
+        [x, y, across, up] = [0, 0, 1, 1];
         break;
       case "T*":
       case "ET":
@@ -727,9 +739,8 @@ export function pdfText(bytes: Uint8Array, limit: number): string {
   };
   try {
     drawPages(new PdfFile(bytes, new Clock()), add);
-  } catch (error) {
-    // What was read until then can still be found.
-    if (!(error instanceof OutOfTime)) throw error;
+  } catch {
+    // It took too long, or is damaged. What was read until then can still be found.
   }
   return (
     parts
