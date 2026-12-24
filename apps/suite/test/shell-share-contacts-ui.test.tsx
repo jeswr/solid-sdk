@@ -20,6 +20,11 @@ vi.mock("../src/shell/share/contacts", () => ({
   readContacts: vi.fn(),
   loadSharingContacts: vi.fn(),
 }));
+const tellShared = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/shared/tell", async (original) => ({
+  ...(await original<typeof import("../src/lib/shared/tell")>()),
+  tellShared,
+}));
 const ROOT = "https://pod.example/alice/";
 const url = `${ROOT}plan/`;
 const ME = `${ROOT}profile/card#me`;
@@ -54,6 +59,7 @@ const type = (value: string) => {
   fireEvent.change(input, { target: { value } });
 };
 beforeEach(() => {
+  tellShared.mockReset().mockResolvedValue([]);
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -76,7 +82,7 @@ it("says when a contact has no account ID", async () => {
   type("bram");
   expect(await screen.findByText(/no account ID in Contacts for Bram Hill/)).toBeTruthy();
 });
-it("shares with a contact found by name, with no contacts passed by the app", async () => {
+function shareWithBo(caps = wacShareCapabilities) {
   vi.mocked(loadSharingContacts).mockResolvedValue({
     people: [{ displayName: "Bo Lind", webId: BO }],
     unaddressed: [],
@@ -85,6 +91,8 @@ it("shares with a contact found by name, with no contacts passed by the app", as
     { people: [{ webId: ME, role: "owner" }], general: { mode: "restricted" }, canManage: true },
     0,
   );
+  // A pod's adapter has no notices of its own.
+  Object.defineProperty(adapter, "notify", { value: undefined });
   render(
     <SessionContext value={signedIn}>
       <ShareDialog
@@ -94,20 +102,74 @@ it("shares with a contact found by name, with no contacts passed by the app", as
         name="Plan"
         kind="folder"
         adapter={adapter}
-        caps={wacShareCapabilities}
+        caps={caps}
         suiteHref="https://suite.example/sheets/w/plan"
       />
     </SessionContext>,
   );
-  await screen.findByRole("combobox", { name: "Add people" });
-  type("bo");
-  fireEvent.click(await screen.findByRole("option", { name: /Bo Lind/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
-  await vi.waitFor(async () =>
-    expect(
-      (await adapter.load(url, new AbortController().signal)).people.map(({ webId }) => webId),
-    ).toContain(BO),
-  );
+  return {
+    async pick() {
+      await screen.findByRole("combobox", { name: "Add people" });
+      type("bo");
+      fireEvent.click(await screen.findByRole("option", { name: /Bo Lind/ }));
+    },
+    add: () => fireEvent.click(screen.getByRole("button", { name: "Add" })),
+    shared: () =>
+      vi.waitFor(async () =>
+        expect(
+          (await adapter.load(url, new AbortController().signal)).people.map(({ webId }) => webId),
+        ).toContain(BO),
+      ),
+  };
+}
+it("shares with a contact found by name, with no contacts passed by the app", async () => {
+  const dialog = shareWithBo();
+  await dialog.pick();
+  dialog.add();
+  await dialog.shared();
   // The dialog shows the app the item opens in, not a folder.
   expect(document.querySelector('[data-app="sheets"]')).toBeTruthy();
+});
+
+it("tells the person, with the sharer's message", async () => {
+  const dialog = shareWithBo();
+  await dialog.pick();
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "For Sunday" },
+  });
+  dialog.add();
+  await vi.waitFor(() => expect(tellShared).toHaveBeenCalledTimes(1));
+  expect(tellShared).toHaveBeenCalledWith(session, {
+    url,
+    name: "Plan",
+    role: "viewer",
+    people: [BO],
+    message: "For Sunday",
+  });
+  expect(screen.queryByText(/can't get notices yet/)).toBeNull();
+});
+
+it("says who couldn't be told, so that they can be sent the link", async () => {
+  tellShared.mockResolvedValue([BO]);
+  const dialog = shareWithBo();
+  await dialog.pick();
+  dialog.add();
+  expect(
+    await screen.findByText(/^Bo Lind can open this, but can't get notices yet\. Copy the link/),
+  ).toBeTruthy();
+});
+
+it("tells nobody when the sharer says not to, or the dialog doesn't offer it", async () => {
+  const quiet = shareWithBo();
+  await quiet.pick();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Notify/ }));
+  quiet.add();
+  await quiet.shared();
+  cleanup();
+  const without = shareWithBo({ ...wacShareCapabilities, notifyAgents: false });
+  await without.pick();
+  expect(screen.queryByRole("checkbox", { name: /Notify/ })).toBeNull();
+  without.add();
+  await without.shared();
+  expect(tellShared).not.toHaveBeenCalled();
 });

@@ -8,6 +8,7 @@ import {
   projectInbox,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
+import { sharedItemsFromInbox } from "@jeswr/suite-sdk/shared";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
 import { chatPage } from "../../lib/chat-link";
 import { eventInvitationHref } from "../../lib/event-invitation";
@@ -88,14 +89,14 @@ function suiteNotification(
     type === "invitation" ? invitationOf(notification.object, storageUrl) : undefined;
   const { kind } = presentation[type];
   const published = Date.parse(notification.published ?? "");
-  // A share names the thing on the first line, and any message from the sharer follows it.
-  const [name, ...message] =
-    type === "share" ? (notification.content ?? "").trim().split("\n") : [];
-  const body = type === "share" ? message.join("\n").trim() : notification.content?.trim();
-  const title = name
-    ? `“${name.trim()}” was shared with you`
+  // A share names the thing on its first line, and any message from the sharer follows it.
+  const [shared] = type === "share" ? sharedItemsFromInbox([notification]) : [];
+  const [, ...message] = (notification.content ?? "").trim().split("\n");
+  const body = shared ? message.join("\n").trim() : notification.content?.trim();
+  const title = shared
+    ? `“${shared.name}” was shared with you`
     : (invitation?.title ?? presentation[type].title);
-  const heading = name ? title : notification.summary?.trim() || title;
+  const heading = shared ? title : notification.summary?.trim() || title;
   const href =
     type === "invitation" ? invitation?.href : notificationHref(notification, storageUrl);
   return {
