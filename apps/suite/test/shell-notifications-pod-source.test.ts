@@ -386,3 +386,16 @@ it("leaves out what blocked people sent, before the newest are chosen, and keeps
   expect(await pod.list(signal())).toHaveLength(1);
   expect(blocked).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ["Announce", "https://alice.example/chat/rooms/team/", undefined],
+  ["Announce", "https://bob.example/chat/rooms/team/index.ttl#it", undefined],
+  ["Notification", "https://bob.example/chat/rooms/team/2026/12/24.ttl", undefined],
+  ["Create", "https://bob.example/note", "https://bob.example/chat/rooms/team/"],
+])("opens a notification about a chat room in Chat: %s %s", async (type, object, target) => {
+  list.mockResolvedValue([item({ type, object, ...(target ? { target } : {}) })]);
+  const storageUrl = "https://alice.example/";
+  const pod = createPodNotificationSource({ webId, storageUrl, fetch });
+  const room = `${new URL(target ?? object).origin}/chat/rooms/team/`;
+  expect((await pod.list(signal()))[0]?.href).toBe(`/chat/r/${encodeRef(room)}`);
+});

@@ -9,6 +9,7 @@ import {
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
+import { chatPage } from "../../lib/chat-link";
 import { eventInvitationHref } from "../../lib/event-invitation";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
@@ -63,6 +64,8 @@ function notificationHref(
   if (!object) return undefined;
   try {
     if (kind === "assignment") return `/tasks/inbox?task=${encodeRef(object)}`;
+    const chat = chatPage(object, storageUrl);
+    if (chat) return chat;
     const document = new URL(object);
     document.hash = "";
     // The same references used by Drive and shell search; encodeRef permits only http(s).

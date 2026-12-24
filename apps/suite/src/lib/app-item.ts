@@ -3,6 +3,7 @@ import type { AppSlug } from "@jeswr/suite-ui";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { bookingHref, tripHref } from "@/apps/trips/lib/address";
 import { boardHref } from "@/apps/whiteboard/lib/address";
+import { chatPage, chatRoomOf } from "./chat-link";
 import { encodeRef } from "./refs";
 
 /** Where an item that an app keeps in its own folder of the pod opens. */
@@ -73,10 +74,11 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
   /** Directly in the app's folder, rather than in one of its sections. */
   const direct = item === undefined;
   switch (app) {
-    case "chat":
-      return section === "rooms" && item
-        ? page(`/chat/r/${encodeRef(new URL(".", url).href)}`)
-        : page();
+    case "chat": {
+      // A file sent in a room opens the room.
+      const room = chatRoomOf(url, storageUrl);
+      return page(chatPage(iri, storageUrl) ?? (room && `/chat/r/${encodeRef(room)}`));
+    }
     case "events":
       return item === "index.ttl" ? page(query("/events", "event", encodeRef(url))) : page();
     case "journal":
