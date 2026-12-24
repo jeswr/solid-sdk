@@ -1,9 +1,14 @@
 // AUTHORED-BY Claude Fable 5
 /**
  * Acceptance §6 sm-76 item 3 (the create-solid-app scaffold-tsc pattern, slow —
- * RUN_SLOW=1): scaffold → pnpm install → the GENERATED repo's own `pnpm lint`,
- * `pnpm typecheck`, `pnpm test` run green, including the generated-app test that
- * asserts the sample pod-guard route 401s an anonymous request.
+ * RUN_SLOW=1): scaffold → pnpm install → every gate of the GENERATED repo's own
+ * CI (`lint`, `typecheck`, `test`, `build`, `lint:iris`, `check:insignia`) and its
+ * browser tests run green, including the generated-app test that asserts the sample
+ * pod-guard route 401s an anonymous request.
+ *
+ * BROWSER: the generated repo downloads its own Chromium. Where that is not possible,
+ * set VERIFY_PLAYWRIGHT_VERSION to a Playwright release whose Chromium is already in
+ * PLAYWRIGHT_BROWSERS_PATH; the generated repo is then pinned to it.
  *
  * FRAMEWORK DEP RESOLUTION: the @jeswr framework packages are NOT yet on npm
  * (their publish is a separately gated step). Exactly like the design's
@@ -22,6 +27,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { scaffold } from "../src/scaffold.js";
 import type { DemoSpec } from "../src/walkthrough.js";
 
+const PLAYWRIGHT_VERSION = process.env["VERIFY_PLAYWRIGHT_VERSION"];
+/** Not 3000: a server already there would be tested in place of the generated tour. */
+const E2E_PORT = "3917";
 const RUN = process.env["RUN_SLOW"] === "1";
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workspaceRoot = resolve(pkgRoot, "..", "..");
@@ -39,8 +47,18 @@ function packageDir(name: string): string {
   return join(workspaceRoot, "packages", name.replace(/^@jeswr\//, ""));
 }
 
-function run(command: string, args: string[], cwd: string): string {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+function run(
+  command: string,
+  args: string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): string {
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    maxBuffer: 64 * 1024 * 1024,
+  });
   expect(
     result.status,
     `${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}`,
@@ -84,7 +102,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!RUN)("scaffold → generated repo gates green (slow, RUN_SLOW=1)", () => {
-  it("pnpm lint/typecheck/test pass inside the generated repo; pod-guard 401 test runs", async () => {
+  it("every CI gate and the browser tests pass inside the generated repo", async () => {
     workDir = await mkdtemp(join(tmpdir(), "csd-verify-"));
 
     // 1. Build + pack the framework closure into local tarballs.
@@ -107,9 +125,12 @@ describe.skipIf(!RUN)("scaffold → generated repo gates green (slow, RUN_SLOW=1
       unknown
     >;
     rootManifest["pnpm"] = {
-      overrides: Object.fromEntries(
-        [...tarballs.entries()].map(([name, path]) => [name, `file:${path}`]),
-      ),
+      overrides: {
+        ...Object.fromEntries(
+          [...tarballs.entries()].map(([name, path]) => [name, `file:${path}`]),
+        ),
+        ...(PLAYWRIGHT_VERSION === undefined ? {} : { "@playwright/test": PLAYWRIGHT_VERSION }),
+      },
     };
     await writeFile(rootManifestPath, `${JSON.stringify(rootManifest, null, 2)}\n`, "utf8");
 
@@ -118,6 +139,13 @@ describe.skipIf(!RUN)("scaffold → generated repo gates green (slow, RUN_SLOW=1
     run("pnpm", ["lint"], result.targetDir);
     run("pnpm", ["typecheck"], result.targetDir);
     run("pnpm", ["test"], result.targetDir);
+    // `next build` loads next.config.ts through require(), which the typecheck and the
+    // unit tests never do.
+    run("pnpm", ["build"], result.targetDir);
+    run("pnpm", ["lint:iris"], result.targetDir);
+    run("pnpm", ["check:insignia"], result.targetDir);
+    // A build must not leave the repo failing its own lint.
+    run("pnpm", ["lint"], result.targetDir);
 
     // 4. The sample pod-guard route's 401 gate demonstrably ran (non-vacuous):
     // the verbose reporter names each test, so the anonymous-401 case must appear.
@@ -128,5 +156,11 @@ describe.skipIf(!RUN)("scaffold → generated repo gates green (slow, RUN_SLOW=1
     );
     expect(vaultTest).toContain("anonymous request is 401");
     expect(vaultTest).toContain("fails closed with 503");
+
+    // 5. The browser tests, against the tour's own dev server.
+    if (PLAYWRIGHT_VERSION === undefined) run("pnpm", ["e2e:install"], result.targetDir);
+    const e2e = run("pnpm", ["e2e"], result.targetDir, { E2E_PORT: E2E_PORT });
+    // The landing page twice and one chapter per app.
+    expect(e2e).toContain("4 passed");
   }, 1_500_000);
 });

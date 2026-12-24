@@ -215,7 +215,7 @@ export function envMatrixRows(spec: DemoSpec): EnvMatrixRow[] {
       name: zoneEnvFor(spec, app),
       project: "tour (shell)",
       purpose: `Production URL of ${app.name}, no trailing slash — read at BUILD time by the shell's zone rewrites.`,
-      value: "https://…",
+      value: "https://<deployment>",
     });
   }
   const appProjects = spec.apps.map((app) => app.slug).join(", ");
@@ -232,14 +232,14 @@ export function envMatrixRows(spec: DemoSpec): EnvMatrixRow[] {
       project: appProjects,
       purpose:
         "Comma-separated Solid-OIDC issuers trusted to mint caller tokens. The pod-guard rail fails closed (503) while unset.",
-      value: "https://…",
+      value: "https://<issuer>",
     },
     {
       name: `${prefix}_POD_ALLOWED_ORIGINS`,
       project: appProjects,
       purpose:
         "Comma-separated pod ORIGINS server-side pod IO may touch (SSRF allowlist). Fails closed while unset.",
-      value: "https://…",
+      value: "https://<pod-host>",
     },
   );
   return rows;
