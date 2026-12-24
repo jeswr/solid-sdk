@@ -44,12 +44,11 @@ export function AppLauncher({
   const visible = visibleNavigationApps(apps, showBacklog);
   const available = visible.filter((app) => app.status !== "backlog");
   const backlog = visible.filter((app) => app.status === "backlog");
-  const matching = available.filter((app) =>
-    app.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
-  );
-  const comingSoon = backlog.filter((app) =>
-    app.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
-  );
+  const wanted = filter.trim().toLocaleLowerCase();
+  const found = (app: NavigationApp) => app.name.toLocaleLowerCase().includes(wanted);
+  const starts = (app: NavigationApp) => Number(app.name.toLocaleLowerCase().startsWith(wanted));
+  const matching = available.filter(found).sort((a, b) => starts(b) - starts(a));
+  const comingSoon = backlog.filter(found);
   const configurable = [...available, ...backlog];
   const actions = available.flatMap((app) => app.create ?? []);
   const close = () => {
@@ -158,13 +157,15 @@ export function AppLauncher({
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                event.currentTarget
-                  .closest('[role="dialog"]')
-                  ?.querySelector<HTMLAnchorElement>('[role="grid"] a')
-                  ?.focus();
-              }
+              const typed = event.key === "Enter" && wanted !== "" && matching.length > 0;
+              if ((event.key !== "ArrowDown" && !typed) || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              const first = event.currentTarget
+                .closest('[role="dialog"]')
+                ?.querySelector<HTMLAnchorElement>('[role="grid"] a');
+              // A click, so that Enter moves on just as the link does.
+              if (typed) first?.click();
+              else first?.focus();
             }}
           />
           {preferences?.status === "loading" ? (
@@ -215,6 +216,7 @@ export function AppLauncher({
                   {matching.length > 0 && (
                     <AppGrid
                       apps={matching}
+                      marked={wanted ? matching[0]?.slug : undefined}
                       currentApp={currentApp}
                       label={t("navigation.available")}
                       close={close}

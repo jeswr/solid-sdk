@@ -171,6 +171,11 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
+/* What Enter opens from the filter. */
+.suite-app-grid a[data-marked] {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
 .suite-app-grid a[aria-current="page"] {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
