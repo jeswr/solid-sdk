@@ -130,10 +130,8 @@ const WORDS: Record<string, Messages> = {
       "sort-asc": "A to Z",
       "sort-desc": "Z to A",
       "sort-custom": "More choices…",
-      "sort-asc-ext": "Whole table, A to Z",
-      "sort-desc-ext": "Whole table, Z to A",
-      "sort-asc-cur": "Selected cells, A to Z",
-      "sort-desc-cur": "Selected cells, Z to A",
+      "sort-asc-cur": "A to Z…",
+      "sort-desc-cur": "Z to A…",
     },
   },
   "sheets-hyper-link-ui": { popup: { cancel: "Remove link" } },
@@ -175,8 +173,13 @@ const PROTECTION_MENUS = [
   "sheet.command.change-sheet-protection-from-sheet-bar",
   "sheet.command.view-sheet-permission-from-sheet-bar",
 ];
+/** Every quick sort asks which cells to sort, so one of each is enough. */
+const SAME_SORTS = [
+  "sheet.command.sort-range-asc-ext-ctx",
+  "sheet.command.sort-range-desc-ext-ctx",
+];
 export const HIDDEN_MENUS = Object.fromEntries(
-  PROTECTION_MENUS.map((id) => [id, { hidden: true }]),
+  [...PROTECTION_MENUS, ...SAME_SORTS].map((id) => [id, { hidden: true }]),
 );
 const PROTECTIONS = new Set([
   "SHEET_RANGE_PROTECTION_PLUGIN",
