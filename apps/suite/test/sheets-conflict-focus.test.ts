@@ -411,7 +411,7 @@ it("remounts local edits after Load their version is forbidden, then keeps those
   await click(button(editor.host, "Retry"));
   expect(mocks.mount.mock.calls.at(-1)?.[1].snapshot).toEqual(local);
   await click(button(document, "Keep mine"));
-  expect(entry.status).toBe("saved");
+  await act(() => vi.waitFor(() => expect(entry.status).toBe("saved")));
   expect((await service.open(book.container)).snapshot).toEqual(local);
   await editor.unmount();
 });
