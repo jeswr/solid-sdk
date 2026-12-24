@@ -206,4 +206,22 @@ test("stores a text colour only for text that somebody coloured", async ({ page 
   await expect.poll(() => stored(2)).toContain('"bl":1');
   expect(await stored(2)).toContain("heavy");
   expect(await stored(2)).not.toContain('"cl"');
+
+  // The toolbar is not shown on a phone.
+  const colour = page.locator('[data-u-command="sheet.command.set-range-text-color"]').first();
+  const box = await colour.boundingBox();
+  if (!box) return;
+  await select(page, "A4");
+  await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
+  await page.locator('[data-u-comp="color-picker"] button').nth(12).click();
+  await expect.poll(() => stored(3)).toContain('"cl"');
+  const { style } = JSON.parse(await stored(3));
+  await press(page);
+  await select(page, "A4");
+  await page.keyboard.type("bright");
+  await page.keyboard.press("Enter");
+  // The chosen colour stays the cell's own, and its text stays plain.
+  await expect
+    .poll(async () => JSON.parse(await stored(3)))
+    .toEqual({ value: "bright", style, rich: null });
 });
