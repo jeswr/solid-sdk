@@ -360,9 +360,9 @@ describe("public profile decoration", () => {
 });
 
 describe("which requests the extension carries", () => {
-  const ROOT = "https://pods.example/alice/";
+  const podRoot = "https://pods.example/alice/";
   const open = async () => {
-    const f = fixture([ROOT]);
+    const f = fixture([podRoot]);
     const targets: SolidExtensionGrant["targets"] = [
       ...f.grant.targets,
       { url: "https://pods.example/shared/list.ttl", kind: "instance" },
@@ -377,15 +377,15 @@ describe("which requests the extension carries", () => {
   };
 
   it.each([
-    ROOT,
-    `${ROOT}notes/a.ttl?x=1#it`,
+    podRoot,
+    `${podRoot}notes/a.ttl?x=1#it`,
     "https://PODS.example:443/alice/notes/",
     "https://pods.example/bob/../alice/note",
     "https://pods.example/bob/%2e%2E/alice/note",
     "https:\\\\pods.example\\alice\\note",
     // Inside a target the extension decides, whatever the rest of the path looks like.
-    `${ROOT}a%2Fb`,
-    `${ROOT}..%2Fbob/note`,
+    `${podRoot}a%2Fb`,
+    `${podRoot}..%2Fbob/note`,
     "https://pods.example/shared/list.ttl",
     "https://pods.example/team/plan.ttl",
   ])("sends %s through the extension", async (address) => {

@@ -92,6 +92,15 @@ toolbar icons. The local addresses are swapped for example ones first.
 no menu item and no worker wake; after signing in, open pages gain the fill button without
 moving; after signing out, it goes.
 
+`everyday.spec.ts` drives the short everyday steps at real window sizes: the main button of the
+save, consent and form-fill windows stays in view, signing in again keeps an interrupted save,
+the popup leads to the access list, and a site can ask before anyone has signed in.
+
+`suite-chat.spec.ts` and `suite-drive.spec.ts` run the production Suite build
+(`setup/suite-server.ts`) on the extension's account. The chat spec sends an invitation to an inbox
+on another origin and checks that it arrives without the account's credentials. Its pod is served
+over https (`startHttpsPod()` in `setup/css-server.ts`), which needs `openssl` on the path.
+
 Set `EXTENSION_DIR` to test another unpacked build. CI sets it to the unpacked store zip.
 
 To run just these browser checks (also included in the normal E2E command):

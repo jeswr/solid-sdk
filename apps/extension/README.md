@@ -37,7 +37,8 @@ the folder is private are the packages' own. The form says when the page is alre
 which is best effort: it reads at most 2,000 entries, 8 seconds at a time and remembering what it
 has read, skips pods whose server chooses its own folder addresses, and never blocks a first save.
 **Undo** deletes the new resource with `If-Match`, so one that has changed since is left alone, and
-leads back to the same form with its edits.
+leads back to the same form with its edits. When the account's session has ended, the form keeps
+what was typed and offers **Sign in and save**.
 
 The form always says who can see the save. A calendar may be shared, so its readers are read from
 the pod (the calendar and its events folder) when the form opens and again at the save, which stops
@@ -289,7 +290,12 @@ folded account list. Signed out, it shows only the sign-in form. It also has
 `jeswr-theme-toggle`, a "restoring" state, and a **first-run pin nudge** (extensions can't self-pin). Light/dark themes the popup chrome and
 the web components in lockstep via the app-shell OKLCH tokens. A **Settings** button at the
 foot of the popup and the side panel opens the settings page (`chrome.runtime.openOptionsPage()`);
-it is available signed in or out.
+it is available signed in or out. **Sites with access** opens the side panel, where access is
+listed and removed; when the site in the current tab has access, the popup names it with a
+**Manage** button.
+
+When a site asks for access and nobody is signed in, the extension opens a sign-in window and then
+the usual consent window for the account that signed in. Closing either window refuses the site.
 
 ### The side panel (persistent surface)
 
@@ -299,7 +305,7 @@ same account surface as the popup through the shared `mountAccountSurface()`
 (`src/popup/account-surface.ts`) and the same save form (`src/save/save-form.ts`), which opens
 when **Save this page** is pressed because the page behind the panel can change. Both surfaces
 also share the profile controls. **Open it** by right-clicking the
-toolbar icon → **"Open Solid side panel"** (a left-click still opens the quick popup; Chrome
+toolbar icon → **"Open Solid side panel"**, or with **Sites with access** in the popup (a left-click still opens the quick popup; Chrome
 ignores open-on-action-click while a `default_popup` is set, so both surfaces coexist via the
 context-menu entry).
 

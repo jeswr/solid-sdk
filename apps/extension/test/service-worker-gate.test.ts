@@ -980,6 +980,59 @@ describe('sign-in started by a page', () => {
   });
 });
 
+describe('a site asks for access while nobody is signed in', () => {
+  const ask = () =>
+    sendMessage(
+      {
+        type: 'SOLID_REQUEST_ACCESS',
+        requestId: 'a1',
+        stampedOrigin: 'https://pm.example',
+        userActivated: true,
+        classes: ['https://schema.org/Recipe'],
+        modes: ['read'],
+        duration: 'P1D',
+      },
+      { origin: 'https://pm.example', url: 'https://pm.example/app' },
+    );
+
+  // It used to be told "Not authenticated" while the person saw nothing at all.
+  it('opens the extension’s sign-in window, and shares nothing if that is closed', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(false);
+    expect(await ask()).toEqual({ requestId: 'a1', error: 'Not authenticated' });
+    expect(shown).toEqual([{ origin: 'https://pm.example', webId: null, effect: 'first' }]);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it('does not take the window’s word that somebody signed in', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(true);
+    expect(await ask()).toEqual({ requestId: 'a1', error: 'Not authenticated' });
+    expect(shown).toHaveLength(1);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it('opens nothing without a click, or past the limit for one site', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(false);
+    const quiet = await sendMessage(
+      {
+        type: 'SOLID_REQUEST_ACCESS',
+        requestId: 'a0',
+        stampedOrigin: 'https://pm.example',
+        classes: ['https://schema.org/Recipe'],
+        modes: ['read'],
+        duration: 'P1D',
+      },
+      { origin: 'https://pm.example', url: 'https://pm.example/app' },
+    );
+    expect(quiet.error).toBeTruthy();
+    expect(shown).toHaveLength(0);
+    for (let i = 0; i < 6; i++) await ask();
+    expect(shown).toHaveLength(3);
+  });
+});
+
 describe('SOLID_GET_STATE scopes the WebID (PII) to granted origins', () => {
   it('WITHHOLDS the WebID from a non-granted web page', async () => {
     await seedSession();
