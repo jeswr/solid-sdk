@@ -1,7 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 /** Pictures, text boxes and shapes placed on a slide, to PowerPoint and back, and from other apps. */
-import { type Deck, newDeck, newSlide, type Slide, type SlideObject } from "@jeswr/solid-slides";
+import {
+  type Deck,
+  EXTRA_ACCENTS,
+  newDeck,
+  newSlide,
+  PALETTES,
+  type Slide,
+  type SlideObject,
+} from "@jeswr/solid-slides";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, it, vi } from "vitest";
 import { skippedLines } from "../../src/apps/slides/lib/import/files";
@@ -24,6 +32,10 @@ import {
   zip,
 } from "./pptx-fixtures";
 
+const [purple, green, orange, red, teal] = EXTRA_ACCENTS;
+const { accent: yellow, ink: white, paper: black } = PALETTES.contrast;
+/** A colour as PowerPoint writes it. */
+const inFile = (colour: string) => colour.slice(1).toUpperCase();
 const image: PptxImage = { type: "image/png", bytes: PNG };
 const A = "https://pod.example/slides/a.png";
 const B = "https://pod.example/slides/b.png";
@@ -77,7 +89,7 @@ const PLACED: SlideObject[] = [
     height: 130,
     shape: "rounded",
     fill: "accent",
-    stroke: "#aa3300",
+    stroke: orange,
     strokeWidth: 5,
     text: "Inside",
     textColour: "paper",
@@ -102,7 +114,7 @@ const PLACED: SlideObject[] = [
     width: 90,
     height: 90,
     shape: "star",
-    fill: "#ffcc00",
+    fill: yellow,
     rotation: 15,
     flip: "vertical",
   },
@@ -237,8 +249,7 @@ const words = (text: string, size = "") =>
 const THEME: Files = {
   "ppt/slideMasters/_rels/slideMaster1.xml.rels":
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/></Relationships>',
-  "ppt/theme/theme1.xml":
-    '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="111111"/></a:dk1><a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2/></a:clrScheme></a:themeElements></a:theme>',
+  "ppt/theme/theme1.xml": `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="111111"/></a:dk1><a:accent1><a:srgbClr val="${inFile(purple)}"/></a:accent1><a:accent2/></a:clrScheme></a:themeElements></a:theme>`,
 };
 it("keeps every picture of a slide with several, and its words and shapes, where they were", () => {
   const { slide, pictures, left } = only(
@@ -251,7 +262,12 @@ it("keeps every picture of a slide with several, and its words and shapes, where
           place: at(400, 210, 200, 30),
         }) +
         drawn("ellipse", at(700, 100, 80, 80), solid('<a:schemeClr val="accent1"/>'), words("1")) +
-        drawn("rect", at(700, 200, 80, 80), solid('<a:srgbClr val="FFEE00"/>'), words("2")) +
+        drawn(
+          "rect",
+          at(700, 200, 80, 80),
+          solid(`<a:srgbClr val="${inFile(yellow)}"/>`),
+          words("2"),
+        ) +
         drawn("chevron", at(700, 300, 80, 80), solid('<a:schemeClr val="tx1"/>')) +
         drawn(
           "wedgeRectCallout",
@@ -276,10 +292,10 @@ it("keeps every picture of a slide with several, and its words and shapes, where
       width: 80,
       height: 80,
       shape: "ellipse",
-      fill: "#4472c4",
+      fill: purple,
       text: "1",
       textSize: 18,
-      textColour: "#ffffff",
+      textColour: white,
     },
     {
       x: 700,
@@ -287,10 +303,10 @@ it("keeps every picture of a slide with several, and its words and shapes, where
       width: 80,
       height: 80,
       shape: "rectangle",
-      fill: "#ffee00",
+      fill: yellow,
       text: "2",
       textSize: 18,
-      textColour: "#000000",
+      textColour: black,
     },
     { x: 700, y: 400, width: 80, height: 80, text: "Mind the step", textSize: 18 },
   ]);
@@ -307,15 +323,14 @@ it("reads lines in every direction, and the outline a shape takes from its style
     `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name="Line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${transform}<a:prstGeom prst="${kind}"/>${look}</p:spPr></p:cxnSp>`;
   const turned = (attributes: string, w = 100, h = 40) =>
     at(100, 200, w, h).replace("<a:xfrm", `<a:xfrm ${attributes}`);
-  const style =
-    '<p:style><a:lnRef idx="1"><a:srgbClr val="00FF00"/></a:lnRef><a:fillRef idx="0"><a:srgbClr val="FF0000"/></a:fillRef></p:style>';
+  const style = `<p:style><a:lnRef idx="1"><a:srgbClr val="${inFile(green)}"/></a:lnRef><a:fillRef idx="0"><a:srgbClr val="${inFile(red)}"/></a:fillRef></p:style>`;
   const { slide, left } = only(
     slideXml(
       two +
         line(at(100, 200, 100, 40)) +
         line(
           turned('flipV="1"'),
-          '<a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>',
+          `<a:ln w="25400"><a:solidFill><a:srgbClr val="${inFile(red)}"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>`,
         ) +
         line(turned('flipH="1" flipV="1"'), '<a:ln><a:tailEnd type="none"/></a:ln>') +
         line(turned('flipH="1"'), '<a:ln><a:headEnd type="oval"/></a:ln>') +
@@ -326,7 +341,7 @@ it("reads lines in every direction, and the outline a shape takes from its style
         drawn(
           "ellipse",
           at(0, 0, 9, 9),
-          '<a:gradFill><a:gsLst><a:gs><a:srgbClr val="0000FF"/></a:gs></a:gsLst></a:gradFill>',
+          `<a:gradFill><a:gsLst><a:gs><a:srgbClr val="${inFile(teal)}"/></a:gs></a:gsLst></a:gradFill>`,
         ) +
         "<p:cxnSp/>",
     ),
@@ -340,7 +355,7 @@ it("reads lines in every direction, and the outline a shape takes from its style
       width: 100,
       height: 40,
       shape: "arrow",
-      stroke: "#ff0000",
+      stroke: red,
       strokeWidth: 2,
       flip: "vertical",
     },
@@ -355,13 +370,13 @@ it("reads lines in every direction, and the outline a shape takes from its style
       width: 100,
       height: 40,
       shape: "rectangle",
-      stroke: "#00ff00",
+      stroke: green,
       strokeWidth: 1,
       rotation: 315,
       flip: "horizontal",
     },
     { x: 100, y: 200, width: 100, height: 40, shape: "rectangle", flip: "both" },
-    { x: 0, y: 0, width: 9, height: 9, shape: "ellipse", fill: "#0000ff" },
+    { x: 0, y: 0, width: 9, height: 9, shape: "ellipse", fill: teal },
   ]);
 });
 it("leaves a colour out when the file's theme is missing or empty", () => {

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { newSlide, type SlideObject } from "@jeswr/solid-slides";
+import { EXTRA_ACCENTS, newSlide, type SlideObject } from "@jeswr/solid-slides";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   newShape,
@@ -65,7 +65,8 @@ describe("what an object looks like", () => {
     expect(knownColour(undefined)).toBeUndefined();
     expect(knownColour("constructor")).toBeUndefined();
     expect(cssColour("accent")).toBe("var(--sld-accent)");
-    expect(cssColour("#A1b2C3")).toBe("#A1b2C3");
+    const [purple] = EXTRA_ACCENTS;
+    expect(cssColour(purple.toUpperCase())).toBe(purple.toUpperCase());
     expect(cssColour("red; background: url(x)")).toBeUndefined();
   });
   it("keeps sizes from a file within what can be drawn", () => {

@@ -250,7 +250,7 @@ function ColourTool({
           <input
             id={id}
             type="color"
-            value={shade ?? "#000000"}
+            value={shade ?? shades.ink}
             onChange={(event) => onChoose(event.target.value)}
           />
         </div>

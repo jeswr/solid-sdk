@@ -18,6 +18,7 @@ import {
   decodeDeck,
   newDeck,
   newSlide,
+  PALETTES,
   type Slide,
   type SlideObject,
   THEMES,
@@ -731,8 +732,8 @@ class PresentationReader {
       const colour = this.own
         ? colourIn(kid(plain, "rPr", "solidFill"))
         : ground && isDark(ground)
-          ? "#ffffff"
-          : ground && "#000000";
+          ? PALETTES.contrast.ink
+          : ground && PALETTES.contrast.paper;
       return {
         textSize: Math.max(4, Math.min(400, size)),
         ...(colour && colour !== "ink" ? { textColour: colour } : {}),
