@@ -3,6 +3,12 @@
 const COMMANDS = {
   undo: ["univer.command.undo"],
   redo: ["univer.command.redo"],
+  cut: ["univer.command.cut"],
+  copy: ["univer.command.copy"],
+  paste: ["univer.command.paste"],
+  // These ask first where an array formula would lose a part.
+  deleteRows: ["sheet.command.remove-row-confirm"],
+  deleteColumns: ["sheet.command.remove-col-confirm"],
   rowAbove: ["sheet.command.insert-row-before", { value: 1 }],
   rowBelow: ["sheet.command.insert-row-after", { value: 1 }],
   columnLeft: ["sheet.command.insert-col-before", { value: 1 }],

@@ -14,8 +14,11 @@ import {
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
 import {
+  FormulaDataModel,
+  IDescriptionService,
   IEditorBridgeService,
   ILayoutService,
+  ISheetClipboardService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
@@ -60,6 +63,7 @@ import {
   SheetInterceptorService,
   SheetsSelectionsService,
 } from "@univerjs/sheets";
+import { dateLocale } from "@/lib/dates";
 import { shiftChartRanges } from "../charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../charts/spec";
 import { CollaborationBridge } from "../collaboration/bridge";
@@ -85,10 +89,10 @@ import { safeCellStyle } from "../pictures";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
+import { combineExtras } from "../xlsx/combine";
 import { LIMITS } from "../xlsx/common";
-import { renameSheetReferences } from "../xlsx/sheet-refs";
-import { NUMBER_FORMATS, sheetCommand } from "./commands";
-import { followDateOrder } from "./date-order";
+import { NUMBER_FORMATS, type NumberFormat, sheetCommand } from "./commands";
+import { followDateOrder, followPastedDates, monthFirst } from "./date-order";
 import { SHEET_FUNCTIONS } from "./functions";
 import { viewOnlyMessages } from "./messages";
 import {
@@ -100,7 +104,9 @@ import {
   totalRows,
   unsettledFormulas,
 } from "./sort-plan";
+import { type SpillSource, spilledCells, withSpilled } from "./spilled";
 import { sheetsTheme } from "./theme";
+import { commonFirst, localCurrency, toolbarMenu } from "./toolbar";
 import { gridView } from "./view";
 
 /**
@@ -152,6 +158,10 @@ const TYPED = "doc.mutation.rich-text-editing";
 /** The engine's own sort commands, in its toolbar and right-click menu. */
 const QUICK_SORT = /^sheet\.command\.sort-range-(asc|desc|custom)(-|$)/;
 
+const SET_CURRENCY = "sheet.command.numfmt.set.currency";
+/** The headings of a new summary stay in view. */
+const FIRST_ROW = { xSplit: 0, ySplit: 1, startRow: 1, startColumn: -1 };
+
 /** The corner of a cell with an open comment. */
 const COMMENT_MARK = { size: 8, color: SHEET_PALETTE.primary[500] };
 
@@ -162,6 +172,9 @@ interface StructuralOperation {
       id: string;
       sheetId: string;
       range: ChartSpec["range"];
+      place?: ChartSpec["place"];
+      /** Where the deletion moved it to; anywhere else and somebody has moved it since. */
+      moved?: ChartSpec["place"];
       revision: number;
       identity?: Axes | undefined;
     }[];
@@ -198,13 +211,14 @@ export const mountUniver: MountEngine = async (container, options) => {
         container,
         // Univer 1.2 renders the formula bar inside the header; compact hides only the ribbon.
         header: true,
+        menu: toolbarMenu,
         ribbonType: "simple",
         toolbar: !options.compact,
         formulaBar: true,
         formula: { function: SHEET_FUNCTIONS },
         footer: {
           sheetBar: true,
-          statisticBar: !options.compact,
+          statisticBar: true,
           menus: !options.compact,
           zoomSlider: !options.compact,
         },
@@ -250,6 +264,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     for (const listener of selections) listener(selectedCell());
   };
   const injector = univer.__getInjector();
+  commonFirst(injector.get(IDescriptionService));
   const selectionSubscription = injector
     .get(SheetsSelectionsService)
     .selectionChanged$.subscribe(selectionChanged);
@@ -513,12 +528,27 @@ export const mountUniver: MountEngine = async (container, options) => {
       throw new CanceledError();
     // They sort the selection as it is, or take a header and totals along: ask in the app's dialog.
     const quick = QUICK_SORT.exec(command.id);
+    // The engine knows the dollar and the euro by its own language, which is always English.
+    if (command.id === SET_CURRENCY && !readOnly) {
+      void setNumberFormat(localCurrency());
+      throw new CanceledError();
+    }
     if (quick) {
       for (const listener of sortListeners)
         listener(quick[1] === "custom" ? {} : { ascending: quick[1] === "asc" });
       throw new CanceledError();
     }
   });
+  const setNumberFormat = async (format: NumberFormat) => {
+    const range = workbook.getActiveSheet().getActiveRange();
+    if (readOnly || commentsLoading || !range) return false;
+    const { startRow, endRow, startColumn, endColumn } = range.getRange();
+    const values = [];
+    for (let row = startRow; row <= endRow; row++)
+      for (let col = startColumn; col <= endColumn; col++)
+        values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
+    return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
+  };
   const interceptors = injector.get(SheetInterceptorService);
   const stopDateOrder = followDateOrder(interceptors);
   const formulasOf = (sheet: ReturnType<typeof workbook.getActiveSheet>) => {
@@ -632,6 +662,80 @@ export const mountUniver: MountEngine = async (container, options) => {
     const totals = totalRows(rows, workbook.getActiveSheet().getSheetName(), formulas);
     return { rows: { ...rows, endRow: rows.endRow - totals }, totals };
   };
+  const sortChoices = () => {
+    const sheet = workbook.getActiveSheet();
+    const name = sheet.getSheetName();
+    const raw = sheet.getSheet();
+    const here = formulasOf(sheet);
+    const everywhere = workbook
+      .getSheets()
+      .flatMap((each) => (each.getSheetId() === sheet.getSheetId() ? here : formulasOf(each)));
+    const areas = new Map<SortScope, SortArea>();
+    const table = sortArea("table");
+    const range = sortArea("range");
+    const holds = (outer: SortArea, inner: SortArea) =>
+      outer.startRow <= inner.startRow &&
+      outer.endRow >= inner.endRow &&
+      outer.startColumn <= inner.startColumn &&
+      outer.endColumn >= inner.endColumn;
+    if (table) areas.set("table", table);
+    // One cell only says which table is meant.
+    if (table && range && range.endRow > range.startRow && !holds(range, table)) {
+      const rowsOnly =
+        range.startColumn <= table.startColumn &&
+        range.endColumn >= table.endColumn &&
+        range.startRow >= table.startRow;
+      // Whole rows of the table stay together, so the selection can be taken at its word.
+      if (rowsOnly) areas.clear();
+      areas.set("range", range);
+      if (rowsOnly) areas.set("table", table);
+    }
+    const whole = sortArea("sheet") as SortArea;
+    if (![...areas.values()].some((area) => holds(area, whole))) areas.set("sheet", whole);
+    const active = workbook.getActiveCell()?.getColumn();
+    return [...areas].map(([scope, area]): SortChoice => {
+      const columns = [];
+      const heading = (row: number, index: number): HeadingCell => {
+        const cell = raw.getCell(row, index);
+        return {
+          text: `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim(),
+          formula: !!cell?.f,
+          pattern: raw.getComposedCellStyle(row, index)?.n?.pattern,
+        };
+      };
+      const first: HeadingCell[] = [];
+      const second: HeadingCell[] = [];
+      for (let index = area.startColumn; index <= area.endColumn; index++) {
+        const cell = heading(area.startRow, index);
+        first.push(cell);
+        second.push(heading(area.startRow + 1, index));
+        columns.push({ index, letter: indexToColumn(index + 1), heading: cell.text });
+      }
+      const notes = (header: boolean) => {
+        const { rows, totals } = sortedRows(area, header, here);
+        return { totals, unsettled: unsettledFormulas(rows, name, everywhere) };
+      };
+      return {
+        scope,
+        range: `${indexToColumn(area.startColumn + 1)}${area.startRow + 1}:${indexToColumn(area.endColumn + 1)}${area.endRow + 1}`,
+        narrow:
+          scope === "range" &&
+          table !== undefined &&
+          (area.startColumn > table.startColumn || area.endColumn < table.endColumn),
+        column:
+          active !== undefined && active >= area.startColumn && active <= area.endColumn
+            ? active
+            : area.startColumn,
+        columns,
+        // Rows from the middle of a table have no header of their own.
+        header:
+          looksLikeHeader(first, second) &&
+          (scope !== "range" || table === undefined || area.startRow <= table.startRow),
+        withHeader: notes(true),
+        withoutHeader: notes(false),
+      };
+    });
+  };
   const commentMarks = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
     effect: InterceptorEffectEnum.Style,
     handler: (cell, { subUnitId, row, col }, next) =>
@@ -660,6 +764,14 @@ export const mountUniver: MountEngine = async (container, options) => {
         params.operation[params.direction] = [];
         activeOperation = params;
         const record = params.operation.chartSources;
+        if (params.direction === "undo" && record) {
+          const now = new Map(
+            readCharts({ charts } as Snapshot).charts.map((chart) => [chart.id, chart.place]),
+          );
+          for (const source of record.sources)
+            if (JSON.stringify(now.get(source.id)) !== JSON.stringify(source.moved))
+              delete source.place;
+        }
         if (params.direction === "redo" && record) {
           // Refresh before every deletion replay, including redo after source edits.
           record.sources = readCharts({ charts } as Snapshot)
@@ -668,12 +780,19 @@ export const mountUniver: MountEngine = async (container, options) => {
               id: chart.id,
               sheetId: chart.sheetId,
               range: chart.range,
+              place: chart.place,
               revision: chartRevisions.get(chart.id) ?? 0,
               identity: stableRange(chart.sheetId, chart.range),
             }));
         }
       } else {
         const record = params.operation.chartSources;
+        if (params.direction === "redo" && record) {
+          const now = new Map(
+            readCharts({ charts } as Snapshot).charts.map((chart) => [chart.id, chart.place]),
+          );
+          for (const source of record.sources) source.moved = now.get(source.id);
+        }
         if (params.direction === "undo" && record && charts !== undefined) {
           const sources = new Map(record.sources.map((source) => [source.id, source]));
           // Inverse mutations shift both features first. Restore lost chart boundaries
@@ -689,6 +808,7 @@ export const mountUniver: MountEngine = async (container, options) => {
                     range: source.identity
                       ? resolveRange(source.sheetId, source.identity)
                       : source.range,
+                    ...(source.place && { place: source.place }),
                   }
                 : chart;
             }),
@@ -868,7 +988,11 @@ export const mountUniver: MountEngine = async (container, options) => {
     ...data,
     ...(charts === undefined ? {} : { charts }),
   });
+  /** What formulas wrote beside their own cells, which the workbook itself never holds. */
+  const spilled = () =>
+    spilledCells(injector.get(FormulaDataModel) as unknown as SpillSource, workbook.getId());
   let view: ReturnType<typeof gridView> | undefined;
+  let stopPastedDates: (() => void) | undefined;
   const load = (data: Snapshot, newerSnapshot = true, revision?: string) => {
     serializeSnapshot(data);
     loading = true;
@@ -989,78 +1113,78 @@ export const mountUniver: MountEngine = async (container, options) => {
         ? { status: "sorted" }
         : { status: "blocked", reason: "Couldn't sort this range." };
     },
-    sortChoices() {
+    sortChoices,
+    table() {
+      const choice = sortChoices().find(({ scope }) => scope === "table");
+      const area = sortArea("table");
+      if (!choice || !area) return undefined;
       const sheet = workbook.getActiveSheet();
-      const name = sheet.getSheetName();
       const raw = sheet.getSheet();
-      const here = formulasOf(sheet);
-      const everywhere = workbook
-        .getSheets()
-        .flatMap((each) => (each.getSheetId() === sheet.getSheetId() ? here : formulasOf(each)));
-      const areas = new Map<SortScope, SortArea>();
-      const table = sortArea("table");
-      const range = sortArea("range");
-      const holds = (outer: SortArea, inner: SortArea) =>
-        outer.startRow <= inner.startRow &&
-        outer.endRow >= inner.endRow &&
-        outer.startColumn <= inner.startColumn &&
-        outer.endColumn >= inner.endColumn;
-      if (table) areas.set("table", table);
-      // One cell only says which table is meant.
-      if (table && range && range.endRow > range.startRow && !holds(range, table)) {
-        const rowsOnly =
-          range.startColumn <= table.startColumn &&
-          range.endColumn >= table.endColumn &&
-          range.startRow >= table.startRow;
-        // Whole rows of the table stay together, so the selection can be taken at its word.
-        if (rowsOnly) areas.clear();
-        areas.set("range", range);
-        if (rowsOnly) areas.set("table", table);
+      const { header, withHeader, withoutHeader, columns, range } = choice;
+      const beside = spilled()?.cells[sheet.getSheetId()];
+      const startRow = area.startRow + Number(header);
+      const endRow = area.endRow - (header ? withHeader : withoutHeader).totals;
+      const rows = [];
+      for (let row = startRow; row <= endRow; row++) {
+        const cells = [];
+        for (let column = area.startColumn; column <= area.endColumn; column++)
+          cells.push({
+            v: raw.getCellRaw(row, column)?.v ?? beside?.[row]?.[column]?.v,
+            pattern: raw.getComposedCellStyle(row, column)?.n?.pattern,
+          });
+        rows.push(cells);
       }
-      const whole = sortArea("sheet") as SortArea;
-      if (![...areas.values()].some((area) => holds(area, whole))) areas.set("sheet", whole);
-      const active = workbook.getActiveCell()?.getColumn();
-      return [...areas].map(([scope, area]): SortChoice => {
-        const columns = [];
-        const heading = (row: number, index: number): HeadingCell => {
-          const cell = raw.getCell(row, index);
-          return {
-            text: `${cell?.v ?? cell?.p?.body?.dataStream ?? ""}`.trim(),
-            formula: !!cell?.f,
-            pattern: raw.getComposedCellStyle(row, index)?.n?.pattern,
-          };
-        };
-        const first: HeadingCell[] = [];
-        const second: HeadingCell[] = [];
-        for (let index = area.startColumn; index <= area.endColumn; index++) {
-          const cell = heading(area.startRow, index);
-          first.push(cell);
-          second.push(heading(area.startRow + 1, index));
-          columns.push({ index, letter: indexToColumn(index + 1), heading: cell.text });
-        }
-        const notes = (header: boolean) => {
-          const { rows, totals } = sortedRows(area, header, here);
-          return { totals, unsettled: unsettledFormulas(rows, name, everywhere) };
-        };
-        return {
-          scope,
-          range: `${indexToColumn(area.startColumn + 1)}${area.startRow + 1}:${indexToColumn(area.endColumn + 1)}${area.endRow + 1}`,
-          narrow:
-            scope === "range" &&
-            table !== undefined &&
-            (area.startColumn > table.startColumn || area.endColumn < table.endColumn),
-          column:
-            active !== undefined && active >= area.startColumn && active <= area.endColumn
-              ? active
-              : area.startColumn,
-          columns,
-          // Rows from the middle of a table have no header of their own.
-          header:
-            looksLikeHeader(first, second) &&
-            (scope !== "range" || table === undefined || area.startRow <= table.startRow),
-          withHeader: notes(true),
-          withoutHeader: notes(false),
-        };
+      return {
+        sheet: sheet.getSheetName(),
+        range,
+        startRow,
+        startColumn: area.startColumn,
+        headings: columns.map(({ heading }) => (header ? heading : "")),
+        rows,
+      };
+    },
+    addSheet(name, cells) {
+      if (readOnly || commentsLoading) return false;
+      // One undo takes the sheet and what is on it away again.
+      const batch = injector.get(IUndoRedoService).__tempBatchingUndoRedo(workbook.getId());
+      try {
+        const index =
+          workbook
+            .getSheets()
+            .findIndex((sheet) => sheet.getSheetId() === workbook.getActiveSheet().getSheetId()) +
+          1;
+        const id = crypto.randomUUID();
+        const rows = Math.max(1000, Object.keys(cells).length + 100);
+        commands.syncExecuteCommand("sheet.command.insert-sheet", {
+          unitId: workbook.getId(),
+          index,
+          sheet: { id, name, rowCount: rows, columnCount: 60, freeze: FIRST_ROW },
+        });
+        workbook.setActiveSheet(id);
+        return commands.syncExecuteCommand<object, boolean>("sheet.command.set-range-values", {
+          unitId: workbook.getId(),
+          subUnitId: id,
+          // It covers what `value` holds; without one the command wants a selection.
+          range: { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 },
+          value: cells,
+        });
+      } finally {
+        batch.dispose();
+      }
+    },
+    insertToday() {
+      const range = workbook.getActiveCell()?.getRange();
+      if (readOnly || commentsLoading || editing || !range) return false;
+      const now = new Date();
+      const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000;
+      return commands.syncExecuteCommand<object, boolean>("sheet.command.set-range-values", {
+        range,
+        value: {
+          // Days are counted from 30 December 1899.
+          v: day + 25_569,
+          t: 2,
+          s: { n: { pattern: monthFirst(dateLocale()) ? "m/d/yyyy" : "dd/mm/yyyy" } },
+        },
       });
     },
     onSortRequest(listener) {
@@ -1069,20 +1193,11 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     focus: () => injector.get(ILayoutService).focus(),
     async run(action) {
-      if (readOnly || commentsLoading) return false;
+      if ((readOnly || commentsLoading) && action !== "copy") return false;
       const [id, params] = sheetCommand(action);
       return commands.executeCommand(id, params);
     },
-    async setNumberFormat(format) {
-      const range = workbook.getActiveSheet().getActiveRange();
-      if (readOnly || commentsLoading || !range) return false;
-      const { startRow, endRow, startColumn, endColumn } = range.getRange();
-      const values = [];
-      for (let row = startRow; row <= endRow; row++)
-        for (let col = startColumn; col <= endColumn; col++)
-          values.push({ row, col, pattern: NUMBER_FORMATS[format] || undefined });
-      return commands.executeCommand("sheet.command.numfmt.set.numfmt", { values });
-    },
+    setNumberFormat,
     async setZoom(ratio) {
       return commands.executeCommand("sheet.command.set-zoom-ratio", {
         unitId: workbook.getId(),
@@ -1125,9 +1240,28 @@ export const mountUniver: MountEngine = async (container, options) => {
       charts = JSON.parse(JSON.stringify(value));
       notify();
     },
-    peek: () => withLiveCharts(workbook.getWorkbook().getSnapshot() as unknown as Snapshot),
+    peek: () => {
+      const live = withLiveCharts(workbook.getWorkbook().getSnapshot() as unknown as Snapshot);
+      const beside = spilled();
+      return beside ? { ...live, spilled: beside as unknown as Snapshot } : live;
+    },
+    forFile() {
+      const beside = spilled();
+      const data = withSpilled(snapshot() as unknown as IWorkbookData, beside);
+      return {
+        ...data,
+        ...(beside && { spilled: { ranges: beside.ranges } }),
+      } as unknown as Snapshot;
+    },
     view() {
-      view ??= gridView(container, univerAPI, injector, () => workbook);
+      if (!view) {
+        view = gridView(container, univerAPI, injector, () => workbook);
+        // The clipboard is part of the screen too; a workbook without one has neither.
+        stopPastedDates = followPastedDates(injector.get(ISheetClipboardService), () => {
+          const target = workbook.getActiveSheet().getActiveRange()?.getCellStyleData();
+          return target?.n?.pattern === "@";
+        });
+      }
       return view;
     },
     selection() {
@@ -1274,7 +1408,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     exportCsv(sheetId, options) {
       return workbookToCsv(
-        snapshot() as unknown as IWorkbookData,
+        withSpilled(snapshot() as unknown as IWorkbookData, spilled()),
         sheetId ?? workbook.getActiveSheet().getSheetId(),
         options,
       );
@@ -1319,7 +1453,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       const data = snapshot() as unknown as IWorkbookData;
       // `readXlsx` limits each file; the merged workbook must stay within the same limits,
       // or "Download as Excel" would write a file that can't be imported again.
-      const sources = incoming.sheetOrder.flatMap((id) => incoming.sheets[id] ?? []);
+      const sources = incoming.sheetOrder.flatMap((id) => {
+        const sheet = incoming.sheets[id];
+        return sheet ? [{ ...sheet, id }] : [];
+      });
       if (data.sheetOrder.length + sources.length > LIMITS.sheets)
         return { status: "blocked", reason: "too-many-sheets" };
       const cellCount = (sheets: Iterable<Partial<IWorksheetData>>) => {
@@ -1343,7 +1480,11 @@ export const mountUniver: MountEngine = async (container, options) => {
         for (let n = 2; names.has(name.toLowerCase()); n++) name = `${base} (${n})`;
         names.add(name.toLowerCase());
         if (sheet.name && name !== sheet.name) renames.set(sheet.name.toLowerCase(), name);
-        return { id, name, sheet };
+        return { id, name, sheet, from: sheet.id };
+      });
+      const { formula, leftOut } = combineExtras(data, incoming, {
+        ids: new Map(placed.map(({ id, from }) => [from, id])),
+        renames,
       });
       for (const { id, name, sheet } of placed) {
         // Shared-formula ids are only unique within the imported file.
@@ -1353,7 +1494,7 @@ export const mountUniver: MountEngine = async (container, options) => {
           for (const [c, original] of Object.entries(row as Record<number, ICellData>)) {
             let cell = original.si ? { ...original, si: `${id}-${original.si}` } : original;
             if (typeof cell.f === "string") {
-              const f = renameSheetReferences(cell.f, renames);
+              const f = formula(cell.f);
               if (f !== cell.f) cell = { ...cell, f };
             }
             cells[Number(c)] = cell;
@@ -1371,15 +1512,15 @@ export const mountUniver: MountEngine = async (container, options) => {
         };
         added.push(id);
       }
-      const first = added[0];
-      if (first === undefined) return { status: "imported", sheets: 0 };
+      const first = added.find((id) => data.sheets[id]?.hidden !== 1) ?? added[0];
+      if (first === undefined) return { status: "imported", sheets: 0, leftOut };
       // Like CSV import, this replaces canvas state and keeps the structural log.
       load(data as unknown as Snapshot, false);
       for (const id of added) collaboration?.importSheet(data as unknown as Snapshot, id);
       workbook.setActiveSheet(first);
       editedSinceLoad = true;
       notify();
-      return { status: "imported", sheets: added.length };
+      return { status: "imported", sheets: added.length, leftOut };
     },
     setDark(dark) {
       univerAPI.toggleDarkMode(dark);
@@ -1399,6 +1540,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     dispose() {
       disposed = true;
       stopDateOrder();
+      stopPastedDates?.();
       view?.dispose();
       collaboration?.dispose();
       ++generation;

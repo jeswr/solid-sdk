@@ -24,7 +24,7 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(sheetsFormula.UniverSheetsFormulaPlugin);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
-  return { core, sheets, formula, create };
+  return { core, sheets, formula, sheetsFormula, create };
 });
 vi.mock("@univerjs/core", () => headless.core);
 vi.mock("@univerjs/sheets", () => headless.sheets);
@@ -40,6 +40,10 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: (config: object) => config,
   ILayoutService: "layout",
   BaseFunction: headless.formula.BaseFunction,
+  FormulaDataModel: headless.formula.FormulaDataModel,
+  NumberValueObject: headless.formula.NumberValueObject,
+  functionDate: headless.formula.functionDate,
+  IDescriptionService: headless.formula.IDescriptionService,
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
@@ -160,6 +164,7 @@ it("shows the address an IMAGE formula names and loads nothing", async () => {
   expect(engine.importSheets?.(book({ 0: { 0: { f: `=IMAGE("${WEB}?file")` } } }))).toEqual({
     status: "imported",
     sheets: 1,
+    leftOut: [],
   });
   await vi.waitFor(() => {
     const saved = engine.snapshot() as unknown as IWorkbookData;

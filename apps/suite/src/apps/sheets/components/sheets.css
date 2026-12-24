@@ -14,6 +14,11 @@
 .sht-state h2 {
   color: var(--foreground);
 }
+.sht-source {
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+}
 .sht-sidebar {
   display: flex;
   flex-direction: column;
@@ -318,6 +323,7 @@
   place-content: center;
   /* The cells stay readable; the words appear only if this takes a moment. */
   background: color-mix(in srgb, var(--surface) 60%, transparent);
+  touch-action: none;
   animation: sht-preparing 200ms 400ms both;
 }
 @keyframes sht-preparing {
@@ -658,6 +664,16 @@
   /* In the drawing's own units: a panel shows it at about two thirds. */
   font-size: 17px;
 }
+.sht-chart-tip {
+  pointer-events: none;
+}
+.sht-chart-tip rect {
+  fill: var(--foreground);
+}
+.sht-chart-svg .sht-chart-tip text {
+  fill: var(--surface);
+  font-size: 15px;
+}
 .sht-chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -696,6 +712,12 @@
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--foreground);
+}
+.sht-chart-sketch {
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 .sht-chart-buttons,
 .sht-chart-checkbox {

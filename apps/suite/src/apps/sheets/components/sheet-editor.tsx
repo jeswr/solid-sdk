@@ -53,8 +53,9 @@ import {
   WorkbookLinkError,
   WorkbookNotFoundError,
 } from "../lib/contract";
-import { fileDelimiter, importTitle } from "../lib/csv/import";
+import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
+import { easeLists } from "../lib/engine/lists";
 import { nameButtons } from "../lib/engine/names";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
@@ -63,6 +64,8 @@ import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
+import { tellLeftOut } from "./left-out";
+import { Preparing } from "./preparing";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
@@ -182,7 +185,13 @@ function Grid({
   onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  useEffect(() => (host.current ? nameButtons(host.current).dispose : undefined), []);
+  useEffect(() => {
+    if (!host.current) return;
+    const eased = [nameButtons(host.current), easeLists(host.current)];
+    return () => {
+      for (const each of eased) each.dispose();
+    };
+  }, []);
   const service = useWorkbookService();
   const latestSnapshot = useRef({ snapshot, revision });
   latestSnapshot.current = { snapshot, revision };
@@ -415,11 +424,7 @@ function Grid({
         </div>
       )}
       {/* Without this, words typed now were thrown away, under an alert about protected ranges. */}
-      {ready && preparing && (
-        <div className="sht-grid-preparing" role="status">
-          Getting this spreadsheet ready to edit…
-        </div>
-      )}
+      {ready && preparing && <Preparing scroll={(by) => engineRef.current?.view?.().wheel(by)} />}
       <div className="sht-univer" ref={host} data-testid="univer-container" />
     </section>
   );
@@ -648,7 +653,7 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const { writeXlsx } = await import("../lib/xlsx");
-      const data = writeXlsx(engine.current.snapshot());
+      const data = writeXlsx(engine.current.forFile?.() ?? engine.current.snapshot());
       saveFile(
         `${title}.xlsx`,
         [new Uint8Array(data)],
@@ -663,13 +668,15 @@ export function SheetEditor({ container }: { container: string }) {
       if (file.size > LIMITS.compressedBytes)
         throw new XlsxImportError("Excel files must be 50 MiB or smaller");
       const { readXlsx } = await import("../lib/xlsx");
-      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title });
+      const leftOut: string[] = [];
+      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title, leftOut });
       const result = engine.current?.importSheets?.(book);
-      if (result?.status === "imported")
+      if (result?.status === "imported") {
         toast.success(
           result.sheets === 1 ? "Imported 1 sheet" : `Imported ${result.sheets} sheets`,
         );
-      else
+        tellLeftOut([...leftOut, ...(result.leftOut ?? [])]);
+      } else
         toast.error(
           result?.reason === "read-only"
             ? "You need Write access to import an Excel file."
@@ -693,7 +700,7 @@ export function SheetEditor({ container }: { container: string }) {
   const importCsv = async (file: File) => {
     try {
       const delimiter = fileDelimiter(file.name, file.type);
-      const result = engine.current?.importCsv(await file.text(), {
+      const result = engine.current?.importCsv(await readDelimitedText(file), {
         mode,
         name: importTitle(file.name),
         ...(delimiter ? { delimiter } : {}),
@@ -893,6 +900,7 @@ export function SheetEditor({ container }: { container: string }) {
             view={view}
             insert={insert}
             compact={narrow}
+            history={phone}
             fileDisabled={!state.workbook || busy}
             fileTrigger={fileTrigger}
           />

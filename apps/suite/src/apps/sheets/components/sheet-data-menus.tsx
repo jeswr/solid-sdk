@@ -16,11 +16,12 @@ import {
   DropdownMenuTrigger,
   IconButton,
 } from "@jeswr/suite-ui";
-import { ArrowLeft, ChevronRight, Menu as MenuIcon } from "lucide-react";
+import { ArrowLeft, ChevronRight, Menu as MenuIcon, Redo2, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { type ReactElement, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import type { SheetEngine, SortChoice, SortScope } from "../lib/contract";
 import { NUMBER_FORMATS, type NumberFormat, type SheetAction } from "../lib/engine/commands";
+import { Summarise } from "./summarise";
 
 /** One entry of a menu; `null` draws a line between groups. */
 export type MenuEntry = {
@@ -35,6 +36,10 @@ export type MenuEntry = {
   /** Moves the keyboard somewhere itself, so it runs once the menu has closed. */
   after?: boolean;
 } | null;
+
+/** Whether a key was pressed in the cells or the engine's own controls. */
+const inCells = ({ target }: Event) =>
+  target instanceof Element && target.closest(".sht-univer") !== null;
 
 const ZOOMS = [50, 75, 100, 125, 150, 200];
 
@@ -157,6 +162,7 @@ export function DataMenus({
   insert = [],
   view = [],
   compact = false,
+  history = false,
   fileDisabled = false,
   fileTrigger,
 }: {
@@ -170,6 +176,8 @@ export function DataMenus({
   fileDisabled?: boolean;
   /** A phone: one menu holds them all. */
   compact?: boolean;
+  /** Undo and redo as buttons, where there is no toolbar to hold them. */
+  history?: boolean;
   /** Where focus returns after a dialog that File opened. */
   fileTrigger?: Ref<HTMLButtonElement>;
 }) {
@@ -181,6 +189,8 @@ export function DataMenus({
   const [header, setHeader] = useState(true);
   const [filtered, setFiltered] = useState(false);
   const [error, setError] = useState<string>();
+  /** The table to summarise; null when the selection is in none. */
+  const [summary, setSummary] = useState<ReturnType<NonNullable<SheetEngine["table"]>> | null>();
   const choose = (choice: SortChoice | undefined) => {
     if (!choice) return;
     setScope(choice.scope);
@@ -218,13 +228,16 @@ export function DataMenus({
     if (!engine) return;
     const shortcut = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key === ";") {
+        // While a cell is being typed in, the key is the browser's.
+        if (locked || !inCells(event) || !engine.insertToday?.()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (!["h", "f", "k"].includes(event.key.toLowerCase())) return;
       // Find in the grid; preserve browser Find outside the spreadsheet canvas.
-      if (
-        ["f", "k"].includes(event.key.toLowerCase()) &&
-        !(event.target instanceof Element && event.target.closest(".sht-univer"))
-      )
-        return;
+      if (["f", "k"].includes(event.key.toLowerCase()) && !inCells(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key.toLowerCase() === "k") {
@@ -248,6 +261,14 @@ export function DataMenus({
       entries: [
         command("Undo", "undo", "Ctrl+Z"),
         command("Redo", "redo", "Ctrl+Y"),
+        null,
+        command("Cut", "cut", "Ctrl+X"),
+        // Somebody who can only view a spreadsheet can still copy from it.
+        { ...(command("Copy", "copy", "Ctrl+C") as NonNullable<MenuEntry>), disabled: !engine },
+        command("Paste", "paste", "Ctrl+V"),
+        null,
+        command("Delete selected rows", "deleteRows"),
+        command("Delete selected columns", "deleteColumns"),
         null,
         {
           label: "Find and replace",
@@ -295,6 +316,14 @@ export function DataMenus({
         command("Column left", "columnLeft"),
         command("Column right", "columnRight"),
         command("New sheet", "newSheet"),
+        null,
+        {
+          label: "Today's date",
+          run: () => engine?.insertToday?.(),
+          disabled: locked,
+          keys: "Ctrl+;",
+          inGrid: true,
+        },
         null,
         command("Sum", "sum"),
         command("Average", "average"),
@@ -351,6 +380,7 @@ export function DataMenus({
         },
         { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !filtered },
         null,
+        { label: "Summarise…", run: () => setSummary(engine?.table?.() ?? null), disabled: locked },
         command("Data validation…", "dataValidation"),
       ],
     },
@@ -358,6 +388,27 @@ export function DataMenus({
   const shown = menus.filter(({ entries }) => entries.length > 0);
   return (
     <>
+      {history &&
+        (
+          [
+            ["Undo", "undo", Undo2],
+            ["Redo", "redo", Redo2],
+          ] as const
+        ).map(([label, action, Icon]) => (
+          <IconButton
+            key={action}
+            label={label}
+            variant="ghost"
+            disabled={locked}
+            onClick={() => {
+              // Words still being typed are the first thing to take back.
+              engine?.commitEdit?.();
+              void engine?.run?.(action);
+            }}
+          >
+            <Icon className="suite-rtl-mirror" />
+          </IconButton>
+        ))}
       {compact ? (
         <Menu
           align="end"
@@ -392,6 +443,9 @@ export function DataMenus({
             </Menu>
           ))}
         </nav>
+      )}
+      {summary !== undefined && (
+        <Summarise table={summary} engine={engine} onClose={() => setSummary(undefined)} />
       )}
       <Dialog open={sorting} onOpenChange={setSorting}>
         <DialogContent

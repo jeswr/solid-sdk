@@ -30,6 +30,7 @@ import type { CellAnchor } from "./comments/selector";
 import type { NumberFormat, SheetAction } from "./engine/commands";
 import type { Snapshot } from "./model/snapshot";
 import type { StructuralEdit } from "./refs/model";
+import type { SummarySheet, SummarySource } from "./summary";
 
 export type { Snapshot, WorkbookMetadata };
 
@@ -345,6 +346,12 @@ export interface SheetEngine {
   editLink?(): Promise<void>;
   /** What there is to sort around the selection, the best choice first; empty when nothing. */
   sortChoices?(): SortChoice[];
+  /** The table around the selected cell, without its totals; undefined where there is none. */
+  table?(): (SummarySource & { range: string }) | undefined;
+  /** Add a sheet with these cells after the one on screen, and show it. One undo step. */
+  addSheet?(name: string, cells: SummarySheet["cells"]): boolean;
+  /** Put today's date in the selected cell, written the way the reader writes dates. */
+  insertToday?(): boolean;
   /** The engine's own sort menus ask here instead of sorting. */
   onSortRequest?(listener: (request: SortRequest) => void): () => void;
   /** Sorts whole rows of the chosen cells. Totals at the bottom stay there. One undo step. */
@@ -390,6 +397,8 @@ export interface SheetEngine {
   setCharts?(charts: import("./model/snapshot").JsonValue): void;
   /** The live workbook with its charts: read it at once, and never keep or change it. */
   peek?(): Snapshot;
+  /** A copy for a file, with the results that formulas wrote beside their own cells. Never save it. */
+  forFile?(): Snapshot;
   /** For drawing over the cells. */
   view?(): GridView;
   /** Current rectangular selection, local to the active sheet. */
@@ -426,14 +435,18 @@ export interface SheetEngine {
   /**
    * Appends every sheet of a parsed workbook (e.g. `readXlsx` output) as new sheets with
    * unique names and activates the first. Like CSV import, it has no native undo step.
-   * Formulas that refer to a renamed imported sheet are rewritten to its new name. The
+   * Formulas that refer to a renamed imported sheet or name are rewritten to its new name; the
+   * file's names, rules, filters and charts come with it (`xlsx/combine.ts`). The
    * merged workbook must stay within the Excel import limits (`xlsx/common.ts` `LIMITS`),
    * so a downloaded copy can be imported again.
    */
-  importSheets?(
-    workbook: Snapshot,
-  ):
-    | { status: "imported"; sheets: number }
+  importSheets?(workbook: Snapshot):
+    | {
+        status: "imported";
+        sheets: number;
+        /** What there was no room for, in words for the person. */
+        leftOut?: string[];
+      }
     | Extract<CsvImportResult, { status: "blocked" }>
     | { status: "blocked"; reason: "too-many-sheets" | "too-many-cells" };
   setDark(dark: boolean): void;

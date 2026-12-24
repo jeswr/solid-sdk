@@ -1,5 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
-import { BaseFunction, type BaseValueObject } from "@univerjs/preset-sheets-core";
+import {
+  BaseFunction,
+  type BaseValueObject,
+  functionDate,
+  NumberValueObject,
+} from "@univerjs/preset-sheets-core";
+import { dayNumber } from "./date-order";
 
 /**
  * The engine's own IMAGE loads its address from the web as soon as the cell is calculated, in
@@ -15,5 +21,23 @@ class PictureAddress extends BaseFunction {
   }
 }
 
+const EngineDateValue = functionDate.find(([, name]) => name === "DATEVALUE")?.[0] as unknown as {
+  new (
+    name: string,
+  ): Omit<BaseFunction, "calculate"> & { calculate(text: BaseValueObject): BaseValueObject };
+};
+
+/** The engine's own reads the month first everywhere, unlike a date typed into a cell. */
+class DateValue extends EngineDateValue {
+  override calculate(text: BaseValueObject): BaseValueObject {
+    if (text.isArray()) return text.mapValue((item) => this.calculate(item));
+    const day = text.isString() ? dayNumber(String(text.getValue())) : undefined;
+    return day === undefined ? super.calculate(text) : NumberValueObject.create(day);
+  }
+}
+
 /** Functions of ours that take the place of the engine's. */
-export const SHEET_FUNCTIONS: [typeof PictureAddress, string][] = [[PictureAddress, "IMAGE"]];
+export const SHEET_FUNCTIONS: [typeof PictureAddress, string][] = [
+  [PictureAddress, "IMAGE"],
+  [DateValue as unknown as typeof PictureAddress, "DATEVALUE"],
+];
