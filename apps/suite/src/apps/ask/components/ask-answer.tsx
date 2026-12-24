@@ -221,8 +221,8 @@ export function AskAnswer({
             {option}
           </Button>
         ))}
-        {/* A plain link: a prefetch would send the question to the server before it is chosen. */}
-        <a className="ask-agent" href={`/agent/chat?q=${encodeURIComponent(question)}`}>
+        {/* After the #, so that the question is in the page's address and never in a request. */}
+        <a className="ask-agent" href={`/agent/chat#q=${encodeURIComponent(question)}`}>
           <Bot size={16} aria-hidden="true" />
           Ask your agent instead
         </a>
