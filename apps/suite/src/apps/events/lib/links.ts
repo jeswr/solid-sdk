@@ -50,20 +50,40 @@ export function guestPage(url: string, origin: string): string {
   page.searchParams.set("event", url);
   return page.href;
 }
+const query = (fields: Record<string, string>) =>
+  Object.entries(fields)
+    .filter(([, value]) => value)
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join("&");
+/** Several people aren't shown each other's addresses. */
+const addressed = (to: readonly string[], subject: string, lines: (string | undefined | false)[]) =>
+  `mailto:${to.length === 1 ? encodeURIComponent(to[0] as string) : ""}?${query({
+    bcc: to.length > 1 ? to.join(",") : "",
+    subject,
+    body: lines.filter(Boolean).join("\n\n"),
+  })}`;
 /** A draft for the person's own mail program. Nothing is sent until they send it there. */
-export function invitationEmail(event: Invitation, link: string): string {
+export function invitationEmail(
+  event: Invitation,
+  link: string,
+  to: readonly string[] = [],
+): string {
   const place = [event.location, event.address].filter(Boolean).join(", ");
-  const body = [
+  return addressed(to, `Invitation: ${event.name}`, [
     `You're invited to ${event.name}.`,
     `When: ${period(event)}`,
     place && `Where: ${place}`,
     event.visibility === "link"
       ? `See the details and reply here, no account needed:\n${link}`
       : `See the details and reply here. Sign in with the account I invited:\n${link}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  return `mailto:?subject=${encodeURIComponent(`Invitation: ${event.name}`)}&body=${encodeURIComponent(body)}`;
+  ]);
+}
+/** The same, to say that an event is off. */
+export function cancellationEmail(event: Invitation, to: readonly string[] = []): string {
+  return addressed(to, `Cancelled: ${event.name}`, [
+    `${event.name} is cancelled.`,
+    `It was planned for: ${period(event)}`,
+  ]);
 }
 /** A file name for an event's calendar file, on any system. */
 export function calendarFileName(name: string): string {

@@ -11,6 +11,7 @@ import {
   DialogTitle,
   Input,
   Label,
+  type PersonWithoutAccount,
   type SharingPerson,
   Textarea,
   toast,
@@ -19,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { nameList } from "../lib/format";
 import {
   type DateFields,
   dateFields,
@@ -28,9 +30,12 @@ import {
   moveStart,
   readDate,
 } from "../lib/forms";
+import { guestPage, invitationEmail } from "../lib/links";
 import { explain, type GuestListChanges } from "../state/controller";
 import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
+import { InviteInstead } from "./invite-instead";
+import { openEmail } from "./send-invitations";
 
 /** Who to invite and take off along with the details. */
 export interface GuestChanges extends GuestListChanges {
@@ -123,6 +128,10 @@ export function EventForm({
   const unknown = !!existing && !known;
   const [people, setPeople] = useState(() => asPeople(invited));
   const [send, setSend] = useState(true);
+  /** People without an account, to email the invitation to once anyone with its link can open it. */
+  const [toEmail, setToEmail] = useState<PersonWithoutAccount[]>([]);
+  // Guests that were chosen before stay in sight, and on the list.
+  const [linkGuests, setLinkGuests] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
   const [dirty, setDirty] = useState(false);
@@ -160,7 +169,23 @@ export function EventForm({
     const release = warnBeforeLeaving();
     try {
       const saved = await onSave(data, guests, () => open.current);
+      const emails = toEmail.flatMap((person) => person.emails?.slice(0, 1) ?? []);
+      const offer =
+        !!toEmail.length && saved?.publication === "published" && saved.visibility === "link";
+      if (offer)
+        toast.success(`'${saved.name}' is published`, {
+          description: `${nameList(toEmail.map((person) => person.displayName))} can open it with the link.`,
+          duration: 30_000,
+          action: {
+            label: "Email invitation",
+            onClick: () =>
+              openEmail(
+                invitationEmail(saved, guestPage(saved.url, window.location.origin), emails),
+              ),
+          },
+        });
       if (open.current) onClose();
+      else if (offer) return;
       else if (saved)
         toast.success(
           `'${saved.name}' is ${draft && saved.publication === "published" ? "published" : "saved"}`,
@@ -191,7 +216,9 @@ export function EventForm({
     form.set("rsvpDeadline", replyBy?.toISOString() ?? "");
     form.set("publication", existing && !draft ? existing.publication : publication.current);
     const data = invitationForm(form, session.webId, existing);
-    const chosen = inviteesFrom(data.visibility === "invitees" || existing ? people : []);
+    const chosen = inviteesFrom(
+      data.visibility === "invitees" || existing || linkGuests ? people : [],
+    );
     const publishing = draft && data.publication === "published";
     if (publishing && data.visibility === "invitees" && !unknown && !chosen.length)
       throw new Error("Add at least one guest, or let anyone with the link open it.");
@@ -378,7 +405,7 @@ export function EventForm({
                   Your guest list couldn't be loaded, so you can't change it here just now.
                 </p>
               )}
-              {visibility === "invitees" && !unknown && (
+              {(visibility === "invitees" || (!existing && linkGuests)) && !unknown && (
                 <>
                   <GuestPicker
                     session={session}
@@ -387,13 +414,51 @@ export function EventForm({
                       touch();
                       setPeople(next);
                     }}
+                    label={visibility === "link" ? "Guests (optional)" : "Guests"}
+                    instead={(person) =>
+                      existing ? (
+                        <InviteInstead person={person} event={existing} />
+                      ) : visibility === "invitees" || !toEmail.includes(person) ? (
+                        <>
+                          <p>With a link they can open this event and reply without one.</p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              touch();
+                              setVisibility("link");
+                              setLinkGuests(true);
+                              setToEmail((before) => [
+                                ...before.filter((one) => one !== person),
+                                person,
+                              ]);
+                            }}
+                          >
+                            {visibility === "link"
+                              ? "Email them the link"
+                              : "Let anyone with the link open it"}
+                          </Button>
+                        </>
+                      ) : null
+                    }
                   />
                   {existing && !draft && (
                     <p className="ev-muted">
                       Anyone you remove here loses access when you save. Their replies are kept.
                     </p>
                   )}
-                  {!existing && (
+                  {visibility === "link" && toEmail.length > 0 && (
+                    <p className="ev-muted" role="status">
+                      Once it's published, you can email the invitation to{" "}
+                      {nameList(
+                        toEmail.map((person) => person.displayName),
+                        Number.POSITIVE_INFINITY,
+                      )}
+                      .
+                    </p>
+                  )}
+                  {!existing && visibility === "invitees" && (
                     <Label className="ev-check">
                       <input
                         type="checkbox"
@@ -403,16 +468,18 @@ export function EventForm({
                       Guests can see who else is coming
                     </Label>
                   )}
-                  <Label className="ev-check">
-                    <input
-                      type="checkbox"
-                      checked={send}
-                      onChange={(change) => setSend(change.target.checked)}
-                    />
-                    {draft
-                      ? "Send it to their Solid inbox when I publish"
-                      : "Send it to new guests' Solid inbox"}
-                  </Label>
+                  {(visibility === "invitees" || people.length > 0) && (
+                    <Label className="ev-check">
+                      <input
+                        type="checkbox"
+                        checked={send}
+                        onChange={(change) => setSend(change.target.checked)}
+                      />
+                      {draft
+                        ? "Send it to their Solid inbox when I publish"
+                        : "Send it to new guests' Solid inbox"}
+                    </Label>
+                  )}
                 </>
               )}
             </fieldset>

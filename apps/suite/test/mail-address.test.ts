@@ -417,12 +417,24 @@ describe("recipient autocomplete", () => {
     expect(rankRecipients("noa va", contacts, recent)[0]?.name).toBe("Noa Vale");
   });
 
+  it("finds somebody by surname, or by any part of the address before the @", () => {
+    const contacts = [
+      { email: "bob.meadow@example.org", name: "Bob Meadow" },
+      { email: "k@example.org", name: "Kit O'Hara-Mead" },
+      { email: "someadie@mead.example", name: "Somead" },
+    ];
+    const found = (query: string) => rankRecipients(query, contacts, []).map(({ name }) => name);
+    expect(found("mead")).toEqual(["Bob Meadow", "Kit O'Hara-Mead"]);
+    expect(found("meadow@")).toEqual(["Bob Meadow"]);
+    expect(found("hara")).toEqual(["Kit O'Hara-Mead"]);
+  });
+
   it("filters by full name/address prefix, with Unicode/ASCII IDN forms and NFC/case folding", () => {
     const contacts = [{ email: "mira@bücher.example.org", name: "Élo Lane" }];
     for (const prefix of [" MIRA@BÜ ", "mira@xn--", "E\u0301LO", "élo l"]) {
       expect(rankRecipients(prefix, contacts, [])).toHaveLength(1);
     }
-    for (const prefix of ["lane", "bücher", "ira", "elo", "missing"]) {
+    for (const prefix of ["bücher", "example", "ira", "ane", "elo", "missing"]) {
       expect(rankRecipients(prefix, contacts, [])).toEqual([]);
     }
     expect(rankRecipients("", [], [])).toEqual([]);

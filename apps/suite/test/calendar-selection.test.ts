@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
-import { deleteEvent } from "../src/apps/calendar/state/deletion";
+import { deletedText, deleteEvent } from "../src/apps/calendar/state/deletion";
 import { newEventHref, occurrenceSource } from "../src/apps/calendar/state/editing";
 import {
   entrySource,
@@ -226,4 +226,12 @@ describe("deleting and undoing", () => {
     await undo();
     expect((await io.loadEvent(url))?.data.recurrence?.exceptDate ?? []).toEqual([]);
   });
+});
+
+it("says what was deleted the way every app does", () => {
+  const start = new Date("2026-12-24T09:00:00Z");
+  const weekly: CalendarEvent = { name: "Stand-up", start, recurrence: { frequency: "WEEKLY" } };
+  expect(deletedText({ name: "Dentist", start }, "all")).toBe("Deleted 'Dentist'");
+  expect(deletedText(weekly, "this")).toBe("Deleted 'Stand-up'");
+  expect(deletedText(weekly, "following")).toBe("Deleted 'Stand-up' and its repeats");
 });

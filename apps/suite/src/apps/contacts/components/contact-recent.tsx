@@ -3,10 +3,11 @@
 import { Mail, MessageCircle } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
+import { dateLocale, formatDateTime } from "@/lib/dates";
 import { useRecentActivity } from "../state/use-recent";
 
 /** Today's time, this year's day, or the full date. */
-export function shortDate(date: Date, now = new Date(), locale?: string): string {
+export function shortDate(date: Date, now = new Date(), locale = dateLocale()): string {
   const options: Intl.DateTimeFormatOptions =
     date.toDateString() === now.toDateString()
       ? { hour: "numeric", minute: "2-digit" }
@@ -19,7 +20,7 @@ export function shortDate(date: Date, now = new Date(), locale?: string): string
 function When({ date }: { date: Date | undefined }) {
   if (!date || Number.isNaN(date.getTime())) return null;
   return (
-    <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+    <time dateTime={date.toISOString()} title={formatDateTime(date)}>
       {shortDate(date)}
     </time>
   );

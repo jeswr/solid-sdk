@@ -14,7 +14,7 @@ import {
 } from "@jeswr/suite-ui";
 import { MessageSquare, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
@@ -224,6 +224,12 @@ function Chrome({ children }: { children: ReactNode }) {
   return (
     <AppFrame
       app="chat"
+      search={{
+        placeholder: "Search messages",
+        action: "/chat/search",
+        scopeLabel: "in Chat",
+        query: useSearchParams().get("q") ?? "",
+      }}
       context={!inShell && <span className="chat-app-title">Chat</span>}
       sidebar={<ConversationsNav />}
       details={shown && details ? <Details url={shown} /> : undefined}

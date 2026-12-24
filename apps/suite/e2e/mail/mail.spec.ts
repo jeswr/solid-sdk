@@ -103,6 +103,16 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   ).toHaveAttribute("href", "/mail/compose");
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await closeWithEscape(page, page.getByRole("dialog", { name: "Mail navigation", exact: true }));
+  // The sender, the date and the gap between them open the conversation, not only its subject.
+  for (const part of [".mail-row-people", "time"]) {
+    const list = page.url();
+    await rows.first().locator(part).click();
+    await expect(
+      page.getByRole("heading", { name: "Saturday at the garden", exact: true }),
+    ).toBeVisible();
+    await page.goto(list);
+    await expect(rows).toHaveCount(11);
+  }
   const iri = await rows.first().getAttribute("data-thread");
   await rows.first().focus();
   await expect(rows.first()).toBeFocused();

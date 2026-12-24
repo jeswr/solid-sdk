@@ -22,7 +22,6 @@ import { ChatFailure, PersonName, RoomName } from "./chat-app";
 import { Invitations } from "./invitations";
 import { ReopenRooms, roomHost } from "./remote-room";
 import { BlockedPeopleEntry, useHiddenRoom } from "./safety";
-import { ChatSearchField } from "./search-field";
 
 /** The newest thing said in a room, whether or not the pod has it yet. */
 interface Latest {
@@ -231,7 +230,6 @@ function Conversations({ page }: { page: boolean }) {
           New conversation
         </Link>
       </Button>
-      <ChatSearchField main={page} />
       <Invitations />
       {renderAsync({
         loading: !rooms.data && rooms.status === "loading" && (

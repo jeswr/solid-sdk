@@ -329,6 +329,7 @@ test("Mail keeps a draft as it is typed, and files it once the email app has sen
 
 test("Chat keeps a room and its messages", async ({ page }) => {
   await page.goto("/chat/new");
+  await page.getByRole("button", { name: /^Make it a room/ }).click();
   await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Allotment");
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   const composer = page.getByRole("textbox", { name: /^Message/ });
@@ -340,6 +341,7 @@ test("Chat keeps a room and its messages", async ({ page }) => {
   await expect(main(page).getByText("Gate code changed").first()).toBeVisible();
   // A second room may have the same name, and starts empty.
   await page.goto("/chat/new");
+  await page.getByRole("button", { name: /^Make it a room/ }).click();
   await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Allotment");
   await page.getByRole("button", { name: "Create room", exact: true }).click();
   await expect(composer).toBeVisible();

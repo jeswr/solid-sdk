@@ -27,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { dateLocale, formatTime } from "@/lib/dates";
 import type { Message, Room } from "../lib/client";
 import { messagePlainText, personLabel } from "../lib/text";
 import {
@@ -52,9 +53,6 @@ type TimelineMessage = Message & {
   stale?: true | undefined;
   queueId?: string | undefined;
 };
-function formatTime(at: string) {
-  return new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
 function dayLabel(day: string) {
   const now = new Date();
   const key = (date: Date) =>
@@ -63,7 +61,7 @@ function dayLabel(day: string) {
   now.setDate(now.getDate() - 1);
   return day === key(now)
     ? "Yesterday"
-    : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: "long" });
+    : new Date(`${day}T12:00:00`).toLocaleDateString(dateLocale(), { dateStyle: "long" });
 }
 /** The article of a message, wherever a refresh has put it. */
 const messageElement = (id: string) =>

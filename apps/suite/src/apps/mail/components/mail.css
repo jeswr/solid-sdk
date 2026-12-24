@@ -122,6 +122,7 @@
   margin-inline: var(--space-1);
 }
 .mail-row {
+  position: relative;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
@@ -156,6 +157,16 @@
 .mail-row-copy {
   color: var(--foreground);
   text-decoration: none;
+}
+/* The whole row opens the conversation; its checkbox and star stay above the link. */
+.mail-row-copy::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.mail-row :is(.mail-row-check, .mail-row-star) {
+  position: relative;
+  z-index: 1;
 }
 .mail-row-snippet {
   color: var(--foreground-muted);

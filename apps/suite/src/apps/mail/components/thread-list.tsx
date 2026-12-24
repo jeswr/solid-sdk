@@ -7,6 +7,7 @@ import { MailCheck, MailOpen, Paperclip, RefreshCw, Star } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { dateLocale, formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
 import type { Place } from "../lib/model";
@@ -16,7 +17,7 @@ import { ConfirmDelete, ConfirmDeleteForever, FilingButtons, LabelMenu } from ".
 
 function dateLabel(date: Date) {
   const now = new Date();
-  const locale = typeof document === "undefined" ? "en" : document.documentElement.lang || "en";
+  const locale = dateLocale();
   if (date.toDateString() === now.toDateString())
     return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date);
   if (date.getFullYear() === now.getFullYear())
@@ -369,7 +370,7 @@ export function ThreadList({
                 </Link>
               </td>
               <td className="mail-row-meta">
-                <time dateTime={row.latest.toISOString()} title={row.latest.toLocaleString()}>
+                <time dateTime={row.latest.toISOString()} title={formatDateTime(row.latest)}>
                   {dateLabel(row.latest)}
                 </time>
                 {row.hasAttachment && <Paperclip size={16} aria-label="Has attachment" />}

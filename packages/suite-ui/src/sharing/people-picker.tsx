@@ -7,7 +7,15 @@ import { useT } from "@jeswr/suite-i18n/react";
 
 import { X } from "lucide-react";
 import { Avatar } from "radix-ui";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { placeSuggestions } from "./place-suggestions.js";
 import { Button } from "./primitives.js";
 import { hasSharingContent, type SharingState, SharingStatus } from "./state.js";
@@ -15,6 +23,11 @@ import { hasSharingContent, type SharingState, SharingStatus } from "./state.js"
 export interface SharingPerson {
   webId: string;
   displayName?: string;
+  emails?: readonly string[];
+}
+/** Somebody in the address book who has no account, so nothing can be shared with them. */
+export interface PersonWithoutAccount {
+  displayName: string;
   emails?: readonly string[];
 }
 export interface SharingProfile {
@@ -45,7 +58,14 @@ export function validatePersonEntry(
   return result.valid ? result : { valid: false, message: en.sharing[result.code] };
 }
 
-type EntryError = "enter" | "invalid" | "noEmail" | "chooseContact" | "duplicate";
+type EntryError =
+  | "enter"
+  | "invalid"
+  | "noEmail"
+  | "noContact"
+  | "choosePerson"
+  | "chooseContact"
+  | "duplicate";
 function validateEntry(
   entry: string,
   contacts: readonly SharingPerson[],
@@ -69,8 +89,13 @@ function validateEntry(
       return { valid: false, code: "chooseContact" };
     return found[0] ? { valid: true, person: found[0] } : { valid: false, code: "noEmail" };
   }
-  return { valid: false, code: "invalid" };
+  // Something typed like an address is a mistake in one; anything else is a name.
+  return { valid: false, code: /[:/@]/.test(value) ? "invalid" : "noContact" };
 }
+
+/** Whether what was typed finds somebody by the start of one of their emails. */
+const byEmail = (emails: readonly string[] | undefined, sought: string) =>
+  !!emails?.some((email) => email.toLowerCase().startsWith(sought));
 
 function personName(person: SharingPerson, profile: SharingProfile | undefined) {
   return profile?.displayName || person.displayName || new URL(person.webId).hostname;
@@ -138,7 +163,15 @@ export interface PeoplePickerProps {
   placeholder?: string;
   /** Replaces the hint under the field, e.g. when it also finds groups. */
   help?: string;
-  contacts: { people: readonly SharingPerson[]; state: SharingState; onRetry?: () => void };
+  contacts: {
+    people: readonly SharingPerson[];
+    /** Contacts without an account: found by name or email, with the reason they can't be added. */
+    withoutAccount?: readonly PersonWithoutAccount[];
+    state: SharingState;
+    onRetry?: () => void;
+  };
+  /** What the person can do instead, shown once they choose somebody without an account. */
+  instead?: (person: PersonWithoutAccount) => ReactNode;
   value: readonly SharingPerson[];
   onChange: (people: SharingPerson[]) => void;
   query: string;
@@ -153,6 +186,7 @@ export function PeoplePicker({
   placeholder,
   help,
   contacts,
+  instead,
   value,
   onChange,
   query,
@@ -164,8 +198,9 @@ export function PeoplePicker({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [activeWebId, setActiveWebId] = useState<string | null>(null);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const [error, setError] = useState<EntryError>();
+  const [chosen, setChosen] = useState<PersonWithoutAccount>();
   const [announcement, setAnnouncement] = useState<{
     key: "sharing.added" | "sharing.removed";
     name: string;
@@ -189,14 +224,31 @@ export function PeoplePicker({
     (person) =>
       `${personName(person, profiles[person.webId])} ${person.displayName ?? ""} ${person.webId}`
         .toLowerCase()
-        .includes(sought) || person.emails?.some((email) => email.toLowerCase().startsWith(sought)),
+        .includes(sought) || byEmail(person.emails, sought),
   );
-  const active = results.findIndex((person) => person.webId === activeWebId);
-  const activePerson = results[active];
+  // Only once something is typed: without it the list is of people who can be added.
+  const unable =
+    sought && hasSharingContent(contacts.state)
+      ? (contacts.withoutAccount ?? []).filter(
+          ({ displayName, emails }) =>
+            displayName.toLowerCase().includes(sought) || byEmail(emails, sought),
+        )
+      : [];
+  const options = [
+    ...results.map((person) => ({ key: person.webId, person, without: undefined })),
+    ...unable.map((without, index) => ({
+      // Two contacts can have the same name, and neither has an address of its own here.
+      key: `${index} ${without.displayName}`,
+      person: undefined,
+      without,
+    })),
+  ];
+  const active = options.findIndex(({ key }) => key === activeKey);
+  const activeOption = options[active];
   // The unfiltered picker can open a dismissible prompt for entering an ID. Filter
   // misses and contact load states are inline feedback, not an open suggestion list.
-  const prompt = !query && !results.length && contacts.state.kind === "ready";
-  const expanded = open && !offline && (results.length > 0 || prompt);
+  const prompt = !query && !options.length && contacts.state.kind === "ready";
+  const expanded = open && !offline && (options.length > 0 || prompt);
   // The list floats in the browser's top layer: over what follows, unclipped by a scrolling dialog,
   // yet still inside that dialog in the document, so its modal focus and hiding rules include it.
   useLayoutEffect(() => {
@@ -234,7 +286,7 @@ export function PeoplePicker({
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      setActiveWebId(null);
+      setActiveKey(null);
     }
     ownerWindow.addEventListener("keydown", dismissSuggestions, true);
     return () => ownerWindow.removeEventListener("keydown", dismissSuggestions, true);
@@ -249,19 +301,33 @@ export function PeoplePicker({
     onChange([...value, person]);
     onQueryChange("");
     setOpen(false);
-    setActiveWebId(null);
+    setActiveKey(null);
     setError(undefined);
+    setChosen(undefined);
     setAnnouncement({ key: "sharing.added", name: person.displayName || person.webId });
+  }
+  /** They can't be added, so say why and what can be done instead. */
+  function explain(person: PersonWithoutAccount) {
+    setChosen(person);
+    setOpen(false);
+    setActiveKey(null);
+    setError(undefined);
+  }
+  function choose({ person, without }: (typeof options)[number]) {
+    if (person) add(person);
+    else explain(without);
   }
   function addEntry() {
     const result = validateEntry(query, contacts.people);
-    if (result.valid) add(result.person);
-    else {
-      setError(result.code);
-      if (result.code === "chooseContact") {
-        setOpen(true);
-        inputRef.current?.focus();
-      }
+    if (result.valid) return add(result.person);
+    const only = options.length === 1 ? options[0]?.without : undefined;
+    if (only) return explain(only);
+    const several = result.code === "chooseContact" || options.length > 0;
+    const listed = result.code === "noContact" || result.code === "noEmail";
+    setError(several && listed ? "choosePerson" : result.code);
+    if (several) {
+      setOpen(true);
+      inputRef.current?.focus();
     }
   }
   return (
@@ -315,40 +381,41 @@ export function PeoplePicker({
           aria-autocomplete="list"
           aria-expanded={expanded}
           aria-controls={`${id}-list`}
-          aria-activedescendant={expanded && activePerson ? `${id}-option-${active}` : undefined}
+          aria-activedescendant={expanded && activeOption ? `${id}-option-${active}` : undefined}
           aria-invalid={!!error}
           aria-describedby={`${id}-help${expanded && prompt ? ` ${id}-prompt` : ""}${error ? ` ${id}-error` : ""}`}
           onFocus={() => setOpen(true)}
           onBlur={() => {
             setOpen(false);
-            setActiveWebId(null);
+            setActiveKey(null);
           }}
           onChange={(event) => {
             onQueryChange(event.target.value);
             setOpen(true);
-            setActiveWebId(null);
+            setActiveKey(null);
             setError(undefined);
+            setChosen(undefined);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               setOpen(true);
-              if (!results.length) setActiveWebId(null);
+              if (!options.length) setActiveKey(null);
               else {
                 const next =
                   active < 0
                     ? event.key === "ArrowDown"
                       ? 0
-                      : results.length - 1
-                    : (active + (event.key === "ArrowDown" ? 1 : -1) + results.length) %
-                      results.length;
-                setActiveWebId(results[next]?.webId ?? null);
+                      : options.length - 1
+                    : (active + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
+                      options.length;
+                setActiveKey(options[next]?.key ?? null);
               }
             }
             if (event.key === "Enter") {
               event.preventDefault();
-              if (open && activePerson) add(activePerson);
+              if (open && activeOption) choose(activeOption);
               else addEntry();
             }
           }}
@@ -366,6 +433,12 @@ export function PeoplePicker({
         <p className="su-error" role="alert" id={`${id}-error`}>
           {t(`sharing.${error}`)}
         </p>
+      )}
+      {chosen && (
+        <div className="su-instead" role="status">
+          <p>{t("sharing.noAccountNote", { name: chosen.displayName })}</p>
+          {instead?.(chosen)}
+        </div>
       )}
       <div
         ref={listRef}
@@ -389,20 +462,33 @@ export function PeoplePicker({
             {t("sharing.noMore")}
           </div>
         )}
-        {results.map((person, index) => (
+        {options.map((option, index) => (
           <div
             role="option"
             tabIndex={-1}
             onKeyDown={(event) => {
-              if (event.key === "Enter") add(person);
+              if (event.key === "Enter") choose(option);
             }}
             aria-selected={active === index}
             id={`${id}-option-${index}`}
-            key={person.webId}
+            key={option.key}
             className="su-contact-option"
-            onClick={() => add(person)}
+            data-without-account={option.without ? "" : undefined}
+            onClick={() => choose(option)}
           >
-            <PersonLabel person={person} profile={profiles[person.webId]} />
+            {option.person ? (
+              <PersonLabel person={option.person} profile={profiles[option.person.webId]} />
+            ) : (
+              <>
+                <span className="su-avatar" aria-hidden="true">
+                  {option.without.displayName.slice(0, 1).toUpperCase()}
+                </span>
+                <span className="su-person-label">
+                  <strong>{option.without.displayName}</strong>
+                  <span className="su-muted">{t("sharing.noAccount")}</span>
+                </span>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -413,7 +499,7 @@ export function PeoplePicker({
         onClear={() => onQueryChange("")}
       />
       {/* Hiding instead of removing on blur preserves a host dialog's native Tab focus. */}
-      {query && hasSharingContent(contacts.state) && results.length === 0 && (
+      {query && hasSharingContent(contacts.state) && options.length === 0 && (
         <p role="status" className="su-muted" hidden={!open}>
           {t("navigation.noResults", { filter: query })}
         </p>

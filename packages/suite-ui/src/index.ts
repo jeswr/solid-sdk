@@ -160,6 +160,7 @@ export {
 export {
   PeoplePicker,
   type PeoplePickerProps,
+  type PersonWithoutAccount,
   type SharingPerson,
   type SharingProfile,
   type UseSharingProfile,

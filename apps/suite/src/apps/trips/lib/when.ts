@@ -9,7 +9,7 @@ import {
   type TripDay,
   type TripMoment,
 } from "@jeswr/solid-trips";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale, formatTime } from "@/lib/dates";
 
 const DAY = 86_400_000;
 const noon = (date: string) => new Date(`${date.slice(0, 10)}T12:00:00Z`);
@@ -36,9 +36,11 @@ export function countdown(trip: Pick<Trip, "startDate" | "endDate">, today: stri
   if (trip.startDate === trip.endDate) return "Today";
   return `Day ${1 - away} of ${daysFrom(trip.startDate, trip.endDate) + 1}`;
 }
-/** "09:30", on the clock of wherever it happens. A date alone has no time to show. */
-export function clock(value: string | undefined): string | undefined {
-  return value && !isAllDay(value) ? value.slice(11, 16) : undefined;
+/** "09:30" or "9:30 AM" as chosen in Settings, on the clock of wherever it happens. A date alone has no time to show. */
+export function clock(value: string | undefined, locale = dateLocale()): string | undefined {
+  if (!value || isAllDay(value)) return undefined;
+  // Its own wall time, never converted to another zone.
+  return formatTime(`${value.slice(0, 16)}:00Z`, { timeZone: "UTC", locale });
 }
 /** "2 h 45 min". */
 export function duration(item: Pick<Reservation, "kind" | "start" | "end">): string | undefined {

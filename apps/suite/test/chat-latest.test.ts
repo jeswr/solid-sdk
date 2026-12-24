@@ -120,6 +120,7 @@ it("reads the older single-folder layout and a SolidOS chat, and leaves a very l
 <#m> sioc:content "From SolidOS"; dct:created "2026-07-09T09:00:00Z"^^xsd:dateTime; foaf:maker <${BOB}>.`,
   );
   expect((await client.latestMessage(solid))?.content).toBe("From SolidOS");
+  expect(await client.dayBefore(solid, NOW)).toEqual(new Date("2026-07-09T00:00:00Z"));
   const everyone = Array.from(
     { length: MAX_LATEST_FOLDERS },
     (_, index) => `https://p${index}.example/#me`,
@@ -129,6 +130,24 @@ it("reads the older single-folder layout and a SolidOS chat, and leaves a very l
   const fetch = vi.fn(pod.fetch);
   expect(await loadLatestMessage(fetch, room.url, { reader: ME })).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await client.dayBefore(room.url, NOW)).toBeUndefined();
+});
+
+it("finds the newest day up to a date, over a quiet month, year or none at all", async () => {
+  vi.setSystemTime(new Date("2025-01-01T09:00:00Z"));
+  const room = await client.createRoom({ name: "Quiet", members: [BOB] });
+  const before = async (day: string) =>
+    (await client.dayBefore(room.url, new Date(`${day}T00:00:00Z`)))?.toISOString().slice(0, 10);
+  expect(await client.dayBefore(room.url, NOW)).toBeNull();
+  await client.send(room.url, "First", at("2025-03-31T09:00:00Z"));
+  await bob.send(room.url, "Second", at("2025-11-20T09:00:00Z"));
+  await client.send(room.url, "Third", at("2026-08-03T09:00:00Z"));
+  vi.setSystemTime(NOW);
+  expect(await before("2026-11-20")).toBe("2026-08-03");
+  expect(await before("2026-08-03")).toBe("2026-08-03");
+  expect(await before("2026-08-02")).toBe("2025-11-20");
+  expect(await before("2025-11-19")).toBe("2025-03-31");
+  expect(await client.dayBefore(room.url, new Date("2025-03-30T00:00:00Z"))).toBeNull();
 });
 
 it("matches what a reader sees: chip titles and file names, never the addresses behind them", async () => {

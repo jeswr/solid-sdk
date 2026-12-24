@@ -408,6 +408,8 @@ it("bounds missing-message history loads to four older pages and announces an un
       messages: [],
       next: new Date((options?.before?.getTime() ?? Date.now()) - 7 * 86400000),
     }));
+  // Which days have messages can't be told, so each page is the week before.
+  vi.spyOn(ChatClient.prototype, "dayBefore").mockRejectedValue(new Error("unreadable folder"));
   const view = await mount(
     h(ChatProvider, {
       session: session(pod),
@@ -921,10 +923,6 @@ it("advances read receipts only to the newest rendered message, never to the cur
 it("adds a DM partner with the picker button while preserving input focus until click", async () => {
   const pod = createDemoPod({ root: ROOT });
   await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
-  const tab = [...document.querySelectorAll('[role="tab"]')].find(
-    (node) => node.textContent === "Direct message",
-  ) as HTMLElement;
-  await act(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
   const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
   await act(() => input.focus());
   await fill(input, "https://bob.example.org/profile/card#me");
@@ -940,9 +938,42 @@ it("adds a DM partner with the picker button while preserving input focus until 
   expect(submit.textContent).toBe("Start direct message");
 });
 
+it("makes a room for two or more people, named after them unless a name is given", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const createRoom = vi.spyOn(ChatClient.prototype, "createRoom");
+  await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  expect(document.querySelector("label")?.textContent).toBe("To");
+  expect(document.querySelector('[role="tab"]')).toBeNull();
+  const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
+  const submit = document.querySelector('button[type="submit"]') as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  for (const name of ["bob", "carol"]) {
+    await fill(input, `https://${name}.example.org/profile/card#me`);
+    await click(document.querySelector(".su-picker-input button") as HTMLButtonElement);
+  }
+  expect(document.querySelector(".chat-as-room")).toBeNull();
+  const labels = [...document.querySelectorAll("label")].map((node) => node.textContent);
+  expect(labels).toEqual(["To", "Room name (optional)"]);
+  expect(submit.textContent).toBe("Create room");
+  await click(submit);
+  expect(createRoom).toHaveBeenCalledWith({
+    name: expect.stringMatching(/^.+, bob\.example\.org and carol\.example\.org$/),
+    members: [
+      "https://bob.example.org/profile/card#me",
+      "https://carol.example.org/profile/card#me",
+    ],
+  });
+});
+
 it("opens a room with no invitees immediately instead of showing the invite step", async () => {
   const pod = createDemoPod({ root: ROOT });
   await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  const asRoom = document.querySelector(".chat-as-room") as HTMLButtonElement;
+  expect(asRoom.textContent).toBe("Make it a room, so others can join later");
+  await click(asRoom);
+  const submit = document.querySelector('button[type="submit"]') as HTMLButtonElement;
+  // With nobody else in it, only a name says what it is.
+  expect(submit.disabled).toBe(true);
   const input = document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement;
   await fill(input, "Just me");
   await click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
@@ -1035,6 +1066,7 @@ it.each([
       publicFetch: pod.fetch,
     };
     await mount(h(ChatProvider, { session: solid, children: h(NewRoomPage) }));
+    await click(document.querySelector(".chat-as-room") as HTMLElement);
     await fill(
       document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
       "Invited room",
@@ -1076,6 +1108,7 @@ it("lets room creation and failure notices finish after unmount, and fences late
   const pending = deferred<Awaited<ReturnType<ChatClient["createRoom"]>>>();
   const create = vi.spyOn(ChatClient.prototype, "createRoom").mockReturnValue(pending.promise);
   const view = await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  await click(document.querySelector(".chat-as-room") as HTMLElement);
   await fill(
     document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
     "Late room",
@@ -1170,6 +1203,7 @@ it.each([
       h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }),
     ),
   );
+  await click(document.querySelector(".chat-as-room") as HTMLElement);
   await fill(
     document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
     "Switched room",

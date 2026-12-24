@@ -13,6 +13,7 @@ import {
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { openTrips } from "../lib/data/open";
 import { createTripsState, type TripsState } from "./trips-state";
@@ -65,6 +66,7 @@ export function TripsProvider({
   );
 }
 export function useTrips() {
+  useDateRefresh();
   const context = useContext(Context);
   if (!context) throw new Error("Trips provider is required");
   const snapshot = useSyncExternalStore(

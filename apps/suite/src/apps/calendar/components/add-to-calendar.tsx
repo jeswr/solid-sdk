@@ -12,8 +12,10 @@ import {
   addedHref,
   type CalendarEntry,
   entriesICal,
+  lastCalendarKey,
   removeAdded,
   resultMessage,
+  usualCalendar,
 } from "../state/add-to-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
 import { type CalendarInfo, PALETTE } from "../state/view";
@@ -29,15 +31,6 @@ type State =
   | { step: "removed" }
   | { step: "failed"; message: string; retry: () => void };
 
-/** The calendar used last in Calendar itself; the same key its editor writes. */
-const lastKey = (webId: string) => `suite:calendar:last:${webId}`;
-function lastCalendar(webId: string): string | null {
-  try {
-    return localStorage.getItem(lastKey(webId));
-  } catch {
-    return null;
-  }
-}
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
 
 /**
@@ -84,7 +77,7 @@ export function AddToCalendar({
       show({ step: "working", label: `Adding to ${target.title}…` });
       const result = await addEntries(session, calendars, target, entries);
       try {
-        localStorage.setItem(lastKey(session.webId), target.url);
+        localStorage.setItem(lastCalendarKey(session.webId), target.url);
       } catch {
         /* Private browsing: the choice is not kept. */
       }
@@ -103,8 +96,7 @@ export function AddToCalendar({
       if (!only) show({ step: "none" });
       else if (calendars.length === 1) void add(calendars, only);
       else {
-        const last = lastCalendar(session.webId);
-        const chosen = calendars.find((calendar) => calendar.url === last) ?? only;
+        const chosen = usualCalendar(session.webId, calendars) ?? only;
         show({ step: "choose", calendars, chosen: chosen.url });
       }
     });

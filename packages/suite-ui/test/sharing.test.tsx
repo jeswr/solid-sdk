@@ -1146,3 +1146,82 @@ it("labels a group recipient picker separately from people", () => {
   expect(screen.getByRole("combobox", { name: "Add groups" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add group" })).toBeTruthy();
 });
+
+describe("contacts without an account", () => {
+  const amir = { displayName: "Amir Vale", emails: ["amir.vale@example.org"] };
+  function WithoutAccount({
+    people = [],
+    found = [amir],
+  }: {
+    people?: SharingPerson[];
+    found?: (typeof amir)[];
+  }) {
+    const [value, onChange] = useState<SharingPerson[]>([]);
+    const [query, onQueryChange] = useState("");
+    return (
+      <PeoplePicker
+        contacts={{ people, withoutAccount: found, state: { kind: "ready" } }}
+        {...{ value, onChange, query, onQueryChange }}
+        useProfile={() => ({ loading: false })}
+        instead={(person) => (
+          <a href={`/mail/compose?to=${person.emails?.[0]}`}>Email {person.displayName}</a>
+        )}
+      />
+    );
+  }
+  const type = (value: string) => {
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+    return input;
+  };
+  it.each(["Amir", "vale", "amir.vale@"])("finds them by %s and says why", (typed) => {
+    render(<WithoutAccount />);
+    expect(screen.queryByText("Amir Vale")).toBeNull();
+    type(typed);
+    expect(screen.getByRole("option").textContent).toContain("No Solid account yet");
+    expect(screen.queryByText(/No results/)).toBeNull();
+  });
+  it.each([
+    ["a click", (_input: HTMLElement) => fireEvent.click(screen.getByRole("option"))],
+    ["Enter on what was typed", (input: HTMLElement) => fireEvent.keyDown(input, { key: "Enter" })],
+    [
+      "the arrow keys",
+      (input: HTMLElement) => {
+        fireEvent.keyDown(input, { key: "ArrowDown" });
+        fireEvent.keyDown(input, { key: "Enter" });
+      },
+    ],
+    ["the button", () => fireEvent.click(screen.getByRole("button", { name: "Add person" }))],
+  ])("offers what to do instead after %s, and never adds them", (_how, press) => {
+    render(<WithoutAccount />);
+    const input = type("amir.vale@example.org");
+    press(input);
+    expect(
+      screen.getByText("Amir Vale has no Solid account yet, so they can't be added here."),
+    ).toBeDefined();
+    expect(screen.getByRole("link", { name: "Email Amir Vale" })).toBeDefined();
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.change(input, { target: { value: "b" } });
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+  it("speaks of names, not http addresses, when a name is typed", () => {
+    render(
+      <WithoutAccount people={[{ webId: "https://amira.example/me", displayName: "Amira" }]} />,
+    );
+    const input = type("Nobody");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "No contact has this name. Enter an account ID to add someone else",
+    );
+    type("ami");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe("Choose the person you mean from the list");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    type("https:nowhere");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toContain("starting with http://");
+  });
+});

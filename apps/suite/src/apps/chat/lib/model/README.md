@@ -84,6 +84,8 @@ All requests refuse redirects and stay in that scope. The server remains the per
 each member (or of the room itself in v1 and SolidOS chats) and returns the newest message with
 text. It reads the index and at most four documents per member, and nothing for a room with more
 than `MAX_LATEST_FOLDERS` members. A newest day holding only deleted messages is not looked past.
+`loadDayBefore(fetch, room, before, options)` finds the newest day up to `before` in the same way,
+so that paging back passes over a quiet time in a few reads.
 
 ## Room layout v2 (sst-l5s6, sst-tgk5)
 
