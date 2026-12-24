@@ -23,7 +23,13 @@ const note: Note = {
   format: "text/html",
   revisions: [],
 };
-const prefs: NotesPreferences = { pinned: [], colours: {}, view: "grid" };
+const prefs: NotesPreferences = {
+  pinned: [],
+  colours: {},
+  view: "grid",
+  order: [],
+  showTicked: false,
+};
 const context = { prefs, podRoot: root, sharedNotes: {}, collaborators: {} };
 
 describe("Notes search URLs", () => {

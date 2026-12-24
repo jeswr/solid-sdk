@@ -1,14 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Popover,
   PopoverAnchor,
@@ -35,7 +27,7 @@ import { useTasks } from "../state/tasks-context";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./selection.css";
 
-type Panel = "due" | "priority" | "project" | "labels" | "delete";
+type Panel = "due" | "priority" | "project" | "labels";
 
 /**
  * The multi-select Toolbar (06-tasks §4.5): "{N} selected" and one bulk write
@@ -131,11 +123,9 @@ export function BulkToolbar() {
       label: "Delete",
       icon: <Trash2 size={16} />,
       onSelect: () => {
-        if (count > 1) setPanel("delete");
-        else {
-          deleteTasks(selected, tasks);
-          done();
-        }
+        // One Undo brings them all back.
+        deleteTasks(selected, tasks);
+        done();
       },
     },
     { id: "clear", label: "Clear", icon: <X size={16} />, onSelect: () => done() },
@@ -236,28 +226,6 @@ export function BulkToolbar() {
           );
         }),
       )}
-      <AlertDialog open={panel === "delete"} onOpenChange={(open) => !open && setPanel(undefined)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {count} tasks? This can't be undone.</AlertDialogTitle>
-            <AlertDialogDescription>
-              The tasks are removed when the Undo notice closes.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                const views = selected;
-                done();
-                deleteTasks(views, tasks);
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </section>
   );
 }

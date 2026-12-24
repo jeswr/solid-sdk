@@ -92,7 +92,7 @@ it("recovers both different captures after two duplicated tabs close, clearing e
   expect(create).toHaveBeenCalledExactlyOnceWith(
     {
       title: "A's unique <capture>",
-      body: "<p>A&#39;s unique &lt;capture&gt;</p>",
+      body: "",
       labels: [],
     },
     false,
@@ -161,7 +161,7 @@ it.each([
     expect(create).toHaveBeenLastCalledWith(
       {
         title: "Edited after navigation",
-        body: "<p>Edited after navigation</p>",
+        body: "",
         labels: [],
       },
       false,
@@ -213,7 +213,7 @@ it("keeps failed extra orphan recovery durable for a later mount, including lite
   const draft = {
     webId,
     title: "",
-    body: "[X] Keep <this>",
+    body: "[X] Keep <this>\nand <that>",
     labels: [],
     pinned: false,
     colour: "default",
@@ -235,7 +235,7 @@ it("keeps failed extra orphan recovery durable for a later mount, including lite
   const first = await mount(h(CaptureBar));
   expect(first.host.querySelector("textarea")?.value).toBe("Newest");
   expect(create).toHaveBeenCalledExactlyOnceWith(
-    { title: "[X] Keep <this>", body: "<p>[X] Keep &lt;this&gt;</p>", labels: [] },
+    { title: "[X] Keep <this>", body: "<p>and &lt;that&gt;</p>", labels: [] },
     false,
     "default",
   );
@@ -243,11 +243,11 @@ it("keeps failed extra orphan recovery durable for a later mount, including lite
   await close(first.host);
   // Once the bar is free, the orphan whose recovery failed is offered in it,
   // and the reset after the successful capture does not wipe it.
-  expect(first.host.querySelector("textarea")?.value).toBe("[X] Keep <this>");
+  expect(first.host.querySelector("textarea")?.value).toBe("[X] Keep <this>\nand <that>");
   // Navigation's plain-text fallback saves unsupported syntax.
   await first.unmount();
   expect(create).toHaveBeenLastCalledWith(
-    { title: "[X] Keep <this>", body: "<p>[X] Keep &lt;this&gt;</p>", labels: [] },
+    { title: "[X] Keep <this>", body: "<p>and &lt;that&gt;</p>", labels: [] },
     false,
     "default",
   );
@@ -323,7 +323,7 @@ it("retries from the toast even when no capture bar is mounted", async () => {
   await act(() => onClick());
   expect(create).toHaveBeenCalledTimes(3);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "Retry me later", body: "<p>Retry me later</p>", labels: [] },
+    { title: "Retry me later", body: "", labels: [] },
     false,
     "default",
   );
@@ -363,6 +363,7 @@ it("never auto-creates a capture that was in flight when its page closed, and wa
   await close(ui.host);
   expect(ui.host.querySelector("textarea")?.value).toBe("Maybe saved");
   await act(() => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  await act(() => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(ui.host.querySelector("textarea")?.value).toBe("Maybe saved");
   await act(() =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
@@ -416,7 +417,7 @@ it("offers Save anyway and Discard for a capture that may already have been save
     ) as HTMLButtonElement,
   );
   expect(create).toHaveBeenCalledExactlyOnceWith(
-    { title: "Check me", body: "<p>Check me</p>", labels: [] },
+    { title: "Check me", body: "", labels: [] },
     false,
     "default",
   );
@@ -469,7 +470,7 @@ it("retries a failed Save anyway from the toast after the bar unmounts", async (
   await act(() => retry());
   expect(create).toHaveBeenCalledTimes(2);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "Flagged", body: "<p>Flagged</p>", labels: [] },
+    { title: "Flagged", body: "", labels: [] },
     false,
     "default",
   );
@@ -533,7 +534,7 @@ it("still retries from the toast when browser storage cannot be read", async () 
   }
   expect(create).toHaveBeenCalledTimes(2);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "Only copy", body: "<p>Only copy</p>", labels: [] },
+    { title: "Only copy", body: "", labels: [] },
     false,
     "default",
   );

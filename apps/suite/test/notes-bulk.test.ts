@@ -29,7 +29,7 @@ const paths = (): NotesBulkPaths => ({
   deleteForever: vi.fn(async () => {}),
   pin: vi.fn(),
   colour: vi.fn(),
-  prefs: { pinned: [], colours: {}, view: "grid" },
+  prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
 });
 
 it("offers only actions valid for the selected folders and permission hints", () => {

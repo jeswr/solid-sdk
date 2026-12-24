@@ -87,6 +87,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 import { toast } from "@jeswr/suite-ui";
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 import { TasksApp } from "../../src/apps/tasks/components/tasks-app";
+import { ViewToolsSlot } from "../../src/apps/tasks/components/view-tools";
 import { ProjectView } from "../../src/apps/tasks/components/views/project-view";
 import {
   setPreferencesIdentity,
@@ -133,15 +134,15 @@ beforeEach(() => {
     0,
   );
 });
-it("opens the shared shell dialog from TopBar and the sidebar project menu; uses Tasks copy and capabilities", async () => {
+it("opens the shared shell dialog from the heading and the sidebar project menu; uses Tasks copy and capabilities", async () => {
   const f = await frameCache();
   cache = f.cache;
   const home = await cache.createProject("Home");
   if (!home) throw new Error("Missing project");
   ref = encodeRef(home.url);
   path = `/tasks/p/${ref}`;
-  const { host } = await mount(h(TasksApp, null, "Project content"));
-  await click(button("Share", host.querySelector("header") as HTMLElement));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  await click(button("Share", host.querySelector(".tsk-view-tools") as HTMLElement));
   await act(async () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Only you"),
@@ -178,8 +179,8 @@ it("offers Notify people on a session that reaches inboxes and notifies only tho
   ref = encodeRef(home.url);
   path = `/tasks/p/${ref}`;
   const notify = vi.spyOn(adapter, "notify");
-  const { host } = await mount(h(TasksApp, null, "Project content"));
-  await click(button("Share", host.querySelector("header") as HTMLElement));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  await click(button("Share", host.querySelector(".tsk-view-tools") as HTMLElement));
   await act(async () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Notify people"),
@@ -295,7 +296,7 @@ it("shows the assignee hint and avatar only for shared assigned tasks", async ()
   }
   const { host } = await mount(h("main", null, h(ProjectView, { inbox: true }), h(Details)));
   expect(host.textContent).toContain("bob.example will see this when they open the project");
-  expect(host.querySelector('[aria-label="Assigned to bob"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="Assigned to bob.example"]')).toBeTruthy();
   await act(() =>
     cache.updateTask(task, (item) => {
       item.assignee = webId;
@@ -312,8 +313,8 @@ it("hides Share from TopBar and the row menu when session sharing is unavailable
   ref = encodeRef(home.url);
   path = `/tasks/p/${ref}`;
   sharingAvailable = false;
-  const { host } = await mount(h(TasksApp, null, "Project"));
-  expect(host.querySelector("header")?.textContent).not.toContain("Share");
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  expect(host.querySelector(".tsk-view-tools")?.textContent).not.toContain("Share");
   const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Project actions for Home"]');
   if (!trigger) throw new Error("Missing row menu");
   await key(trigger, "Enter");
@@ -328,7 +329,7 @@ it("removes a shared sidebar entry from preferences and the refresh cache", asyn
   f.pod.seed(url, await serialize(shared.dataset));
   ref = encodeRef(url);
   path = `/tasks/p/${ref}`;
-  const { host } = await mount(h(TasksApp, null, "Project"));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
   await act(async () => {
     await vi.waitFor(() => expect(host.textContent).toContain("Shared with me"));
   });
@@ -404,8 +405,8 @@ it.each([
   });
   ref = encodeRef(f.inbox.url);
   path = `/tasks/p/${ref}`;
-  const { host } = await mount(h(TasksApp, null, "Project"));
-  await click(button("Share", host.querySelector("header") as HTMLElement));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  await click(button("Share", host.querySelector(".tsk-view-tools") as HTMLElement));
   await act(async () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain(bob),
@@ -459,8 +460,8 @@ it("shows saved-access member-sync copy without a contradictory success toast", 
     await setPerson(...args);
     throw new ShareError("members-sync");
   });
-  const { host } = await mount(h(TasksApp, null, "Project"));
-  await click(button("Share", host.querySelector("header") as HTMLElement));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  await click(button("Share", host.querySelector(".tsk-view-tools") as HTMLElement));
   await act(async () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Only you"),
@@ -500,9 +501,9 @@ it("keeps the dialog usable with one member-sync warning across repeated opens",
     ...(await load(...args)),
     warning: "members-sync",
   }));
-  const { host } = await mount(h(TasksApp, null, "Project"));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
   for (let attempt = 0; attempt < 2; attempt++) {
-    await click(button("Share", host.querySelector("header") as HTMLElement));
+    await click(button("Share", host.querySelector(".tsk-view-tools") as HTMLElement));
     await act(async () => {
       await vi.waitFor(() => {
         const dialog = document.querySelector('[role="dialog"]');
@@ -537,8 +538,8 @@ it("announces pending folder access while a sharing write is being reconciled", 
     ...(await load(...args)),
     pendingAccess: true,
   }));
-  const { host } = await mount(h(TasksApp, null, "Project"));
-  await click(button("Share", host.querySelector("header") as HTMLElement));
+  const { host } = await mount(h(TasksApp, null, h(ViewToolsSlot)));
+  await click(button("Share", host.querySelector(".tsk-view-tools") as HTMLElement));
   await act(async () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Updating access…"),
@@ -646,7 +647,7 @@ it("never turns a hidden shared project or favourite into an own project and reo
     return null;
   }
   const probe = await mount(h(Preferences));
-  const view = await mount(h(TasksApp, null, "Project"));
+  const view = await mount(h(TasksApp, null, h(ViewToolsSlot)));
   expect(view.host.querySelector(`nav a[href="${path}"]`)).not.toBeNull();
   await act(async () => prefs.dispatch({ type: "favouriteProject", url, value: true }));
   await act(async () => hideSharedForAccount(webId, url));
@@ -658,7 +659,7 @@ it("never turns a hidden shared project or favourite into an own project and reo
   await view.render(h(TasksApp, null, "Inbox"));
   path = `/tasks/p/${encodeRef(url)}`;
   ref = encodeRef(url);
-  await view.render(h(TasksApp, null, "Project"));
+  await view.render(h(TasksApp, null, h(ViewToolsSlot)));
   expect(view.host.querySelector(`nav a[href="${path}"]`)).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(sharedAccountKey(webId)) ?? "[]")).toEqual([]);
   await view.unmount();

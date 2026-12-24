@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
 import { completedGroups } from "../../src/apps/tasks/lib/views/completed";
 import { view } from "./tasks-views-fixtures";

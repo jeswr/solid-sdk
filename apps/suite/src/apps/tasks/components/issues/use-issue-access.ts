@@ -3,6 +3,7 @@
 
 import { isIssuesProject } from "../../lib/issues/model";
 import { IssuesTaskStore } from "../../lib/issues/store";
+import { storedTask } from "../../lib/views/lookup";
 import type { TaskView } from "../../lib/views/types";
 import { useTasks } from "../../state/tasks-context";
 
@@ -10,7 +11,7 @@ import { useTasks } from "../../state/tasks-context";
 export function useIssueAccess(task: TaskView) {
   const tasks = useTasks();
   const project = tasks.projects.find((project) => project.url === task.projectUrl);
-  const item = tasks.tasks[task.projectUrl]?.items.find((item) => item.url === task.url);
+  const item = storedTask(tasks.tasks[task.projectUrl]?.items, task.url);
   const issue = Boolean(project && isIssuesProject(project));
   return {
     issue,

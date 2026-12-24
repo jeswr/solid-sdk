@@ -3,13 +3,13 @@
 // @vitest-environment jsdom
 import { type JournalEntry, JournalPrivacyError, type JournalStore } from "@jeswr/solid-journal";
 import { toast } from "@jeswr/suite-ui";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
-import { JournalProvider, useJournal } from "../src/apps/journal/state/journal-context";
+import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
@@ -336,4 +336,88 @@ it("lists a real account's journal once, reporting skipped entries", async () =>
   );
   expect(host.textContent).toBe("0 entries");
   expect(store.list).toHaveBeenCalledExactlyOnceWith({ onPrivacySkip: expect.any(Function) });
+});
+
+it("keeps drafts for the open account and refuses them once it is signed out", async () => {
+  localStorage.clear();
+  let active = true;
+  Object.assign(session, { active: () => active });
+  function DraftProbe() {
+    const { drafts } = useJournal();
+    const kept = useDrafts();
+    const put = () =>
+      drafts.put({
+        id: "one",
+        updated: kept.length,
+        created: "2026-12-23T18:00:00.000Z",
+        title: "",
+        text: "Words",
+        tags: [],
+        location: "",
+        weather: "",
+        images: [],
+      });
+    return (
+      <button type="button" onClick={put}>
+        {kept.map((draft) => `${draft.text} ${draft.updated}`)}
+      </button>
+    );
+  }
+  try {
+    await render(<DraftProbe />);
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 0");
+    // Signed out in another tab, which this one only learns from the stored accounts.
+    localStorage.setItem("suite.accounts.v1", '{"accounts":[],"activeId":null}');
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 0");
+    const account = {
+      id: "one",
+      webId: session.webId,
+      name: "Alice",
+      storageUrl: session.storageUrl,
+      kind: "demo",
+    };
+    const other = { ...account, id: "two", storageUrl: "https://other.example/" };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ accounts: [other, account], activeId: "one" }),
+    );
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 1");
+    active = false;
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("Words 1");
+  } finally {
+    Reflect.deleteProperty(session, "active");
+    localStorage.clear();
+  }
+});
+
+it("says a draft is not kept when the browser blocks storage", async () => {
+  function DraftProbe() {
+    const { drafts } = useJournal();
+    const [kept, setKept] = useState<boolean>();
+    const put = () =>
+      setKept(drafts.put({ ...blank, id: "one", updated: 1, created: "2026-12-23T18:00:00.000Z" }));
+    return (
+      <button type="button" onClick={put}>
+        {String(kept)}
+      </button>
+    );
+  }
+  const blank = { title: "", text: "Words", tags: [], location: "", weather: "", images: [] };
+  await render(<DraftProbe />);
+  vi.stubGlobal("localStorage", {
+    getItem() {
+      throw new Error("blocked");
+    },
+  });
+  try {
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("false");
+  } finally {
+    vi.unstubAllGlobals();
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  }
 });

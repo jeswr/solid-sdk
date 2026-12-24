@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
+import { Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
 import { DatePickerPopover, type DateTimeValue } from "@jeswr/suite-ui/date-time";
+import { CalendarDays } from "lucide-react";
 import { useState } from "react";
-import { type ComposeContext, type ComposeDue, parseQuickAdd } from "../../lib/compose/quick-add";
+import type { ComposeContext, ComposeDue } from "../../lib/compose/quick-add";
+import { dateFromDayKey } from "../../lib/views/days";
+import { DuePresets } from "../due-presets";
 
 export function DueControl({
   label,
@@ -32,36 +35,26 @@ export function DueControl({
       }}
     >
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
+        <button type="button" className="tsk-chip-button">
+          <CalendarDays size={16} aria-hidden="true" />
           {label}
-        </Button>
+        </button>
       </PopoverTrigger>
       <PopoverContent className="tsk-composer-popover" aria-label="Due date" align="start">
-        <div className="tsk-date-presets">
-          {[
-            ["Today", "today"],
-            ["Tomorrow", "tomorrow"],
-            ["Next week", "in 7 days"],
-          ].map(([copy, phrase]) => (
-            <Button
-              key={copy}
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                onChange(
-                  parseQuickAdd(`Task ${phrase}`, {
-                    ...context,
-                    now: new Date(),
-                    keepText: new Set(),
-                  }).due ?? null,
-                );
-                setOpen(false);
-              }}
-            >
-              {copy}
-            </Button>
-          ))}
-        </div>
+        <DuePresets
+          now={now}
+          onSelect={(dayKey) => {
+            onChange({ date: dateFromDayKey(dayKey), allDay: dayKey });
+            setOpen(false);
+          }}
+          onClear={
+            value &&
+            (() => {
+              onChange(null);
+              setOpen(false);
+            })
+          }
+        />
         <DatePickerPopover
           label="Pick date"
           locale={context.locale ?? "en-GB"}
@@ -77,16 +70,6 @@ export function DueControl({
             );
           }}
         />
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            onChange(null);
-            setOpen(false);
-          }}
-        >
-          No due date
-        </Button>
       </PopoverContent>
     </Popover>
   );

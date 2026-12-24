@@ -1,12 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { LockKeyhole, NotebookPen } from "lucide-react";
-import Link from "next/link";
-import type { ReactNode } from "react";
-import { useRoutePathname } from "@/lib/route-params";
+import { type ReactNode, Suspense, useEffect } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { purgeDrafts } from "../lib/drafts";
 import { JournalProvider } from "../state/journal-context";
 import { PrivacyRepair } from "./privacy-repair";
 
@@ -22,25 +22,27 @@ function Boot({
   message?: string;
 }) {
   return (
-    <div className="jn-page">
-      {error ? (
-        <ErrorState error="unreachable" actions={retry ? { retry } : {}}>
-          <p>
-            We couldn't open your private journal. Check your connection and that Journal storage is
-            private.
-          </p>
-          {message && <p>{message}</p>}
-          {makePrivate && <PrivacyRepair makePrivate={makePrivate} />}
-        </ErrorState>
-      ) : (
-        <LoadingSkeleton preset="list" label="Opening your journal" />
-      )}
-    </div>
+    <AppFrame app="journal" sidebar={<div />}>
+      <div className="jn-page">
+        <AppHeading>Journal</AppHeading>
+        {error ? (
+          <ErrorState error="unreachable" actions={retry ? { retry } : {}}>
+            <p>
+              We couldn't open your private journal. Check your connection and that Journal storage
+              is private.
+            </p>
+            {message && <p>{message}</p>}
+            {makePrivate && <PrivacyRepair makePrivate={makePrivate} />}
+          </ErrorState>
+        ) : (
+          <LoadingSkeleton preset="list" label="Opening your journal" />
+        )}
+      </div>
+    </AppFrame>
   );
 }
 function SessionGate({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
-  const pathname = useRoutePathname();
   if (state.status === "loading") return <Boot error={false} />;
   if (state.status === "error") return <Boot error />;
   if (state.status === "signed-out")
@@ -62,29 +64,24 @@ function SessionGate({ children }: { children: ReactNode }) {
         />
       )}
     >
-      <AppFrame
-        app="journal"
-        sidebar={
-          <div className="jn-sidebar">
-            <p className="jn-private">
-              <LockKeyhole size={16} aria-hidden="true" />
-              Only you can see this
-            </p>
-            <nav aria-label="Journal">
-              <Link href="/journal" aria-current={pathname === "/journal" ? "page" : undefined}>
-                <NotebookPen size={18} aria-hidden="true" />
-                Your journal
-              </Link>
-            </nav>
-          </div>
-        }
-      >
-        {children}
-      </AppFrame>
+      <Suspense>{children}</Suspense>
     </JournalProvider>
   );
 }
 export function JournalApp({ children }: { children: ReactNode }) {
+  const accounts = useOptionalAccounts();
+  // Signing out removes the account's drafts from any app (`AppDraftCleanup`). This, outside the
+  // session guard that hides its children on sign-out, catches a sign-out cut short.
+  useEffect(() => {
+    if (!accounts || accounts.status === "loading") return;
+    purgeDrafts(
+      () => localStorage,
+      (draft) =>
+        accounts.accounts.some(
+          (account) => account.webId === draft.webId && account.storageUrl === draft.storageUrl,
+        ),
+    );
+  }, [accounts]);
   return (
     <AppSessionGuard>
       <PodSessionProvider>

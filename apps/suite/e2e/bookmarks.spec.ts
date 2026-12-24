@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { searchFor } from "./header-search";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -25,74 +27,92 @@ test.beforeEach(async ({ page }) => {
 async function saved(page: Page) {
   await expect(page.locator(".bkm-save-status")).toHaveText("");
 }
-async function view(page: Page, name: string) {
-  if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.locator("#bkm-view").click();
-    await page.getByRole("option", { name: new RegExp(`^${name}`) }).click();
-  } else
-    await page
-      .getByRole("navigation", { name: "Bookmark views", exact: true })
-      .getByRole("button", { name: new RegExp(`^${name}`) })
-      .click();
+async function view(page: Page, name: "All" | "Unread" | "Read") {
+  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
+  await page
+    .getByRole(narrow ? "group" : "navigation", {
+      name: narrow ? "Show" : "Bookmark views",
+      exact: true,
+    })
+    .getByRole(narrow ? "button" : "link", { name: new RegExp(`^${name}`) })
+    .click();
+}
+/** A row's actions are in its menu at every width. */
+async function rowAction(
+  page: Page,
+  title: string,
+  action: "Mark as read" | "Mark as unread" | "Delete" | "Select",
+) {
+  const row = page.locator(".bkm-item", { has: page.getByRole("link", { name: title }) });
+  await row.getByRole("button", { name: `Actions for ${title}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+async function option(page: Page, role: "menuitem" | "menuitemradio", name: string) {
+  await page.getByRole("button", { name: "Bookmark options" }).click();
+  await page.getByRole(role, { name, exact: true }).click();
 }
 
-test("demo CRUD, search, tags, bulk actions, HTML interchange and persistence", async ({
+test("saves a pasted link, edits, reads, tags, imports, exports and keeps it all", async ({
   page,
 }) => {
+  // The site is never contacted: a request would tell it what is being saved.
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
   await page.goto("/bookmarks");
   await expect(page.locator(".bkm-item")).toHaveCount(6);
-  await page.getByRole("button", { name: "Add bookmark", exact: true }).click();
-  const editor = page.getByRole("dialog", { name: "Add a bookmark" });
-  await editor.getByLabel("URL", { exact: true }).fill("HTTPS://EXAMPLE.org");
-  await editor.getByLabel("Title", { exact: true }).focus();
-  await expect(editor.getByLabel("Title", { exact: true })).toHaveValue("example.org");
-  await editor.getByLabel("Title", { exact: true }).fill("The orchard notebook");
-  await editor.getByLabel("Description", { exact: true }).fill("Ideas for a small orchard");
-  await editor
-    .getByLabel("Notes", { exact: true })
-    .fill("Ask the fictional Bracken Bay garden club");
-  await editor.getByLabel("Tags", { exact: true }).fill("garden, reading");
-  await editor.getByRole("button", { name: "Save bookmark" }).click();
+  await page.getByLabel("Link to save").fill("EXAMPLE.org/garden/the-orchard-notebook #garden");
+  await page.keyboard.press("Enter");
   const link = page.getByRole("link", { name: "The orchard notebook", exact: true });
   await expect(link).toBeVisible();
   await saved(page);
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(link).toHaveAttribute("href", "https://example.org/");
-  await page.getByRole("button", { name: "Edit The orchard notebook", exact: true }).click();
-  await page
-    .getByRole("dialog")
-    .getByLabel("Notes", { exact: true })
-    .fill("Remember the spring planting plan");
-  await page.getByRole("button", { name: "Save bookmark" }).click();
+  await expect(link).toHaveAttribute("href", "https://example.org/garden/the-orchard-notebook");
+  await page.getByRole("button", { name: "Add details", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit bookmark" });
+  await editor.getByLabel("Notes", { exact: true }).fill("Remember the spring planting plan");
+  await editor.getByRole("combobox", { name: "Tags" }).fill("read");
+  await editor.getByRole("option", { name: "reading" }).click();
+  await editor.getByRole("button", { name: "Save changes" }).click();
   await saved(page);
-  await page.getByRole("textbox", { name: "Search bookmarks" }).fill("remember spring");
+  await page.getByLabel("Link to save").fill("http://www.example.org/garden/the-orchard-notebook/");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("already saved this link");
+  await page.getByRole("button", { name: "Show it", exact: true }).click();
   await expect(page.locator(".bkm-item")).toHaveCount(1);
-  await page.getByRole("textbox", { name: "Search bookmarks" }).fill("");
-  await page.getByRole("button", { name: "Archive The orchard notebook", exact: true }).click();
+  await searchFor(page, "Search bookmarks", "remember spring");
+  // What was searched for stays out of the address and so out of the browser's history.
+  await expect(page).toHaveURL(/\/bookmarks$/);
+  await expect(page.locator(".bkm-item")).toHaveCount(1);
+  await expect(page.locator(".bkm-item mark").first()).toHaveText("Remember");
+  await page.getByRole("button", { name: "Clear search: remember spring" }).click();
+  await rowAction(page, "The orchard notebook", "Mark as read");
   await saved(page);
   await view(page, "Unread");
   await expect(link).toHaveCount(0);
-  await view(page, "Archived");
+  await view(page, "Read");
   await expect(link).toBeVisible();
-  await page.getByRole("button", { name: "Unarchive The orchard notebook", exact: true }).click();
+  await rowAction(page, "The orchard notebook", "Mark as unread");
   await saved(page);
-  await view(page, "All bookmarks");
-  await page.getByRole("checkbox", { name: "Select The orchard notebook", exact: true }).check();
-  await expect(
-    page.getByRole("checkbox", { name: "Select all visible bookmarks", exact: true }),
-  ).toHaveAttribute("aria-checked", "mixed");
-  await page.locator(".bkm-bulk").getByRole("button", { name: "Add tag", exact: true }).click();
-  await page.getByLabel("Tag name").fill("weekend");
-  await page.getByRole("dialog").getByRole("button", { name: "Add tag", exact: true }).click();
+  await view(page, "All");
+  await rowAction(page, "The orchard notebook", "Select");
+  const bar = page.getByRole("region", { name: "Selected bookmarks" });
+  await expect(bar).toContainText("1 selected");
+  await bar.getByRole("button", { name: "Add tags", exact: true }).click();
+  await page.getByRole("dialog").getByRole("combobox", { name: "Tags" }).fill("weekend");
+  await page.getByRole("dialog").getByRole("button", { name: "Add tags", exact: true }).click();
   await saved(page);
-  await page.getByRole("button", { name: "Delete The orchard notebook", exact: true }).click();
+  await rowAction(page, "The orchard notebook", "Delete");
   await expect(link).toHaveCount(0);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Deleted 'The orchard notebook'" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
   await saved(page);
   await expect(link).toBeVisible();
-  await page.getByRole("button", { name: "Card layout", exact: true }).click();
+  await option(page, "menuitemradio", "Cards");
   await expect(page.locator(".bkm-collection")).toHaveClass(/bkm-cards/);
-  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await option(page, "menuitem", "Import");
   await page.getByLabel("Bookmarks HTML file").setInputFiles({
     name: "bookmarks.html",
     mimeType: "text/html",
@@ -106,30 +126,122 @@ test("demo CRUD, search, tags, bulk actions, HTML interchange and persistence", 
     .getByRole("button", { name: "Import bookmarks", exact: true })
     .click();
   await saved(page);
-  await expect(page.getByRole("link", { name: "An imported idea" })).toBeVisible();
   await expect(page.getByRole("link", { name: "An imported idea" })).toHaveAttribute(
     "href",
     "https://example.net/imported",
   );
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await option(page, "menuitem", "Export");
   expect((await download).suggestedFilename()).toBe("bookmarks.html");
   await page.reload();
   await expect(link).toBeVisible();
   await expect(page.getByRole("link", { name: "An imported idea" })).toBeVisible();
+  // The layout is remembered.
+  await expect(page.locator(".bkm-collection")).toHaveClass(/bkm-cards/);
   expect(
     (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
       .violations,
   ).toEqual([]);
+  expect(requests.filter((url) => new URL(url).hostname.startsWith("example."))).toEqual([]);
+});
+
+test("tags combine with a view, survive reload and Back, and can be merged", async ({ page }) => {
+  // The tags are in the sidebar, which narrow screens keep in a drawer.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await view(page, "Unread");
+  const tags = page.getByRole("navigation", { name: "Bookmark tags" });
+  await tags.getByRole("link", { name: /^weekend/ }).click();
+  await expect(page.locator(".bkm-item")).toHaveCount(2);
+  await tags.getByRole("link", { name: /^outdoors/ }).click();
+  await expect(page.locator(".bkm-item")).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".bkm-item")).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Unread");
+  await page.goBack();
+  await expect(page.locator(".bkm-item")).toHaveCount(2);
+  await page.goForward();
+  await expect(page.locator(".bkm-item")).toHaveCount(1);
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await page.getByRole("button", { name: "Rename outdoors", exact: true }).click();
+  await page.getByLabel("New name for outdoors").fill("weekend");
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".bkm-item")).toHaveCount(3);
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".bkm-item")).toHaveCount(3);
+  await expect(tags.getByRole("link", { name: /^outdoors/ })).toHaveCount(0);
+});
+
+test("works from the keyboard and with a link pasted on the page", async ({ page }) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await page.keyboard.press("a");
+  await expect(page.getByLabel("Link to save")).toBeFocused();
+  await page.getByLabel("Link to save").blur();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  const second = page.getByRole("link", { name: "The stories behind everyday objects" });
+  await expect(second).toBeFocused();
+  await page.keyboard.press("x");
+  await expect(
+    page.getByRole("checkbox", { name: "Select The stories behind everyday objects" }),
+  ).toBeChecked();
+  await page.keyboard.press("k");
+  await page.keyboard.press("e");
+  await expect(page.getByRole("dialog", { name: "Edit bookmark" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Phones have no such key, and keep the box behind a button.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await page.keyboard.press("/");
+    const search = page.getByRole("searchbox", { name: "Search bookmarks", exact: true });
+    await expect(search).toBeFocused();
+    await search.blur();
+  }
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "https://example.net/recipes/lemon-drizzle-cake");
+    document.body.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+    );
+  });
+  await expect(page.getByRole("link", { name: "Lemon drizzle cake", exact: true })).toBeVisible();
+});
+
+test("on a phone the first bookmark is near the top and its actions are in a menu", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+    isMobile: true,
+    locale: "en-GB",
+  });
+  const page = await context.newPage();
+  await seedDemoSession(page);
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  expect((await page.locator(".bkm-item").first().boundingBox())?.y).toBeLessThan(290);
+  await expect(page.getByRole("checkbox").first()).toBeHidden();
+  const menu = page.getByRole("button", { name: "Actions for A small guide to quieter gardens" });
+  expect((await menu.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await menu.tap();
+  await page.getByRole("menuitem", { name: "Select", exact: true }).tap();
+  await expect(page.getByRole("region", { name: "Selected bookmarks" })).toContainText(
+    "1 selected",
+  );
+  await expect(page.getByRole("checkbox").first()).toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await context.close();
 });
 
 test("Undo remains available while its toast is hovered", async ({ page }) => {
   await page.goto("/bookmarks");
   await expect(page.locator(".bkm-item")).toHaveCount(6);
   await page.clock.install();
-  await page
-    .getByRole("button", { name: "Delete A small guide to quieter gardens", exact: true })
-    .click();
+  await rowAction(page, "A small guide to quieter gardens", "Delete");
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await undo.hover();
   await page.clock.fastForward(9000);
@@ -150,7 +262,7 @@ test("responsive light and dark views, empty search, keyboard controls and offli
     for (const dark of [false, true]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), dark);
-      await page.getByRole("button", { name: "Card layout", exact: true }).click();
+      await option(page, "menuitemradio", "Cards");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
@@ -158,19 +270,15 @@ test("responsive light and dark views, empty search, keyboard controls and offli
         (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
           .violations,
       ).toEqual([]);
-      await page.getByRole("button", { name: "List layout", exact: true }).click();
+      await option(page, "menuitemradio", "List");
     }
-  await page.getByRole("textbox", { name: "Search bookmarks" }).fill("no such bookmark");
-  await expect(page.getByText("Nothing here just yet")).toBeVisible();
+  await searchFor(page, "Search bookmarks", "no such bookmark");
+  await expect(page.getByText("No bookmarks match")).toBeVisible();
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
-  await page.getByRole("button", { name: "Add bookmark", exact: true }).focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
   await context.setOffline(true);
   await expect(page.locator(".bkm-notice")).toContainText("You're offline");
-  await expect(page.getByRole("button", { name: "Add bookmark", exact: true })).toBeDisabled();
+  await page.getByLabel("Link to save").fill("example.org/later");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(page.locator(".bkm-item")).toHaveCount(6);
   await context.setOffline(false);
 });

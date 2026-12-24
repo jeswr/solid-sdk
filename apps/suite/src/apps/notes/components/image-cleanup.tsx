@@ -9,11 +9,9 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  DialogTrigger,
   formatBytes,
 } from "@jeswr/suite-ui";
-import { ImageMinus } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOutboxSession } from "@/shell/sync/outbox-session";
 import {
@@ -35,19 +33,28 @@ type Phase =
 const imageCount = (count: number, unused = false) =>
   `${count} ${unused ? "unused " : ""}${count === 1 ? "image" : "images"}`;
 
-export function ImageCleanup() {
+/** Opened from the sidebar's More menu; it scans as soon as it opens. */
+export function ImageCleanup({
+  close,
+  onCloseAutoFocus,
+}: {
+  close: () => void;
+  /** Where the keyboard goes afterwards: the menu item that opened this has gone. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   const { store, session } = useNotesContext();
   const online = useConnectionState() === "online";
   const connection = useRef(online);
   connection.current = online;
-  const [open, setOpen] = useState(false);
   // Changes the shell outbox keeps on this device for this account (none in the demo).
   const outbox = useOutboxSession();
   const outboxRef = useRef(outbox);
   outboxRef.current = outbox;
   // Read only once the outbox has loaded; fails closed for a signed-in account without one.
   const waiting = outboxWaiting(() => outboxRef.current, session?.mode === "demo");
-  const [phase, setPhase] = useState<Phase>({ kind: "scanning" });
+  const [phase, setPhase] = useState<Phase>(
+    online ? { kind: "scanning" } : { kind: "error", deleting: false },
+  );
   const request = useRef(0);
   // In-memory drafts of this tab, including any whose durable copy could not be written.
   const unsaved = () =>
@@ -88,26 +95,25 @@ export function ImageCleanup() {
       setPhase({ kind: "error", deleting: true, ...(reason && { reason }) });
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one scan for this opening; later ones are asked for
+  useEffect(() => {
+    if (online) void scan();
+    return () => {
+      request.current++;
+    };
+  }, []);
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={(value) => {
-        if (!value && phase.kind === "deleting") return;
-        setOpen(value);
-        if (value && online) void scan();
-        else {
-          request.current++;
-          if (value) setPhase({ kind: "error", deleting: false });
-        }
+        if (!value && phase.kind !== "deleting") close();
       }}
     >
-      <DialogTrigger asChild>
-        <Button variant="ghost">
-          <ImageMinus size={18} aria-hidden="true" />
-          Clean up unused images
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="notes-image-cleanup" showCloseButton={phase.kind !== "deleting"}>
+      <DialogContent
+        className="notes-image-cleanup"
+        showCloseButton={phase.kind !== "deleting"}
+        {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
+      >
         <DialogTitle>Clean up unused images</DialogTitle>
         <DialogDescription>
           Check images against all notes, including Archive, Trash, note history, unsaved drafts and
@@ -153,22 +159,11 @@ export function ImageCleanup() {
           )}
         </div>
         <div className="notes-confirm-actions">
-          <Button
-            variant="outline"
-            disabled={phase.kind === "deleting"}
-            onClick={() => {
-              request.current++;
-              setOpen(false);
-            }}
-          >
+          <Button variant="outline" disabled={phase.kind === "deleting"} onClick={close}>
             Close
           </Button>
           {phase.kind !== "deleting" && (
-            <Button
-              variant="outline"
-              disabled={!online || (open && busy)}
-              onClick={() => void scan()}
-            >
+            <Button variant="outline" disabled={!online || busy} onClick={() => void scan()}>
               Scan again
             </Button>
           )}

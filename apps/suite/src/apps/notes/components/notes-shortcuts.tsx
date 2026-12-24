@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ShortcutHelpSheet } from "@/shell/shortcuts/help-sheet";
 import { useShortcut } from "@/shell/shortcuts/provider";
 import type { StoredNote } from "../lib/model/store";
+import { focusCapture } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import type { useNotesSelection } from "../state/use-notes-selection";
 
@@ -28,11 +29,14 @@ export function NotesShortcuts({
   state,
   focused,
   focus,
+  reorder,
 }: {
   notes: readonly StoredNote[];
   state: ReturnType<typeof useNotesSelection>;
   focused: string | undefined;
   focus: (url: string) => void;
+  /** Moves a card among those of its section; absent where the list has a fixed order. */
+  reorder?: (url: string, step: 1 | -1) => void;
 }) {
   const [help, setHelp] = useState(false);
   const context = useNotesContext();
@@ -55,10 +59,13 @@ export function NotesShortcuts({
     if (list.length) void state.run(action(list), list);
   };
   // Open menus and listboxes own their keys (typeahead): a letter typed there is not a shortcut.
+  // Every shortcut asks on every key, so where the focus is answers first: looking through the
+  // whole page is slow with hundreds of cards.
+  const owners =
+    '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]';
   const available = () =>
-    !document.querySelector(
-      '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]',
-    ) && !document.activeElement?.closest('[role="menu"], [role="menuitem"], [role="listbox"]');
+    !document.activeElement?.closest(`textarea, [role="menuitem"], ${owners}`) &&
+    !document.querySelector(owners);
   const moveFocus = (direction: number) => {
     const index = notes.findIndex((note) => note.url === focused);
     const next =
@@ -80,6 +87,21 @@ export function NotesShortcuts({
   const bindings = [
     { keys: "j", label: "Next note", run: () => moveFocus(1) },
     { keys: "k", label: "Previous note", run: () => moveFocus(-1) },
+    ...(reorder
+      ? (
+          [
+            ["Shift+J", "Move note later", 1],
+            ["Shift+K", "Move note earlier", -1],
+          ] as const
+        ).map(([keys, label, step]) => ({
+          keys,
+          label,
+          run: () => {
+            const current = activeNote();
+            if (current) reorder(current.url, step);
+          },
+        }))
+      : []),
     { keys: "o", label: "Open note", run: open },
     {
       keys: "Enter",
@@ -97,7 +119,7 @@ export function NotesShortcuts({
     },
     {
       keys: "#",
-      label: "Move notes to trash",
+      label: "Delete notes",
       run: () => act(() => ({ type: "trash" })),
     },
     {
@@ -126,16 +148,8 @@ export function NotesShortcuts({
     {
       keys: "c",
       label: "New note",
-      run: () => {
-        const capture = document.querySelector(".notes-capture");
-        if (capture)
-          capture
-            .querySelector<HTMLElement>(
-              '[aria-label="Take a note"], [aria-label="Note title"], [aria-label="List item 1"], [aria-label="Note text"]',
-            )
-            ?.focus();
-        // Views without a capture bar (Archive, Trash, Search, Reminders) never write a note here.
-      },
+      // Views without a capture bar (Archive, Trash, Search, Reminders) never write a note here.
+      run: focusCapture,
     },
     {
       keys: "/",

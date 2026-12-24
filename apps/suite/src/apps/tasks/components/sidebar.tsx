@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import {
@@ -29,6 +30,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleDot,
   Ellipsis,
   Inbox,
   Plus,
@@ -172,7 +174,7 @@ function ProjectRow({
       depth={depth}
       subprojects={children}
     >
-      {disclosure !== undefined && <span className="tsk-project-disclosure">{disclosure}</span>}
+      {disclosure && <span className="tsk-project-disclosure">{disclosure}</span>}
       <ProjectDot colour={project.tracker.color} />
       {renaming ? (
         <div className="tsk-inline-edit" ref={renameRoot}>
@@ -192,9 +194,11 @@ function ProjectRow({
       ) : (
         <Link href={href} aria-current={path === href ? "page" : undefined}>
           <span>{name}</span>
-          <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
-            {count}
-          </span>
+          {count > 0 && (
+            <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
+              {count}
+            </span>
+          )}
         </Link>
       )}
       <ProjectColourPicker
@@ -514,7 +518,7 @@ export function TasksSidebar() {
       <Link href={href} aria-current={path === href ? "page" : undefined}>
         {icon}
         <span>{title}</span>
-        {count !== undefined && (
+        {Boolean(count) && (
           <span
             role="img"
             className="tsk-count"
@@ -536,21 +540,20 @@ export function TasksSidebar() {
   };
   return (
     <nav className="tsk-sidebar" aria-label="Tasks">
-      <Button
-        className="tsk-primary-add"
-        onClick={() => {
-          // Close the interim mobile drawer before moving focus back into the list.
-          document
-            .querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')
-            ?.click();
+      {/* On phones the shell closes its drawer when a form in it is submitted. */}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
           requestAnimationFrame(() => {
             openAddTask();
           });
         }}
       >
-        <Plus size={18} aria-hidden="true" />
-        Add task
-      </Button>
+        <Button type="submit" className="tsk-primary-add">
+          <Plus size={18} aria-hidden="true" />
+          Add task
+        </Button>
+      </form>
       <h2 className="tsk-nav-heading">Views</h2>
       <ul className="tsk-nav-list">
         {link(
@@ -587,7 +590,8 @@ export function TasksSidebar() {
               return (
                 <li key={project.url}>
                   <Link href={href} aria-current={path === href ? "page" : undefined}>
-                    {project.tracker.title ?? "Issues"}
+                    <CircleDot size={18} aria-hidden="true" />
+                    <span>{project.tracker.title ?? "Issues"}</span>
                   </Link>
                 </li>
               );
@@ -624,9 +628,11 @@ export function TasksSidebar() {
                       <Link href={href} aria-current={path === href ? "page" : undefined}>
                         <LabelDot colour={labelColour(name, tasks.projects)} />
                         <span>@{categories[0]?.name}</span>
-                        <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
-                          {count}
-                        </span>
+                        {count > 0 && (
+                          <span role="img" className="tsk-count" aria-label={`${count} open tasks`}>
+                            {count}
+                          </span>
+                        )}
                       </Link>
                       <LabelColourPicker name={categories[0]?.name ?? name} menu />
                     </li>
