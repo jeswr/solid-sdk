@@ -558,6 +558,30 @@ describe("composer component with the real cache and model", () => {
     expect(document.querySelector("textarea[placeholder]")).toBeNull();
     expect(query(".tsk-ghost").textContent).toContain("Add task");
   });
+
+  it("closes the phone sheet on Back, after its question about the typed task", async () => {
+    mobile = true;
+    const onClose = vi.fn();
+    const back = async () => {
+      await act(async () => {
+        history.back();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+    };
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 40)));
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose })));
+    await settle();
+    await type("Half a task");
+    await back();
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await back();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input().value).toBe("Half a task");
+    await type("");
+    await back();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 class LocalRecognition implements LocalRecognizer {

@@ -53,6 +53,7 @@ import {
 } from "../src/apps/drive/components/views";
 import { DriveProvider } from "../src/apps/drive/state/drive-context";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
+import { watchLayers } from "../src/shell/lib/back-layer";
 
 const ROOT = "https://pod.example/alice/";
 const BOB = "https://pod.example/bob/";
@@ -354,5 +355,47 @@ it("records foreign opens in the listing preview dialog without recording own ne
   await key(document.body, "ArrowRight");
   expect(stored()).toHaveLength(1);
   await act(async () => ui.setPreview(undefined));
+  await view.unmount();
+});
+
+it("closes the preview on Back, and lets its unsaved work or a link inside decide", async () => {
+  watchLayers();
+  let ui!: ReturnType<typeof useDriveUi>;
+  function Modal() {
+    ui = useDriveUi();
+    return h(PreviewDialog);
+  }
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  const back = async () => {
+    window.history.back();
+    await wait();
+  };
+  const view = await mount(wrap(h(Modal)));
+  const address = window.location.href;
+  const open = async () => {
+    await act(async () => ui.setPreview({ items: [own], index: 0 }));
+    await wait();
+    expect(ui.preview).toBeDefined();
+  };
+  await open();
+  await back();
+  expect(ui.preview).toBeUndefined();
+  expect(window.location.href).toBe(address);
+
+  await open();
+  let stay = true;
+  let release!: () => void;
+  await act(async () => {
+    release = ui.registerPreviewGuard(() => !stay);
+  });
+  await back();
+  expect(ui.preview).toBeDefined();
+  await act(async () => expect(ui.leavePreview()).toBe(false));
+  expect(ui.preview).toBeDefined();
+  stay = false;
+  await act(async () => expect(ui.leavePreview()).toBe(true));
+  expect(ui.preview).toBeUndefined();
+  release();
+  await wait();
   await view.unmount();
 });
