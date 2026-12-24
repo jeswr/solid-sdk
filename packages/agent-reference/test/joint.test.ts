@@ -1268,6 +1268,29 @@ it("keeps a contribution about another subject at the outbound gate (DA-8)", asy
   expect(da8().at(-1)).toMatchObject({ verdict: "pass" });
 });
 
+it("commits only the statement kinds its policy maps to the question's item (DA-8)", async () => {
+  const f = await openingFixture();
+  const generic = f.local.facts;
+  f.local.entry = {
+    ...required(f.local.entry),
+    inputKinds: { count: "deposit.count", sum: "deposit.total" },
+  };
+  expect(await f.receive(f.make())).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "inputs");
+  const mapped = generic.map((fact, i) => ({
+    ...fact,
+    claimType: i ? "deposit.total" : "deposit.count",
+  }));
+  f.local.facts = mapped;
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  // The pair that names no item cannot replace the mapped one after the opening either.
+  f.local.facts = generic;
+  await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+  f.local.facts = mapped;
+  expect(await holder.contribute()).toMatchObject({ ok: true });
+});
+
 it("refuses an expired input at opening and at contribution, and attests the earliest expiry", async () => {
   const f = await openingFixture();
   const correct = f.local.facts;

@@ -610,6 +610,11 @@ export interface GateContext {
     method: string;
     minimumContributors: number;
     item: string;
+    /**
+     * The kinds of the holder's own statements that give this item's count and sum (DA-8).
+     * Without it the generic `joint.count` and `joint.sum` are read, which name no item.
+     */
+    inputKinds?: { readonly count: string; readonly sum: string };
     receivers?: readonly string[];
     completeness?: string;
     purposes: readonly string[];

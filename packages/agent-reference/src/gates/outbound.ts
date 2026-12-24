@@ -37,6 +37,7 @@ import {
   translateTerms,
   withinTerms,
 } from "../mechanisms/access-translation.js";
+import { jointInputKinds, jointPolicy } from "../mechanisms/joint-attestation.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import { tightenUsage } from "../mechanisms/usage-model.js";
 import { MessageEnvelopeNode } from "../model/envelope.js";
@@ -830,14 +831,14 @@ export class OutboundGate {
         )
           return "a proof of the requested result";
       }
-      if (
-        fact.claimType === "joint.message" &&
-        ["joint.count", "joint.sum"].includes(String(claim.claimType))
-      ) {
+      if (fact.claimType === "joint.message") {
         const message = fact.statement?.value as JsonObject | undefined;
         const fixed = this.deps.gate.fixedJointSessions?.[String(message?.sessionId)];
         if (
           fixed &&
+          Object.values(jointInputKinds(jointPolicy(this.deps.gate, fixed))).includes(
+            String(claim.claimType),
+          ) &&
           fixed.purpose === purpose &&
           message?.session &&
           digestOf(message.session) === digestOf(fixed.session) &&

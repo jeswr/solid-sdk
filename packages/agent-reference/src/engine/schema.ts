@@ -106,6 +106,10 @@ const baseDomainProfileSchema = z.strictObject({
         method: z.string(),
         minimumContributors: z.number().int().positive(),
         item: z.string().min(1),
+        inputKinds: z
+          .strictObject({ count: z.string().min(1), sum: z.string().min(1) })
+          .refine(({ count, sum }) => count !== sum)
+          .optional(),
         receivers: z.array(iri).optional(),
         completeness: z.string().min(1).optional(),
         purposes: z.array(iri),
