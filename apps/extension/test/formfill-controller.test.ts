@@ -11,6 +11,12 @@ import {
 import type { FormFillResponse } from '../src/shared/messages';
 import { attachShadowTemplates } from './fixtures/forms/corpus';
 
+/**
+ * Scans rest between runs, for up to `SCAN_REST_MAX_MS`, and a scan of jsdom on a busy machine is
+ * slow. Vitest's own second is shorter than that rest.
+ */
+const waitFor = (passes: () => void) => vi.waitFor(passes, { timeout: 5 * SCAN_REST_MAX_MS });
+
 let dom: JSDOM;
 let cleanup: () => void;
 let receive: (message: unknown, sender: unknown, reply?: (nonce: string | null) => void) => void;
@@ -133,7 +139,7 @@ it('accepts only trusted click and Enter/Space activation', async () => {
   for (const trusted of [false, true]) {
     const before = send.mock.calls.length;
     click({ isTrusted: trusted, timeStamp: dom.window.performance.now() } as Event);
-    await vi.waitFor(() => expect(send.mock.calls.length).toBe(before + (trusted ? 2 : 0)));
+    await waitFor(() => expect(send.mock.calls.length).toBe(before + (trusted ? 2 : 0)));
   }
   for (const key of ['a', 'Enter', ' ']) {
     const before = send.mock.calls.length;
@@ -144,7 +150,7 @@ it('accepts only trusted click and Enter/Space activation', async () => {
       preventDefault: vi.fn(),
       timeStamp: dom.window.performance.now(),
     } as unknown as Event);
-    await vi.waitFor(() => expect(send.mock.calls.length).toBe(before + (key === 'a' ? 0 : 2)));
+    await waitFor(() => expect(send.mock.calls.length).toBe(before + (key === 'a' ? 0 : 2)));
   }
   expect(send.mock.calls.filter(([m]) => m.type === 'SOLID_FORMFILL_REQUEST')).toHaveLength(3);
 });
@@ -163,9 +169,9 @@ it.each([
 it('adds icons for late forms and removes them when the form becomes refused', async () => {
   mount('<main></main>');
   dom.window.document.body.insertAdjacentHTML('beforeend', html);
-  await vi.waitFor(() => expect(roots).toHaveLength(1));
+  await waitFor(() => expect(roots).toHaveLength(1));
   dom.window.document.querySelector('form')!.setAttribute('autocomplete', 'off');
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(dom.window.document.querySelector('[data-solid-formfill]')).toBeNull(),
   );
 });
@@ -174,7 +180,7 @@ it('sends only a nonce and field metadata and writes approved values without ove
   const submit = vi.fn();
   dom.window.document.querySelector('form')!.addEventListener('submit', submit);
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0]).toEqual({
     type: 'SOLID_FORMFILL_REQUEST',
     nonce: expect.any(String),
@@ -186,7 +192,7 @@ it('sends only a nonce and field metadata and writes approved values without ove
   expect((dom.window.document.getElementById('name') as HTMLInputElement).value).toBe('Alex');
   expect((dom.window.document.getElementById('address') as HTMLInputElement).value).toBe('');
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(4));
   expect(send.mock.calls.at(-1)![0]).toEqual({
     type: 'SOLID_FORMFILL_REPORT',
     filled: 0,
@@ -216,7 +222,7 @@ it('rechecks field refusal and classification after the preview, preserving newl
       { field: 'street-address', category: 'address', value: '42 Sample Street' },
     ],
   });
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(name.value).toBe('');
   expect(address.value).toBe('Typed while reviewing');
 });
@@ -228,7 +234,7 @@ it('drops another-origin replies, page messages and forged worker triggers', asy
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours', tab: { id: 3 } });
   expect(send).not.toHaveBeenCalled();
   receive({ type: 'SOLID_FORMFILL_TRIGGER' }, { id: 'ours' });
-  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
   expect((dom.window.document.getElementById('name') as HTMLInputElement).value).toBe('');
 });
 
@@ -282,7 +288,7 @@ it('puts the icon beside the first open-shadow field of a light form and never e
     ],
   };
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].fields).toEqual([
     { field: 'name', category: 'contact' },
     { field: 'street-address', category: 'address' },
@@ -301,7 +307,7 @@ it('gives a form inside an open shadow root its own icon and fill group', async 
   expect(deep('name')!.nextElementSibling!.hasAttribute('data-solid-formfill')).toBe(true);
   deep('name')!.focus();
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].fields).toEqual([{ field: 'name', category: 'contact' }]);
 });
 
@@ -312,7 +318,7 @@ it('groups ownerless controls without including fields from other forms', async 
   expect(roots).toHaveLength(1);
   deep('name')!.focus();
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0].fields).toEqual([
     { field: 'street-address', category: 'address' },
     { field: 'name', category: 'contact' },
@@ -346,7 +352,7 @@ it('rechecks shadow fields after the preview: a wrapper hidden meanwhile is not 
   );
   deep('name')!.focus();
   trigger();
-  await vi.waitFor(() => expect(requests()).toHaveLength(1));
+  await waitFor(() => expect(requests()).toHaveLength(1));
   // The page hides one field and swaps the other for a look-alike while the preview is open.
   deep('wrap')!.toggleAttribute('hidden');
   const address = deep('address')!;
@@ -359,7 +365,7 @@ it('rechecks shadow fields after the preview: a wrapper hidden meanwhile is not 
       { field: 'street-address', category: 'address', value: '42 Sample Street' },
     ],
   });
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(deep('name')!.value).toBe('');
   expect(address.value).toBe('');
   expect(swapped.value).toBe('');
@@ -376,7 +382,7 @@ it('rescans when a field appears inside an observed open root', async () => {
     .shadowRoot!.append(
       Object.assign(dom.window.document.createElement('input'), { autocomplete: 'name' }),
     );
-  await vi.waitFor(() => expect(roots).toHaveLength(1));
+  await waitFor(() => expect(roots).toHaveLength(1));
 });
 
 it('finds a root attached after the scan when focus next moves, since attachShadow is silent', async () => {
@@ -388,7 +394,7 @@ it('finds a root attached after the scan when focus next moves, since attachShad
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(roots).toHaveLength(0);
   dom.window.document.getElementById('elsewhere')!.focus();
-  await vi.waitFor(() => expect(roots).toHaveLength(1));
+  await waitFor(() => expect(roots).toHaveLength(1));
   cleanup();
   expect(deep('name')!.nextElementSibling).toBeNull();
 });
@@ -409,7 +415,7 @@ const settle = async () => {
 const scanAfter = async (change: () => void) => {
   const walks = vi.spyOn(dom.window.Document.prototype, 'createTreeWalker');
   change();
-  await vi.waitFor(() => expect(walks).toHaveBeenCalled(), { timeout: SCAN_REST_MAX_MS * 2 });
+  await waitFor(() => expect(walks).toHaveBeenCalled());
   walks.mockRestore();
   await settle();
 };
@@ -425,7 +431,7 @@ it('stops placing the icon when placing it makes the field ineligible, instead o
   const created = vi.spyOn(dom.window.Document.prototype, 'createElement');
   const spans = () => created.mock.calls.filter(([name]) => name === 'span').length;
   cleanup = installFormFill(dom.window as unknown as Window & typeof globalThis);
-  await vi.waitFor(() => expect(spans()).toBe(ICON_PLACEMENTS), { timeout: 10_000 });
+  await waitFor(() => expect(spans()).toBe(ICON_PLACEMENTS));
   await scanAfter(addParagraph);
   expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(0);
   // Further mutations in the same window place nothing more.
@@ -434,7 +440,7 @@ it('stops placing the icon when placing it makes the field ineligible, instead o
   // The allowance returns with time, and is again bounded.
   now.mockReturnValue(1_000 + ICON_WINDOW_MS);
   await scanAfter(addParagraph);
-  await vi.waitFor(() => expect(spans()).toBe(2 * ICON_PLACEMENTS), { timeout: 10_000 });
+  await waitFor(() => expect(spans()).toBe(2 * ICON_PLACEMENTS));
   await scanAfter(addParagraph);
   expect(spans()).toBe(2 * ICON_PLACEMENTS);
   // Once the page stops fighting the icon, it stays.
@@ -442,7 +448,7 @@ it('stops placing the icon when placing it makes the field ineligible, instead o
   now.mockReturnValue(1_000 + 2 * ICON_WINDOW_MS);
   await scanAfter(addParagraph);
   expect(dom.window.document.querySelectorAll('#a + [data-solid-formfill]')).toHaveLength(1);
-});
+}, 60_000);
 
 it('survives a scan that throws, and scans again on the next mutation', async () => {
   dom = new JSDOM(html, { url: 'https://shop.example/checkout' });
@@ -457,7 +463,7 @@ it('survives a scan that throws, and scans again on the next mutation', async ()
   expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(0);
   walker.mockRestore();
   dom.window.document.body.append(dom.window.document.createElement('p'));
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(dom.window.document.querySelectorAll('[data-solid-formfill]')).toHaveLength(1),
   );
 });
@@ -504,7 +510,7 @@ it('works on a page whose named elements shadow the document and form properties
   installListening(dom.window);
   expect(document.querySelectorAll('#name + [data-solid-formfill]')).toHaveLength(1);
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect((document.getElementById('name') as HTMLInputElement).value).toBe('Alex');
   expect(() => cleanup()).not.toThrow();
   cleanup = () => {};
@@ -523,7 +529,7 @@ it('requests and writes only the fields that can be seen', async () => {
     ],
   };
   trigger();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[0][0]).toEqual({
     type: 'SOLID_FORMFILL_REQUEST',
     nonce: expect.any(String),
@@ -541,7 +547,7 @@ const trapHtml = `<form><input id="name" autocomplete="name">
   <div id="trap" hidden><input id="tel" autocomplete="tel"></div></form>`;
 const requested = () =>
   requests().map(([message]) => message.fields.map((f: { field: string }) => f.field));
-const finished = (fills: number) => vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2 * fills));
+const finished = (fills: number) => waitFor(() => expect(send).toHaveBeenCalledTimes(2 * fills));
 const showTrap = async () => {
   dom.window.document.getElementById('trap')!.hidden = false;
   // The mutation makes the controller scan, and that scan finds the field shown.
@@ -710,9 +716,9 @@ it('says when the details are slow or can’t be read, and nothing otherwise', a
   wait();
   trigger();
   expect(note()).toBeNull();
-  await vi.waitFor(() => expect(note()).toBe('Getting your details…'), { timeout: 3_000 });
+  await waitFor(() => expect(note()).toBe('Getting your details…'));
   answer({ values: [], failed: true });
-  await vi.waitFor(() => expect(note()).toMatch(/^Your details couldn’t be read/));
+  await waitFor(() => expect(note()).toMatch(/^Your details couldn’t be read/));
   // The review's own window takes over as soon as it opens.
   onWindow.get('blur')!({});
   expect(note()).toBeNull();
@@ -740,7 +746,7 @@ it('takes itself out of the page when nobody is signed in, and when the extensio
   expect(icons()).toBe(1);
   // What an update leaves behind: a copy whose extension can no longer be reached.
   vi.stubGlobal('chrome', { runtime: {} });
-  await vi.waitFor(() => {
+  await waitFor(() => {
     addParagraph();
     expect(icons()).toBe(0);
   });
@@ -773,7 +779,7 @@ it('checks every field, then writes every field, then dispatches the events', as
       : Promise.resolve(),
   );
   trigger();
-  await vi.waitFor(() => expect(requests()).toHaveLength(1));
+  await waitFor(() => expect(requests()).toHaveLength(1));
   expect(requests()[0][0].fields).toHaveLength(3);
   // The page hides one field while the preview is open, and shows it again from the
   // first event of the fill, for the length of that listener's task.
@@ -795,7 +801,7 @@ it('checks every field, then writes every field, then dispatches the events', as
       { field: 'tel', category: 'contact', value: '+44 20 7946 0000' },
     ],
   });
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   // The field hidden at the check is not written, though it is shown by the first event.
   expect(input('tel').value).toBe('');
   expect(trap.hidden).toBe(false);
@@ -829,7 +835,7 @@ it.each([
   for (let index = 0; index < 50; index++) document.body.dispatchEvent(new dom.window.Event(type));
   expect(timers).toHaveBeenCalledTimes(1);
   expect(icons()).toBe(0);
-  await vi.waitFor(() => expect(icons()).toBe(1));
+  await waitFor(() => expect(icons()).toBe(1));
   // A scan still queued when the script is torn down never runs.
   document.querySelector('[data-solid-formfill]')!.remove();
   document.body.dispatchEvent(new dom.window.Event(type));
@@ -1006,7 +1012,7 @@ it('confirms only the new request after a back/forward restore and drops the old
   expect(send).toHaveBeenCalledTimes(2);
   expect(check(second)).toBe(second);
   release(response);
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   expect(deep('name')!.value).toBe('Alex');
   expect(check(second)).toBeNull();
 });

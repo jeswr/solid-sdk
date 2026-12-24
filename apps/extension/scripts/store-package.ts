@@ -154,6 +154,8 @@ export function problems(
   );
   // Edge refuses a listing that names another browser.
   check(!/chrome|chromium|google|firefox/i.test(name + description), 'the listing names a browser');
+  // Earlier browsers let content scripts read the stored access decisions.
+  check(Number(manifest.minimum_chrome_version) >= 140, 'browsers before version 140 are let in');
   check(manifest.version === version, 'the manifest and package.json have different versions');
   check(
     /^\d{1,5}(\.\d{1,5}){0,3}$/.test(version) &&

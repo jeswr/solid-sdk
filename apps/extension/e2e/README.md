@@ -10,7 +10,7 @@ pnpm exec turbo run build --filter=@jeswr/app-suite --filter=@jeswr/app-extensio
 pnpm --filter @jeswr/app-extension run test:e2e
 ```
 
-CI runs the same E2E command in `.github/workflows/extension.yml`; `gate.yml` covers lint,
+CI packs the store zip and runs the same specs on its contents in `.github/workflows/extension.yml`; `gate.yml` covers lint,
 typecheck, unit tests and build. The command builds `dist/`, then Playwright's global
 setup starts an in-memory Community Solid Server on port 3000, seeded from
 `setup/seed.json` and `setup/templates/pod/`, with an isolated Components.js module root
@@ -84,8 +84,15 @@ events to the worker. Each seeded pod's `.meta` marks it as a storage
 signs people in as someone else's account and checks that nothing is stored.
 
 `screenshots.spec.ts` is skipped unless `CAPTURE_STORE_SCREENSHOTS=1` is set. With it, the
-spec rewrites the five 1280 by 800 captures in `docs/store-listing/screenshots/` from the
-two seeded accounts, with generated monogram avatars.
+spec rewrites the five 1280 by 800 pictures in `docs/store-listing/screenshots/` from the
+two seeded accounts, with generated monogram avatars, then the promotional pictures and the
+toolbar icons. The local addresses are swapped for example ones first.
+
+`ordinary-pages.spec.ts` checks what the extension leaves alone: signed out, no form-fill script,
+no menu item and no worker wake; after signing in, open pages gain the fill button without
+moving; after signing out, it goes.
+
+Set `EXTENSION_DIR` to test another unpacked build. CI sets it to the unpacked store zip.
 
 To run just these browser checks (also included in the normal E2E command):
 
