@@ -129,6 +129,67 @@ describe("credential admission and verification", () => {
     await expect(parseCredential(JSON.stringify(doc))).rejects.toThrow();
   });
 });
+describe("what a card says beyond its signature", () => {
+  const opts = {
+    resolveKey: () => key.publicKey,
+    now,
+    resolveStatus: () => ({ status: "absent" as const }),
+  };
+  const state = async (edit: (doc: Record<string, unknown>) => void) => {
+    const doc = JSON.parse(source);
+    edit(doc);
+    return (await checkCredential(JSON.stringify(doc), opts)).state;
+  };
+
+  it.each<[string, (doc: Record<string, unknown>) => void]>([
+    [
+      "an empty-list claim",
+      (d) => Object.assign(d.credentialSubject as object, { "PhD, first": [] }),
+    ],
+    ["a null claim", (d) => Object.assign(d.credentialSubject as object, { "PhD, first": null })],
+    ["nested nothing", (d) => Object.assign(d.credentialSubject as object, { PhD: [[], [null]] })],
+    [
+      "a data-model 1.1 end date",
+      (d) => Object.assign(d, { expirationDate: "2099-01-01T00:00:00Z" }),
+    ],
+    ["a type that is no IRI", (d) => (d.type as string[]).push("https://a.example:99999/Passport")],
+    ["a proof member", (d) => Object.assign(d.proof as object, { challenge: "nonce" })],
+  ])("is never shown as verified: %s", async (_name, edit) => {
+    // Such a member writes nothing to the signed graph, so the signature alone still matched.
+    expect(await state(() => {})).toBe("verified");
+    expect(await state(edit)).not.toBe("verified");
+  });
+
+  it("does not give a data-model 2.0 credential the dates of data model 1.1", () => {
+    const dates = { issuanceDate: "2020-01-01", expirationDate: "2099-01-01" };
+    const { validFrom, validUntil } = summariseCredential({ validFrom: "2026-01-01", ...dates });
+    expect({ validFrom, validUntil }).toEqual({ validFrom: "2026-01-01", validUntil: undefined });
+    expect(summariseCredential({ validUntil: "2027-01-01", ...dates }).validFrom).toBeUndefined();
+  });
+
+  it("could not be checked when the card names a status list and none was looked up", async () => {
+    const listed = await issue({
+      credential: {
+        issuer: vc.issuer,
+        credentialSubject: { id: "https://holder.example/#me" },
+        credentialStatus: {
+          type: "BitstringStatusListEntry",
+          statusPurpose: "revocation",
+          statusListIndex: "1",
+          statusListCredential: "https://academy.example/status",
+        },
+      },
+      key,
+    });
+    const text = JSON.stringify({ ...credentialToJsonLd(listed), proof: listed.proof });
+    const { resolveStatus: _resolveStatus, ...withoutStatus } = opts;
+    expect(await checkCredential(text, { ...withoutStatus, now: new Date() })).toMatchObject({
+      state: "unknown",
+    });
+    const valid = { ...opts, now: new Date(), resolveStatus: () => ({ status: "valid" as const }) };
+    expect(await checkCredential(text, valid)).toMatchObject({ state: "verified" });
+  });
+});
 const displays = {
   MALFORMED: ["invalid", "Signature invalid / not from this issuer"],
   NO_PROOF: ["invalid", "Signature invalid / not from this issuer"],
