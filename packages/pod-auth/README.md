@@ -1096,7 +1096,9 @@ description advertises (no credentials, no redirects, `[]` on any failure). The 
 a broker must still require each one to lie inside the session's stored roots.
 
 Both factories establish an identity before returning. Client credentials use a DPoP grant and report
-the configured client identifier as the subject, with no inferred WebID. CID mode signs short-lived,
+the configured client identifier as the subject, with no inferred WebID. They send their credentials
+with the first request to their own roots, because a publicly readable resource never asks for them
+and would answer the agent as a stranger; everywhere else they still wait to be asked. CID mode signs short-lived,
 AS-audience JWTs with `sub = iss = client_id = documentUrl`, exchanged for storage Bearer tokens.
 Before exposing a CID identity or signing a subject token, pod-auth dereferences the CID document
 without credentials or redirects, requires the exact `JsonWebKey` method, controller and
