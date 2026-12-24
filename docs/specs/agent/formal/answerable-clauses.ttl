@@ -781,9 +781,10 @@ c:CORE-C-3 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.1 Verdicts and outcomes";
     ans:level level:MUST-NOT;
-    ans:text "`indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate\n  verdict leads to ask for more when the sender could resolve it and to refuse otherwise.\n  Outbound, it leads to stop, or to step-up authorization when the mandate allows the\n  principal, or a designated approver, to decide such cases.";
-    ans:formalisation ans:Formalised;
-    ans:formalisedBy rule:blocked, rule:refer, rule:resolve, rule:unresolved.
+    ans:text "`indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate\n  verdict leads to ask for more when the sender could resolve it and to refuse otherwise.\n  Outbound, it leads to stop, or to step-up authorization when the mandate allows the\n  principal, or a designated approver, to decide such cases.\n  When the verdicts that count in a gate run lead to different outcomes, the first of these\n  that any of them leads to is the outcome. Inbound: refuse, then the hold of CORE-C-7, then\n  ask for more, then admit. Outbound: stop, then stop and ask for more (CORE-OUT-15), then\n  step-up authorization, then go. So nobody is asked to decide about a message that a check\n  before the question refused, or about an action that another check stops. The order applies\n  to the verdicts the run gave. A hold under CORE-IN-19 ends the run, so the checks after it\n  give no verdict until the message is evaluated again after a yes. The reason of the outcome\n  is the reason of the first verdict, in check order, that leads to it, unless section 5.2\n  names another. For a message, the verdicts that count are those left after the rules of\n  section 5.2 for an item and the message.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:admit, rule:ask-other-party, rule:blocked, rule:challenge, rule:go, rule:hold-objection, rule:hold-sender, rule:refer, rule:refuse, rule:replace, rule:resolve, rule:step-up, rule:stop, rule:unresolved;
+    ans:proseOnlyBecause "The precedence of the rules carries the order of outcomes. Which verdict's reason the outcome takes is not modelled.".
 
 c:CORE-C-4 a ans:Clause;
     ans:clauseId "CORE-C-4";

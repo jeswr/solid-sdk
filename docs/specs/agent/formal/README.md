@@ -35,8 +35,8 @@ vocabulary changes.
 | Document | Formalised | PartlyFormalised | ProseOnly | Total |
 | --- | ---: | ---: | ---: | ---: |
 | Core | 0 | 32 | 38 | 70 |
-| Decision Semantics | 6 | 29 | 15 | 50 |
-| Both | 6 | 61 | 53 | 120 |
+| Decision Semantics | 5 | 30 | 15 | 50 |
+| Both | 5 | 62 | 53 | 120 |
 
 [The clause graph](answerable-clauses.ttl) gives each numbered bullet one IRI under
 `https://answerableagents.org/ns/clause/`. Its document is the version IRI in the
@@ -107,13 +107,15 @@ graphs, the registries, the ontology and the profiles.
 Each of the 16 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
 precedence. `ans:anyVerdict` needs one matching verdict. `ans:allVerdicts` requires every
 check and restricts each verdict of the gate run to the indicated set. `ans:atCheck`
-restricts a match to that check. An integrity failure wins first (precedence 3). Next
-(precedence 2) come the rows that encode "Curability comes first" of §5.2 (a `fail` or
-`indeterminate` the sender cannot cure refuses, whatever the other verdicts give) and the
-record that cannot be written (CORE-OUT-9a: stop, whatever the mandate allows). The model
-applies "curability comes first" to every inbound check, not only to needed kinds of claim;
-that is its reading. Other rows have equal precedence. Ties preserve all candidate
-outcomes.
+restricts a match to that check. The precedence follows the order of outcomes in CORE-C-3.
+Inbound, an integrity failure wins first (precedence 4). Next (3) come the rows that encode
+"Curability comes first" of §5.2 (a `fail` or `indeterminate` the sender cannot cure refuses,
+whatever the other verdicts give), then a hold (2), then ask for more and admit (1).
+Outbound, a record that cannot be written wins first (4; CORE-OUT-9a: stop, whatever the
+mandate allows), then stop (3), then stop and ask for more (2), then step-up authorization
+and go (1). The model applies "curability comes first" to every inbound check, not only to
+needed kinds of claim; that is its reading. No two rows of equal precedence give different
+outcomes. If a change made two do so, the checker would report the pair (`overlap`).
 
 `ans:curable` asks whether the sender can cure the cause of one verdict. `ans:canApprove`
 asks whether the mandate lets an approver decide one verdict. Both are properties of each
@@ -167,16 +169,6 @@ until its next decision.
 
 ## Contradictions and open interpretations
 
-- **CORE-C-2, CORE-C-3, CORE-E-4, CORE-OUT-7, CORE-OUT-15, CORE-IN-20, CORE-IN-22.** There
-  is still no general tie-break for mixed verdicts (the first open question of Decision
-  Semantics). With curability and approval per verdict and curability first, the eleven
-  overlapping row pairs are: inbound, a hold for an objection (CORE-IN-22) against a curable
-  `fail`, an `ask-more` or a curable `indeterminate` at an earlier check
-  (`hold-objection`/`replace`, `challenge`/`hold-objection`, `hold-objection`/`resolve`);
-  outbound, `stop` against `step-up` and against `refer`, `blocked` against `step-up` and
-  against `refer` (two undecided verdicts, one an approver may decide), and stop and ask for
-  more (CORE-OUT-15) against `stop`, `step-up`, `refer` and `blocked`. "A prohibition still
-  stops the action" (§5.3) settles stop against step-up for a prohibition only.
 - **CORE-C-2, CORE-C-3, CORE-E-8.** Core §5.3 and Decision Semantics §4 say three results.
   The registry distinguishes a fourth, `does-not-arise`, for `not-applicable`. The §5.1
   verdict table also omits "or" before the last example for `indeterminate` where the
@@ -233,7 +225,6 @@ with a zero-based event index.
 ```text
 SHACL: 0 findings
 Model: 120 clauses, 16 decision rules, 98 reason codes
-  overlap: 11   https://answerableagents.org/ns/rule/hold-objection / https://answerableagents.org/ns/rule/replace at 1 (integrity=pass source=fail(curable=true) authority=ask-principal)
 Traces: 336 files, 8329 gate runs, 8281 gate decisions, 183 files with findings
   check-order: 311  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[160] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid

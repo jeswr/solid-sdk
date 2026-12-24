@@ -8,8 +8,7 @@ implementation that claims it. The revisions are listed at the end.
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
 way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and rules
-for turning verdicts into outcomes. One combination of verdicts is not yet settled by a
-clause (see the open questions). It stands to Answerable Core as the ODRL Formal
+for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
 defines an evaluator.
 
@@ -241,6 +240,16 @@ because the gate records no `decision` and no verdict for it.
   verdict leads to ask for more when the sender could resolve it and to refuse otherwise.
   Outbound, it leads to stop, or to step-up authorization when the mandate allows the
   principal, or a designated approver, to decide such cases.
+  When the verdicts that count in a gate run lead to different outcomes, the first of these
+  that any of them leads to is the outcome. Inbound: refuse, then the hold of CORE-C-7, then
+  ask for more, then admit. Outbound: stop, then stop and ask for more (CORE-OUT-15), then
+  step-up authorization, then go. So nobody is asked to decide about a message that a check
+  before the question refused, or about an action that another check stops. The order applies
+  to the verdicts the run gave. A hold under CORE-IN-19 ends the run, so the checks after it
+  give no verdict until the message is evaluated again after a yes. The reason of the outcome
+  is the reason of the first verdict, in check order, that leads to it, unless section 5.2
+  names another. For a message, the verdicts that count are those left after the rules of
+  section 5.2 for an item and the message.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
@@ -715,9 +724,6 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
 
 ## Open questions
 
-- A complete table for combining verdicts. CORE-C-2 and CORE-C-3 settle the common cases.
-  What an evaluation gives when one check fails and another asks for more is fixed today by
-  the published outlines, not by a clause.
 - Where the reference engine diverges: a replacement that cannot succeed. CORE-IN-20 and
   CORE-E-9 say the outcome is refuse when nothing the sender could supply would cure a
   failure, and section 5.2 now reads the same way: a listed reason code makes a failure a
@@ -786,3 +792,5 @@ Proposed. Each needs the maintainer's decision before it is in force.
   before the time window. It gave the reverse, so a public request that was both late and
   meant for another agent had two right answers. The reference engine already checks the
   audience first.
+- CORE-C-3 says which outcome holds when the verdicts of one gate run lead to several. That
+  closes the first open question of this document.

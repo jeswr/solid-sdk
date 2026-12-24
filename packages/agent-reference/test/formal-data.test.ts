@@ -23,7 +23,7 @@ const ans = "https://answerableagents.org/ns#";
 const rule = `${ns}rule/`;
 const statusCounts = [
   [0, 32, 38],
-  [6, 29, 15],
+  [5, 30, 15],
 ];
 const changed = (before: string, after: string) => (path: string) =>
   path.startsWith("../../docs/specs/agent/formal/")
@@ -157,8 +157,30 @@ describe("Answerable formal graphs", () => {
       ]),
     );
   });
-  it("finds actual conflicting inputs, with curability and approval per verdict", () => {
-    const issues = checkConsistency(model, clauses);
+  it("finds no conflicting inputs under the order of outcomes of CORE-C-3", () => {
+    expect(checkConsistency(model, clauses)).toEqual([]);
+    const highest = (outcome: string, gate: string) =>
+      Math.max(
+        ...model.rules
+          .filter((r) => r.gate === gate && r.outcome === outcome)
+          .map((r) => r.precedence),
+      );
+    const inbound = ["refuse", "ask-principal", "ask-more"].map((o) => highest(o, "inbound"));
+    const outbound = ["stop", "ask-more", "ask-principal"].map((o) => highest(o, "outbound"));
+    for (const order of [inbound, outbound])
+      expect(order).toEqual([...new Set(order)].sort((a, b) => b - a));
+  });
+  it("detects conflicting inputs, with curability and approval per verdict", () => {
+    // Without the order of CORE-C-3, every row below the two that always win is a tie.
+    const flat = loadSemantics((path) =>
+      path.endsWith("answerable-decision-semantics.ttl")
+        ? packageText(path).replace(
+            /(ans:outcome o:(?:stop|ask-principal|ask-more) ; ans:precedence )[23]/g,
+            "$11",
+          )
+        : packageText(path),
+    );
+    const issues = checkConsistency(flat, clauses);
     expect(issues.map((i) => i.kind)).toEqual(Array(11).fill("overlap"));
     const pairs = issues
       .filter((i) => i.kind === "overlap")
@@ -199,8 +221,8 @@ describe("Answerable formal graphs", () => {
     );
     const altered = loadSemantics(
       changed(
-        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15",
-        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9",
+        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-OUT-15",
+        "ans:atCheck check:fitness ;\n    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-E-9",
       ),
     );
     expect(checkConsistency(altered, clauses).filter((i) => i.kind === "outcome-clause")).toEqual([

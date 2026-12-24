@@ -27,8 +27,8 @@ const mutations: [string, string, string, string][] = [
   [
     "an inbound rule with an outbound outcome",
     ds,
-    "ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-IN-20",
-    "ans:curable false ; ans:outcome o:stop ; ans:precedence 2 ; ans:clause c:CORE-IN-20",
+    "ans:curable false ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-IN-20",
+    "ans:curable false ; ans:outcome o:stop ; ans:precedence 3 ; ans:clause c:CORE-IN-20",
   ],
   [
     "a rule at a check of the other gate",
@@ -87,7 +87,7 @@ const mutations: [string, string, string, string][] = [
   [
     "a decision rule with precedence zero",
     ds,
-    "ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15",
+    "ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-OUT-15",
     "ans:outcome o:ask-more ; ans:precedence 0 ; ans:clause c:CORE-OUT-15",
   ],
   [

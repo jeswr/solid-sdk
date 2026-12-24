@@ -327,11 +327,11 @@ v:ask-principal ans:tableMeaning "The agent's own principal, or a designated app
 rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
-    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-E-9 .
+    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-E-9 .
 rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-IN-20 .
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
 rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
     ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-E-9 .
 rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
@@ -339,23 +339,23 @@ rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail 
 rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
     ans:curable true ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-19 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-19 .
 rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
-    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-IN-22 .
+    ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 2 ; ans:clause c:CORE-IN-22 .
 rule:go a ans:DecisionRule ; ans:gate gate:outbound ; ans:allVerdicts v:pass, v:not-applicable ;
     ans:necessaryOnly true ; ans:outcome o:go ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
 rule:stop a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:fail ;
-    ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-E-4 .
+    ans:outcome o:stop ; ans:precedence 3 ; ans:clause c:CORE-E-4 .
 rule:step-up a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:ask-principal ;
     ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-OUT-7 .
 rule:refer a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
     ans:canApprove true ; ans:outcome o:ask-principal ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
 rule:blocked a ans:DecisionRule ; ans:gate gate:outbound ; ans:anyVerdict v:indeterminate ;
-    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 1 ; ans:clause c:CORE-C-3 .
+    ans:canApprove false ; ans:outcome o:stop ; ans:precedence 3 ; ans:clause c:CORE-C-3 .
 rule:record-unavailable a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:evidence ;
-    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 2 ; ans:clause c:CORE-OUT-9a .
+    ans:anyVerdict v:indeterminate ; ans:outcome o:stop ; ans:precedence 4 ; ans:clause c:CORE-OUT-9a .
 rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck check:fitness ;
-    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 1 ; ans:clause c:CORE-OUT-15 .
+    ans:anyVerdict v:ask-more ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-OUT-15 .
 
 # ---- Section 5.2. Check rules for inbound items and messages ----
 # Conditions that need facts a trace does not carry are stated in rdfs:comment only.
