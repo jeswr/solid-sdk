@@ -221,3 +221,8 @@ An app can then continue online and tell the user that offline edits will not be
 kept on the device. `retireLocalMirror(namespace, instanceName)` archives only
 unconfirmed state after a superseded publisher has closed; the archive stays in
 the namespace registry for later explicit deletion.
+
+`openLocalMirror(name, doc, state)` takes what `encodeStateAsUpdate(doc)` returns, if the caller
+has it, and then reads a long document two times fewer. Each opening of a mirror adds the whole
+document to it; `openLocalMirror` folds those copies into one once they hold more than 1 MiB and
+four times the document.
