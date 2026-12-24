@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import { purgeDrivePins } from "@/apps/drive/state/pins";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
-import { resetDemoPod } from "@/lib/demo-pod/browser";
 import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/constants";
+import { resetDemoPod } from "@/lib/demo-pod/open";
 import { leaveWithoutAsking } from "../lib/leave-warning";
 import { demoAccount } from "./demo-backend";
 

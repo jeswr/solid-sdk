@@ -67,6 +67,10 @@ html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .
   padding-block: var(--phone-top) var(--phone-bottom);
 }
 
+html[data-phone] .shell-boot {
+  height: calc(100dvh - var(--phone-top) - var(--phone-bottom));
+}
+
 /* Buttons and notices that float over a page sit above the tab bar, wherever that is. */
 @media (max-width: 767px) {
   html[data-phone]

@@ -5,7 +5,6 @@ import { Button, toast } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { createFromTemplate } from "@/lib/templates/create";
 import { TemplateLauncher } from "./template-picker";
 export function StartSomethingNew({ session }: { session: PodSession }) {
   const router = useRouter();
@@ -26,7 +25,9 @@ export function StartSomethingNew({ session }: { session: PodSession }) {
               disabled={busy}
               onClick={() => {
                 setBusy(true);
-                void createFromTemplate(session, template)
+                // The document editor comes with it, so it loads only when it is used.
+                void import("@/lib/templates/create")
+                  .then(({ createFromTemplate }) => createFromTemplate(session, template))
                   .then((href) => {
                     if (currentSession.current === session) router.push(href);
                   })

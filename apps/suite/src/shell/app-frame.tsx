@@ -2,12 +2,13 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
-import { type AppSlug, LoadingSkeleton } from "@jeswr/suite-ui";
+import type { AppSlug } from "@jeswr/suite-ui";
 import { type ComponentProps, type ReactNode, Suspense, useEffect } from "react";
 import { SuiteFrame, type SuiteFrameProps } from "@/components/interim-shell/suite-frame";
 import { appFolder, hasAppFolder } from "@/lib/app-folder";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { LazyGuard, LazyShell } from "./app-frame-loaders";
+import { BootFrame } from "./boot-frame";
 import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
 
@@ -35,7 +36,7 @@ type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
 export function AppSessionGuard({ children }: { children: React.ReactNode }) {
   const accounts = useOptionalAccounts();
   return accounts && (accounts.status === "loading" || accounts.status === "signed-out") ? (
-    <Suspense>
+    <Suspense fallback={<BootFrame />}>
       <LazyGuard>{children}</LazyGuard>
     </Suspense>
   ) : (
@@ -104,7 +105,7 @@ export function AppFrame({
   if (!accounts) return <SuiteFrame {...props} context={props.context ?? title} />;
   return (
     // A cold load paints a placeholder while the shell chunk arrives (#620 F14).
-    <Suspense fallback={<LoadingSkeleton preset="list" label={t("common.loading")} />}>
+    <Suspense fallback={<BootFrame />}>
       <LazyShell
         app={props.app}
         pageTitle={title}
