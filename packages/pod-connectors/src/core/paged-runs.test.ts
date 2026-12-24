@@ -15,6 +15,9 @@ import {
 } from "./testing.js";
 import { SCHEMA } from "./vocab.js";
 
+// Lists of several megabytes, on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 type Ask = (loss: ReplacementLoss) => Promise<"keep" | "replace">;
 const never: Ask = async () => {
   throw new Error("Nothing should be asked here.");

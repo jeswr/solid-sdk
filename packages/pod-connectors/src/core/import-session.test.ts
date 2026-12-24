@@ -433,6 +433,22 @@ it("takes superseded records out of the document that a merge adds to", async ()
   expect(["a", "b", "c"].map((id) => stored.has(`${url}#${id}`))).toEqual([false, true, true]);
 });
 
+it("asks about a list in several documents once, and only where records would go", async () => {
+  const onReplace = vi.fn(async () => "replace" as const);
+  const { session, doc } = setup(undefined, { onReplace });
+  const stored = doc("songs.ttl", ["a", "b"]).dataset;
+  await session.pages.settle(doc("songs.ttl", ["a", "b", "c"]), stored, ["songs.ttl"]);
+  expect(onReplace).not.toHaveBeenCalled();
+  await session.pages.settle(doc("songs.ttl", ["c"]), stored, ["songs.ttl"]);
+  expect(onReplace).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ items: 2, stored: 2, incoming: 1 }),
+  );
+  await session.finish();
+  // A host that does not want to be asked is not.
+  const silent = setup();
+  await silent.session.pages.settle(silent.doc("songs.ttl", []), stored, ["songs.ttl"]);
+});
+
 describe("a second pass over a document", () => {
   it("sends nothing when this run has already stored exactly that", async () => {
     const first = setup();

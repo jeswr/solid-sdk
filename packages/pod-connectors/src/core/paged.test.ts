@@ -281,6 +281,18 @@ describe("a list that outgrows one document", () => {
     expect((await pagedContext(ctx, SMALL).read(SLUG))?.size).toBeGreaterThan(0);
   });
 
+  it("passes over a page that has gone since the folder was read", async () => {
+    const { ctx, documents, mocks } = pod();
+    await pagedContext(ctx, SMALL).write(doc(list(messages(0, 5))));
+    const read = mocks.read.getMockImplementation() as typeof mocks.read;
+    mocks.read.mockImplementation(async (slug) =>
+      slug === pageSlug(SLUG, 2) ? undefined : read(slug),
+    );
+    const whole = (await pagedContext(ctx, SMALL).read(SLUG)) as Store;
+    expect(["1", "2", "4"].map((id) => !!text(whole, named(id)))).toEqual([true, false, true]);
+    expect(documents.size).toBe(3);
+  });
+
   it("replaces a list without its first page by one that has it", async () => {
     const { ctx, documents } = pod();
     await pagedContext(ctx, SMALL).write(doc(list(messages(0, 3))));
