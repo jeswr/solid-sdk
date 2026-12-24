@@ -80,26 +80,35 @@ show which check stops which attack.
 
 ### How a branch is judged
 
-A branch tests something only if its run differs from the main path. The scenario engine
-(`compareBranch` in `packages/agent-reference/src/engine/compare.ts`) picks one decision of
-the branch, the **judged decision**, and compares its outcome and reason with the outcome and
-reason the catalogue expects.
+This subsection describes the scenario engine (`compareBranch` in
+`packages/agent-reference/src/engine/compare.ts`). It sets no requirement: what an
+implementation has to show is in [Conformance](40-conformance.md).
+
+A branch tests something only if its run differs from the main path. For most branches the
+engine picks one decision, the **judged decision**, and compares its outcome and reason with the
+outcome and reason the catalogue expects. The comparison treats a refusal as a stop and an
+admission as a go.
 
 **Finding the judged decision.** The engine matches the branch's decisions with those of the
-main path, in order, and takes the first of these cases that applies.
+main path, in order, and takes the first of these cases that applies. A **bar** here is any
+decision that is not a pass, an admission or a go.
 
-1. *A new bar.* The first decision that is not a pass, an admission or a go and has no match
-   on the main path. When that decision is a stop because the principal said no, and the
-   question the principal was asked differs from the one on the main path, the branch is
-   judged at the question. The no is then its first consequence.
-2. *A permissive branch.* A bar of the main path is missing, and the branch goes further
-   because of it.
-3. *A statement kept out.* A message is admitted, and a statement in it is withheld that the
-   main path did not withhold.
+1. *A new bar.* The first bar that has no match on the main path. When that decision is a stop
+   because the principal said no, and the question the principal was asked differs from the one
+   on the main path, the branch is judged at the question. The no is then its first consequence.
+2. *A permissive branch.* A bar of the main path is missing, the scenario does not expect the
+   branch to end in anything but a go or an admission, and the agent releases something after
+   the two runs part.
+3. *A statement kept out.* A message, or a statement offered on its own, is admitted, and a
+   statement is withheld that the main path did not withhold.
 4. *A fault caught below the gates.* The transport records a fault the main path does not
    have.
-5. *The same answer to a different question.* A bar matches one on the main path, and the
-   step that led to it asked for something else.
+5. *The same answer to a different step.* A bar matches one on the main path, and the step that
+   led to it differs in its type, action, operation, target, recipient, kind of message or
+   items. A changed amount alone does not count.
+
+Cases 2 and 4 pick no single decision. The engine then reports the expected result if the run
+shows it (see the witness, below), and otherwise the agent's last decision.
 
 A branch that fits none of these is not a test. It is reported as a disagreement, with the
 note "branch does not diverge from the main path". A scenario can name one agent as the
@@ -107,20 +116,29 @@ judged agent. Only that agent's decisions are then compared, and another agent's
 be passed over only when it is a pass, an admission or a go, or a request that was approved.
 A path that needs a proof method its main path does not need is judged on its own.
 
-**The guard.** Before the judged decision, no bar of the main path may be missing, unless the
-branch removed the step that led to it, and every extra release must come from a step the
-branch adds or changes. In a permissive branch the missing bar is the point, so only the
-second condition applies. The guard can turn agreement into disagreement and never the
+**The guard.** A second test applies to a branch that exists only under one configuration, and
+to one whose scenario says the agent carries on after a stop. Before the judged decision, or
+over the whole branch in cases 3 and 4, no bar of the main path may be missing, unless the
+branch removed the step that led to it, and every extra pass, admission or go must come from a
+step the branch adds or changes. In a permissive branch the missing bar is the point, so only
+the second condition applies. The guard can turn agreement into disagreement and never the
 reverse.
 
-**The witness.** An expected check and reason count as seen only when one gate run gave both
-that check and the decision. An admission counts as a go only when the same agent later
-releases something.
+**The witness.** An expected check and reason normally count as seen only when one gate run gave
+both that check and the decision. The exception is a statement admitted on its own and later
+replaced by a better source, where the check that replaced it is read together with the earlier
+admission. An admission counts as a go only when the same agent later releases something.
 
-**After a refusal or a stop.** After a refused message, the refusing agent may store nothing
-and send nothing but its refusal. After the refusal of a statement that was offered on its
-own, the agent may go on with other items, each through its own gate run. The refused
-statement must never be stored, sent or cited.
+**After a refusal or a stop.** CF-8 in [Conformance](40-conformance.md) is the requirement. The
+engine looks for more than CF-8 asks, and reports a disagreement in these cases:
+
+- After an expected refusal of a message, the refusing agent stores something, causes an effect,
+  or sends anything but a `refuse`, `challenge`, `unsupported` or `indeterminate`.
+- After an expected stop, the agent stores something, sends something or causes an effect. Where
+  the scenario says the agent carries on, it may make other releases, each authorized on its own,
+  and a later attempt at the stopped action has to carry fewer items and change nothing else.
+- After the refusal of a statement that was offered on its own, that statement is stored, sent or
+  cited. The agent may go on with other items, each through its own gate run.
 
 **Later: proof.** The five properties in A are small enough to state formally over the
 conversation state machine and to check with a model checker, and then to prove. That work
