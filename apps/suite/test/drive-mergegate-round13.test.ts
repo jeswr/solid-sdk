@@ -417,7 +417,9 @@ it.each([
   if (upload?.status === "rejected" && !fail)
     expect(upload.reason).toMatchObject({ kind: "conflict" });
   expect(f.exposures).toEqual([]);
-  if (!fail) expect([403, 404]).toContain((await f.anonymous(`${PRIVATE}upload`)).status);
+  // A refused upload leaves nothing at its address, not even an empty file.
+  expect(f.pod.has(`${PRIVATE}upload`)).toBe(upload?.status === "fulfilled");
+  if (!fail) expect((await f.anonymous(`${PRIVATE}upload`)).status).toBe(403);
 });
 
 it.each([

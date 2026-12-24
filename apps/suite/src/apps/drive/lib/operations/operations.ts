@@ -297,7 +297,7 @@ export async function moveItems(
   urls: readonly (string | Pick<DriveItem, "url" | "etag" | "verifyHeaders">)[],
   targetFolder: string,
   /** Give an item whose name is taken there a free one, such as `notes (1).txt`. */
-  { keepBoth = false } = {},
+  { keepBoth = false, signal }: { keepBoth?: boolean; signal?: AbortSignal | undefined } = {},
 ): Promise<BatchResult<{ from: string; to: string; identity: MoveResult }>> {
   const result: BatchResult<{ from: string; to: string; identity: MoveResult }> = {
     done: [],
@@ -306,6 +306,7 @@ export async function moveItems(
   for (const selected of urls) {
     const url = typeof selected === "string" ? selected : selected.url;
     try {
+      signal?.throwIfAborted();
       if (parentOf(url) === targetFolder) continue;
       if (url.endsWith("/") && targetFolder.startsWith(url)) {
         throw new DriveError("conflict", 409, targetFolder);
@@ -770,7 +771,8 @@ export async function trashItems(
   client: DriveClient,
   driveRoot: string,
   items: readonly DriveItem[],
-  options: { webId?: string; now?: Date } = {},
+  /** Once the signal says stop, the items that were not begun are left as they are. */
+  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined } = {},
 ): Promise<BatchResult<TrashEntry>> {
   return exclusiveBatch(
     client,
@@ -798,7 +800,7 @@ async function trashItemsUnlocked(
   client: DriveClient,
   driveRoot: string,
   items: readonly DriveItem[],
-  options: { webId?: string; now?: Date } = {},
+  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
 ): Promise<BatchResult<TrashEntry>> {
   const owner = `urn:uuid:${crypto.randomUUID()}`;
   liveTransfers.add(owner);
@@ -834,7 +836,7 @@ async function runTrash(
   client: DriveClient,
   driveRoot: string,
   items: readonly DriveItem[],
-  options: { webId?: string; now?: Date },
+  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
   owner: string,
 ): Promise<BatchResult<TrashEntry>> {
   const result: BatchResult<TrashEntry> = { done: [], failed: [] };
@@ -898,6 +900,7 @@ async function runTrash(
   // another entry between its placeholder creation and ACL installation.
   for (const [index, entry] of entries.entries()) {
     try {
+      options.signal?.throwIfAborted();
       const identity = await client.move(
         entry.original,
         entry.url,

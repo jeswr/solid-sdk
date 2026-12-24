@@ -29,6 +29,7 @@ import {
 } from "./commit";
 import { rethrowPendingDeletion } from "./deletion";
 import { type ProtectionRequirement, protectionLedger } from "./protection-ledger";
+import { holdsBytes } from "./read-back";
 
 // Shared by all clients in this tab, including the fresh client used by undo.
 const provisioning = new Map<string, Promise<void>>();
@@ -303,12 +304,15 @@ export function ancestorGuard(options: {
         }
         await verifyAccess?.(access.looks.recent());
         await binding.recheck(access.looks.recent());
+        // Without the new item's version nothing says that the access goes to what was made here.
+        if (decision.kind === "archived" && !response.headers.get("etag"))
+          throw new DriveAccessError("Creation receipt unavailable");
         const policy =
           decision.kind === "archived"
             ? await install(url, decision.acl, decision.from, {
                 identity: {
                   url,
-                  etag: response.headers.get("etag") ?? "",
+                  etag: response.headers.get("etag") as string,
                   verifyHeaders: (headers) => {
                     binding.verifyEndpoint(url, headers);
                     return undefined;
@@ -573,6 +577,10 @@ export function ancestorGuard(options: {
   return {
     guard,
     check,
+    /** Take away an empty item made here that was never filled, while it is still just that. */
+    discard: async (url: string, made: { response: Response; policy?: OwnAccess }) => {
+      if (await holdsBytes(http, url, new Blob([]))) await cleanup(url, made.response, made.policy);
+    },
     folder: resource,
     file: (
       url: string,

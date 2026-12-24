@@ -12,7 +12,7 @@ export const RDF_READ_BACK_LIMIT = 5 * 1024 * 1024;
 export const BYTE_READ_BACK_LIMIT = 100 * 1024 * 1024;
 const RDF_MEDIA_TYPES = new Set<string>([
   ...SUPPORTED_RDF_MEDIA_TYPES,
-  // parseRdf currently rejects these; keep them on the RDF path to fail closed.
+  // parseRdf rejects these: only the exact bytes certify them.
   "text/n3",
   "application/rdf+xml",
 ]);
@@ -42,6 +42,26 @@ async function sameBytes(response: Response, sent: Blob | string): Promise<boole
     }
   }
   return offset === expected.length;
+}
+
+/** A response's body, given up once it is longer than `limit`. */
+async function atMost(response: Response, limit: number): Promise<Blob> {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  if (response.body) {
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        await reader.cancel();
+        throw new Error("The answer is too long to compare");
+      }
+      parts.push(value);
+    }
+  }
+  return new Blob(parts);
 }
 
 /** Whether the file at `url` holds exactly these bytes now. */
@@ -76,10 +96,19 @@ export async function storedValidator(
       return undefined;
     }
     if (rdf) {
-      // Parse the response stream with a byte budget too: reserialization may expand
-      // a small upload. The same base resolves relative IRIs in either syntax.
+      // A server may hand back exactly what it was sent. That needs no parser, which some kinds
+      // don't have here, and an empty placeholder of others isn't a document at all.
+      const stored = await atMost(current, RDF_READ_BACK_LIMIT);
+      if (
+        !url.endsWith("/") &&
+        mediaType(responseType) === mediaType(contentType) &&
+        (await sameBytes(new Response(stored), sent))
+      )
+        return etag;
+      // What is parsed has a byte budget too: reserialization may expand a small upload. The same
+      // base resolves relative IRIs in either syntax.
       const options = { baseIRI: url, maxBytes: RDF_READ_BACK_LIMIT };
-      const actual = await parseRdf(current.body ?? "", responseType, options);
+      const actual = await parseRdf(await stored.text(), responseType, options);
       const expected = await parseRdf(await new Response(sent).text(), contentType, options);
       if (!url.endsWith("/")) return isomorphicGraph(expected, actual) ? etag : undefined;
       // A server describes a folder itself: compare the rest, and accept no other items in it.
