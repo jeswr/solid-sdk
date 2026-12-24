@@ -10,6 +10,7 @@ import type {
   StoredItem,
 } from "../lib/model";
 import { durationMilliseconds } from "../lib/model/validation";
+import type { DueTask } from "./task-due";
 
 export const VIEWS = ["month", "week", "day", "agenda"] as const;
 export type CalendarView = (typeof VIEWS)[number];
@@ -169,10 +170,26 @@ export function calendarHref(view: CalendarView, date: string): string {
 export function rangeKey(webId: string, calendars: string[], from: string, to: string): string {
   return JSON.stringify([webId, [...calendars].sort(), from, to]);
 }
-export function rangeTitle(view: CalendarView, date: string, weekStart: number): string {
+/** `short` fits a phone's toolbar: "Wed 23 Dec", "21 – 27 Dec", without the year. */
+export function rangeTitle(
+  view: CalendarView,
+  date: string,
+  weekStart: number,
+  short = false,
+): string {
   const start = localDate(date);
+  if (short && view !== "month") {
+    const text = (key: string, options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat(undefined, options).format(localDate(key)).replace(",", "");
+    const dayMonth = { day: "numeric", month: "short" } as const;
+    if (view === "day") return text(date, { ...dayMonth, weekday: "short" });
+    const range = visibleRange(view, date, weekStart);
+    const last = addDays(range.to, -1);
+    const sameMonth = range.from.slice(0, 7) === last.slice(0, 7);
+    return `${text(range.from, sameMonth ? { day: "numeric" } : dayMonth)} – ${text(last, dayMonth)}`;
+  }
   if (view === "day")
-    return new Intl.DateTimeFormat("en-GB", {
+    return new Intl.DateTimeFormat(undefined, {
       weekday: "long",
       day: "numeric",
       month: "long",
@@ -181,9 +198,9 @@ export function rangeTitle(view: CalendarView, date: string, weekStart: number):
       .format(start)
       .replace(",", "");
   if (view === "month")
-    return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" }).format(start);
+    return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(start);
   const range = visibleRange(view, date, weekStart);
-  return new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat(undefined, {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -203,18 +220,18 @@ export function occursOn(event: CalendarEvent, day: string): boolean {
 }
 export function eventTime(event: CalendarEvent): string {
   if (typeof event.start === "string") return "All day";
-  const format = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const format = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
   return event.end instanceof Date
     ? `${format.format(event.start)}–${format.format(event.end)}`
     : format.format(event.start);
 }
 export function eventDateRange(event: CalendarEvent): string {
-  const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" });
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
   if (typeof event.start === "string") {
     const end = typeof event.end === "string" ? addDays(event.end, -1) : event.start;
     return `${format.formatRange(localDate(event.start), localDate(end))} · All day`;
   }
-  const timed = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short" });
+  const timed = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
   return event.end instanceof Date
     ? timed.formatRange(event.start, event.end)
     : timed.format(event.start);
@@ -228,12 +245,14 @@ export function recurrenceSummary(rule: RecurrenceRule): string {
       ? `Every ${rule.interval} ${{ DAILY: "days", WEEKLY: "weeks", MONTHLY: "months", YEARLY: "years" }[rule.frequency]}`
       : frequency;
   const days = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
-  return `${base}${rule.byDay?.length ? ` on ${rule.byDay.map((d) => days[d]).join(", ")}` : ""}${rule.count ? ` · ${rule.count} occurrences` : ""}${rule.until ? ` · until ${dateKey(rule.until)}` : ""}`;
+  return `${base}${rule.byDay?.length ? ` on ${rule.byDay.map((d) => days[d]).join(", ")}` : ""}${rule.count ? ` · ${rule.count} occurrences` : ""}${rule.until ? ` · until ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(typeof rule.until === "string" ? localDate(rule.until) : rule.until)}` : ""}`;
 }
 export interface Preferences {
   hidden: string[];
   view: CalendarView;
   weekStart: number;
+  /** The person picked `weekStart` themselves; otherwise it follows the browser's language. */
+  weekStartChosen?: boolean;
 }
 export function preferencesKey(webId: string): string {
   return `suite:calendar:${webId}`;
@@ -244,6 +263,24 @@ export function defaultWeekStart(locale?: {
 }): number {
   const first = locale?.weekInfo?.firstDay ?? locale?.getWeekInfo?.().firstDay;
   return first === undefined ? 1 : first % 7;
+}
+/**
+ * The first day of the week where the person is, from the browser's languages. A language without
+ * a region ("en") says nothing about the place, so the next one is asked; Monday if none knows.
+ */
+export function browserWeekStart(languages: readonly string[]): number {
+  for (const language of languages)
+    try {
+      const locale = new Intl.Locale(language);
+      if (locale.region) return defaultWeekStart(locale);
+    } catch {
+      /* Not a language tag. */
+    }
+  return 1;
+}
+/** Only a chosen first day is stored, so an unchosen one keeps following the browser. */
+export function storedPreferences({ weekStart, weekStartChosen, ...rest }: Preferences): string {
+  return JSON.stringify(weekStartChosen ? { ...rest, weekStart } : rest);
 }
 export function readPreferences(raw: string | null, weekStart: number): Preferences {
   const fallback: Preferences = { hidden: [], view: "week", weekStart };
@@ -256,10 +293,13 @@ export function readPreferences(raw: string | null, weekStart: number): Preferen
         ? value.hidden.filter((id: unknown): id is string => typeof id === "string")
         : [],
       view: isView(value.view) ? value.view : "week",
-      weekStart:
-        Number.isInteger(value.weekStart) && value.weekStart >= 0 && value.weekStart <= 6
-          ? value.weekStart
-          : weekStart,
+      ...(Number.isInteger(value.weekStart) && value.weekStart >= 0 && value.weekStart <= 6
+        ? // Earlier versions stored the default too; one equal to it still follows the browser.
+          {
+            weekStart: value.weekStart,
+            ...(value.weekStart === weekStart ? {} : { weekStartChosen: true }),
+          }
+        : { weekStart }),
     };
   } catch {
     return fallback;
@@ -269,7 +309,7 @@ export function projectTimed(events: Occurrence[], from: string, dayCount: numbe
   return Array.from({ length: dayCount }, (_, day) => {
     const date = addDays(from, day);
     return events
-      .filter((e) => e.data.start instanceof Date && occursOn(e.data, date))
+      .filter((e) => !spansDays(e.data) && occursOn(e.data, date))
       .map((event) => {
         const start = event.data.start as Date;
         const end = event.data.end instanceof Date ? event.data.end : new Date(+start + 1800000);
@@ -285,23 +325,25 @@ export function projectTimed(events: Occurrence[], from: string, dayCount: numbe
       });
   }).flat();
 }
-/** A multi-day occurrence is listed on every intersecting visible civil day. */
+/** A multi-day occurrence is listed on every intersecting visible civil day; tasks when due. */
 export function agendaGroups(
   events: Occurrence[],
   from: string,
   to: string,
-): { day: string; events: Occurrence[] }[] {
-  const groups: { day: string; events: Occurrence[] }[] = [];
+  tasks: readonly DueTask[] = [],
+): { day: string; events: Occurrence[]; tasks: DueTask[] }[] {
+  const groups: ReturnType<typeof agendaGroups> = [];
   for (let day = from; day < to; day = addDays(day, 1)) {
     const matches = events.filter((event) => occursOn(event.data, day));
-    if (matches.length) groups.push({ day, events: matches });
+    const due = tasks.filter((task) => dateKey(task.due) === day);
+    if (matches.length || due.length) groups.push({ day, events: matches, tasks: due });
   }
   return groups;
 }
 
 export function reminderSummary(reminder: Reminder): string {
   if (reminder.triggerTime)
-    return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
       reminder.triggerTime,
     );
   const seconds = durationMilliseconds(reminder.triggerOffset as string) / 1000;
@@ -321,6 +363,27 @@ export function reminderSummary(reminder: Reminder): string {
     }
   }
   return `${labels.join(" ")} ${seconds < 0 ? "before" : "after"}`;
+}
+
+/** Milliseconds in a day, the length from which a timed event belongs in the all-day row. */
+const DAY = 86400000;
+/** Shown as a bar over whole days: an all-day event, or a timed one of a day or longer. */
+export function spansDays({ start, end }: CalendarEvent): boolean {
+  return typeof start === "string" || (end instanceof Date && +end - +start >= DAY);
+}
+/** Where a new event starts when none was picked: the next full hour today, 09:00 another day. */
+export function newEventTimes(day: string, now = new Date()): { start: Date; end: Date } {
+  const start = localDate(day);
+  start.setHours(day === dateKey(now) ? now.getHours() + 1 : 9);
+  return { start, end: new Date(+start + 3600000) };
+}
+/** The minute a time grid opens at: a little before now, else before the first event, else 08:00. */
+export function openingMinute(events: Occurrence[], days: readonly string[], now: Date): number {
+  if (days.includes(dateKey(now))) return Math.max(0, now.getHours() * 60 + now.getMinutes() - 90);
+  const starts = events
+    .filter((event) => !spansDays(event.data))
+    .map(({ data }) => (data.start as Date).getHours() * 60 + (data.start as Date).getMinutes());
+  return starts.length ? Math.max(0, Math.min(...starts) - 30) : 480;
 }
 
 /** Reconcile only a selection that intersects the refreshed range. */

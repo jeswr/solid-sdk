@@ -16,12 +16,15 @@ import {
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
-import { entities, type PlaceData } from "../src/model.js";
+import { entities, type PlaceData, type PlacesSnapshot } from "../src/model.js";
 import {
   createPlacesRepository,
+  type DeletedRecord,
   importId,
   openPlacesRepository,
+  PlacesChangedError,
   PlacesPrivacyError,
+  type RestoredRecord,
   sameImportedRecord,
 } from "../src/repository.js";
 import { parseGoogleTimeline } from "../src/timeline.js";
@@ -195,7 +198,7 @@ it("creates private folders and a private Type Index, imports shards, edits, and
     saved: true,
     category: "outdoors",
   });
-  await expect(repo.savePlace(before, { name: "Stale" })).rejects.toThrow("changed elsewhere");
+  await expect(repo.savePlace(before, { name: "Stale" })).rejects.toThrow(PlacesChangedError);
   await repo.importTimeline(input);
   snapshot = await repo.load();
   expect(snapshot.places).toHaveLength(1);
@@ -1195,6 +1198,21 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(snapshot.places[0]?.url).toContain("/assigned-");
     expect(snapshot.visits[0]?.data.place).toBe(entities.Place.subject(snapshot.places[0]!.url));
   });
+  it("brings visits along when a restored place gets another address", async () => {
+    const f = await renamed();
+    await f.repo.importTimeline(input);
+    const before = await f.repo.load();
+    const deleted: DeletedRecord[] = [];
+    await f.repo.removePlace(before.places[0]!, before.visits, (record) => deleted.push(record));
+    await f.repo.restore(deleted);
+    const after = await f.repo.load();
+    expect(after.skipped).toBe(0);
+    expect(after.places[0]!.url).not.toBe(before.places[0]!.url);
+    expect(after.places[0]!.data).toEqual(before.places[0]!.data);
+    expect(after.visits.map(({ data }) => data.place)).toEqual([
+      entities.Place.subject(after.places[0]!.url),
+    ]);
+  });
   it("finds the version with a HEAD when the create response has none", async () => {
     const f = await renamed();
     const create = vi.mocked(f.storage.create).getMockImplementation()!;
@@ -1700,6 +1718,38 @@ describe("opening Places to show it", () => {
     await share(f, collection);
     await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
   });
+  // Every lost connection used to be reported as storage that others might see.
+  it("tells a lost connection from access that has changed", async () => {
+    const f = await reopening();
+    await f.repo.initialize();
+    await f.repo.load();
+    const lost = (url: string) => new StorageError("network", { method: "GET", url });
+    const [head, read] = [vi.mocked(f.storage.head), vi.mocked(f.storage.read)];
+    const [answerHead, answerRead] = [head.getMockImplementation(), read.getMockImplementation()];
+    if (!answerHead || !answerRead) throw new Error("Missing storage");
+    const offline = (answers: (url: string) => boolean) => {
+      head.mockImplementation(async (url, ...rest) => {
+        if (answers(url)) return answerHead(url, ...rest);
+        throw lost(url);
+      });
+      read.mockImplementation(async (url, ...rest) => {
+        if (answers(url)) return answerRead(url, ...rest);
+        throw lost(url);
+      });
+    };
+    offline(() => false);
+    // The listing still answers, so nothing explains the checks: that is no proof of privacy.
+    await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
+    // A generator that fails before its first entry.
+    f.listed.mockImplementation((url) => ({
+      [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(lost(url)) }),
+    }));
+    await expect(f.repo.load()).rejects.toMatchObject({ code: "network" });
+    // One folder that is known to be shared outweighs whatever else could not be asked.
+    await share(f, `${root}places/journeys/`);
+    offline((url) => !url.startsWith(collection));
+    await expect(f.repo.load()).rejects.toThrow(PlacesPrivacyError);
+  });
   it("doesn't wait for registration, and hands its warning over", async () => {
     const f = await reopening();
     await f.transport(`${root}settings/privateTypeIndex.ttl.acl`, {
@@ -1865,5 +1915,183 @@ describe("sameImportedRecord (sst-5o1d)", () => {
       expect(
         sameImportedRecord("Journey", journey as never, { ...journey, ...change } as never),
       ).toBe(false);
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("adding, correcting and deleting by hand", () => {
+  const cafe: Omit<PlaceData, "created" | "modified"> = {
+    name: "Café",
+    latitude: 51.05,
+    longitude: 3.72,
+    category: "food",
+    saved: true,
+  };
+  const visit = {
+    source: "manual" as const,
+    startTime: new Date("2026-12-01T10:00:00Z"),
+    endTime: new Date("2026-12-01T11:00:00Z"),
+    confidence: 0.4,
+  };
+  async function shareFile(f: Awaited<ReturnType<typeof fixture>>, url: string) {
+    await f.transport(`${url}.acl`, {
+      method: "PUT",
+      headers: { "if-none-match": "*" },
+      body: await writeWac(ownerPolicy("https://stranger.example/me", true), url, `${url}.acl`),
+    });
+  }
+  it("adds a place and a visit, corrects them, and deletes them together", async () => {
+    const f = await fixture();
+    await expect(f.repo.addPlace(cafe)).rejects.toThrow("Open private");
+    await f.repo.initialize();
+    const place = await f.repo.addPlace(cafe);
+    expect(place).toEqual((await f.repo.load()).places[0]);
+    expect(place.data).toMatchObject({ ...cafe, created: expect.any(Date) });
+    // The same place added again is a second place: only imports are merged.
+    const twin = await f.repo.addPlace(cafe);
+    expect(twin.url).not.toBe(place.url);
+
+    const logged = await f.repo.addVisit(place.url, visit);
+    expect(logged.url).toContain("/visits/2026/12/");
+    expect(logged.data).toEqual({ ...visit, place: entities.Place.subject(place.url) });
+    const corrected = await f.repo.saveVisit(logged, {
+      endTime: new Date("2026-12-01T12:00:00Z"),
+      notes: "Lunch",
+      confidence: undefined,
+    });
+    expect(corrected.data).toEqual({
+      place: logged.data.place,
+      source: "manual",
+      startTime: visit.startTime,
+      endTime: new Date("2026-12-01T12:00:00Z"),
+      notes: "Lunch",
+    });
+    await expect(
+      f.repo.saveVisit(corrected, { endTime: new Date("2026-12-01T09:00:00Z") }),
+    ).rejects.toThrow("End must follow start");
+
+    const moved = await f.repo.savePlace(place, {
+      address: "Ghent",
+      latitude: 51.06,
+      notes: undefined,
+    });
+    expect(moved.data).toMatchObject({ address: "Ghent", latitude: 51.06, longitude: 3.72 });
+    expect((await f.repo.savePlace(moved, { address: undefined })).data).not.toHaveProperty(
+      "address",
+    );
+
+    const now = await f.repo.load();
+    const target = now.places.find((item) => item.url === place.url)!;
+    await expect(
+      f.repo.removePlace(now.places.find((item) => item.url === twin.url)!, now.visits),
+    ).rejects.toThrow("another place");
+    const removed: string[] = [];
+    await f.repo.removePlace(target, now.visits, ({ url }) => removed.push(url));
+    expect(removed).toEqual([logged.url, place.url]);
+    expect(await f.repo.load()).toMatchObject({ places: [{ url: twin.url }], visits: [] });
+    await f.repo.removePlace(twin, []);
+    expect((await f.repo.load()).places).toEqual([]);
+  });
+  // An undo that wrote the known fields again would lose what other apps had added.
+  it("puts deleted records back as they were, at the same addresses", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const start = await f.repo.load();
+    const [place] = start.places;
+    const visits = start.visits.filter(
+      ({ data }) => data.place === entities.Place.subject(place!.url),
+    );
+    const note = `<${place!.url}#note> <https://other.example/says> "Keep me" .`;
+    const file = await f.memory.read(place!.url);
+    await f.memory.write(place!.url, `${await file.text()}\n${note}`, {
+      ifMatch: file.etag!,
+      contentType: "text/turtle",
+    });
+    const before = await f.repo.load();
+    const deleted: DeletedRecord[] = [];
+    await f.repo.removePlace(
+      before.places.find(({ url }) => url === place!.url)!,
+      before.visits.filter(({ url }) => visits.some((visit) => visit.url === url)),
+      (record) => deleted.push(record),
+    );
+    deleted.push(await f.repo.removeJourney(before.journeys[0]!));
+    expect(await f.repo.load()).toMatchObject({ visits: [], journeys: [] });
+    const restored: RestoredRecord[] = [];
+    await f.repo.restore(deleted, (record) => restored.push(record));
+    expect(restored.map(({ kind }) => kind)).toEqual(["Place", "Visit", "Journey"]);
+    const plain = ({ places, visits: all, journeys }: PlacesSnapshot) =>
+      [...places, ...all, ...journeys].map(({ url, data }) => ({ url, data }));
+    const after = await f.repo.load();
+    expect(plain(after)).toEqual(plain(before));
+    expect(after.places).toContainEqual(restored[0]!.record);
+    expect(await (await f.memory.read(place!.url)).text()).toContain("Keep me");
+    // Doing it twice adds nothing twice.
+    await f.repo.restore(deleted);
+    expect(plain(await f.repo.load())).toEqual(plain(before));
+    await expect(f.repo.restore([{ ...deleted[0]!, url: `${root}profile/card` }])).rejects.toThrow(
+      "outside this collection",
+    );
+  });
+  it("deletes a journey and a visit only as the version that was seen", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const { journeys, visits } = await f.repo.load();
+    await expect(f.repo.removeJourney({ ...journeys[0]!, etag: '"old"' })).rejects.toThrow(
+      "changed elsewhere",
+    );
+    await f.repo.removeJourney(journeys[0]!);
+    expect(f.storage.delete).toHaveBeenLastCalledWith(journeys[0]!.url, {
+      ifMatch: journeys[0]!.etag,
+    });
+    await f.repo.removeVisit(visits[0]!);
+    expect(await f.repo.load()).toMatchObject({ journeys: [], visits: [] });
+  });
+  it("refuses records outside their own folder", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(input);
+    const { places, visits, journeys } = await f.repo.load();
+    const outside = "outside this collection";
+    await expect(f.repo.removeVisit({ ...visits[0]!, url: places[0]!.url })).rejects.toThrow(
+      outside,
+    );
+    await expect(f.repo.removeJourney({ ...journeys[0]!, url: visits[0]!.url })).rejects.toThrow(
+      outside,
+    );
+    await expect(
+      f.repo.removeVisit({ ...visits[0]!, url: `${root}places/visits/a/b/c/d.ttl` }),
+    ).rejects.toThrow(outside);
+    await expect(f.repo.addVisit(`${root}profile/card`, visit)).rejects.toThrow(outside);
+    await expect(f.repo.addVisit(places[0]!.url, visit)).resolves.toBeDefined();
+  });
+  it("refuses to change or use a record that has been shared", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    const place = await f.repo.addPlace(cafe);
+    const logged = await f.repo.addVisit(place.url, visit);
+    await shareFile(f, logged.url);
+    await expect(f.repo.removePlace(place, [logged])).rejects.toThrow(PlacesPrivacyError);
+    await expect(f.repo.saveVisit(logged, { notes: "Hello" })).rejects.toThrow(PlacesPrivacyError);
+    // The place stays while one of its visits could not be deleted.
+    expect((await f.repo.load()).places).toHaveLength(1);
+    await shareFile(f, place.url);
+    await expect(f.repo.addVisit(place.url, visit)).rejects.toThrow(PlacesPrivacyError);
+  });
+  it("reports a place or new record it cannot read back", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.memory.create(`${root}places/places/`, "", {
+      name: "empty.ttl",
+      contentType: "text/turtle",
+    });
+    await expect(f.repo.addVisit(`${root}places/places/empty.ttl`, visit)).rejects.toThrow(
+      "missing place",
+    );
+    vi.mocked(f.storage.create).mockImplementationOnce((parent, _body, options) =>
+      f.memory.create(parent, "", options),
+    );
+    await expect(f.repo.addPlace(cafe)).rejects.toThrow("Cannot read the saved place");
   });
 });

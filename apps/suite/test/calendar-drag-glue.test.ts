@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import "./helpers/british-dates";
 import { describe, expect, it } from "vitest";
 import { MAX_DAY_DELTA } from "../src/apps/calendar/lib/drag";
 import type { CalendarEvent } from "../src/apps/calendar/lib/model";
