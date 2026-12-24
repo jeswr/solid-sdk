@@ -227,6 +227,8 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         });
         return true;
       };
+      // The owner deleted the conversation: a reply would bring it back with nothing else in it.
+      if (!numbered.some(({ n }) => n === request.n)) return done("skipped");
       // An agent turn after the request (an earlier write whose bookkeeping was lost) answers it.
       if (after.some(({ turn }) => agent(turn))) return done("written");
       // A newer owner turn is answered instead, with this one as context.

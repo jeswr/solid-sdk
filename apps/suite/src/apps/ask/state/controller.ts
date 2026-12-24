@@ -5,6 +5,7 @@ import {
   type AnswerModel,
   answerQuestion,
   buildGroundedPrompt,
+  canFollow,
   type GroundedAnswer,
   type GroundedPrompt,
   MAX_QUESTION_CHARS,
@@ -56,7 +57,8 @@ export interface AskState {
 const RECENT = 8;
 
 /**
- * One single-question controller per pod session; no conversation or durable history.
+ * One single-question controller per pod session, with no durable history. A question can lean on
+ * the one before it, and is then answered as the whole question that `answer.asked` gives.
  * Every question is answered in the browser first. A model is an injected `AnswerModel`, there
  * is none today, and without one the consent and answering states are never entered.
  */
@@ -83,6 +85,8 @@ export class AskController {
   #request = new AbortController();
   /** How to answer the question that was asked while the pod was still being read. */
   #waiting: { noAi: boolean; online: boolean } | undefined;
+  /** The last whole question that had an answer, for "And the month before?". */
+  #context: string | undefined;
   readonly model: AnswerModel | undefined;
   readonly demo: boolean;
   readonly #options: AskOptions;
@@ -110,10 +114,10 @@ export class AskController {
     this.#set({ reading, examples, progress: undefined });
     const waiting = this.#waiting;
     this.#waiting = undefined;
-    const { question, scope, status } = this.#state;
+    const { answer, question, scope, status } = this.#state;
     if (waiting) await this.ask(question, waiting.noAi, waiting.online, scope);
     // Read again: the answer on the page is made again from what is there now.
-    else if (status === "answered") await this.ask(question, true, true, scope);
+    else if (status === "answered") await this.ask(answer?.asked ?? question, true, true, scope);
   }
   progress(progress: ReadProgress): void {
     if (!this.#disposed) this.#set({ progress });
@@ -129,6 +133,24 @@ export class AskController {
     this.#state = { ...this.#state, ...patch };
     for (const listener of this.#listeners) listener();
   }
+  /** Back to the start, with nothing asked. The next question stands by itself. */
+  clear(): void {
+    if (this.#disposed) return;
+    this.#request.abort();
+    this.#plan = undefined;
+    this.#waiting = undefined;
+    this.#context = undefined;
+    this.#set({
+      status: "idle",
+      question: "",
+      scope: undefined,
+      answer: null,
+      apps: [],
+      written: null,
+      sent: [],
+      error: null,
+    });
+  }
   async ask(question: string, noAi: boolean, online: boolean, scope?: string): Promise<void> {
     if (this.#disposed) return;
     const q = question.trim();
@@ -136,22 +158,29 @@ export class AskController {
     this.#request.abort();
     this.#request = new AbortController();
     this.#plan = undefined;
-    const recent = [q, ...this.#state.recent.filter((entry) => entry !== q)].slice(0, RECENT);
+    const latest = (entry: string) =>
+      [entry, ...this.#state.recent.filter((other) => other !== entry)].slice(0, RECENT);
     const { reading } = this.#state;
     if (!reading) {
       this.#waiting = { noAi, online };
-      this.#set({ status: "preparing", question: q, scope, recent });
+      this.#set({ status: "preparing", question: q, scope, recent: latest(q) });
       return;
     }
     const clock = this.clock();
     const items = scope ? reading.items.filter(({ app }) => app === scope) : reading.items;
-    const answer = answerQuestion(q, items, clock);
+    const answer = answerQuestion(q, items, {
+      ...clock,
+      ...(this.#context ? { after: this.#context } : {}),
+    });
+    const whole = answer.asked ?? q;
+    // Something that was not understood is nothing to go on from.
+    if (canFollow(answer)) this.#context = whole;
     this.#set({
       status: "answered",
       question: q,
       scope,
       answer,
-      recent,
+      recent: latest(whole),
       written: null,
       sent: [],
       error: null,
@@ -159,9 +188,9 @@ export class AskController {
     });
     const model = noAi || this.demo || !online ? undefined : this.model;
     if (!model) return;
-    const relevant = relevantItems(q, items, clock);
+    const relevant = relevantItems(whole, items, clock);
     const prompt = buildGroundedPrompt(
-      q,
+      whole,
       relevant.map((item) => passageOf(item, clock)),
     );
     // List exactly the sources the prompt keeps, so numbers and the disclosure match it.

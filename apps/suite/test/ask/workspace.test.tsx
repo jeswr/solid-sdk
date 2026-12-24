@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import type { AnswerModel, PodItem } from "@jeswr/pod-ask";
+import { toast } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -121,6 +122,68 @@ it("keeps the question in the address, where no server sees it", async () => {
   await ask("When does my passport expire?");
   expect(location.pathname + location.search).toBe("/ask");
   expect(decodeURIComponent(location.hash)).toBe("#q=When does my passport expire?");
+});
+it("gives each question its own address, so that Back goes to the one before", async () => {
+  await open();
+  const shown = () => screen.queryByRole("region", { name: "Answer" })?.textContent ?? "";
+  await ask("When does my passport expire?");
+  await ask("garden");
+  const back = async () => {
+    await act(async () => {
+      history.back();
+      await new Promise((done) => addEventListener("popstate", done, { once: true }));
+    });
+  };
+  await back();
+  expect(box().value).toBe("When does my passport expire?");
+  expect(shown()).toContain("14 August 2028");
+  await back();
+  expect(box().value).toBe("");
+  expect(screen.getByRole("region", { name: "Questions to try" })).toBeTruthy();
+  // Going to another page is not a question.
+  await ask("When does my passport expire?");
+  history.replaceState(null, "", "/home");
+  await act(async () => dispatchEvent(new PopStateEvent("popstate")));
+  expect(shown()).toContain("14 August 2028");
+});
+it("shows a follow-up as the whole question, there and in every link", async () => {
+  await open();
+  await ask("Which tasks are due this week?");
+  await ask("And next week?");
+  const asked = decodeURIComponent(location.hash.slice(3));
+  expect(asked).toBe("Which tasks are due next week?");
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain(asked);
+  expect(screen.getByRole("link", { name: "Ask your agent instead" }).getAttribute("href")).toBe(
+    `/agent/chat#q=${encodeURIComponent(asked)}`,
+  );
+});
+it("makes room for the next question: selected after Enter, and cleared with a button", async () => {
+  await open();
+  expect(screen.queryByRole("button", { name: "Clear the question" })).toBeNull();
+  await ask("When does my passport expire?");
+  expect([box().selectionStart, box().selectionEnd]).toEqual([0, box().value.length]);
+  fireEvent.click(button("Clear the question"));
+  expect(box().value).toBe("");
+  expect(document.activeElement).toBe(box());
+  expect(screen.getByRole("region", { name: "Answer" }).textContent).toContain("14 August 2028");
+});
+it("copies the answer, and says so when it can't", async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("no"));
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  const [done, failed] = [vi.spyOn(toast, "success"), vi.spyOn(toast, "error")];
+  try {
+    await open();
+    await ask("unicorn astrophysics");
+    expect(screen.queryByRole("button", { name: "Copy the answer" })).toBeNull();
+    await ask("When does my passport expire?");
+    await act(async () => fireEvent.click(button("Copy the answer")));
+    expect(writeText).toHaveBeenCalledWith("“Passport” expires on Monday 14 August 2028.");
+    expect(done).toHaveBeenCalledWith("Answer copied");
+    await act(async () => fireEvent.click(button("Copy the answer")));
+    expect(failed).toHaveBeenCalledWith(expect.stringContaining("Select it"));
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 it("links the question to the agent, and shows a source in Drive when no app opens it", async () => {
   await open();

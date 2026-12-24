@@ -36,6 +36,7 @@ import { trends } from "./answers/trends.js";
 import { Calendar, daysBetween, writingIn } from "./calendar.js";
 import { Claims } from "./claims.js";
 import { Corpus, type Entry, fact } from "./corpus.js";
+import { DOES, followingShape, swapped, written } from "./following.js";
 import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
 import { measured, measureOf } from "./measures.js";
 import { capital, clean, isOver, join, quote } from "./phrases.js";
@@ -125,18 +126,76 @@ export function answerQuestion(
 ): PodAnswer {
   const corpus = corpusOf(items, options);
   return writingIn(options.locale, () => {
-    const answer = solve(question, corpus);
-    const followUps = follow(answer, question, corpus);
+    const answer =
+      following(question, options.after, corpus) ??
+      unnamed(question, corpus) ??
+      solve(question, corpus);
+    const followUps = follow(answer, answer.asked ?? question, corpus);
     return followUps.length ? { ...answer, followUps } : answer;
   });
 }
 
-function solve(question: string, corpus: Corpus): PodAnswer {
-  const asked = question
+const tidied = (question: string) =>
+  question
     .slice(0, MAX_QUESTION)
     .replace(/\p{Surrogate}/gu, "\ufffd")
     .replace(/\s+/gu, " ")
     .trim();
+/** The answer to a question that leans on the one before it, or nothing when it stands alone. */
+function following(
+  question: string,
+  after: string | undefined,
+  corpus: Corpus,
+): PodAnswer | undefined {
+  const [asked, last] = [tidied(question), tidied(after ?? "")];
+  if (!last || !corpus.entries.length) return undefined;
+  const own = read(asked, corpus);
+  const shape = followingShape(asked, own);
+  if (!shape || /^(?:thanks?|thank you|cheers|great|hi|hello|hey)\b/iu.test(shape.rest))
+    return undefined;
+  if (shape.swaps) {
+    const about = read(shape.rest, corpus);
+    const before = read(last, corpus);
+    for (const whole of swapped(shape, about, last, before, corpus.calendar, MONEY_WORDS)) {
+      const answer = solve(`${whole}?`, corpus);
+      // "Nothing in October" answers "And in October?".
+      const isTime = !about.mentions.length && about.terms.every((term) => /^\d{4}$/u.test(term));
+      if (isClear(answer) && (isTime || !UNKNOWN.test(answer.text)) && !LOST.test(answer.text))
+        return { ...answer, asked: written(`${whole}?`) };
+    }
+    return undefined;
+  }
+  const first = solveOne(last, corpus);
+  if (!isClear(first) || first.kind === "not-found") return undefined;
+  const answer = secondHalf(last.replace(/[?.! ]+$/u, ""), shape.rest, first, corpus);
+  return answer && !LOST.test(answer.text) && answer.asked ? answer : undefined;
+}
+
+/**
+ * "How much did it cost?", of nothing that is known, is not about all that was ever spent, nor
+ * "When is her birthday?" about everybody's.
+ */
+function unnamed(question: string, corpus: Corpus): PodAnswer | undefined {
+  const asked = tidied(question);
+  const [, it] =
+    /^(?:and )?how (?:much|many|long|far|often)\b.*\b(it|that|they|them|those)\b/iu.exec(asked) ??
+    /^(?:and )?(?:what|when|where)\b.*\b(his|her|he|she|him)\b/iu.exec(asked) ??
+    [];
+  if (!it) return undefined;
+  const isWho = /^h|^she/iu.test(it);
+  const { terms, mentions, period } = read(asked, corpus);
+  if (mentions.length || period || (!isWho && terms.some((term) => !MONEY_WORDS.has(term))))
+    return undefined;
+  return {
+    kind: "not-found",
+    text: `I don't know ${isWho ? "who" : "what"} ${quote(it)} is here. Ask again with ${isWho ? "the" : "its"} name.`,
+    sources: [],
+    unchecked: [it],
+  };
+}
+
+function solve(question: string, corpus: Corpus): PodAnswer {
+  const asked = tidied(question);
   const limit = comparison(asked);
   const against = limit && compared(limit, solveOne(limit.question, corpus));
   if (against) return against;
@@ -262,6 +321,9 @@ const UNKNOWN =
   /^(?:I found no payment that mentions|I didn't understand|Nothing in your pod mentions|Your pod shows no money)/u;
 /** What is said of a question that was not understood, and not of one that has no results. */
 const LOST = /^(?:I didn't understand|I couldn't find an answer|Nothing in your pod mentions)/u;
+/** Whether the next question can lean on this one: something was understood and looked up. */
+export const canFollow = (answer: PodAnswer): boolean =>
+  isClear(answer) && !UNKNOWN.test(answer.text) && !LOST.test(answer.text);
 /** Whether the whole question got no more than the answer to its first half. */
 const isPartOf = (whole: PodAnswer, first: PodAnswer) =>
   !isClear(whole) || whole.kind === "not-found" || whole.text.startsWith(first.text);
@@ -309,6 +371,16 @@ function secondHalf(
     .filter(({ term }) => before.subject.includes(term) && !own.subject.includes(term))
     .map(({ word }) => word)
     .join(" ");
+  /** Without the "expire" of "When does my passport expire?". */
+  const named = before.said
+    .filter(({ term }) => before.subject.includes(term) && !own.subject.includes(term))
+    .filter(({ term }) => !DOES.has(term))
+    .map(({ word }) => word)
+    .join(" ");
+  const bought = before.said
+    .filter(({ term }) => before.subject.includes(term) && !MONEY_WORDS.has(term))
+    .map(({ word }) => word)
+    .join(" ");
   const person =
     before.mentions[0]?.people[0]?.name ?? (source?.kind === "contact" ? source.title : undefined);
   const spent = /^how much (?:did|do|have) (?:i|we) \w+/iu.exec(one)?.[0];
@@ -350,22 +422,30 @@ function secondHalf(
       : []),
     ...(again ? [again] : []),
     // "And is that more than usual?"
-    ...(than && spent && things && (before.period?.to ?? "") >= corpus.calendar.today
-      ? [`did I spend ${than[1]} on ${things} than ${than[2]}`]
+    ...(than && spent && bought
+      ? [
+          `did I spend ${than[1]} on ${bought} ${(before.period?.to ?? "") >= corpus.calendar.today ? "" : day} than ${than[2]}`,
+        ]
       : []),
     ...(it.test(two) && title ? [two.replace(it, title)] : []),
-    ...(asksIt.test(two) && things ? [two.replace(asksIt, `the ${things}`)] : []),
+    ...(asksIt.test(two) && things ? [two.replace(asksIt, `the ${named || things}`)] : []),
     ...(/^(?:when|where)$/iu.test(two) && title ? [`${two} is ${title}`] : []),
     ...(alone && title && /^who(?:'s|\b)/iu.test(two) ? [`${two} to ${title}`] : []),
     ...(alone && things ? [`${two} in ${things}`, `${two} for ${things}`] : []),
     ...(/^by when$/iu.test(two) && title ? [`when is ${title} due`] : []),
     ...(day ? [`${two} ${day}`] : []),
     // "What did Bram say about it?" is not answered by all that Bram ever said.
-    ...(asksIt.test(two) ? [] : [two]),
+    ...(asksIt.test(two) || (person && /\b(?:her|his|him|he|she)\b/iu.test(two)) ? [] : [two]),
   ];
-  for (const question of tries) {
-    const answer = solveOne(`${question}?`, corpus);
-    if (isClear(answer) && answer.kind !== "not-found") return answer;
+  for (const question of than ? tries.slice(0, spent && bought ? 1 : 0) : tries) {
+    const answer = solve(`${question.replace(/\s+/gu, " ")}?`, corpus);
+    if (isClear(answer) && answer.kind !== "not-found")
+      return { ...answer, asked: written(`${question}?`) };
+  }
+  // "When is her birthday?" has an answer when none is saved, and it is about that person.
+  if (person && /\b(?:her|his|him|he|she)\b/iu.test(two)) {
+    const answer = solveOne(`${tries[0]}?`, corpus);
+    return isClear(answer) ? { ...answer, asked: written(`${tries[0]}?`) } : undefined;
   }
   if (asksIt.test(two)) return undefined;
   const answer = solveOne(`${two}?`, corpus);
@@ -373,7 +453,10 @@ function secondHalf(
 }
 
 function solveOne(asked: string, corpus: Corpus): PodAnswer {
-  if (!/[\p{L}\p{N}]/u.test(asked))
+  if (
+    !/[\p{L}\p{N}]/u.test(asked) ||
+    /^(?:ok|okay|and|great|thanks?|thank you|cheers|hi|hello|hey)\W*$/iu.test(asked)
+  )
     return { kind: "not-found", text: "Ask a question about something in your pod.", sources: [] };
   if (!corpus.entries.length)
     return { kind: "not-found", text: "Your pod has nothing to answer from yet.", sources: [] };

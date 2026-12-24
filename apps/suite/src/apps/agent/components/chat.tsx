@@ -19,7 +19,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type ReactNode,
   Suspense,
@@ -35,6 +35,7 @@ import {
   asChange,
   backInBox,
   chatWork,
+  dropChatWork,
   openChatWork,
   type PendingTurn,
   turnTime,
@@ -133,6 +134,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
   const params = useSearchParams();
+  const router = useRouter();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
   const invalidate = useAgentInvalidate();
@@ -447,7 +449,14 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     );
   const started = turns.length > 0 || unsent.length > 0;
   const composing = id !== undefined || ["new", "q", "about"].some((name) => params.has(name));
-  const title = id ? conversationTitle(turns[0]?.text ?? unsent[0]?.text) : "New conversation";
+  const named =
+    conversations.status === "ready" &&
+    loadedRecords(conversations.data).find((row) => row.id === threadKey)?.title;
+  const title = id
+    ? named || conversationTitle(turns[0]?.text ?? unsent[0]?.text)
+    : "New conversation";
+  // An address can outlive its conversation: in Back, a bookmark or something it remembers.
+  const gone = id !== undefined && thread.status === "ready" && !thread.failed && !unreadable;
   const subtitle = {
     running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
     paused: "Paused",
@@ -458,7 +467,16 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   return (
     <section className="agent-chat" data-view={composing ? "thread" : "list"}>
       <h1 className="sr-only">Chat</h1>
-      <ConversationList query={conversations} current={id} markers={markers} now={now} />
+      <ConversationList
+        query={conversations}
+        current={id}
+        markers={markers}
+        now={now}
+        deleted={(slug) => {
+          dropChatWork(session, slug);
+          if (slug === id) router.replace("/agent/chat");
+        }}
+      />
       <div className="agent-chat-main">
         <header className="agent-chat-header">
           <TooltipProvider>
@@ -526,6 +544,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             requests={{ ...requests, memories, busy: deciding || remember.busy }}
             session={session}
             now={now}
+            at={params.get("at") ?? undefined}
             waiting={waiting && status.state === "running"}
             notice={notice}
             retry={(turn) => {
@@ -547,7 +566,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           />
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">
-            <h3>What can I help with?</h3>
+            <h3>{gone ? "This conversation was deleted" : "What can I help with?"}</h3>
             <p>
               Your agent can look things up in your pod, plan your days and draft messages. It asks
               you before it sends anything.

@@ -13,6 +13,7 @@ import {
   DialogTitle,
   EmptyState,
   ErrorState,
+  IconButton,
   Label,
   LoadingSkeleton,
   Switch,
@@ -22,7 +23,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@jeswr/suite-ui";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { subscribeDateLocale } from "@/lib/dates";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
@@ -105,9 +106,27 @@ export function AskWorkspace({
   const ask = (value: string, scope?: string) => {
     if (!value.trim()) return;
     setQuestion(value);
-    history.replaceState(history.state, "", `${HASH}${encodeURIComponent(value.trim())}`);
     void controller.ask(value, noAi, online, scope);
   };
+  // Each question has its own address, so that Back goes to the one before. It holds the whole
+  // question, which can be opened by itself.
+  const whole = status === "idle" ? "" : (answer?.asked ?? state.question);
+  useEffect(() => {
+    if (whole && savedQuestion() !== whole)
+      history.pushState(null, "", `${HASH}${encodeURIComponent(whole)}`);
+  }, [whole]);
+  useEffect(() => {
+    const page = location.pathname;
+    const back = () => {
+      if (location.pathname !== page) return;
+      const saved = savedQuestion();
+      setQuestion(saved);
+      if (saved.trim()) void controller.ask(saved, true, true);
+      else controller.clear();
+    };
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, [controller]);
   /** A question that was chosen, not typed: show its answer from the top. */
   const choose = (value: string) => {
     ask(value);
@@ -157,15 +176,32 @@ export function AskWorkspace({
             value={question}
             maxLength={2000}
             enterKeyHint="search"
-            placeholder="Ask about plans or people"
+            placeholder={
+              started ? "Ask a follow-up, or something new" : "Ask about plans or people"
+            }
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 ask(question);
+                // Typing the next question replaces this one.
+                event.currentTarget.select();
               }
             }}
           />
+          {started && question && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              label="Clear the question"
+              onClick={() => {
+                setQuestion("");
+                input.current?.focus();
+              }}
+            >
+              <X size={18} aria-hidden="true" />
+            </IconButton>
+          )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -262,7 +298,7 @@ export function AskWorkspace({
               clock={controller.clock()}
               repeated={question.trim() === state.question}
               onAsk={choose}
-              onScope={(app) => ask(state.question, app)}
+              onScope={(app) => ask(whole, app)}
             />
           )}
         </div>

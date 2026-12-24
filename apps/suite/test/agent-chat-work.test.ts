@@ -13,6 +13,7 @@ import {
   backInBox,
   chatWork,
   createChatWork,
+  dropChatWork,
   openChatWork,
   type PendingTurn,
   turnTime,
@@ -32,6 +33,12 @@ afterEach(() => {
 const waiting = (at: string): PendingTurn => ({ key: at, text: "Hello", at, failed: false });
 
 describe("what is being written in a conversation", () => {
+  it("goes when the conversation is deleted", () => {
+    const session = {};
+    chatWork(session, "trip").set({ text: "Half a thou" });
+    dropChatWork(session, "trip");
+    expect(chatWork(session, "trip").get().text).toBe("");
+  });
   it("is kept for each session and conversation, and moves to the page of a new one", () => {
     const [alice, bob] = [{}, {}];
     const fresh = chatWork(alice, undefined);

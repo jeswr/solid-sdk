@@ -21,6 +21,15 @@ const renew: PodItem = {
   title: "Passport photos",
   text: "The booth by the station takes good passport photos.",
 };
+const spent = (id: string, day: string, value: number): PodItem => ({
+  url: `https://pod.example/money/${id}#it`,
+  kind: "transaction",
+  app: "money",
+  title: "Corner Shop",
+  date: `2026-${day}`,
+  amount: { value: -value, currency: "GBP" },
+  group: "Groceries",
+});
 const read = (items: PodItem[] = [passport, renew]): PodReading => ({
   items,
   limited: false,
@@ -94,6 +103,43 @@ describe("answers made in the browser", () => {
     await controller.ask("passport", true, true, "notes");
     expect(controller.getSnapshot()).toMatchObject({ scope: "notes", apps });
     expect(controller.getSnapshot().answer?.sources).toEqual([renew]);
+  });
+  it("answers a question that leans on the one before it, and shows it whole", async () => {
+    const controller = await ready({}, read([spent("a", "11-05", 40), spent("b", "10-05", 25)]));
+    await controller.ask("How much did I spend on groceries last month?", true, true);
+    expect(controller.getSnapshot().answer?.text).toContain("£40.00");
+    await controller.ask("And the month before?", true, true);
+    const whole = "How much did I spend on groceries in October?";
+    expect(controller.getSnapshot()).toMatchObject({
+      question: "And the month before?",
+      answer: { asked: whole },
+      recent: [whole, "How much did I spend on groceries last month?"],
+    });
+    expect(controller.getSnapshot().answer?.text).toContain("£25.00");
+    // Read again, it is still about October, and not one month further back.
+    await controller.ready(read([spent("b", "10-05", 30), spent("c", "09-05", 5)]));
+    expect(controller.getSnapshot()).toMatchObject({ question: whole });
+    expect(controller.getSnapshot().answer?.text).toContain("£30.00");
+    // What was not understood is nothing to go on from: the last answer still is.
+    await controller.ask("unicorn astrophysics", true, true);
+    await controller.ask("And the month before?", true, true);
+    expect(controller.getSnapshot().answer?.text).toContain("£5.00");
+  });
+  it("starts again, with nothing for the next question to lean on", async () => {
+    const controller = await ready({}, read([spent("a", "11-05", 40), spent("b", "10-05", 25)]));
+    await controller.ask("How much did I spend on groceries last month?", true, true);
+    controller.clear();
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "idle",
+      question: "",
+      answer: null,
+      recent: ["How much did I spend on groceries last month?"],
+    });
+    await controller.ask("And the month before?", true, true);
+    expect(controller.getSnapshot().answer?.asked).toBeUndefined();
+    controller.dispose();
+    controller.clear();
+    expect(controller.getSnapshot().status).toBe("answered");
   });
   it("ignores blank and oversized questions", async () => {
     const controller = await ready();

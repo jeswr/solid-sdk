@@ -252,6 +252,79 @@ test("an agent that is away is said in the conversation, with how to start it", 
   await expect(page.getByRole("dialog")).toContainText("awp run");
   await agentScreenshot(page, info, "chat-offline");
 });
+for (const [device, viewport] of [
+  ["a computer", { width: 1280, height: 800 }],
+  ["a phone", { width: 390, height: 780 }],
+] as const)
+  test(`conversations are found, renamed and deleted on ${device}`, async ({ page, context }) => {
+    // They used to be only a list: no search, one fixed title, and no way to remove one.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize(viewport);
+    await openAgent(page, "chat/c/preferences");
+    await sendOwnerTurn(page, "Book the ferry to Barreiro");
+    const list = page.getByRole("complementary", { name: "Conversations" });
+    const mine = conversationRow(page, "Remember: I prefer afternoon meetings");
+    await showList(page);
+
+    // A word from the middle of a conversation finds it, and opens it at that message.
+    const search = list.getByRole("searchbox", { name: "Search conversations" });
+    await search.fill("barreiro ferry");
+    await expect(list.getByRole("status")).toHaveText("1 conversation found");
+    await expect(mine).toContainText("You: Book the ferry to Barreiro");
+    await agentScreenshot(page, test.info(), `chat-search-${viewport.width}`);
+    await mine.getByRole("link").click();
+    const message = page
+      .getByRole("log")
+      .getByRole("listitem")
+      .filter({ hasText: "Book the ferry to Barreiro" })
+      .first();
+    await expect(message).toBeInViewport();
+    await message.hover();
+    await message.getByRole("button", { name: "Copy message" }).click();
+    await expect(page.getByText("Message copied", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "Book the ferry to Barreiro",
+    );
+    await showList(page);
+    await search.fill("submarine");
+    await expect(list.getByRole("status")).toHaveText("No conversation has “submarine”");
+    await list.getByRole("button", { name: "Clear search" }).click();
+    await expect(search).toBeFocused();
+
+    await mine.getByRole("button", { name: /^Options for/ }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const name = page.getByRole("textbox", { name: "Name", exact: true });
+    await expect(name).toBeFocused();
+    await page.keyboard.type("Lisbon ferries");
+    await page.keyboard.press("Enter");
+    const renamed = conversationRow(page, "Lisbon ferries");
+    await expect(renamed).toBeVisible();
+    await expect(mine).toHaveCount(0);
+    await renamed.getByRole("link").click();
+    await expect(page.getByRole("heading", { name: "Lisbon ferries" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Lisbon ferries" })).toBeVisible();
+    const address = page.url();
+    await showList(page);
+
+    // Cancel keeps it. Delete removes it, and an old link to it says so.
+    await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const question = page.getByRole("alertdialog");
+    await expect(question).toContainText("can't be brought back");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(renamed).toBeVisible();
+    await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await question.getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByText("Conversation deleted", { exact: true })).toBeVisible();
+    await expect(renamed).toHaveCount(0);
+    await expect(conversationRow(page, "Plan my week")).toBeVisible();
+    await page.goto(address);
+    await expect(
+      page.getByRole("heading", { name: "This conversation was deleted" }),
+    ).toBeVisible();
+  });
 test("a link can write a message but never send it", async ({ page }) => {
   await openAgent(page, "chat#q=What%20did%20I%20spend%3F");
   const composer = page.getByRole("textbox", { name: "Message your agent" });

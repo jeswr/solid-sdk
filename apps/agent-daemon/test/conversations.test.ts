@@ -545,6 +545,20 @@ it("replays after a crash without a second model call or a second turn", async (
   expect((await h.turns()).map((t) => t.role)).toEqual(["owner", "agent", "owner", "agent"]);
 });
 
+it("does not bring back a conversation that was deleted while it was thinking", async () => {
+  const h = harness();
+  await h.turn(0, "Forget it");
+  h.converse.mockImplementationOnce(async () => {
+    const first = `${CONVERSATION}0.ttl`;
+    await h.pod.storage.delete(first, { ifMatch: (await h.pod.storage.head(first)).etag ?? "" });
+    return { reply: "Here you are.", proposals: [], calls: [] };
+  });
+  await h.daemon().once();
+  await h.daemon().once();
+  expect(h.converse).toHaveBeenCalledOnce();
+  expect(await h.turns()).toEqual([]);
+});
+
 it("re-lists on a 412 race and answers the newest owner turn instead of an out-of-order reply", async () => {
   const h = harness();
   await h.turn(0, "First");

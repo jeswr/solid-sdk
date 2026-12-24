@@ -84,6 +84,11 @@ export function openChatWork(session: object, work: ChatWork, slug: string) {
   known.set(slug, work);
 }
 
+/** The conversation was deleted, and what was being written in it goes too. */
+export const dropChatWork = (session: object, slug: string) => {
+  works(session).delete(slug);
+};
+
 /** The time to save a message under: later than any other from here, so each can be told apart. */
 export function turnTime({ pending, saved }: ChatState, now = Date.now()): string {
   const latest = Math.max(
