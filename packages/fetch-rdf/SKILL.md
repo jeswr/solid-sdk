@@ -144,7 +144,7 @@ There is no `accept` option or exported `DEFAULT_ACCEPT`.
 | `maxTermLength` | 1,048,576 | Characters per expanded term value, including graph and datatype IRIs. |
 | `maxTotalTermLength` | 67,108,864 | Aggregate constructed term characters and aggregate term values across quads (each bounded independently), including repeats, datatype IRIs and language tags. |
 | `maxContextRequests` | 32 | Per-parse context load attempts after in-flight coalescing, including nested contexts. |
-| `maxContextTerms` | 2,000,000 | Terms copied while applying JSON-LD contexts, inherited terms included. |
+| `maxContextTerms` | 8,000,000 | Terms copied while applying JSON-LD contexts, inherited terms included. |
 | `maxContextConcurrency` | 4 | Simultaneous context loads per parse; excess loads queue. |
 
 Limits are finite nonnegative integers; concurrency must be positive. Character

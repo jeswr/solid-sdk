@@ -51,7 +51,7 @@ export interface ParseRdfOptions {
   maxContextRequests?: number;
   /** Maximum simultaneous context loads per parse. Default: 4; must be positive. */
   maxContextConcurrency?: number;
-  /** Maximum terms copied while applying JSON-LD contexts, inherited terms included. Default: 2,000,000. */
+  /** Maximum terms copied while applying JSON-LD contexts, inherited terms included. Default: 8,000,000. */
   maxContextTerms?: number;
   /** Cancel parsing, body reads and context loads together. Rejects with AbortError. */
   signal?: AbortSignal;

@@ -123,7 +123,7 @@ larger trusted resources. Exceeding a budget rejects with `RdfFetchError`
 | `maxTermLength` | 1 MiB (1,048,576 characters) | Each expanded term value, including IRI, literal, graph and datatype values. |
 | `maxTotalTermLength` | 64 MiB (67,108,864 characters) | Aggregate constructed term characters and aggregate term values across quads (each bounded independently), including repeats, datatype IRIs and language tags. |
 | `maxContextRequests` | 32 | Context load attempts per parse after coalescing in-flight duplicates, including nested contexts. |
-| `maxContextTerms` | 2,000,000 | Terms copied while applying JSON-LD contexts. Each nested, listed or scoped context counts its own terms and the ones it inherits. |
+| `maxContextTerms` | 8,000,000 | Terms copied while applying JSON-LD contexts. Each nested, listed or scoped context counts its own terms and the ones it inherits. |
 | `maxContextConcurrency` | 4 | Simultaneous context loads per parse; excess requests queue. |
 
 Character budgets count JavaScript UTF-16 code units, rather than UTF-8 bytes.

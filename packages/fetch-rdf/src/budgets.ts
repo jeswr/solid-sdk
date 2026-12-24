@@ -9,7 +9,7 @@ import type { ParseRdfOptions } from "./types.js";
 export const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_QUADS = 1_000_000;
 export const DEFAULT_MAX_JSON_DEPTH = 128;
-export const DEFAULT_MAX_CONTEXT_TERMS = 2_000_000;
+export const DEFAULT_MAX_CONTEXT_TERMS = 8_000_000;
 
 export function parseLimit(name: string): RdfFetchError {
   return new RdfFetchError(`Parse budget exceeded: ${name}.`, { code: "PARSE_LIMIT" });
