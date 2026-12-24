@@ -37,6 +37,7 @@ const { order, share, books, groupChoices, tellShared } = vi.hoisted(() => ({
   groupChoices: {
     report: (_choices: SharingPerson[], _shared: SharingPerson[]) => {},
     unsupported: () => {},
+    removed: () => {},
   },
   tellShared: vi.fn(),
   order: [] as string[],
@@ -52,9 +53,13 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
   GroupSharing: function GroupSharing({
     onChoices,
     onUnsupported,
+    onSaved,
+    onRemoved,
     ref,
   }: {
     onUnsupported(): void;
+    onSaved(): void;
+    onRemoved(group: { id: string; name: string }): void;
     onChoices(groups: SharingPerson[], shared: SharingPerson[]): void;
     ref: Ref<GroupSharingHandle>;
   }) {
@@ -64,8 +69,16 @@ vi.mock("../src/shell/groups/group-sharing", () => ({
     }, [onChoices]);
     useEffect(() => {
       groupChoices.unsupported = onUnsupported;
-    }, [onUnsupported]);
-    useImperativeHandle(ref, () => ({ share }));
+      groupChoices.removed = () => onRemoved({ id: TEAM, name: "Garden team" });
+    }, [onUnsupported, onRemoved]);
+    useImperativeHandle(ref, () => ({
+      share: async (...args: Parameters<GroupSharingHandle["share"]>) => {
+        const result = await share(...args);
+        // As the real one: a saved share has the dialog load who has access again.
+        if (result.complete) onSaved();
+        return result;
+      },
+    }));
     return null;
   },
 }));
@@ -360,7 +373,12 @@ it("tells a group's members what the sharer wrote, once each, and nobody when to
   await pick("garden", /Garden team/);
   write("For Sunday");
   add();
-  await waitFor(() => expect(told()).toEqual([{ people: [DANA, BOB], message: "For Sunday" }]));
+  await waitFor(() =>
+    expect(told()).toEqual([
+      { people: [DANA], message: "For Sunday" },
+      { people: [BOB], message: "For Sunday" },
+    ]),
+  );
   expect(tellShared.mock.calls[0]?.[1]).toMatchObject({ name: "notes.md", role: "viewer" });
   // Written for them: whoever is added next doesn't get it.
   await waitFor(() => expect(messageBox().value).toBe(""));
@@ -393,11 +411,17 @@ it("keeps the message for a group whose access couldn't be saved", async () => {
 
 it("names the members who couldn't be told", async () => {
   share.mockResolvedValue({ complete: true, members: [DANA] });
-  tellShared.mockResolvedValue([DANA]);
+  // Slower than the list loading again after the save.
+  tellShared.mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return [DANA];
+  });
   show({ caps: telling }).open();
   await pick("garden", /Garden team/);
   add();
   expect(await screen.findByText(/^Dana Finch can open this, but couldn't be told\./)).toBeTruthy();
+  act(() => groupChoices.removed());
+  expect(screen.queryByText(/can open this, but/)).toBeNull();
 });
 
 it("leaves the people it lists to an app with notices of its own, and tells the group's members", async () => {

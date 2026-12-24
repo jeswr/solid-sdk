@@ -15,7 +15,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "../share/bounded";
+import {
+  bounded,
+  SAVE_RELOAD_TIMEOUT_MS,
+  SAVE_WRITE_TIMEOUT_MS,
+  ShareTimeoutError,
+} from "../share/bounded";
 import { useShareNames, useShareSession } from "../share/share-people";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
@@ -200,6 +205,10 @@ export function GroupSharing({
     share: async (ids, role) => {
       const members = new Set<string>();
       const complete = await save((signal) => share(signal, ids, role, members));
+      // Access can be saved although its answer was lost: none of these had it before.
+      if (!complete)
+        for (const group of groups)
+          if (ids.includes(group.id) && (await hasAccess(group.id))) addMembers(group, members);
       return { complete, members: [...members] };
     },
   }));
@@ -252,6 +261,33 @@ export function GroupSharing({
       setRevision((value) => value + 1);
     }
   }
+  function addMembers(group: SharedGroup, members: Set<string>) {
+    for (const member of group.members) if (member !== session.webId) members.add(member);
+  }
+  /** Whether a group can open every target now; false when that can't be read. */
+  async function hasAccess(id: string): Promise<boolean> {
+    try {
+      return await bounded(
+        async (signal) => {
+          for (const target of targets) {
+            const { grants } = await readGrants(target, {
+              fetch: (input, init) => session.fetch(input, { ...init, signal }),
+              root: session.storageUrl,
+              model: "wac",
+              kind: target.endsWith("/") ? "folder" : "resource",
+            });
+            if (!grants.some(({ agent }) => agent.type === "group" && agent.id === id))
+              return false;
+          }
+          return true;
+        },
+        SAVE_RELOAD_TIMEOUT_MS,
+        "Group access check",
+      );
+    } catch {
+      return false;
+    }
+  }
   async function share(
     signal: AbortSignal,
     ids: readonly string[],
@@ -263,7 +299,7 @@ export function GroupSharing({
       signal.throwIfAborted();
       await directory.share(id, targets, role, { signal, notify: false });
       const group = groups.find((group) => group.id === id);
-      for (const member of group?.members ?? []) if (member !== session.webId) members.add(member);
+      if (group) addMembers(group, members);
       onShared?.({ id, name: group?.name ?? id });
     }
   }

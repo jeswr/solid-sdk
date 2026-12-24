@@ -728,7 +728,8 @@ it("refreshes group grants after a failed sharing write and reports the partial 
   fireEvent.click(await screen.findByRole("option", { name: /Family · 1 members/ }));
   fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
   expect(await screen.findByText(/Review Permissions before retrying/)).toBeTruthy();
-  await waitFor(() => expect(readGrants).toHaveBeenCalledTimes(2));
+  // The list, whether the share did land, and the list again.
+  await waitFor(() => expect(readGrants).toHaveBeenCalledTimes(3));
   expect(onSaved).not.toHaveBeenCalled();
 });
 
@@ -1044,6 +1045,41 @@ it("shares as Editor, and leaves telling the members to the dialog", async () =>
   await waitFor(() =>
     expect(shareResults).toEqual([{ complete: true, members: ["https://bob.example/#me"] }]),
   );
+});
+
+it("names the members of a group whose access was saved although the answer was lost", async () => {
+  const directory = setup();
+  const target = `${root}drive/file.txt`;
+  const book = `${root}groups/book.ttl#this`;
+  const club = { id: book, name: "Book club", members: ["https://kit.example/#me"], family: false };
+  const [family] = await directory.list();
+  directory.list.mockResolvedValue([family, club] as never);
+  const held = new Set<string>();
+  vi.mocked(readGrants).mockImplementation(async (url) => ({
+    url,
+    version: "test" as never,
+    grants: [...held].map((id) => ({
+      agent: { type: "group" as const, id },
+      role: "viewer" as const,
+      inherited: false,
+      source: url,
+    })),
+  }));
+  // The first group's access is saved and its answer lost, so the second is never tried.
+  directory.share.mockImplementationOnce(async (id) => {
+    held.add(id);
+    throw new Error("Connection lost");
+  });
+  render(<GroupSharingHost session={session} url={target} />);
+  await pickFamily();
+  const input = screen.getByRole("combobox", { name: "Add groups" });
+  fireEvent.change(input, { target: { value: "Book" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Book club/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Share with group" }));
+  await waitFor(() =>
+    expect(shareResults).toEqual([{ complete: false, members: ["https://bob.example/#me"] }]),
+  );
+  expect(directory.share).toHaveBeenCalledTimes(1);
 });
 
 it("offers a group again while it has access to only part of the item", async () => {

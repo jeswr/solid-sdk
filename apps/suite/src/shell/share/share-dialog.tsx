@@ -56,7 +56,12 @@ import {
 } from "../lib/share-options";
 import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
-import { bounded, SAVE_WRITE_TIMEOUT_MS, ShareTimeoutError } from "./bounded";
+import {
+  bounded,
+  SAVE_RELOAD_TIMEOUT_MS,
+  SAVE_WRITE_TIMEOUT_MS,
+  ShareTimeoutError,
+} from "./bounded";
 import { inheritedFrom } from "./inherited";
 import { clearInside, type InsideOptions } from "./inside-access";
 import { MissingAccounts } from "./missing-accounts";
@@ -140,8 +145,6 @@ function isNarrowed(state: SharingState, { agent, role }: Narrowing): boolean {
 }
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
-/** AUTHORED-BY Claude Opus 5.5: how long the reload that confirms a write may take. */
-export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
 /**
  * The confirming reload after a write, bounded: a hung reload would otherwise hold the dialog
  * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
@@ -703,15 +706,23 @@ function SharingContent({
     const added: string[] = [];
     /** Whose access was being saved when the add stopped. */
     const attempt = { webId: "" };
-    let grouped: Awaited<ReturnType<GroupSharingHandle["share"]>> | undefined;
     if (pickedPeople.length) await addPeople();
+    // Whoever was given access hears of it, also when the next one failed or the dialog closed.
+    tell(added);
+    let complete = added.length === pickedPeople.length;
     // Groups are written by their own library, after the people: one save at a time.
-    if (pickedGroups.length && added.length === pickedPeople.length && active() && !guard.busy())
-      grouped = await groupSharing.current?.share(
+    if (pickedGroups.length && complete && active() && !guard.busy()) {
+      const grouped = await groupSharing.current?.share(
         pickedGroups.map((group) => addressOf(group.webId)),
         newRole === "editor" ? "editor" : "viewer",
       );
-    tell();
+      // Someone added by name and in a group too hears of it once. An app's own notices are for
+      // people it lists by name, which a group's members are not.
+      tellFromHere((grouped?.members ?? []).filter((member) => !added.includes(member)));
+      complete = !!grouped?.complete;
+    } else if (pickedGroups.length) complete = false;
+    // Written for these people: nobody added later gets it. Those who failed still can.
+    if (complete && notify) setMessage((now) => (now === message ? "" : now));
     async function addPeople() {
       await act(
         "add",
@@ -757,30 +768,24 @@ function SharingContent({
         }
       }
     }
-    /** Whoever was given access hears of it, also when the next one failed or the dialog closed. */
-    function tell() {
-      // Someone given access by name and in a group too hears of it once.
-      const members = (grouped?.members ?? []).filter((member) => !added.includes(member));
-      if (!(added.length || members.length) || !notify || !tells) return;
-      const text = message;
-      // Written for these people: nobody added later gets it. Those who failed still can.
-      if (added.length === pickedPeople.length && (!pickedGroups.length || grouped?.complete))
-        setMessage((now) => (now === text ? "" : now));
-      // An app's own notices are for people it lists by name, which a group's members are not.
-      const people = adapter.notify ? members : [...added, ...members];
-      if (people.length && session && canTell(session))
-        void tellShared(session, { url, name, role: newRole, people, message: text }).then(
-          (missed) => {
-            if (active()) setUntold((before) => [...new Set([...before, ...missed])]);
-          },
-        );
-      if (adapter.notify && added.length)
-        void adapter.notify(url, added, text || undefined).catch(() => {
-          if (active())
+    function tell(webIds: readonly string[]) {
+      if (!adapter.notify) tellFromHere(webIds);
+      else if (webIds.length && notify && tells)
+        void adapter.notify(url, [...webIds], message || undefined).catch(() => {
+          if (alive.current)
             setError(
               "Access was saved, but people couldn't be notified. Try notifying them separately.",
             );
         });
+    }
+    function tellFromHere(webIds: readonly string[]) {
+      if (!webIds.length || !notify || !tells || !session || !canTell(session)) return;
+      void tellShared(session, { url, name, role: newRole, people: webIds, message }).then(
+        (missed) => {
+          // Not `active()`: saving a group's access reloads the list, for this same item.
+          if (alive.current) setUntold((before) => [...new Set([...before, ...missed])]);
+        },
+      );
     }
   }
   return (
@@ -1161,6 +1166,8 @@ function SharingContent({
               hold={guard.acquire}
               onShared={(group) => inside.regained(group.id, group.name)}
               onRemoved={(group, unclear) => {
+                // They may not be able to open it any more.
+                setUntold([]);
                 const folders = groupTargets ?? [url];
                 if (!folders.some((target) => target.endsWith("/"))) return;
                 const walk = {
