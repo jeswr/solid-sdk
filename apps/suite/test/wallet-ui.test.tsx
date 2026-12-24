@@ -104,6 +104,8 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  // jsdom has none; a failed save scrolls to its message on the next frame.
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   replaceState(null, "", "/wallet");
   state = createWalletState(
     {
