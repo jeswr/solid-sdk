@@ -746,6 +746,57 @@ it.each([
   }
 });
 
+it("gives back the action slot of a withdrawal that the mirror refused", async () => {
+  const flush = vi.fn(async () => true);
+  const f = await fixture(undefined, { flush });
+  try {
+    const budget = f.a["taskBudget"](f.conversation);
+    const before = [...budget.actions];
+    flush.mockResolvedValueOnce(true).mockResolvedValue(false);
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "rejected",
+      reason: "record-unavailable",
+    });
+    expect(f.a["taskBudget"](f.conversation).actions).toEqual(before);
+    // One action is left in the window, so the retry needs the slot that never left.
+    flush.mockResolvedValue(true);
+    const limits = f.a["limits"];
+    Object.defineProperty(f.a, "limits", {
+      value: { ...limits, maxActionsPerTaskWindow: before.length + 1 },
+    });
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "local",
+      phase: "refused",
+    });
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("reports the mirror failure when the ledger also refuses the abort row", async () => {
+  const flush = vi.fn(async () => true);
+  const f = await fixture(undefined, { flush });
+  const { ledger } = required(f.stores.get(offeror.name));
+  try {
+    const error = new Error("mirror flush failed");
+    flush.mockResolvedValueOnce(true).mockRejectedValueOnce(error);
+    const append = ledger.append.bind(ledger);
+    const fault = vi.spyOn(ledger, "append").mockImplementation((record, ...args) => {
+      if (record.type === "message-release-aborted") throw new Error("abort row refused");
+      return append(record, ...args);
+    });
+    await expect(f.a.withdrawOffer(f.conversation)).rejects.toBe(error);
+    fault.mockRestore();
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+    expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+    expect(Object.keys(f.a["state"].recordMessages)).toEqual([f.offer.id]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
 it("refuses a withdrawal from a party that did not make the offer, or with another digest", async () => {
   const f = await fixture();
   try {

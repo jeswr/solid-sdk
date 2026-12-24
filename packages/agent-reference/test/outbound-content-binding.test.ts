@@ -1408,3 +1408,59 @@ it("reads the declared release purpose from the body, never from proposed terms"
   // own action's purpose (mortgage-over-ask, checked by test/traces.test.ts).
   expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
 });
+
+it.each([
+  "mirror",
+  "reservation row",
+  "evidence row",
+] as const)("gives back a payment and its action slot when an ordinary paid message fails at the %s", async (failure) => {
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () =>
+          failure !== "mirror" || !ledgerTypes(controls).includes("payment-reserved"),
+      },
+    }),
+  });
+  const pay = () =>
+    f.runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose,
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
+      conversation: releaseConversation,
+    });
+  const before = f.store.load();
+  if (failure === "mirror") {
+    expect(await pay()).toMatchObject({ disposition: "rejected", reason: "record-unavailable" });
+  } else {
+    const error = new Error("Fictional ledger failure");
+    const append = f.ledger.append.bind(f.ledger);
+    const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+      const reserved = ledgerTypes(f).includes("payment-reserved");
+      if (failure === "evidence row" ? reserved : record.type === "payment-reserved") {
+        fault.mockRestore();
+        throw error;
+      }
+      return append(record, ...args);
+    });
+    await expect(pay()).rejects.toBe(error);
+  }
+  await f.runtime.checkpoint();
+  const after = f.store.load();
+  const task = `task:${releaseConversation}`;
+  expect
+    .soft(after.taskBudgets?.[task]?.actions ?? [])
+    .toEqual(before.taskBudgets?.[task]?.actions ?? []);
+  expect.soft(after.paymentTotals).toEqual(before.paymentTotals);
+  expect.soft(after.paymentOrders).toEqual(before.paymentOrders);
+  expect.soft(after.paymentOrderKeys).toEqual(before.paymentOrderKeys);
+  expect.soft(after.paymentReservations).toEqual(before.paymentReservations);
+  expect.soft(after.recordMessages).toEqual(before.recordMessages);
+  expect(after.outbox).toEqual(before.outbox);
+});

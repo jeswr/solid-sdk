@@ -4708,6 +4708,20 @@ export class OutboundGate {
     return false;
   }
 
+  /** Give a staged payment back when the evidence for its release cannot be written. */
+  private withReservation(abort: ((reason: string) => void) | undefined, write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      try {
+        abort?.("execution-failed");
+      } catch {
+        // The totals are already restored. Report the first failure.
+      }
+      throw error;
+    }
+  }
+
   /** Seal the evidence now and defer the announcement until the message can be released. */
   seal(
     message: AnyMessage,
@@ -4738,23 +4752,25 @@ export class OutboundGate {
       (isMessagePacket(wire) && documentConfiguration(wire).signed);
     const header =
       wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
-    this.verdict(
-      verdicts,
-      envelope.id,
-      "evidence",
-      signed || this.unsignedAllowed(message) ? "pass" : "fail",
-      signed
-        ? `${isMessagePacket(wire) && packetProofInfo(wire)?.summary.includes("eddsa-rdfc") ? "Signed with eddsa-rdfc-2022" : `Signed (JWS ${String(header.alg)})`} with ${this.name(this.deps.identity.actor)}'s pinned key, and written to the record.`
-        : this.unsignedAllowed(message)
-          ? "Sent unsigned and with no identifier, as the public read configuration requires; written to the record."
-          : "Sent unsigned; written to the record.",
-      {
-        ...(signed || this.unsignedAllowed(message) ? {} : { reason: "evidence-missing" }),
-        rule: {
-          id: envelope.configurationId,
-          text: "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record.",
+    this.withReservation(abortPayment, () =>
+      this.verdict(
+        verdicts,
+        envelope.id,
+        "evidence",
+        signed || this.unsignedAllowed(message) ? "pass" : "fail",
+        signed
+          ? `${isMessagePacket(wire) && packetProofInfo(wire)?.summary.includes("eddsa-rdfc") ? "Signed with eddsa-rdfc-2022" : `Signed (JWS ${String(header.alg)})`} with ${this.name(this.deps.identity.actor)}'s pinned key, and written to the record.`
+          : this.unsignedAllowed(message)
+            ? "Sent unsigned and with no identifier, as the public read configuration requires; written to the record."
+            : "Sent unsigned; written to the record.",
+        {
+          ...(signed || this.unsignedAllowed(message) ? {} : { reason: "evidence-missing" }),
+          rule: {
+            id: envelope.configurationId,
+            text: "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record.",
+          },
         },
-      },
+      ),
     );
     const announce = (recordConsumption = this.deps.consumeApproval) => {
       this.decide(
@@ -4810,26 +4826,28 @@ export class OutboundGate {
     const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
-    this.verdict(
-      verdicts,
-      actionDigest(intent),
-      "evidence",
-      "pass",
-      "The activity is written to the record before it runs.",
-      {
-        rule: {
-          id: actionDigest(intent),
-          text: "Write-ahead: the intended activity is recorded first.",
+    this.withReservation(abortPayment, () => {
+      this.verdict(
+        verdicts,
+        actionDigest(intent),
+        "evidence",
+        "pass",
+        "The activity is written to the record before it runs.",
+        {
+          rule: {
+            id: actionDigest(intent),
+            text: "Write-ahead: the intended activity is recorded first.",
+          },
         },
-      },
-    );
-    this.decide(
-      "go",
-      `The action goes: ${this.describeAction(intent)}.`,
-      undefined,
-      { effectRelease: true },
-      this.releaseObservation(intent, [intent.parameters, params]),
-    );
+      );
+      this.decide(
+        "go",
+        `The action goes: ${this.describeAction(intent)}.`,
+        undefined,
+        { effectRelease: true },
+        this.releaseObservation(intent, [intent.parameters, params]),
+      );
+    });
     return abortPayment;
   }
 
