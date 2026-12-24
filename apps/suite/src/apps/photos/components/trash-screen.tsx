@@ -20,6 +20,11 @@ export function TrashScreen() {
   const [purgeUrls, setPurgeUrls] = useState<string[]>([]);
   const chosen = state.trash.filter((item) => selected.has(item.url));
   const unfinished = state.trash.filter((item) => item.status === "needs-recovery").length;
+  // Someone who has just tried to get a photo back doesn't mean it when emptying the trash.
+  const wanted = state.trash.filter(({ url }) => state.unrestored.has(url));
+  const emptied = state.trash.filter(
+    ({ url, status }) => status !== "needs-recovery" && !state.unrestored.has(url),
+  );
   const resumable = chosen.filter((item) => item.status === "needs-recovery").map((x) => x.url);
   const complete = chosen.filter((item) => item.status !== "needs-recovery").map((x) => x.url);
   const thenClear = (ok: boolean) => {
@@ -40,12 +45,10 @@ export function TrashScreen() {
         {state.trash.length > 0 && (
           <Button
             variant="outline"
-            disabled={state.trash.length === unfinished}
+            disabled={!emptied.length}
             onClick={() => {
               // Only what is listed now: not a photo that is just being restored.
-              setPurgeUrls(
-                state.trash.filter((x) => x.status !== "needs-recovery").map((x) => x.url),
-              );
+              setPurgeUrls(emptied.map((x) => x.url));
               setConfirmation("empty");
             }}
           >
@@ -59,6 +62,20 @@ export function TrashScreen() {
             ? "1 photo is only partly deleted, and is still in your library."
             : `${unfinished} photos are only partly deleted, and are still in your library.`}{" "}
           Resume before you restore it or delete it forever.
+        </div>
+      )}
+      {wanted.length > 0 && (
+        <div className="pho-warning" role="status">
+          {wanted.length === 1
+            ? "1 photo couldn't be restored. Emptying the trash keeps it."
+            : `${wanted.length} photos couldn't be restored. Emptying the trash keeps them.`}{" "}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void state.restore(wanted.map(({ url }) => url))}
+          >
+            Try again
+          </Button>
         </div>
       )}
       {chosen.length > 0 && (
@@ -177,8 +194,8 @@ export function TrashScreen() {
         onClose={() => setConfirmation(null)}
         title={confirmation === "empty" ? "Empty trash?" : "Delete forever?"}
         description={
-          confirmation === "empty" && unfinished
-            ? "Photos that are only partly deleted are kept. Everything else is deleted, and can't be recovered."
+          confirmation === "empty" && emptied.length < state.trash.length
+            ? "Photos that are only partly deleted, or that you tried to restore, are kept. Everything else is deleted, and can't be recovered."
             : "The original files are deleted too, and can't be recovered."
         }
         action={confirmation === "empty" ? "Empty trash" : "Delete forever"}

@@ -40,7 +40,7 @@ import {
   presetGuard,
   rememberVerifiedDestinations,
 } from "../lib/data/private-destination";
-import { type Failure, statusOf } from "../lib/data/shared";
+import { collect, type Failure, statusOf, WRITES_AT_ONCE } from "../lib/data/shared";
 import { photoDataStorage } from "../lib/data/storage";
 import type { TakeoutItem, TakeoutPlan } from "../lib/data/takeout";
 import {
@@ -85,6 +85,7 @@ const empty: Snapshot = {
 const CLOSING_WAIT_MS = 3_000;
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
   photos.length === 1 ? `Deleted “${photos[0]?.name}”` : `Deleted ${photos.length} photos`;
 
@@ -114,10 +115,31 @@ function usePhotosState(session: PodSession) {
   const writePhoto = useMemo(() => createPhotoWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);
   const trashOperations = useRef(new Map<string, string>());
+  /** Records in the trash that couldn't be restored: "Empty trash" leaves these out. */
+  const [unrestored, setUnrestored] = useState<ReadonlySet<string>>(new Set());
+  const markUnrestored = useCallback((urls: readonly string[], failed: boolean) => {
+    if (!alive.current) return;
+    setUnrestored((known) => {
+      const next = new Set(known);
+      for (const url of urls)
+        if (failed) next.add(url);
+        else next.delete(url);
+      return next;
+    });
+  }, []);
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
+  /** "Deleting 12 of 80", while many photos are changed one by one. */
+  const [counted, setCounted] = useState("");
+  const counting = useCallback((verb: string, total: number) => {
+    let done = 0;
+    return () => {
+      done += 1;
+      if (alive.current) setCounted(done < total ? `${verb} ${done} of ${total}` : "");
+    };
+  }, []);
   /** Changes to who can open photos; they go on when this page closes. */
   const access = useMemo(() => accessRunner(session), [session]);
   useEffect(() => {
@@ -379,7 +401,8 @@ function usePhotosState(session: PodSession) {
   );
   /** `refs`: the photos, when they left the library too recently to be among the trash shown. */
   const restore = useCallback(
-    (urls: string[], refs?: readonly string[]) => {
+    (urls: string[], refs?: readonly string[]): Promise<boolean> => {
+      let complete = true;
       const patch: Patch = (s) => ({
         ...s,
         trash: s.trash.filter((item) => !urls.includes(item.url)),
@@ -396,20 +419,47 @@ function usePhotosState(session: PodSession) {
         // is part of the save, so that emptying the trash can't overtake it.
         await access.settled(returning, CLOSING_WAIT_MS);
         const restored: string[] = [];
-        try {
-          for (const url of urls) {
+        const failures: Failure[] = [];
+        const tick = counting("Restoring", urls.length);
+        await collect(
+          urls,
+          async (url) => {
             const outcome = await restorePhoto(io, url);
-            if (!outcome.ok) throw outcome.error;
-            restored.push(`${outcome.value}#it`);
-          }
-        } finally {
-          if (restored.length) void access.add({ op: "unseal", refs: restored });
+            if (outcome.ok) restored.push(`${outcome.value}#it`);
+            else failures.push({ url, error: outcome.error });
+            tick();
+            return [];
+          },
+          WRITES_AT_ONCE,
+        );
+        if (restored.length) void access.add({ op: "unseal", refs: restored });
+        const failed = new Set(failures.map(({ url }) => url));
+        markUnrestored(
+          urls.filter((url) => !failed.has(url)),
+          false,
+        );
+        if (failures.length) {
+          markUnrestored([...failed], true);
+          complete = false;
+          toast.error(
+            `${plural(failures.length, "photo")} couldn't be restored. ${
+              failures.length === 1 ? "It is" : "They are"
+            } still in the trash.`,
+            {
+              duration: Number.POSITIVE_INFINITY,
+              id: `photos-restore:${urls[0]}`,
+              action: { label: "Try again", onClick: () => void restore([...failed]) },
+            },
+          );
         }
-        announce(`${urls.length} photo${urls.length === 1 ? "" : "s"} restored`);
-        return patch;
-      });
+        if (restored.length) announce(`${plural(restored.length, "photo")} restored`);
+        return (s) => ({
+          ...s,
+          trash: s.trash.filter((item) => !urls.includes(item.url) || failed.has(item.url)),
+        });
+      }).then((ok) => ok && complete);
     },
-    [io, run, access],
+    [io, run, access, markUnrestored, counting],
   );
   const moveToTrash = useCallback(
     (photos: LibraryPhoto[]) => {
@@ -427,10 +477,11 @@ function usePhotosState(session: PodSession) {
           op: "seal",
           refs: photos.filter(({ readOnly }) => !readOnly).map(({ ref }) => ref),
         });
-        for (const photo of photos) {
+        const tick = counting("Deleting", photos.length);
+        const move = async (photo: LibraryPhoto) => {
           if (photo.readOnly) {
             failures.push(new Error("Imported photos are read-only"));
-            continue;
+            return;
           }
           let operation = trashOperations.current.get(photo.url);
           if (!operation) {
@@ -456,12 +507,22 @@ function usePhotosState(session: PodSession) {
           );
           if (!outcome.ok) {
             failures.push(outcome.error);
-            continue;
+            return;
           }
           trashOperations.current.delete(photo.url);
           urls.push(outcome.value);
           moved.add(photo.ref);
-        }
+        };
+        const byRef = new Map(photos.map((photo) => [photo.ref, photo]));
+        await collect(
+          [...byRef.keys()],
+          async (ref) => {
+            await move(byRef.get(ref) as LibraryPhoto);
+            tick();
+            return [];
+          },
+          WRITES_AT_ONCE,
+        );
         // Nobody else may open a deleted photo. Also after a failure: the move may have gone
         // through although its answer was lost. A photo still in the library is left as it was.
         if (photos.some(({ readOnly }) => !readOnly)) void sealing.run();
@@ -489,7 +550,7 @@ function usePhotosState(session: PodSession) {
         return (s) => ({ ...s, photos: s.photos.filter((photo) => !moved.has(photo.ref)) });
       }).then((ok) => ok && complete);
     },
-    [io, run, access, session.webId, restore],
+    [io, run, access, session.webId, restore, counting],
   );
   const purge = useCallback(
     (urls: string[]) => {
@@ -498,7 +559,7 @@ function usePhotosState(session: PodSession) {
         trash: s.trash.filter((item) => !urls.includes(item.url)),
       });
       return run(patch, async () => {
-        const { purged, failures } = await purgePhotos(io, urls);
+        const { purged, failures } = await purgePhotos(io, urls, counting("Deleting", urls.length));
         access.dropSealed(
           baseline.current.trash
             .filter((item) => purged.includes(item.url))
@@ -509,7 +570,7 @@ function usePhotosState(session: PodSession) {
         return patch;
       });
     },
-    [io, run, access],
+    [io, run, access, counting],
   );
   const resume = useCallback(
     (urls: string[]) =>
@@ -794,6 +855,7 @@ function usePhotosState(session: PodSession) {
     ...snapshot,
     status,
     saving,
+    counted,
     announcement,
     session,
     io,
@@ -805,6 +867,7 @@ function usePhotosState(session: PodSession) {
     favourite,
     moveToTrash,
     restore,
+    unrestored,
     resume,
     purge,
     editPhoto,

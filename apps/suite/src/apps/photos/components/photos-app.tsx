@@ -214,7 +214,7 @@ function Chrome({ children }: { children: ReactNode }) {
           {photos.accessProgress
             ? `Updating who can open your photos: ${photos.accessProgress.done} of ${photos.accessProgress.total}`
             : photos.saving
-              ? "Saving…"
+              ? photos.counted || "Saving…"
               : photos.announcement}
         </div>
         {photos.uploads.length > 0 && (

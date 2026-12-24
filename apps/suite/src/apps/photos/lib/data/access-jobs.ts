@@ -65,6 +65,8 @@ export interface JobResult {
   readonly forgotten?: number;
   /** Photos that came back open to only some of the people who could open them. */
   readonly partly?: number;
+  /** Photos that came back open to everyone who could open them. */
+  readonly open?: number;
 }
 /** An album whose photos or people can't be read, so nothing that depends on it is decided. */
 export class UnreadableAlbumError extends Error {
@@ -385,37 +387,31 @@ async function seal(refs: readonly string[], context: JobContext): Promise<JobRe
 async function unseal(refs: readonly string[], context: JobContext): Promise<JobResult> {
   const wanted = new Set(refs);
   const albums = await sharingAlbums(context, (members) => members.some((ref) => wanted.has(ref)));
-  const result = { failed: 0, private: 0, forgotten: 0, partly: 0 };
-  let done = 0;
+  const result = { failed: 0, private: 0, forgotten: 0, partly: 0, open: 0 };
   const emptied: string[] = [];
-  for (const ref of refs) {
+  const each = async (ref: string) => {
     const through = albums.filter((album) => album.members.has(ref));
     const before = context.sealed.get(ref);
     const who = (before ?? [])
       .filter((entry) => entry.direct || through.some((album) => has(album.who, entry.who)))
       .map((entry) => entry.who);
     const missing = union(...through.map((album) => album.who)).filter((one) => !has(who, one));
-    try {
-      if (before || missing.length) {
-        const access = await openAgain(context, ref, who, before !== undefined, through);
-        // Nothing is said of a photo that is gone again. Its record is for the next time.
-        if (access) {
-          const lost = missing.some((one) => !access.every((open) => has(open, one)));
-          const forgotten = before?.length === 0;
-          if (access.some((open) => open.length)) result.partly += lost || forgotten ? 1 : 0;
-          else {
-            result.private += lost ? 1 : 0;
-            result.forgotten += forgotten ? 1 : 0;
-          }
-          if (forgotten) emptied.push(ref);
-          else context.sealed.set(ref, undefined);
-        }
+    // Also without a record: a photo that nobody closed is still open, and that has to be said.
+    const access = await openAgain(context, ref, who, before !== undefined, through);
+    // Nothing is said of a photo that is gone again. Its record is for the next time.
+    if (access) {
+      const lost = missing.some((one) => !access.every((open) => has(open, one)));
+      const forgotten = before?.length === 0;
+      if (access.some((open) => open.length)) result[lost || forgotten ? "partly" : "open"] += 1;
+      else {
+        result.private += lost ? 1 : 0;
+        result.forgotten += forgotten ? 1 : 0;
       }
-    } catch {
-      result.failed += 1;
+      if (forgotten) emptied.push(ref);
+      else if (before) context.sealed.set(ref, undefined);
     }
-    context.progress(++done, refs.length);
-  }
+  };
+  result.failed = await work(refs, (done) => context.progress(done, refs.length), each);
   // A run that is repeated has to say it again.
   if (!result.failed) for (const ref of emptied) context.sealed.set(ref, undefined);
   return { ...DONE, ...result };

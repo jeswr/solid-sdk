@@ -50,16 +50,19 @@ export async function children(
     }
   });
 }
+/** How many photos are changed at once: each takes several requests that follow one another. */
+export const WRITES_AT_ONCE = 6;
 /** Up to 32 concurrent reads, stable result order, isolated document failures. */
 export async function collect<T>(
   urls: readonly string[],
   load: (url: string) => Promise<T[]>,
+  limit = 32,
 ): Promise<Listed<T>> {
   const results: T[][] = new Array(urls.length);
   const failures: Failure[] = [];
   let cursor = 0;
   await Promise.all(
-    Array.from({ length: Math.min(32, urls.length) }, async () => {
+    Array.from({ length: Math.min(limit, urls.length) }, async () => {
       while (cursor < urls.length) {
         const index = cursor++;
         const url = urls[index] as string;

@@ -108,6 +108,16 @@ export class AccessRunner {
     }
     this.awaited.delete(job.id);
   }
+  /**
+   * Runs a change once more when a write that was given up on must have reached the server. It
+   * stays kept as prepared until then, so another visit takes it up if this tab closes.
+   */
+  private async lookAgain(job: AccessJob, first: Promise<unknown>) {
+    await first.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, LANDING_MS));
+    this.keep(job);
+    await this.start(job).catch(() => {});
+  }
   private ownerLock = ({ id }: AccessJob) => `${this.key}:${id}`;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -147,9 +157,17 @@ export class AccessRunner {
       release();
     };
     return {
-      run: (): Promise<JobResult | undefined> => {
+      /** `late`: the write was given up on, so it may still reach the server after this run. */
+      run: ({ late = false } = {}): Promise<JobResult | undefined> => {
         if (used) return this.queued.get(job.id)?.done ?? Promise.resolve(undefined);
         used = true;
+        if (late) {
+          const done = this.enqueue(job, false);
+          release();
+          this.repeat(job);
+          void this.lookAgain(job, done).finally(settle);
+          return done;
+        }
         // Whatever ran before the write settled saw the old access, and settles nothing.
         this.keep(job);
         const done = this.enqueue(job, false);
@@ -281,7 +299,7 @@ export class AccessRunner {
   }
   private explain(
     job: AccessJob,
-    { kept, private: closed = 0, forgotten = 0, partly = 0 }: JobResult,
+    { kept, private: closed = 0, forgotten = 0, partly = 0, open = 0 }: JobResult,
   ) {
     const names = kept.albums.map((name) => `“${name}”`);
     if (names.length)
@@ -298,6 +316,13 @@ export class AccessRunner {
         } with an album again, take ${closed === 1 ? "it" : "them"} out of the album and add ${
           closed === 1 ? "it" : "them"
         } back.`,
+        { duration: 15_000 },
+      );
+    if (open)
+      toast(
+        `${plural(open, "restored photo is", "restored photos are")} still shared. The people who could open ${
+          open === 1 ? "it" : "them"
+        } before can open ${open === 1 ? "it" : "them"} again.`,
         { duration: 15_000 },
       );
     if (partly)
