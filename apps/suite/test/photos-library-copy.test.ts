@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type LibraryPhoto, listLibrary } from "../src/apps/photos/lib/data/library";
+import { type LibraryPhoto, listLibrary, orderLibrary } from "../src/apps/photos/lib/data/library";
 import {
   type KnownLibrary,
   type LibraryCopy,
@@ -69,6 +69,7 @@ it("reads only the photos that changed since the last time", async () => {
   folder.delete("a");
   expect((await listLibrary(io, known)).items).toHaveLength(2);
   expect([...known.keys()]).toEqual([`${ROOT}items/b.ttl`]);
+  expect(orderLibrary(again.items)).toEqual(again.items);
   // Without anything known, everything is read.
   read.length = 0;
   await listLibrary(io);

@@ -25,7 +25,7 @@ export async function encodeThumbnail(canvas: AnyCanvas): Promise<Blob> {
     // JPEG has no transparency, and would show it as black.
     context.resetTransform();
     context.globalCompositeOperation = "destination-over";
-    context.fillStyle = "#fff";
+    context.fillStyle = "white";
     context.fillRect(0, 0, canvas.width, canvas.height);
   }
   const jpeg = await encodeCanvas(canvas, "image/jpeg", 0.8);

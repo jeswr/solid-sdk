@@ -203,7 +203,7 @@ describe("Photos browser encoder contracts", () => {
     const plan = thumbnailPlan(4, 2);
     expect((await browserEncoder.thumbnail(jpeg(1), plan)).type).toBe("image/jpeg");
     expect(context).toMatchObject({
-      fillStyle: "#fff",
+      fillStyle: "white",
       globalCompositeOperation: "destination-over",
     });
     expect(context.fillRect).toHaveBeenCalledWith(0, 0, 4, 2);

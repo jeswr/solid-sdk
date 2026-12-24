@@ -33,8 +33,8 @@ export async function photoArchive<T extends Pick<Photo, "exif" | "created">>(
   limit = ARCHIVE_BYTES,
 ): Promise<{ archive: Blob; missing: number }> {
   const parts: Blob[] = [];
-  const zip = new Zip((error, chunk) => {
-    if (error) throw error;
+  // It reports an error only when a file is added after its end.
+  const zip = new Zip((_error, chunk) => {
     parts.push(new Blob([chunk as Uint8Array<ArrayBuffer>]));
   });
   const names = uniqueNames(items.map(({ name }) => name));

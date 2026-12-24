@@ -22,6 +22,7 @@ const items = [
   { photo: photo("one", "2024-07-01T10:20:30.000Z"), name: "Beach.jpg" },
   { photo: photo("two", "1890-01-01T00:00:00.000Z"), name: "Beach.jpg" },
   { photo: photo("gone"), name: "Gone.jpg" },
+  { photo: photo("undated"), name: "Undated.jpg" },
 ];
 const read = async ({ id }: { id: string }) => {
   if (id === "gone") throw new Error("404");
@@ -33,13 +34,14 @@ it("puts photos in one file as they are, and counts those that can't be read", a
   const { archive, missing } = await photoArchive(items, read, progress);
   expect(archive.type).toBe("application/zip");
   expect(missing).toBe(1);
-  expect(progress.mock.calls).toEqual([[1], [2], [3]]);
+  expect(progress.mock.calls).toEqual([[1], [2], [3], [4]]);
   const files = unzipSync(new Uint8Array(await archive.arrayBuffer()));
   expect(
     Object.entries(files).map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]),
   ).toEqual([
     ["Beach.jpg", "one"],
     ["Beach (2).jpg", "two"],
+    ["Undated.jpg", "undated"],
   ]);
 });
 
