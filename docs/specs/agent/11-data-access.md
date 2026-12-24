@@ -30,8 +30,10 @@ registry name it.
 Revised 24 December 2026: in `aggregate-mpc`, the signed question names the kind of
 completeness statement the receiver needs (DA-7), the holder's policy names its input kinds
 (DA-8), and an attestation has a size limit (DA-9). DA-8 also states what accepting or
-refusing an opening reveals. These are version 0.2 of that profile, as
-its section says.
+refusing an opening reveals. These are version 0.2 of `aggregate-mpc`, as
+its section says. In `by-reference-solid`, three rules say that the pod vouches for
+nothing, who ends a grant the pod cannot end itself, and that storing in one's own pod is not
+disclosure. They are part of version 0.2 of that profile.
 
 **Question: how does the content get there?**
 
@@ -88,10 +90,11 @@ simplest form and the one that discloses most, which is why the other profiles e
 
 ### `by-reference-solid`
 
-*Versions.* DA-17 and the text added with it on 14 December 2026 are version 0.2 of
-`by-reference-solid`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
+*Versions.* DA-17 and the text added with it on 14 December 2026, and the rules on the pod's
+word, the end of the period and the principal's own pod, added on 24 December 2026, are version
+0.2 of `by-reference-solid`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
 it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
-Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+Version 0.2 has no description in the registry on 24 December 2026, so it cannot yet be
 selected.
 
 The data stays in a pod. The sender does two things as one action: it grants
@@ -101,8 +104,15 @@ this" exactly as it applies to "send this". Under Answerable Decision Semantics,
 outbound checks run on both.
 
 - The grant MUST be no wider than the terms: same resource, same party, same period.
-- The receiver's read of the pod is an inbound message. What it returns is admitted only as
-  CORE-E-1 requires. Under Answerable Decision Semantics it passes the five inbound checks.
+- Where the pod's access language cannot express a period, the pointer MUST state the end of
+  the period, the sender's agent MUST withdraw the grant by then, and the receiver MUST NOT
+  read after it.
+- The pod enforces the grant and vouches for nothing. What the read returns is admitted only as
+  CORE-E-1 requires. Under Answerable Decision Semantics the five inbound checks run on the
+  signed pointer, and on the signed statement the read returns, which MUST match the digest the
+  pointer names. The pod's response is carriage.
+- Placing an item in the principal's own pod is storage, not disclosure. The description of the
+  configuration MUST say that the pod's operator can read what is stored (DA-2).
 - Withdrawing the grant ends access to the source. It does not undo copies the receiver was
   permitted to make, so the terms of use MUST say whether copying is allowed.
 - The pod's operator sees each read. The profile's description says so (DA-2).
