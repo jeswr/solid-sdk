@@ -67,7 +67,6 @@ import { suggestionAction, suggestionKey } from "../lib/editor/suggestions";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { docContainerUrls } from "../lib/model/layout";
 import { DocsError, DocsSidebar, DocumentSkeleton } from "./common";
-import { DeleteDialog } from "./delete-dialog";
 import { DocumentPresence } from "./document-presence";
 import { EditorMenubar } from "./editor-menubar";
 import { CountPopover, LinkPopover, WordPill } from "./editor-popovers";
@@ -85,7 +84,7 @@ import {
   SuggestionModeSwitch,
   SuggestionPopover,
 } from "./suggestion-controls";
-import { trashDocumentWithUndo } from "./trash-actions";
+import { trashDocumentsWithUndo } from "./trash-actions";
 import { VersionHistory } from "./version-history";
 
 const smallScreen = () => !!window.matchMedia?.("(max-width: 767px)").matches;
@@ -277,7 +276,6 @@ function HydratedEditor({
     file: File | null;
     transfer?: RichImageTransfer;
   } | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const handlers = useRef({
     image: (_file: File, _transfer?: RichImageTransfer): boolean => false,
@@ -625,7 +623,23 @@ function HydratedEditor({
       titleRef.current?.focus();
       titleRef.current?.select();
     },
-    remove: () => setDeleting(true),
+    remove: () => {
+      if (busy) return;
+      const note = toast.loading("Deleting…");
+      void act(async () => {
+        if (!runtime.stored) return;
+        await runtime.flush();
+        const { url } = runtime.stored;
+        const document = { url, title: runtime.title };
+        const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
+          const back = restored.get(url);
+          if (back) router.push(`/docs/d/${encodeRef(back)}`);
+        });
+        if (!moved.length) return;
+        if (starred.includes(url)) toggle(url);
+        router.push("/docs");
+      }).finally(() => toast.dismiss(note));
+    },
     help: () => setHelp(true),
   });
   // Rendering every menu and button for each letter typed made long documents lag, so the
@@ -1071,25 +1085,6 @@ function HydratedEditor({
             </Button>
           </DialogContent>
         </Dialog>
-        <DeleteDialog
-          open={deleting}
-          busy={busy}
-          onOpenChange={setDeleting}
-          onConfirm={() =>
-            void act(async () => {
-              if (!runtime.stored) return;
-              await runtime.flush();
-              const url = runtime.stored.url;
-              const complete = await trashDocumentWithUndo(url, runtime.session, (restoredUrl) => {
-                if (restoredUrl) router.push(`/docs/d/${encodeRef(restoredUrl)}`);
-              });
-              if (!complete) return;
-              if (starred.includes(url)) toggle(url);
-              setDeleting(false);
-              router.push("/docs");
-            })
-          }
-        />
       </AppFrame>
     </div>
   );

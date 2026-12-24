@@ -207,7 +207,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
             mac={mac}
           />
         )}
-        {item("Move to trash", props.remove, "", readOnly || props.draft)}
+        {item("Delete", props.remove, "", readOnly || props.draft)}
         <DropdownMenuSeparator />
         {item("Print", props.print, "Mod+P", false)}
       </>

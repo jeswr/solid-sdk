@@ -61,7 +61,7 @@ async function tabTo(page: Page, target: Locator) {
 
 test("document list has no axe violations", async ({ page }, info) => {
   await page.goto("/docs");
-  await expect(page.getByRole("heading", { name: "All documents", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveClass(
     info.project.use.colorScheme === "dark" ? /dark/ : /light/,
   );
@@ -166,7 +166,7 @@ test("Share dialog has no axe violations", async ({ page }) => {
 
 test("import dialog has no axe violations", async ({ page }) => {
   await page.goto("/docs");
-  await expect(page.getByRole("heading", { name: "All documents", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Import document", exact: true })).toBeVisible();
   await accessible(page);
@@ -178,7 +178,7 @@ test("keyboard-only: create, write a heading and paragraph, comment and open Sha
   // Tabbing through every control one key at a time is slow on narrow layouts.
   test.slow();
   await page.goto("/docs");
-  await expect(page.getByRole("heading", { name: "All documents", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
   await tabTo(
     page,
     page.getByRole("link", { name: "New document", exact: true }).filter({ visible: true }).first(),

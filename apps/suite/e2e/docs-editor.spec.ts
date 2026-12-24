@@ -57,7 +57,7 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   const suffix = testInfo.project.name;
   await page.goto("/docs");
   // The demo account already has documents, so the list rather than the empty state shows.
-  await expect(page.getByRole("heading", { name: "All documents", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
   await audit(page);
   await page
     .getByRole("link", { name: "New document", exact: true })
@@ -141,10 +141,10 @@ test("creates, saves, reloads and formats a document accessibly", async ({ page 
   await audit(page);
   await page.screenshot({ path: `e2e/screenshots/docs-list-${suffix}.png`, fullPage: true });
   await page.getByRole("button", { name: "Actions for Editor test plan", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Move to trash", exact: true }).click();
-  const deleting = page.getByRole("alertdialog", { name: "Move this document to trash?" });
-  await deleting.getByRole("button", { name: "Move to trash", exact: true }).click();
-  await expect(page.getByText("Moved to trash", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted “Editor test plan”", { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(page.getByRole("link", { name: "Editor test plan", exact: true })).toHaveCount(0, {
     timeout: 15_000,
   });

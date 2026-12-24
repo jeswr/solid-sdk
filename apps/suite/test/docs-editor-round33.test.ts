@@ -733,10 +733,12 @@ it("round36 menu Find keeps typing focus and never edits the document", async ()
   try {
     await menuItem(menu(view, "Edit"), "Find and replace");
     await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
-    const input = view.host.querySelector<HTMLInputElement>(
-      ".docs-find-bar input",
-    ) as HTMLInputElement;
-    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    const input = await vi.waitFor(() => {
+      const field = view.host.querySelector<HTMLInputElement>(".docs-find-bar input");
+      expect(field).not.toBeNull();
+      expect(document.activeElement).toBe(field);
+      return field as HTMLInputElement;
+    });
     await act(async () => {
       const focused = document.activeElement as HTMLInputElement;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -890,20 +892,7 @@ it("round37 editor Undo opens the restored document instead of a reused original
     failed: [],
   });
   try {
-    await menuItem(
-      view.host.querySelector("[data-docs-menu-trigger]") as HTMLElement,
-      "Move to trash",
-    );
-    // The confirmation opens once the menu has closed and returned focus, which can take
-    // more than one frame on a loaded runner.
-    const confirm = await vi.waitFor(() => {
-      const button = Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
-      ).find((candidate) => candidate.textContent === "Move to trash");
-      expect(button).toBeDefined();
-      return button as HTMLButtonElement;
-    });
-    await act(async () => confirm.click());
+    await menuItem(view.host.querySelector("[data-docs-menu-trigger]") as HTMLElement, "Delete");
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
     await act(async () => mocks.toast.mock.calls.at(-1)?.[1].action.onClick());
     const { encodeRef } = await import("../src/lib/refs");

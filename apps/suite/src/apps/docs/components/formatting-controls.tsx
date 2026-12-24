@@ -34,8 +34,15 @@ export function FontSelect({ editor }: { editor: Editor }) {
   );
 }
 
+/** The sizes docs.css draws text without a size of its own at. */
+const BODY_PT = 11;
+const HEADING_PT: Record<number, number> = { 1: 24, 2: 18, 3: 14 };
+
 export function FontSizeControl({ editor }: { editor: Editor }) {
-  const current = Number.parseFloat(editor.getAttributes("textStyle").fontSize ?? "11");
+  const current =
+    Number.parseFloat(editor.getAttributes("textStyle").fontSize) ||
+    HEADING_PT[editor.getAttributes("heading").level] ||
+    BODY_PT;
   const [draft, setDraft] = useState(String(current));
   useEffect(() => setDraft(String(current)), [current]);
   const apply = (value: string) => {

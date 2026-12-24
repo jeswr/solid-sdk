@@ -21,12 +21,10 @@ vi.mock("../src/apps/docs/editor/operations", () => ({
   restoreDocument: mocks.restore,
 }));
 
-import {
-  trashDocumentsWithUndo,
-  trashDocumentWithUndo,
-} from "../src/apps/docs/components/trash-actions";
+import { trashDocumentsWithUndo } from "../src/apps/docs/components/trash-actions";
 
 const session = {} as PodSession;
+const documents = (...urls: string[]) => urls.map((url) => ({ url, title: `Plan ${url}` }));
 const entries: TrashEntry[] = ["plan.ttl", "plan/"].map((name) => ({
   url: `https://pod.test/drive/.trash/slot/${name}`,
   original: `https://pod.test/docs/${name}`,
@@ -41,7 +39,8 @@ describe("Docs trash feedback", () => {
     true,
   ])("round37 Undo passes the confirmed document URL after renamed=%s restore", async (renamed) => {
     mocks.remove.mockResolvedValue({ done: entries, failed: [] });
-    const url = renamed ? "https://pod.test/docs/plan%20(restored).ttl" : entries[0]?.original;
+    const original = entries[0]?.original as string;
+    const url = renamed ? "https://pod.test/docs/plan%20(restored).ttl" : original;
     mocks.restore.mockResolvedValue({
       done: [
         { entry: entries[1], url: "https://pod.test/docs/plan%20(restored)/", renamed },
@@ -50,28 +49,28 @@ describe("Docs trash feedback", () => {
       failed: [],
     });
     const onRestored = vi.fn();
-    await trashDocumentWithUndo(entries[0]?.original as string, session, onRestored);
+    await trashDocumentsWithUndo(documents(original), session, onRestored);
     await mocks.toast.mock.calls[0]?.[1].action.onClick();
-    expect(onRestored).toHaveBeenCalledExactlyOnceWith(url);
+    expect(onRestored).toHaveBeenCalledExactlyOnceWith(new Map([[original, url]]));
   });
 
-  it("shows Moved to trash with Undo only for a complete batch, and restores both records", async () => {
+  it("offers Undo by name only for a complete batch, and restores both records", async () => {
     mocks.remove.mockResolvedValue({ done: entries, failed: [] });
     mocks.restore.mockResolvedValue({
       done: entries.map((entry) => ({ entry, url: entry.original, renamed: false })),
       failed: [],
     });
     const refresh = vi.fn();
-    expect(await trashDocumentWithUndo("document", session, refresh)).toBe(true);
-    expect(mocks.remove).toHaveBeenCalledWith("document", session);
+    expect(await trashDocumentsWithUndo(documents("a"), session, refresh)).toEqual(["a"]);
+    expect(mocks.remove).toHaveBeenCalledWith("a", session);
     expect(mocks.toast).toHaveBeenCalledWith(
-      "Moved to trash",
+      "Deleted “Plan a”",
       expect.objectContaining({ action: { label: "Undo", onClick: expect.any(Function) } }),
     );
     const undo = mocks.toast.mock.calls[0]?.[1].action.onClick;
     await undo();
     expect(mocks.restore).toHaveBeenCalledWith(entries, session);
-    expect(mocks.toast.success).toHaveBeenCalledWith("Restored document");
+    expect(mocks.toast.success).toHaveBeenCalledWith("Restored “Plan a”");
     expect(refresh).toHaveBeenCalledOnce();
   });
   const failures: BatchResult<TrashEntry>[] = [
@@ -87,7 +86,7 @@ describe("Docs trash feedback", () => {
     failures,
   )("never claims success or offers Undo for a failed or warned batch (%#)", async (result) => {
     mocks.remove.mockResolvedValue(result);
-    expect(await trashDocumentWithUndo("document", session, vi.fn())).toBe(false);
+    expect(await trashDocumentsWithUndo(documents("a"), session, vi.fn())).toEqual([]);
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
@@ -106,7 +105,7 @@ describe("Docs trash feedback", () => {
           ? { done: entries, failed: [], warnings: [warning] }
           : { done: [entries[0]], failed: [{ url: "companion", error: new Error("failed") }] },
       );
-    await trashDocumentWithUndo("document", session, vi.fn());
+    await trashDocumentsWithUndo(documents("a"), session, vi.fn());
     await mocks.toast.mock.calls[0]?.[1].action.onClick();
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
@@ -119,9 +118,9 @@ describe("Docs trash feedback", () => {
     });
     mocks.toast.loading.mockReturnValue(7);
     const refresh = vi.fn();
-    expect(await trashDocumentsWithUndo(["a", "b"], session, refresh)).toEqual(["a", "b"]);
+    expect(await trashDocumentsWithUndo(documents("a", "b"), session, refresh)).toEqual(["a", "b"]);
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
-      "Moved 2 documents to trash",
+      "Deleted 2 documents",
       expect.objectContaining({ action: { label: "Undo", onClick: expect.any(Function) } }),
     );
     await mocks.toast.mock.calls[0]?.[1].action.onClick();
@@ -137,12 +136,10 @@ describe("Docs trash feedback", () => {
       .mockRejectedValueOnce(new Error("offline"));
     mocks.restore.mockRejectedValue(new Error("offline"));
     const refresh = vi.fn();
-    expect(await trashDocumentsWithUndo(["a", "b", "c"], session, refresh)).toEqual(["a"]);
+    expect(await trashDocumentsWithUndo(documents("a", "b", "c"), session, refresh)).toEqual(["a"]);
     expect(mocks.remove).toHaveBeenCalledTimes(2);
-    expect(mocks.toast.error).toHaveBeenCalledWith(
-      "Couldn't move every document to trash. The others are unchanged.",
-    );
-    expect(mocks.toast.mock.calls[0]?.[0]).toBe("Moved to trash");
+    expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't delete “Plan b”. Try again.");
+    expect(mocks.toast.mock.calls[0]?.[0]).toBe("Deleted “Plan a”");
     await mocks.toast.mock.calls[0]?.[1].action.onClick();
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.dismiss).toHaveBeenCalled();
@@ -150,7 +147,7 @@ describe("Docs trash feedback", () => {
   });
   it("offers nothing to undo when nothing moved", async () => {
     mocks.remove.mockResolvedValue({ done: [], failed: [{ url: "a", error: new Error("no") }] });
-    expect(await trashDocumentsWithUndo(["a"], session, vi.fn())).toEqual([]);
+    expect(await trashDocumentsWithUndo(documents("a"), session, vi.fn())).toEqual([]);
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
   });

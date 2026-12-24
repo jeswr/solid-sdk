@@ -51,11 +51,6 @@
   line-height: 1.4;
   color: var(--foreground-muted);
 }
-.docs-list-title {
-  font-size: 22px;
-  font-weight: 600;
-  white-space: nowrap;
-}
 .docs-list {
   padding: 32px 24px;
 }
@@ -1014,9 +1009,6 @@
 @media (max-width: 767px) {
   .docs-list {
     padding: 16px;
-  }
-  .docs-list-title {
-    font-size: 18px;
   }
   .docs-list-heading {
     margin-bottom: 16px;

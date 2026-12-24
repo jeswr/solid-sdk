@@ -60,7 +60,7 @@ export function FileMenu({
             disabled={draft || readOnly}
             variant="destructive"
           >
-            Move to trash
+            Delete
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={choose(shortcuts)}>Keyboard shortcuts</DropdownMenuItem>
         </>

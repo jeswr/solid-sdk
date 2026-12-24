@@ -22,7 +22,7 @@ const toast = vi.hoisted(() =>
 );
 vi.mock("@jeswr/suite-ui", () => ({ toast }));
 
-import { trashDocumentWithUndo } from "../src/apps/docs/components/trash-actions";
+import { trashDocumentsWithUndo } from "../src/apps/docs/components/trash-actions";
 
 const { IDBFactory } = createRequire(
   new URL("../../../packages/solid-offline/package.json", import.meta.url),
@@ -98,8 +98,10 @@ async function fixture() {
 // stays empty). They once also carried a 2 s limit, which a loaded CI runner exceeded.
 it("Docs dialog trash completes its whole pair on DELETE 205 without waiting for confirmation reads under strict Web Locks", async () => {
   const { pod, client, session, http, confirmationReads } = await fixture();
-  expect(await trashDocumentWithUndo(DOC, session, vi.fn())).toBe(true);
-  expect(toast).toHaveBeenCalledWith("Moved to trash", expect.any(Object));
+  expect(await trashDocumentsWithUndo([{ url: DOC, title: "Plan" }], session, vi.fn())).toEqual([
+    DOC,
+  ]);
+  expect(toast).toHaveBeenCalledWith("Deleted “Plan”", expect.any(Object));
   expect(toast.error).not.toHaveBeenCalled();
   expect(confirmationReads).toEqual([]);
   const current = await client.readRdf(`${DRIVE}.trash/index.ttl`);
@@ -262,10 +264,14 @@ it("Docs dialog completes against the durable browser demo pod under strict Web 
   const { getDemoPod, resetDemoPod } = await import("../src/lib/demo-pod/browser");
   const browser = await getDemoPod();
   try {
-    expect(await trashDocumentWithUndo(DOC, { ...session, fetch: browser.fetch }, vi.fn())).toBe(
-      true,
-    );
-    expect(toast).toHaveBeenCalledWith("Moved to trash", expect.any(Object));
+    expect(
+      await trashDocumentsWithUndo(
+        [{ url: DOC, title: "Plan" }],
+        { ...session, fetch: browser.fetch },
+        vi.fn(),
+      ),
+    ).toEqual([DOC]);
+    expect(toast).toHaveBeenCalledWith("Deleted “Plan”", expect.any(Object));
   } finally {
     await resetDemoPod();
   }

@@ -418,7 +418,7 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
     ["From template…", options.fromTemplate],
     ["Make a copy", options.copy],
     ["Save as template", options.saveTemplate],
-    ["Move to trash", options.remove],
+    ["Delete", options.remove],
     ["Import to replace…", options.importFile],
     ["Print Ctrl+P", options.print],
   ] as const) {
@@ -559,6 +559,26 @@ it("edits font family and point size with typing, bounds, steppers and reset", a
     fireEvent.click(value === "6pt" ? button("Decrease font size") : button("Increase font size"));
     expect(editor.getAttributes("textStyle").fontSize).toBe(value);
   }
+});
+
+it("shows the size a heading is drawn at, and steps from it", () => {
+  const editor = create();
+  const control = () => h("div", null, h(FontSizeControl, { editor }));
+  const view = render(control());
+  const size = screen.getByRole("spinbutton", { name: "Font size in points" }) as HTMLInputElement;
+  expect(size.value).toBe("11");
+  for (const [level, points] of [
+    [1, "24"],
+    [2, "18"],
+    [3, "14"],
+  ] as const) {
+    editor.commands.setHeading({ level });
+    view.rerender(control());
+    expect(size.value).toBe(points);
+  }
+  editor.commands.selectAll();
+  fireEvent.click(button("Increase font size"));
+  expect(editor.getAttributes("textStyle").fontSize).toBe("15pt");
 });
 
 it("offers a labelled colour grid with arrows, Home/End, selection and Reset", async () => {
