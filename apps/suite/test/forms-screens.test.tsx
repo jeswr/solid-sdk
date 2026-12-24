@@ -23,6 +23,7 @@ import { asked, type FormModel } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { BOB, createWacPod } from "./forms-pod";
 
 const at = vi.hoisted(() => ({ query: "" }));
@@ -298,4 +299,29 @@ it("warns before opening a form to an account that can't be found, but not to a 
   expect(await access.read(form.model.shape)).toMatchObject({ status: "open" });
   // Chosen already, so it isn't questioned again.
   expect(screen.queryByText("Couldn't find an account at:")).toBeNull();
+});
+
+// Another app, Back and an account switch used to drop edits that couldn't be saved, unasked.
+it("asks before leaving Forms with changes it couldn't save", async () => {
+  const { session, form, store } = await setup();
+  let offline = false;
+  const send: typeof fetch = async (...request) => {
+    if (offline) throw new Error("offline");
+    return session.fetch(...request);
+  };
+  at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}`;
+  const page = show({ ...session, fetch: send });
+  const title = await screen.findByDisplayValue("Tea");
+  expect(leavingNeedsWarning()).toBe(false);
+  offline = true;
+  fireEvent.change(title, { target: { value: "Tea and cake" } });
+  // Leaving sends what is still waiting, so that alone is no reason to ask.
+  expect(leavingNeedsWarning()).toBe(false);
+  await screen.findByText(/aren't saved yet/, {}, { timeout: 5000 });
+  expect(leavingNeedsWarning()).toBe(true);
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+  await screen.findByText("Saved");
+  expect(leavingNeedsWarning()).toBe(false);
+  page.unmount();
 });

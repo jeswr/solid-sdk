@@ -19,7 +19,7 @@ import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
-import { type AppItems, withAppItems } from "./app-items";
+import { type AppItems, withAppItems, withoutDocument } from "./app-items";
 import { createLocalSearchSource } from "./local-source";
 import { createPodSearchSource } from "./pod-source";
 
@@ -27,8 +27,10 @@ const SearchSourceContext = createContext<SearchSource | null>(null);
 const AppItemsContext = createContext<((entry: AppItems) => void) | null>(null);
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+type ReportWrite = (url: string, deleted: boolean) => void;
+
 /** Report each address that a successful request through `send` wrote or deleted. */
-function reportWrites(send: typeof fetch, report: (url: string) => void): typeof fetch {
+function reportWrites(send: typeof fetch, report: ReportWrite): typeof fetch {
   return async (input, init) => {
     const request = input instanceof Request ? input : undefined;
     const response = await send(input, init);
@@ -36,7 +38,10 @@ function reportWrites(send: typeof fetch, report: (url: string) => void): typeof
     if (response.ok && !READS.has(method)) {
       const url = request?.url ?? String(input);
       const created = method === "POST" ? response.headers.get("location") : null;
-      report(created && URL.canParse(created, url) ? new URL(created, url).href : url);
+      report(
+        created && URL.canParse(created, url) ? new URL(created, url).href : url,
+        method === "DELETE",
+      );
     }
     return response;
   };
@@ -45,7 +50,7 @@ function reportWrites(send: typeof fetch, report: (url: string) => void): typeof
 /** The apps' accounts, whose requests tell search what they change. */
 function useReportingAccounts(
   accounts: AccountsContextValue,
-  report: (url: string) => void,
+  report: ReportWrite,
 ): AccountsContextValue {
   return useMemo(() => {
     const { fetchFor } = accounts;
@@ -98,7 +103,12 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
     [source, opened, webId],
   );
   const changed = useRef<(url: string) => void>(() => {});
-  const [report] = useState(() => (url: string) => changed.current(url));
+  const [report] = useState(
+    (): ReportWrite => (url, deleted) => {
+      changed.current(url);
+      if (deleted) setOpened((current) => withoutDocument(current, url));
+    },
+  );
   const reporting = useReportingAccounts(accounts, report);
   // Only the source is rebuilt per account and session state, never the app beneath it:
   // consumers drop displayed results whenever the source changes. AUTHORED-BY Claude Opus 5.5

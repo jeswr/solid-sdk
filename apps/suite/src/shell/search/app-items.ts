@@ -10,11 +10,19 @@ export interface AppItems {
   items: readonly LocalSearchItem[];
 }
 
+const documentOf = ({ id }: { id: string }) => id.split("#")[0];
+
+/** The same, once the document at `url` is deleted, perhaps by another app. */
+export function withoutDocument(opened: readonly AppItems[], url: string): readonly AppItems[] {
+  const kept = (item: LocalSearchItem) => documentOf(item) !== url;
+  if (opened.every(({ items }) => items.every(kept))) return opened;
+  return opened.map((entry) => ({ ...entry, items: entry.items.filter(kept) }));
+}
+
 /** Search what open apps have loaded, before what `base` knows about the rest of the storage. */
 export function withAppItems(base: SearchSource, opened: readonly AppItems[]): SearchSource {
   if (!opened.length) return base;
   const own = new Map(opened.map(({ app, items }) => [app, createLocalSearchSource(items)]));
-  const documentOf = ({ id }: { id: string }) => id.split("#")[0];
   return {
     async search(query, options) {
       const { scope } = options;

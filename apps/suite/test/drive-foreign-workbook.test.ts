@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { foreignPreviewFetch, foreignSecondaryFetch } from "../src/apps/drive/lib/preview/foreign";
 import { isWorkbookAddress, readWorkbook } from "../src/apps/drive/lib/preview/workbook";
 import { workbookLayout } from "../src/apps/sheets/lib/model";
+import { workbookHref } from "../src/apps/sheets/lib/routes";
 import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
 import { h, mount } from "./drive-ui-dom";
 
@@ -93,7 +94,9 @@ it("shows the table and records the open by its title", async () => {
     "Lunch",
     "20",
   ]);
-  expect(view.host.textContent).toContain("View only");
+  // Someone who may edit it isn't told that they can't, and is one step from Sheets.
+  expect(view.host.textContent).not.toContain("View only");
+  expect(view.host.querySelector("header a")?.getAttribute("href")).toBe(workbookHref(BOOK));
   expect(view.host.textContent).not.toContain("Folder");
   expect(recordOpen).toHaveBeenCalledWith({ url: BOOK, name: "Trip budget", kind: "folder" });
   await view.unmount();

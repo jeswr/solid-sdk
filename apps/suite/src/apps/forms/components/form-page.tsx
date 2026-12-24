@@ -5,6 +5,7 @@ import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { Inputs } from "../lib/answers";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
@@ -64,6 +65,15 @@ export function FormPage({
       hide();
     };
   }, [draft]);
+  // Leaving for another app sends the last words. When they can't be saved, ask first; Forms itself
+  // keeps them while its own pages change.
+  useEffect(
+    () =>
+      warnBeforeLeaving(() => ["failed", "changed"].includes(draft.getState().status), {
+        within: "/forms",
+      }),
+    [draft],
+  );
   const title = model.label?.trim() || "Untitled form";
   useEffect(() => {
     document.title = `${title} · Forms · Solid Suite`;

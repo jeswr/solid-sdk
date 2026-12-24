@@ -28,10 +28,13 @@ export function useShareContacts(
   useEffect(() => {
     if (!session || !wanted) return;
     let live = true;
-    const show = (contacts: SharingContacts) => {
-      if (live) setLoaded({ session, contacts });
-    };
-    void loadSharingContacts(session, show).then(show, () => {});
+    // Only the whole list: a typed name could mean someone in a book that is still being read.
+    void loadSharingContacts(session).then(
+      (contacts) => {
+        if (live) setLoaded({ session, contacts });
+      },
+      () => {},
+    );
     return () => {
       live = false;
     };

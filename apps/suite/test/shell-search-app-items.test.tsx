@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import { useContext } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   waitFor,
@@ -14,7 +16,9 @@ import {
   useAppSearchItems,
   useShellSearchSource,
 } from "../src/shell/search/search-context";
+import { AccountsContext } from "../src/shell/session/accounts-context";
 
+const SENT = "https://pod.example/Open day.ttl";
 const ALICE = "https://pod.example/alice#me";
 const accounts = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => accounts.current }));
@@ -91,4 +95,32 @@ it("finds what an app has loaded, also after leaving it, but never for another a
   accounts.current = { ...accounts.current, active: null, status: "signed-out" };
   view.rerender(page(undefined, false));
   expect(await find("day")).toEqual([]);
+});
+
+// Search used to list a form deleted in Drive until Forms was opened again.
+it("forgets an item once any app deletes its document", async () => {
+  let source: SearchSource | undefined;
+  let send: typeof fetch | undefined;
+  const answer = vi.fn(async () => new Response(null, { status: 403 }));
+  accounts.current = { ...accounts.current, fetch: answer };
+  function Look() {
+    source = useShellSearchSource();
+    send = useContext(AccountsContext)?.fetch;
+    useAppSearchItems(ALICE, "forms", [item("Open day", `${SENT}#form`), item("Closing day")]);
+    return null;
+  }
+  render(
+    <ShellSearchProvider>
+      <Look />
+    </ShellSearchProvider>,
+  );
+  const find = () => titles(source as SearchSource, "day", "forms");
+  await waitFor(async () => expect(await find()).toHaveLength(2));
+  await act(async () => send?.(SENT, { method: "DELETE" }));
+  expect(await find()).toHaveLength(2);
+  answer.mockImplementation(async () => new Response(null, { status: 204 }));
+  await act(async () => send?.(SENT, { method: "PUT" }));
+  expect(await find()).toHaveLength(2);
+  await act(async () => send?.(SENT, { method: "DELETE" }));
+  expect(await find()).toEqual(["Closing day"]);
 });
