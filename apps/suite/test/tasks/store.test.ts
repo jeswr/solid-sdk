@@ -689,6 +689,22 @@ describe("project discovery and first use", () => {
     ).rejects.toThrow("access verifier");
     expect(pod.mutations()).toHaveLength(writes);
   });
+  it("refuses to reopen a finished Inbox without a privacy verifier", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    const writes = pod.mutations().length;
+    await expect(
+      store(pod, { ensurePrivateTasksAccess: undefined }).bootstrapInbox(),
+    ).rejects.toThrow("Tasks ACL/ACP access verifier");
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("creates no project beside an access document it cannot read", async () => {
+    const pod = new Pod();
+    pod.intercept = (request) =>
+      request.url === `${projects}garden/.acl` ? new Response(null, { status: 503 }) : undefined;
+    await expect(store(pod).createProject("Garden")).rejects.toMatchObject({ status: 503 });
+    expect(pod.files.has(`${projects}garden.ttl`)).toBe(false);
+  });
   it("drops its own unfinished cleanup when someone else has finished the Inbox", async () => {
     const pod = new Pod();
     const url = `${projects}inbox.ttl`;
@@ -1897,6 +1913,19 @@ describe("Type Index merge and bootstrap", () => {
         .mutations()
         .some((request) => request.url === indexUrl && request.headers.has("If-Match")),
     ).toBe(false);
+  });
+  it("reports an unreadable linked index before a failed check of its access", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    const failing = vi.fn(async () => {
+      throw new Error("The access check failed");
+    });
+    const index = () => new TypeIndex(new RdfIO(pod.fetch), storage, webId, failing);
+    const wanted = [{ forClass: `${NS.WF}Task`, location: projects, kind: "instance" as const }];
+    await expect(index().register(wanted)).rejects.toThrow("The access check failed");
+    pod.intercept = (request) =>
+      request.url === indexUrl ? new Response(null, { status: 503 }) : undefined;
+    await expect(index().register(wanted)).rejects.toMatchObject({ status: 503 });
   });
   it("propagates unreadable access policy failures without linking the empty index", async () => {
     const pod = new Pod();
