@@ -15,7 +15,19 @@ import {
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { checkedPrefixes, DASH, LIMIT, objects, put, RDF, RDFS, SH, termId } from "./rdf.js";
+import {
+  ASKED_IF,
+  ASKED_IF_ANSWER,
+  checkedPrefixes,
+  DASH,
+  LIMIT,
+  objects,
+  put,
+  RDF,
+  RDFS,
+  SH,
+  termId,
+} from "./rdf.js";
 import {
   type FieldDescriptor,
   FormAdmissionError,
@@ -45,7 +57,7 @@ const DISPLAY = [`${RDF}type`, `${RDFS}label`, `${RDFS}comment`];
 const FOREIGN = {
   node: new Set(DISPLAY),
   property: new Set([...DISPLAY, `${DASH}singleLine`]),
-  group: new Set(DISPLAY),
+  group: new Set([...DISPLAY, ASKED_IF, ASKED_IF_ANSWER]),
   declaration: new Set([`${RDF}type`]),
 } as const;
 /** Display text that SHACL allows once per language; one value is chosen, never several. */
@@ -147,6 +159,30 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
     )
       reject(SH + component, subject.value, "invalid numeric parameter");
     return value as number;
+  };
+  const condition = (group: Term): Pick<GroupDescriptor, "askedIf"> => {
+    const path = iri(group, ASKED_IF);
+    const answers = all(group, ASKED_IF_ANSWER);
+    if (path === undefined && !answers.length) return {};
+    if (path === undefined || !answers.length || answers.length > LIMIT.options)
+      reject(ASKED_IF, group.value, "a question and its answers are both required");
+    return {
+      askedIf: {
+        path,
+        // Sorted, so that a re-serialised graph gives the same descriptor.
+        answers: answers
+          .map((term) => {
+            if (
+              term.termType !== "Literal" ||
+              term.language ||
+              term.datatype.value !== `${XSD}string`
+            )
+              reject(ASKED_IF_ANSWER, group.value, "expected xsd:string");
+            return term.value;
+          })
+          .sort(),
+      },
+    };
   };
   // Closed admission inspects orphan and referenced SHACL constraints as well.
   const subjects = new Map<string, Term>();
@@ -461,6 +497,7 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
           iri: field.group,
           label: label(term, `${RDFS}label`),
           order: number(term, "order"),
+          ...condition(term),
         });
       }
       form.fields.push(field);
@@ -479,6 +516,27 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
         (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY) ||
         (groupRanks.get(a.iri) ?? 0) - (groupRanks.get(b.iri) ?? 0),
     );
+    for (const { iri: group, askedIf } of form.groups) {
+      if (!askedIf) continue;
+      const question = form.fields.find((field) => field.path === askedIf.path);
+      const possible =
+        question?.kind === "boolean"
+          ? ["true", "false"]
+          : question?.options?.every(({ termType }) => termType === "Literal")
+            ? question.options.map(({ value }) => value)
+            : undefined;
+      if (!question || !possible || question.group === group)
+        reject(ASKED_IF, group, "not a choice or yes or no question outside this group");
+      if (!askedIf.answers.every((answer) => possible.includes(answer)))
+        reject(ASKED_IF_ANSWER, group, "not an answer to that question");
+      // Data that skips the group must still conform to the shape, for this and any other validator.
+      if (
+        form.fields.some(
+          (field) => field.group === group && field.minCount > 0 && field.severity === "violation",
+        )
+      )
+        reject(`${SH}minCount`, group, "a group that may be skipped can't hold a required field");
+    }
     return form;
   };
   const form = readNode(shapeIri, new Set());

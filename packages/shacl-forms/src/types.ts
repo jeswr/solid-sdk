@@ -53,6 +53,12 @@ export interface GroupDescriptor {
   iri: string;
   label?: string;
   order?: number;
+  /**
+   * The group is asked only when the question at `path` (a choice of literals, or yes or no) has one
+   * of these answers, written as RDF writes them (`"true"`). Nothing in `validate` or `build` uses it:
+   * the caller leaves out what it did not ask.
+   */
+  askedIf?: { path: string; answers: string[] };
 }
 export type FormValue = string | number | boolean | Date | FormValues;
 export interface FormValues {

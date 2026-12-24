@@ -54,6 +54,9 @@ checks against the rest of the graph. Never hand-slice a graph before `compileFo
   editing descriptors. A custom `key` supplies `sh:name` for a new descriptor;
   keep retained `name` and `key` consistent on edits. Unknown descriptor keys or
   inconsistent key/kind projections fail inverse admission.
+- A group's `askedIf` says for which answers to another question it is asked. The runtime only
+  stores it: evaluate it in the UI, leave out what was not asked, and treat a Warning issue in a
+  group that was asked as something to fix. A required field in such a group must be Warning or Info.
 - `prefixes` comes from `sh:declare`, since DatasetCore has no Turtle prefix map.
   Build/formToShapes stores retain prefixes for serialize in memory.
 - This package is security-critical and browser-safe. Preserve graph, scalar,
