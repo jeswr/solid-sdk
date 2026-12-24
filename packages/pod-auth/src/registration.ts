@@ -16,6 +16,8 @@ export type RegistrationErrorCode =
   | "registration-closed"
   | "invalid-username"
   | "invalid-display-name"
+  | "invalid-email"
+  | "email-taken"
   | "unsafe-control"
   | "invalid-response"
   | "registration-failed"
@@ -37,7 +39,7 @@ export interface RegistrationCreated {
   podUrl?: string;
   webId?: string;
   profile?: true;
-  /** CSS requires an email-shaped login ID; this reserved address is not a recovery email. */
+  /** What the person signs in with: their email, or `<username>@registration.invalid` without one. */
   loginId?: string;
   signInHint?: Readonly<{ issuer: string }>;
 }
@@ -62,6 +64,12 @@ export interface RegistrationRequest {
   username: string;
   displayName: string;
   password: string;
+  /**
+   * The address the person signs in with at the provider, and where it can send a password reset.
+   * It is sent only to the provider's password control. Without it the login ID is made from the
+   * username under a reserved name, which receives no mail.
+   */
+  email?: string;
 }
 export interface RegistrationOperationOptions {
   signal?: AbortSignal;
@@ -87,6 +95,9 @@ export interface Registration {
 
 const validUsername = (name: string) =>
   typeof name === "string" && name.length >= 3 && name.length <= 30 && !/[^a-z0-9-]/u.test(name);
+/** One address as a sign-in form takes it. The provider decides whether it accepts the rest. */
+const validEmail = (email: unknown): email is string =>
+  typeof email === "string" && email.length <= 254 && /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(email);
 type Json = Record<string, unknown>;
 function object(value: unknown): Json {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -150,7 +161,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
     signal: AbortSignal | undefined,
     body?: Json,
     accepted?: () => void,
-    passwordEnrollment = false,
+    duplicateLogin?: "email-taken" | "username-taken",
   ): Promise<Json> => {
     signal?.throwIfAborted();
     const jsonFetch = boundedDocumentFetch(async (input, init) => {
@@ -183,13 +194,14 @@ export function createRegistration(options: RegistrationOptions): Registration {
       )
         throw new RegistrationError("username-taken", "pod");
       // The local password policy already passed, so a 400 from password enrollment means the
-      // derived login ID exists: the name was registered before, even if HEAD said "unknown".
+      // login ID exists: that email has an account, or (for an ID derived from the username) the
+      // name was registered before, even if HEAD said "unknown".
       // CSS 7 needs a login method before pod creation, and removes the login-less account
       // this leaves after 30 minutes, so retries never accumulate password-bearing duplicates.
       const code =
-        response.status === 409
-          ? "username-taken"
-          : response.status === 400 && passwordEnrollment
+        duplicateLogin && [400, 409].includes(response.status)
+          ? duplicateLogin
+          : response.status === 409
             ? "username-taken"
             : [403, 404, 405].includes(response.status)
               ? "registration-closed"
@@ -257,7 +269,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
       };
       try {
         // Snapshot caller fields within the sanitizing boundary, before the first await.
-        const { username, displayName } = request;
+        const { username, displayName, email } = request;
         password = request.password;
         opts = { signal: opts.signal, onStep: opts.onStep };
         if (api === null || issuer === null)
@@ -269,6 +281,8 @@ export function createRegistration(options: RegistrationOptions): Registration {
           /[\u0000-\u001f\u007f-\u009f]/u.test(displayName.replace(/[\n\r\t]/g, ""))
         )
           throw new RegistrationError("invalid-display-name", step);
+        if (email !== undefined && !validEmail(email))
+          throw new RegistrationError("invalid-email", step);
         if (password.length < 8 || password.trim() !== password)
           throw new RegistrationError("weak-password", "password");
         if ((await checkUsername(username, opts)) === "taken")
@@ -279,7 +293,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
         enter("account");
         const account = await json(create, "", opts.signal, {}, () => {
           created.account = true;
-          created.loginId = `${username}@registration.invalid`;
+          created.loginId = email ?? `${username}@registration.invalid`;
           created.signInHint = Object.freeze({ issuer });
         });
         token = authorization(account);
@@ -297,7 +311,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
           () => {
             created.password = true;
           },
-          true,
+          email === undefined ? "username-taken" : "email-taken",
         );
         token = authorization(
           await json(login, token, opts.signal, { email: created.loginId, password }),

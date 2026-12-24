@@ -911,3 +911,54 @@ test("throwing caller accessors cannot leak credentials or leave registration lo
   ).rejects.toMatchObject({ code: "registration-failed" });
   expect(await f.client.register(request)).toEqual(identity);
 });
+
+test("signs the person up with their own email, sent only to the password controls", async () => {
+  const f = fixture();
+  const seen: unknown[] = [];
+  await f.client.register(
+    { ...request, email: "alice@mail.example" },
+    { onStep: (step, created) => seen.push([step, created.loginId]) },
+  );
+  expect(seen).toContainEqual(["profile", "alice@mail.example"]);
+  const carrying: string[] = [];
+  for (const call of f.calls) {
+    const body = call.method === "POST" ? await call.clone().text() : "";
+    if (`${call.url} ${body}`.includes("alice@mail.example"))
+      carrying.push(new URL(call.url).pathname);
+  }
+  expect(carrying).toEqual(["/password", "/login"]);
+  expect(String(f.profileFetch.mock.calls[0]?.[1]?.body)).not.toContain("mail.example");
+});
+
+test.each([
+  400, 409,
+])("an email that already has an account answers %i: email-taken", async (status) => {
+  const f = fixture();
+  f.responses.set("/password", () => new Response(null, { status }));
+  await expect(
+    f.client.register({ ...request, email: "alice@mail.example" }),
+  ).rejects.toMatchObject({
+    code: "email-taken",
+    step: "password",
+    created: { account: true, loginId: "alice@mail.example" },
+  });
+  expect(f.calls.some((call) => new URL(call.url).pathname === "/pod")).toBe(false);
+});
+
+test.each([
+  "",
+  "alice",
+  "alice@",
+  "a b@mail.example",
+  "a@b@c",
+  "a@b\u0000",
+  `${"a".repeat(250)}@b.example`,
+  1 as never,
+])("refuses %j as an email before any request", async (email) => {
+  const f = fixture();
+  await expect(f.client.register({ ...request, email })).rejects.toMatchObject({
+    code: "invalid-email",
+    created: {},
+  });
+  expect(f.fetch).not.toHaveBeenCalled();
+});

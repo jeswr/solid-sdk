@@ -41,6 +41,7 @@ import {
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 import { CLIENT_ID_URL } from "@/lib/urls";
+import { accountNameFromAddress } from "../lib/account-name";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import { openSolidLoginPopup, type SolidLoginPopup } from "./solid-popup";
 import {
@@ -764,7 +765,8 @@ export class SolidBackend implements SessionBackend {
       if (read === null) return;
       const agent = read ?? (await this.#agent(account.webId));
       try {
-        account.name = agent.name?.trim() || account.name;
+        // Not `agent.name`: without a name in the profile it is the end of the WebID ("card").
+        account.name = agent.vcardFn?.trim() || agent.foafName?.trim() || account.name;
       } catch {
         /* Malformed display metadata cannot undo verified authentication. */
       }
@@ -845,7 +847,7 @@ export class SolidBackend implements SessionBackend {
       webId,
       issuer: identity.issuer,
       storageUrl,
-      name: webId,
+      name: accountNameFromAddress(webId, storageUrl),
     };
     await this.#profile(account, early);
     // A sign-out, expiry or replacement while display metadata loaded wins.
