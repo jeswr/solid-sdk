@@ -116,6 +116,7 @@ export class JournalController {
     const overtaken = () =>
       generation !== this.readGeneration || writes !== this.generation || this.edits.length > 0;
     let shown = 0;
+    let wait = SHOW_EVERY_MS;
     try {
       let skipped = 0;
       const entries = await list({
@@ -123,7 +124,9 @@ export class JournalController {
         onProgress: (soFar) => {
           // Only while opening: later on, everything is already on screen.
           if (!this.snapshot.loading || overtaken()) return;
-          if (shown ? Date.now() - shown < SHOW_EVERY_MS : ++this.arrived < FIRST_SCREEN) return;
+          if (shown ? Date.now() - shown < wait : ++this.arrived < FIRST_SCREEN) return;
+          // Less and less often: what is still to come is older, and lower down.
+          if (shown) wait *= 1.5;
           shown = Date.now();
           this.baseline = new Map(soFar().map((entry) => [entry.url, entry]));
           this.publish();

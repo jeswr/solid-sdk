@@ -173,13 +173,16 @@ export function createLibraryStore(
     const overtaken = () =>
       disposed || read !== readGeneration || started !== generation || pending.length > 0;
     let last = 0;
+    let wait = SHOW_EVERY_MS;
     try {
       const { items: records, skipped } = await repository.list({
         onlyChanged,
         onProgress: (items) => {
           // Only while opening: later on, everything is already on screen.
           if (snapshot.status !== "loading" || !items.length || overtaken()) return;
-          if (Date.now() - last < SHOW_EVERY_MS) return;
+          if (last && Date.now() - last < wait) return;
+          // Less and less often: what is still to come is older, and lower down.
+          if (last) wait *= 1.5;
           last = Date.now();
           confirm(items);
           publish();

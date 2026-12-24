@@ -319,9 +319,33 @@ it("shows a large library in steps", async () => {
     data: { url: `https://example.org/${index}` },
   }));
   await render();
-  expect(host.querySelectorAll(".bkm-item")).toHaveLength(100);
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(50);
+  await click(button("Show 50 more"));
   await click(button("Show 30 more"));
   expect(host.querySelectorAll(".bkm-item")).toHaveLength(130);
+});
+
+it("brings the next bookmarks before the end of the list is reached", async () => {
+  let reach: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof reach) {
+        reach = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  snapshot.items = Array.from({ length: 130 }, (_, index) => ({
+    id: `item-${index}`,
+    data: { url: `https://example.org/${index}` },
+  }));
+  await render();
+  await act(async () => reach?.([{ isIntersecting: false }]));
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(50);
+  await act(async () => reach?.([{ isIntersecting: true }]));
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(100);
 });
 
 it("announces only debounced user filter count changes, keeping the message stable during reads and selection", async () => {

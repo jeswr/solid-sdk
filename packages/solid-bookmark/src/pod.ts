@@ -19,6 +19,7 @@ import {
   parseBookmark,
   storeToTurtle,
 } from "./bookmark.js";
+import { createBreather } from "./breather.js";
 import { httpIriOrUndefined } from "./iri.js";
 import { BOOKMARK_CLASS } from "./vocab.js";
 
@@ -274,6 +275,7 @@ export function createBookmarkRepository(options: {
         if (before.record) records.push(before.record);
         return false;
       });
+      const breathe = createBreather();
       for (let start = 0; start < changed.length; start += READ_CONCURRENCY) {
         const group = changed.slice(start, start + READ_CONCURRENCY);
         const results = await Promise.allSettled(group.map(({ url }) => read(url)));
@@ -292,6 +294,7 @@ export function createBookmarkRepository(options: {
           if (reason === "rate-limited") return { items: records, skipped };
         }
         onProgress?.(records);
+        await breathe();
       }
       return { items: records, skipped };
     },

@@ -79,7 +79,7 @@ import { escapeSuggestionsFirst, TagField } from "./tag-field";
 import { TagManager } from "./tag-manager";
 import { type AddressMode, useUrlQuery } from "./use-url-query";
 
-const PAGE = 100;
+const PAGE = 50;
 /** The sidebar starts with this many tags, the most used ones. */
 const TAGS = 20;
 const plural = (count: number) =>

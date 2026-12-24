@@ -19,6 +19,7 @@ import {
   protectJournal,
   verifyJournalResource,
 } from "./privacy.js";
+import { createBreather } from "./breather.js";
 import { privateJournalIndex } from "./registration.js";
 
 export interface JournalEntry extends EntryData {
@@ -167,6 +168,7 @@ export function createJournalStore(
     found.sort((a, b) => b.written - a.written);
     const seen = new Map(known);
     known.clear();
+    const breathe = createBreather();
     await forEachConcurrent(found, signal, async ({ url, written }) => {
       const before = onlyChanged ? seen.get(url) : undefined;
       if (before?.written === written) {
@@ -191,6 +193,7 @@ export function createJournalStore(
         entries.push(read.value);
         arrived();
       }
+      await breathe();
     });
     return newestFirst([...entries]);
   };
