@@ -4,6 +4,7 @@ import {
   buildCalendar,
   buildEvent,
   CALENDAR_CLASS,
+  type CalendarDate,
   type CalendarEvent,
   parseCalendar,
   parseEvent,
@@ -117,7 +118,14 @@ const SHORT_DAY = Object.fromEntries(
   Object.entries(WEEKDAYS).map(([key, name]) => [key, name.slice(0, 3)]),
 ) as Record<Weekday, string>;
 
-export function repeatText(rule: RecurrenceRule, timeZone: string): string {
+/** The last day a series can fall on: one that ends before that day's time ends the day before. */
+function lastDay(until: Date, start: CalendarDate, timeZone: string): string {
+  const day = dayOf(until, timeZone);
+  const time = (date: Date) => isoLocal(date, timeZone).slice(11, 19);
+  return start instanceof Date && time(until) < time(start) ? addDays(day, -1) : day;
+}
+
+export function repeatText(rule: RecurrenceRule, start: CalendarDate, timeZone: string): string {
   const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[rule.frequency];
   const every = (rule.interval ?? 1) === 1 ? `every ${unit}` : `every ${rule.interval} ${unit}s`;
   const days = rule.byDay?.length
@@ -126,7 +134,7 @@ export function repeatText(rule: RecurrenceRule, timeZone: string): string {
   const until =
     rule.until === undefined
       ? ""
-      : ` until ${dayText(typeof rule.until === "string" ? rule.until : dayOf(rule.until, timeZone))}`;
+      : ` until ${dayText(typeof rule.until === "string" ? rule.until : lastDay(rule.until, start, timeZone))}`;
   return `${every}${days}${rule.count === undefined ? "" : `, ${rule.count} times`}${until}`;
 }
 
@@ -143,7 +151,7 @@ export function describe(
     calendar,
     location: line(event.location) || undefined,
     notes: block(event.description, mostNotes),
-    repeats: event.recurrence && repeatText(event.recurrence, timeZone),
+    repeats: event.recurrence && repeatText(event.recurrence, event.start, timeZone),
   };
   if (typeof event.start === "string") {
     const last = event.end === undefined ? event.start : addDays(event.end as string, -1);

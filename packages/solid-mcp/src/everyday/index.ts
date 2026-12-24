@@ -98,7 +98,7 @@ export function createEverydayTools(
   readOnly = true,
   timeZone?: string,
 ): readonly PodTool[] {
-  return [
+  const tools = [
     dayOverview(pod, readOnly, timeZone),
     ...calendarTools(pod, readOnly, timeZone),
     ...calendarChangeTools(pod, readOnly, timeZone),
@@ -110,4 +110,8 @@ export function createEverydayTools(
     ...bookmarkTools(pod, readOnly),
     removeTool(pod, readOnly, timeZone),
   ];
+  // A misnamed input dropped in silence would leave the model believing that it was applied.
+  return tools.map((tool) =>
+    tool.readOnly ? tool : { ...tool, inputSchema: tool.inputSchema.strict() },
+  );
 }

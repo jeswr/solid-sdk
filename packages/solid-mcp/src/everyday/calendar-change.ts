@@ -118,7 +118,7 @@ export function occurrenceOf(
   if (!event.recurrence) return event;
   if (!input.which || !input.occurrence)
     throw new EverydayToolError(
-      `This event repeats (${repeatText(event.recurrence, zone)}). Pass occurrence, the start of the one meant as calendar_list gives it, and which: "this" one only, this and the "following" ones, or "all". Ask the person which, if they have not said.`,
+      `This event repeats (${repeatText(event.recurrence, event.start, zone)}). Pass occurrence, the start of the one meant as calendar_list gives it, and which: "this" one only, this and the "following" ones, or "all". Ask the person which, if they have not said.`,
     );
   const text = input.occurrence.trim();
   const at = isDay(text) ? undefined : new Date(text);
@@ -300,7 +300,7 @@ function requireStillHappens(event: CalendarEvent, edited: CalendarEvent, zone: 
   const wanted = +new Date(edited.start);
   if (occurrences(event, day, day, zone).some((one) => +new Date(one.start) === wanted)) return;
   throw new EverydayToolError(
-    `Nothing was changed: the event repeats ${repeatText(event.recurrence, zone)}, which does not include ${dayText(day)}. Choose another date, or pass repeat or repeatUntil as well.`,
+    `Nothing was changed: the event repeats ${repeatText(event.recurrence, event.start, zone)}, which does not include ${dayText(day)}. Choose another date, or pass repeat or repeatUntil as well.`,
   );
 }
 
@@ -337,7 +337,7 @@ export function calendarChangeTools(
           );
           if (!changes.length)
             throw new EverydayToolError(
-              "Say what to change: title, date, startTime, endTime, endDate, location, notes, calendar, repeat or repeatUntil.",
+              'Say what to change: title, date, startTime ("none" for all day), endTime, endDate, location, notes, calendar, repeat or repeatUntil.',
             );
           const { document, event, calendar, calendars } = await findEvent(pod, id);
           const { url } = document;

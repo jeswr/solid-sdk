@@ -178,6 +178,15 @@ describe("calendar_update", () => {
   });
 });
 
+it("refuses an input it does not have, rather than leave part of the request undone", async () => {
+  const { list, refuse } = await calendarPod();
+  const id = "calendar/personal/dentist.ttl";
+  expect(await refuse("calendar_update", { id, title: "Checkup", allDay: true })).toMatch(
+    /Unrecognized key.*allDay/,
+  );
+  expect(await list("2027-01-05")).toMatchObject([{ title: "Dentist" }]);
+});
+
 describe("item_remove", () => {
   it("cancels one occurrence, the rest of a series, or the whole event", async () => {
     const { pod, list, call } = await calendarPod();
@@ -190,7 +199,8 @@ describe("item_remove", () => {
     ]);
     await call("item_remove", { ...base, occurrence: "2027-04-06", which: "following" });
     expect(await list("2027-04-01", "2027-04-30")).toEqual([]);
-    expect(await list("2027-03-30")).toHaveLength(1);
+    const [last] = await list("2027-03-30");
+    expect(last).toMatchObject({ repeats: "every week on Tue until Mon 5 Apr 2027" });
     const all = await call("item_remove", { ...base, occurrence: "2027-03-30", which: "all" });
     expect(all).toMatchObject({ inTrash: false });
     expect(all.hint).toMatch(/calendar_add/);
@@ -276,6 +286,14 @@ describe("notes_update", () => {
     expect(note?.body.match(/<ul/g)).toHaveLength(1);
     expect(note?.body).toContain("<img");
     expect(note?.revisions[0]?.body).toBe(List);
+  });
+
+  it("says so when plain words end up below a checklist", async () => {
+    const { call, id } = await notePod();
+    const { text, hint } = await call("notes_update", { id, append: "Charger" });
+    expect(text).toMatch(/- \[x\] Passport\nCharger$/);
+    expect(hint).toMatch(/plain text below the checklist.*"- \[ \] …"/);
+    expect((await call("notes_update", { id, append: "Hat" })).hint).toBeUndefined();
   });
 
   it("ticks, unticks, changes and removes lines", async () => {

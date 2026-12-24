@@ -118,6 +118,16 @@ function changeLabels(
   return added;
 }
 
+/** Whether text without tick boxes now follows straight after a checklist. */
+function plainAfterItems(text: string, append: string | undefined): boolean {
+  if (append === undefined || /^\s*[-*•] /m.test(append)) return false;
+  const lines = text.split("\n");
+  const added = visible(append)
+    .split("\n")
+    .filter((each) => each.trim()).length;
+  return /^- \[[ x]\] /.test(lines.at(-1 - added) ?? "");
+}
+
 const label = z.string().trim().min(1).max(100);
 const oneLine = z.string().min(1).max(5000);
 
@@ -231,7 +241,11 @@ export function noteChangeTools(pod: PodPort, readOnly: boolean): PodTool[] {
           return jsonResult({
             updated: describe(pod, note),
             text: long ? `…${text.slice(-1999).replace(/^[\udc00-\udfff]/u, "")}` : text,
-            hint: hintOf(long && "Only the end of the note is shown. notes_read gives all of it."),
+            hint: hintOf(
+              plainAfterItems(text, append) &&
+                'It was added as plain text below the checklist. If it was meant as an item, take that line out again with find and replace: "", and append it as "- [ ] …".',
+              long && "Only the end of the note is shown. notes_read gives all of it.",
+            ),
           });
         },
       },

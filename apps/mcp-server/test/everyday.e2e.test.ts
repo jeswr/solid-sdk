@@ -4,11 +4,6 @@
  * through a real MCP client on one side and the apps' own libraries, imported from their
  * sources, on the other, over a real Community Solid Server.
  */
-import { randomBytes } from "node:crypto";
-import { createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
-import { createPodClient } from "@jeswr/storage-client";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { calendarIO } from "../../suite/src/apps/calendar/lib/model/io.js";
 import {
@@ -17,105 +12,27 @@ import {
   eventContainer,
   loadRange,
 } from "../../suite/src/apps/calendar/state/repository.js";
-import { ContactsModel } from "../../suite/src/apps/contacts/lib/model/book.js";
-import { createNotesStore } from "../../suite/src/apps/notes/lib/model/store.js";
-import { TaskStore } from "../../suite/src/apps/tasks/lib/model/store.js";
-import { appFromEnvironment } from "../src/config.js";
-import { cssAccount, MCP, startCss } from "./css.js";
+import {
+  anonymous,
+  assistant,
+  bookmarksApp,
+  calendarAccount,
+  calendarFolder,
+  contactsApp,
+  notesApp,
+  type Row,
+  tasksApp,
+} from "./apps.js";
+import { cssAccount, startCss } from "./css.js";
 
 let stopCss: (() => Promise<void>) | undefined;
-const clients: Client[] = [];
 beforeAll(async () => {
   stopCss = (await startCss()).stop;
 });
 afterAll(async () => {
-  await Promise.allSettled(clients.map((client) => client.close()));
   await stopCss?.();
 });
 
-type Account = Awaited<ReturnType<typeof cssAccount>>;
-type Row = Record<string, unknown>;
-
-async function assistant(account: Account, writes = true) {
-  const bearer = randomBytes(32).toString("base64url");
-  const app = await appFromEnvironment({
-    MCP_MODE: "single-user",
-    MCP_PUBLIC_ORIGIN: MCP,
-    MCP_ACCESS_TOKEN: bearer,
-    MCP_ALLOW_LOOPBACK: "true",
-    MCP_READ_ONLY: String(!writes),
-    SOLID_MCP_ISSUER: account.credentials.issuer,
-    SOLID_MCP_CLIENT_ID: account.credentials.id,
-    SOLID_MCP_CLIENT_SECRET: account.credentials.secret,
-    SOLID_MCP_POD_ROOT: account.podRoot,
-    SOLID_MCP_WEBID: account.webId,
-  });
-  const client = new Client({ name: "everyday-e2e", version: "1" });
-  clients.push(client);
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${MCP}/mcp`), {
-      requestInit: { headers: { authorization: `Bearer ${bearer}` } },
-      fetch: async (input, init) => app(new Request(input, init)),
-    }),
-  );
-  // The SDK checks structuredContent against each tool's published output schema.
-  await client.listTools();
-  const send = async (name: string, args: Row) => {
-    const result = await client.callTool({ name, arguments: args });
-    const text = (result.content as { text: string }[])[0]?.text ?? "";
-    return { text, isError: result.isError === true, data: result.structuredContent };
-  };
-  return {
-    client,
-    // biome-ignore lint/suspicious/noExplicitAny: each test asserts the shape it expects.
-    async call(name: string, args: Row = {}): Promise<any> {
-      const result = await send(name, args);
-      expect(result.isError, `${name}: ${result.text}`).toBe(false);
-      expect(JSON.parse(result.text)).toEqual(result.data);
-      return result.data;
-    },
-    async refuse(name: string, args: Row = {}): Promise<string> {
-      const result = await send(name, args);
-      expect(result.isError, `${name}: ${result.text}`).toBe(true);
-      return result.text;
-    },
-  };
-}
-const calendarAccount = (account: Account) => ({
-  webId: account.webId,
-  storageUrl: account.podRoot,
-  fetch: account.fetcher,
-  mode: "solid" as const,
-});
-const tasksApp = (account: Account) =>
-  new TaskStore({
-    storage: account.podRoot,
-    webId: account.webId,
-    fetch: account.fetcher,
-    // The fixture pod is owner-only; anonymous() below checks what was written.
-    ensurePrivateTasksAccess: async () => true,
-    ensurePrivateIndexAccess: async () => true,
-  });
-const notesApp = (account: Account) =>
-  createNotesStore({ fetch: account.fetcher, podRoot: account.podRoot, webId: account.webId });
-const bookmarksApp = async (account: Account) => {
-  const { storage } = await createPodClient({ fetch: account.fetcher, storage: account.podRoot });
-  return createBookmarkRepository({ storage, profile: account.webId, fetch: account.fetcher });
-};
-/**
- * The Calendar app refuses to make its first folder in a pod whose front page is public, as this
- * server's default pods are, so the folder is made here first. It inherits owner-only access.
- */
-async function calendarFolder(account: Account) {
-  const response = await account.fetcher(`${account.podRoot}calendar/`, {
-    method: "PUT",
-    headers: { "content-type": "text/turtle", "if-none-match": "*" },
-  });
-  expect(response.status).toBe(201);
-}
-/** Nobody else may read what was just written. */
-const anonymous = async (account: Account, id: string) =>
-  expect([401, 403]).toContain((await fetch(new URL(id, account.podRoot))).status);
 const zone = "Europe/London";
 
 describe("what the suite saved, the assistant can answer about", () => {
@@ -186,7 +103,7 @@ describe("what the suite saved, the assistant can answer about", () => {
       dueDate: new Date("2027-01-05T00:00:00Z"),
       allDay: "2027-01-05",
     });
-    const contacts = new ContactsModel(account.fetcher, account.podRoot);
+    const contacts = contactsApp(account);
     await contacts.createAddressBook({
       title: "Contacts",
       nameEmailIndex: `${account.podRoot}contacts/people.ttl`,
