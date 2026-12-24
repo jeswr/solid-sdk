@@ -204,3 +204,17 @@ it("captions a newly inserted image and keeps the plain alt-text popover for oth
   expect(screen.queryByLabelText("Caption (optional)")).toBeNull();
   expect(screen.getByRole("button", { name: "Save alt text" })).toBeTruthy();
 });
+
+// Each picture had to be described before it could be put in: one more step than writing needs.
+it("inserts a picture without waiting for a description", async () => {
+  editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  const file = new File(["pixels"], "chart.png", { type: "image/png" });
+  const close = vi.fn();
+  render(<ImageUpload editor={editor} runtime={runtime} file={file} figure close={close} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Insert image" }));
+  });
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  const inserted = editor.getJSON().content?.filter((node) => node.type === "image") ?? [];
+  expect(inserted[1]?.attrs?.alt).toBeNull();
+});
