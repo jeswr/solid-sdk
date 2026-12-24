@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -94,6 +95,54 @@ describe("Insights provider", () => {
     await act(async () => root?.unmount());
     root = undefined;
     expect(off).toHaveBeenCalled();
+    host.remove();
+  });
+  it("reads again when it is looked at on a new day, and only then", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-11T20:00:00Z") });
+    const session = {
+      mode: "demo",
+      storageUrl: "https://a.test/",
+      webId: "https://a.test/#me",
+      displayName: "Fictional",
+      fetch: vi.fn(),
+      reset: async () => {},
+      subscribe: () => () => {},
+    } satisfies PodSession;
+    function Child() {
+      const { sources, setOn } = useInsights();
+      return (
+        <button type="button" onClick={() => setOn("health", false)}>
+          {sources.map((s) => s.status).join()}
+        </button>
+      );
+    }
+    mocks.load.mockResolvedValue([
+      { id: "health", label: "Health", status: "found", days: 1, series: [] },
+    ]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const look = () =>
+      act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    await act(async () =>
+      root?.render(
+        <InsightsProvider session={session}>
+          <Child />
+        </InsightsProvider>,
+      ),
+    );
+    await look();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date("2026-11-12T08:00:00Z"));
+    await look();
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    await look();
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.textContent).toBe("off");
+    localStorage.clear();
     host.remove();
   });
   it("requires a provider", () => {

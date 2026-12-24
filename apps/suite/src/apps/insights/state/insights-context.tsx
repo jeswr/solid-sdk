@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
+import { calendarDay } from "@jeswr/suite-insights";
 import {
   createContext,
   type ReactNode,
@@ -36,12 +38,22 @@ export function InsightsProvider({
       clearTimeout(timer);
       timer = setTimeout(() => void store.refresh(), 500);
     });
+    // Left open overnight, "the last 7 days" would otherwise still end the day before.
+    const newDay = () => {
+      const { now, refreshing } = store.getSnapshot();
+      if (document.visibilityState !== "visible" || connection !== "online" || refreshing) return;
+      if (calendarDay(new Date(), timeZone) !== calendarDay(now, timeZone)) void store.refresh();
+    };
+    document.addEventListener("visibilitychange", newDay);
+    window.addEventListener("focus", newDay);
     return () => {
+      document.removeEventListener("visibilitychange", newDay);
+      window.removeEventListener("focus", newDay);
       clearTimeout(timer);
       unsubscribe();
       store.cancel();
     };
-  }, [session, store, connection]);
+  }, [session, store, connection, timeZone]);
   return <Context value={{ store, session, timeZone }}>{children}</Context>;
 }
 export function useInsights() {
@@ -53,5 +65,10 @@ export function useInsights() {
     context.store.getSnapshot,
     context.store.getSnapshot,
   );
-  return { ...context, ...snapshot, refresh: () => void context.store.refresh() };
+  return {
+    ...context,
+    ...snapshot,
+    refresh: () => void context.store.refresh(),
+    setOn: (id: string, on: boolean) => void context.store.setOn(id, on),
+  };
 }

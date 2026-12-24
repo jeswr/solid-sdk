@@ -23,6 +23,8 @@ export interface Metric {
   format(value: number): string;
   /** A difference, where that needs other words than the value itself. */
   amount?(value: number): string;
+  /** What a chart counts in, where that isn't the stored unit: minutes, drawn as hours. */
+  per?: number;
   /** Short, for a chart's axis. */
   axis(value: number): string;
 }
@@ -69,6 +71,7 @@ const METRICS: Record<string, Metric> = {
     daily: " a night",
     total: false,
     format: duration,
+    per: 60,
     axis: (value) => `${number(value / 60, 1)} h`,
   },
   "health.heartRate": {
@@ -129,6 +132,9 @@ const METRICS: Record<string, Metric> = {
     axis: (value) => number(value, 1),
   },
 };
+/** A label within a sentence: "heart rate", and "spending (GBP)" with its currency as it is. */
+export const inSentence = (label: string) =>
+  label.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase());
 export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
   const known = METRICS[series.id];
   if (known) return known;
@@ -147,7 +153,7 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
           maximumFractionDigits: 0,
         }),
     };
-  const name = series.label.toLowerCase();
+  const name = inSentence(series.label);
   return {
     more: `${name} is higher`,
     less: `${name} is lower`,
@@ -156,5 +162,14 @@ export function metric(series: Pick<Series, "id" | "label" | "unit">): Metric {
     total: false,
     format: (value) => `${number(value, 1)} ${series.unit}`,
     axis: (value) => number(value, 1),
+  };
+}
+/** How a chart draws one kind of record: its values, its axis, and a point told in full. */
+export function drawn(series: Pick<Series, "id" | "label" | "unit">) {
+  const { per = 1, axis, format } = metric(series);
+  return {
+    of: (value: number) => value / per,
+    axis: (value: number) => axis(value * per),
+    value: (value: number) => format(value * per),
   };
 }
