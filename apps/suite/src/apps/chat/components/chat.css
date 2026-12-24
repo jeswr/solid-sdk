@@ -707,6 +707,21 @@
   font-weight: var(--weight-lg);
   pointer-events: none;
 }
+.chat-mention-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+/* Above the line being written, in the conversation rather than the corner of the page. */
+.suite-chip-picker-anchor.chat-mention-picker {
+  position: absolute;
+  z-index: 3;
+  width: min(22rem, 100%);
+}
+.chat-mention-picker > .suite-chip-picker {
+  width: 100%;
+}
 .chat-compose-row textarea {
   flex: 1;
   min-width: 0;

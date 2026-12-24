@@ -793,6 +793,7 @@ export function RoomView({
       ) : (
         <Composer
           url={url}
+          room={data}
           send={send.send}
           attach={attach}
           detach={detach}

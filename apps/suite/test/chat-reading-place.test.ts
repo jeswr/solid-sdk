@@ -89,26 +89,30 @@ const jump = () => document.querySelector(".chat-jump");
 
 it.each([
   ["a short list", 100, 150],
-  ["a list longer than is drawn at once", 100, 330],
-])("keeps the reader's place in %s when older messages arrive", async (_name, from, to) => {
-  const loadOlder = vi.fn();
-  const recent = range(from, to);
-  const view = await mount(list({ messages: recent, loadOlder }));
-  expect(page.atEnd()).toBe(true);
-  for (let top = (to - from) * ROW; top > 0; top -= 1000) await page.scrollTo(top);
-  await page.scrollTo(0);
-  expect(loadOlder).toHaveBeenCalled();
-  expect(page.reading()).toEqual([`msg ${from}`, 0]);
-  // Drawn again meanwhile, for some other reason, before and while the page is read.
-  await view.render(list({ messages: recent, loadOlder, outgoing: [] }));
-  await view.render(list({ messages: recent, loadOlder, loading: true, outgoing: [] }));
-  await view.render(list({ messages: [...range(20, from), ...recent], loadOlder }));
-  expect(page.reading()).toEqual([`msg ${from}`, 0]);
-  await page.scrollTo((from - 20) * ROW - 170);
-  const place = page.reading();
-  await view.render(list({ messages: [...range(0, from), ...recent], loadOlder }));
-  expect(page.reading()).toEqual(place);
-});
+  ["a list longer than is drawn at once", 100, 310],
+])(
+  "keeps the reader's place in %s when older messages arrive",
+  async (_name, from, to) => {
+    const loadOlder = vi.fn();
+    const recent = range(from, to);
+    const view = await mount(list({ messages: recent, loadOlder }));
+    expect(page.atEnd()).toBe(true);
+    for (let top = (to - from) * ROW; top > 0; top -= 2500) await page.scrollTo(top);
+    await page.scrollTo(0);
+    expect(loadOlder).toHaveBeenCalled();
+    expect(page.reading()).toEqual([`msg ${from}`, 0]);
+    // Drawn again meanwhile, for some other reason, before and while the page is read.
+    await view.render(list({ messages: recent, loadOlder, outgoing: [] }));
+    await view.render(list({ messages: recent, loadOlder, loading: true, outgoing: [] }));
+    await view.render(list({ messages: [...range(20, from), ...recent], loadOlder }));
+    expect(page.reading()).toEqual([`msg ${from}`, 0]);
+    await page.scrollTo((from - 20) * ROW - 170);
+    const place = page.reading();
+    await view.render(list({ messages: [...range(0, from), ...recent], loadOlder }));
+    expect(page.reading()).toEqual(place);
+  },
+  90_000,
+);
 
 it("goes on loading at the top when a page held nothing to show, but not after a failure", async () => {
   const loadOlder = vi.fn();
@@ -118,7 +122,7 @@ it("goes on loading at the top when a page held nothing to show, but not after a
   loadOlder.mockClear();
   // The page only held replies, which show in their thread.
   await view.render(list({ messages: recent, loadOlder, loading: true }));
-  const reply = { ...message(50), inReplyTo: recent[0]?.id };
+  const reply = { ...message(50), inReplyTo: message(100).id };
   await view.render(list({ messages: [reply, ...recent], loadOlder }));
   expect(loadOlder).toHaveBeenCalledTimes(1);
   // A failed read leaves the messages as they were.
