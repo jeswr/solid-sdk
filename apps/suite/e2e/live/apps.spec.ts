@@ -141,7 +141,8 @@ test("Photos keeps an uploaded photo", async ({ page }) => {
   });
   // The picture itself: its placeholder, shown when it cannot be read, is an image to a screen reader.
   const photo = main(page).locator("img").first();
-  await expect(photo).toBeVisible();
+  // On ACP the save reads the rules of every folder above, several times over.
+  await expect(photo).toBeVisible({ timeout: 45_000 });
   await reload(page, "/photos");
   await expect(photo).toBeVisible();
 });
