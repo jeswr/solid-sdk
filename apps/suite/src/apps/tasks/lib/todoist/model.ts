@@ -70,6 +70,8 @@ export interface TodoistTaskDraft {
   readonly dateLang: string;
   readonly due?: TodoistDue;
   readonly dueText?: string;
+  /** Todoist's separate deadline, as written. */
+  readonly deadline?: string;
   readonly duration?: { readonly amount: number; readonly unit: "minute" | "day" };
   readonly comments: TodoistCommentDraft[];
 }

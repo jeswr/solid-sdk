@@ -121,12 +121,12 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
   it("warns safely about metadata and round-trips it through the project and task models", async () => {
     await pick(
       [
-        "TYPE,CONTENT,DESCRIPTION,AUTHOR,RESPONSIBLE,DURATION,DURATION_UNIT,DATE_LANG",
-        "section,Doing,SECRET section details,,,,,",
-        "task,Names,Body,SECRET Alice,SECRET Bob,45,minute,en",
-        "note,Comment,More,SECRET Carol,,,,",
-        "task,WebIDs,,https://alice.test/#me,https://bob.test/#me,1,day,",
-        "section,Empty,SECRET empty section,,,,,",
+        "TYPE,CONTENT,DESCRIPTION,AUTHOR,RESPONSIBLE,DURATION,DURATION_UNIT,DATE,DATE_LANG",
+        "section,Doing,SECRET section details,,,,,,",
+        "task,Names,Body,SECRET Alice,SECRET Bob,45,minute,jeden Tag,de",
+        "note,Comment,More,SECRET Carol,,,,,",
+        "task,WebIDs,,https://alice.test/#me,https://bob.test/#me,1,day,,",
+        "section,Empty,SECRET empty section,,,,,,",
       ].join("\n"),
     );
     const warnings = query('section[aria-label="Import warnings"]').textContent;
@@ -148,7 +148,7 @@ describe("Todoist import dialog with the real conditional cache/store", () => {
     const tasks = await cache.store.listTasks(project.tracker.stateStore as string);
     const names = tasks.find((item) => item.task.title === "Names")?.task;
     expect(names?.description).toBe(
-      "Body\n\nAuthor: SECRET Alice\n\nResponsible: SECRET Bob\n\nDuration: 45 minutes\n\nDate language: en\n\nComment\n\nMore\n\nNote author: SECRET Carol",
+      "Body\n\nAuthor: SECRET Alice\n\nResponsible: SECRET Bob\n\nDuration: 45 minutes\n\nDate language: de\n\nComment\n\nMore\n\nNote author: SECRET Carol\n\nOriginal date: jeden Tag",
     );
     expect(names?.creator).toBe(webId);
     expect(names?.assignee).toBeUndefined();

@@ -25,6 +25,7 @@ const supportedColumns = new Set([
   "TIMEZONE",
   "DURATION",
   "DURATION_UNIT",
+  "DEADLINE",
 ]);
 /** Parse a bounded Todoist template into local drafts, with no IO or identity resolution. */
 export function parseTodoistCsv(input: string, options: TodoistImportOptions): TodoistProjectDraft {
@@ -57,8 +58,11 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
     }
     orderKey++;
     if (cells.length !== headers.length) throw new TodoistImportError("INVALID_CSV", line);
+    // An export separates its sections with blank rows and starts with one of view settings.
+    if (cells.every((cell) => cell === "")) return;
     const get = (name: string) => cells[columns.get(name) ?? -1] ?? "";
     const type = get("TYPE");
+    if (type === "meta") return;
     if (type !== "section" && type !== "task" && type !== "note") {
       warnings.push({ code: "UNKNOWN_TYPE", line });
       return;
@@ -87,7 +91,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
     if (!title) throw new TodoistImportError("INVALID_CSV", line);
     const indentText = get("INDENT");
     const indent = indentText === "" ? 1 : Number(indentText);
-    if (!["", "1", "2", "3", "4"].includes(indentText) || indent > parents.length + 1)
+    if (!["", "1", "2", "3", "4", "5"].includes(indentText) || indent > parents.length + 1)
       throw new TodoistImportError("INVALID_INDENT", line);
     const priorityText = get("PRIORITY");
     if (!["", "1", "2", "3", "4"].includes(priorityText))
@@ -107,6 +111,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
       author: get("AUTHOR"),
       responsible: get("RESPONSIBLE"),
       dateLang: get("DATE_LANG"),
+      ...(get("DEADLINE") ? { deadline: get("DEADLINE") } : {}),
       comments: [],
       ...duration(get("DURATION"), get("DURATION_UNIT"), line),
       ...deadline(get("DATE"), get("TIMEZONE") || defaultZone, line),
@@ -147,7 +152,7 @@ export function parseTodoistCsv(input: string, options: TodoistImportOptions): T
 }
 
 function duration(amount: string, unit: string, line: number): Pick<TodoistTaskDraft, "duration"> {
-  if (amount === "" && (unit === "" || unit === "None")) return {};
+  if ((amount === "" || amount === "None") && (unit === "" || unit === "None")) return {};
   const value = Number(amount);
   if (
     /^\d+(?:\.\d+)?$/.exec(amount)?.[0] !== amount ||

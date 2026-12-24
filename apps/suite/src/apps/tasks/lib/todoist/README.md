@@ -18,7 +18,8 @@ unequal row widths and malformed CSV fail with `INVALID_CSV`.
 IDs and zero-based integer `orderKey`s use data-record positions, so comments and
 skipped records leave gaps. `line` is the one-based physical starting line of a
 record, including quoted newlines in earlier records. New sections reset the
-indent stack. Empty INDENT means 1; valid levels are 1–4. Notes attach to the last
+indent stack. Empty INDENT means 1; valid levels are 1–5. Blank rows and
+`meta` rows are skipped, and DEADLINE is kept as written. Notes attach to the last
 task in file order, including across sections and skipped rows. Author,
 responsible, description and date-language text are retained without resolution.
 Priorities range from 1 (highest) to 4 (lowest). Empty or missing PRIORITY defaults
@@ -38,7 +39,10 @@ rejected; timezone samples outside the supported range also fail with
 `INVALID_DATE`. Explicit-offset datetimes remain supported. Invalid calendar values,
 unsupported ISO forms, DST overlaps and gaps fail with `INVALID_DATE`.
 Natural-language dates are retained verbatim in `dueText` with `UNPARSED_DATE`;
-DATE_LANG never triggers interpretation.
+DATE_LANG never triggers interpretation here. `lib/import/file.ts` then reads the English
+dates and repeats that an export of a real project writes ("27 Dec", "every weekday at 9am",
+`lib/import/date-text.ts`), and leaves out an author and date language that are the same on
+every task. Relative words such as "tomorrow" stay text, because the file has no date of its own.
 
 Standalone whitespace-delimited `@labels` contain Unicode letters/numbers,
 underscores or hyphens; output excludes `@` and preserves case and duplicates.

@@ -63,6 +63,9 @@ const warnings: Record<ImportWarning["code"], string> = {
   UNRESOLVED_RESPONSIBLE:
     "A responsible person could not be matched to an account. The name will be kept as labelled text in the task description; no assignee will be set.",
   DURATION_TEXT: "Durations will be kept as labelled text in the task description.",
+  REPEAT_FROM_COMPLETION:
+    "A repeat counted from the day the task is done will count from its date instead. Its text will be kept in the task description.",
+  DEADLINE_TEXT: "Deadlines will be kept as labelled text in the task description.",
   DATE_LANGUAGE_TEXT: "Date language will be kept as labelled text in the task description.",
   NOTE_AUTHOR_TEXT:
     "Note authors will be kept as labelled text beside their notes in the task description.",
@@ -74,9 +77,35 @@ const warnings: Record<ImportWarning["code"], string> = {
   DEPTH_FLATTENED: "A nested sub-task will be imported under its top-level parent.",
 };
 
+/** How many rows a warning names before it counts the rest. */
+const PLACES = 5;
+/** One line for each kind of warning: the same one can hold for hundreds of rows. */
+function groupWarnings(found: readonly ImportWarning[]) {
+  const lines = new Map<ImportWarning["code"], number[]>();
+  const tasks = new Map<ImportWarning["code"], string[]>();
+  for (const warning of found)
+    if ("line" in warning)
+      lines.set(warning.code, [...(lines.get(warning.code) ?? []), warning.line]);
+    else
+      tasks.set(warning.code, [
+        ...(tasks.get(warning.code) ?? []),
+        `List ${warning.list}, task ${warning.task}`,
+      ]);
+  const some = (places: readonly (number | string)[], separator: string) =>
+    places.slice(0, PLACES).join(separator) +
+    (places.length > PLACES ? ` and ${places.length - PLACES} more` : "");
+  return [
+    ...[...lines].map(([code, places]) => ({
+      code,
+      places: `${places.length === 1 ? "Line" : "Lines"} ${some(places, ", ")}`,
+    })),
+    ...[...tasks].map(([code, places]) => ({ code, places: some(places, "; ") })),
+  ];
+}
+
 interface ImportSelection {
   id: string;
-  draft: ProjectImportDraft;
+  draft: ProjectImportDraft<ImportWarning>;
   name: string;
   checked: boolean;
   resume: ProjectImportState;
@@ -105,7 +134,7 @@ export function TasksImportDialog() {
   );
   const busy = progress !== undefined;
   const previewWarnings = useMemo(
-    () => projects.flatMap(({ draft }) => importWarnings(draft)),
+    () => groupWarnings(projects.flatMap(({ draft }) => importWarnings(draft))),
     [projects],
   );
   const selected = projects.filter((project) => project.checked);
@@ -337,14 +366,9 @@ export function TasksImportDialog() {
           <section className="tsk-import-warnings" aria-label="Import warnings">
             <p>Import warnings</p>
             <ul>
-              {previewWarnings.map((warning) => (
-                <li
-                  key={`${warning.code}-${"line" in warning ? warning.line : `${warning.list}-${warning.task}`}`}
-                >
-                  {"line" in warning
-                    ? `Line ${warning.line}`
-                    : `List ${warning.list}, task ${warning.task}`}
-                  : {warnings[warning.code]}
+              {previewWarnings.map(({ code, places }) => (
+                <li key={code}>
+                  {places}: {warnings[code]}
                 </li>
               ))}
             </ul>
