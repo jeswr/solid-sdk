@@ -413,8 +413,10 @@ it("reads a picture that is used many times once, and uploads it once", async ()
   expect(html.match(/<img /g)).toHaveLength(30);
 });
 
-it("refuses a document that would unpack to an enormous one under any name", async () => {
-  const body = p(run("x")) + " ".repeat(101 * 1024 * 1024);
-  await expect(read(word(body, { document: "word/document.dat" }))).rejects.toThrow("too large");
-  await expect(read(word(body, { document: "word/document.png" }))).rejects.toThrow("too large");
+it.each([
+  "word/document.dat",
+  "word/document.png",
+])("refuses a document that would unpack to an enormous one as %s", async (document) => {
+  const files = { [document]: new Uint8Array(101 * 1024 * 1024) };
+  await expect(read(word("", { document, files }))).rejects.toThrow("too large");
 });

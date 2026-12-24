@@ -44,12 +44,32 @@ describe("two people changing one presentation", () => {
       { title: "C", position: 2 },
     ]);
   });
-  it("asks when both changed the same words differently, but not when they agree", () => {
-    const mine = change(base, "a", { title: "Mine" });
-    expect(mergeDecks(base, mine, change(base, "a", { title: "Theirs" }))).toBeUndefined();
-    expect(mergeDecks(base, mine, change(base, "a", { title: "Mine" }))?.slides[0]?.title).toBe(
-      "Mine",
+  it("asks when both chose something different, but not when they agree", () => {
+    const mine = change(base, "a", { layout: "section" });
+    const theirs = (layout: Slide["layout"]) => change(base, "a", { layout });
+    expect(mergeDecks(base, mine, theirs("title"))).toBeUndefined();
+    expect(mergeDecks(base, mine, theirs("section"))?.slides[0]?.layout).toBe("section");
+  });
+  it("keeps the words both wrote in one text", () => {
+    const was = change(base, "a", { body: "By the gate", objects: [box("p")] });
+    const merged = mergeDecks(
+      was,
+      change(was, "a", {
+        body: "Saturday. By the gate",
+        notes: "Mine",
+        objects: [box("p", { text: "my p", alt: "Mine" })],
+      }),
+      change(was, "a", {
+        body: "By the gate, by noon",
+        notes: "Theirs",
+        objects: [box("p", { text: "p here", alt: "Theirs" })],
+      }),
     );
+    expect(merged?.slides[0]).toMatchObject({
+      body: "Saturday. By the gate, by noon",
+      notes: "Theirs Mine",
+      objects: [{ text: "my p here", alt: "Theirs Mine" }],
+    });
   });
   it("takes away what someone cleared, and tells a missing entry from no change", () => {
     const with2 = change(base, "a", { secondBody: "Two", hidden: true });

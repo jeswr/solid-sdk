@@ -400,7 +400,8 @@ export class SlidesStore {
   /** Shows `deck`, which holds what the pod now has as `remote`, in place of `before`. */
   private takeOver(url: string, remote: StoredDeck, deck: Deck, before: Deck) {
     this.bases.set(url, remote);
-    this.history.get(url)?.rebase((step) => mergeDecks(before, step, deck));
+    // A step back over words that someone has written anew since would mix the two.
+    this.history.get(url)?.rebase((step) => mergeDecks(before, step, deck, true));
     this.publish({
       decks: this.state.decks.map((entry) => (entry.url === url ? { ...remote, deck } : entry)),
     });
