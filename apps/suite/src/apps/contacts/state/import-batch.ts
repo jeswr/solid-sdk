@@ -13,8 +13,8 @@ import {
   saveDocument,
 } from "../lib/model/intent";
 import { removePhoto, storePhoto } from "../lib/model/photo";
-import { ContactsWriteError, type Snapshot } from "../lib/model/transport";
-import { IntentRefusedError, intentName, newIntent, refusalReason, rootCause } from "./intents";
+import { ContactsWriteError, rootCause, type Snapshot } from "../lib/model/transport";
+import { IntentRefusedError, intentName, newIntent, refusalReason } from "./intents";
 import type { Intent, IntentJournal } from "./journal";
 
 /** The most contacts written before the people index lists them. */

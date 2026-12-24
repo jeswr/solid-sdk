@@ -568,7 +568,10 @@ export function applyMerge(
   };
 }
 
-/** "Not duplicates" decisions are app preferences, kept per WebID like starred contacts. */
+/**
+ * "Not duplicates" decisions are app preferences: this is the copy on this device, which shows at
+ * once and holds those that the person's storage doesn't have yet (`not-duplicates.ts`).
+ */
 export function dismissedKey(webId: string) {
   return `solid-suite:contacts:not-duplicates:${webId}`;
 }
@@ -592,8 +595,11 @@ export function dismissGroup(
   const next = new Set(dismissed);
   for (const [index, left] of contactIds.entries())
     for (const right of contactIds.slice(index + 1)) next.add(pairKey(left, right));
-  storage.setItem(dismissedKey(webId), JSON.stringify([...next]));
+  keepDismissed(storage, webId, next);
   return next;
+}
+export function keepDismissed(storage: StarStorage, webId: string, pairs: ReadonlySet<string>) {
+  storage.setItem(dismissedKey(webId), JSON.stringify([...pairs]));
 }
 
 /** Only claim what the outcome guarantees. */

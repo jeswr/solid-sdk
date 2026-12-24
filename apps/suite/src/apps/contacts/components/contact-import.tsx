@@ -6,7 +6,6 @@ import {
   Checkbox,
   type DroppedFiles,
   DropZoneOverlay,
-  EmptyState,
   Input,
   LoadingSkeleton,
   Select,
@@ -170,7 +169,7 @@ export function ContactImport() {
   // Files can be dropped anywhere on the page, not only in the box.
   const takeDrop = useRef(readFiles);
   takeDrop.current = readFiles;
-  const accepts = step === 1 && state.status === "ready" && state.book !== undefined;
+  const accepts = step === 1 && state.status === "ready";
   useEffect(() => {
     if (!accepts) return;
     const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files");
@@ -204,22 +203,6 @@ export function ContactImport() {
     return <LoadingSkeleton preset="detail" label="Loading import wizard" />;
   if (state.status === "error")
     return <ContactLoadError error={state.error} onRetry={state.retry} />;
-  if (!state.book)
-    return (
-      <EmptyState
-        title="Create your address book first"
-        primaryAction={
-          <Button
-            onClick={() => {
-              void state.createAddressBook().catch(() => {});
-            }}
-          >
-            Create address book
-          </Button>
-        }
-      />
-    );
-  const book = state.book;
   const selected = rows.filter((row) => row.include).length;
   const named = fileLabels(rows);
   const addLabel = async ({ id, name }: ImportLabel, ids: readonly string[]) => {
@@ -519,9 +502,9 @@ export function ContactImport() {
                 <Link
                   href={
                     label !== "none" && !result.labelFailed.length && result.imported.length
-                      ? `/contacts/label/${encodeContactRef(book.url, label)}`
+                      ? `/contacts/label/${encodeContactRef(state.bookUrl, label)}`
                       : result.imported.length && result.imported.length <= MAX_LISTED
-                        ? `/contacts?created=${result.imported.map((id) => encodeContactRef(book.url, id)).join(",")}`
+                        ? `/contacts?created=${result.imported.map((id) => encodeContactRef(state.bookUrl, id)).join(",")}`
                         : "/contacts"
                   }
                 >

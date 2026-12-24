@@ -6,6 +6,7 @@ import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -32,7 +33,8 @@ import {
   toggleStar,
 } from "./data";
 import { browserIntentStorage } from "./journal";
-import { dismissedKey, dismissGroup, findDuplicates, readDismissed } from "./merge";
+import { dismissedKey, dismissGroup, findDuplicates, keepDismissed, readDismissed } from "./merge";
+import { NotDuplicatesFile } from "./not-duplicates";
 import { ContactsReadCache, contactsCacheKey } from "./offline-cache";
 import { ContactsOutbox, contactsOutboxKey } from "./outbox";
 import { searchableContact, withLabels } from "./search-fields";
@@ -158,6 +160,34 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   // Consecutive dismissals before a re-render must build on each other.
   const latestDismissed = useRef(dismissed);
   latestDismissed.current = dismissed;
+  // The choices this person made on other devices, joined with those made here.
+  const choices = useMemo(
+    () =>
+      session.status === "ready"
+        ? new NotDuplicatesFile(session.session.fetch, session.session.storageUrl)
+        : null,
+    [session],
+  );
+  const joinDismissed = useCallback(() => {
+    if (!choices || session.status !== "ready") return;
+    const { webId } = session.session;
+    void choices.join(latestDismissed.current).then(
+      (all) => {
+        const joined = new Set([...all, ...latestDismissed.current]);
+        if (joined.size === latestDismissed.current.size) return;
+        latestDismissed.current = joined;
+        setDismissed(joined);
+        try {
+          keepDismissed(localStorage, webId, joined);
+        } catch {
+          /* They are read again on the next visit. */
+        }
+      },
+      () => {
+        /* What was chosen here stays on this device, and joins the rest on the next visit. */
+      },
+    );
+  }, [choices, session]);
   useEffect(() => {
     if (session.status !== "ready" || !controller) return;
     const { session: pod } = session;
@@ -170,10 +200,11 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     };
     const syncDismissed = () => {
       try {
-        setDismissed(readDismissed(localStorage, pod.webId));
+        latestDismissed.current = readDismissed(localStorage, pod.webId);
       } catch {
-        setDismissed(new Set());
+        latestDismissed.current = new Set();
       }
+      setDismissed(latestDismissed.current);
     };
     syncStars();
     syncDismissed();
@@ -253,10 +284,11 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
           },
         }}
       >
-        <StarKeeper
+        <DeviceKeeper
           controller={controller}
           connected={connection !== "offline"}
           stars={stars}
+          onReady={joinDismissed}
           onKept={(ids) => {
             try {
               setStars(forgetStars(localStorage, webId, ids));
@@ -280,6 +312,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
               } catch {
                 toast.error("This browser could not remember that these contacts are different.");
               }
+              joinDismissed();
             },
           }}
         >
@@ -289,16 +322,21 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     </Context>
   );
 }
-/** Moves the stars that only this device has to the address book, once it can take them. */
-function StarKeeper({
+/** How long after the contacts are shown the choices made on other devices are read. */
+const OTHER_DEVICES_DELAY = 500;
+/** Once the pod can take what only this device has: moves stars to the address book, and `onReady`. */
+function DeviceKeeper({
   controller,
   connected,
   stars,
+  onReady,
   onKept,
 }: {
   controller: ContactsController;
   connected: boolean;
   stars: ReadonlySet<string>;
+  /** The address book is open and the pod can be reached. */
+  onReady(): void;
   onKept(ids: readonly string[]): void;
 }) {
   const { status, data } = useSyncExternalStore(
@@ -311,12 +349,17 @@ function StarKeeper({
   waiting.current = stars;
   const kept = useRef(onKept);
   kept.current = onKept;
+  const opened = useRef(onReady);
+  opened.current = onReady;
   // Once per visit and connection: an address book that refuses them isn't asked over and over.
   useEffect(() => {
-    if (ready)
-      void controller.star([...waiting.current]).then((ids) => {
-        if (ids.length) kept.current(ids);
-      });
+    if (!ready) return;
+    void controller.star([...waiting.current]).then((ids) => {
+      if (ids.length) kept.current(ids);
+    });
+    // Not part of opening Contacts, so it waits its turn.
+    const timer = setTimeout(() => opened.current(), OTHER_DEVICES_DELAY);
+    return () => clearTimeout(timer);
   }, [ready, controller]);
   return null;
 }
@@ -350,8 +393,9 @@ export function useAddressBook() {
     /** With the label that keeps the stars, so that an exported file has them too. */
     allGroups: state.data.groups,
     book: state.data.book,
+    /** Where the address book is, or will be: the first change makes it. */
+    bookUrl: controller.addressBookUrl,
     retry: () => controller.refresh(),
-    createAddressBook: () => controller.createBook(),
     discardQueued: () => controller.discardQueued(),
   };
 }
@@ -376,7 +420,7 @@ export function useContact(ref: string) {
   const state = useAddressBook();
   let url: string | undefined;
   try {
-    if (state.book) url = decodeContactRef(state.book.url, ref);
+    url = decodeContactRef(state.bookUrl, ref);
   } catch {
     /* Invalid references render the not-found state without fetching. */
   }

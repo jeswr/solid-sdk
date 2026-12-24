@@ -5,7 +5,6 @@
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { ContactsModel } from "../lib/model/book";
-import { registerAddressBook } from "../lib/model/discovery";
 import {
   absentOr,
   discardCreated,
@@ -19,10 +18,10 @@ import {
   type SavedDocument,
   saveDocument,
 } from "../lib/model/intent";
-import { ContactsWriteError, PartialWriteError } from "../lib/model/transport";
+import { ContactsWriteError, PartialWriteError, rootCause } from "../lib/model/transport";
 import { trashContainer, trashDocument } from "../lib/model/trash";
 import type { Intent, IntentJournal, MergeDuplicate } from "./journal";
-import { ensureBook, ensurePrivateIndex } from "./recovery";
+import { ensureBook } from "./recovery";
 
 export interface DeleteToken {
   person: SavedDocument;
@@ -38,12 +37,6 @@ export class IntentConflictError extends ContactsWriteError {
       "Contacts changed elsewhere, so an unfinished operation was stopped. Existing contacts and any created copies were kept; you may see duplicates.";
     this.cause = cause;
   }
-}
-/** What a failure was caused by, past the reports of what was saved before it. */
-export function rootCause(error: unknown): unknown {
-  let cause = error;
-  while (cause instanceof PartialWriteError) cause = cause.cause;
-  return cause;
 }
 const MAY_PASS = [401, 408, 409, 412, 429];
 /**
@@ -213,24 +206,11 @@ export class IntentRunner {
     try {
       if (!intent.completed.includes("done")) {
         if (intent.kind === "book") {
+          // Left by an earlier version: address books are made without a record now.
           await step("book", async () => {
             if (!(await absentOr(() => this.model.loadAddressBook(intent.bookUrl))))
               await ensureBook(this.model, this.webId, checkpoint);
           });
-          // Re-read the pointers even if bootstrapping was confirmed before a reload.
-          try {
-            const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
-            intent.destination = index;
-            journal.put(intent);
-            await step("registration", () =>
-              registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
-            );
-          } catch (error) {
-            // An index that must not be written to leaves the address book working but unlisted.
-            let cause = error;
-            while (cause instanceof PartialWriteError) cause = cause.cause;
-            if (!(cause instanceof ContactsWriteError && cause.status === 403)) throw error;
-          }
         } else {
           const saved = intent.person as SavedDocument;
           const person = await openDocument(saved);

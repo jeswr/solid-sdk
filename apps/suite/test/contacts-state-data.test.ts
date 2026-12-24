@@ -5,6 +5,7 @@ import { contactAvatar, searchContacts, sectionContacts } from "../src/apps/cont
 import type { ContactData, Snapshot } from "../src/apps/contacts/lib/model";
 import {
   applyContactPatch,
+  chatGroup,
   composeGroup,
   composeHref,
   contactLabels,
@@ -335,6 +336,35 @@ describe("writing to several contacts", () => {
       person(`p${index}`, [`mailto:person${index}@example.org`]),
     );
     expect(composeGroup(crowd)).toEqual({ without: 0, tooMany: true });
+  });
+  it("chats with everyone who has a Solid account, once, and never with the reader", () => {
+    const account = (name: string, webId?: string) => {
+      const contact = person(name);
+      return { ...contact, data: { ...contact.data, ...(webId ? { webId } : {}) } };
+    };
+    const own = "https://me.example/card#me";
+    const ada = account("a", "https://ada.example/card#me");
+    const bram = account("b", "https://bram.example/card#me");
+    const crowd = (size: number) =>
+      Array.from({ length: size }, (_, index) =>
+        account(`p${index}`, `https://p${index}.example/`),
+      );
+    expect(
+      chatGroup(
+        [ada, bram, ada, account("c"), account("d", "javascript:alert(1)"), account("me", own)],
+        own,
+      ),
+    ).toEqual({
+      people: 2,
+      without: 2,
+      tooMany: false,
+      href: "/chat/new?with=https%3A%2F%2Fada.example%2Fcard%23me&with=https%3A%2F%2Fbram.example%2Fcard%23me",
+    });
+    expect(chatGroup([ada], own).href).toBe(messageHref("https://ada.example/card#me"));
+    expect(chatGroup([account("c")], own)).toEqual({ people: 0, without: 1, tooMany: false });
+    expect(chatGroup([account("me", own)], own)).toEqual({ people: 0, without: 0, tooMany: false });
+    expect(chatGroup(crowd(50), own).href).toBeDefined();
+    expect(chatGroup(crowd(51), own)).toEqual({ people: 51, without: 0, tooMany: true });
   });
   it("texts a number without its extension", () => {
     expect(textHref("tel:+12025550100;ext=12")).toBe("sms:+12025550100");

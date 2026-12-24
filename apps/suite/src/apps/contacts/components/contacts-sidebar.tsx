@@ -77,7 +77,7 @@ function EmailLabel({ people }: { people: readonly Snapshot<ContactData>[] }) {
 }
 
 export function ContactsSidebar() {
-  const { book, data, allGroups } = useAddressBook();
+  const { bookUrl, status, data, allGroups } = useAddressBook();
   const groups = useGroups();
   const mutations = useContactMutations();
   const { stars } = useStarred();
@@ -150,7 +150,7 @@ export function ContactsSidebar() {
           <Button
             variant="ghost"
             size="sm"
-            disabled={!book}
+            disabled={status !== "ready"}
             onClick={() => setEditing({ name: "" })}
           >
             <Plus size={16} aria-hidden="true" />
@@ -160,7 +160,7 @@ export function ContactsSidebar() {
         <nav aria-label="Labels">
           {groups.map((group) => {
             const id = `${group.url}#this`;
-            const href = `/contacts/label/${book ? encodeContactRef(book.url, id) : ""}`;
+            const href = `/contacts/label/${encodeContactRef(bookUrl, id)}`;
             const members = new Set(group.data.members);
             return (
               <div className="con-label-row" key={id}>

@@ -36,6 +36,7 @@ import { frequentContacts } from "../state/usage";
 import { useStoredPhoto } from "../state/use-photo";
 import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
+import { ContactsPrint } from "./contacts-print";
 import { SelectionBar } from "./contacts-selection";
 import { LetterJump } from "./letter-jump";
 import { UpcomingBirthdays } from "./upcoming-birthdays";
@@ -177,8 +178,8 @@ export function ContactsList({
   }, [path]);
   let groupUrl: string | undefined;
   try {
-    if (state.book && path.startsWith("/contacts/label/"))
-      groupUrl = decodeContactRef(state.book.url, path.slice("/contacts/label/".length));
+    if (path.startsWith("/contacts/label/"))
+      groupUrl = decodeContactRef(state.bookUrl, path.slice("/contacts/label/".length));
   } catch {
     /* Invalid references use the same not-found state as a removed label. */
   }
@@ -187,9 +188,9 @@ export function ContactsList({
   // or a scroll.
   const created = params.get("created");
   const { people } = state.data;
-  const bookUrl = state.book?.url;
+  const { bookUrl } = state;
   const imported = useMemo(() => {
-    if (created === null || bookUrl === undefined) return undefined;
+    if (created === null) return undefined;
     const refs = new Set(created.split(","));
     return new Set(
       people
@@ -386,7 +387,7 @@ export function ContactsList({
     setSelecting(false);
     heading.current?.focus();
   };
-  if (state.status === "ready" && state.book && missingLabel)
+  if (state.status === "ready" && missingLabel)
     return (
       <section className="con-list" aria-labelledby="con-missing-label">
         <h1 id="con-missing-label">Label not found</h1>
@@ -416,7 +417,7 @@ export function ContactsList({
           {state.status === "ready" &&
             `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
         </span>
-        {state.book && state.status === "ready" && (
+        {state.status === "ready" && (
           <div className="con-list-tools">
             {!frequent && !searching && items.length > LONG_LIST && sections.length > 3 && (
               <LetterJump letters={sections.map((section) => section.label)} onJump={jumpTo} />
@@ -432,8 +433,13 @@ export function ContactsList({
               </Button>
             )}
             {/* On a phone this floats over the list: it would cover a row's star while selecting. */}
-            {(items.length > 0 || query) && !selecting && !chosen.length && (
-              <Button size="sm" className="con-only-drawer con-new-contact" asChild>
+            {!selecting && !chosen.length && (
+              <Button
+                size="sm"
+                // An empty list says New contact in the middle too, so only phones keep the + there.
+                className={`con-only-drawer con-new-contact${items.length || query ? "" : " con-only-phone"}`}
+                asChild
+              >
                 <Link href="/contacts/new">
                   <Plus size={16} aria-hidden="true" />
                   <span className="con-new-label">
@@ -460,10 +466,13 @@ export function ContactsList({
       )}
       {state.data.incomplete && (
         <p>
-          Some discovery results may be incomplete. Your address book is loaded from its full people
-          index.
+          Your whole address book is here, but contacts that other apps keep outside it may be
+          missing.
         </p>
       )}
+      <ContactsPrint
+        contacts={chosen.length ? items.filter(({ id }) => selectedIds.has(id)) : items}
+      />
       {renderAsync({
         loading: state.status === "loading" && (
           <LoadingSkeleton preset="table" label="Loading contacts" />
@@ -471,22 +480,7 @@ export function ContactsList({
         error: state.status === "error" && (
           <ContactLoadError error={state.error} onRetry={state.retry} />
         ),
-        empty: !state.book ? (
-          <EmptyState
-            title="Create your address book"
-            body="Keep your people and labels together in your pod."
-            icon={<Users aria-hidden="true" />}
-            primaryAction={
-              <Button
-                onClick={() => {
-                  void state.createAddressBook().catch(() => {});
-                }}
-              >
-                Create address book
-              </Button>
-            }
-          />
-        ) : !items.length ? (
+        empty: !items.length ? (
           <EmptyState
             title={
               frequent && !query
@@ -512,7 +506,7 @@ export function ContactsList({
                         ? "When you email, message or call someone from their contact, they appear here, most often first. The count stays in this browser."
                         : imported
                           ? "These imported contacts aren't here any more."
-                          : "Keep contact details together in your pod. Add a contact or import a vCard file."
+                          : "Add the people you know, or import them from Google, iPhone or Outlook."
             }
             icon={query ? <Search aria-hidden="true" /> : <Users aria-hidden="true" />}
             primaryAction={
