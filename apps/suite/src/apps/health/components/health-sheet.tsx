@@ -2,7 +2,7 @@
 "use client";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef } from "react";
-import { useSheetSide } from "./measurement-sheet";
+import { openedBy, useSheetSide } from "./measurement-sheet";
 
 /** Closes the sheet after a save, unless it was closed first and another may be open by now. */
 export function useFinish(onClose: () => void) {
@@ -46,8 +46,7 @@ export function HealthSheet({
         side={side}
         {...(description ? {} : { "aria-describedby": undefined })}
         onOpenAutoFocus={() => {
-          trigger.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          trigger.current = openedBy();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
