@@ -48,7 +48,8 @@ Pre-delivery gate refusals settle as not-sent; preserve prior resend uncertainty
 requests already issued. The host must call
 onApprovalChange for every detected approval-store change to invalidate in-flight snapshots
 and re-evaluate queued items. Only verified owner
-approvals and controls enter their adapter seams. Exact wire and all action terms are
+approvals and controls enter their adapter seams. Verify controls with `lapsedLimits` and supply
+`accountRecord`, so the owner's disconnected accounts and switched-off actions are enforced. Exact wire and all action terms are
 approval-bound; a normal approval cannot override a prohibition or hard limit. A signed
 payload with model-written free text (`authorship` or `content`), or one that cannot be
 decoded, always needs a verified owner approval, even under an autonomous permission.

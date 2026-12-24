@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { ActionProposal } from "@jeswr/agent-model";
+import { type ActionProposal, shownProposalDigest } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { describe, expect, it } from "vitest";
 import { canBulkApprove, conservativeReason, pendingApprovals } from "../src/apps/agent/lib/queue";
@@ -140,6 +140,7 @@ const approval = (decision: DisplayApproval["decision"] = "approve"): DisplayApp
   verification: "verified",
   approves: proposal.id,
   termsDigest: proposal.intent.termsDigest,
+  shownDigest: shownProposalDigest(proposal),
   createdAt: at(-500),
   expires: at(30000),
 });
@@ -162,6 +163,7 @@ describe("approval queue", () => {
         expiresIn: 60000,
         approvedAwaitingSend: false,
         needsNewApproval: false,
+        overdue: false,
       },
     ]);
     expect(pendingApprovals([{ ...proposal, validUntil: at(0) }], [], [], now)).toEqual([]);
@@ -184,6 +186,15 @@ describe("approval queue", () => {
     expect(
       pendingApprovals([proposal], [{ ...approval(), termsDigest: "sha-256:old" }], [], now)[0],
     ).toMatchObject({ needsNewApproval: true, reason: "Needs a new approval", state: "pending" });
+    // The preview was changed after the owner approved it, under the same terms digest.
+    expect(
+      pendingApprovals(
+        [{ ...proposal, renderedPreview: "Another text" }],
+        [approval()],
+        [],
+        now,
+      )[0],
+    ).toMatchObject({ needsNewApproval: true, state: "pending" });
     for (const invalid of [
       { ...approval(), expires: at(0) },
       { ...approval(), createdAt: at(1) },
@@ -241,6 +252,35 @@ describe("approval queue", () => {
       newer.id,
       proposal.id,
     ]);
+  });
+  it("keeps a sent message sent, whatever its text or approval looked like since", () => {
+    const sent = [
+      {
+        ...exampleRecords.transmission,
+        proposal: proposal.id,
+        underApproval: approval().id,
+        status: "sent" as const,
+      },
+    ];
+    const state = (item: typeof proposal, decision: ReturnType<typeof approval>) =>
+      pendingApprovals([item], [decision], sent, now)[0];
+    // An approval made before approvals carried the shown text.
+    expect(state(proposal, { ...approval(), shownDigest: undefined })).toMatchObject({
+      state: "sent",
+      needsNewApproval: false,
+    });
+    expect(state({ ...proposal, renderedPreview: "Another text" }, approval())?.state).toBe("sent");
+    // Other terms, or a denial, were never sent under this record.
+    expect(state(proposal, { ...approval(), termsDigest: "sha-256:old" })?.state).toBe("pending");
+    expect(state(proposal, approval("deny"))?.state).toBe("denied");
+  });
+  // The agent refuses an approval of a text other than its own copy; the owner saw only "within
+  // a minute" until the request expired.
+  it("says when an approved request hasn't been acted on", () => {
+    const row = (age: number) =>
+      pendingApprovals([proposal], [{ ...approval(), createdAt: at(-age) }], [], now)[0];
+    expect(row(60_000)?.overdue).toBe(false);
+    expect(row(6 * 60_000)).toMatchObject({ state: "approved", overdue: true });
   });
   it.each([
     "approve",

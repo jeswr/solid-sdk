@@ -158,7 +158,7 @@ it("optimistically revokes a line, retains it through refresh, and invokes its e
   expect(token).toBeTruthy();
   expect(binding.rows[0]?.lines[0]?.key).toBe("files");
   expect(mocks.success).toHaveBeenCalledWith(
-    "bob.test will lose access to your Files",
+    "bob.test will lose access to your Files (Work)",
     expect.objectContaining({ duration: 8000, action: expect.objectContaining({ label: "Undo" }) }),
   );
   mocks.load.mockResolvedValue(snapshot);
@@ -567,7 +567,7 @@ it("keeps the Undo and toast of a revoke that finishes after leaving the page", 
   );
   await leave((pending) => pending.resolve({ undo: plan }));
   expect(mocks.success).toHaveBeenLastCalledWith(
-    "bob.test will lose access to your Files",
+    "bob.test will lose access to your Files (Work)",
     expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
   );
   const toastUndo = mocks.success.mock.lastCall?.[1]?.action.onClick as () => void;

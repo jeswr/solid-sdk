@@ -53,7 +53,7 @@ import {
   type ReviewError,
   recordedMessage,
   requestCards,
-  requesterHost,
+  requesterId,
   requesterName,
   reviewError,
   selectedDataTypes,
@@ -233,7 +233,6 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   const requests = useRequests();
   const caps = useRequestCaps();
   const name = requesterName(entry);
-  const host = requesterHost(entry);
   const message = messageText(entry.message);
   // The request claims an interrupted approval: resume whatever the owner's records pinned.
   const finishing = entry.status === "approving";
@@ -458,7 +457,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                   : RECORDED_TEXT
                 : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
-          {host && host !== name && <p className="hm-request-muted">Request from {host}</p>}
+          <p className="hm-request-id">Request from {requesterId(entry)}</p>
           {message && (
             <p className="hm-request-message">
               {name} wrote: “{message}”

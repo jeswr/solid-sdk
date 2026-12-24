@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import {
   ExportLimitError,
   type ExportManifest,
@@ -7,6 +8,7 @@ import {
   exportPod,
   planExport,
 } from "@jeswr/pod-export";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 
 export interface TakeoutState {
   phase: "idle" | "planning" | "ready" | "exporting" | "complete" | "cancelled" | "error";
@@ -47,7 +49,7 @@ export function createTakeoutJob(
   fetch: typeof globalThis.fetch,
   root: string,
   urls = {
-    create: (blob: Blob) => URL.createObjectURL(blob),
+    create: downloadBlobUrl,
     revoke: (url: string) => URL.revokeObjectURL(url),
   },
   pickFile: PickExportFile | undefined = browserPicker(),

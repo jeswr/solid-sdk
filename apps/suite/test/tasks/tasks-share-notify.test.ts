@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // Share dialog "Notify people" for Tasks projects (06-tasks §5.7): only people the project's
 // access rules grant are told, through the credential-free fetch, and failures surface.
-import type { Notify, NotifyActivity } from "@jeswr/pod-access/notify";
+import type { CreateNotifyOptions, Notify, NotifyActivity } from "@jeswr/pod-access/notify";
 import { describe, expect, it, vi } from "vitest";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { SHARE_MESSAGE_LIMIT, TasksSharingAdapter } from "../../src/apps/tasks/lib/share/adapter";
@@ -39,7 +39,7 @@ async function fixture(
   );
   const publicFetch = vi.fn<typeof fetch>(async () => new Response("", { status: 404 }));
   const sent: { webId: string; activity: NotifyActivity }[] = [];
-  const notifier = vi.fn((_: { webId: string; fetch: typeof fetch }): Notify => {
+  const notifier = vi.fn((_: CreateNotifyOptions): Notify => {
     return async (webId, activity) => {
       sent.push({ webId, activity });
       return { delivered: await (options.delivered?.(webId) ?? true), inbox: null };
@@ -48,6 +48,7 @@ async function fixture(
   const adapter = new TasksSharingAdapter({
     fetch: sessionFetch,
     webId: owner,
+    storageUrl: root,
     trackerUrl: project.url,
     folderUrl: project.tracker.stateStore as string,
     projectsContainer: store.projects,
@@ -93,7 +94,11 @@ describe("Tasks share notices", () => {
     await f.adapter.setPerson(f.project.url, bob, "editor");
     await f.adapter.setPerson(f.project.url, carol, "viewer");
     await f.adapter.notify(f.project.url, [bob, carol, bob], `  See the list ${"x".repeat(600)}`);
-    expect(f.notifier).toHaveBeenCalledWith({ webId: owner, fetch: f.publicFetch });
+    expect(f.notifier).toHaveBeenCalledWith({
+      webId: owner,
+      fetch: f.publicFetch,
+      ownStorageRoots: [root],
+    });
     expect(f.sent.map(({ webId }) => webId)).toEqual([bob, carol]);
     expect(f.sent[0]?.activity).toEqual({
       type: "Announce",

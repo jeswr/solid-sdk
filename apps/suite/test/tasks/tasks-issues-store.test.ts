@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { addIssueComment, issueComments } from "../../src/apps/tasks/lib/issues/model";
 import { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
+import { TaskStore } from "../../src/apps/tasks/lib/model/store";
+import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { TypeIndex } from "../../src/apps/tasks/lib/model/type-index";
 import { storage, webId } from "./pod";
 import { containerUrl, issuesFixture, trackerUrl } from "./tasks-issues-fixtures";
@@ -232,5 +235,30 @@ describe("Issues store boundaries", () => {
     expect(pod.mutations()).toHaveLength(before);
     expect((await store.readTask(assigned.url)).task.assignee).toBe(assignee);
     expect((await store.listProjects()).map((project) => project.url)).toEqual([trackerUrl]);
+  });
+
+  it("opens only Issues trackers, not one of the app's own projects", async () => {
+    const { store } = await issuesFixture();
+    const own = await store.createProject("Home");
+    await expect(store.openTracker(own.url)).rejects.toMatchObject({ status: 404 });
+  });
+  it("needs an Issues tracker's folder to be resolved before saving to it", async () => {
+    const { pod, project } = await issuesFixture();
+    const plain = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const unresolved = {
+      ...project,
+      tracker: new TaskTracker(project.tracker.id, project.dataset, DataFactory),
+    };
+    const before = pod.mutations().length;
+    await expect(
+      plain.createTask(unresolved, { title: "Lost", state: "open" }),
+    ).rejects.toMatchObject({ status: 400, url: project.url });
+    expect(pod.mutations()).toHaveLength(before);
   });
 });

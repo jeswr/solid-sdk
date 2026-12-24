@@ -57,7 +57,22 @@ export const REPLIES = {
   rememberTooLong: `That is too long to remember. Keep it to ${MAX_REMEMBER_FACT_LENGTH} characters or fewer.`,
   rememberRefused: "I can't remember that because it contains hidden formatting characters.",
   rememberUnavailable: "Memory is not set up for this agent, so I can't remember that yet.",
+  draftOff:
+    "I haven't prepared a message, because drafting is turned off for this kind of account or its settings couldn't be read. You can change that under Accounts.",
 } as const;
+/** The refusal reason of a proposal for an account whose Draft switch is off. */
+export const DRAFT_OFF_REASON = "account-draft-off";
+/** The stored length of a reply (checkedProposalResult). */
+const MAX_REPLY_LENGTH = 16_384;
+
+/** The model wrote its reply before its drafts were refused, so the reply says so itself. */
+function withDraftNote(result: ProposalResult): ProposalResult {
+  if (!result.reply || !result.refused?.some(({ reason }) => reason === DRAFT_OFF_REASON))
+    return result;
+  const note = `\n\n${REPLIES.draftOff}`;
+  const text = `${result.reply.text.slice(0, MAX_REPLY_LENGTH - note.length)}${note}`;
+  return { ...result, reply: { ...result.reply, text } };
+}
 
 export interface ConversationWatcherOptions {
   readonly workspace: PodWorkspace;
@@ -336,7 +351,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     // A Halt that landed while the model ran stops the proposals too, not only the turn.
     if (!(await o.running())) return false;
     const published = await o.publish(key, result, task);
-    return write(conversation, request, key, published);
+    return write(conversation, request, key, withDraftNote(published));
   }
   /**
    * Count a failure; once the budget is spent, audit the give-up (once per window; the record's

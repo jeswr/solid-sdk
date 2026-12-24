@@ -955,3 +955,17 @@ it("names every inbox item behind a row, so a dismissal can be keyed by them", a
     [far]: [`${INBOX}2.ttl`],
   });
 });
+// AUTHORED-BY Claude Opus 5.6
+it("never delivers an invitation into the sender's own storage", async () => {
+  const { pod, fetch } = fixture();
+  const profile = vi.fn<typeof globalThis.fetch>(async (input, init) =>
+    String(input).startsWith("https://8.8.4.4/")
+      ? ttl(`<${BOB}> <http://www.w3.org/ns/ldp#inbox> <${ROOT}public/>.`)
+      : fetch(input, init),
+  );
+  const sender = new ChatClient(profile, ROOT, ME, profile, "Alice");
+  const room = await sender.createRoom({ name: "Plans", members: [BOB] });
+  expect(room.invitations).toMatchObject([{ webId: BOB, delivered: false }]);
+  expect(profile.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+  expect(pod.snapshot().resources.some(([url]) => url.startsWith(`${ROOT}public/`))).toBe(false);
+});

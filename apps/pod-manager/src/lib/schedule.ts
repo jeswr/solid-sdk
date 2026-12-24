@@ -404,6 +404,8 @@ export async function respondToPoll(
     /** WebID from the authenticated session; must match the attendee. */
     sessionWebId: string;
     podRoot: string;
+    /** Every storage of the session user; `podRoot` alone when omitted. */
+    ownStorageRoots?: readonly string[];
     option: string; // ISO start-time of the chosen option
     response: RsvpResponse;
     pollName?: string;
@@ -439,6 +441,7 @@ export async function respondToPoll(
     {
       recipientWebId: args.organizerWebId,
       actorWebId: args.sessionWebId,
+      ownStorageRoots: args.ownStorageRoots ?? [args.podRoot],
       type: "Offer",
       object: args.pollUrl,
       summary: `RSVP ${args.response} for ${optionIso}`,

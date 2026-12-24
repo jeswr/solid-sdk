@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
+import type { AgentRef } from "@jeswr/pod-access/roles";
 import { serializeTurtle } from "../../apps/docs/lib/model/rdf-io";
 import { verifyPrivateIndexAccess } from "../../apps/docs/lib/model/type-index-access";
 import { privateAcl } from "../../apps/drive/lib/client/access";
 import type { SharingSession } from "../../apps/drive/lib/sharing/adapter";
 import { ensurePrivateTasksAccess } from "../../apps/tasks/state/access";
+import { clearInside, type InsideOptions } from "./inside-access";
 import { ShareError } from "./types";
 import { WacSharingAdapter } from "./wac-adapter";
 
@@ -111,6 +114,10 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
     const state = await super.load(container, signal);
     this.loaded.add(container);
     return state;
+  }
+
+  clearInside(container: string, agent: AgentRef, opts?: InsideOptions) {
+    return clearInside([container], agent, this.session, opts);
   }
 
   private assertLoaded(container: string) {

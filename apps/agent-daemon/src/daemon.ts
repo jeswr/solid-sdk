@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Claude Opus 5.5 (L2 S1)
+// AUTHORED-BY Claude Opus 5.6
 import { AuditHeadChangedError, type AuditRecord, verifyLedger } from "@jeswr/agent-audit";
 import { linkedGateHead } from "@jeswr/agent-audit/verify";
 import {
@@ -12,6 +13,7 @@ import {
   type InboundRawMessage,
 } from "@jeswr/agent-channels";
 import {
+  AccountRecordError,
   approvalPreview,
   type OutboxEntry,
   ProposalRefusedError,
@@ -35,7 +37,7 @@ import { createNotifications, type Subscription, type Timers } from "@jeswr/pod-
 import { createPodClient } from "@jeswr/storage-client";
 import { z } from "zod";
 import { createConnectorsJob } from "./connectors.js";
-import { createConversationWatcher } from "./conversations.js";
+import { createConversationWatcher, DRAFT_OFF_REASON } from "./conversations.js";
 import {
   type Gate,
   type GateVerdict,
@@ -510,7 +512,44 @@ export function createDaemon(o: DaemonOptions): Daemon {
     }
     return result;
   }
+  /** The owner's current settings for the account. Unreadable settings allow nothing. */
+  async function allows(account: DaemonAccount, action: "read" | "triage" | "draft") {
+    try {
+      const access = await o.executor.accountAccess({ id: account.id }, account.binding.id);
+      return access[action] === true;
+    } catch (error) {
+      // Only a mapping problem is named: the operator has to correct it in the host.
+      const reason = error instanceof AccountRecordError ? ` (${error.message})` : "";
+      o.log?.(scrubLog(`Account settings unavailable; the account is not used${reason}`));
+      return false;
+    }
+  }
+  /**
+   * Refuse a conversation's proposals for a channel on which the owner turned Draft off for one of
+   * the host's accounts. The projector picks the account later, after the gate has signed, so with
+   * several accounts on a channel each of them must allow it.
+   */
+  async function withoutBlockedDrafts(result: ProposalResult): Promise<ProposalResult> {
+    // A result that was already released keeps what it released.
+    if (auditedEarlier(result)) return result;
+    const blocked = new Set<string>();
+    for (const binding of new Set(result.proposals.map(({ intent }) => intent.binding)))
+      for (const account of accounts)
+        if (account.binding.id === binding && !(await allows(account, "draft")))
+          blocked.add(binding);
+    if (blocked.size === 0) return result;
+    const refused = result.proposals.filter(({ intent }) => blocked.has(intent.binding));
+    return checkedProposalResult({
+      ...result,
+      proposals: result.proposals.filter(({ intent }) => !blocked.has(intent.binding)),
+      refused: [
+        ...(result.refused ?? []),
+        ...refused.map(({ id }) => ({ id, reason: DRAFT_OFF_REASON })),
+      ],
+    });
+  }
   async function accountPass(account: DaemonAccount, gate: SessionGate) {
+    if (!(await allows(account, "read"))) return;
     const cursor = await o.checkpoints.get(account.id);
     const batch = await account.binding.ingest.list({ id: account.id }, cursor, limits);
     if (
@@ -564,6 +603,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
       await o.checkpoints.put(account.id, batch.next);
       return;
     }
+    // Reading was turned off meanwhile: keep the cursor, so nothing is lost if it is allowed again.
+    if (!(await allows(account, "read"))) return;
     const inbox = await o.workspace.inbox(account.binding.id, account.id);
     await importInbound({
       container: inbox,
@@ -603,6 +644,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
         messageDigest: `sha-256:${message.rawSha256}`,
         ...task,
       });
+      if (!(await allows(account, "read"))) return;
+      if (!(await allows(account, "triage"))) continue;
       let extraction: Awaited<
         ReturnType<typeof o.gateway.reader.extract<z.infer<typeof triageSchema>>>
       >;
@@ -616,6 +659,7 @@ export function createDaemon(o: DaemonOptions): Daemon {
       await calls(extraction.calls, task);
       const triage = triageSchema.parse(extraction.data);
       await o.workspace.triage(source, triage);
+      if (!(await allows(account, "draft"))) continue;
       let result = await o.proposalResults.get(key);
       if (result) {
         const cached = checkedProposalResult(result);
@@ -770,7 +814,11 @@ export function createDaemon(o: DaemonOptions): Daemon {
           o.log?.(scrubLog(`Memory approvals: ${failed.length} record(s) failed or quarantined`));
       }
       if (now() >= heartbeat) {
-        await o.workspace.heartbeat(new Date(now()), await o.executor.status());
+        // Naming the account settings it has read lets the owner's app say they were received.
+        const applied = await o.executor
+          .appliedControls(accounts.map(({ id, binding }) => ({ id, binding: binding.id })))
+          .catch(() => []);
+        await o.workspace.heartbeat(new Date(now()), await o.executor.status(), applied);
         heartbeat = now() + HEARTBEAT_MS;
         const gate = recordingGate;
         if (gate) {
@@ -825,7 +873,8 @@ export function createDaemon(o: DaemonOptions): Daemon {
           results: o.proposalResults,
           ...(o.conversationMemory && { memory: o.conversationMemory }),
           running: async () => (await o.executor.status()) !== "stopped",
-          publish: (key, result, task) => publish(key, result, task, gate),
+          publish: async (key, result, task) =>
+            publish(key, await withoutBlockedDrafts(result), task, gate),
           recordCalls: (records, task) => calls(records, task),
           append,
           now,

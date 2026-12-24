@@ -9,6 +9,7 @@ import {
 } from "@jeswr/pod-access/notify";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
 import { encodeRef } from "../../lib/refs";
+import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
 import {
   type NotificationSource,
   type SuiteNotification,
@@ -44,7 +45,10 @@ function notificationHref(
     const document = new URL(object);
     document.hash = "";
     // The same references used by Drive and shell search; encodeRef permits only http(s).
-    return `/drive/${document.pathname.endsWith("/") ? "f" : "p"}/${encodeRef(document.href)}`;
+    const href = `/drive/${document.pathname.endsWith("/") ? "f" : "p"}/${encodeRef(document.href)}`;
+    // Outside the user's storage the address is the sender's choice: Drive keeps that mark, so it
+    // is requested only when the user opens it.
+    return storageUrl && document.href.startsWith(storageUrl) ? href : `${href}?${ANNOUNCED_QUERY}`;
   } catch {
     return undefined;
   }

@@ -372,7 +372,8 @@ and node-view integration. No new domain model or search index is created. `chip
 never pass body text or raw chip markup. `addedChipRefs(before, after)` diffs exact person IRIs.
 `htmlChipRefs` reads raw absolute HTTP(S) href attributes, never browser-resolved URLs.
 `notifySavedHtml/Text(session, resource, before, after, title)` diff loaded/last-saved content
-before invoking a transport/actor-scoped notifier. Call only after acknowledged local writes,
+before invoking a transport/actor-scoped notifier. `session` carries `fetch`, `webId` and the
+account's `storageUrl`; nothing is delivered to an inbox inside that storage. Call only after acknowledged local writes,
 never on imports or remote merges. Rich collaborative editors track local transaction deltas
 and pass those to `notifySavedChips(session, resource, beforeRefs, afterRefs, title)`.
 `createChipPeople` caches contact/profile candidates per loader; supply the app's contact-model

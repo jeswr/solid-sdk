@@ -12,6 +12,7 @@ import {
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
   Download,
   Heart,
@@ -55,7 +56,7 @@ export async function downloadPhoto(
       photo.contentUrl,
     );
     if (!response.ok) throw new Error("Download failed");
-    const url = URL.createObjectURL(await response.blob());
+    const url = downloadBlobUrl(await response.blob());
     const link = document.createElement("a");
     link.href = url;
     link.download = fileName(photo);

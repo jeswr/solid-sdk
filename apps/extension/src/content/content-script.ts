@@ -151,6 +151,8 @@ window.addEventListener('message', (event) => {
           // The page-declared client-id is carried directly (avoids racing the
           // fire-and-forget setClientId storage write). The worker still validates it.
           clientId: data.clientId,
+          // Read in the isolated world, as for SOLID_REQUEST_ACCESS below.
+          userActivated: navigator.userActivation?.isActive === true,
         },
         actionReply,
       );

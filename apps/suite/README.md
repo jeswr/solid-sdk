@@ -42,11 +42,34 @@ preserves backend state and blocks reauthentication. Missing ownership metadata 
 ownership changes produce an informational diagnostic. A remembered account row without an accepted
 Identity cannot authorize retirement after reload; restore must establish its grant snapshot first.
 
+## Who can read an app's folder
+
+Mail, Contacts, Notes, Docs, Sheets, Slides, Whiteboard and Chat save through
+`appFolderFetch(session, app)` (`src/lib/app-folder.ts`). It creates a missing app folder for the
+owner alone before anything goes into it, and checks an existing one without changing it.
+`AppFrame` makes that check once the app is idle, so it adds nothing to loading. The answer
+stands for five minutes, or until any part of the Suite changes who can read the folder or deletes
+it (`src/lib/access-changes.ts`); then the next save checks again.
+
+- Mail and Contacts save nothing while others can read their folder. The notice offers **Make
+  private**.
+- The other apps support sharing: a notice says who can read the folder and offers **Make
+  private** or **Keep sharing**, which this browser remembers. Saving carries on.
+- A pod that doesn't say who can read an existing folder never stops a save; the person is told.
+  Mail and Contacts save nothing in a folder they have just made until the pod confirms it.
+- A check that fails (the pod is unavailable, say) is made again before the next save. Until it
+  succeeds, Mail and Contacts save nothing; the others tell the person and carry on.
+
+`src/lib/private-settings.ts` does the same for `settings/` in every account's transport: a new
+one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are not written
+(the app sees 403) while others can read them. The demo pod skips both. Health, Money and other
+apps with only private data use `ownerOnlyContainers` (`src/lib/private-container.ts`).
+
 ## Journeys on a real server
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
 machine: signing up, making and reopening something in every app that keeps something of yours (not
-Home, Ask, Insights or Agent), and two people sharing. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
+Home, Ask, Insights or Agent), two people sharing, and what someone who isn't signed in can read. The demo pod grants its owner everything and answers in memory, so it hides sign-in, access and save bugs.
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
@@ -87,7 +110,6 @@ Each service needs two accounts used for nothing else: an owner, and a guest tha
 with. Keep their details in the GitHub environment `pod-host-<service>`, limited to `main`.
 Set that limit before adding the secrets: without it any branch could read them.
 
-
 | Kind | Names |
 | --- | --- |
 | Variables | `ISSUER`, `PROVIDER_NAME` (its button on `/signin`), and `NAME`, `WEBID` and `STORAGE` with the prefixes `OWNER_` and `GUEST_` |
@@ -101,6 +123,22 @@ deletes anything it did not make. No trace or screenshot is kept.
 
 To rehearse, start `node e2e/live/stack.mjs`, make two accounts on `https://pod.test` and set
 `SUITE_HOST_SUITE=https://suite.test`.
+
+## Security headers
+
+The web build sends `WEB_HEADERS` (`next.config.ts`) with every page: no framing, no plugins, no
+foreign `<base>`, no type sniffing, and only the Suite's origin as referrer. There is no
+Cross-Origin-Opener-Policy, because the sign-in and connector popups report back through
+`window.opener`. The native build puts its own policy in each page (`scripts/csp-hashes.mjs`).
+
+After `next build`, `scripts/web-csp.mjs` gives every prerendered page a `script-src` with the
+hashes of that page's inline scripts, so nothing else runs there, documents opened from its blob:
+URLs included. Pages with an item in their address (`/docs/d/[ref]`) are rendered on first
+request, after that step: opened directly they have the headers only. A nonce would cover them,
+but it needs middleware, which the native export forbids, and would stop them being cached.
+
+File bytes become blob: URLs only through `@jeswr/suite-ui/blob-url`;
+`test/blob-url-lint.test.ts` enforces it.
 
 ## Spotify connection
 

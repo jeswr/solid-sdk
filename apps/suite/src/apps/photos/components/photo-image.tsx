@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ImageOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { mediaCache } from "../lib/browser/media-cache";
@@ -112,7 +113,7 @@ export function useVideoUrl(url: string | undefined) {
         }
         if (!blob.type.startsWith("video/")) throw new Error("Unexpected media type");
         if (!live) return;
-        objectUrl = URL.createObjectURL(blob);
+        objectUrl = mediaBlobUrl(blob);
         setState({ key, url: objectUrl, size: blob.size });
       })
       .catch(() => {

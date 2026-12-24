@@ -47,14 +47,16 @@ it("cancels the last pending cover and revokes a late object URL", async () => {
   cover.release();
   expect(fetch.mock.calls).toHaveLength(1);
   shared.release();
-  response.resolve(new Response("cover"));
+  response.resolve(new Response("cover", { headers: { "content-type": "image/png" } }));
   await cover.promise;
   expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:late-cover");
 });
 it("does not share cover bytes between authenticated sessions and releases failed requests", async () => {
   const { acquireCoverUrl } = await import("../src/apps/music/lib/browser/object-url");
   const denied = vi.fn(async () => new Response(null, { status: 403 }));
-  const other = vi.fn(async () => new Response("other cover"));
+  const other = vi.fn(
+    async () => new Response("other cover", { headers: { "content-type": "image/png" } }),
+  );
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:other-cover");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const first = acquireCoverUrl(denied, session.storageUrl, "https://artwork.test/cover.png");

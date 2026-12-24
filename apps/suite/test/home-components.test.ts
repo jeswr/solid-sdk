@@ -204,7 +204,9 @@ describe("Home image scope", () => {
     const image = `${storage}photos/image.jpg`;
     current.session = {
       ...(current.session as HomeSession),
-      fetch: vi.fn(async () => new Response("Image")),
+      fetch: vi.fn(
+        async () => new Response("Image", { headers: { "content-type": "image/jpeg" } }),
+      ),
     };
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:home-image");
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});

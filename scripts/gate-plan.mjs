@@ -145,6 +145,7 @@ export function deliveryJobs({ full, suite, relay, changed }) {
           "e2e/tasks/tasks-reminders.spec.ts",
           "e2e/calendar/views.spec.ts",
           "e2e/health/knowledge.spec.ts",
+          "e2e/shell/page-policy.spec.ts",
           "e2e/shell/sign-in.spec.ts",
           "e2e/welcome/welcome.spec.ts",
           "e2e/groups.spec.ts",
