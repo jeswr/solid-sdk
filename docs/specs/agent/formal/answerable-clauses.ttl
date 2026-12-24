@@ -785,6 +785,15 @@ c:CORE-C-3 a ans:Clause;
     ans:formalisation ans:Formalised;
     ans:formalisedBy rule:blocked, rule:refer, rule:resolve, rule:unresolved.
 
+c:CORE-C-3a a ans:Clause;
+    ans:clauseId "CORE-C-3a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:section "5.1 Verdicts and outcomes";
+    ans:level level:MUST;
+    ans:text "Mixed verdicts. Each verdict that counts gives one outcome: the one that\n  the outcome table, CORE-C-2, CORE-C-3 and, inbound, the rules of section 5.2 give for it\n  alone. Where the verdicts of a gate run give different outcomes, the gate MUST take the\n  most restrictive of them, in this order: refuse or stop, then ask for more, then the\n  hold for the principal or step-up authorization, then admit or go. A `fail` that the\n  sender can cure gives ask for more, so it does not outrank a refusal and does outrank a\n  hold. A gate MUST NOT ask a person to approve something that the same run already\n  stops, refuses or sends back. The reason code is that of the verdict that decided. A\n  conformance test asserts, for every gate run, that no verdict of the run gives an\n  outcome more restrictive than the one recorded.";
+    ans:formalisation ans:Formalised;
+    ans:formalisedBy rule:admit, rule:ask-other-party, rule:blocked, rule:challenge, rule:go, rule:hold-objection, rule:hold-sender, rule:integrity, rule:record-unavailable, rule:refer, rule:refuse, rule:replace, rule:resolve, rule:step-up, rule:stop, rule:unresolved.
+
 c:CORE-C-4 a ans:Clause;
     ans:clauseId "CORE-C-4";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
@@ -819,7 +828,7 @@ c:CORE-IN-1 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
     ans:level level:MUST;
-    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what\n  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when\n  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of\n  precedence gives: a reading error first, then `unsigned-not-allowed`, then `expired`,\n  then the audience, then `replay-conflict`. It never gives\n  `intact`. The rule the verdict cites is the configuration's rule for public requests,\n  not its rule for signed messages.";
+    ans:text "The receiver MUST verify the proof with key material obtained through the\n  identity profile in force, and MUST NOT accept key material supplied only by the message\n  itself. A public request has no proof (CORE-M-13). Its integrity check establishes what\n  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when\n  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of\n  precedence gives: a reading error first, then `unsigned-not-allowed`, then\n  `wrong-audience`, then `expired`, then `replay-conflict`. It never gives\n  `intact`. The rule the verdict cites is the configuration's rule for public requests,\n  not its rule for signed messages.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:public-request-integrity;
     ans:proseOnlyBecause "Proof validation needs signed bytes and the identity profile; the graph keeps only the order of failure codes for a public request.".

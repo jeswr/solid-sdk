@@ -17,8 +17,12 @@ the revision its registry entry pins, and it stays selectable as published (CORE
 Revised 17 December 2026: UC-4b now separates terms of the message as a whole from terms of
 an item, follows section 5.2 of Answerable Decision Semantics for an item, makes an ask for
 different terms a MAY (as CORE-IN-10 allows), and keeps the public code of DA-13 for query
-refusals, which is an open question below. The `odrl-rules` 0.2 fixtures follow. The
+refusals, which was an open question then. The `odrl-rules` 0.2 fixtures follow. The
 narrowing of `human-approval` is version 0.2 of that profile, as its section now says.
+
+Revised 24 December 2026: UC-4b settles the code a holder sends for a query refused because of
+its terms. It is `rule-not-accepted`, as DA-13 says. The open question is closed. No profile
+changes, so no profile has a new version.
 
 **Question: what may be done with the data, and who enforces it?**
 
@@ -98,8 +102,9 @@ accountability layer's question.
     refusal may reveal (CORE-X-1, DA-13). There the receiver sends the public code that
     profile gives and keeps the specific one in the record, and the record entry names
     both. For a subject-scoped query, or a request refused at admission under a grant,
-    that public code is `rule-not-accepted` (DA-13); whether a failure of terms should
-    instead be sent with another code is an open question below. Outside those refusals,
+    that public code is `rule-not-accepted` (DA-13), for a failure of terms as for any
+    other failure. A code of its own would tell the asker which check failed. Outside
+    those refusals,
     `rule-not-accepted`, the registry's code for a rejected derivation rule, MUST NOT be
     sent for a failure of terms.
 
@@ -413,9 +418,5 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
   shows and what it does not.
 - Whether the common purposes above are the right set. They are a small start, mapped to
   the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
-- Which code a holder sends for a query refused because of its terms. DA-13 sends
-  `rule-not-accepted` for every subject-scoped query refusal, and UC-4b keeps that. The
-  alternatives are `not-authorised`, which the registry has, or a new code such as
-  `query-refused`. Until this is decided, DA-13's code applies.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
   here; a profile could add it without changing the checks.
