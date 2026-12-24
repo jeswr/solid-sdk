@@ -283,7 +283,7 @@ export function HealthProvider({
         await mutate(async () => {
           await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
           completedRecordGeneration.current = generation;
-        }, "Record saved");
+        }, `${draft.name.trim()} saved`);
       } catch (error) {
         setRecordEdits((current) => current.filter((record) => record !== optimistic));
         throw error;

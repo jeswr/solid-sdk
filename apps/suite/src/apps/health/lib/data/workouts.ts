@@ -73,6 +73,44 @@ export async function importGpx(store: HealthStore, id: string, xml: string) {
     throw cause;
   }
 }
+/** The ID of a workout Health imported itself; undefined for one that another app keeps. */
+export function importedId(
+  store: Pick<HealthStore, "base">,
+  { iri, gpx }: Pick<WorkoutSummary, "iri" | "gpx">,
+): string | undefined {
+  const folder = `${store.base}workouts/`;
+  const id = iri.startsWith(folder) ? iri.slice(folder.length).split("/")[0] : undefined;
+  return id &&
+    iri === `${folder}${id}/index.ttl#it` &&
+    gpx === `${folder}${id}/route.gpx` &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)
+    ? id
+    : undefined;
+}
+/**
+ * Deletes a workout that was imported from a GPX file, with the route it holds. Returns the file,
+ * which `importGpx` brings the workout back from. The route goes first: when the rest fails, the
+ * workout is still listed and can be deleted again.
+ */
+export async function deleteWorkout(
+  store: HealthStore,
+  workout: WorkoutSummary,
+  fetch: typeof globalThis.fetch,
+): Promise<{ id: string; xml: string | null }> {
+  const id = importedId(store, workout);
+  if (!id) throw new TypeError("This workout can't be deleted here");
+  const path = `workouts/${id}/`;
+  const index = await store.read(`${path}index.ttl`);
+  const route = await fetch(`${store.base}${path}route.gpx`, { redirect: "error" });
+  if (!route.ok && route.status !== 404) throw new Error("Couldn't read the workout's route");
+  const xml = route.ok ? await route.text() : null;
+  const version = route.headers.get("etag");
+  if (index.etag === null || (route.ok && version === null))
+    throw new TypeError("This workout can't be deleted safely without a version");
+  if (route.ok) await store.remove(`${path}route.gpx`, version as string);
+  await store.remove(`${path}index.ttl`, index.etag);
+  return { id, xml };
+}
 export async function loadWorkout(
   store: HealthStore,
   workout: WorkoutSummary,

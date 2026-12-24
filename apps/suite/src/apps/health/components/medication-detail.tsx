@@ -56,15 +56,17 @@ export function adherenceText(
 export function MedicationDetail({
   record,
   doses,
+  returnTo,
   onEdit,
   onClose,
 }: {
   record: ClinicalRecord;
   doses: ReturnType<typeof useDoses>;
+  returnTo?: string | undefined;
   onEdit(): void;
   onClose(): void;
 }) {
-  const { clock } = useHealth();
+  const { clock, save, saving } = useHealth();
   const press = usePress();
   const logged = doses.doses ?? [];
   const history = doseHistory(
@@ -96,10 +98,15 @@ export function MedicationDetail({
   const untimed = !followsSchedule(record);
   // With no due time to answer, a dose can still be noted when it is taken.
   const unscheduled = untimed || record.frequency === "none" || record.frequency === "other";
+  const stops = record.endDate === today;
+  const setEnd = (endDate: string) =>
+    // Health's own message says what went wrong, and the medication stays as it was.
+    void save("medications", { ...record, endDate }, record).catch(() => {});
   return (
     <HealthSheet
       title={record.name}
       description={[record.dose, scheduleText(record)].filter(Boolean).join(" · ")}
+      returnTo={returnTo}
       onClose={onClose}
     >
       <dl className="hlt-facts">
@@ -151,16 +158,22 @@ export function MedicationDetail({
                   shortDay(scheduledAt, clock),
                   ...(several ? [timeLabel(scheduledAt)] : []),
                 ].join(", ");
-                const mark = (outcome: DoseOutcome) => (event: MouseEvent) =>
-                  press(event, () =>
-                    doses.log(
-                      record,
-                      scheduledAt,
-                      outcome,
-                      // A dose noted on a later day was taken about when it was due, not now.
-                      diaryDay(scheduledAt) === today ? new Date() : scheduledAt,
-                    ),
-                  );
+                const mark =
+                  (outcome: DoseOutcome, onTime = false) =>
+                  (event: MouseEvent<HTMLButtonElement>) => {
+                    // The first button stays, as the one that takes this back.
+                    event.currentTarget.parentElement?.querySelector("button")?.focus();
+                    press(event, () =>
+                      doses.log(
+                        record,
+                        scheduledAt,
+                        outcome,
+                        // A dose noted on a later day was taken about when it was due, not now.
+                        onTime || diaryDay(scheduledAt) !== today ? scheduledAt : new Date(),
+                      ),
+                    );
+                  };
+                const time = timeLabel(scheduledAt);
                 return (
                   <li key={scheduledAt.getTime()} data-state={state}>
                     <span>{day}</span>
@@ -168,25 +181,47 @@ export function MedicationDetail({
                       {STATE_TEXT[state]}
                       {state === "taken" && dose ? ` at ${timeLabel(dose.at)}` : ""}
                     </span>
-                    {dose ? (
-                      <button
-                        type="button"
-                        className="hlt-text-button"
-                        aria-label={`Undo ${day}`}
-                        onClick={(event) => press(event, () => doses.undo(dose))}
-                      >
-                        Undo
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="hlt-text-button"
-                        aria-label={`Mark as taken, ${day}`}
-                        onClick={mark("taken")}
-                      >
-                        Mark as taken
-                      </button>
-                    )}
+                    <span className="hlt-history-actions">
+                      {dose ? (
+                        <button
+                          type="button"
+                          className="hlt-text-button"
+                          aria-label={`Undo ${day}`}
+                          onClick={(event) => press(event, () => doses.undo(dose))}
+                        >
+                          Undo
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="hlt-text-button"
+                          aria-label={`Mark as taken, ${day}`}
+                          onClick={mark("taken")}
+                        >
+                          Mark as taken
+                        </button>
+                      )}
+                      {state === "due" && (
+                        <>
+                          <button
+                            type="button"
+                            className="hlt-text-button"
+                            aria-label={`Taken at ${time}, ${day}`}
+                            onClick={mark("taken", true)}
+                          >
+                            Taken at {time}
+                          </button>
+                          <button
+                            type="button"
+                            className="hlt-text-button"
+                            aria-label={`Skip, ${day}`}
+                            onClick={mark("skipped")}
+                          >
+                            Skip
+                          </button>
+                        </>
+                      )}
+                    </span>
                   </li>
                 );
               })}
@@ -209,6 +244,16 @@ export function MedicationDetail({
         )}
       </section>
       <div className="hlt-form-actions">
+        {isCurrent(record, clock) && record.date <= today && (
+          <Button
+            variant="ghost"
+            className="hlt-start-aside"
+            disabled={!record.etag || saving > 0}
+            onClick={() => setEnd(stops ? "" : today)}
+          >
+            {stops ? "Keep taking it" : "Stop after today"}
+          </Button>
+        )}
         <Button variant="outline" disabled={!record.etag} onClick={onEdit}>
           Edit medication
         </Button>

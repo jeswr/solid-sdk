@@ -250,7 +250,7 @@ export function TrendChart({
       </svg>
       <p id={id} className="hlt-chart-tooltip" role="status">
         {tooltip ||
-          `Point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
+          `Tap or point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
       </p>
       {series.length > 1 && (
         <div className="hlt-legend">

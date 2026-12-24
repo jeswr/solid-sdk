@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { average } from "../lib/data/dashboard";
 import { CATALOGUE } from "../lib/data/metrics";
+import { periodChange } from "../lib/data/period-change";
 import { canChange } from "../lib/data/readings";
 import { diaryDay } from "../lib/diary-time";
 import {
@@ -50,7 +51,11 @@ export function MetricView({ metric }: { metric: string }) {
         <EmptyState
           title="Choose a metric"
           body="Open a metric from your summary."
-          primaryAction={<Link href="/health">Go to summary</Link>}
+          primaryAction={
+            <Button asChild>
+              <Link href="/health">Go to summary</Link>
+            </Button>
+          }
         />
       </div>
     );
@@ -94,6 +99,35 @@ function entriesOf(
     text: `— / ${valueText("diastolic", entry.value)} mmHg`,
   }));
   return [...pairs, ...rest].sort((a, b) => b.at.getTime() - a.at.getTime());
+}
+/** What the line does over the period, in words: higher or lower, never better or worse. */
+function ChangeText({
+  changes,
+  format,
+  weekly,
+}: {
+  /** One, or systolic before diastolic. */
+  changes: readonly ReturnType<typeof periodChange>[];
+  format(value: number): string;
+  weekly: boolean;
+}) {
+  const known = changes.flatMap((change) => (change ? [change] : []));
+  if (!known.length || known.length < changes.length) return null;
+  const text = (end: "first" | "last") =>
+    known.length > 1
+      ? `${known.map((change) => Math.round(change[end])).join(" / ")} mmHg`
+      : format((known[0] as (typeof known)[number])[end]);
+  const [first, last] = [text("first"), text("last")];
+  const stretch = weekly ? "4 weeks" : "week";
+  const moved =
+    (known[0] as (typeof known)[number]).last - (known[0] as (typeof known)[number]).first;
+  return (
+    <p className="hlt-trend-copy">
+      {first === last
+        ? `On average the same in the first and the last ${stretch}: ${last}.`
+        : `${known.length > 1 ? "From" : moved > 0 ? "Up from" : "Down from"} an average of ${first} in the first ${stretch} to ${last} in the last.`}
+    </p>
+  );
 }
 function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const [range, setRange] = useState<"7d" | "30d" | "1y">("30d");
@@ -154,6 +188,13 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
     });
     return pressure ? `${texts.join(" / ")} mmHg` : (texts[0] as string);
   };
+  const changes = series.map(({ buckets }) =>
+    periodChange(
+      card.id,
+      buckets.filter((bucket) => !partial || bucket.key !== diaryDay(now)),
+      weekly,
+    ),
+  );
   const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
   const latest = entries[0];
   const sources = new Set(entries.map(({ source }) => source));
@@ -164,9 +205,9 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       </Link>
       <header className="hlt-page-header">
         <h1>{card.label}</h1>
-        <Button onClick={() => add(card.id)}>
+        <Button className="hlt-main-action" onClick={() => add(card.id)}>
           <Plus size={16} aria-hidden="true" />
-          Add {card.label.toLowerCase()}
+          <span>Add {card.label.toLowerCase()}</span>
         </Button>
       </header>
       <div className="hlt-chart-toolbar">
@@ -197,7 +238,11 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       ) : !latest ? (
         <EmptyState
           title="No readings in this range"
-          body="Choose a longer range or add a reading."
+          body={
+            weekly
+              ? "Add a reading, or import some from Apple Health or a spreadsheet."
+              : "Choose a longer range or add a reading."
+          }
           primaryAction={
             <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
           }
@@ -225,6 +270,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                 label={`${card.label}, ${weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
               />
             )}
+            <ChangeText changes={changes} format={format} weekly={weekly} />
           </section>
           <dl className="hlt-stats">
             {(

@@ -7,6 +7,7 @@ import { TRIGGER_SLUGS, type TriggerSlug } from "@jeswr/solid-health-diary";
 import { Button } from "@jeswr/suite-ui";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useDiaryMode } from "../state/diary-mode-context";
+import { CoeliacDiagnosis } from "./coeliac-diagnosis";
 
 export function DiaryModeSettings() {
   const mode = useDiaryMode();
@@ -54,6 +55,7 @@ export function DiaryModeSettings() {
               </option>
             ))}
           </select>
+          {mode.trigger === "gluten" && <CoeliacDiagnosis />}
         </>
       )}
       {mode.visitOnly && (

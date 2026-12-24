@@ -472,9 +472,6 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
 }
-.hlt-add-short {
-  display: none;
-}
 .hlt-search-results {
   list-style: none;
   padding: 0;
@@ -493,12 +490,6 @@
   .hlt-page {
     padding: var(--space-4);
     gap: var(--space-5);
-  }
-  .hlt-add-label {
-    display: none;
-  }
-  .hlt-add-short {
-    display: inline;
   }
   .hlt-import-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1015,8 +1006,8 @@
 }
 .hlt-bars-days > span {
   flex: 1;
+  min-width: 0;
   text-align: center;
-  white-space: nowrap;
 }
 .hlt-bars-days > span[data-today] {
   color: var(--foreground);
@@ -1573,7 +1564,7 @@ section > .hlt-records {
 .hlt-history > li {
   grid-template-columns: 9rem minmax(0, 1fr) auto;
 }
-.hlt-history > li > button {
+.hlt-history button {
   justify-content: flex-end;
 }
 @media (min-width: 1100px) {
@@ -1841,4 +1832,65 @@ section > .hlt-records {
   .hlt-csv select {
     font-size: 16px;
   }
+}
+
+/* The page's main action: in the heading on a wide screen, a round button on a small one. */
+@media (max-width: 1023px) {
+  .hlt-main-action {
+    position: fixed;
+    right: var(--space-4);
+    bottom: var(--space-4);
+    z-index: 30;
+    /* The least, so that the size a button has in the header or on touch never wins. */
+    width: 56px;
+    min-width: 56px;
+    height: 56px;
+    min-height: 56px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-3);
+  }
+  .hlt-main-action > svg {
+    width: 24px;
+    height: 24px;
+  }
+  .hlt-main-action > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The last row can be scrolled clear of the round button. */
+  .hlt-page {
+    padding-bottom: calc(56px + var(--space-6) + var(--space-4));
+  }
+}
+@media (max-width: 767px) {
+  .hlt-main-action {
+    bottom: calc(64px + var(--space-4) + env(safe-area-inset-bottom));
+  }
+  /* The day above its month: six dates don't fit side by side. */
+  .hlt-bars-days > span {
+    word-spacing: 100vw;
+  }
+}
+.hlt-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-4);
+}
+.hlt-diagnosis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.hlt-diagnosis > p {
+  margin: 0;
+}
+.hlt-start-aside {
+  margin-inline-end: auto;
 }

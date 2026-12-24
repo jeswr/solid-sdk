@@ -113,7 +113,7 @@ export function openedBy(): HTMLElement | null {
   const active = document.activeElement;
   const menu = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
   const opener = menu ? document.getElementById(menu) : active;
-  return opener instanceof HTMLElement ? opener : null;
+  return opener instanceof HTMLElement && opener !== document.body ? opener : null;
 }
 export function useSheetSide() {
   const [side, setSide] = useState<"bottom" | "right">("right");
@@ -128,10 +128,13 @@ export function useSheetSide() {
 }
 export function MeasurementSheet({
   metric,
+  chosen = false,
   editing,
   onClose,
 }: {
   metric: MetricId | null;
+  /** Whether what to measure was picked already, so that the value is what comes next. */
+  chosen?: boolean | undefined;
   /** The saved reading to change; two for blood pressure, systolic first. */
   editing?: readonly Measurement[] | undefined;
   onClose(): void;
@@ -219,8 +222,11 @@ export function MeasurementSheet({
       <SheetContent
         className="hlt-sheet"
         side={side}
-        onOpenAutoFocus={() => {
+        onOpenAutoFocus={(event) => {
           trigger.current = openedBy();
+          if (!chosen) return;
+          event.preventDefault();
+          document.getElementById("hlt-value")?.focus();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
