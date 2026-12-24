@@ -182,6 +182,19 @@ describe("demo Send", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("sends to people only in Bcc, and the copy in Sent says who they were", async () => {
+    const { client } = setup();
+    const saved = await client.saveDraft("personal", {
+      to: [],
+      cc: [],
+      bcc: ["dee@example.org"],
+      subject: "Surprise",
+      text: "Shh",
+    });
+    const sent = await client.sendDemo(saved.iri, saved.etag);
+    const { messages } = await client.thread(sent.thread);
+    expect(messages[0]).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
+  });
   it("rejects imported/non-draft messages, no recipients and invalid stored fields without writes", async () => {
     const { client, fetch, root, drafts } = setup();
     for (const iri of [`${root}messages/imported.ttl#it`, `${root}messages/draft-x.ttl#it`])

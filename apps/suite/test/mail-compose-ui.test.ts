@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MAILTO_LIMIT, MailClient } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, type SavedDraft } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
-import { encodeRef } from "../src/lib/refs";
+import { decodeRef, encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -49,7 +49,13 @@ const axe = createRequire(requireSuite.resolve("@axe-core/playwright"))("axe-cor
     options: Parameters<AxeBuilder["options"]>[0],
   ): ReturnType<AxeBuilder["analyze"]>;
 };
-const fields = { to: ["bob@example.org"], cc: [], subject: "Garden rota", text: "Water Thursday?" };
+const fields = {
+  to: ["bob@example.org"],
+  cc: [],
+  bcc: [],
+  subject: "Garden rota",
+  text: "Water Thursday?",
+};
 let client: MailClient;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -688,4 +694,27 @@ it("opens a new message with the signature, the cursor above it, and saves none 
   } finally {
     vi.useRealTimers();
   }
+});
+it("keeps Bcc out of the way until it is asked for, and sends to nobody else but them", async () => {
+  mocks.session.mode = "solid";
+  const saved = await client.saveDraft("personal", { ...fields, bcc: ["cara@example.org"] });
+  mocks.params.set("draft", encodeRef(saved.iri));
+  const stored = await mount(h(ComposePage));
+  await vi.waitFor(() => expect(control(stored.host, "Bcc").value).toBe("cara@example.org"));
+  // Emptying it doesn't take the field away from under the person.
+  await fill(stored.host, "Bcc", "");
+  expect(control(stored.host, "Bcc").value).toBe("");
+  await stored.unmount();
+  mocks.params = new URLSearchParams();
+  const view = await mount(h(ComposePage));
+  expect(() => control(view.host, "Bcc")).toThrow();
+  await act(() => button(view.host, "Add Bcc").click());
+  expect(document.activeElement).toBe(control(view.host, "Bcc"));
+  await fill(view.host, "Bcc", "dee@example.org");
+  await act(() => button(view.host, "Save draft").click());
+  await vi.waitFor(() => expect(mocks.router.replace).toHaveBeenCalled());
+  const url = new URL(mocks.router.replace.mock.lastCall?.[0] as string, "https://suite.example");
+  const draft = await client.draft(decodeRef(url.searchParams.get("draft")!)!);
+  expect(draft).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
+  await view.unmount();
 });

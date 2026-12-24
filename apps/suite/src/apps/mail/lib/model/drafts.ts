@@ -15,6 +15,8 @@ import { Predicates, SCHEMA } from "./vocab.js";
 export interface DraftInput {
   to: readonly string[];
   cc: readonly string[];
+  /** People the others are not told about. */
+  bcc?: readonly string[];
   subject: string;
   text: string;
   /**
@@ -30,6 +32,7 @@ export interface DraftAttachment {
   size: number;
 }
 export interface Draft extends DraftInput {
+  bcc: readonly string[];
   iri: string;
   /** Files attached to the draft, stored beside imported attachments in the pod. */
   attachments: DraftAttachment[];
@@ -67,7 +70,8 @@ export function isDraftAddress(value: string): boolean {
 const ownThread = (root: string, iri: string) =>
   `${root}threads/${iri.slice(`${root}messages/`.length)}`;
 /** Validates and normalises draft fields; a draft may be incomplete but never malformed. */
-export function draftFields(input: DraftInput): DraftInput {
+type DraftFields = DraftInput & Required<Pick<DraftInput, "bcc">>;
+export function draftFields(input: DraftInput): DraftFields {
   const list = (values: readonly string[]) => {
     if (!Array.isArray(values) || values.length > MAX_RECIPIENTS)
       throw new TypeError("Too many recipients");
@@ -82,7 +86,13 @@ export function draftFields(input: DraftInput): DraftInput {
   const text = String(input.text);
   if (subject.length > MAX_SUBJECT) throw new TypeError("Subject is too long");
   if (text.length > MAX_TEXT) throw new TypeError("Message is too long");
-  const fields: DraftInput = { to: list(input.to), cc: list(input.cc), subject, text };
+  const fields: DraftFields = {
+    to: list(input.to),
+    cc: list(input.cc),
+    bcc: list(input.bcc ?? []),
+    subject,
+    text,
+  };
   if (input.inReplyTo !== undefined) fields.inReplyTo = String(input.inReplyTo);
   return fields;
 }
@@ -222,15 +232,14 @@ export async function createDraft(
   await fileUnderFolder(store, root, "drafts", iri, true);
   return { iri, etag: loaded.etag };
 }
-function write(message: Message, fields: DraftInput, at: Date): void {
+function write(message: Message, fields: DraftFields, at: Date): void {
   message.subjectLine = fields.subject || undefined;
   message.body = fields.text;
-  message.to.clear();
-  message.cc.clear();
-  for (const iri of mailtos(fields.to.map((value) => ({ address: value, name: "" }))))
-    message.to.add(iri);
-  for (const iri of mailtos(fields.cc.map((value) => ({ address: value, name: "" }))))
-    message.cc.add(iri);
+  for (const field of ["to", "cc", "bcc"] as const) {
+    message[field].clear();
+    const people = fields[field].map((value) => ({ address: value, name: "" }));
+    for (const iri of mailtos(people)) message[field].add(iri);
+  }
   message.dateSent = at;
 }
 async function loadAppDraft(store: MailStore, root: string, iri: string) {
@@ -255,6 +264,7 @@ export async function readDraft(store: MailStore, root: string, iri: string): Pr
     thread: message.partOfThread ?? iri,
     to: [...message.to].map(address),
     cc: [...message.cc].map(address),
+    bcc: [...message.bcc].map(address),
     subject: message.subjectLine ?? "",
     text: message.body ?? "",
     ...(message.inReplyTo === undefined ? {} : { inReplyTo: message.inReplyTo }),
@@ -318,10 +328,12 @@ export async function sendDemoDraft(
   const fields = draftFields({
     to: [...message.to].map(address),
     cc: [...message.cc].map(address),
+    bcc: [...message.bcc].map(address),
     subject: message.subjectLine ?? "",
     text: message.body ?? "",
   });
-  if (fields.to.length + fields.cc.length === 0) throw new TypeError("Add at least one recipient");
+  if (fields.to.length + fields.cc.length + fields.bcc.length === 0)
+    throw new TypeError("Add at least one recipient");
   const threadIri = message.partOfThread ?? ownThread(root, draft.iri);
   const own = threadIri === ownThread(root, draft.iri);
   // A reply joined the answered conversation, which keeps its own title.

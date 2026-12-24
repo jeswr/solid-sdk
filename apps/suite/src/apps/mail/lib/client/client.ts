@@ -399,6 +399,9 @@ export class MailClient {
         fromMe: isOwn(message.sender, own),
         to: [...message.to].map((iri) => headerAddress(message, iri, own)),
         cc: [...message.cc].map((iri) => headerAddress(message, iri, own)),
+        ...(message.bcc.size
+          ? { bcc: [...message.bcc].map((iri) => headerAddress(message, iri, own)) }
+          : {}),
         date: message.dateSent ?? new Date(0),
         ...(message.dateSent ? {} : { undated: true as const }),
         subject: message.subjectLine ?? "(No subject)",

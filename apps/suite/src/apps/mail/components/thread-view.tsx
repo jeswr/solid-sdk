@@ -141,7 +141,7 @@ function MessageCard({
           </span>
           <span className="mail-message-line mail-message-to mail-muted">
             {visible
-              ? `to ${recipients([...message.to, ...message.cc]) || "undisclosed recipients"}`
+              ? `to ${recipients([...message.to, ...message.cc, ...(message.bcc ?? [])]) || "undisclosed recipients"}`
               : (said.trim() || message.text).replace(/\s+/g, " ").trim().slice(0, 140)}
           </span>
         </span>
@@ -236,6 +236,12 @@ function MessageCard({
                     <>
                       <dt>Cc</dt>
                       <dd>{message.cc.join(", ")}</dd>
+                    </>
+                  )}
+                  {message.bcc && (
+                    <>
+                      <dt>Bcc</dt>
+                      <dd>{message.bcc.join(", ")}</dd>
                     </>
                   )}
                   <dt>Date</dt>

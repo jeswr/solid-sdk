@@ -359,6 +359,9 @@ it("builds a link for the email app, and one without the text when it is too lon
   expect(emailAppLink({ to: ["bob@example.org"], cc: [], subject: "", text: "" }).href).toBe(
     "mailto:bob%40example.org",
   );
+  expect(
+    emailAppLink({ to: [], cc: [], bcc: ["dee@example.org"], subject: "", text: "" }).href,
+  ).toBe("mailto:?bcc=dee%40example.org");
   const long = emailAppLink({ ...message, text: "é".repeat(MAILTO_LIMIT) });
   expect(long.paste).toEqual(["text"]);
   expect(long.href).not.toContain("body=");

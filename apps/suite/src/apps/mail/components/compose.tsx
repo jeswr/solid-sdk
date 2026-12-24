@@ -63,11 +63,14 @@ function draftRef(ref: string | null): string | null {
 interface Fields {
   to: string;
   cc: string;
+  bcc: string;
   subject: string;
   text: string;
 }
 const same = (a: Fields, b: Fields) =>
-  a.to === b.to && a.cc === b.cc && a.subject === b.subject && a.text === b.text;
+  a.to === b.to && a.cc === b.cc && a.bcc === b.bcc && a.subject === b.subject && a.text === b.text;
+/** Everything written where addresses go. */
+const recipientsOf = ({ to, cc, bcc }: Fields) => [to, cc, bcc].flatMap(parseRecipients);
 /** How long typing has to stop before the draft is saved. */
 export const AUTOSAVE_MS = 2000;
 
@@ -141,6 +144,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [fields, setFields] = useState<Fields>({
     to: start.to,
     cc: "",
+    bcc: "",
     subject: start.subject,
     text: editing || answering ? "" : signed(signature),
   });
@@ -164,6 +168,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [confirming, setConfirming] = useState(false);
   const [handing, setHanding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [askedBcc, setAskedBcc] = useState(false);
   const sending = useRef(false);
   /** Sent or discarded: nothing in the form is worth saving any more. */
   const finished = useRef(false);
@@ -192,6 +197,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const ids = {
     to: useId(),
     cc: useId(),
+    bcc: useId(),
     subject: useId(),
     text: useId(),
     files: useId(),
@@ -231,6 +237,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
+          bcc: "",
           subject: prefill.subject,
           text: signed(signature, prefill.text),
         };
@@ -268,6 +275,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
+          bcc: (draft.bcc ?? []).join(", "),
           subject: draft.subject,
           text: draft.text,
         };
@@ -282,11 +290,10 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     };
   }, [client, editing]);
   const change = (key: keyof Fields) => (value: string) => {
-    if (key === "to" || key === "cc") setWantPeople(true);
+    if (key === "to" || key === "cc" || key === "bcc") setWantPeople(true);
     setFields((current) => ({ ...current, [key]: value }));
   };
-  const sendAvailable =
-    status === "ready" && parseRecipients(fields.to).length + parseRecipients(fields.cc).length > 0;
+  const sendAvailable = status === "ready" && recipientsOf(fields).length > 0;
   const canSend = sendAvailable && !busy;
   /** Shows the draft's own URL, so that a reload opens it instead of a second new message. */
   const adopt = (draft: SavedDraft) => {
@@ -315,6 +322,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     const input = {
       to: list(fields.to),
       cc: list(fields.cc),
+      bcc: list(fields.bcc),
       subject: fields.subject,
       text: fields.text,
       ...(!saved && target.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
@@ -362,6 +370,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           const shown = {
             to: stored.to.join(", "),
             cc: stored.cc.join(", "),
+            bcc: (stored.bcc ?? []).join(", "),
             subject: stored.subject,
             text: stored.text,
           };
@@ -405,9 +414,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       setSaving({ state: "saving" });
       try {
         await persist(true);
-        const typing = [...parseRecipients(fields.to), ...parseRecipients(fields.cc)].find(
-          (address) => !isDraftAddress(address),
-        );
+        const typing = recipientsOf(fields).find((address) => !isDraftAddress(address));
         setSaving({
           state: "saved",
           ...(typing ? { note: `“${typing}” isn't an email address yet, so it isn't saved.` } : {}),
@@ -437,9 +444,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         ready &&
         !finished.current &&
         (!same(fields, savedFields) ||
-          [fields.to, fields.cc].some((value) =>
-            parseRecipients(value).some((address) => !isDraftAddress(address)),
-          ))
+          recipientsOf(fields).some((address) => !isDraftAddress(address)))
       );
     };
     const release = warnBeforeLeaving(unsaved, {
@@ -489,9 +494,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const upToDate = () =>
     enqueue(async () => {
       const { saved, fields, savedFields } = latest.current;
-      const whole = [...parseRecipients(fields.to), ...parseRecipients(fields.cc)].every(
-        isDraftAddress,
-      );
+      const whole = recipientsOf(fields).every(isDraftAddress);
       return saved && whole && same(fields, savedFields) ? saved : persist();
     });
   const send = async () => {
@@ -694,6 +697,30 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             onValueChange={change("cc")}
             people={people}
           />
+          {askedBcc || fields.bcc ? (
+            <>
+              <Label htmlFor={ids.bcc}>Bcc</Label>
+              <RecipientField
+                id={ids.bcc}
+                autoFocus={askedBcc}
+                readOnly={busy}
+                aria-invalid={wrong(fields.bcc)}
+                aria-describedby={described}
+                value={fields.bcc}
+                onValueChange={(value) => {
+                  // It stays when it is emptied.
+                  setAskedBcc(true);
+                  change("bcc")(value);
+                }}
+                people={people}
+                placeholder="The others don't see these"
+              />
+            </>
+          ) : (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAskedBcc(true)}>
+              Add Bcc
+            </Button>
+          )}
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
             id={ids.subject}
@@ -812,6 +839,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
           message={{
             to: parseRecipients(fields.to),
             cc: parseRecipients(fields.cc),
+            bcc: parseRecipients(fields.bcc),
             subject: fields.subject,
             text: fields.text,
           }}

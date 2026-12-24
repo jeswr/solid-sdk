@@ -55,6 +55,8 @@ export interface MessageView {
   fromMe: boolean;
   to: string[];
   cc: string[];
+  /** Only a copy of one's own message says so. */
+  bcc?: string[];
   date: Date;
   /** The message doesn't say when it was sent; `date` then means nothing. */
   undated?: true;
