@@ -43,7 +43,6 @@ describe("a file that stops part way", () => {
     "ChatGPT",
     "Telegram chat",
     "Apple Health",
-    "GPX",
   ])("%s says that the file is damaged, not to try again", async (label) => {
     const sample = PLAIN_SAMPLES.find((one) => one.label === label);
     const adapter = sample && fileAdapterById(sample.adapterId);

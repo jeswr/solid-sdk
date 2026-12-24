@@ -254,6 +254,9 @@ export interface ArchiveOptions extends MailWriterOptions {
   maxSemanticVisits?: number;
 }
 
+/** People and messages are saved one by one: say how far that is, without announcing each. */
+const PROGRESS_EVERY = 25;
+
 const MAX_RECONCILIATION_SUBJECTS = 1_000_000;
 const MAX_RECONCILIATION_BYTES = 64 * 1024 * 1024;
 
@@ -265,6 +268,9 @@ export async function importArchive(
   options: ArchiveOptions = {},
 ): Promise<FileImportOutcome> {
   entries ??= await zipDirectory(file);
+  // Mail takes by far the longest, so everything else is in the pod before it starts.
+  const isMail = (entry: ZipEntry) => productFor(entryPath(entry.name) ?? "") === "mail";
+  entries = [...entries.filter((entry) => !isMail(entry)), ...entries.filter(isMail)];
   // Activity, places and fitness are lists of any length; one snapshot can take several pages.
   const lists = pagedContext(ctx);
   let skipped = 0;
@@ -403,6 +409,11 @@ export async function importArchive(
       skipped++;
       return;
     }
+    if (mailCount % PROGRESS_EVERY === 1)
+      ctx.progress({
+        label: mailCount === 1 ? "Saving your mail…" : `Saving your mail… ${mailCount - 1} so far`,
+        done: mailCount - 1,
+      });
     const headers = mailHeaders(raw);
     const labels = mailLabels(headers.get("x-gmail-labels") ?? "");
     if (labels.spam) {
@@ -573,7 +584,10 @@ export async function importArchive(
               return;
             }
             hasContacts = true;
-            for (const { id, person } of cards) {
+            // Every person is a document of their own, checked before and after it is saved.
+            for (const [at, { id, person }] of cards.entries()) {
+              if (at % PROGRESS_EVERY === 0)
+                ctx.progress({ label: "Saving your contacts…", done: at, total: cards.length });
               if (contactCount++ >= ctx.maxRows) {
                 incomplete.add("contacts");
                 skipped++;

@@ -326,6 +326,30 @@ describe("Takeout shared reconciliation budget", () => {
     });
   });
 
+  it("saves mail last, and says how far a long list of people or messages is", async () => {
+    const ctx = context();
+    const message = (n: number) =>
+      `From sender Fri Jun 12 09:00:00 2026\n${RAW.replace("message@", `message-${n}@`)}\n`;
+    await importArchive(
+      zipFile({
+        "Takeout/Mail/All mail.mbox": Array.from({ length: 26 }, (_, n) => message(n)).join(""),
+        "Takeout/Calendar/primary.ics": ICAL,
+        "Takeout/Contacts/All.vcf": Array.from({ length: 26 }, (_, n) =>
+          VCARD.replace("contact-1", `contact-${n}`),
+        ).join(""),
+      }),
+      ctx,
+    );
+    const categories = [...ctx.docs.values()].map((doc) => doc.category);
+    expect(categories.indexOf("mail")).toBeGreaterThan(categories.indexOf("calendar"));
+    expect(categories.indexOf("mail")).toBeGreaterThan(categories.indexOf("contacts"));
+    expect(vi.mocked(ctx.progress).mock.calls.map(([progress]) => progress)).toEqual([
+      { label: "Saving your contacts…", done: 0, total: 26 },
+      { label: "Saving your contacts…", done: 25, total: 26 },
+      { label: "Saving your mail…", done: 0 },
+      { label: "Saving your mail… 25 so far", done: 25 },
+    ]);
+  });
   it("merges contacts membership without retaining further identifiers after the shared cap", async () => {
     const { pod } = await fileImport(
       googleTakeoutFileAdapter,

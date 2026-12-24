@@ -247,6 +247,7 @@ export const EXPORT_GUIDES: Readonly<Record<string, ExportGuide>> = {
     steps: [
       "Open Google Takeout and sign in.",
       "Choose the Google products to include. Calendar, contacts, mail, Drive, activity, location and Fit can be read here.",
+      "Leave Mail out if you have thousands of messages, or add it later in an export of its own. Each message is saved and checked separately, so 3,000 can take an hour.",
       "Choose Next step, then ZIP as the file type.",
       "Choose Create export.",
       "Download the ZIP from the email Google sends you.",
