@@ -3,6 +3,7 @@
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { currentFolderIri, currentFolderNames } from "@jeswr/pod-connectors/mail";
+import { parseMailbox } from "@jeswr/solid-mail";
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -12,7 +13,7 @@ import { MailboxDataset } from "./mailbox.js";
 import { serialiseToTurtle } from "./serialise.js";
 import { TypeIndexDataset } from "./typeIndex.js";
 
-export { parseMailbox } from "@jeswr/solid-mail";
+export { parseMailbox };
 
 /**
  * Message documents carry whole decoded bodies as literals, which can exceed fetch-rdf's default
@@ -37,6 +38,18 @@ export interface LoadedMail {
   /** The same folder under its older name, whose mail `mailbox` already includes. */
   older?: { url: string; etag: string };
 }
+/** Mail kept on this device, for while the pod can't be reached. */
+export interface SpareMail {
+  /** Whether the device is known to be offline. */
+  offline(): boolean;
+  /** A document as Turtle, or undefined when it isn't here or the device is online. */
+  document(url: string): string | undefined;
+  /** What is in a container, on the same terms. */
+  children(url: string): string[] | undefined;
+}
+/** Whether a request got no answer at all. */
+const unanswered = (error: unknown) =>
+  !(error instanceof RdfFetchError) || error.status === undefined;
 function failure(status: number): MailError {
   return new MailError(
     status === 404
@@ -80,6 +93,7 @@ export class MailStore {
   /** What was last written to a document whose new version could not be learnt. */
   private readonly unconfirmed = new Map<string, DatasetCore>();
   private kept: KeptDocuments | undefined;
+  private spare: SpareMail | undefined;
   constructor(
     fetch: typeof globalThis.fetch,
     private readonly storage: string,
@@ -116,12 +130,18 @@ export class MailStore {
   keep(): void {
     this.kept ??= new KeptDocuments((container) => this.describe(container));
   }
+  /** What to show while the pod can't be reached. Nothing can be saved from it. */
+  standIn(spare: SpareMail): void {
+    this.spare = spare;
+  }
   /** This document was changed, by this tab or by another one. */
   changed(url: string): void {
     this.kept?.drop(url);
   }
   /** Documents may have changed without word of it, such as while the window was in the background. */
   doubt(): void {
+    // Nothing newer can be read now, and what this tab has read is more than the spare copy has.
+    if (this.spare?.offline()) return;
     this.kept?.doubt();
   }
   /**
@@ -236,8 +256,10 @@ export class MailStore {
         exists: true,
       };
     } catch (e) {
-      if (!(e instanceof RdfFetchError) || e.status === undefined) throw e;
-      throw failure(e.status);
+      if (!unanswered(e)) throw failure((e as RdfFetchError).status as number);
+      const spare = this.spare?.document(url);
+      if (spare === undefined) throw e;
+      return { mailbox: await parseMailbox(spare, url), url, etag: null, exists: true };
     }
   }
   async write(
@@ -248,7 +270,7 @@ export class MailStore {
     exists: boolean,
   ): Promise<string | null> {
     if (exists && (!etag || etag.startsWith("W/") || etag === "*"))
-      throw new MailError("no-validator", 0);
+      throw new MailError(this.spare?.offline() ? "http" : "no-validator", 0);
     const headers = new Headers({ "content-type": contentType });
     headers.set(exists ? "if-match" : "if-none-match", exists ? String(etag) : "*");
     const response = await this.writeFetch(url, { method: "PUT", headers, body });
@@ -306,7 +328,14 @@ export class MailStore {
     return written !== undefined && sameTriples(mailbox, written);
   }
   async list(url: string): Promise<string[]> {
-    const { dataset } = await fetchRdf(url, { fetch: this.fetch });
+    let dataset: DatasetCore;
+    try {
+      ({ dataset } = await fetchRdf(url, { fetch: this.fetch }));
+    } catch (error) {
+      const spare = unanswered(error) ? this.spare?.children(url) : undefined;
+      if (!spare) throw error;
+      return spare;
+    }
     const container = new ContainerDataset(dataset, DataFactory).container;
     const children = [...(container?.contains ?? [])].map((resource) => resource.value);
     if (!url.endsWith("/folders/")) return children;

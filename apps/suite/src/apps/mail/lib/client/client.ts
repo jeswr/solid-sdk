@@ -45,8 +45,10 @@ import {
   mailDocument,
   mailRoot,
   persistImportedMail,
+  type RecentMail,
   readDraft,
   readOwnerAddresses,
+  recentMail,
   recordOwnerAddresses,
   reportingLostConnection,
   type SavedDraft,
@@ -370,6 +372,10 @@ export class MailClient {
       ...page,
       items: page.items.map(({ id, messages }) => row(id, messages, own)),
     };
+  }
+  /** The account's newest messages with what is around them, to be read without the pod. */
+  recent(account: string, since: Date, limit: number): Promise<RecentMail> {
+    return recentMail(this.store, this.root(account), since, limit);
   }
   async thread(threadIri: string): Promise<ThreadView> {
     const [own, messages] = await Promise.all([

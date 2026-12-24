@@ -146,6 +146,12 @@
   accent-color: var(--primary);
   margin-inline: var(--space-1);
 }
+.mail-offline-notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
 .mail-select-all {
   margin: 0;
   padding: var(--space-2) var(--space-3);

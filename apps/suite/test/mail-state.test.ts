@@ -27,7 +27,8 @@ import { mailboxChunks } from "./fixtures/mail-mbox";
 import { inArchive } from "./mail/helpers";
 
 const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn(), dismiss: vi.fn() }));
-vi.mock("@jeswr/suite-ui", () => ({
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   toast: Object.assign(notices.toast, { error: notices.error, dismiss: notices.dismiss }),
 }));
 /** The suite's undo history; standalone Mail has none. */

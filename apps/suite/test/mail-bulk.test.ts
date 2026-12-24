@@ -22,7 +22,8 @@ const notices = vi.hoisted(() => ({
   dismiss: vi.fn(),
   unsaved: vi.fn(),
 }));
-vi.mock("@jeswr/suite-ui", () => ({
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   toast: Object.assign(notices.toast, { error: notices.error, dismiss: notices.dismiss }),
 }));
 vi.mock("../src/shell/lib/unsaved", () => ({ reportUnsaved: notices.unsaved }));

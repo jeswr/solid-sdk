@@ -39,7 +39,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
 }));
 
 import { AUTOSAVE_MS, ComposePage } from "../src/apps/mail/components/compose";
-import { MAX_SIGNATURE, saveSignature } from "../src/apps/mail/state/signature";
+import { MAX_SIGNATURE, readSignature, saveSignature } from "../src/apps/mail/state/signature";
 import { leaveBy } from "../src/shell/lib/leave-warning";
 
 const requireSuite = createRequire(new URL("../package.json", import.meta.url));
@@ -658,12 +658,6 @@ it("asks before leaving what isn't an address yet, which no save keeps", async (
 });
 
 it("opens a new message with the signature, the cursor above it, and saves none for it alone", async () => {
-  const store = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, value),
-    removeItem: (key: string) => void store.delete(key),
-  });
   vi.useFakeTimers();
   try {
     const owner = mocks.session as unknown as PodSession;
@@ -688,10 +682,10 @@ it("opens a new message with the signature, the cursor above it, and saves none 
     await again.unmount();
     // Emptied, it leaves nothing behind.
     saveSignature(owner, "  ");
-    expect(store.size).toBe(0);
+    expect(readSignature(owner)).toBe("");
+    expect(localStorage.length).toBe(0);
     expect(MAX_SIGNATURE).toBeLessThan(MAILTO_LIMIT);
   } finally {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
   }
 });

@@ -14,6 +14,7 @@ export * from "./mailbox.js";
 export * from "./message.js";
 export * from "./operations.js";
 export * from "./paths.js";
+export * from "./recent.js";
 export * from "./serialise.js";
 export * from "./thread.js";
 export * from "./typeIndex.js";

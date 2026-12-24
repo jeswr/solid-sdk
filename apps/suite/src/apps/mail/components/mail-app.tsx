@@ -9,6 +9,7 @@ import { AppSession } from "@/shell/app-session";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { type MailClient, SEARCHED_MESSAGES, type ThreadRow } from "../lib/client";
 import { MailProvider, useMail } from "../state/mail-context";
+import { OFFLINE_DAYS } from "../state/offline-mail";
 import { useSearchFocus } from "../state/search-focus";
 import { searchItems } from "../state/search-items";
 import { MailSidebar } from "./sidebar";
@@ -63,7 +64,7 @@ function HeaderSearch() {
   return null;
 }
 function MailChrome({ children }: { children: ReactNode }) {
-  const { patches } = useMail();
+  const { patches, offlineCopy } = useMail();
   const searching = usePathname() === "/mail/search";
   const query = useSearchParams().get("q") ?? "";
   const saving = patches.some((patch) => patch.confirmedAt === undefined);
@@ -86,6 +87,12 @@ function MailChrome({ children }: { children: ReactNode }) {
     >
       <HeaderSearch />
       <ComposeKey />
+      {offlineCopy && (
+        <p className="mail-offline-notice" role="status">
+          You're offline. This is mail from the last {OFFLINE_DAYS} days that is saved on this
+          device. You can read it; changes can be made when you're back online.
+        </p>
+      )}
       {children}
     </AppFrame>
   );

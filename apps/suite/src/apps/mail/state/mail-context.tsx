@@ -28,6 +28,8 @@ import {
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import {
@@ -42,7 +44,8 @@ import {
   type ThreadRow,
   type ThreadView,
 } from "../lib/client";
-import type { MessageChange, Place } from "../lib/model";
+import { MailError, type MessageChange, type Place } from "../lib/model";
+import { OFFLINE_CHARACTERS, OFFLINE_DAYS, OfflineMail } from "./offline-mail";
 import {
   type Change,
   changeOf,
@@ -64,6 +67,8 @@ interface MailContextValue {
   /** The chosen account once the pod's accounts are known; `account` is a guess until then. */
   settledAccount: () => Promise<string>;
   version: number;
+  /** What is shown comes from the copy on this device. */
+  offlineCopy: boolean;
   invalidate: () => void;
   patches: Patch[];
   /** The conversations as last shown, for what a change does to the counts. */
@@ -88,9 +93,42 @@ function failure(failed: Failed, of: number): string {
   if (of === 1) return reason;
   return `${failed.size === of ? "The" : `${failed.size} of the`} ${of} conversations couldn't be changed. ${reason}`;
 }
+/** How long Mail has been quiet before its copy for offline use is renewed. */
+const COPY_MS = 1500;
+/** The browser's storage for that copy. The demo's pod is on this device already. */
+function copyStorage(mode: PodSession["mode"]): Storage | undefined {
+  if (mode === "demo") return undefined;
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined; /* Private browsing may block it. */
+  }
+}
 /** The pod account whose Mail last mounted in this tab: toasts are global and outlive a remount. */
 let toastAccount: string | undefined;
 export function MailProvider({ session, children }: { session: PodSession; children: ReactNode }) {
+  const connection = useConnectionState();
+  const latestConnection = useRef(connection);
+  latestConnection.current = connection;
+  const [offlineCopy, setOfflineCopy] = useState(false);
+  const copy = useMemo(() => {
+    const storage = copyStorage(session.mode);
+    return (
+      storage &&
+      new OfflineMail(
+        storage,
+        session,
+        () => latestConnection.current !== "online" || globalThis.navigator?.onLine === false,
+        () => setOfflineCopy(true),
+      )
+    );
+  }, [session]);
+  // Settings > Offline governs the copy; unknown (null) while the settings load.
+  const preferences = useOptionalPreferences();
+  const keepOffline = !preferences || (preferences.ready ? preferences.preferences.offline : null);
+  useEffect(() => {
+    if (keepOffline !== null) copy?.setEnabled(keepOffline);
+  }, [copy, keepOffline]);
   const client = useMemo(() => {
     const client = new MailClient(
       appFolderFetch(session, "mail"),
@@ -99,8 +137,9 @@ export function MailProvider({ session, children }: { session: PodSession; child
       session.mode,
     );
     client.store.keep();
+    if (copy) client.store.standIn(copy);
     return client;
-  }, [session]);
+  }, [session, copy]);
   const leftUnsaved = useLeftUnsaved(session);
   const [account, choose] = useState("imported");
   const [version, setVersion] = useState(0);
@@ -209,6 +248,38 @@ export function MailProvider({ session, children }: { session: PodSession; child
       window.removeEventListener("focus", focus);
     };
   }, [client, session, invalidate]);
+  // Back online: everything is read again, from the pod.
+  useEffect(() => {
+    if (connection !== "online" || !offlineCopy) return;
+    setOfflineCopy(false);
+    client.store.doubt();
+    invalidate();
+  }, [connection, offlineCopy, client, invalidate]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new version of the lists renews the copy
+  useEffect(() => {
+    if (!copy || !keepOffline || connection !== "online" || offlineCopy) return;
+    let live = true;
+    const renew = async () => {
+      const name = await settledAccount();
+      const since = new Date(Date.now() - OFFLINE_DAYS * 24 * 60 * 60 * 1000);
+      try {
+        const [accounts, mail] = await Promise.all([
+          client.accounts(),
+          client.recent(name, since, OFFLINE_CHARACTERS),
+        ]);
+        // Read while the connection was going, it could be the old copy itself.
+        if (live && !copy.offline()) copy.save(name, mail, accounts);
+      } catch (error) {
+        // Mail that may no longer be read must not be readable offline either.
+        if (live && error instanceof MailError && error.code === "forbidden") copy.forget(name);
+      }
+    };
+    const timer = setTimeout(() => void renew().catch(() => undefined), COPY_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [copy, keepOffline, connection, offlineCopy, client, account, settledAccount, version]);
   useEffect(() => {
     mounted.current = true;
     const release = warnBeforeLeaving(() => waiting.current > 0, {
@@ -279,6 +350,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
       setAccount,
       settledAccount,
       version,
+      offlineCopy,
       invalidate,
       patches,
       rows,
@@ -292,6 +364,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
       setAccount,
       settledAccount,
       version,
+      offlineCopy,
       invalidate,
       patches,
       rows,
