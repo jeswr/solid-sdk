@@ -66,3 +66,10 @@ it("keeps the title while things are selected, and drops the name of a heading t
   expect(document.title).toBe("Notes · Solid Suite");
   main.remove();
 });
+it("takes the name out of the tab with the page, as signing out does", () => {
+  history.pushState(null, "", "/chat");
+  const view = render(<Page path="/chat" suffix="Chat · Solid Suite" heading="Book club" />);
+  expect(document.title).toBe("Book club · Chat · Solid Suite");
+  view.rerender(<p>Signed out</p>);
+  expect(document.title).toBe("Chat · Solid Suite");
+});
