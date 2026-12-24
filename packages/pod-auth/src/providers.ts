@@ -406,7 +406,8 @@ export function createAgentProviders(
  * to revoke it is kept; see `LogoutOptions.keepUnrevoked`.
  */
 export class RevocationPendingError extends Error {
-  constructor() {
+  /** `unlockRefused`: it was not asked, because the person declined to unlock the stored sign-in. */
+  constructor(readonly unlockRefused = false) {
     super("Logout cleanup failed: revocation is still to be confirmed");
     this.name = "RevocationPendingError";
   }
@@ -826,7 +827,9 @@ export function createProviders(
             terminal =
               code === "invalid_client" ||
               code === "invalid_grant" ||
-              code === "unauthorized_client";
+              code === "unauthorized_client" ||
+              // RFC 7009 section 2.2.1: the issuer never revokes this kind of token.
+              code === "unsupported_token_type";
           }
           return response;
         },
@@ -1316,7 +1319,7 @@ export function createProviders(
     // Unless every credential is parked first, the engine's own cleanup below would delete them.
     await fence.supersede(persistence.park);
     const failures: unknown[] = [];
-    let pending = false;
+    let pending: Awaited<ReturnType<typeof persistence.revokeParked>> = false;
     try {
       pending = await persistence.revokeParked(revokeReplaced);
     } catch (error) {
@@ -1331,7 +1334,7 @@ export function createProviders(
     }
     reset();
     if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
-    if (pending) throw new RevocationPendingError();
+    if (pending) throw new RevocationPendingError(pending === "locked");
   }
   async function purge() {
     lifetime.throwIfAborted();

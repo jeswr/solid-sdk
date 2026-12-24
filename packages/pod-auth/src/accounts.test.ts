@@ -2432,14 +2432,79 @@ test("an unlock declined only once the account is out keeps the token for anothe
     f.fail("cancelled");
     return f.tokens.get(grant.grant) ?? null;
   });
-  await expect(manager.remove(f.alice.webId!)).rejects.toBeInstanceOf(RevocationPendingError);
+  await expect(manager.remove(f.alice.webId!)).rejects.toMatchObject({
+    name: "RevocationPendingError",
+    unlockRefused: true,
+  });
   expect(manager.accounts()).toEqual([]);
   expect(f.tokens.size).toBe(1);
+  // Every reconnection used to ask again: this manager has its answer, only the next one asks.
+  const asked = f.store.get.mock.calls.length;
+  await expect(manager.finishSignOuts!()).rejects.toBeInstanceOf(RevocationPendingError);
+  await manager.restoreAll();
+  await expect(manager.finishSignOuts!()).rejects.toBeInstanceOf(RevocationPendingError);
+  expect(f.store.get).toHaveBeenCalledTimes(asked);
   f.fail();
-  await manager.finishSignOuts!();
+  await f.load().finishSignOuts!();
   expect(f.alice.stats.revocations).toBe(1);
   expect(f.tokens.size).toBe(0);
   expect(pointersOf(f)?.[1]).not.toHaveProperty("ended");
+});
+
+test("a sign-out left from before asks to unlock once per manager, however often the connection returns", async () => {
+  const f = lockable();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  f.alice.failRevocation(true);
+  f.bob.failRevocation(true);
+  await expect(first.remove(f.alice.webId!)).rejects.toMatchObject({ unlockRefused: false });
+  await expect(first.remove(f.bob.webId!)).rejects.toBeInstanceOf(RevocationPendingError);
+  first.dispose();
+  f.store.get.mockClear();
+  f.fail("cancelled");
+  const manager = f.load();
+  // The connection comes and goes before the first question is answered.
+  const tries = [1, 2, 3].map(() => manager.finishSignOuts!());
+  for (const result of await Promise.allSettled(tries)) expect(result.status).toBe("rejected");
+  await expect(manager.finishSignOuts!()).rejects.toMatchObject({ unlockRefused: true });
+  // Once for each stored sign-in.
+  expect(f.store.get).toHaveBeenCalledTimes(2);
+  expect(f.tokens.size).toBe(2);
+  // Other sign-outs of this manager still ask, and are still retried after a lost connection.
+  f.fail();
+  await manager.add({ webId: f.alice.webId });
+  await expect(manager.remove(f.alice.webId!)).rejects.toMatchObject({ unlockRefused: false });
+  f.alice.failRevocation(false);
+  f.bob.failRevocation(false);
+  const revoked = f.alice.stats.revocations;
+  await expect(manager.finishSignOuts!()).rejects.toMatchObject({ unlockRefused: true });
+  expect(f.alice.stats.revocations).toBe(revoked + 1);
+  expect(f.tokens.size).toBe(2);
+  // The next start asks again, and ends both.
+  await f.load().finishSignOuts!();
+  expect(f.tokens.size).toBe(0);
+  expect(pointersOf(f)?.[1]).not.toHaveProperty("ended");
+});
+
+test("a provider that never revokes such a token ends the sign-out instead of retrying for ever", async () => {
+  const f = fixture();
+  const transport = globalThis.fetch;
+  let asked = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (!request.url.endsWith("/revoke")) return await transport(request);
+    asked += 1;
+    return Response.json({ error: "unsupported_token_type" }, { status: 400 });
+  });
+  const manager = f.load();
+  await manager.add({ webId: f.alice.webId });
+  await manager.remove(f.alice.webId!);
+  expect(asked).toBe(1);
+  expect(f.records()).toEqual([]);
+  expect(pointersOf(f)?.[1]).not.toHaveProperty("ended");
+  await manager.finishSignOuts!();
+  expect(asked).toBe(1);
 });
 
 test("a token that can never be read is deleted: waiting would not end that sign-in", async () => {
