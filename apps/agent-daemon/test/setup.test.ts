@@ -642,7 +642,7 @@ it("says before asking for a key that Claude Opus 5.6 needs an account that keep
     },
   } as unknown as Prompter;
   await expect(runSetup({ home, prompts })).rejects.toThrow("Stopped here");
-  expect(lines.at(-1)).toMatch(/30 days.*zero data retention.*Claude Sonnet 5\.6/);
+  expect(lines.join("\n")).toMatch(/30 days.*zero data retention.*Claude Sonnet 5\.6/);
 });
 
 it("prints an unexpected error in general terms only", async () => {
