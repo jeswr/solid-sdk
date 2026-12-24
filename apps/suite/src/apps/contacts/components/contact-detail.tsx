@@ -25,6 +25,7 @@ import {
   Mail,
   MapPin,
   MessageCircle,
+  MessageSquareText,
   Pencil,
   Phone,
   Star,
@@ -43,6 +44,7 @@ import {
   homeCountry,
   messageHref,
   projectContact,
+  textHref,
 } from "../state/data";
 import { useHoldsPhoto } from "../state/use-photo";
 import { useForgetRecent } from "../state/use-recent";
@@ -246,6 +248,18 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                       >
                         <Phone size={16} aria-hidden="true" />
                         Call
+                      </a>
+                    </Button>
+                  )}
+                  {phones[0] && (
+                    <Button variant="outline" asChild>
+                      <a
+                        href={textHref(phones[0])}
+                        onClick={used}
+                        aria-label={`Text ${person.data.name}`}
+                      >
+                        <MessageSquareText size={16} aria-hidden="true" />
+                        Text
                       </a>
                     </Button>
                   )}

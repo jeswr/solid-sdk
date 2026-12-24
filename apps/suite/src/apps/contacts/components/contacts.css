@@ -206,13 +206,16 @@
 .con-selection-count {
   font-weight: 600;
 }
+.con-selection-note {
+  font-size: 12px;
+}
 .con-selection-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-inline-start: auto;
 }
-.con-selection-actions button {
+.con-selection-actions :is(button, a) {
   color: var(--foreground);
 }
 .con-birthdays {
@@ -1101,6 +1104,18 @@
 }
 .con-dup-option .con-dup-meta {
   white-space: normal;
+}
+/* Notes keep their own lines. */
+.con-dup-value {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.con-dup-value strong {
+  display: block;
+}
+.con-merge-dialog {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 .con-dup-summary {
   display: grid;

@@ -53,11 +53,13 @@
   is not by date, so in a larger mailbox the sample may miss the newest message. The chat part
   reads at most 25 rooms and the last seven days. Failures show nothing.
 - `useDuplicates()` returns likely duplicate `groups` (from `merge.ts`: the dedupe library's
-  email/phone/WebID clusters, split at pairs the user dismissed) and `dismiss(contactIds)`, which
+  email/phone/WebID clusters, split at pairs the user dismissed, then contacts that share only a
+  name, which `lessCertain(group)` marks as a guess) and `dismiss(contactIds)`, which
   remembers every pair of that group per WebID in localStorage, like stars.
 - `merge(primaryId, duplicateIds, selection)` keeps the primary document and UID. `selection`
   names the kept name, organisation, note and WebID; an omitted field keeps the primary's value,
-  else a copy's. Emails and phones are unioned by normalised value and labels are unioned.
+  else a copy's. `mergeChoices` offers different notes joined together first, so both are kept
+  unless the person picks one. Emails and phones are unioned by normalised value and labels are unioned.
 
 Mutation promises reject on failure. The controller already reports errors and reconciles the
 server's state, including partial writes and conflicts. Callers can catch a rejected promise

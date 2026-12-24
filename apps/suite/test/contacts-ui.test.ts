@@ -1203,6 +1203,40 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(bar()).toBeNull());
     await view.unmount();
   });
+  it("emails or merges the selected contacts, and undoes the merge", async () => {
+    const view = await setup();
+    const select = (name: string) =>
+      click(findRow(view.host, name).querySelector('[aria-label^="Select "]') as Element);
+    const bar = () => view.host.querySelector('[aria-label="Selected contacts"]') as Element;
+    await select("Ada Fern");
+    expect((button(bar(), "Merge") as HTMLButtonElement).disabled).toBe(true);
+    await select("Amir Vale");
+    const email = [...bar().querySelectorAll("a")].find((link) => link.textContent === "Email");
+    expect(decodeURIComponent(email?.getAttribute("href") ?? "")).toMatch(
+      /^\/mail\/compose\?to=[^,]+@[^,]+,[^,]+@[^,]+$/,
+    );
+    await click(button(bar(), "Merge"));
+    const review = document.querySelector(".con-merge-dialog") as Element;
+    expect(review.textContent).toContain("Merge 2 contacts");
+    await click(button(review, "Merge contacts"));
+    await click(button(document.querySelector('[role="alertdialog"]') as Element, "Merge"));
+    const merged = "Merged 2 contacts into Ada Fern";
+    await settle(() => expect(shownToast(merged).shown).toBe(true));
+    expect(document.querySelector(".con-merge-dialog")).toBeNull();
+    expect(bar()).toBeNull();
+    const count = () => view.host.querySelector(".con-list-heading")?.textContent;
+    expect(count()).toContain("39 contacts");
+    await shownToast(merged).undo();
+    await settle(() => expect(count()).toContain("40 contacts"));
+    await view.unmount();
+  });
+  it("emails everyone with a label", async () => {
+    const view = await setup();
+    await menu(view.host.querySelector('[aria-label="Manage Book club"]') as Element);
+    const item = menuItem("Email everyone");
+    expect(item.getAttribute("href")).toContain("/mail/compose?to=");
+    await view.unmount();
+  });
   it("selects by tapping on a phone, only after Select", async () => {
     env.width = 375;
     const view = await setup();

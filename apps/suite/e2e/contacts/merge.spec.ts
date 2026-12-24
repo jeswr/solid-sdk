@@ -127,3 +127,40 @@ test("Not duplicates is remembered after reload and the last group leaves an emp
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
 });
+
+test("merges selected contacts, keeping both notes, and writes to the rest", async ({ page }) => {
+  for (const [name, note] of [
+    ["Rowan Hale", "Met at the fair"],
+    ["R. Hale", "Likes tea"],
+  ] as const) {
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill(name);
+    await page.getByRole("textbox", { name: "Note", exact: true }).fill(note);
+    await page.getByRole("button", { name: "Save contact", exact: true }).click();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  await page.goto("/contacts?q=Hale");
+  for (const name of ["Rowan Hale", "R. Hale"]) await row(page, name).getByRole("checkbox").check();
+  const bar = page.getByRole("group", { name: "Selected contacts", exact: true });
+  await expect(bar).toContainText("No email addresses");
+  await bar.getByRole("button", { name: "Merge", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Merge 2 contacts", exact: true });
+  await expect(review.getByRole("radio", { name: /^Keep both/ })).toBeChecked();
+  await accessible(page);
+  await review.getByRole("button", { name: "Merge contacts", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(page.getByText(/^Merged 2 contacts into /)).toBeVisible();
+  await expect(page.locator(".con-list-heading").getByRole("status")).toContainText("1 contact");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator(".con-list-heading").getByRole("status")).toContainText("2 contacts");
+});
+
+test("emails everyone with a label", async ({ page }) => {
+  await page.goto("/contacts");
+  const host = await openSidebar(page);
+  await host.getByRole("button", { name: "Manage Book club", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /^Email everyone/ })).toHaveAttribute(
+    "href",
+    /^\/mail\/compose\?to=.+%2C/,
+  );
+});

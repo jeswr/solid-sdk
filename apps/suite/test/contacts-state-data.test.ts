@@ -5,6 +5,7 @@ import { contactAvatar, searchContacts, sectionContacts } from "../src/apps/cont
 import type { ContactData, Snapshot } from "../src/apps/contacts/lib/model";
 import {
   applyContactPatch,
+  composeGroup,
   composeHref,
   contactLabels,
   decodeContactRef,
@@ -19,6 +20,7 @@ import {
   projectContact,
   readStars,
   starsKey,
+  textHref,
   toggleStar,
   upcomingBirthdays,
 } from "../src/apps/contacts/state/data";
@@ -274,5 +276,38 @@ describe("Upcoming birthdays", () => {
     expect(
       upcomingBirthdays([born("a", "Leap", "2000-02-29")], new Date(2027, 1, 20))[0]?.date,
     ).toBe("2027-03-01");
+  });
+});
+
+describe("writing to several contacts", () => {
+  const person = (name: string, emails?: string[]) => ({
+    url: `https://pod.example/contacts/people/${name}.ttl`,
+    etag: null,
+    dataset: new Store(),
+    data: { name, ...(emails ? { emails } : {}) },
+  });
+  it("uses each one's first address once, and counts those without one", () => {
+    const people = [
+      person("a", ["mailto:a@example.org", "mailto:other@example.org"]),
+      person("b", ["mailto:a@example.org"]),
+      person("c", ["mailto:not an address"]),
+      person("d"),
+    ];
+    expect(composeGroup(people)).toEqual({
+      href: "/mail/compose?to=a%40example.org",
+      without: 2,
+      tooMany: false,
+    });
+    expect(composeGroup(people.slice(3))).toEqual({ without: 1, tooMany: false });
+  });
+  it("offers no link longer than a server takes", () => {
+    const crowd = Array.from({ length: 400 }, (_, index) =>
+      person(`p${index}`, [`mailto:person${index}@example.org`]),
+    );
+    expect(composeGroup(crowd)).toEqual({ without: 0, tooMany: true });
+  });
+  it("texts a number without its extension", () => {
+    expect(textHref("tel:+12025550100;ext=12")).toBe("sms:+12025550100");
+    expect(textHref("87121")).toBe("sms:87121");
   });
 });

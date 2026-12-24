@@ -110,6 +110,25 @@ export function composeHref(...emails: readonly string[]): string {
   const to = emails.map((email) => email.replace(/^mailto:/i, "")).join(",");
   return `/mail/compose?to=${encodeURIComponent(to)}`;
 }
+/** The longest link to Mail: about 250 people. Servers refuse much longer ones. */
+const COMPOSE_LENGTH = 7000;
+/**
+ * One email to several contacts: each one's first address, once. `without` counts those who have
+ * none. `href` is absent when nobody has one, or when they are too many for one email.
+ */
+export function composeGroup(people: readonly Snapshot<ContactData>[]) {
+  const addresses = people.flatMap((person) => projectContact(person).emails?.[0] ?? []);
+  const href = composeHref(...new Set(addresses));
+  return {
+    without: people.length - addresses.length,
+    tooMany: href.length > COMPOSE_LENGTH,
+    ...(addresses.length && href.length <= COMPOSE_LENGTH ? { href } : {}),
+  };
+}
+/** A text message to a stored number. An extension can't be texted, so it is left out. */
+export function textHref(phone: string): string {
+  return `sms:${phone.replace(/^tel:/, "").replace(/;.*$/, "")}`;
+}
 /** Chat's direct conversation with this person: the existing one, or a new one. */
 export function messageHref(webId: string): string {
   return `/chat/new?with=${encodeURIComponent(webId)}`;

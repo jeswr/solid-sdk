@@ -4,7 +4,12 @@ import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { clusterContacts, type DedupeContact, planMerges } from "../lib/dedupe";
-import { normaliseEmail, normalisePhone, validateWebId } from "../lib/dedupe/normalise";
+import {
+  normaliseEmail,
+  normaliseName,
+  normalisePhone,
+  validateWebId,
+} from "../lib/dedupe/normalise";
 import {
   Contact,
   type ContactAddress,
@@ -31,12 +36,15 @@ export interface MergeOption {
   value: string;
   /** Contact IDs supplying this exact value, in contact ID order. */
   sourceIds: readonly string[];
+  /** Several contacts' different notes, one after another. */
+  joined?: true;
 }
 export type MergeChoices = Record<MergeField, readonly MergeOption[]>;
 
 export interface DuplicateReason {
-  kind: "email" | "phone" | "webId";
-  /** The normalised matching key (email, phone) or exact WebID. */
+  /** `name` alone is a guess: two people can share a name. */
+  kind: "email" | "phone" | "webId" | "name";
+  /** The normalised matching key (email, phone, name) or exact WebID. */
   value: string;
 }
 export interface DuplicateGroup {
@@ -101,9 +109,63 @@ export function pairKey(a: string, b: string): string {
   return JSON.stringify(a < b ? [a, b] : [b, a]);
 }
 
+/** Names as they are compared: neither letter case nor spacing makes two of them different. */
+function nameKey(name: string): string {
+  try {
+    return normaliseName(name.replace(/\s+/g, " "));
+  } catch {
+    return "";
+  }
+}
+/**
+ * Contacts that share only a name. Those already matched for certain count as one, which the
+ * first with that name stands for: merging the certain match first leaves nothing out. Saying that any two of
+ * them are different people keeps the two apart.
+ */
+function sameName(
+  people: readonly Snapshot<ContactData>[],
+  certain: readonly DuplicateGroup[],
+  dismissed: ReadonlySet<string>,
+): DuplicateGroup[] {
+  const matched = new Map(
+    certain.flatMap(({ contactIds }) => contactIds.map((contact) => [contact, contactIds])),
+  );
+  // By name: each match (or contact on its own), and which of its contacts has the name.
+  const buckets = new Map<string, Map<readonly string[], string>>();
+  for (const person of [...people].sort((a, b) => (a.url < b.url ? -1 : 1))) {
+    const key = nameKey(person.data.name);
+    if (!key) continue;
+    const contact = id(person);
+    const same = matched.get(contact) ?? [contact];
+    const bucket = buckets.get(key) ?? new Map();
+    if (!bucket.has(same)) bucket.set(same, contact);
+    buckets.set(key, bucket);
+  }
+  const apart = (left: readonly string[], right: readonly string[]) =>
+    left.some((a) => right.some((b) => dismissed.has(pairKey(a, b))));
+  const groups: DuplicateGroup[] = [];
+  for (const [value, bucket] of buckets) {
+    let rest = [...bucket.keys()];
+    while (rest.length > 1) {
+      const together: (readonly string[])[] = [];
+      for (const next of rest)
+        if (!together.some((other) => apart(other, next))) together.push(next);
+      rest = rest.filter((other) => !together.includes(other));
+      if (together.length < 2) continue;
+      const contactIds = together.map((same) => bucket.get(same) as string).sort();
+      groups.push({ id: contactIds.join(" "), contactIds, reasons: [{ kind: "name", value }] });
+    }
+  }
+  return groups;
+}
+/** Whether a group is only a guess, from the name. */
+export const lessCertain = ({ reasons }: DuplicateGroup) =>
+  reasons.every(({ kind }) => kind === "name");
+
 /**
  * Likely duplicates: the dedupe library's identity clusters, split wherever the user said two
  * contacts are not duplicates. Members stay together only through undismissed direct matches.
+ * Contacts that share only a name come last.
  */
 export function findDuplicates(
   people: readonly Snapshot<ContactData>[],
@@ -155,12 +217,14 @@ export function findDuplicates(
   }
   const names = new Map(people.map((person) => [id(person), person.data.name]));
   const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
-  return groups.sort(
+  return [...groups, ...sameName(people, groups, dismissed)].sort(
     (a, b) =>
+      Number(lessCertain(a)) - Number(lessCertain(b)) ||
       collator.compare(
         names.get(a.contactIds[0] as string) as string,
         names.get(b.contactIds[0] as string) as string,
-      ) || a.id.localeCompare(b.id),
+      ) ||
+      a.id.localeCompare(b.id),
   );
 }
 
@@ -183,7 +247,24 @@ export function mergeChoices(people: readonly Snapshot<ContactData>[]): MergeCho
     choices[field] = [winner, ...(conflict?.alternatives ?? [])];
   }
   choices.webId = plan.webIds;
+  choices.note = withBothNotes(choices.note);
   return choices;
+}
+/** Different notes are kept together unless the person chooses one, so none is lost unasked. */
+function withBothNotes(notes: readonly MergeOption[]): readonly MergeOption[] {
+  if (notes.length < 2) return notes;
+  // One that holds all of another already keeps both.
+  const whole = notes.filter(
+    ({ value }) => !notes.some((other) => other.value !== value && other.value.includes(value)),
+  );
+  const all = {
+    value: whole.map(({ value }) => value).join("\n\n"),
+    sourceIds: notes.flatMap(({ sourceIds }) => sourceIds).sort(),
+  };
+  return [
+    whole.length > 1 ? { ...all, joined: true } : all,
+    ...notes.filter(({ value }) => value !== all.value),
+  ];
 }
 
 /** Defaults to the primary's values; otherwise the library's winner, so no field goes empty. */
