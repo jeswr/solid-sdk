@@ -11,7 +11,7 @@ import { deckHref } from "@/apps/slides/lib/deck-link";
 import { taskDetails } from "@/apps/tasks/lib/model/task";
 import { localDayKey } from "@/apps/tasks/lib/views/days";
 import { encodeRef } from "@/lib/refs";
-import type { DomainItem } from "../lib/model/discovery";
+import { type DomainItem, isWorkbookIndex } from "../lib/model/discovery";
 import { subjectOf } from "../lib/model/rdf";
 import { APP_LINKS, itemHref } from "./presentation";
 
@@ -189,7 +189,7 @@ export function openIn(item: DomainItem, storageUrl: string) {
     return { app: "home" as const, href: itemHref(item) };
   const { app, href } = resolveSuiteResource(
     {
-      url: item.dataType?.id === "spreadsheets" ? new URL(".", item.url).href : item.url,
+      url: isWorkbookIndex(item) ? new URL(".", item.url).href : item.url,
       rdfTypes: subjectOf(item.dataset, item.subject).types,
     },
     { encodeRef, storageUrl },
@@ -199,11 +199,14 @@ export function openIn(item: DomainItem, storageUrl: string) {
     : { app, href };
 }
 
-/** Where to go on with a record: itself, or its app when only the app's own page can open it. */
+/**
+ * Where to go on with a record: itself, or its app when only the app's own page can open it. An
+ * app lists what is in its own folder, so a record kept elsewhere stays on Home's page.
+ */
 function resumeIn(item: DomainItem, storageUrl: string) {
   const found = openIn(item, storageUrl);
   const app = found.app === "home" ? item.dataType?.app : undefined;
-  if (!app) return found;
+  if (!app || !item.url.startsWith(`${storageUrl}${app}/`)) return found;
   return { app, href: app === "slides" ? deckHref(item.url) : APP_LINKS[app].href };
 }
 

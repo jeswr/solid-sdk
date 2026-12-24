@@ -14,6 +14,7 @@ import {
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { ACCOUNTS_KEY, parseAccounts } from "@/shell/lib/accounts-store";
 import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
@@ -155,6 +156,7 @@ export function useDrafts() {
   return useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
 }
 export function useJournal() {
+  useDateRefresh();
   const context = useContext(Context);
   if (!context) throw new Error("Journal provider is required");
   const state = useSyncExternalStore(

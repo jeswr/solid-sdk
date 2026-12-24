@@ -8,7 +8,7 @@ import { Badge, Button, Input, Label, LoadingSkeleton, toast } from "@jeswr/suit
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale } from "../../../lib/dates";
 import { accountBinding } from "../lib/accounts";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import { MEMORY_CATEGORIES, mandateBoundaries } from "../lib/mandate-rules";

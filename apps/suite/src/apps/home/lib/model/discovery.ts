@@ -38,14 +38,18 @@ export interface DomainItem extends Classification {
 }
 
 /**
- * The name lists that Contacts, Mail and Chat keep beside their records, which have no type or
- * name. Anything that says what it is may be another app's record, so Home shows it.
+ * The lists that Contacts, Mail and Chat keep beside their records, which have no type.
+ * Anything that says what it is may be another app's record, so Home shows it.
  */
 const isBookkeeping = (path: string, node: HomeSubject) =>
-  /^(?:contacts|mail|chat)\//.test(path) && !node.types.length && !node.name;
+  /^(?:contacts|mail|chat)\//.test(path) && !node.types.length;
 
 /** Sheets registers one folder; each workbook is a folder in it, described by its index.ttl. */
 const FOLDER_PER_RECORD = new Set(classAliases(`${NS.SCHEMA}SpreadsheetDigitalDocument`));
+
+/** The document that describes a workbook, which is the folder around it. */
+export const isWorkbookIndex = (item: Pick<DomainItem, "dataType" | "url">) =>
+  item.dataType?.id === "spreadsheets" && item.url.endsWith("/index.ttl");
 
 /** Multiple records can share a document; profile views can also share a subject. */
 export function domainItemKey(item: DomainItem): string {

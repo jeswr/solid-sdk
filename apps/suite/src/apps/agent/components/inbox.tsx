@@ -12,7 +12,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale } from "../../../lib/dates";
 import { providerTabLabels } from "../lib/accounts";
 import { readArchive } from "../lib/archive";
 import { collection, metadataOf } from "../lib/collections";

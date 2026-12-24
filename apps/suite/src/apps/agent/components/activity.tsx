@@ -27,7 +27,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale } from "../../../lib/dates";
+import { useDateFormat } from "../../../lib/use-date-format";
 import { ShareDialog } from "../../../shell/share";
 import {
   AUDIT_KINDS,
@@ -196,6 +197,7 @@ export const ActivityTimeline = memo(function ActivityTimeline({
   restoreFocus?: number | undefined;
   onRestored?: () => void;
 }) {
+  const { locale } = useDateFormat();
   const rows = useMemo(
     () =>
       entries.map((entry) => ({
@@ -204,9 +206,9 @@ export const ActivityTimeline = memo(function ActivityTimeline({
         kind: entry.record.type,
         line: activityLine(entry),
         time: formatRelativeTime(entry.at),
-        title: new Date(entry.at).toLocaleString(dateLocale()),
+        title: new Date(entry.at).toLocaleString(locale),
       })),
-    [entries],
+    [entries, locale],
   );
   const [start, setStart] = useState(0);
   const scrollTop = useRef(0);

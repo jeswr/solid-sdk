@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { classifyError } from "../lib/model/errors";
 import type { StoredProject } from "../lib/model/store";
@@ -259,6 +260,7 @@ export function TasksProvider({ session, children }: { session: PodSession; chil
   );
 }
 export function useTasks(): TasksContextValue {
+  useDateRefresh();
   const context = useContext(TasksContext);
   if (!context) throw new Error("useTasks must be used within TasksProvider");
   return context;

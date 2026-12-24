@@ -5,7 +5,12 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { NS } from "@jeswr/suite-vocab";
 import { TermAs } from "@rdfjs/wrapper";
 import { classifySubject } from "../lib/model/classify";
-import { type DomainItem, documentRecords, resourceUrl } from "../lib/model/discovery";
+import {
+  type DomainItem,
+  documentRecords,
+  isWorkbookIndex,
+  resourceUrl,
+} from "../lib/model/discovery";
 import { inStorage, readResource, subjectOf } from "../lib/model/rdf";
 import type { HomeSession } from "./use-domain-items";
 
@@ -17,6 +22,7 @@ const INFRASTRUCTURE_TYPES = new Set([
   `${NS.SOLID}StorageDescription`,
   `${SPACE}Storage`,
   `${SPACE}ConfigurationFile`,
+  `${NS.VCARD}AddressBook`,
 ]);
 /** Statements that only a profile, preferences file or storage description carries. */
 const INFRASTRUCTURE_PREDICATES = new Set([
@@ -37,6 +43,10 @@ const WELL_KNOWN = [
   "settings/privateTypeIndex.ttl",
   "settings/publicTypeIndex.ttl",
   ".well-known/solid",
+  // Contacts finds everyone in the address book through these three.
+  "contacts/book.ttl",
+  "contacts/people.ttl",
+  "contacts/groups.ttl",
 ];
 
 /**
@@ -53,7 +63,7 @@ export function protectedDocument(item: DomainItem, storage: string, webId?: str
   // Contact details are always an aggregate of the profile's own linked nodes.
   if (item.dataType?.id === "contact-details") return true;
   // A workbook is a whole folder: without this one document Sheets could no longer open the rest.
-  if (item.dataType?.id === "spreadsheets") return true;
+  if (isWorkbookIndex(item)) return true;
   if (WELL_KNOWN.some((path) => url === resourceUrl(new URL(path, storage).href))) return true;
   // Any other card discovery shows for this document (blank-node records included).
   if (

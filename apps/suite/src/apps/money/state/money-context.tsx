@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { localToday } from "../components/format";
 import { ensureSample } from "../demo/sample";
 import type { AccountSummary } from "../lib/data/accounts";
@@ -193,6 +194,7 @@ export function MoneyProvider({ session, children }: { session: PodSession; chil
   return <Context value={value}>{children}</Context>;
 }
 export function useMoney() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("MoneyProvider is required");
   return value;

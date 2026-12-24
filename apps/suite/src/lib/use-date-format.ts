@@ -13,6 +13,15 @@ import {
   subscribeDateLocale,
 } from "./dates";
 
+/**
+ * Draws the component, and what it renders itself, again when the language or clock changes.
+ * Each app's own context hook calls it, because its pages reach the app as `children` that React
+ * does not draw again with the app's root.
+ */
+export function useDateRefresh(): void {
+  useSyncExternalStore(subscribeDateLocale, dateLocale, () => undefined);
+}
+
 /** The formatters of `@/lib/dates`; the component renders again when the language or clock changes. */
 export function useDateFormat() {
   // The server and the hydration render don't know the reader's settings: both write English.

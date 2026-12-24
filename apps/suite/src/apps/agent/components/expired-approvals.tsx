@@ -2,7 +2,7 @@
 "use client";
 import { Badge, Button } from "@jeswr/suite-ui";
 import { useMemo } from "react";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale } from "../../../lib/dates";
 import { expiredApprovals, readApprovalHistory } from "../lib/approval-details";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import { loadedRecords, readOutbox, readProposals } from "../lib/readers";

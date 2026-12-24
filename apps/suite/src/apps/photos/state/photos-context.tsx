@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
 import { sharedWith } from "../lib/data/access";
@@ -830,6 +831,7 @@ export function PhotosProvider({
   return <Context value={value}>{children}</Context>;
 }
 export function usePhotos() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("PhotosProvider is required");
   return value;

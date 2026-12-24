@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { createInsightsStore } from "./store";
 
@@ -44,6 +45,7 @@ export function InsightsProvider({
   return <Context value={{ store, session, timeZone }}>{children}</Context>;
 }
 export function useInsights() {
+  useDateRefresh();
   const context = useContext(Context);
   if (!context) throw new Error("InsightsProvider is required");
   const snapshot = useSyncExternalStore(

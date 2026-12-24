@@ -24,7 +24,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale } from "../../../lib/dates";
 import {
   type AccountPatch,
   AccountSettingsQueue,

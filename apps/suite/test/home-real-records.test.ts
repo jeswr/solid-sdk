@@ -120,16 +120,26 @@ it("shows other apps' records kept in the contacts, mail and chat folders", asyn
 it("keeps imported visits apart from saved places", async () => {
   const path = "integrations/google/visits.ttl";
   expect(
-    await shown({
-      [path]: `<#it> a schema:Place; schema:startTime "2026-05-04T12:00:00.000Z".`,
-      "integrations/google/named.ttl": `<#it> a schema:Place; schema:address "1 High Street";
+    await shown(
+      {
+        [path]: `<#it> a schema:Place; schema:startTime "2026-05-04T12:00:00.000Z".`,
+        "integrations/google/named.ttl": `<#it> a schema:Place; schema:address "1 High Street";
         schema:startTime "2026-05-04T12:00:00Z".`,
-      "integrations/saved.ttl": `<#it> a schema:Place; schema:name "The library".`,
-    }),
+        "integrations/other/saved.ttl": `<#it> a schema:Place; schema:name "Old town".`,
+        "places/places/saved.ttl": `<#it> a schema:Place; schema:name "The library".`,
+      },
+      [
+        {
+          forClass: "https://schema.org/Place",
+          container: `${DEMO_ROOT}places/places/`,
+        },
+      ],
+    ),
   ).toEqual(
     expect.arrayContaining([
       ["journeys", expect.stringMatching(/^Visit, .*2026/)],
       ["journeys", "1 High Street"],
+      ["journeys", "Old town"],
       ["places", "The library"],
     ]),
   );
@@ -177,4 +187,43 @@ it("goes on with a presentation in Slides, and leaves the journal out", async ()
     ["slides", `/slides?${deck}`],
     ["publish", "/publish"],
   ]);
+});
+
+it("never offers Contacts' own lists as records, or their deletion", async () => {
+  const { buildDemoStory } = await import("../src/lib/demo-pod/story");
+  const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
+  const { dataset } = await fetchRdf(DEMO_WEBID, { fetch: pod.fetch });
+  const { locations } = await readTypeIndexes(pod.fetch, DEMO_WEBID, dataset, DEMO_ROOT);
+  const { items } = await discoverDomainItems("all", {
+    storage: DEMO_ROOT,
+    webId: DEMO_WEBID,
+    fetch: pod.fetch,
+    typeIndex: locations,
+  });
+  const inBook = items.filter(({ url }) => /\/contacts\/[^/]+$/.test(url));
+  expect(inBook.map(({ url }) => url)).not.toContain(`${DEMO_ROOT}contacts/people.ttl`);
+  for (const item of inBook)
+    expect(itemActions(item, DEMO_ROOT, true, DEMO_WEBID).map(({ id }) => id)).not.toContain(
+      "delete",
+    );
+  expect(items.filter((item) => item.dataType?.id === "spreadsheets")).toHaveLength(3);
+});
+
+it("keeps a recipe outside Recipes' folder on Home's own page", async () => {
+  const pod = createDemoPod({
+    root: DEMO_ROOT,
+    seed: [
+      {
+        path: "integrations/other/soup.ttl",
+        body: `${PREFIXES}<#it> a schema:Recipe; schema:name "Soup"; dct:modified "2026-12-21T10:00:00Z".`,
+        contentType: "text/turtle",
+      },
+    ],
+  });
+  const { items } = await discoverDomainItems("all", {
+    storage: DEMO_ROOT,
+    fetch: pod.fetch,
+    typeIndex: [],
+  });
+  expect(recentWork(items, DEMO_ROOT).map(({ app }) => app)).toEqual(["home"]);
 });

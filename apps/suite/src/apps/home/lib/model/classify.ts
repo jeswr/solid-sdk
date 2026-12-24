@@ -73,7 +73,11 @@ export function classifySubject(subject: HomeSubject, webId?: string): Classific
   ) {
     return classificationForType("personality-test");
   }
-  if (isVisit(subject)) return classificationForType("journeys");
+  // Places and Trips list only what they made, so what an import brought in isn't shown as theirs.
+  const imported =
+    subject.value.includes("/integrations/") &&
+    ["Place", "Trip"].some((name) => types.includes(NS.SCHEMA + name));
+  if (imported || isVisit(subject)) return classificationForType("journeys");
   // Notes are also marked as documents that Docs can open.
   if (types.includes(`${NS.SCHEMA}TextDigitalDocument`)) return classificationForType("notes");
   const inWallet = subject.objects("https://jeswr.org/ns/wallet#itemKind").length > 0;

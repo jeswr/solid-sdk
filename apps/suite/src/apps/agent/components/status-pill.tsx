@@ -10,7 +10,7 @@ import {
   StatusDot,
 } from "@jeswr/suite-ui";
 import { useState } from "react";
-import { dateLocale } from "@/lib/dates";
+import { dateLocale } from "../../../lib/dates";
 import { isDemoAgentSession } from "../lib/demo-agent";
 import { formatRelativeTime } from "../lib/format";
 import { useAgentClock, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
