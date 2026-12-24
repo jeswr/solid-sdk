@@ -105,14 +105,14 @@
     var part = AX.partById[sel];
     var h = '<div class="sel-panel" data-sel-target aria-live="polite">';
     if (c) {
-      h += '<p class="eyebrow">' + esc(AX.partName(c.gate)) + ', check ' + c.n + '</p><h3>' + esc(c.name) + '</h3><p><strong>' + esc(c.question) + '</strong></p><p class="muted">' + esc(c.detail) + '</p>';
+      h += '<p class="eyebrow">' + esc(AX.partName(c.gate)) + ', check ' + c.n + '</p><h2>' + esc(c.name) + '</h2><p><strong>' + esc(c.question) + '</strong></p><p class="muted">' + esc(c.detail) + '</p>';
       var store = D.CONSULTS[c.id];
       if (store) h += '<p class="small muted">Reads the ' + esc(AX.partName(store).toLowerCase()) + '.</p>';
       var link = firstEventWith('checks', c.traceIds);
       h += riskChips(c.id);
       if (link) h += '<p><a class="btn small" href="' + link + '">See it in the walkthrough</a></p>';
     } else if (part) {
-      h += '<p class="eyebrow">Part</p><h3>' + esc(part.name) + '</h3><p>' + esc(part.summary) + '</p>' + riskChips(part.id);
+      h += '<p class="eyebrow">Part</p><h2>' + esc(part.name) + '</h2><p>' + esc(part.summary) + '</p>' + riskChips(part.id);
       var pl = firstEventWith('parts', [part.id]);
       if (pl) h += '<p><a class="btn small" href="' + pl + '">See it in the walkthrough</a></p>';
     } else {

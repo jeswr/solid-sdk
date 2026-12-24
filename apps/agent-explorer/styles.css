@@ -636,6 +636,7 @@ body.present .present-exit:hover, body.present .present-exit:focus-visible { opa
 figcaption { font-size: 12.5px; color: var(--ink-3); margin-top: 8px; max-width: 72ch; }
 .sel-panel { margin-top: 18px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: grid; gap: 6px; max-width: 860px; }
 .sel-panel p { margin: 0; }
+.page .sel-panel h2 { font-size: 16px; margin: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 :is(.card, .layer-paras article, .sel-panel) p + .chips { margin-top: 8px; }
 .risk-chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 9px; border-radius: 6px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
@@ -818,17 +819,17 @@ a.suite:hover { text-decoration: none; border-color: var(--accent); box-shadow: 
   .spec-nav-toggle[aria-expanded="false"] + div { display: none; }
   .spec-nav-toggle[aria-expanded="true"] { margin-bottom: 12px; }
 }
-@media (max-width: 760px) {
-  /* Three columns do not fit a phone: put each layer's question and profiles under its name. */
+@media (max-width: 1000px) {
+  /* Three columns do not fit a narrow screen: put each layer's question and profiles under its name. */
   .layers-table, .layers-table :is(tbody, tr, td) { display: block; }
   .layers-table thead { display: none; }
   .layers-table .layer-q { max-width: none; }
   .layers-table tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
   .layers-table tr:last-child { border-bottom: 0; }
   table.layers-table td { border-bottom: 0; padding: 4px 14px; }
-  .layers-table .suite { max-width: none; width: 100%; }
 }
 @media (max-width: 560px) {
+  .layers-table .suite { max-width: none; width: 100%; }
   .page h1 { font-size: 23px; }
   .risks { grid-template-columns: minmax(0, 1fr); }
   .rm-items li { grid-template-columns: minmax(0, 1fr); }

@@ -67,7 +67,7 @@
       '</div>' +
       '<aside class="chat" data-anchor="chat" aria-label="The principal\'s side"><details id="chat-details" open><summary>Sam\'s phone</summary>' +
       '<div class="chat-mode seg small" role="group" aria-label="Show the principal\'s side as"><button type="button" data-chat-mode="phone">Phone</button><button type="button" data-chat-mode="messages">Messages</button></div>' +
-      '<div class="phone-host" id="phone-host" data-anchor="phone"></div><ol class="chat-list" id="chat-list"></ol></details></aside>' +
+      '<h2 class="sr-only">The conversation</h2><div class="phone-host" id="phone-host" data-anchor="phone"></div><ol class="chat-list" id="chat-list"></ol></details></aside>' +
       '<section class="stage" aria-label="Stage">' +
       '  <div class="parties" id="parties" data-anchor="stage.parties"></div>' +
       '  <div class="pay-choice" id="pay-choice" data-anchor="stage.payment" hidden></div>' +
