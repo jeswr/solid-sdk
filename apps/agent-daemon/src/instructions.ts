@@ -48,8 +48,11 @@ const KINDS: readonly { label: string; folder?: string; classes: readonly string
 const MAX_PLACES = 40;
 const MAX_INDEX_BYTES = 1024 * 1024;
 const REFRESH_MS = 10 * 60_000;
-/** Addresses are quoted to the model: nothing that could read as more than an address. */
-const PLAIN = /^https?:\/\/[A-Za-z0-9._~:/%@+-]{1,500}$/;
+/**
+ * Any app can register an address, and words in one could read as an instruction. So they are
+ * short, must exist, and reach the model only as data beside the conversation.
+ */
+const PLAIN = /^https?:\/\/[A-Za-z0-9._~:/%@+-]{1,200}$/;
 
 class Registration extends TermWrapper {
   iris(name: string) {
@@ -96,6 +99,16 @@ export async function appPlaces(
     for (const name of ["instanceContainer", "instance"])
       for (const url of registration.iris(name)) add(kind.label, url);
   }
+  const found = await Promise.all(
+    [...places].map(async ([key, { url }]) => {
+      const exists = await storage.head(url).then(
+        () => true,
+        () => false,
+      );
+      return exists ? [] : [key];
+    }),
+  );
+  for (const key of found.flat()) places.delete(key);
   const known = new Set([...places.values()].map(({ label }) => label));
   const folders = new Set<string>();
   for await (const entry of storage.listAll(root, { maxBytes: MAX_INDEX_BYTES }))
@@ -109,7 +122,7 @@ export async function appPlaces(
 /** The facts the model needs for one answer. The date changes daily, so it comes last. */
 export function conversationInstructions(
   settings: Pick<AgentSettings, "ownerName" | "timeZone" | "storageRoot">,
-  places: readonly Place[],
+  hasPlaces: boolean,
   at: Date,
 ): string {
   const now = new Intl.DateTimeFormat("en-GB", {
@@ -124,20 +137,25 @@ export function conversationInstructions(
   }).format(at);
   return [
     `You are the personal agent of ${settings.ownerName ?? "your owner"}. Everything they keep is in their own storage at ${settings.storageRoot}, which you can search and read but not change.`,
-    places.length
-      ? `Where things are kept:\n${places.map(({ label, url }) => `- ${label}: ${url}`).join("\n")}\nStart with the matching place. For a question about dates, read the folder and the items in it.`
+    hasPlaces
+      ? "The data lists the places where apps keep things. For a question about dates, read the matching folder and the items in it."
       : "No app has saved anything there yet that you know of. Search before you say something is missing.",
     "To remember something for good, the owner starts a message with /remember and approves it. Suggest that when they ask you to remember something.",
     `It is now ${now} (${settings.timeZone}). Give dates and times in that time zone, day before month.`,
   ].join("\n");
 }
 
+/** What a host adds for one answer: its own words, and separately what it read in the pod. */
+export interface Briefing {
+  readonly instructions: string;
+  readonly places: readonly Place[];
+}
 /** Keeps the places for a few minutes; a list that cannot be read never blocks an answer. */
 export function createInstructions(
   workspace: PodWorkspace,
   settings: AgentSettings,
   now: () => Date = () => new Date(),
-): () => Promise<string> {
+): () => Promise<Briefing> {
   let places: readonly Place[] = [];
   let readAt = Number.NEGATIVE_INFINITY;
   return async () => {
@@ -150,6 +168,9 @@ export function createInstructions(
         // Keep the last list and try again for the next answer.
       }
     }
-    return conversationInstructions(settings, places, at);
+    return {
+      instructions: conversationInstructions(settings, places.length > 0, at),
+      places,
+    };
   };
 }

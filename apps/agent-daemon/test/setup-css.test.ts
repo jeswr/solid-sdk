@@ -225,6 +225,48 @@ async function sign(kind: "Halt" | "Resume") {
   await createAt(owner, id, document, { contentType: "application/trig" });
 }
 
+it("asks whose a pasted token is when the server doesn't say, and saves it only after a yes", async () => {
+  const token = await createAccountToken(server.root, webId, { email: EMAIL, password: PASSWORD });
+  const folder = join(directory, "pasted");
+  const lines: string[] = [];
+  const asked: string[] = [];
+  const base = person({
+    "What is your WebID": webId,
+    "How do you want to make the token": "paste",
+    "Token identifier:": token.id,
+    "Token secret:": token.secret,
+    "Your public profile doesn't say": false,
+    "call you": "Alice",
+    "time zone": "Europe/London",
+    "Which provider": "stop",
+  });
+  const saved = () => readFile(join(folder, "clients/pod.json"), "utf8");
+  const prompts: Prompter = {
+    ...base,
+    print: (line) => lines.push(line),
+    confirm: async (question, suggestion) => {
+      if (!question.includes("whose token this is")) return base.confirm(question, suggestion);
+      expect(question).toContain(webId);
+      expect(suggestion).toBe(false);
+      await expect(saved()).rejects.toThrow();
+      return asked.push(question) > 1;
+    },
+  };
+  await runAwp(
+    ["--dir", folder, "setup"],
+    {
+      print: (line) => lines.push(line),
+      confirm: async () => true,
+      signal: new AbortController().signal,
+    },
+    { prompts: () => prompts, modelFetch },
+  );
+  expect(asked).toHaveLength(2);
+  expect(lines.join("\n")).toContain("Nothing was saved. Delete that token");
+  expect(lines).toContain("Signed in.");
+  expect(await saved()).toContain(token.id);
+}, 60_000);
+
 it("goes from nothing to an agent that answers, remembers, stops and resumes", async () => {
   // Before setup, the command says what to do.
   expect(await awp(["run"])).toBe(1);
@@ -245,7 +287,7 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
   const { "What is your WebID": _webId, "time zone": _zone, "call you": _name, ...rest } = left;
   const outcome = await awp(["setup"], undefined, person(rest));
   expect(printed.filter((line) => line.includes("PROBLEM"))).toEqual([]);
-  expect(outcome).toBe(0);
+  expect(outcome, printed.slice(-6).join("\n")).toBe(0);
   expect(printed.join("\n")).toContain("Your agent is ready");
 
   // The profile now leads other apps to the private index, which nobody else can open.
@@ -289,10 +331,16 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
     expect(await reply(`${conversation}1.ttl`)).toMatchObject({
       text: "You wrote it down in your note Appointments.",
     });
-    const asked = provider.requests.at(-1) as { instructions: string; tools: { name: string }[] };
+    const asked = provider.requests.at(-1) as {
+      instructions: string;
+      input: unknown;
+      tools: { name: string }[];
+    };
     expect(asked.instructions).toContain("personal agent of Alice");
     expect(asked.instructions).toContain("Europe/London");
-    expect(asked.instructions).toContain(`- notes: ${pod}notes/`);
+    // Addresses from the pod are data for the model, never part of its instructions.
+    expect(asked.instructions).not.toContain(`${pod}notes/`);
+    expect(JSON.stringify(asked.input)).toContain(`${pod}notes/`);
     expect(asked.tools.map(({ name }) => name).sort()).toEqual([
       "memory_recall",
       "pod_read",
@@ -346,11 +394,41 @@ it("goes from nothing to an agent that answers, remembers, stops and resumes", a
       }),
     );
     expect(await asks("with-permission")).toBe("You prefer morning appointments.");
+    const evidence = `${target}.approval.json`;
+    const copies = await Promise.all(
+      [target, evidence].map(async (url) => {
+        const response = await ownerAuth.fetch(url);
+        const type = response.headers.get("content-type") as string;
+        return { url, type, body: await response.text() };
+      }),
+    );
     await app.forget(kept as SuiteMemory);
     expect(await app.kept()).toEqual([]);
     for (const url of [target, request.id, `${target}.approval.json`])
       expect((await ownerAuth.fetch(url)).status).toBe(404);
     expect(await asks("after-forgetting")).toBe("I don't remember.");
+    // Another app kept a copy and puts it all back, still signed by the owner.
+    const restore = async () => {
+      for (const { url, type, body } of copies)
+        await ownerAuth.fetch(url, { method: "PUT", headers: { "content-type": type }, body });
+    };
+    await restore();
+    expect(await app.kept()).toMatchObject([{ id: target, approved: false, refused: true }]);
+    expect(await asks("after-restoring")).toBe("I don't remember.");
+    // It deletes the owner's refusal from the pod too. The agent's computer has kept it.
+    await vi.waitFor(
+      async () =>
+        expect(await readFile(join(home, "memory-approvals/refused.json"), "utf8")).toContain(
+          (kept as SuiteMemory).termsDigest,
+        ),
+      { timeout: 30_000, interval: 250 },
+    );
+    for await (const { url } of owner.listAll(`${pod}agent/approvals/`))
+      if ((await (await ownerAuth.fetch(url)).text()).includes("deny"))
+        await ownerAuth.fetch(url, { method: "DELETE" });
+    expect(await app.kept()).toMatchObject([{ id: target, approved: true }]);
+    expect(await asks("after-deleting-the-refusal")).toBe("I don't remember.");
+    for (const { url } of copies) await ownerAuth.fetch(url, { method: "DELETE" });
 
     // A refusal keeps the next one out of the pod altogether.
     await ownerSays(conversation, 6, "/remember I like tea");

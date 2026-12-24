@@ -5,7 +5,7 @@ import { CredentialStore } from "@jeswr/agent-credentials";
 import { canonicalJson } from "@jeswr/agent-model";
 import { randomUUID } from "crypto";
 import { constants, lstatSync, type Stats } from "fs";
-import { lstat, open, rename, unlink } from "fs/promises";
+import { lstat, open, readFile, rename, unlink } from "fs/promises";
 import { uptime } from "os";
 import { join } from "path";
 import { checkedProposalResult, proposalResultKey } from "./proposal-results.js";
@@ -67,6 +67,15 @@ export async function writePrivate(directory: string, name: string, text: string
     }
   }
 }
+/** Linux's name for the time since it last started. Other systems have none that can be read here. */
+async function bootId(): Promise<string | undefined> {
+  try {
+    const id = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+    return /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** A crash leaves the lease present. Recovery requires the operator to establish quiescence. */
 export async function acquireLocalLease(directory: string, name: string, attempts = 1) {
   const path = join(directory, name);
@@ -82,7 +91,7 @@ export async function acquireLocalLease(directory: string, name: string, attempt
   }
   let identity: Stats;
   try {
-    await file.writeFile(String(process.pid));
+    await file.writeFile([process.pid, await bootId()].filter(Boolean).join("\n"));
     await file.sync();
     await syncDirectory(directory);
     identity = await file.stat();
@@ -134,16 +143,24 @@ export async function leaseState(directory: string): Promise<"none" | "live" | "
     return missing(error) ? "none" : "unknown";
   }
   if (text === undefined) return "none";
-  // Process numbers start again after a restart, so an older lease has no process.
-  if (written.mtimeMs < Date.now() - uptime() * 1000 - BOOT_MARGIN_MS) return "dead";
-  if (!/^[1-9]\d{0,9}$/.test(text)) return "unknown";
+  const [, pid, boot] = /^([1-9]\d{0,9})(?:\n([0-9a-f-]{36}))?$/.exec(text) ?? [];
+  if (pid === undefined) return "unknown";
+  const current = await bootId();
+  // Process numbers start again after a restart, so a lease from before it has no process.
+  if (boot && current && boot !== current) return "dead";
   try {
-    process.kill(Number(text), 0);
-    return "live";
+    process.kill(Number(pid), 0);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "live";
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return "dead";
   }
+  if (boot && current) return "live";
+  // Without that name, only the file's time says whether the process could be another one, and a
+  // computer whose clock was wrong when the agent started has the wrong time on it.
+  return written.mtimeMs < Date.now() - uptime() * 1000 - BOOT_MARGIN_MS ? "unknown" : "live";
 }
+/** What to say when the lease can't show whether its process is the agent. */
+export const unsureLease = (path: string) =>
+  `Your agent may already be running on this computer, but it isn't possible to tell. If you are sure it isn't, delete the file ${path}, then try again.`;
 /** Remove a crashed process's lease, only on the operator's explicit decision. */
 export async function clearDeadLease(
   directory: string,

@@ -353,26 +353,166 @@ describe("forgetting", () => {
       TRIG,
     );
     const kept = (await f.kept()).find(({ id }) => id === target) as KeptMemory;
-    await forgetMemory(f.client, kept);
+    await forgetMemory(f.client, kept, f.verifier, f.sign);
     expect(await f.waiting()).toEqual([]);
     expect((await f.kept()).map(({ memory }) => memory?.fact)).toEqual([
       "I travel by train where I can",
     ]);
     // The refusal stays: it can only keep a memory out.
     const left = loadedRecords(await readApprovals(f.client));
-    expect(left.filter(({ approves }) => approves === pending).map(({ id }) => id)).toEqual([
-      denial,
-    ]);
+    const about = left.filter(({ approves }) => approves === pending);
+    expect(about.map(({ id }) => id)).toContain(denial);
+    expect(new Set(about.map(({ decision }) => decision))).toEqual(new Set(["deny"]));
     for (const url of [target, pending, approvalEvidenceUrl(target)])
       expect((await f.pod.fetch(url)).status).toBe(404);
     // Pressed again in another tab.
-    await forgetMemory(f.client, kept);
+    await forgetMemory(f.client, kept, f.verifier, f.sign);
+  });
+  /** Every file that kept a memory in use, as a backup or another app would have them. */
+  async function copy(f: Fixture, kept: KeptMemory) {
+    const evidence = approvalEvidenceUrl(kept.id);
+    const { bytes } = await f.client.stored(evidence, "application/json");
+    return async () => {
+      await f.client.create(kept.id, kept.terms.trig, TRIG);
+      await put_(f, evidence, new TextDecoder().decode(bytes));
+    };
+  }
+  it("keeps a forgotten memory out when someone puts all its files back", async () => {
+    const f = await fixture();
+    const memory = await only(f.kept());
+    const restore = await copy(f, memory);
+    await forgetMemory(f.client, memory, f.verifier, f.sign);
+    await restore();
+    const back = await only(f.kept());
+    expect(back).toMatchObject({ approved: false, refused: true });
+    // Not even a newer approval of the same terms brings it back.
+    await expect(renewMemory(f.client, back, f.sign)).rejects.toThrow("refused");
+    await renewMemory(f.client, { ...back, refused: false }, f.sign, new Date(NOW + 60_000));
+    expect((await only(f.kept())).approved).toBe(false);
+    // The same words, told again, are a new memory that the owner approves afresh.
+    const words = back.memory?.fact as string;
+    expect(await factProblem(words, [back])).toBeUndefined();
+    await addMemory(f.client, DEMO_WEBID, words, f.sign);
+    const rows = await f.kept();
+    expect(rows.map(({ approved, memory }) => [approved, memory?.fact])).toContainEqual([
+      true,
+      words,
+    ]);
+    expect(rows).toHaveLength(2);
+  });
+  it("respects a refusal whose key was removed, but not a forged one", async () => {
+    const f = await fixture();
+    const memory = await only(f.kept());
+    const restore = await copy(f, memory);
+    await forgetMemory(f.client, memory, f.verifier, f.sign);
+    await restore();
+    const verify = f.verifier.verifyApproval;
+    const answers = (invalid: string) =>
+      vi.spyOn(f.verifier, "verifyApproval").mockImplementation(async (document, claims) => {
+        const denied = claims.id.startsWith(f.client.paths.approvals);
+        return denied ? { invalid } : verify(document, claims);
+      });
+    answers("key");
+    expect((await only(f.kept())).refused).toBe(true);
+    answers("signature");
+    expect(await only(f.kept())).toMatchObject({ approved: true, refused: false });
+  });
+  it("also refuses the words that were approved before someone changed them", async () => {
+    const f = await fixture();
+    const memory = await only(f.kept());
+    const restore = await copy(f, memory);
+    const planted = `${memory.terms.trig}\n`;
+    await f.client.replace(memory.id, planted, memory.etag as string, TRIG);
+    const changed = await only(f.kept());
+    expect(changed.approved).toBe(false);
+    await forgetMemory(f.client, changed, f.verifier, f.sign);
+    await restore();
+    expect((await only(f.kept())).refused).toBe(true);
+  });
+  it("never refuses another memory because of what an unsigned file names", async () => {
+    const f = await fixture();
+    const good = await only(f.kept());
+    await addMemory(f.client, DEMO_WEBID, "I like tea", f.sign);
+    const tea = (await f.kept()).find(({ memory }) => memory?.fact === "I like tea") as KeptMemory;
+    const evidence = approvalEvidenceUrl(tea.id);
+    const stranger = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["sign", "verify"],
+    );
+    const document = await issueApproval(
+      {
+        id: evidence,
+        approves: tea.terms.pending,
+        termsDigest: good.termsDigest,
+        decision: "approve",
+        expires: new Date(Date.now() + 60_000).toISOString(),
+      },
+      { ...stranger, verificationMethod: `${DEMO_ROOT}profile/card#unknown` },
+      new Date(),
+    );
+    await f.client.replace(
+      evidence,
+      writeMemoryEvidence({ id: evidence, document }),
+      await etagOf(f, evidence, "application/json"),
+      "application/json",
+    );
+    await forgetMemory(f.client, tea, f.verifier, f.sign);
+    expect(await only(f.kept())).toMatchObject({ id: good.id, approved: true });
+  });
+  it("deletes nothing when the refusal can't be signed or stored", async () => {
+    const f = await fixture();
+    const memory = await only(f.kept());
+    const refuse = async () => {
+      throw new Error("no key");
+    };
+    await expect(forgetMemory(f.client, memory, f.verifier, refuse)).rejects.toThrow("no key");
+    const create = vi.spyOn(f.client, "create").mockRejectedValue(new Error("offline"));
+    await expect(forgetMemory(f.client, memory, f.verifier, f.sign)).rejects.toThrow("offline");
+    create.mockRestore();
+    expect((await only(f.kept())).approved).toBe(true);
+  });
+  it("only deletes the files on a device that can't sign, so they can come back", async () => {
+    const f = await fixture();
+    const memory = await only(f.kept());
+    const restore = await copy(f, memory);
+    await forgetMemory(f.client, memory, f.verifier, undefined);
+    expect(await f.kept()).toEqual([]);
+    await restore();
+    expect((await only(f.kept())).approved).toBe(true);
+  });
+  it("shows no memory as in use when the refusals can't all be read", async () => {
+    const f = await fixture();
+    const list = f.client.list;
+    const { approvals } = f.client.paths;
+    vi.spyOn(f.client, "list").mockImplementation(async (container) =>
+      container === approvals
+        ? Array.from({ length: 5_001 }, (_, i) => ({
+            url: `${approvals}${i}.trig`,
+            container: false,
+          }))
+        : list(container),
+    );
+    const rows = await readMemories(f.client, DEMO_WEBID, f.verifier);
+    expect(rows[0]).toHaveProperty("error");
+    vi.restoreAllMocks();
+    // A refusal deleted between the listing and the read is one that isn't there.
+    const request = await only(f.waiting());
+    await decideMemory(f.client, request, "deny", f.sign);
+    const stored = f.client.stored;
+    vi.spyOn(f.client, "stored").mockImplementation(async (url, type) => {
+      if (url.startsWith(approvals)) throw new AgentReadError(404);
+      return stored(url, type);
+    });
+    expect((await only(f.kept())).approved).toBe(true);
   });
   it("deletes nothing when the memory changed since it was shown", async () => {
     const f = await fixture();
     const memory = await only(f.kept());
     await f.client.replace(memory.id, `${memory.terms.trig}\n`, memory.etag as string, TRIG);
-    await expect(forgetMemory(f.client, memory)).rejects.toBeInstanceOf(ConflictError);
+    await expect(forgetMemory(f.client, memory, f.verifier, f.sign)).rejects.toBeInstanceOf(
+      ConflictError,
+    );
     expect((await f.pod.fetch(approvalEvidenceUrl(memory.id))).status).toBe(200);
   });
   it("stops before deleting when the approvals can't all be checked", async () => {
@@ -381,7 +521,9 @@ describe("forgetting", () => {
     vi.spyOn(readers, "readApprovals").mockResolvedValue(
       collection<readers.DisplayApproval>([], { complete: false }),
     );
-    await expect(forgetMemory(f.client, memory)).rejects.toThrow("Too many approvals");
+    await expect(forgetMemory(f.client, memory, f.verifier, f.sign)).rejects.toThrow(
+      "Too many approvals",
+    );
     expect(await f.kept()).toHaveLength(1);
   });
   it("needs a version to delete", async () => {
@@ -393,7 +535,9 @@ describe("forgetting", () => {
       ...(await stored(...args)),
       etag: null,
     }));
-    await expect(forgetMemory(f.client, { ...memory, etag: null })).rejects.toThrow("validator");
+    await expect(
+      forgetMemory(f.client, { ...memory, etag: null }, f.verifier, undefined),
+    ).rejects.toThrow("validator");
     expect((await f.pod.fetch(memory.id)).status).toBe(200);
   });
 });
@@ -431,9 +575,9 @@ describe("permission to use memories", () => {
   it("adds only what is missing to the current permissions", async () => {
     const f = await fixture();
     const activate = vi.spyOn(mandates, "activateMandate").mockResolvedValue(undefined as never);
-    await allowMemories(f.client, f.session, about(PREFERENCE));
+    await allowMemories(f.client, f.session, [PREFERENCE]);
     expect(activate).not.toHaveBeenCalled();
-    await allowMemories(f.client, f.session, about(HEALTH));
+    await allowMemories(f.client, f.session, [HEALTH]);
     const mandate = await mandates.loadVerifiedMandate(f.client, f.session);
     const [, , next, , source] = activate.mock.calls[0] ?? [];
     expect(source).toEqual(mandate);
@@ -443,9 +587,7 @@ describe("permission to use memories", () => {
     expect(next?.prohibitions).toEqual(mandate?.prohibitions);
     expect(next?.validUntil).toBe(mandate?.validUntil);
     vi.spyOn(mandates, "loadVerifiedMandate").mockResolvedValue(undefined);
-    await expect(allowMemories(f.client, f.session, about(HEALTH))).rejects.toThrow(
-      "permissions first",
-    );
+    await expect(allowMemories(f.client, f.session, [HEALTH])).rejects.toThrow("permissions first");
   });
 });
 

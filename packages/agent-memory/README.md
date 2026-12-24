@@ -17,6 +17,7 @@ const memory = createAgentMemory({
   loadMandate, // verifies the current mandate, revocation and its signed memoryScope
   queueApproval, // durable idempotent upsert of kind: "remember", keyed by id
   webIdKeyResolver, // authoritative owner assertionMethod resolver
+  loadRefused, // terms the owner refused: in the pod now, or seen before by this host
   shapes, // canonical knowledge-graph/shapes.ttl; supplied locally, never fetched
 });
 
@@ -68,10 +69,28 @@ is loosened for this: `verifyApproval` has never had a maximum, and signature, o
 bytes, destination and expiry are checked on each recall as before. A long validity gives the
 agent no more authority either. An approval of a message lets something happen, so it should
 lapse. An approval of a memory covers one text at one address for one owner and one agent, and
-can't be used for anything else. The owner ends it by deleting the memory (Forget) or by
-removing the signing key from their profile, which stops every memory signed with that key
-until the owner approves it again. Whether a memory may be used at all is still up to the
-current permissions, which do expire.
+can't be used for anything else. The owner ends it in one of two ways. Forget signs a refusal of
+the same terms and deletes the files. Removing the signing key from the profile stops every memory
+signed with that key until the owner approves it again. Whether a memory may be used at all is
+still up to the current permissions, which do expire.
+
+### What Forget guarantees
+
+Deleting the files is not enough: another app, a backup or a sync tool that kept the memory and
+its approval could write both back. So a refusal of the same terms ends every approval of them, in
+any order and whatever the dates. `refusedMemories(documents, container, verify)` reads the
+refusals, and `recall` and `approveRemember` skip whatever `loadRefused` returns.
+
+- The refusal is a file in the pod too. Someone who can write there can delete it and then put the
+  memory back. The daemon therefore keeps every verified refusal it has seen on its own disk, and
+  goes on refusing. It reads refusals on each pass and each recall. A refusal that was deleted
+  before the daemon saw it is lost, as is the daemon's own record if its folder is deleted, and the app, which has no such record, may then show
+  the memory as approved.
+- A refusal whose key can't be found still counts while its file is there. A forged one can
+  therefore stop a memory, which is no more than deleting the memory would do.
+- To remember the same words again, make a new memory (`prepareOwnerMemory` with a new `batchId`,
+  or a new `/remember`). It has a new address, so its terms were never refused.
+- A device without a signing key can only delete the files. That does not stop a kept copy.
 
 The host must provision owner-private `memory/` and `memory/pending/` containers
 before use. This package never creates or changes ACLs, loads credentials, calls

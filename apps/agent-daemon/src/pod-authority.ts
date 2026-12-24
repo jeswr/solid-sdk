@@ -7,6 +7,7 @@ import {
   verifyControlStatement,
 } from "@jeswr/agent-mandate";
 import { createVcMandateVerifier, parseMandateCredential } from "@jeswr/agent-mandate/verify";
+import { type RefusedMemories, refusedMemories } from "@jeswr/agent-memory/contract";
 import { type ControlStatement, recordFromTurtle } from "@jeswr/agent-model";
 import type { PodAuth } from "@jeswr/pod-auth";
 import {
@@ -39,6 +40,8 @@ export interface PodAuthorityOptions {
 export interface PodAuthority {
   readonly controls: Pick<ControlStore, "listVerified">;
   readonly approvals: RememberApprovalStore;
+  /** The memories the owner has refused or made the agent forget, with each signature checked. */
+  readonly refusedMemories: () => Promise<RefusedMemories>;
   readonly mandates: { load(): Promise<Mandate | undefined> };
   /** Resolves the owner's published approval keys, from a profile read for this call only. */
   readonly webIdKeyResolver: ReturnType<typeof createWebIdKeyResolver>;
@@ -181,6 +184,22 @@ export function createPodAuthority(o: PodAuthorityOptions): PodAuthority {
         }
         return found;
       },
+    },
+    async refusedMemories() {
+      const { resolver, reachable } = keys();
+      const documents = await signedDocuments("approvals/");
+      return refusedMemories(documents, workspace.url("memory/"), async (document, claims) => {
+        const result = await verifyApproval(document, {
+          id: claims.id,
+          ownerWebId,
+          proposal: claims.approves,
+          termsDigest: claims.termsDigest,
+          webIdKeyResolver: resolver,
+          now,
+        });
+        if (!result.valid && !reachable()) throw new Error("The owner's keys could not be read");
+        return result.valid ? "verified" : result.reason;
+      });
     },
     mandates: {
       async load() {

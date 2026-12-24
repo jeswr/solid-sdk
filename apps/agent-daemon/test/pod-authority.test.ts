@@ -160,6 +160,41 @@ it("finds an approval only for the exact terms it was signed for", async () => {
   await expect(find()).rejects.toThrow("could not be read");
 });
 
+it("lists the memories the owner refused, and throws when it can't check them", async () => {
+  const h = harness();
+  const digest = (letter: string) => `sha-256:${letter.repeat(64)}`;
+  const write = async (
+    name: string,
+    letter: string,
+    decision: "approve" | "deny",
+    key = ownerKey,
+    folder = "memory/pending/",
+  ) => {
+    const id = h.workspace.url(`approvals/${name}.trig`);
+    const claims = {
+      id,
+      approves: h.workspace.url(`${folder}${name}.ttl`),
+      termsDigest: digest(letter),
+      expires: later(3_600).toISOString(),
+      decision,
+    };
+    await h.put(id, await issueApproval(claims, key, NOW));
+  };
+  expect((await h.authority.refusedMemories()).size).toBe(0);
+  await write("forgotten", "a", "deny");
+  await write("kept", "b", "approve");
+  await write("message", "c", "deny", ownerKey, "proposals/");
+  await write("removed-device", "d", "deny", strangerKey);
+  expect(await h.authority.refusedMemories()).toEqual(
+    new Map([
+      [digest("a"), { verified: true }],
+      [digest("d"), { verified: false }],
+    ]),
+  );
+  h.profile.status = 503;
+  await expect(h.authority.refusedMemories()).rejects.toThrow("could not be read");
+});
+
 it("loads the signed permissions, and none once they are swapped, revoked or unreadable", async () => {
   const setup = async (options: { digest?: string; revoked?: boolean } = {}) => {
     const h = harness();

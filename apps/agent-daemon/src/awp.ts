@@ -2,15 +2,16 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { GatewayOptions } from "@jeswr/agent-model-gateway";
 import { resolve } from "path";
-import { PROVIDERS } from "./builtin-gateway.js";
+import { modelBudget, PROVIDERS } from "./builtin-gateway.js";
 import { createBuiltinHost, launchCommand } from "./builtin-host.js";
 import { printCheck, runChecks } from "./checks.js";
 import { type CliHost, type CliIo, hasConfiguredCli, runCli, runConfiguredCli } from "./cli.js";
-import { clearDeadLease, createLocalState, leaseState } from "./local.js";
+import { clearDeadLease, createLocalState, leaseState, unsureLease } from "./local.js";
 import type { Prompter } from "./prompter.js";
-import { AgentHome, type AgentSettings, AwpError } from "./settings.js";
+import { AgentHome, type AgentSettings, AwpError, DAILY_LIMIT } from "./settings.js";
 import { runSetup } from "./setup.js";
 import { installSystemd, SERVICE } from "./systemd.js";
+import { dollars } from "./usage.js";
 
 const HELP = `Your personal agent: it answers you in the Agent app, using what is in your pod.
 
@@ -68,6 +69,17 @@ async function status(home: AgentHome, settings: AgentSettings, print: CliIo["pr
   print(
     `  Model:   ${settings.model ? `${PROVIDERS[settings.model.provider].name} (${settings.model.name})` : "none yet"}`,
   );
+  if (settings.model) {
+    const limit = settings.dailyLimit ?? DAILY_LIMIT;
+    const used = await modelBudget(home, settings, settings.model)
+      .today()
+      .catch(() => undefined);
+    print(
+      used
+        ? `  Today:   ${used.requests} of ${limit.requests} model requests, about ${dollars(used.dollars)} of ${dollars(limit.dollars)}`
+        : "  Today:   the record of model use can't be read, so the model isn't used",
+    );
+  }
   print(`  Folder:  ${home.directory}`);
 }
 
@@ -206,6 +218,7 @@ export async function runAwp(
         io.print("There is nothing to tidy up. Start your agent with awp run.");
         return 0;
       }
+      if (lease === "unknown") throw new AwpError(unsureLease(home.path("daemon.lock")));
       if (lease !== "dead")
         throw new AwpError("Your agent seems to be running, so nothing was changed.");
       const cleared = await clearDeadLease(home.directory, () =>

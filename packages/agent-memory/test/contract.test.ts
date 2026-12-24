@@ -16,11 +16,12 @@ import {
   parseMemoryEvidence,
   prepareOwnerMemory,
   readOwnerMemory,
+  refusedMemories,
   rememberClaim,
   writeMemoryEvidence,
 } from "../src/contract.js";
 import { createAgentMemory } from "../src/index.js";
-import { AGENT, CONTAINER, harness, mandate, NOW, OWNER, PD, QUERY } from "./helpers.js";
+import { AGENT, CONTAINER, claim, harness, mandate, NOW, OWNER, PD, QUERY } from "./helpers.js";
 
 const TURN = "https://example.org/pod/agent/conversations/first/4.ttl";
 const FACT = "I like tea\nwith “milk” ☕️ and 😀";
@@ -203,4 +204,25 @@ it("recalls a memory the owner's app wrote with its own signed approval", async 
   expect(await h.memory.recall(QUERY)).toEqual([]);
   await h.storage.create(CONTAINER, memory.trig, { name, contentType: "application/trig" });
   expect(await h.memory.recall(QUERY)).toMatchObject([{ resource: memory.target }]);
+});
+
+it("reads which memories were refused, and only from decisions that can count", async () => {
+  const h = await harness();
+  const item = await h.memory.proposeRemember(claim);
+  const deny = (id: string, changes = {}) =>
+    h.sign(item, { id: `${CONTAINER}${id}`, decision: "deny", ...changes });
+  const read = (documents: Awaited<ReturnType<typeof deny>>[], result = "verified") =>
+    refusedMemories(documents, CONTAINER, async () => result);
+  const digest = item.termsDigest;
+  const one = await deny("one");
+  expect([...(await read([one, await deny("two")]))]).toEqual([[digest, { verified: true }]]);
+  // Its key has gone, or couldn't be read: it still keeps the memory out.
+  expect((await read([one], "key")).get(digest)).toEqual({ verified: false });
+  for (const result of ["signature", "expired"]) expect((await read([one], result)).size).toBe(0);
+  const others = [
+    await h.sign(item),
+    await deny("three", { approves: "https://example.org/pod/agent/proposals/a.ttl" }),
+    { id: "urn:x", document: "not signed" },
+  ];
+  expect((await read(others)).size).toBe(0);
 });

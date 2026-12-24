@@ -1,6 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
-import { approvalEvidenceUrl } from "@jeswr/agent-memory/contract";
+import {
+  approvalEvidenceUrl,
+  prepareOwnerMemory,
+  writeMemoryEvidence,
+} from "@jeswr/agent-memory/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentWorkspaceProvider } from "../src/apps/agent/lib/hooks";
 import * as mandates from "../src/apps/agent/lib/mandates";
@@ -10,6 +14,7 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
 
+const device = vi.hoisted(() => ({ status: "ready" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => "/agent/memory",
@@ -17,7 +22,13 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
-  useApprovalDevice: () => ({ requireKey: async (action: () => void) => action() }),
+  useApprovalDevice: () => ({
+    status: device.status,
+    requireKey: async (action: () => void) => {
+      device.status = "ready";
+      action();
+    },
+  }),
 }));
 vi.mock("../src/apps/agent/lib/keys", async (original) => ({
   ...(await original<typeof import("../src/apps/agent/lib/keys")>()),
@@ -37,7 +48,10 @@ vi.stubGlobal("location", window.location);
 const seed = buildDemoSeed(Date.now());
 const ASKED = "Remember that you prefer afternoon meetings";
 const KEPT = "I travel by train where I can";
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  device.status = "ready";
+});
 
 async function fixture() {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await seed });
@@ -69,7 +83,24 @@ async function fixture() {
         }),
       )
     ).host;
-  return { pod, io, client, request: request.record, show };
+  /** The owner's signature on the seeded request, where the agent keeps it. */
+  const approve = async () => {
+    const { pending, target } = request.record.terms;
+    const id = approvalEvidenceUrl(target);
+    const document = await issueApproval(
+      {
+        id,
+        approves: pending,
+        termsDigest: request.record.termsDigest,
+        decision: "approve",
+        expires: "2100-01-01T00:00:00.000Z",
+      },
+      await demoApprovalKey(),
+      new Date(),
+    );
+    await client.create(id, writeMemoryEvidence({ id, document }), "application/json");
+  };
+  return { pod, io, client, request: request.record, show, approve };
 }
 async function until(condition: () => boolean) {
   const deadline = performance.now() + 8000;
@@ -114,7 +145,7 @@ it("lists a memory beside the other requests, in full, and counts it in the side
   expect(card.querySelector('[aria-label="What your agent will remember"]')?.textContent).toBe(
     "I prefer afternoon meetings",
   );
-  expect(card.textContent).toContain("You said this in a conversation on ");
+  expect(card.textContent).toContain("Your agent says you said this in a conversation on ");
   expect(card.textContent).toContain("Kept with: Preferences.");
   expect(named(card, "a conversation").getAttribute("href")).toBe("/agent/chat/c/preferences");
   expect(host.querySelector('[aria-label="2 waiting for approval"]')).not.toBeNull();
@@ -208,6 +239,11 @@ it("shows the request in the conversation where it was made, and what became of 
   const { target, trig } = f.request.terms;
   await f.client.create(target, trig, "application/trig");
   await f.client.remove(f.request.id, f.request.etag as string);
+  // Without the owner's signature beside it, it is only a file somebody wrote.
+  const planted = await f.show(h(ChatScreen, { id: "preferences" }));
+  await says(planted, "Not approved. Your agent ignores this.");
+  expect(planted.querySelector('[data-state="sent"]')).toBeNull();
+  await f.approve();
   const again = await f.show(h(ChatScreen, { id: "preferences" }));
   await until(() => Boolean(again.querySelector('[data-state="sent"]')));
   expect(again.querySelector('[data-state="sent"]')?.textContent).toContain("Remembered");
@@ -246,16 +282,68 @@ it("lists what the agent remembers, adds to it and forgets", async () => {
   expect(named(host, "Forget: I like tea")).toBeDefined();
 });
 
-it("says when a memory isn't used any more, and signs for it again", async () => {
+it("shows a memory nobody approved apart from the others, without saying whose it is", async () => {
   const f = await fixture();
   const kept = f.request.terms;
   await f.client.create(kept.target, kept.trig, "application/trig");
   const host = await f.show(h(MemoryScreen));
-  await says(host, "Your agent isn't using this");
-  await press(host, "Keep using it: I prefer afternoon meetings");
-  await says(host, "Your agent can use that again.");
-  await until(() => !host.textContent?.includes("Your agent isn't using this"));
+  await says(host, "Not approved");
+  const section = () => host.querySelector('[aria-labelledby="agent-memory-ignored"]');
+  const approved = () => host.querySelector('[aria-label="What your agent remembers"]');
+  expect(section()?.textContent).toContain("Your agent ignores these.");
+  expect(section()?.textContent).toContain("It would be kept with: Preferences.");
+  // It could have been put there by anything, so nothing says that the owner said or approved it.
+  expect(section()?.textContent).not.toMatch(/you said|you added|approved this|no longer/i);
+  expect(approved()?.textContent).not.toContain("I prefer afternoon meetings");
+  await press(host, "Approve: I prefer afternoon meetings");
+  await says(host, "Your agent will remember that.");
+  await until(() => section() === null);
+  expect(approved()?.textContent).toContain("I prefer afternoon meetings");
   expect((await f.pod.fetch(approvalEvidenceUrl(kept.target))).status).toBe(200);
+});
+
+const dialogNow = () => document.querySelector('[role="alertdialog"]') as HTMLElement;
+it("offers only Delete for a forgotten memory that something put back", async () => {
+  const f = await fixture();
+  const { target, trig } = f.request.terms;
+  await f.client.create(target, trig, "application/trig");
+  await f.approve();
+  const host = await f.show(h(MemoryScreen));
+  await press(host, "Forget: I prefer afternoon meetings");
+  await press(dialogNow(), "Forget it");
+  await says(host, "Forgotten.");
+  await f.client.create(target, trig, "application/trig");
+  await f.approve();
+  const again = await f.show(h(MemoryScreen));
+  await says(again, "something has put it back");
+  expect(named(again, "Approve: I prefer afternoon meetings")).toBeUndefined();
+  // Already refused, so deleting it once more needs no key.
+  device.status = "none";
+  const last = await f.show(h(MemoryScreen));
+  await press(last, "Delete: I prefer afternoon meetings");
+  expect(dialogNow().textContent).not.toContain("isn't set up");
+  await press(dialogNow(), "Delete it");
+  await says(last, "Deleted.");
+  expect((await f.pod.fetch(target)).status).toBe(404);
+});
+
+it("says what deleting without a key means, and offers to set the device up first", async () => {
+  const f = await fixture();
+  device.status = "none";
+  const host = await f.show(h(MemoryScreen));
+  await press(host, `Forget: ${KEPT}`);
+  expect(dialogNow().textContent).toContain("your agent could use it again");
+  const forget = vi.spyOn(memories, "forgetMemory").mockResolvedValue();
+  await press(dialogNow(), "Only delete it");
+  await says(host, "Deleted.");
+  expect(forget.mock.calls[0]?.[3]).toBeUndefined();
+  await press(host, `Forget: ${KEPT}`);
+  await press(dialogNow(), "Set up this device");
+  await until(() => Boolean(named(dialogNow(), "Forget it")));
+  expect(dialogNow().textContent).not.toContain("could use it again");
+  await press(dialogNow(), "Forget it");
+  await says(host, "Forgotten.");
+  expect(forget.mock.calls[1]?.[3]).toBeTypeOf("function");
 });
 
 it("says so when an add can't be saved", async () => {
@@ -289,16 +377,53 @@ it("asks for permission to use memories, and changes nothing until it is pressed
       new mandates.PendingRevocation("The old permissions are still in force.", async () => {}),
     );
   const host = await f.show(h(MemoryScreen));
-  await says(host, "your permissions don't let it use what it remembers");
+  await says(host, "what you approved under Preferences, but your permissions don't let it");
   expect(allow).not.toHaveBeenCalled();
-  await press(host, "Let it use what it remembers");
+  await press(host, "Also let it use Preferences");
+  expect(allow.mock.calls[0]?.[2]).toEqual(["https://w3id.org/dpv/pd#Preference"]);
   await says(host, "Couldn't change your permissions. Try again.");
-  await press(host, "Let it use what it remembers");
+  await press(host, "Also let it use Preferences");
   await says(host, "The old permissions are still in force.");
   load.mockResolvedValue(mandate);
   await press(host, "Try again");
   await until(() => !host.textContent?.includes("your permissions don't let it"));
   await until(() => !host.textContent?.includes("still in force"));
+});
+
+it("never asks for wider permissions because of a file nobody approved", async () => {
+  const f = await fixture();
+  const session = { webId: DEMO_WEBID, storageUrl: DEMO_ROOT, fetch: f.pod.fetch };
+  const mandate = await mandates.loadVerifiedMandate(f.client, session);
+  vi.spyOn(mandates, "loadVerifiedMandate").mockResolvedValue(mandate);
+  /** The agent keeps every fact under Preferences. Another app can write any kind it likes. */
+  const health = async (fact: string) => {
+    const terms = await prepareOwnerMemory({
+      ownerWebId: DEMO_WEBID,
+      agentId: `${DEMO_ROOT}agent/card#agent`,
+      container: f.client.paths.memory,
+      source: `${f.client.paths.conversations}preferences/0.ttl`,
+      fact,
+      batchId: fact,
+      now: new Date(),
+    });
+    return { ...terms, trig: terms.trig.replace("pd:Preference", "pd:Health") };
+  };
+  const planted = await health("My doctor treats my diabetes");
+  await f.client.create(planted.target, planted.trig, "application/trig");
+  // One that waits for an answer asks for nothing yet either.
+  const waiting = await health("My doctor treats my asthma");
+  await f.client.create(waiting.pending, waiting.trig, "application/trig");
+  const host = await f.show(h(MemoryScreen), h(ApprovalsScreen, {}));
+  await says(host, "My doctor treats my diabetes");
+  await says(host, "It would be kept with: Health.");
+  const approve = () =>
+    [...host.querySelectorAll<HTMLElement>("button")].find((button) =>
+      /^Approve: .*asthma/.test(button.getAttribute("aria-label") ?? ""),
+    );
+  await until(() => Boolean(approve()));
+  expect(host.textContent).not.toContain("your permissions don't let it");
+  await act(() => click(approve() as HTMLElement));
+  await until(() => Boolean(named(host, "Also let it use Health")));
 });
 
 it("says so plainly when nothing is remembered", async () => {
@@ -307,7 +432,7 @@ it("says so plainly when nothing is remembered", async () => {
     verifyApproval: async () => "verified",
   } as never);
   if (!kept || !("record" in kept)) throw new Error("Missing seeded memory");
-  await memories.forgetMemory(f.client, kept.record);
+  await memories.forgetMemory(f.client, kept.record, {} as never, undefined);
   const host = await f.show(h(MemoryScreen));
   await says(host, "Nothing remembered yet");
 });

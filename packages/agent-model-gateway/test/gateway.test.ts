@@ -1421,6 +1421,28 @@ describe("Current Claude models and failure reasons", () => {
     expect(proposer.reason).toBe(reason);
     expect(`${reader.message}${proposer.message}`).not.toContain(KEY);
   });
+  it("says when the account must keep data for this model, without the provider's text", async () => {
+    const told =
+      "In order to access this model, your organization or workspace must have data retention enabled.";
+    const s = setup({ provider: "anthropic" }, [new Response(told, { status: 400 })]);
+    const reader = await failure(s.gateway.reader.extract(message, schema));
+    // As the Agent SDK reports it: a made-up answer holding the error.
+    events([
+      {
+        ...assistant("msg-1", [{ type: "text", text: `API Error: 400 ${told}` }]),
+        error: "invalid_request",
+      },
+    ]);
+    const proposer = await failure(s.gateway.proposer.propose([], context()));
+    for (const { reason, message: text } of [reader, proposer]) {
+      expect(reason).toBe("data-retention");
+      expect(text).not.toContain("organization");
+    }
+    const other = setup({ provider: "anthropic" }, [new Response("too long", { status: 400 })]);
+    expect((await failure(other.gateway.reader.extract(message, schema))).reason).toBe(
+      "unavailable",
+    );
+  });
   it.each([
     ["authentication_failed", "key-refused"],
     ["billing_error", "billing"],

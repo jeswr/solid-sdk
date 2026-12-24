@@ -5,6 +5,7 @@
  * Browser-safe: no I/O, no credentials and no Node imports of its own. Both sides import this
  * module, so neither can drift from the other.
  */
+import { type Approval, readApprovalClaims } from "@jeswr/agent-mandate/approval";
 import { digestBytes } from "@jeswr/agent-model";
 import {
   type Batch,
@@ -27,7 +28,9 @@ const YEAR_MS = 365.25 * 86_400_000;
  * How long an owner's decision about a memory stays valid. A memory is recalled only while its
  * approval verifies, so this is how long it lasts. The approval covers one exact text, at one
  * address, for one owner and one agent; it can't authorise anything else, so a long validity
- * adds no authority. The owner ends it by forgetting the memory or removing the signing key.
+ * adds no authority. The owner ends it by forgetting the memory, which signs a refusal of the
+ * same terms (see `refusedMemories`), or by removing the signing key. Deleting the files alone
+ * doesn't end it: whoever kept a copy could put them back. A refusal is valid as long.
  */
 export const MEMORY_APPROVAL_YEARS = 100;
 export const memoryApprovalExpiry = (now: Date): string =>
@@ -96,6 +99,34 @@ export function parseMemoryEvidence(text: string): MemoryEvidence | undefined {
 }
 export const writeMemoryEvidence = ({ id, document }: MemoryEvidence): string =>
   JSON.stringify({ id, document });
+
+/** The digests of refused terms, each with whether the owner's signature on it was checked. */
+export type RefusedMemories = ReadonlyMap<string, { readonly verified: boolean }>;
+/**
+ * Which memories the owner has refused or made the agent forget, from the signed documents in the
+ * approvals folder. A refusal ends every approval of the same terms, whichever is newer. `verify`
+ * returns `"verified"`, or why not: a refusal whose key can't be found any more still counts,
+ * because an unread or removed key must not bring a memory back. One with a wrong signature or
+ * that has run out doesn't count. To remember the same words again takes a new memory, which has
+ * a new address and so other terms.
+ */
+export async function refusedMemories(
+  documents: readonly MemoryEvidence[],
+  container: string,
+  verify: (document: string, claims: Approval) => Promise<string>,
+): Promise<RefusedMemories> {
+  const refused = new Map<string, { verified: boolean }>();
+  for (const { id, document } of documents) {
+    const claims = await readApprovalClaims(document, id);
+    if (claims?.decision !== "deny" || !claims.approves.startsWith(pendingContainer(container)))
+      continue;
+    if (refused.get(claims.termsDigest)?.verified) continue;
+    const result = await verify(document, claims);
+    if (result === "verified" || result === "key")
+      refused.set(claims.termsDigest, { verified: result === "verified" });
+  }
+  return refused;
+}
 
 /** `@jeswr/pkg-memory` caps an origin quote, which is the whole fact, at 300 code points. */
 export const MAX_REMEMBER_FACT_LENGTH = 300;

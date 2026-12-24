@@ -14,7 +14,11 @@ const loggedIn = z.object({ authorization: z.string().regex(/^[\x21-\x7e]{8,4096
 const issued = z.object({
   id: z.string().regex(/^[\x21-\x7e]{1,2048}$/),
   secret: z.string().regex(/^[\x21-\x7e]{8,8192}$/),
+  /** Where the token can be deleted again. */
+  resource: z.string().max(4096).optional(),
 });
+const listed = z.object({ clientCredentials: z.record(z.string(), z.string()) });
+type Token = z.infer<typeof issued>;
 
 /** The account page of a Community Solid Server, where a person can make a token by hand. */
 export const accountPage = (issuer: string) => new URL(".account/", issuer).href;
@@ -26,12 +30,12 @@ export const accountPage = (issuer: string) => new URL(".account/", issuer).href
 function accountApi(issuer: string) {
   const origin = new URL(issuer).origin;
   const io = anonymousFetch(issuer);
-  return async (url: string, options: { body?: unknown; token?: string } = {}) => {
+  return async (url: string, options: { body?: unknown; token?: string; remove?: true } = {}) => {
     const target = new URL(url, issuer);
     if (target.origin !== origin || target.username || target.password)
       throw new Error("Account address on another server");
     const response = await io(target.href, {
-      method: options.body === undefined ? "GET" : "POST",
+      method: options.remove ? "DELETE" : options.body === undefined ? "GET" : "POST",
       headers: {
         accept: "application/json",
         ...(options.body !== undefined && { "content-type": "application/json" }),
@@ -65,12 +69,17 @@ export async function offersAccountLogin(issuer: string): Promise<boolean> {
 /**
  * Make a sign-in token for the WebID with the owner's email and password. The password is sent
  * once, to the issuer only, and is never stored; the account session is closed afterwards.
+ *
+ * A token gives full access, so none is left behind: when `use` rejects, the new one is deleted
+ * again, and when it succeeds, `replaces` (the identifier of the token used before) is.
  */
 export async function createAccountToken(
   issuer: string,
   webId: string,
   login: { readonly email: string; readonly password: string },
-): Promise<{ id: string; secret: string }> {
+  use: (token: Token) => Promise<void> = async () => {},
+  replaces?: string,
+): Promise<Token & { readonly replaced: boolean }> {
   const call = accountApi(issuer);
   const page = accountPage(issuer);
   let session: string;
@@ -88,11 +97,24 @@ export async function createAccountToken(
     );
   }
   let logout: string | undefined;
+  const remove = async (url: string | undefined) => {
+    try {
+      return url !== undefined && (await call(url, { remove: true, token: session })).ok;
+    } catch {
+      return false;
+    }
+  };
+  const signOut = async () => {
+    if (logout) await call(logout, { body: {}, token: session }).catch(() => undefined);
+  };
+  let token: Token;
+  let tokens: string;
   try {
     const { account } = controls.parse((await call(page, { token: session })).json).controls;
     logout = account?.logout;
     if (!account?.clientCredentials) throw new Error("No token service");
-    const answer = await call(account.clientCredentials, {
+    tokens = account.clientCredentials;
+    const answer = await call(tokens, {
       body: { name: "Personal agent", webId },
       token: session,
     });
@@ -100,11 +122,27 @@ export async function createAccountToken(
       throw new AwpError(
         "Your server refused to make a token for this WebID. Check that the WebID belongs to the account you signed in with.",
       );
-    return issued.parse(answer.json);
+    token = issued.parse(answer.json);
   } catch (error) {
+    await signOut();
     if (error instanceof AwpError) throw error;
     throw new AwpError(`Your server didn't make a token. You can make one yourself at ${page}`);
+  }
+  try {
+    const find = async (id: string) =>
+      listed.parse((await call(tokens, { token: session })).json).clientCredentials[id];
+    try {
+      await use(token);
+    } catch (error) {
+      const gone = await remove(token.resource ?? (await find(token.id).catch(() => undefined)));
+      if (gone) throw error;
+      throw new AwpError(
+        `${error instanceof AwpError ? error.message : "Setting up the sign-in failed."} The new token ${token.id} couldn't be deleted again, so delete it yourself at ${page}`,
+      );
+    }
+    const old = replaces && (await find(replaces).catch(() => undefined));
+    return { ...token, replaced: old ? await remove(old) : false };
   } finally {
-    if (logout) await call(logout, { body: {}, token: session }).catch(() => undefined);
+    await signOut();
   }
 }

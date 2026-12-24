@@ -12,9 +12,10 @@ import { loadVerifiedMandate, PendingRevocation } from "../lib/mandates";
 import {
   allowMemories,
   decideMemory,
+  type KeptMemory,
   type MemoryRequest,
   memoryConversation,
-  memoryUse,
+  missingMemoryScope,
   type StoredMemory,
 } from "../lib/memory";
 import { createAgentSigner } from "../lib/sign";
@@ -73,8 +74,11 @@ export function useMemoryDecisions(requests: readonly MemoryRequest[]) {
   return { requests: [...current, ...gone], here: decided, busy, failed, decide };
 }
 
-/** Where the owner said it, and when. */
-export function MemoryOrigin({ stored }: { stored: StoredMemory }) {
+/**
+ * Where the owner said it, and when. Only an approved memory's own account of that is repeated as
+ * a fact: anything that can write to the pod can write a request that says the same.
+ */
+export function MemoryOrigin({ stored, approved }: { stored: StoredMemory; approved: boolean }) {
   const { client } = useAgentWorkspace();
   const now = useAgentClock();
   const { memory } = stored;
@@ -84,11 +88,15 @@ export function MemoryOrigin({ stored }: { stored: StoredMemory }) {
     <>
       {conversation ? (
         <>
-          You said this in{" "}
+          {approved ? "You said this in" : "Your agent says you said this in"}{" "}
           <Link href={`/agent/chat/c/${encodeURIComponent(conversation)}`}>a conversation</Link>
         </>
       ) : memory.source === client.paths.memory ? (
-        "You added this here"
+        approved ? (
+          "You added this here"
+        ) : (
+          "Your agent says you added this in Memory"
+        )
       ) : (
         <>
           From <span className="agent-source">{memory.source}</span>
@@ -134,7 +142,7 @@ function MemoryWords({ stored }: { stored: StoredMemory }) {
         <p className="agent-plaintext">{stored.memory.fact}</p>
       </section>
       <p className="agent-muted">
-        <MemoryOrigin stored={stored} />
+        <MemoryOrigin stored={stored} approved={false} />
       </p>
     </div>
   );
@@ -293,6 +301,7 @@ const INLINE = {
   approved: { label: DECIDED.approved, icon: Check },
   denied: { label: "Declined", icon: X },
   remembered: { label: "Remembered", icon: Check },
+  ignored: { label: "Not approved. Your agent ignores this.", icon: X },
 } as const;
 /** The same request in the conversation where the owner made it. */
 export function MemoryInlineCard({
@@ -301,15 +310,21 @@ export function MemoryInlineCard({
   busy,
   decide,
 }: {
-  stored: StoredMemory;
+  stored: StoredMemory & { approved?: boolean };
   state: InlineMemoryState;
   busy: boolean;
   decide(decision: "approve" | "deny"): void;
 }) {
   const title = memoryTitle(stored);
-  const { label, icon: Icon } = INLINE[state];
+  // What is in the pod counts as remembered only with the owner's signature.
+  const kept = state === "remembered";
+  const ignored = kept && !stored.approved;
+  const { label, icon: Icon } = INLINE[ignored ? "ignored" : state];
   return (
-    <article className="agent-inline-proposal" data-state={state === "remembered" ? "sent" : state}>
+    <article
+      className="agent-inline-proposal"
+      data-state={ignored ? "denied" : kept ? "sent" : state}
+    >
       <header>
         <Brain size={18} aria-hidden="true" />
         <div>
@@ -339,9 +354,9 @@ export function MemoryInlineCard({
           <Icon size={14} aria-hidden="true" />
           {label}
         </p>
-        {state === "remembered" ? (
+        {kept ? (
           <Link className="agent-proposal-link" href="/agent/memory">
-            See what it remembers
+            {ignored ? "Open Memory" : "See what it remembers"}
           </Link>
         ) : (
           state === "pending" &&
@@ -363,15 +378,23 @@ export function MemoryInlineCard({
 /**
  * Approving a memory lets the agent keep it, and the permissions let it use one. Say so when the
  * second is missing, with the one step that changes it. Nothing is allowed until it is pressed.
+ * Only what the owner has approved counts: a file that something else put in the pod must not
+ * lead to wider permissions. The button names every kind of memory that it adds.
  */
-export function MemoryPermission({ memories }: { memories: readonly StoredMemory[] }) {
+export function MemoryPermission({
+  memories,
+}: {
+  memories: readonly (KeptMemory | MemoryRequest)[];
+}) {
   const { client, session } = useAgentWorkspace();
   const device = useApprovalDevice();
   const mandate = useAgentQuery(client.paths.mandates, (c) => loadVerifiedMandate(c, session));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [unfinished, setUnfinished] = useState<PendingRevocation>();
-  const shown = memories.filter((row) => row.memory);
+  const shown = memories.filter(
+    (row) => row.memory && ("state" in row ? row.state === "approved" : row.approved),
+  );
   const run = (work: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -405,22 +428,27 @@ export function MemoryPermission({ memories }: { memories: readonly StoredMemory
       </div>
     );
   if (!shown.length || mandate.status !== "ready") return null;
-  const use = memoryUse(mandate.data, shown);
-  if (use === "allowed") return null;
-  if (use === "no-permissions")
+  if (!mandate.data)
     return problem(
       "Your agent can keep this, but it can't use it yet, because you haven't given it any permissions.",
       <Button asChild>
         <Link href="/agent/permissions">Choose its permissions</Link>
       </Button>,
     );
+  const missing = missingMemoryScope(mandate.data, shown);
+  if (!missing.length) return null;
+  const kinds = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(
+    missing.map(memoryCategoryLabel),
+  );
   return problem(
-    "Your agent can keep this, but your permissions don't let it use what it remembers about you.",
+    `Your agent can keep what you approved under ${kinds}, but your permissions don't let it use that.`,
     <Button
       disabled={busy}
-      onClick={() => void device.requireKey(() => run(() => allowMemories(client, session, shown)))}
+      onClick={() =>
+        void device.requireKey(() => run(() => allowMemories(client, session, missing)))
+      }
     >
-      Let it use what it remembers
+      Also let it use {kinds}
     </Button>,
   );
 }

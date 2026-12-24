@@ -192,7 +192,8 @@ export function PermissionEditor({
       <fieldset>
         <legend>What it may use about you</legend>
         <p className="agent-muted">
-          Things you have saved that help it get replies right. Untick everything to turn this off.
+          What you have approved it to remember, by kind. It uses only the kinds ticked here, now
+          and for anything you approve later. Untick everything to turn this off.
         </p>
         {MEMORY_CATEGORIES.map((category) => (
           <label className="agent-check" key={category.id}>

@@ -11,6 +11,7 @@ import type { Tool } from "./tools.js";
 import {
   anthropicInputTokens,
   type Configuration,
+  needsRetention,
   record,
   type Usage,
   usageSchema,
@@ -210,7 +211,10 @@ export async function anthropicPropose(
         }
         if (event.type === "assistant") {
           unrecordedAssistant = true;
-          if (event.error) throw providerFailure(event.error);
+          if (event.error)
+            throw needsRetention(JSON.stringify(event.message))
+              ? new GatewayError([], "data-retention")
+              : providerFailure(event.error);
           const message = assistant.parse(event.message);
           const entry = entryFor(message.id, message.usage);
           unrecordedAssistant = false;

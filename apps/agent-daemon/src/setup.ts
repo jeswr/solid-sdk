@@ -28,6 +28,8 @@ import {
   type AgentHome,
   type AgentSettings,
   AwpError,
+  DAILY_LIMIT,
+  type DailyLimit,
   isLoopback,
   isTimeZone,
   MODEL_ACCOUNT,
@@ -36,6 +38,7 @@ import {
   type SettingsDraft,
   settingsSchema,
 } from "./settings.js";
+import { describeLimit } from "./usage.js";
 import type { PodWorkspace } from "./workspace.js";
 
 export interface SetupOptions {
@@ -111,7 +114,9 @@ async function signIn(
   const target = { ownerWebId: profile.webId, storageRoot };
   const issuers = profile.issuers.filter(safeServer);
   const saved = store.podClient();
-  if (saved?.webId === profile.webId && issuers.includes(saved.issuer)) {
+  // Saved by an earlier version in the spelling the profile used.
+  const savedIssuer = saved && URL.canParse(saved.issuer) && new URL(saved.issuer).href;
+  if (saved?.webId === profile.webId && savedIssuer && issuers.includes(savedIssuer)) {
     try {
       const link = await openPod(saved, target);
       prompts.print("Still signed in from last time.");
@@ -144,37 +149,69 @@ async function signIn(
       },
       { id: "paste", label: "Make it yourself on your account page and paste it here." },
     ])) === "password";
+  const old = saved?.webId === profile.webId && savedIssuer === issuer ? saved.clientId : undefined;
+  /** Sign in with the token, and save it only when that works. */
+  const accept = async (credentials: PodCredentials, pasted: boolean): Promise<PodLink> => {
+    const link = await openPod(credentials, target);
+    try {
+      // A server makes a token by password only for a WebID of that account. A pasted one could
+      // be anybody's who controls this pod, and would then act and be recorded as the owner.
+      if (
+        pasted &&
+        !link.ownerConfirmed &&
+        !(await prompts.confirm(
+          `Your server doesn't say whose token this is. Did you make it in your own account, for ${profile.webId}?`,
+          false,
+        ))
+      )
+        throw new AwpError(
+          `Nothing was saved. Delete that token, then make one in your own account for ${profile.webId}.`,
+        );
+      store.putPodClient({
+        version: 1,
+        provider: "solid",
+        webId: profile.webId,
+        ...credentials,
+        addedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      await link.close();
+      throw error;
+    }
+    return link;
+  };
   for (let attempt = 1; ; attempt++) {
     try {
-      let credentials: PodCredentials;
+      let link: PodLink | undefined;
+      let replaced = false;
       if (byPassword) {
         const email = await prompts.ask("Email:");
         const password = await prompts.secret("Password:");
-        const token = await createAccountToken(issuer, profile.webId, { email, password });
-        credentials = { issuer, clientId: token.id, clientSecret: token.secret };
+        ({ replaced } = await createAccountToken(
+          issuer,
+          profile.webId,
+          { email, password },
+          async ({ id, secret }) => {
+            link = await accept({ issuer, clientId: id, clientSecret: secret }, false);
+          },
+          old,
+        ));
       } else {
         if (attempt === 1)
           prompts.print(
             `Open ${page}, sign in, and create a token (credential token) for ${profile.webId}. It has an identifier and a secret.`,
           );
         const clientId = await prompts.ask("Token identifier:");
-        credentials = { issuer, clientId, clientSecret: await prompts.secret("Token secret:") };
-      }
-      const link = await openPod(credentials, target);
-      try {
-        store.putPodClient({
-          version: 1,
-          provider: "solid",
-          webId: profile.webId,
-          ...credentials,
-          addedAt: new Date().toISOString(),
-        });
-      } catch (error) {
-        await link.close();
-        throw error;
+        const clientSecret = await prompts.secret("Token secret:");
+        link = await accept({ issuer, clientId, clientSecret }, true);
+        replaced = old === clientId;
       }
       prompts.print("Signed in.");
-      return link;
+      if (old && !replaced)
+        prompts.print(
+          `The token your agent used before (${old}) may still work. If you don't use it for anything else, delete it at ${page}`,
+        );
+      return link as PodLink;
     } catch (error) {
       const known =
         error instanceof AwpError
@@ -208,7 +245,9 @@ async function chooseModel(
     if (provider === "anthropic") {
       name = await prompts.choose("Which model?", ANTHROPIC_MODELS);
       if (name === "claude-opus-5-6")
-        prompts.print("Anthropic keeps requests to this model for 30 days.");
+        prompts.print(
+          "Anthropic keeps requests to this model for 30 days. An account set to keep no data (zero data retention) can't use it: every question would be refused. If yours is, choose Claude Sonnet 5.6 instead.",
+        );
     } else {
       name = await prompts.ask("Which OpenAI model? Type its name as OpenAI shows it:");
       if (!settingsSchema.shape.model.safeParse({ provider, name }).success) {
@@ -244,6 +283,35 @@ async function chooseModel(
   }
 }
 
+/** Ask how much of the model a day may use. An answer that isn't a number in range is asked again. */
+async function chooseLimit(prompts: Prompter, current: DailyLimit): Promise<DailyLimit> {
+  prompts.print(
+    "Your agent stops using its AI model for the day when it reaches either limit. The cost is an estimate, and the last answer can go a little over.",
+  );
+  const { dollars, requests } = settingsSchema.shape.dailyLimit.unwrap().shape;
+  const number = async (question: string, before: number, range: typeof dollars, wrong: string) => {
+    for (;;) {
+      const answer = range.safeParse(Number((await prompts.ask(question, String(before))).trim()));
+      if (answer.success) return answer.data;
+      prompts.print(wrong);
+    }
+  };
+  return {
+    dollars: await number(
+      "How much may it spend a day, in US dollars?",
+      current.dollars,
+      dollars,
+      "Type an amount from 0.10 to 1000, for example 5",
+    ),
+    requests: await number(
+      "How many requests may it send to the model a day? One answer often takes 2 to 4.",
+      current.requests,
+      requests,
+      "Type a whole number from 1 to 100000, for example 300",
+    ),
+  };
+}
+
 class Descriptor extends TermWrapper {
   describes() {
     return SetFrom.subjectPredicate(
@@ -254,9 +322,18 @@ class Descriptor extends TermWrapper {
     );
   }
 }
-/** The identity an earlier agent introduced itself with in this pod, so permissions still fit. */
-async function agentIdentity(workspace: PodWorkspace): Promise<string> {
+/**
+ * The identity an earlier agent introduced itself with in this pod, so permissions still fit.
+ * Any app can write that file, so only the two names an agent of this suite has are accepted:
+ * never the owner's, nor another person's or document's.
+ */
+export async function agentIdentity(workspace: PodWorkspace): Promise<string> {
   const url = workspace.url("descriptors/agent.ttl");
+  const own = `${url}#agent`;
+  const expected = [own, `${workspace.url("card")}#agent`].filter(
+    (id) => id !== workspace.ownerWebId,
+  );
+  let described: string[] = [];
   try {
     const { dataset } = await workspace.storage.readRdf(url, { revalidate: true });
     const introduction = new Descriptor(
@@ -264,18 +341,17 @@ async function agentIdentity(workspace: PodWorkspace): Promise<string> {
       new Store([...dataset]),
       DataFactory,
     );
-    const [described, ...others] = introduction.describes();
-    if (
-      described &&
-      !others.length &&
-      settingsSchema.shape.agentWebId.safeParse(described).success &&
-      isWithinPodScope(workspace.root, described)
-    )
-      return described;
+    described = [...introduction.describes()];
   } catch {
-    // None yet.
+    // None yet, or nothing that can be read as one.
   }
-  return `${url}#agent`;
+  if (!described.length) return own;
+  const [identity, ...others] = described;
+  if (!identity || others.length || !expected.includes(identity))
+    throw new AwpError(
+      `Something in your pod says your agent is somebody else, so setup stopped. If you didn't write the file ${url} yourself, delete it and run awp setup again. Permissions you gave that agent will need to be given again.`,
+    );
+  return identity;
 }
 
 async function prepareGate(home: AgentHome, agentWebId: string, ownerWebId: string) {
@@ -332,12 +408,19 @@ export async function runSetup(o: SetupOptions): Promise<boolean> {
     const action = await prompts.choose("What would you like to do?", [
       { id: "check", label: "Check that everything works" },
       { id: "model", label: "Change the AI model or its key" },
+      { id: "limit", label: "Change how much of the AI model it may use a day" },
       { id: "signin", label: "Sign in to your pod again" },
     ]);
     if (action === "model") {
       const changed = { ...existing, model: await chooseModel(prompts, store, o.modelFetch) };
       await home.save(changed);
       return finish(o, changed);
+    }
+    if (action === "limit") {
+      const dailyLimit = await chooseLimit(prompts, existing.dailyLimit ?? DAILY_LIMIT);
+      await home.save({ ...existing, dailyLimit });
+      prompts.print(`Saved. Your agent may use ${describeLimit(dailyLimit)}.`);
+      return true;
     }
     if (action === "signin") {
       const profile = await readOwnerProfile(existing.ownerWebId);
@@ -430,6 +513,10 @@ export async function runSetup(o: SetupOptions): Promise<boolean> {
   const model =
     draft.model === undefined ? await chooseModel(prompts, store, o.modelFetch) : draft.model;
   await keep({ model });
+  if (model)
+    prompts.print(
+      `To protect you from an unexpected bill, your agent may use ${describeLimit(DAILY_LIMIT)}. Run awp setup again to change that.`,
+    );
   const settings: AgentSettings = {
     version: 1,
     ownerWebId: profile.webId,

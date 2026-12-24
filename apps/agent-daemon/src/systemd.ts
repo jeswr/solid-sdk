@@ -17,15 +17,23 @@ function quoted(value: string): string {
     .replaceAll("%", "%%")
     .replaceAll("$", "$$$$")}"`;
 }
+/**
+ * It is started again after a failure, more and more slowly up to every 15 minutes (systemd 254 or
+ * newer; older ones keep to 30 seconds), and at most 100 times a day.
+ */
 export function systemdUnit(command: readonly string[]): string {
   if (!isAbsolute(command[0] ?? "")) throw new Error("systemd requires an absolute command");
   return `[Unit]
 Description=Personal agent
+StartLimitIntervalSec=86400
+StartLimitBurst=100
 
 [Service]
 ExecStart=${command.map(quoted).join(" ")}
 Restart=always
 RestartSec=30
+RestartSteps=5
+RestartMaxDelaySec=900
 UMask=0077
 NoNewPrivileges=true
 

@@ -31,11 +31,19 @@ awp setup
 
 1. **Your pod.** Your WebID, or just your pod's address.
 2. **Signing in.** Either your account's email and password, used once to make a token and
-   never saved, or a token you make yourself on your server's account page.
+   never saved, or a token you make yourself on your server's account page. Signing in again
+   with your password replaces the old token. A token you pasted stays until you delete it.
 3. **You.** The name it should call you, and your time zone.
 4. **An AI model.** An Anthropic key (Claude Opus 5.6, or Claude Sonnet 5.6), an OpenAI key,
    or none for now. Your questions, and what the agent reads to answer them, go to that
-   provider, which charges your account.
+   provider, which charges your account. **Claude Opus 5.6 needs an Anthropic organisation that
+   keeps data for 30 days.** One set to zero data retention is refused with every question:
+   choose Claude Sonnet 5.6 there.
+
+Your agent stops using the model for the day after about $5.00 or 300 requests, whichever comes
+first, and says so in the conversation. Run `awp setup` again to change either limit. The cost is
+an estimate, the last answer can go a little over, and the tests that `awp setup` and `awp doctor`
+make aren't counted. For a firm limit, also set one in your provider's account.
 
 It then tests each part and says what to do about anything that fails. Start the agent and
 say hello in the Agent app:
@@ -47,11 +55,11 @@ awp run
 | Command | What it does |
 | --- | --- |
 | `awp doctor` | Checks every part again |
-| `awp status` | Says whether the agent is running |
+| `awp status` | Says whether the agent is running, and how much of the model it used today |
 | `awp halt` | Stops it at once, even if your pod can't be reached |
 | `awp resume` | Undoes `awp halt`, after you press Resume in the Agent app |
 | `awp unlock` | Tidies up after it was cut off, for example by a power cut |
-| `awp setup` | Changes the model or its key, or signs in again |
+| `awp setup` | Changes the model, its key or its daily limit, or signs in again |
 | `awp install-launchd` | Starts it when you log in, on a Mac |
 | `awp install-systemd` | Starts it when you log in, on Linux |
 
@@ -59,6 +67,9 @@ awp run
 you ask it to with `/remember` once you approve them. Without a model it still runs: it says it
 has no model yet, and stop, resume, approvals and `/remember` keep working. It can't send email
 or messages: no accounts are connected by default, so it is given no way to propose an action.
+On Linux it is started again after a failure, up to 100 times a day. After that it stays stopped
+until you run `systemctl --user reset-failed jeswr-agent.service` and start it again.
+
 `awp login` and the channel packages need a host of your own (see
 [Compose your own host](#compose-your-own-host)).
 
@@ -216,8 +227,14 @@ When no preload has configured a host, `run`, `once`, `halt`, `resume`, `status`
 - a `FileLedger` mirrored to the pod, owner memory with signed approvals, and the executor with no
   accounts or bindings;
 - the model gateway with fixed bounds for each answer: 9 model turns, 16,000 output tokens a turn,
-  two retries and three minutes. The model is told the time, the time zone, the owner's name and
-  where each app's data is, from the Type Index.
+  two retries and three minutes. The model is told the time, the time zone and the owner's name.
+  Where each app's data is comes from the Type Index, which any app can write, so only places that
+  exist are listed and they go in the untrusted data, never in the instructions;
+- a daily limit on the model (`src/usage.ts`), counted in `model-usage.json` in the agent's folder
+  and by day in the owner's time zone. Each run first counts 9 requests and one full answer, and
+  corrects that when it ends, so a crash can't make a run free. Input is counted at the full price
+  even when it was cached, and a model without a known price at the highest known one. If the file
+  can't be read or written, the model isn't used.
 
 The agent signs in as the owner, with the owner's full access to the storage, because that is
 what Community Solid Server tokens grant. The model's tools are read-only and stay inside the
@@ -225,7 +242,14 @@ storage root. A pass that fails because the pod is away is retried after 5, 15 a
 then every 5 minutes. After five failures in a row with the pod reachable the agent stops.
 
 A lease left by a crash is still never stolen: `awp unlock` removes it only when its process is
-gone and the operator says yes. `awp status --json` prints the machine-readable status.
+gone and the operator says yes. On Linux the lease also names the computer's current start
+(`boot_id`), so a restart is recognised without trusting the clock. Elsewhere, when a process with
+that number exists and only the clock says the lease is older than the last start, the agent says
+that it can't tell.
+
+Setup keeps an identity it finds in `agent/descriptors/agent.ttl` only if it is one of the two an
+agent of this suite has (`agent/descriptors/agent.ttl#agent` or `agent/card#agent`). Anything else,
+including the owner's own WebID, stops setup. `awp status --json` prints the machine-readable status.
 
 ### Compose your own host
 
@@ -785,8 +809,8 @@ in the record. Settlement looks for a denial again after recording the consumed
 approval, right before the stop fence and the memory write. A denial this process has
 seen is latched: the record is never promoted, and writing `denied` is retried first,
 even if that write failed and the denial has since disappeared. The latch lives in the
-process; across a restart only a durable `denied` record or a still-visible denial
-holds. The consumed-approval history is never truncated. An approval is consumed before memory is written, so it can never
+process; across a restart a durable `denied` record, a still-visible denial or the built-in
+host's list of refused memories (below) holds. The consumed-approval history is never truncated. An approval is consumed before memory is written, so it can never
 settle a second proposal. An interrupted promotion retries the approval it consumed
 while that approval is still verified; `approveRemember` is idempotent, so a target
 already created or promoted is completed (evidence written, pending copy removed)
@@ -809,12 +833,20 @@ Approve only when it shows everything the stored file says. `test/setup-css.test
 app's own code (`test/suite-app.ts`) against a real Community Solid Server and this daemon:
 approving, giving permission to use a memory, recalling it and forgetting it.
 
-Forget deletes, in this order: a leftover pending copy, the approvals in the pod that name it,
+Forget first signs a refusal of the memory's exact terms, because its approval would still be
+valid in anyone's copy of the files. Then it deletes, in this order: a leftover pending copy, the approvals in the pod that name it,
 the memory (only in the version the owner saw) and its approval evidence. Settlement keeps a
 fact only from the pending copy, under an approval it finds in the pod, so neither a later pass
-nor a restart brings a forgotten memory back. One window remains: a retry of an interrupted
-promotion that has already read the pending copy when the owner presses Forget can still write
-it. It then shows on the Memory page again and can be forgotten there.
+nor a restart brings a forgotten memory back. A retry of an interrupted promotion that has already
+read the pending copy when the owner presses Forget can still write it, but it isn't recalled.
+
+The built-in host keeps every verified refusal of a memory in `memory-approvals/refused.json`
+(`src/refused.ts`) and never drops one. It reads the pod's refusals before each settlement pass and
+each recall, and recalls nothing when the pod, the owner's keys or the file can't be read. So
+putting a forgotten memory back does nothing, even after its refusal is deleted from the pod.
+There are two limits. A refusal deleted before this computer saw it, for example while the agent
+was off, is not known here. And a new installation starts with an empty list, so it knows only the
+refusals that are still in the pod.
 
 #### The owner's `/remember` command
 

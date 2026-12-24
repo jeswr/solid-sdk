@@ -26,12 +26,14 @@ export interface ModelCall {
 }
 /**
  * Why a call failed, from the provider's status alone, so a host can tell the owner what to do.
- * `unavailable` covers everything without a more specific cause.
+ * `data-retention` is the one cause read from the provider's words: the account keeps no data, and
+ * the model needs it to. `unavailable` covers everything without a more specific cause.
  */
 export type GatewayFailure =
   | "key-refused"
   | "billing"
   | "model-not-found"
+  | "data-retention"
   | "rate-limited"
   | "unavailable";
 /** Errors carry counters too; provider messages, prompts and credentials never escape here. */
@@ -90,6 +92,11 @@ export interface ConversationInput {
     readonly text: string;
     readonly createdAt: string;
   }[];
+  /**
+   * Where the owner's apps keep things. Other apps can write the list this comes from, so it
+   * travels in the data block with the turns and never in the instructions.
+   */
+  readonly places?: readonly { readonly label: string; readonly url: string }[];
 }
 export interface Gateway {
   readonly reader: {

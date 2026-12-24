@@ -44,6 +44,8 @@ const MODEL_FIXES: Record<GatewayFailure, string> = {
   "key-refused": "The provider refused the key. Run awp setup and enter a new one.",
   billing: "The provider account is out of credit. Add credit, then run awp doctor again.",
   "model-not-found": "This key can't use that model. Run awp setup and choose another.",
+  "data-retention":
+    "Your Anthropic account is set to keep no data, and Claude Opus 5.6 only works for accounts that keep requests for 30 days. Run awp setup and choose Claude Sonnet 5.6, or ask whoever manages the account to turn on 30-day retention.",
   "rate-limited": "The provider is limiting requests. Wait a few minutes, then try again.",
   unavailable: "The provider didn't answer. Check your internet connection, then try again.",
 };

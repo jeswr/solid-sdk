@@ -25,11 +25,12 @@ class Subject extends TermWrapper {
 }
 const subject = (store: Store, id: string) =>
   new Subject(DataFactory.namedNode(id), store, DataFactory);
+/** Web addresses in their usual spelling, which is plain ASCII: they are shown at the terminal. */
 const web = (values: Iterable<string>) =>
-  [...values].filter((value) => {
-    if (!URL.canParse(value)) return false;
-    const { protocol, username, password, search } = new URL(value);
-    return /^https?:$/.test(protocol) && !username && !password && !search;
+  [...values].flatMap((value) => {
+    if (!URL.canParse(value)) return [];
+    const { href, protocol, username, password, search } = new URL(value);
+    return /^https?:$/.test(protocol) && !username && !password && !search ? [href] : [];
   });
 const only = (values: string[]) => (values.length === 1 ? values[0] : undefined);
 

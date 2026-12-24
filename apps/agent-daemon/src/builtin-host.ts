@@ -10,12 +10,12 @@ import type { GatewayOptions } from "@jeswr/agent-model-gateway";
 import { createStoragePodPort } from "@jeswr/solid-mcp";
 import * as fs from "fs/promises";
 import { fileURLToPath } from "url";
-import { conversationGateway, modelGateway } from "./builtin-gateway.js";
+import { conversationGateway, modelBudget, modelGateway } from "./builtin-gateway.js";
 import { type CliHost, createCliHost } from "./cli.js";
 import { composeDaemon } from "./daemon.js";
 import { createInboundGate } from "./gate.js";
 import { createInstructions } from "./instructions.js";
-import { createLocalState, createProcessLease, leaseState } from "./local.js";
+import { createLocalState, createProcessLease, leaseState, unsureLease } from "./local.js";
 import { createRuntimeMemory } from "./memory.js";
 import { createDaemonOutboxProjector, summarizeGateDecision } from "./outbound.js";
 import { createPodAuthority } from "./pod-authority.js";
@@ -28,10 +28,12 @@ import {
   savedPodCredentials,
   subscriptionBoundary,
 } from "./pod-link.js";
+import { createRefusedMemories } from "./refused.js";
 import { createRememberApprovals, type RememberApprovalStore } from "./remember.js";
 import { guardRememberQueue } from "./remember-command.js";
 import { type AgentHome, type AgentSettings, AwpError } from "./settings.js";
 import type { AuthenticatedComposition } from "./types.js";
+import { limitedGateway } from "./usage.js";
 import type { PodWorkspace } from "./workspace.js";
 
 /** Why the agent reads its own memory; the owner's permissions are checked against it. */
@@ -74,6 +76,7 @@ async function agentMemory(
 ) {
   const directory = home.path("memory-approvals");
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const refused = createRefusedMemories({ directory, current: authority.refusedMemories });
   // The queue needs the memory it promotes into, and the memory needs the queue.
   let queue: ReturnType<typeof createRememberApprovals> | undefined;
   const memory = createAgentMemory({
@@ -87,16 +90,26 @@ async function agentMemory(
       await queue.queueApproval(proposal);
     }),
     webIdKeyResolver: authority.webIdKeyResolver,
+    loadRefused: refused.load,
     shapes: await fs.readFile(SHAPES, "utf8"),
   });
   const approvals: RememberApprovalStore = authority.approvals;
-  queue = createRememberApprovals({
+  const settling = createRememberApprovals({
     directory,
     ownerWebId: settings.ownerWebId,
     approvals,
     memory,
   });
-  return { memory, queue };
+  queue = settling;
+  const remember: Pick<typeof settling, "settle"> = {
+    async settle(options) {
+      // Every pass, so that a refusal deleted from the pod soon afterwards has been seen. A pass
+      // that can't read them settles nothing.
+      await refused.load();
+      return settling.settle(options);
+    },
+  };
+  return { memory, remember };
 }
 
 function auditLedger(home: AgentHome): FileLedger {
@@ -144,7 +157,7 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
       },
     });
     const gate = createInboundGate({ directory: home.path("gate") });
-    const { memory, queue } = await agentMemory(home, workspace, authority, settings);
+    const { memory, remember } = await agentMemory(home, workspace, authority, settings);
     const refuseSend = async () => {
       throw new Error("No account is connected");
     };
@@ -201,7 +214,12 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
       checkpoints: local.checkpoints,
       proposalResults: local.proposalResults,
       gateway: conversationGateway(
-        settings.model ? modelGateway(store, settings.model, o.modelFetch) : undefined,
+        settings.model
+          ? limitedGateway(
+              modelGateway(store, settings.model, o.modelFetch),
+              modelBudget(home, settings, settings.model),
+            )
+          : undefined,
         createInstructions(workspace, settings),
       ),
       proposerContext: {
@@ -219,7 +237,7 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
         ),
       },
       memory: createRuntimeMemory({ facts: gate.facts, owner: memory, purpose: RECALL_PURPOSE }),
-      remember: queue,
+      remember,
       conversationMemory: memory,
       isFlagged: async () => false,
       audit: {
@@ -239,6 +257,7 @@ export function createBuiltinHost(o: BuiltinHostOptions): CliHost {
       throw new AwpError(
         "Your agent was cut off last time and didn't shut down properly. Run awp unlock, then start it again.",
       );
+    if (lease === "unknown") throw new AwpError(unsureLease(home.path("daemon.lock")));
     if (lease !== "none") throw new AwpError("Your agent is already running on this computer.");
   };
   async function compose(connectors: boolean): Promise<AuthenticatedComposition> {
