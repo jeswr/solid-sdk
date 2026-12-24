@@ -237,6 +237,34 @@ describe("one person across the pod's apps", () => {
     vi.restoreAllMocks();
   });
 
+  it("reads and quotes no chat in a build without Chat", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+    try {
+      const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
+      const fetch = vi.fn(pod.fetch);
+      const found = await recentActivity(
+        {
+          mode: "demo",
+          webId: DEMO_WEBID,
+          displayName: "Alice",
+          storageUrl: DEMO_ROOT,
+          fetch,
+          subscribe: pod.subscribe,
+          reset: async () => {},
+        },
+        {
+          emails: ["carol.wilder@example.org"],
+          webId: "https://carol.demo.pod/profile/card#me",
+        },
+      );
+      expect(found.emails.length).toBeGreaterThan(0);
+      expect(found).not.toHaveProperty("chat");
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("/chat/"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("stays quiet when Mail and Chat fail, and tries again next time", async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 500 }));
     const session = {

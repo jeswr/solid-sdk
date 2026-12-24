@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { AppSlug } from "@jeswr/suite-ui";
+import { hasApp } from "../lib/left-out-apps";
 
 // The UI registry is a React client module. Keep this server-safe projection in sync
 // through feedback-guide.test.ts until suite-ui exposes a shared data-only registry.
-export const feedbackApps: readonly { slug: AppSlug; name: string }[] = [
+const everyApp: readonly { slug: AppSlug; name: string }[] = [
   { slug: "home", name: "Home" },
   { slug: "drive", name: "Drive" },
   { slug: "docs", name: "Docs" },
@@ -35,3 +36,6 @@ export const feedbackApps: readonly { slug: AppSlug; name: string }[] = [
   { slug: "ask", name: "Ask" },
   { slug: "agent", name: "Agent" },
 ];
+
+/** The apps this build has, so nobody is asked about one they can't open. */
+export const feedbackApps = everyApp.filter(({ slug }) => hasApp(slug));
