@@ -44,6 +44,7 @@ import { shortWebId } from "@/lib/profile/display-name";
 import { useDateFormat } from "@/lib/use-date-format";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
+import { useBackLayer } from "../lib/back-layer";
 import {
   generalAccessOptions,
   grantExpires,
@@ -190,6 +191,7 @@ export function ShareDialog(props: ShareDialogProps) {
     if (!next && guard.busy()) return;
     props.onOpenChange(next);
   };
+  useBackLayer(mobile && props.open, () => onOpenChange(false));
   useEffect(() => {
     const query = matchMedia("(max-width: 767px)");
     const update = () => setMobile(query.matches);
@@ -725,6 +727,12 @@ function SharingContent({
             });
         },
         () => added.length > 0,
+        undefined,
+        () => {
+          // On to the new person: back in the box, its list would open over the result.
+          const last = added.at(-1);
+          if (refocus.current && last) refocus.current.row = last;
+        },
       );
     }
   }
