@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Finds the time that a question is about and takes its words out of the question. */
+
 import {
   addDays,
   addMonths,
@@ -16,6 +17,7 @@ import {
   WEEKDAYS,
   weekday,
 } from "./calendar.js";
+import type { PodItem } from "./items.js";
 
 export interface Period {
   /** Inclusive ISO days. A missing side is open. */
@@ -26,6 +28,8 @@ export interface Period {
   toTime?: string;
   /** The days are the coming ones of this name: "on Thursday". */
   weekday?: boolean;
+  /** What the time is counted from, which is not itself part of the answer. */
+  leaving?: PodItem;
   /** With its preposition: "today, Wednesday 23 December", "in December", "since 1 December". */
   label: string;
 }
@@ -391,7 +395,9 @@ function readings(hour = "12", minute = "0", half?: string): number[] {
   if (Number(hour) > 24 || Number(minute) > 59) return [];
   if (half === "am" || half === "pm") return [minutesOf(hour, minute, half)];
   const written = minutesOf(hour, minute);
-  return half || Number(hour) > 12 || hour.startsWith("0") ? [written] : [written, written + 12 * 60];
+  return half || Number(hour) > 12 || hour.startsWith("0")
+    ? [written]
+    : [written, written + 12 * 60];
 }
 /** Nobody asks about four in the morning without saying so. */
 const likely = (hour: string) => (Number(hour) > 0 && Number(hour) < 7 ? "pm" : undefined);
@@ -421,8 +427,13 @@ function clockIn(text: string, sure: boolean): Clock | undefined {
   const match = CLOCK.exec(text);
   if (match) {
     const [all, word = "at", twelve, past, half, hour, minute, noon] = match;
-    const at = noon ? 12 * 60 : half ? minutesOf(twelve as string, past, half) : minutesOf(hour as string, minute);
-    if (at >= 24 * 60 || Number(past ?? minute ?? 0) > 59 || Number(twelve ?? 0) > 12) return undefined;
+    const at = noon
+      ? 12 * 60
+      : half
+        ? minutesOf(twelve as string, past, half)
+        : minutesOf(hour as string, minute);
+    if (at >= 24 * 60 || Number(past ?? minute ?? 0) > 59 || Number(twelve ?? 0) > 12)
+      return undefined;
     return { start: match.index, length: all.length, word, at };
   }
   const bare = sure ? HOUR.exec(text) : null;
@@ -457,7 +468,10 @@ function atTime(text: string, today: string, found: PeriodReading): PeriodReadin
             : clock(at),
       label: `${label}, ${early || late ? word : "at"} ${said}`,
     },
-    rest: found.rest.replace(text.slice(start, start + length), " ").replace(/\s+/gu, " ").trim(),
+    rest: found.rest
+      .replace(text.slice(start, start + length), " ")
+      .replace(/\s+/gu, " ")
+      .trim(),
     taken: [...found.taken, [start, start + length]],
   };
 }

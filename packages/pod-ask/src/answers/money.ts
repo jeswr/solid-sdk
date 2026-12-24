@@ -156,8 +156,10 @@ export const spending: Answerer = (context) => {
   const bills = corpus.entries.some(({ item }) =>
     [item.group, fact(item, "part of")?.value].some((name) => /^bills$/iu.test(name ?? "")),
   );
+  const leaving = new Set(without === undefined ? [] : stemmed("apart leaving ignoring counting"));
   const terms = reading.subject.filter(
     (term) =>
+      !leaving.has(term) &&
       (!MONEY_WORDS.has(term) || (bills && term === "bill")) &&
       !(income && ["salary", "wage"].includes(term)),
   );
@@ -425,7 +427,8 @@ export const payer: Answerer = ({ corpus, reading }) => {
         const [thing = "", ...cells] = row.split(", ");
         const name = new Set(stems(thing));
         return (
-          terms.every((term) => name.has(term)) && cells.some((cell) => /^(?:who )?paid\b[^:]*: \D/iu.test(cell))
+          terms.every((term) => name.has(term)) &&
+          cells.some((cell) => /^(?:who )?paid\b[^:]*: \D/iu.test(cell))
         );
       });
       return line ? [{ entry, line }] : [];

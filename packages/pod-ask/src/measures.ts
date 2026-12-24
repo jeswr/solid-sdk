@@ -38,6 +38,7 @@ const CURRENCIES: Record<string, string> = {
   "€": "EUR",
   eur: "EUR",
   euros: "EUR",
+  // biome-ignore lint/style/useNamingConvention: the sign as it is typed
   $: "USD",
   usd: "USD",
   dollars: "USD",

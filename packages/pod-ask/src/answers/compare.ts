@@ -44,7 +44,9 @@ export function comparison(question: string): Comparison | undefined {
   const [, things, others = ""] = /^ ((?:[\w-]+ ){0,2}?[\w-]+s)\b(.*)$/iu.exec(rest) ?? [];
   if (bound && amount === 1 && !things) {
     const [, thing, more = ""] = /^ ([a-z]+)\b(.*)$/iu.exec(rest) ?? [];
-    return thing ? { ...base, question: `How many ${thing}s ${verb} ${subject}${more}` } : undefined;
+    return thing
+      ? { ...base, question: `How many ${thing}s ${verb} ${subject}${more}` }
+      : undefined;
   }
   return bound && things
     ? { ...base, question: `How many ${things} ${verb} ${subject}${others}` }

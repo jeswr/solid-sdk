@@ -53,7 +53,10 @@ const WRITTEN = ["note", "document", "sheet", "slides", "recipe"];
 export const guide: Answerer = ({ corpus, reading }) => {
   const { full, subject, mentions, period, tokens } = reading;
   const how = /^how (?:do|can|should|would) (?:i|we|you) ([a-z]+)\b/u.exec(full);
-  const which = /^(?:what|which) (?:\w+ ){1,3}(?:do|did|was|were|have|had|can|could|should|am|are) (?:i|we)\b/u.test(full);
+  const which =
+    /^(?:what|which) (?:\w+ ){1,3}(?:do|did|was|were|have|had|can|could|should|am|are) (?:i|we)\b/u.test(
+      full,
+    );
   // "Which notes do I have" asks for a list, and the way to a place is in no text called after it.
   if (period || !(how || (which && !reading.kind)) || how?.[1] === "get") return undefined;
   const verb = stem(how?.[1] ?? "");
@@ -63,7 +66,8 @@ export const guide: Answerer = ({ corpus, reading }) => {
   if (!things.length) return undefined;
   const asked = new Set(tokens.map(({ word }) => stem(word)));
   // How much of the title is in the question: "Books to look for", before "Things to book".
-  const share = ({ title }: Entry) => [...title].filter((term) => asked.has(term)).length / title.size;
+  const share = ({ title }: Entry) =>
+    [...title].filter((term) => asked.has(term)).length / title.size;
   const [first, ...others] = corpus.entries
     .filter(
       ({ item, title, side, body }) =>

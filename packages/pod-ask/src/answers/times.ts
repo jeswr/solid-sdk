@@ -377,9 +377,7 @@ export const edge: Answerer = (context) => {
   return result(
     "fact",
     `Your ${last ? "last" : "first"} ${noun}${about(reading, terms)} ${period.label}${period.label.includes(",") ? "," : ""} ${over ? "was" : "is"} ${quote(titleOf(first.entry.item))} ${
-      period.from === period.to
-        ? `at ${first.span.start.time}`
-        : whenOf(first.span, corpus)
+      period.from === period.to ? `at ${first.span.start.time}` : whenOf(first.span, corpus)
     }${placeOf(first.entry.item)}.`,
     [first.entry],
     `${last ? "Last" : "First"} ${noun}${during(period)}`,
@@ -987,7 +985,7 @@ export const agenda: Answerer = (context) => {
   const hits = having(corpus, terms, meetings ? ["event"] : ["event", "booking", "trip"])
     .flatMap(({ entry }) =>
       entry.spans
-        .filter((span) => overlaps(span, period))
+        .filter((span) => overlaps(span, period) && entry.item !== period.leaving)
         .map((span) => ({ entry, span, score: 1 })),
     )
     .sort(
@@ -1080,9 +1078,7 @@ export const agenda: Answerer = (context) => {
 };
 
 /** The period up to, during or after something in the calendar: "before the launch". */
-export function around(
-  context: Question,
-): (Period & { entry: Entry; word: string }) | undefined {
+export function around(context: Question): (Period & { entry: Entry; word: string }) | undefined {
   const { corpus, reading } = context;
   const match =
     /\b(before|after|since|until|till|by|during|while (?:i am|we are) (?:in|at))\b (?:the |my |our |we (?:go to|fly to|leave for) )?(.+)$/u.exec(
@@ -1149,9 +1145,14 @@ function besides({ corpus }: Question, period: Period, terms: readonly string[],
     to,
     entry,
     word,
+    leaving: entry.item,
     ...(word === "after"
       ? { fromTime: over, toTime: "23:59", label: `${label}, after ${name} (${start})` }
-      : { fromTime: "00:00", toTime: minutesOn(start, -1), label: `${label}, before ${name} (${start})` }),
+      : {
+          fromTime: "00:00",
+          toTime: minutesOn(start, -1),
+          label: `${label}, before ${name} (${start})`,
+        }),
   };
 }
 const minutesOn = (time: string, minutes: number) => {

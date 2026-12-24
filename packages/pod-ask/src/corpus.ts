@@ -357,13 +357,20 @@ export class Corpus {
 const sentences = new Intl.Segmenter("en-GB", { granularity: "sentence" });
 /** Lines of a text, with long ones cut into sentences. */
 export function passages(text: string): string[] {
-  return text
-    .slice(0, MAX_TEXT)
-    .split(/\n+/u)
-    .flatMap((line) =>
-      line.length > 220 ? [...sentences.segment(line)].map(({ segment }) => segment) : [line],
-    )
-    // Bold text in a document is written with stars around it.
-    .map((line) => line.replace(/\*\*(\S[^*]*)\*\*/gu, "$1").replace(/\s+/gu, " ").trim())
-    .filter((line) => /[\p{L}\p{N}]/u.test(line));
+  return (
+    text
+      .slice(0, MAX_TEXT)
+      .split(/\n+/u)
+      .flatMap((line) =>
+        line.length > 220 ? [...sentences.segment(line)].map(({ segment }) => segment) : [line],
+      )
+      // Bold text in a document is written with stars around it.
+      .map((line) =>
+        line
+          .replace(/\*\*(\S[^*]*)\*\*/gu, "$1")
+          .replace(/\s+/gu, " ")
+          .trim(),
+      )
+      .filter((line) => /[\p{L}\p{N}]/u.test(line))
+  );
 }

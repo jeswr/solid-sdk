@@ -114,7 +114,8 @@ export const messages: Answerer = (context) => {
       const { item, date } = entry;
       // What was never sent is not one of anybody's emails.
       if (isDraft(entry) !== drafts) return false;
-      if (drafts) return !mentions.length || (item.people ?? []).some((name) => isOne(name, mentions));
+      if (drafts)
+        return !mentions.length || (item.people ?? []).some((name) => isOne(name, mentions));
       if (
         !kinds.includes(item.kind) ||
         (unread && item.kind !== "email") ||
@@ -162,9 +163,13 @@ export const messages: Answerer = (context) => {
       ? ` to ${join(mentions.map(nameOf))}`
       : ""
     : mutual
-    ? person && ` between you and ${person}`
-    : `${mine ? " from you" : by ? ` from ${by}` : incoming ? " to you" : ""}${to ? ` to ${to}` : ""}`;
-  const noun = drafts ? "draft" : unread || (kinds.length === 1 && kinds[0] === "email") ? "email" : "message";
+      ? person && ` between you and ${person}`
+      : `${mine ? " from you" : by ? ` from ${by}` : incoming ? " to you" : ""}${to ? ` to ${to}` : ""}`;
+  const noun = drafts
+    ? "draft"
+    : unread || (kinds.length === 1 && kinds[0] === "email")
+      ? "email"
+      : "message";
   const subject = about(reading, terms);
   const when = during(period).replace(/^, /u, " ");
   const understood = `${capital(unread ? `unread ${noun}s` : `${noun}s`)}${party}${subject}${during(period)}`;
@@ -250,22 +255,25 @@ export const messages: Answerer = (context) => {
       .map((entry) => summary(entry, corpus, !by || senders.length > 1 || mine || mutual));
     const lead =
       unread || drafts
-      ? "You have"
-      : mutual && person
-        ? `You and ${person} have`
-        : mine
-          ? "You sent"
-          : by
-            ? `${by} sent${to ? "" : " you"}`
-            : incoming
-              ? "You received"
-              : "Your pod has";
-    return measured(result(
-      counting ? "total" : "list",
-      `${lead} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${unread && by ? ` from ${by}` : ""}${drafts ? party : to && !mutual ? ` to ${to}` : ""}${subject}${when}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
-      all,
-      understood,
-    ), { amount: all.length, exact: true });
+        ? "You have"
+        : mutual && person
+          ? `You and ${person} have`
+          : mine
+            ? "You sent"
+            : by
+              ? `${by} sent${to ? "" : " you"}`
+              : incoming
+                ? "You received"
+                : "Your pod has";
+    return measured(
+      result(
+        counting ? "total" : "list",
+        `${lead} ${amountOf(all.length, unread ? `unread ${noun}` : noun)}${unread && by ? ` from ${by}` : ""}${drafts ? party : to && !mutual ? ` to ${to}` : ""}${subject}${when}. ${all.length > 3 ? "The latest are" : all.length === 1 ? "It is" : "They are"} ${names.length > 1 ? `${names.slice(0, -1).join("; ")}; and ${names.at(-1)}` : names[0]}.`,
+        all,
+        understood,
+      ),
+      { amount: all.length, exact: true },
+    );
   }
   // The latest of each person who was asked about, or the latest two of the only one.
   const each = senders.flatMap(

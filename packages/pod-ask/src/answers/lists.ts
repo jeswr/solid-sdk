@@ -49,7 +49,7 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   if (!TASK_TALK.test(full) || (reading.kind && reading.kind.one !== "task")) return undefined;
   if (/\bwhen\b|\bwhere\b|\bwhat time\b|\bhow long\b/u.test(full)) return undefined;
   const drop = stemmed(
-    "task todo overdue due chore complet finish outstand open priority high urgent important low medium assign unfinish incomplet deadlin late list supposed job date tick clos",
+    "task todo overdue due chore complet finish outstand open priority high urgent important low medium assign unfinish incomplet deadlin late list supposed job date tick clos mention",
   );
   const { now, today } = corpus.calendar;
   const notLate = claims.says(/\bnot (?:yet )?(?:overdue|late|past due)\b/gu);
@@ -100,9 +100,11 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   if (forThem) claims.terms(mentions.flatMap(({ stems }) => stems));
   const related = having(corpus, subject, ["task"]).map(({ entry }) => entry);
   // Tasks of that name or project come before those that only have the words in their notes.
-  const filed = /\bmention/u.test(full)
+  const filed = claims.says(/\bmentions?\b/gu)
     ? []
-    : related.filter(({ title, side }) => subject.every((term) => title.has(term) || side.has(term)));
+    : related.filter(({ title, side }) =>
+        subject.every((term) => title.has(term) || side.has(term)),
+      );
   const found = (filed.length ? filed : related)
     .filter((entry) => !!entry.item.done === done)
     .filter((entry) => !forThem || isTheirs(entry) !== notTheirs)
@@ -389,9 +391,7 @@ export const list: Answerer = ({ corpus, reading, claims }) => {
       const spans = time && period ? held(entry) : [occurrence(entry, corpus, past)];
       return spans.map((span) => ({ entry, ...(span ? { span } : {}) }));
     })
-    .sort((a, b) =>
-      time && period ? (a.span as Span).start.at - (b.span as Span).start.at : 0,
-    );
+    .sort((a, b) => (time && period ? (a.span as Span).start.at - (b.span as Span).start.at : 0));
   const parts = times.map(({ entry, span }) => {
     if (span && time)
       return briefly(entry, span, period?.from !== undefined && period.from === period.to, today);
