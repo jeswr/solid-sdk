@@ -200,7 +200,11 @@ export class DocsStore {
     instanceId ??= crypto.randomUUID();
     new DocumentDoc(`${stored.url}#it`, dataset, DataFactory).instanceId = instanceId;
     try {
-      const written = await writeRdf(stored.url, dataset, { etag, fetchImpl: this.fetchImpl });
+      const written = await writeRdf(stored.url, dataset, {
+        etag,
+        readBack: true,
+        fetchImpl: this.fetchImpl,
+      });
       return { ...stored, etag: written.etag, data: { ...stored.data, instanceId } };
     } catch (error) {
       if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
@@ -329,6 +333,7 @@ export class DocsStore {
         });
         const { etag } = await writeRdf(url, dataset, {
           createOnly: true,
+          readBack: true,
           fetchImpl: this.fetchImpl,
           prefixes: PREFIXES,
         });
