@@ -9,6 +9,7 @@ import {
   navigate,
   noSidewaysScroll,
   openNote,
+  searchBox,
   test,
 } from "../fixtures/notes";
 
@@ -150,6 +151,25 @@ test("finds words inside a long note, also among ticked items, and Escape keeps 
   await dialog.getByRole("button", { name: "More note actions", exact: true }).click();
   await page.getByRole("button", { name: "Find in note", exact: true }).click();
   await expect(find.getByRole("textbox").first()).toBeFocused();
+});
+
+test("a search result shows the words it found, also when they are far down a long note", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await capture(
+    page,
+    "House",
+    [...Array.from({ length: 30 }, (_, n) => `Row ${n + 1}`), "Ring the plumber on Monday"].join(
+      "\n",
+    ),
+  );
+  const search = await searchBox(page);
+  await search.fill("plumb");
+  await search.press("Enter");
+  await expect(card(page, "House").locator("mark")).toHaveText(["plumber"]);
+  await expect(card(page, "House")).toContainText("Ring the plumber on Monday");
+  await audit(page, "search-result");
 });
 
 test("finding shows a ticked item that was folded away", async ({ page }) => {

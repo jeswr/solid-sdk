@@ -37,13 +37,13 @@ test("ticked items move out of the way, and the list can be used again", async (
   await shoppingList(page);
   const dialog = await openNote(page, "Shopping");
   const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
-  const bread = body.getByText("Bread", { exact: true });
+  const bread = body.getByRole("paragraph").filter({ hasText: "Bread" });
   await dialog.getByRole("checkbox", { name: "Bread", exact: true }).check();
   // A tick used to put the caret in the text, which opens a phone's keyboard over the list.
   await expect(body).not.toBeFocused();
   await expect(bread).toBeVisible();
   await expect(bread).toBeHidden({ timeout: 6000 });
-  await body.getByText("Tea", { exact: true }).click();
+  await body.getByRole("paragraph").filter({ hasText: "Tea" }).click();
   await body.press("End");
   for (const item of ["Eggs", "Flour"]) {
     await body.press("Enter");

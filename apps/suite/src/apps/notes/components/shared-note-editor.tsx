@@ -107,7 +107,9 @@ export function SharedNoteEditor({
         spellcheck: "true",
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor, transaction }) => {
+      // An empty line the editor added under a closing list by itself is nobody's change.
+      if (!transaction.docChanged) return;
       typed.current = editor.getHTML();
       handler.current({ body: typed.current });
     },

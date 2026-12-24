@@ -46,6 +46,10 @@ export function isClose(typed: string, word: string): boolean {
   );
 }
 
+/** Whether a word of a note answers a word looked for: by its start, or for longer ones anywhere. */
+export const fits = (term: string, word: string) =>
+  word.length < PART ? term.startsWith(word) : term.includes(word);
+
 function sequence(field: readonly string[], query: readonly string[], prefix: boolean): boolean {
   return field.some((_, start) =>
     query.every((term, index) => {
@@ -87,9 +91,9 @@ export function rankNotes<T extends SearchableNote>(
   const words = terms(query);
   if (words.length === 0) return [];
   const hits: NoteSearchHit<T>[] = [];
-  const every = (fields: readonly string[], fits: (term: string, word: string) => boolean) => {
+  const every = (fields: readonly string[], answers: (term: string, word: string) => boolean) => {
     const known = fields.map(distinct);
-    return words.every((word) => known.some((list) => list.some((term) => fits(term, word))));
+    return words.every((word) => known.some((list) => list.some((term) => answers(term, word))));
   };
   for (const note of notes) {
     const texts = [note.title, note.body, ...note.labels];
@@ -105,11 +109,7 @@ export function rankNotes<T extends SearchableNote>(
       hits.push({ note, match: "prefix", score: 4 });
     } else if (every(texts, (term, word) => term.startsWith(word))) {
       hits.push({ note, match: "token", score: 3 });
-    } else if (
-      every(texts, (term, word) =>
-        word.length < PART ? term.startsWith(word) : term.includes(word),
-      )
-    ) {
+    } else if (every(texts, fits)) {
       hits.push({ note, match: "part", score: 2 });
     }
   }

@@ -175,7 +175,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           spellcheck: "true",
         },
       },
-      onUpdate: ({ editor }) => {
+      onUpdate: ({ editor, transaction }) => {
+        // The editor adds an empty line under a closing list at the first click or search in it.
+        // Nobody wrote that, so it saves nothing.
+        if (!transaction.docChanged) return;
         if (actionPending.current || readOnly) return;
         typed.current = editor.getHTML();
         handler.current({ body: typed.current });

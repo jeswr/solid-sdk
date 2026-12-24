@@ -1004,6 +1004,14 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-selection-heading {
     margin-bottom: 12px;
   }
+  .notes-page-heading {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .notes-page-heading p {
+    order: 1;
+    flex-basis: 100%;
+  }
   /* In reach of the thumb, where the button for a new note was. */
   .notes-selection-heading > h1 + * {
     position: fixed;
@@ -1306,17 +1314,35 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-editor .tiptap[data-ticked="folded"] li[data-folded] {
   display: none;
 }
+.notes-card mark {
+  border-radius: 2px;
+  background: var(--primary-soft);
+  color: var(--foreground);
+  /* A coloured card can be close to the tint. */
+  box-shadow: inset 0 -2px var(--primary);
+}
 .notes-find .docs-find-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  padding: 6px 0;
+  position: relative;
+  /* The close button's column, so that it stays in the corner however the rest wraps. */
+  padding: 6px 48px 6px 0;
   font-size: 13px;
 }
 .notes-find .docs-find-bar input[data-slot] {
-  width: 160px;
+  flex: 0 1 180px;
+  min-width: 96px;
   color: inherit;
+}
+.notes-find .docs-find-bar > button:last-child {
+  position: absolute;
+  top: 6px;
+  right: 0;
+}
+.notes-find .docs-find-note {
+  flex-basis: 100%;
 }
 .notes-find .docs-find-count {
   min-width: 56px;

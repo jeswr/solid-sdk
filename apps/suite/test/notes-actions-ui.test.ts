@@ -369,6 +369,16 @@ it.each([
   expect(mocks.context.move).not.toHaveBeenCalled();
 });
 
+it("saves nothing when somebody only clicks in a note that ends with a list", async () => {
+  // The editor's own empty line under the list used to be saved, and the note became the newest.
+  const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };
+  await mount(h(NoteDialog, { note: { ...note(), body: "<ul><li><p>Milk</p></li></ul>" } }));
+  await act(async () => void mocks.editor?.commands.setTextSelection(3));
+  expect(mocks.editor?.getHTML()).toContain("</ul><p></p>");
+  await click(button("Close"));
+  expect(store.save).not.toHaveBeenCalled();
+});
+
 it("closes without waiting for the save, and never holds a person in a note that can't be saved", async () => {
   const saving = deferred<StoredNote>();
   const store = mocks.context.store as { save: ReturnType<typeof vi.fn> };

@@ -118,6 +118,11 @@ export function NotesGrid({
   const similar =
     searching && !!search.q && !loading && !exact.pinned.length && !exact.others.length;
   const selected = similar ? select(true) : exact;
+  const wanted = searching ? search.q : "";
+  const sought = useMemo(
+    () => (wanted ? { query: wanted, close: similar } : undefined),
+    [wanted, similar],
+  );
   const sections = selected.sections ?? [
     { title: "Pinned", notes: selected.pinned },
     { title: selected.pinned.length ? "Others" : "Notes", notes: selected.others },
@@ -400,6 +405,7 @@ export function NotesGrid({
                     key={note.url}
                     note={note}
                     now={nowDate}
+                    sought={sought}
                     reorder={
                       canReorder
                         ? {

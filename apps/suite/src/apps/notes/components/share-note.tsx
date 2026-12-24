@@ -56,14 +56,11 @@ export function ShareNote({
             </p>
           )}
           <p>
-            A picture added after you share isn't shared by itself: open Share again and choose
-            Share pictures.
+            A picture you add later isn't shared until you choose Share pictures here. Everyone with
+            access sees the labels, reminder and earlier versions, including words deleted since.
+            Pin and colour stay yours.
           </p>
-          <p>
-            Everyone with access also sees the note's labels, its reminder and its earlier versions,
-            with words that were deleted since. Pin and colour stay yours. People who can edit may
-            tick items and write at the same time as you, and what both of you did is kept.
-          </p>
+          <p>People who can edit may tick and write while you do: both changes are kept.</p>
         </>
       }
       {...(adapter.images.length

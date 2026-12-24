@@ -125,7 +125,7 @@ it("uses the shell dialog with a memory adapter, WebID grants and an explicit im
   const close = vi.fn();
   await mount(h(ShareNote, { note, session, adapter, onClose: close }));
   await loaded();
-  expect(document.body.textContent).toContain("its earlier versions, with words that were deleted");
+  expect(document.body.textContent).toContain("earlier versions, including words deleted since");
   expect(document.body.textContent).not.toContain("shared along with it");
   const input = document.querySelector<HTMLInputElement>(
     'input[role="combobox"]',
@@ -218,7 +218,7 @@ it("lists only the owner's Notes images and shares them only after the owner's e
   await loaded();
   expect(document.body.textContent).toContain("The picture in this note is shared along with it");
   expect(document.body.textContent).toContain("1 picture belongs to a document in Docs and isn't");
-  expect(document.body.textContent).toContain("A picture added after you share isn't shared");
+  expect(document.body.textContent).toContain("A picture you add later isn't shared");
   expect(change).not.toHaveBeenCalled();
   await click(button("Share pictures"));
   await vi.waitFor(async () =>
