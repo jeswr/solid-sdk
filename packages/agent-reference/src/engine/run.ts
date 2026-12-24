@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
@@ -457,6 +458,16 @@ export function afterRefusalProblem(
       return `CF-8: store at event ${event.seq} holds content refused at event ${decision.seq}`;
   }
   return undefined;
+}
+
+/** The runtime options of an agent that opts in to a record policy. */
+function recordPolicyOptions(policy: Scenario["parties"][number]["recordPolicy"]) {
+  if (!policy) return {};
+  const { period, timeForClaims, segmentEntries } = policy;
+  return {
+    recordPolicy: { period, ...(timeForClaims === undefined ? {} : { timeForClaims }) },
+    ...(segmentEntries === undefined ? {} : { segmentMaxEntries: segmentEntries }),
+  };
 }
 
 function evidenceIds(packet: TraceEvent["packet"]): string[] {
@@ -3290,6 +3301,7 @@ async function runPath(
         )
           ? { sourceKey: cast.get(agent.id).ownerKey }
           : {}),
+        ...recordPolicyOptions(agent.recordPolicy),
         core: {
           id: "urn:agent-reference:scripted-core",
           version: digestOf(scenario),
@@ -4860,6 +4872,12 @@ async function runPath(
         break;
       case "duties":
         result = runtime.notificationDuties();
+        break;
+      case "agreement-ended":
+        await runtime.recordAgreementEnded(template<string>(step.agreement), step.condition);
+        break;
+      case "remove-expired":
+        result = await runtime.removeExpiredRecord();
         break;
       case "advance":
         clock += step.milliseconds;

@@ -1,6 +1,7 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Claude Opus 5.5 (mortgage list for brief 60-38)
+# AUTHORED-BY Claude Opus 5.6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 # Source of data/use-cases.json. Pass --data-only to skip regenerating the catalogue spec.
 # Each use case is written once here, checked against data/model.json, and emitted as JSON.
@@ -777,6 +778,8 @@ for u in U:
 # (copied in by scripts/import-engine-runs.py). A use case counts as run when its main path ran.
 NAMED = {'tenth-request': 0, 'round-limit': 1}
 PATH_LABELS = {'hidden-validity-proof': 'Showing the permit is still valid without showing its date'}
+# Further scenarios of a use case whose own main path is another scenario.
+MAIN_LABELS = {'record-policy': 'Both agents keep their records for the stated period'}
 MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The core flow',
                    'mortgage-over-ask': 'The lender asks for more than the mandate allows',
                    'mortgage-out-of-limit': 'The lender\'s terms are outside the limits',
@@ -812,7 +815,7 @@ if os.path.exists(RUNS_FILE):
         path = p['path']
         idx = NAMED.get(path, int(path.split('-')[1]) - 1 if path.startswith('branch-') and path.split('-')[1].isdigit() else None)
         if is_mortgage and path == 'main': label = MORTGAGE_LABELS[sid]
-        elif path == 'main': label = 'The main path'
+        elif path == 'main': label = MAIN_LABELS.get(sid, 'The main path')
         elif p.get('what'): label = p['what'].replace('\u2019', "'")
         elif idx is not None and idx < len(u['branches']): label = u['branches'][idx]['what']
         else: label = PATH_LABELS.get(path) or path.replace('-', ' ').capitalize()

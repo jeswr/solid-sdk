@@ -211,7 +211,7 @@ Use cases that convey a derived answer instead of records: 23 (by-source 9, prov
 
 Use cases with a real run: 71 of 71. The rest are specified and not yet run.
 
-Every use case is written as a domain profile and a scenario file and run through the reference gates with a scripted core. Of 341 paths, 336 run and give the outcome the catalogue expects, 0 run and differ (a different outcome or reason, or a branch whose run is no different from the main path, so that what goes wrong in it was not exercised), and 5 cannot run yet. By use case: 67 run on every path, 4 run on some, 0 on none.
+Every use case is written as a domain profile and a scenario file and run through the reference gates with a scripted core. Of 342 paths, 337 run and give the outcome the catalogue expects, 0 run and differ (a different outcome or reason, or a branch whose run is no different from the main path, so that what goes wrong in it was not exercised), and 5 cannot run yet. By use case: 67 run on every path, 4 run on some, 0 on none.
 
 ### Paths that cannot run yet, and why
 

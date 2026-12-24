@@ -5837,6 +5837,26 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 128
+          },
+          "recordPolicy": {
+            "type": "object",
+            "properties": {
+              "period": {
+                "type": "string"
+              },
+              "timeForClaims": {
+                "type": "string"
+              },
+              "segmentEntries": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "period"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -14406,6 +14426,99 @@
               "type": {
                 "type": "string",
                 "const": "record-audit"
+              }
+            },
+            "required": [
+              "id",
+              "agent",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "agent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "atStep": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "segment": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "segmentEnd": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "agreement-ended"
+              },
+              "agreement": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "condition": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "agent",
+              "type",
+              "agreement",
+              "condition"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "agent": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "atStep": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "segment": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "segmentEnd": {
+                "type": "string",
+                "enum": [
+                  "payment",
+                  "added"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "const": "remove-expired"
               }
             },
             "required": [
