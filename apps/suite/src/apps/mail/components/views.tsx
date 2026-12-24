@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -10,6 +11,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { folderIriFromKey } from "../lib/client";
 import { useFolders, useMail, useMailSearch, useThreads } from "../state/mail-context";
 import { MailAsync, MailEmptyState, MissingFolder } from "./async";
+import { ComposeButton } from "./compose-button";
 import { NoMail, ThreadList } from "./thread-list";
 import { ThreadView } from "./thread-view";
 
@@ -32,7 +34,9 @@ function FolderContent({ folderKey }: { folderKey: string }) {
         if (!folder) return <MissingFolder />;
         return (
           <div className="mail-page">
-            <AppHeading className="mail-page-title">{folder.title}</AppHeading>
+            <AppHeading className="mail-page-title" tabIndex={-1}>
+              {folder.title}
+            </AppHeading>
             <div className="mail-split" data-reading={!!selected}>
               <div className="mail-list-panel">
                 <MailAsync state={threads}>
@@ -41,6 +45,7 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                       <ThreadList
                         rows={page.items}
                         title={folder.title}
+                        folder={folderKey}
                         next={page.next}
                         loadMore={threads.loadMore}
                         refresh={threads.retry}
@@ -57,16 +62,18 @@ function FolderContent({ folderKey }: { folderKey: string }) {
                     key={selected}
                     headingLevel={2}
                     iri={selected}
+                    folder={folderKey}
                     back={`/mail/${encodeURIComponent(folderKey)}`}
                   />
                 ) : (
                   <MailEmptyState
                     title="Choose a conversation"
-                    body="Open a thread to read your mail."
+                    body="Open one from the list to read it here."
                   />
                 )}
               </div>
             </div>
+            <ComposeButton />
           </div>
         );
       }}
@@ -101,7 +108,9 @@ export function SearchPage() {
   const selected = selectedThread(params.get("t"));
   return (
     <div className="mail-page">
-      <AppHeading className="mail-page-title">Search mail</AppHeading>
+      <AppHeading className="mail-page-title" tabIndex={-1}>
+        Search mail
+      </AppHeading>
       <p className="mail-muted">
         Results for “{query}”. Searches the newest 5,000 messages in this account.
       </p>
@@ -146,7 +155,7 @@ export function ThreadPage({ reference }: { reference: string }) {
   return (
     <div className="mail-page">
       {iri ? (
-        <ThreadView key={iri} iri={iri} back={back} />
+        <ThreadView key={iri} iri={iri} back={back} folder={/^\/mail\/([^/?#]+)/.exec(back)?.[1]} />
       ) : (
         <>
           <AppHeading>This conversation doesn't exist</AppHeading>

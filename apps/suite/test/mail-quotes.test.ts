@@ -3,6 +3,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { forward } from "../src/apps/mail/lib/compose";
+import { quotedDate } from "../src/apps/mail/lib/compose/replies";
 import {
   MAX_BODY_BYTES,
   MAX_BODY_LINES,
@@ -219,11 +220,12 @@ describe("mail quoted history", () => {
   });
 
   it("recognises forwarded history emitted by the composer", () => {
+    const date = new Date("2026-10-26T12:00:00Z");
     const draft = forward({
       from: { email: "mira@example.org", name: "Mira Sage" },
       subject: "Fictional meeting",
       text: "Earlier message.",
-      date: new Date("2026-10-26T12:00:00Z"),
+      date,
     });
     const source = `Intro${draft.text}`;
     const result = splitQuotedText(source);
@@ -238,7 +240,7 @@ describe("mail quoted history", () => {
       },
       {
         kind: "attribution",
-        text: "On Mon, 26 Oct 2026 12:00:00 GMT, Mira Sage <mira@example.org> wrote:\n",
+        text: `On ${quotedDate(date)}, Mira Sage <mira@example.org> wrote:\n`,
         depth: 0,
       },
       { kind: "quote", text: "> Earlier message.", depth: 1 },

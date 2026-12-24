@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { InboundMessage } from "@jeswr/agent-model";
+// AUTHORED-BY Claude Opus 5.6
+import type { Account, InboundMessage } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { isLoaded, type Row } from "./client";
 import { isComplete } from "./collections";
@@ -144,4 +145,45 @@ export function archiveView(
   // Truncated listings and unreadable archive documents both leave archives unchecked.
   const partial = !isComplete(rows) || rows.some((row) => !isLoaded(row));
   return { status: partial ? "partial" : "ready", targets };
+}
+
+/** Other people's words, quoted in a message of the owner's: one line, short, and easy to tell apart. */
+const quoted = (text: string) => {
+  const line = text.replace(/[“”"]/g, "").replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+};
+/** What the owner starts from when they ask for a reply, naming the message as they see it. */
+export function replyRequest(
+  message: Pick<InboundMessage, "channelHandleHash" | "structuredPart" | "subject">,
+  accounts: readonly Account[],
+): string {
+  const { name } = messageSender(message, accounts);
+  // Without a name of its own, the subject has to do.
+  const from = /^(?:Unknown sender$|Saved as “)/.test(name) ? "" : quoted(name);
+  const subject = quoted(message.subject ?? "");
+  return `Please help me reply to ${from || "the message"}${subject ? ` about “${subject}”` : ""}. `;
+}
+export interface Sender {
+  name: string;
+  address?: string;
+}
+/**
+ * Who a message says it is from. Anyone can put any name on a message, and any app can save an
+ * account in the pod, so none of this is ever checked, and callers must say so where it is opened.
+ */
+export function messageSender(
+  message: Pick<InboundMessage, "channelHandleHash" | "structuredPart">,
+  accounts: readonly Account[],
+): Sender {
+  for (const part of message.structuredPart) {
+    if (!part || typeof part !== "object" || Array.isArray(part)) continue;
+    // One line, bounded: a header can't push the rest of the list around.
+    const claimed =
+      typeof part.from === "string" ? part.from.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+    if (!claimed) continue;
+    const named = /^"?([^"<>]+?)"?\s*<([^<>]+)>$/.exec(claimed);
+    return named ? { name: named[1] as string, address: named[2] as string } : { name: claimed };
+  }
+  const saved = accounts.find((a) => a.channelHandleHash === message.channelHandleHash);
+  return { name: saved?.label ? `Saved as “${saved.label}”` : "Unknown sender" };
 }

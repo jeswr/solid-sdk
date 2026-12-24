@@ -34,6 +34,8 @@ export interface Intent {
 export interface MergeDuplicate {
   person: SavedDocument;
   labels: string[];
+  /** Its trash copy, planned before the merge writes anything, and created first. */
+  trash?: SavedDocument;
 }
 export { browserIntentStorage, type IntentStorage } from "@jeswr/solid-offline/journal";
 

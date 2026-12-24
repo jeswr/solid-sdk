@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+import { PLACES, type Place } from "../model";
+
 export const SYSTEM_KEYS = [
   "inbox",
   "starred",
@@ -8,6 +11,16 @@ export const SYSTEM_KEYS = [
   "spam",
   "trash",
 ] as const;
+/** The places a message with these folders is kept in; Sent, Starred and labels are not places. */
+export function placesOf(folders: readonly string[]): Place[] {
+  const keys = new Set(folders.map(folderKey));
+  return PLACES.filter((place) => keys.has(place));
+}
+/** Whether mail moved to this place is no longer shown in a folder (or, with no key, in search). */
+export function leavesFolder(place: Place, key?: string): boolean {
+  if (place === key) return false;
+  return place === "trash" || place === "spam" || PLACES.some((name) => name === key);
+}
 export function folderKey(iri: string): string {
   const url = new URL(iri);
   const segment = url.pathname.split("/").pop() as string;

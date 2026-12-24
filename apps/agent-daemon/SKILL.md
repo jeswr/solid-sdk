@@ -11,6 +11,13 @@ README.md before changing behavior. Root exports the runtime, pod workspace,
 local state, process lease, CLI composition and installer. `./testing` contains
 only ephemeral synthetic state and an SDK memory StorageClient with a fetch adapter.
 
+`bin/awp.mjs` calls `runAwp` (`src/awp.ts`). With no preload host it uses `createBuiltinHost`,
+composed from what `awp setup` saved (`src/settings.ts`). Throw `AwpError` for a message meant for
+the person at the terminal; every other error is reported in general terms. Secrets go only to
+`CredentialStore`, never to `AgentSettings`, argv, logs or the pod. The built-in host ships no
+accounts, so its model gets no tool for proposing actions; keep `modelFetch` a test-only option.
+`test/setup-css.test.ts` runs setup and the agent against a real Community Solid Server.
+
 Inject a Solid `storage: StorageClient` into `PodWorkspace`; `composeDaemon` shares the
 single root-entry `createPodClient({ fetch: auth.fetch, storage })` result with
 notifications. Workspace operations use that client. Retain the scoped `io` seam
@@ -76,6 +83,12 @@ the final JSON. Provision memory and pending containers under the workspace's
 owner-only ACL. The reference task, reliance policy, source rules and handlers
 come from trusted host configuration. Preserve the gate's own persistent state
 across restarts. Use `createTestMemory` for fixtures that have no owner mandate.
+
+A refused or forgotten memory stays refused: pass `createRefusedMemories(...).load` as
+`loadRefused` and its result to `settle`, and never drop an entry or answer an error with an empty set. Wrap a
+gateway that costs money in `limitedGateway`; it counts on disk before each run. Text from
+the pod (such as the Type Index's addresses) goes in `ConversationInput.places`, never in
+`instructions`.
 
 `awp gate init --owner-dir <dir>` confirms creation and keeps the owner key in
 separate custody. `awp gate pin <card.json>` checks both declared thumbprints and

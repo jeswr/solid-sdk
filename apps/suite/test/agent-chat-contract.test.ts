@@ -29,6 +29,7 @@ import { act, h, mount } from "./drive-ui-dom";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => "/agent/chat/c/welcome",
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/agent/components/approval-key-setup-sheet", () => ({
@@ -142,7 +143,7 @@ it("the conversation view renders the daemon turn's ProposalCard", async () => {
     );
   await until(() => Boolean(reply()?.querySelector(".agent-inline-proposal")));
   const card = reply()?.querySelector(".agent-inline-proposal");
-  expect(card?.querySelector("h3")?.textContent).toBe("Send the agenda");
+  expect(card?.querySelector("h3")?.textContent).toBe("Send an email to Dana Finch");
   expect(card?.querySelector('[role="status"]')?.textContent).toBe("Awaiting your approval");
   expect(card?.querySelector(".agent-proposal-link")?.getAttribute("href")).toBe(
     "/agent/approvals/chat-agenda",
@@ -152,7 +153,7 @@ it("the conversation view renders the daemon turn's ProposalCard", async () => {
   ).toEqual([
     ["Approve", false],
     ["Change", false],
-    ["Deny", false],
+    ["Decline", false],
   ]);
   await view.unmount();
 });

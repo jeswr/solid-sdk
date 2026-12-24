@@ -88,3 +88,35 @@ text and its recipients, which §5 keeps out of the audit trail itself, and the 
 in plain words before anyone is added. The grant is view-only on all four containers; a failed
 grant rolls back by narrowing only (it never re-issues a wider role), and the owner's own access
 is never changed from this dialog.
+
+## What the agent remembers (`lib/memory.ts`)
+
+- **Requests** wait in `agent/memory/pending/`. `useApprovalWork()` reads them beside the
+  proposals, and `waitingForOwner()` is the one count behind the sidebar badge and the shell's
+  notifications. A request appears in Approvals and in Chat under the answer to the message that
+  asked for it. It is approved one at a time, never in bulk.
+- **Approve** is offered only when `readOwnerMemory` accounts for everything in the stored file
+  and every category has a name here. Otherwise the card says so and offers Decline.
+- **The signature** covers the stored bytes that the card was made from, both addresses, the
+  owner and the agent, and lasts 100 years. `packages/agent-memory/README.md` explains why.
+  Declining signs a refusal and deletes the request.
+- **The Memory page** (`/agent/memory`) checks each memory as the agent does before it uses one.
+  Only a memory whose approval verifies is listed as remembered, with where the owner said it.
+  Everything else in the folder is under "Not approved": the agent ignores it, and nothing is said
+  about where it came from, because anything that can write to the pod could have put it there.
+  Adding a memory there writes the memory with its signature straight away, so it works while the
+  agent is offline.
+- **Forget** first signs a refusal, which covers the memory's address and beats any approval of
+  anything there. So putting the files back doesn't revive it, even when another app changed the
+  words first. A refusal that isn't signed by the owner's key also keeps a memory out, but the page
+  says that it can't be checked. One file over 1 MiB in `approvals/` is skipped. To remember the same words again, the owner tells the agent
+  again. A device without a key says that it can only delete the files, and offers to be set up.
+  Then Forget deletes a leftover request, the approvals in the pod that name it, the memory (only
+  the version shown) and its signature. Refusals stay. Messages that mention it stay in Chat.
+- **Permissions** decide whether a memory may be used. When none cover it, Approvals and Memory
+  say so and offer one step: choose permissions, or add that kind of memory to the current ones.
+  Only approved memories count for this, the button names the kinds it adds, and nothing is added
+  until the owner presses it.
+
+The demo agent (`lib/demo-runtime.ts`) uses the same files, terms and checks.
+`apps/agent-daemon/test/setup-css.test.ts` runs this module against the real agent.

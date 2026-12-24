@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 
 import { expect, type Page } from "@playwright/test";
 import { editSavedPod } from "../demo-storage";
 import {
   accessible,
+  cardAction,
+  expectNoSearch,
   navigateContacts as navigation,
+  openSidebar,
   contactRow as row,
   searchContacts as search,
   test,
@@ -94,16 +98,19 @@ test("an unknown label shows a not-found state with a link back to All contacts"
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
 });
 
-test("Labels consumes Escape for suggestions, then details closes and restores the row", async ({
+test("Escape closes the label menu first, then the card, and returns to the row", async ({
   page,
 }) => {
   await open(page);
   await row(page, "Amir Vale").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
-  const labels = detail.getByRole("combobox", { name: "Labels", exact: true });
-  await labels.focus();
+  // By class: an open menu hides the card, and so its button, from assistive technology.
+  const labels = page.locator(".con-label-add");
+  await expect(labels).toHaveAccessibleName("Add a label to Amir Vale");
+  await labels.press("Enter");
   await expect(labels).toHaveAttribute("aria-expanded", "true");
-  await labels.press("Escape");
+  await expect(page.getByRole("menuitemcheckbox", { name: "Family", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(labels).toHaveAttribute("aria-expanded", "false");
   await expect(detail).toBeVisible();
   await expect(labels).toBeFocused();
@@ -143,16 +150,12 @@ test("rows use plain names, formatted phones, and unclipped stars with one mobil
   await expect(amir).toBeFocused();
 });
 
-test("the sidebar New contact uses a visible suite button in both themes", async ({ page }) => {
+test("the sidebar New contact is the filled main action in both themes", async ({ page }) => {
   await open(page);
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const sidebar = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("navigation", { name: "Contacts navigation", exact: true });
+  const sidebar = await openSidebar(page);
   const create = sidebar.getByRole("link", { name: "New contact", exact: true });
   await expect(create).toBeVisible();
-  await expect(create).toHaveAttribute("data-variant", "outline");
+  await expect(create).toHaveAttribute("data-variant", "default");
   // Axe checks text contrast while the responsive navigation surface is actually visible.
   await accessible(page);
   await create.click();
@@ -170,7 +173,9 @@ test("starring persists across navigation and reload for this WebID", async ({ p
     row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "No matches", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "No starred contacts yet", exact: true }),
+  ).toBeVisible();
   await accessible(page);
 });
 
@@ -179,11 +184,11 @@ test("delete then Undo restores a contact and its label memberships", async ({ p
   await row(page, "Ada Fern").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name: "Ada Fern" })).toBeVisible();
-  await expect(detail.getByRole("link", { name: /^Email Ada Fern/ })).toHaveAttribute(
+  await expect(detail.getByRole("link", { name: "Email Ada Fern", exact: true })).toHaveAttribute(
     "href",
-    "mailto:ada.fern@example.org",
+    "/mail/compose?to=ada.fern%40example.org",
   );
-  await detail.getByRole("button", { name: "Delete", exact: true }).click();
+  await cardAction(page, "Delete");
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Delete contact", exact: true })
@@ -201,7 +206,7 @@ test("PM contacts move into the address book and the dismissible banner disappea
 }) => {
   await open(page);
   const banner = page.getByRole("region", { name: "Pod Manager contacts", exact: true });
-  await expect(banner).toContainText("2 contacts from Pod Manager");
+  await expect(banner).toContainText("2 contacts are still in Pod Manager");
   await banner.getByRole("button", { name: "Move them", exact: true }).click();
   await expect(banner).toBeHidden({ timeout: 30000 });
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("42 contacts");
@@ -258,7 +263,7 @@ test("first-use creation bootstraps a missing private Type Index", async ({ page
   await accessible(page);
 });
 
-test("external WebIDs stay links and label edits persist", async ({ page }) => {
+test("a public profile stays a link and label edits persist", async ({ page }) => {
   await open(page);
   const external: string[] = [];
   page.on("request", (request) => {
@@ -267,17 +272,25 @@ test("external WebIDs stay links and label edits persist", async ({ page }) => {
   await row(page, "Bob Meadow").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(
-    detail.getByRole("link", { name: "Open Solid profile", exact: true }),
+    detail.getByRole("link", { name: /^Open Bob Meadow's public profile/ }),
   ).toHaveAttribute("href", "https://bob.demo.pod/profile/card#me");
   expect(external).toEqual([]);
-  await detail.getByRole("combobox", { name: "Labels", exact: true }).click();
-  await detail.getByRole("option", { name: "Work", exact: true }).click();
-  await expect(detail.getByRole("button", { name: "Remove Work", exact: true })).toBeVisible();
-  await detail.getByRole("button", { name: "Remove Family", exact: true }).click();
-  await expect(detail.getByRole("button", { name: "Remove Family", exact: true })).toBeHidden();
+  await detail.getByRole("button", { name: "Add a label to Bob Meadow", exact: true }).click();
+  // The menu stays open for further labels.
+  await page.getByRole("menuitemcheckbox", { name: "Work", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(
+    detail.getByRole("button", { name: "Remove label Work", exact: true }),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "Remove label Family", exact: true }).click();
+  await expect(
+    detail.getByRole("button", { name: "Remove label Family", exact: true }),
+  ).toBeHidden();
   await expect(page.locator(".con-save")).toHaveText("");
   await page.reload();
-  await expect(detail.getByRole("button", { name: "Remove Work", exact: true })).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Remove label Work", exact: true }),
+  ).toBeVisible();
   await detail.getByRole("link", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Full name", exact: true })).toBeVisible();
 });
@@ -296,7 +309,5 @@ test("All contacts clears a reloaded search after visiting duplicates", async ({
   await navigation(page, /^All contacts/);
   await expect(page).toHaveURL(/\/contacts$/);
   await expect(count).toHaveText("40 contacts");
-  await expect(page.getByRole("searchbox", { name: "Search Contacts", exact: true })).toHaveValue(
-    "",
-  );
+  await expectNoSearch(page);
 });

@@ -93,7 +93,7 @@ it("still sends from memory when localStorage refuses the copy", async () => {
   expect(queue.snapshot().map((row) => row.status)).toEqual([undefined]);
 });
 
-it("keeps no localStorage copy of a row for a room outside the storage (review r3 finding 5)", async () => {
+it("keeps the text of a row for a room outside the storage until it is discarded", async () => {
   const data = stubLocalStorage();
   const foreign = "https://bob.example/chat/rooms/b/";
   for (const options of [{}, noIndexedDb]) {
@@ -102,10 +102,38 @@ it("keeps no localStorage copy of a row for a room outside the storage (review r
     });
     const { queue } = box(send, () => true, webId, options);
     await queue.ready;
-    await queue.send(foreign, "not saved");
-    expect(queue.snapshot()).toMatchObject([{ status: "failed", unsaved: true }]);
+    await queue.send(foreign, "not lost");
+    expect(queue.snapshot()).toMatchObject([{ status: "failed", unsaved: true, kept: true }]);
+    expect(new ChatLocalState(webId).read("outbox", foreign)).toMatchObject([
+      { draft: "not lost" },
+    ]);
+    await queue.discard(queue.snapshot()[0]?.id as string);
     expect(data.size).toBe(0);
   }
+});
+
+it("shows it as not sent after a reload, and only Retry sends it", async () => {
+  const data = stubLocalStorage();
+  const foreign = "https://bob.example/chat/rooms/b/";
+  const failing = vi.fn(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const first = box(failing, () => true);
+  await first.queue.ready;
+  await first.queue.send(foreign, "not lost");
+  first.close();
+  const send = sender();
+  const { queue } = box(send, () => true);
+  await queue.ready;
+  expect(queue.snapshot()).toMatchObject([
+    { draft: "not lost", status: "failed", unsaved: true, kept: true },
+  ]);
+  await queue.flush();
+  expect(send).not.toHaveBeenCalled();
+  await queue.retry(queue.snapshot()[0]?.id as string);
+  expect(send).toHaveBeenCalledOnce();
+  expect(queue.snapshot().map((row) => row.status)).toEqual([undefined]);
+  expect(data.size).toBe(0);
 });
 
 it("does not import a row this tab already sends directly when the queue connects (review r3 finding 6)", async () => {

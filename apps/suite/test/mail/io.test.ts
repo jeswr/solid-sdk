@@ -3,6 +3,7 @@
 // biome-ignore-all lint/style/noNonNullAssertion: Assertions establish fixture entries before use.
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import { setPlaces } from "../../src/apps/mail/lib/model/filing.js";
 import { pageThreads } from "../../src/apps/mail/lib/model/helpers.js";
 import {
   importMbox,
@@ -12,7 +13,6 @@ import {
 import { MailError, MailStore } from "../../src/apps/mail/lib/model/io.js";
 import { MailboxDataset } from "../../src/apps/mail/lib/model/mailbox.js";
 import {
-  archive,
   documentOf,
   loadFolders,
   loadThread,
@@ -370,7 +370,7 @@ describe("injected pod I/O", () => {
     }
     expect(new Set(imported.map((item) => item.folders[0]!.iri)).size).toBe(labels.length);
     const custom = imported[1]!;
-    await archive(s.store, root, custom.message);
+    await setPlaces(s.store, root, custom.message, ["archive"]);
     await setStarred(s.store, root, custom.message, true);
     await setStarred(s.store, root, custom.message, false);
     for (const [index, item] of imported.entries()) {
@@ -401,7 +401,7 @@ describe("injected pod I/O", () => {
     await setLabel(s.store, root, message, archived, false);
     await setStarred(s.store, root, message, true);
     await setStarred(s.store, root, message, false);
-    await archive(s.store, root, message);
+    await setPlaces(s.store, root, message, ["archive"]);
     const m = (await s.store.load(documentOf(message))).mailbox.message(message);
     expect(m.subjectLine).toBe("Hi");
     expect(m.isRead).toBe(false);
@@ -614,7 +614,7 @@ it("refuses write redirects and creates missing archive collections", async () =
   const s = server();
   seedMailbox(s);
   s.files.delete(documentOf(archived));
-  await archive(s.store, root, message);
+  await setPlaces(s.store, root, message, ["archive"]);
   expect((await s.store.load(documentOf(archived))).mailbox.folder(archived).has(message)).toBe(
     true,
   );

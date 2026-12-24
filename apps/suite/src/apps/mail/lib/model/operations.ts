@@ -3,13 +3,7 @@
 // AUTHORED-BY Claude Fable 5.2
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
-import {
-  archiveMessage,
-  folderCounts,
-  pageThreads,
-  setMembership,
-  threadMessages,
-} from "./helpers.js";
+import { folderCounts, pageThreads, setMembership, threadMessages } from "./helpers.js";
 import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
 import { systemFolderDocument } from "./paths.js";
@@ -145,7 +139,7 @@ export async function setRead(
 }
 /**
  * Labels and stars share the collection membership model. Every changed document uses its own ETag.
- * An unsent draft is left alone, as in {@link archive}: it stays only under Drafts, and a write to
+ * An unsent draft is left alone: it stays only under Drafts, and a write to
  * it would make the open compose tab's next save a conflict. Taking it out of Drafts still works.
  */
 export async function setLabel(
@@ -184,27 +178,6 @@ function isUnsentDraft(loaded: LoadedMail, root: string, messageIri: string): bo
   return !!loaded.mailbox
     .findMessage(messageIri)
     ?.folderIris.has(`${systemFolderDocument(root, "drafts")}#it`);
-}
-export async function archive(store: MailStore, root: string, messageIri: string): Promise<void> {
-  const inbox = `${systemFolderDocument(root, "inbox")}#it`;
-  const target = `${systemFolderDocument(root, "archive")}#it`;
-  const docs = [await store.load(documentOf(messageIri))];
-  // An unsent draft stays only under Drafts, also when its conversation is archived; writing to
-  // it would also make the open compose tab's next save a conflict.
-  if (isUnsentDraft(docs[0] as LoadedMail, root, messageIri)) return;
-  for (const [iri, title] of [
-    [inbox, "Inbox"],
-    [target, "Archive"],
-  ] as const) {
-    const loaded = await store.load(documentOf(iri), true);
-    if (!loaded.mailbox.findFolder(iri)) loaded.mailbox.createFolder(iri).title = title;
-    docs.push(loaded);
-  }
-  const combined = combine(docs.map((d) => d.mailbox));
-  archiveMessage(combined, messageIri, inbox, target);
-  // Preserve graph assembly order, but make the destination discoverable before
-  // changing either source membership. The destination folder is the last document.
-  await saveSubjects(store, [...docs.slice(-1), ...docs.slice(0, -1)], combined);
 }
 async function loadDistinct(store: MailStore, urls: string[]): Promise<LoadedMail[]> {
   const docs: LoadedMail[] = [];

@@ -131,20 +131,276 @@ describe("mail drafts", () => {
     expect(isAppDraft(mailRoot, `${mailRoot}threads/draft-${ID}.ttl#it`, "threads")).toBe(true);
     expect(isAppDraft(mailRoot, `${mailRoot}threads/draft-${ID}.ttl#it`)).toBe(false);
     await expect(
-      createDraft(client.store, mailRoot, me, input, "../x", new Date()),
+      createDraft(client.store, mailRoot, me, input, { id: "../x" }, new Date()),
     ).rejects.toThrow(/Invalid draft/);
+  });
+
+  it("finishes one draft when a failed first save is repeated, whatever failed", async () => {
+    let fail: (url: string, method: string) => boolean = () => false;
+    let lost = false;
+    const { client, mailRoot, drafts } = setup((fetch) => async (url, init) => {
+      const method = init?.method ?? "GET";
+      if (!fail(String(url), method)) return fetch(url, init);
+      if (lost) await fetch(url, init);
+      throw new TypeError("Failed to fetch");
+    });
+    const documents = async (kind: string) =>
+      (await client.store.list(`${mailRoot}${kind}/`)).length;
+    const creation = { id: ID };
+    const save = (subject: string) =>
+      client.saveDraft(account, { ...input, subject }, undefined, creation);
+    // The answer to the message's own write is lost, then its thread fails, then the folder.
+    lost = true;
+    fail = (url, method) => method === "PUT" && url.includes("/messages/");
+    await expect(save("One")).rejects.toMatchObject({ code: "http" });
+    lost = false;
+    fail = (url, method) => method === "PUT" && url.includes("/threads/");
+    await expect(save("Two")).rejects.toMatchObject({ code: "http" });
+    fail = (url, method) => method === "PUT" && url.includes("/folders/");
+    await expect(save("Three")).rejects.toMatchObject({ code: "http" });
+    fail = () => false;
+    const saved = await save("Four");
+    expect(await documents("messages")).toBe(1);
+    expect(await documents("threads")).toBe(1);
+    expect(await client.draft(saved.iri)).toMatchObject({ subject: "Four", etag: saved.etag });
+    expect((await client.threads(account, drafts)).total).toBe(1);
+    // A change from elsewhere is still never overwritten.
+    const other = await client.saveDraft(account, input, saved);
+    await expect(save("Five")).rejects.toMatchObject({ code: "conflict" });
+    await expect(save("Six")).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.draft(saved.iri)).etag).toBe(other.etag);
+  });
+
+  it("returns the new version when only refiling or retitling fails, and repairs both next time", async () => {
+    let failing = "";
+    const { client, drafts } = setup(
+      (fetch) => async (url, init) =>
+        failing && String(url).includes(failing)
+          ? new Response(null, { status: 500 })
+          : fetch(url, init),
+    );
+    let saved = await client.saveDraft(account, input);
+    const thread = (await client.draft(saved.iri)).thread;
+    await client.store.mutate(drafts.split("#")[0] as string, (box) => {
+      box.folder(drafts).removeMessage(saved.iri);
+    });
+    for (failing of ["system%3Adrafts", "/threads/"]) {
+      saved = await client.saveDraft(account, { ...input, subject: failing }, saved);
+      expect((await client.draft(saved.iri)).etag).toBe(saved.etag);
+    }
+    failing = "";
+    saved = await client.saveDraft(account, { ...input, subject: "Last" }, saved);
+    expect((await client.threads(account, drafts)).total).toBe(1);
+    const stored = await client.store.load(thread.split("#")[0] as string);
+    expect(stored.mailbox.thread(thread).title).toBe("Last");
+  });
+
+  it("keeps saving a draft where the server answers a write without its version", async () => {
+    // Community Solid Server does: every save after the first said the mail changed elsewhere.
+    let between: (() => Promise<unknown>) | undefined;
+    const { client, pod } = setup((fetch) => async (url, init) => {
+      const written = init?.method === "PUT" && String(url).includes("/messages/");
+      const response = await fetch(url, init);
+      if (!written) return response;
+      await between?.();
+      return new Response(null, { status: response.status });
+    });
+    let saved = await client.saveDraft(account, input);
+    saved = await client.saveDraft(account, { ...input, subject: "Second" }, saved);
+    const file = new File(["map"], "map.txt", { type: "text/plain" });
+    saved = await client.attachToDraft(saved, file);
+    saved = await client.saveDraft(account, { ...input, subject: "Third" }, saved);
+    const { subject, attachments } = await client.draft(saved.iri);
+    expect([subject, attachments.length]).toEqual(["Third", 1]);
+    // Someone else's version, written before this one is looked up, is never taken for ours.
+    const url = saved.iri.split("#")[0] as string;
+    between = async () => {
+      between = undefined;
+      const body = (await (await pod.fetch(url)).text()).replace("Fourth", "Theirs");
+      await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    };
+    saved = await client.saveDraft(account, { ...input, subject: "Fourth" }, saved);
+    await expect(client.saveDraft(account, input, saved)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect((await client.draft(saved.iri)).subject).toBe("Theirs");
+  });
+  it("looks up a draft's version again after one failed look", async () => {
+    let failures = 0;
+    const { client } = setup((fetch) => async (url, init) => {
+      const message = String(url).includes("/messages/");
+      if (message && init?.method !== "PUT" && failures > 0) {
+        failures--;
+        return new Response(null, { status: 503 });
+      }
+      const response = await fetch(url, init);
+      if (!message || init?.method !== "PUT") return response;
+      failures = 1;
+      return new Response(null, { status: response.status });
+    });
+    const saved = await client.saveDraft(account, input);
+    failures = 0;
+    expect(saved.etag).toBe((await client.draft(saved.iri)).etag);
+  });
+  it("leaves the conversation alone when a reply to one's own sent mail is saved or discarded", async () => {
+    // Any conversation begun as a draft was taken for the reply's own: renamed, then deleted.
+    const { pod, mailRoot } = setup();
+    const client = new MailClient(pod.fetch, root, me, "demo");
+    const sent = await client.saveDraft(account, input);
+    const { thread } = await client.sendDemo(sent.iri, sent.etag);
+    const answer = { ...input, subject: "Re: Plans", inReplyTo: sent.iri };
+    let reply = await client.saveDraft(account, answer);
+    expect((await client.draft(reply.iri)).thread).toBe(thread);
+    reply = await client.saveDraft(account, { ...answer, subject: "Another subject" }, reply);
+    const conversation = async () => {
+      const { mailbox } = await client.store.load(thread.split("#")[0] as string);
+      const found = mailbox.thread(thread);
+      return [found.title, [...found.messageIris]];
+    };
+    expect(await conversation()).toEqual(["Plans", [sent.iri, reply.iri]]);
+    await client.discardDraft(reply);
+    expect(await conversation()).toEqual(["Plans", [sent.iri]]);
+    expect(thread.startsWith(`${mailRoot}threads/draft-`)).toBe(true);
+    // Sending one keeps the conversation's own title too.
+    const second = await client.saveDraft(account, { ...answer, subject: "Third subject" });
+    await client.sendDemo(second.iri, second.etag);
+    expect(await conversation()).toEqual(["Plans", [sent.iri, second.iri]]);
+  });
+  it("keeps saving when a draft's new version can't be learnt, unless someone else changed it", async () => {
+    let down = false;
+    const { client, pod } = setup((fetch) => async (url, init) => {
+      if (!String(url).includes("/messages/")) return fetch(url, init);
+      if (init?.method !== "PUT")
+        return down ? new Response(null, { status: 503 }) : fetch(url, init);
+      const response = await fetch(url, init);
+      down = true;
+      return new Response(null, { status: response.status });
+    });
+    const creation = { id: ID };
+    let saved = await client.saveDraft(account, input, undefined, creation);
+    expect([saved.etag, creation]).toEqual([null, { id: ID, etag: null, unsure: false }]);
+    down = false;
+    saved = await client.saveDraft(account, { ...input, subject: "Second" }, saved);
+    down = false;
+    const url = saved.iri.split("#")[0] as string;
+    const body = (await (await pod.fetch(url)).text()).replace("Second", "Theirs");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    await expect(client.saveDraft(account, input, saved)).rejects.toMatchObject({
+      code: "conflict",
+    });
+  });
+  /** A server that never says a write's version, and can't be read just after one. */
+  function forgetful() {
+    const state = { down: false, folderFails: false };
+    const made = setup((fetch) => async (url, init) => {
+      if (init?.method === "PUT" && state.folderFails && String(url).includes("system%3Adrafts"))
+        return new Response(null, { status: 503 });
+      if (!String(url).includes("/messages/")) return fetch(url, init);
+      if (init?.method !== "PUT")
+        return state.down ? new Response(null, { status: 503 }) : fetch(url, init);
+      const response = await fetch(url, init);
+      state.down = true;
+      return new Response(null, { status: response.status });
+    });
+    return { ...made, state };
+  }
+  it("moves a draft to Sent though its last version couldn't be learnt", async () => {
+    const { client, state } = forgetful();
+    const saved = await client.saveDraft(account, input);
+    expect(saved.etag).toBeNull();
+    state.down = false;
+    await client.fileInSent(saved.iri, saved.etag);
+    state.down = false;
+    const folders = await client.folders(account);
+    const total = (key: string) => folders.find((folder) => folder.key === key)?.total;
+    expect([total("sent"), total("drafts")]).toEqual([1, 0]);
+  });
+  it("neither rewrites nor discards an unfinished draft edited elsewhere when its version is unknown", async () => {
+    const { client, state, pod, mailRoot } = forgetful();
+    state.folderFails = true;
+    const creation = { id: ID };
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toThrow();
+    Object.assign(state, { down: false, folderFails: false });
+    const url = `${mailRoot}messages/draft-${ID}.ttl`;
+    const body = (await (await pod.fetch(url)).text()).replace("Plans", "Theirs");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    const conflict = { code: "conflict" };
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toMatchObject(
+      conflict,
+    );
+    await expect(client.discardCreation(account, creation)).rejects.toMatchObject(conflict);
+    expect(await (await pod.fetch(url)).text()).toContain("Theirs");
+  });
+  it("doesn't discard an unfinished draft that was changed elsewhere", async () => {
+    const { client, mailRoot, pod } = setup(
+      (fetch) => async (url, init) =>
+        init?.method === "PUT" && String(url).includes("/threads/")
+          ? new Response(null, { status: 500 })
+          : fetch(url, init),
+    );
+    const creation = { id: ID };
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toThrow();
+    const url = `${mailRoot}messages/draft-${ID}.ttl`;
+    const body = (await (await pod.fetch(url)).text()).replace("Plans", "Theirs");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    await expect(client.discardCreation(account, creation)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect((await pod.fetch(url)).status).toBe(200);
+  });
+  it("finishes a first save whose lost request arrives after the retry has looked", async () => {
+    // Forgetting that the first answer was lost made every later save report a conflict.
+    let late: (() => Promise<unknown>) | undefined;
+    let step = 0;
+    const { client } = setup((fetch) => async (url, init) => {
+      if (init?.method !== "PUT" || !String(url).includes("/messages/")) return fetch(url, init);
+      step++;
+      if (step === 1) {
+        late = () => fetch(url, init);
+        throw new TypeError("Failed to fetch");
+      }
+      if (step === 2) await late?.();
+      return fetch(url, init);
+    });
+    const creation = { id: ID };
+    const save = () => client.saveDraft(account, input, undefined, creation);
+    await expect(save()).rejects.toThrow();
+    await expect(save()).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.draft((await save()).iri)).subject).toBe("Plans");
+  });
+  it("discards what an unfinished first save left, and nothing when none was tried", async () => {
+    let failing = true;
+    const { client, mailRoot, pod } = setup(
+      (fetch) => async (url, init) =>
+        failing && init?.method === "PUT" && String(url).includes("/threads/")
+          ? new Response(null, { status: 500 })
+          : fetch(url, init),
+    );
+    const creation = { id: ID };
+    await client.discardCreation(account, creation);
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toThrow();
+    const url = `${mailRoot}messages/draft-${ID}.ttl`;
+    expect((await pod.fetch(url)).status).toBe(200);
+    failing = false;
+    await client.discardCreation(account, creation);
+    expect((await pod.fetch(url)).status).toBe(404);
+    await client.discardCreation(account, creation);
   });
 
   it("refuses to overwrite existing documents, retries the shared folder and surfaces delete failures", async () => {
     const { client, mailRoot, pod } = setup();
     const at = new Date("2026-11-02T10:00:00Z");
-    await createDraft(client.store, mailRoot, me, input, ID, at);
-    await expect(createDraft(client.store, mailRoot, me, input, ID, at)).rejects.toMatchObject({
+    await createDraft(client.store, mailRoot, me, input, { id: ID }, at);
+    await expect(
+      createDraft(client.store, mailRoot, me, input, { id: ID }, at),
+    ).rejects.toMatchObject({
       code: "conflict",
     });
     // Thread document already present (an interrupted earlier attempt).
     await pod.fetch(`${mailRoot}messages/draft-${ID}.ttl`, { method: "DELETE" });
-    await expect(createDraft(client.store, mailRoot, me, input, ID, at)).rejects.toMatchObject({
+    await expect(
+      createDraft(client.store, mailRoot, me, input, { id: ID }, at),
+    ).rejects.toMatchObject({
       code: "conflict",
     });
     // Another tab changing the Drafts folder between our read and write is retried.

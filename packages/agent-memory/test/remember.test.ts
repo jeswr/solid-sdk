@@ -282,3 +282,32 @@ it("stages one memory per idempotency key, re-queuing it on replay", async () =>
       "Invalid memory idempotency key",
     );
 });
+
+it("never uses or saves what the owner refused, although its files and approval are back", async () => {
+  const refused = new Set<string>();
+  const h = await harness({ loadRefused: async () => refused });
+  const item = await h.memory.proposeRemember(claim);
+  const approval = await h.sign(item);
+  await h.memory.approveRemember(item.id, approval);
+  expect(await h.memory.recall(QUERY)).toHaveLength(1);
+  refused.add(item.termsDigest);
+  expect(await h.memory.recall(QUERY)).toHaveLength(0);
+  await expect(h.memory.approveRemember(item.id, approval)).rejects.toThrow("refused: deny");
+  // Refused under other words, with the approved ones put back: the address is what counts.
+  refused.clear();
+  refused.add(item.id);
+  expect(await h.memory.recall(QUERY)).toHaveLength(0);
+  await expect(h.memory.approveRemember(item.id, approval)).rejects.toThrow("refused: deny");
+  // The same words again are a new memory at an address of its own.
+  const again = await h.memory.proposeRemember(claim);
+  expect(again.termsDigest).not.toBe(item.termsDigest);
+  await h.memory.approveRemember(again.id, await h.sign(again));
+  expect((await h.memory.recall(QUERY)).map(({ resource }) => resource)).toEqual([again.target]);
+  const unread = createAgentMemory({
+    ...h.options,
+    loadRefused: async () => {
+      throw new Error("offline");
+    },
+  });
+  await expect(unread.recall(QUERY)).rejects.toThrow("offline");
+});

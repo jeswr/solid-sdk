@@ -5,8 +5,86 @@
 <!-- AUTHORED-BY Codex GPT-6 (Review round 5) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-80d) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (L2 S1) -->
+<!-- AUTHORED-BY Claude Opus 5.6 (setup guide, built-in host) -->
 
 # @jeswr/app-agent-daemon
+
+Your personal agent. It runs on your computer, reads your pod, and answers you in the
+Agent app of the suite.
+
+## Set up your agent
+
+You need Node 24, [pnpm](https://pnpm.io/installation) and a pod on a
+[Community Solid Server](https://github.com/CommunitySolidServer/CommunitySolidServer).
+This package is private, so it runs from a clone of this repository:
+
+```sh
+git clone https://github.com/jeswr/solid-sdk.git
+cd solid-sdk
+pnpm install --frozen-lockfile
+pnpm --filter @jeswr/app-agent-daemon... build
+alias awp="node $PWD/apps/agent-daemon/bin/awp.mjs"
+awp setup
+```
+
+`awp setup` asks four things, and you can stop and run it again at any point:
+
+1. **Your pod.** Your WebID, or just your pod's address.
+2. **Signing in.** Either your account's email and password, used once to make a token and
+   never saved, or a token you make yourself on your server's account page. Signing in again
+   with your password deletes the token `awp setup` made before. A token you pasted stays until
+   you delete it, and so does one made before setup kept a note of which is which.
+3. **You.** The name it should call you, and your time zone.
+4. **An AI model.** An Anthropic key (Claude Opus 5.6, or Claude Sonnet 5.6), an OpenAI key,
+   or none for now. Your questions, and what the agent reads to answer them, go to that
+   provider, which charges your account. **Claude Opus 5.6 needs an Anthropic organisation that
+   keeps data for 30 days.** One set to zero data retention is refused with every question:
+   choose Claude Sonnet 5.6 there.
+
+Your agent stops using the model for the day after about $5.00 or 300 requests, whichever comes
+first, and says so in the conversation. Run `awp setup` again to change either limit. The cost is
+an estimate: the last answer can go a little over, a question that fails before the provider
+reports its cost counts as a typical answer, and the tests that `awp setup` and `awp doctor`
+make aren't counted. For a firm limit, also set one in your provider's account.
+
+It then tests each part and says what to do about anything that fails. Start the agent and
+say hello in the Agent app:
+
+```sh
+awp run
+```
+
+| Command | What it does |
+| --- | --- |
+| `awp doctor` | Checks every part again |
+| `awp status` | Says whether the agent is running, and how much of the model it used today |
+| `awp halt` | Stops it at once, even if your pod can't be reached |
+| `awp resume` | Undoes `awp halt`, after you press Resume in the Agent app |
+| `awp unlock` | Tidies up after it was cut off, for example by a power cut |
+| `awp setup` | Changes the model, its key or its daily limit, or signs in again |
+| `awp install-launchd` | Starts it when you log in, on a Mac |
+| `awp install-systemd` | Starts it when you log in, on Linux |
+
+**What it can do today.** It answers questions from what is in your pod, and remembers things
+you ask it to with `/remember` once you approve them. Without a model it still runs: it says it
+has no model yet, and stop, resume, approvals and `/remember` keep working. It can't send email
+or messages: no accounts are connected by default, so it is given no way to propose an action.
+On Linux it is started again after a failure, up to 100 times a day. After that it stays stopped
+until you run `systemctl --user reset-failed jeswr-agent.service` and start it again.
+
+`awp login` and the channel packages need a host of your own (see
+[Compose your own host](#compose-your-own-host)).
+
+**Where things are kept.** Settings, the sign-in token, the model key and the activity log are in
+a folder only you can open (`awp status` prints it). `awp --dir <folder> <command>`, or the
+`AWP_HOME` variable, keeps an agent somewhere else. The key that controls the agent's safety gate
+is in a separate folder beside it, named `<folder>-owner-key`. Nothing secret is written to your
+pod. To take away the agent's access, delete its token ("Personal agent") on your server's account
+page.
+
+The rest of this page is the reference for people working on the daemon.
+
+## Reference
 
 Experimental, private Node 24 ESM application for A-012 / sst-wpz. The pod connects
 its Reader, Proposer, executor and UI. Default operation opens no listening port.
@@ -62,7 +140,8 @@ from the owner's preferences document). Registration preserves existing RDF and
 uses ETags, retries at most three conflicts, and refuses unreadable indexes or
 missing validators. A missing index is created owner-private. The registration
 uses `solid:instance` to identify `<storage>/agent/` as `agent:AgentWorkspace`.
-Provisioning the preferences/profile links remains the host's responsibility.
+Provisioning the preferences/profile links remains the host's responsibility; `awp setup`
+does it for the built-in host, and edits the public profile only after asking.
 On every start, after the owner-only workspace ACL and before any inbox content, the
 daemon writes `agent/descriptors/agent.ttl`: an `agent:ImplementationDescription` whose
 `agent:describes` is the configured agent WebID. The owner's app reads the agent's
@@ -148,7 +227,50 @@ Both `run` and `once` receive the CLI shutdown signal. Cancellation during inges
 prevents a new outbox execution pass, while watcher cleanup and executor drain
 finish under the process lease. A signal passed to `once` still runs only one pass.
 
-A trusted local Node preload calls `configureCli(host)` before the executable:
+### The built-in host
+
+When no preload has configured a host, `run`, `once`, `halt`, `resume`, `status`, `stats`,
+`audit` and the installers use `createBuiltinHost` (`src/builtin-host.ts`) with the settings
+`awp setup` saved. It composes the parts described on this page:
+
+- the owner's client credentials, from the private credential store, bound to the storage root and
+  to the same server's `/.notifications/` folder;
+- controls, approvals and mandates from `createPodAuthority`, each checked against the keys in the
+  owner's WebID profile every time it is used. A profile or folder that cannot be read counts as
+  stopped, and so does an unexpired Halt that cannot be verified and is newer than the last
+  verified Resume;
+- the inbound and outbound gate, whose owner key setup creates in a separate directory;
+- a `FileLedger` mirrored to the pod, owner memory with signed approvals, and the executor with no
+  accounts or bindings;
+- the model gateway with fixed bounds for each answer: 9 model turns, 16,000 output tokens a turn,
+  two retries and three minutes. The model is told the time, the time zone and the owner's name.
+  Where each app's data is comes from the Type Index, which any app can write, so only places that
+  exist are listed and they go in the untrusted data, never in the instructions;
+- a daily limit on the model (`src/usage.ts`), counted in `model-usage.json` in the agent's folder
+  and by day in the owner's time zone. Each run first counts 9 requests and one full answer, and
+  corrects that when it ends, so a crash can't make a run free. Input is counted at the full price
+  even when it was cached, and a model without a known price at the highest known one. If the file
+  can't be read or written, the model isn't used.
+
+The agent signs in as the owner, with the owner's full access to the storage, because that is
+what Community Solid Server tokens grant. The model's tools are read-only and stay inside the
+storage root. A pass that fails because the pod is away is retried after 5, 15 and 60 seconds and
+then every 5 minutes. After five failures in a row with the pod reachable the agent stops.
+
+A lease left by a crash is still never stolen: `awp unlock` removes it only when its process is
+gone and the operator says yes. On Linux the lease also names the computer's current start
+(`boot_id`), so a restart is recognised without trusting the clock. Elsewhere, when a process with
+that number exists and only the clock says the lease is older than the last start, the agent says
+that it can't tell.
+
+Setup keeps an identity it finds in `agent/descriptors/agent.ttl` only if it is one of the two an
+agent of this suite has (`agent/descriptors/agent.ttl#agent` or `agent/card#agent`). Anything else,
+including the owner's own WebID, stops setup. `awp status --json` prints the machine-readable status.
+
+### Compose your own host
+
+A trusted local Node preload calls `configureCli(host)` before the executable, and then takes
+every host command in place of the built-in host:
 
 ```sh
 node --import /absolute/private/compose.mjs apps/agent-daemon/bin/awp.mjs run
@@ -156,9 +278,9 @@ node --import /absolute/private/compose.mjs apps/agent-daemon/bin/awp.mjs once
 node --import /absolute/private/compose.mjs apps/agent-daemon/bin/awp.mjs halt
 ```
 
-This explicit composition is required because the stacked registry remains a
-scaffold, and channel send factories are executor-only. Commands requiring a host
-fail closed when unconfigured. Help and offline `stats --ledger <path>` need no
+Accounts and send bindings need this explicit composition, because the stacked registry
+remains a scaffold and channel send factories are executor-only. Commands requiring a host
+fail closed when there is neither a preload nor a finished setup. Help and offline `stats --ledger <path>` need no
 composition; they never authenticate or send. Preloads
 must be inert until a command needs their capabilities; keep secrets out of argv,
 logs, plist arguments and source control. No deployment module is downloaded or
@@ -685,7 +807,8 @@ document again against the staged bytes and destination before it writes. Outcom
 - `approved`: the fact was written to its target.
 - `denied`: a verified denial is final. Nothing is written, and the proposal leaves
   the queue.
-- `pending`: no verified approval for those terms exists yet.
+- `pending`: no verified approval for those terms exists yet, or the owner refused this address
+  (`settle({ refused })`), in which case no approval is used up on it.
 - `failed`: `approval-unavailable` (the store failed), `approval-refused` (memory
   refused the document, which is never offered for that proposal again),
   `approval-replayed` (only approvals already consumed were found),
@@ -704,8 +827,8 @@ in the record. Settlement looks for a denial again after recording the consumed
 approval, right before the stop fence and the memory write. A denial this process has
 seen is latched: the record is never promoted, and writing `denied` is retried first,
 even if that write failed and the denial has since disappeared. The latch lives in the
-process; across a restart only a durable `denied` record or a still-visible denial
-holds. The consumed-approval history is never truncated. An approval is consumed before memory is written, so it can never
+process; across a restart a durable `denied` record, a still-visible denial or the built-in
+host's list of refused memories (below) holds. The consumed-approval history is never truncated. An approval is consumed before memory is written, so it can never
 settle a second proposal. An interrupted promotion retries the approval it consumed
 while that approval is still verified; `approveRemember` is idempotent, so a target
 already created or promoted is completed (evidence written, pending copy removed)
@@ -721,6 +844,34 @@ finished on the pod after its approval expired, and whose local `approved` recor
 not written, asks the owner again; the daemon does not read memory to detect it. Memory outcomes never fence outbound effects: failed and
 quarantined records are logged as a count, without record content.
 
+The owner decides in the suite's Agent app: Approvals and Chat list `memory/pending/`, and
+the Memory page lists `memory/`. The app takes the addresses, the signed terms and the
+reading of a memory from `@jeswr/agent-memory/contract`, as this daemon does, and offers
+Approve only when it shows everything the stored file says. `test/setup-css.test.ts` runs the
+app's own code (`test/suite-app.ts`) against a real Community Solid Server and this daemon:
+approving, giving permission to use a memory, recalling it and forgetting it.
+
+Forget first signs a refusal of the memory, because its approval would still be valid in anyone's
+copy of the files. The refusal covers the memory's address, whatever is written there, so an app
+that changes the words before Forget can't put the approved ones back afterwards. Then it deletes, in this order: a leftover pending copy, the approvals in the pod that name it,
+the memory (only in the version the owner saw) and its approval evidence. Settlement keeps a
+fact only from the pending copy, under an approval it finds in the pod, so neither a later pass
+nor a restart brings a forgotten memory back. A retry of an interrupted promotion that has already
+read the pending copy when the owner presses Forget can still write it, but it isn't recalled.
+
+The built-in host keeps every verified refusal of a memory in `memory-approvals/refused.json`
+(`src/refused.ts`), by address and by terms, and never drops one. A list from an earlier version,
+which has only terms, is still read. It reads the pod's refusals before each settlement pass and
+each recall, and recalls nothing when the pod, the owner's keys or the file can't be read. So
+putting a forgotten memory back, in any version, does nothing, even after its refusal is deleted
+from the pod. A file over 256 KB in `approvals/` is not a decision and is skipped.
+There are three limits. A refusal deleted before this computer saw it, for example while the agent
+was off, is not known here. And a new installation starts with an empty list, so it knows only the
+refusals that are still in the pod. Last, a refusal is about one memory, not about its words. If
+another app hides an approved memory and leaves a copy of the same words somewhere else, deleting
+the copy doesn't refuse the approved one: when that app puts it back, it is listed under Memory
+again, where Forget ends it for good.
+
 #### The owner's `/remember` command
 
 `createRememberCommand({ memory, ownerWebId })` returns `handle(turn)`, the DESIGN §7
@@ -733,9 +884,10 @@ text. `handle`:
   `/remember` followed by whitespace or the end of the text (no leading space;
   `/rememberance` is not the command);
 - rejects, writing nothing, when no visible character follows the command (whitespace,
-  zero-width and other format characters do not count); when the fact holds a control
-  character other than tab, carriage return or line feed, or a bidirectional override or
-  isolate (U+202A–U+202E, U+2066–U+2069); or when the trimmed fact is longer than
+  zero-width and other format characters do not count); when the fact holds characters a
+  reader can't see but a model can: controls other than tab, carriage return and line feed,
+  bidirectional overrides and isolates, zero-width and tag characters, lone surrogates and
+  extra variation selectors (joiners and direction marks are allowed); or when the trimmed fact is longer than
   `MAX_REMEMBER_FACT_LENGTH` (300) code points, the limit `@jeswr/pkg-memory` puts on the
   origin quote, which is the whole fact;
 - otherwise calls `memory.proposeRemember` with a `preference` fact
@@ -776,9 +928,9 @@ answers `/remember` turns itself rather than through `handle`, because it keeps 
 per-turn replay record. It uses the same helpers from `src/remember-command.ts`: `checkRememberFact` for the
 checks above (a refused fact gets a reply saying why, and nothing is staged) and
 `rememberClaim` for the claim (`propertyID: "note"`), adding the owner turn's result key
-as `idempotencyKey`. No production host constructs `createAgentMemory` yet, so the
-one-time `importCommunicationRules` call (idempotent, restart- and concurrency-safe in
-`@jeswr/agent-memory`) waits for the host that does.
+as `idempotencyKey`. `awp run` builds this memory in `src/builtin-host.ts`. It does not
+make the one-time `importCommunicationRules` call (idempotent, restart- and concurrency-safe in
+`@jeswr/agent-memory`), because it has no rules file to import.
 
 ## Owner conversations (A-018)
 
@@ -789,8 +941,10 @@ loop, after the account passes and before the outbox runs, under the same lease 
 ordering as channel ingest. The notification subscription includes `conversations/`; a
 change notified there ends the loop's pause. Solid container notifications cover membership
 only, so a new conversation wakes the loop at once, but a follow-up turn in an existing
-conversation changes `conversations/<id>/`, not `conversations/`, and is picked up by the
-next poll (at most 30 seconds) unless the server reports it.
+conversation changes `conversations/<id>/`, not `conversations/`. So the loop also lists the
+conversations in use (at most three): every 2 seconds until two minutes after the last turn, every
+5 seconds until ten minutes, and after that only with the ordinary pass (at most 30 seconds). A
+listing that shows a new turn starts an ordinary pass, with every check below.
 
 - **Which turns.** Only turns stored at their own URL in their own conversation inside the
   owner-only workspace, attributed to the owner WebID in the `owner` role, are answered.
@@ -917,7 +1071,9 @@ umask and logs under `~/Library/Logs/jeswr-agent/`. Supply an absolute Node comm
 including the trusted preload, executable and `run` argument. It refuses an
 existing plist or symlink and does not load the job. Noninteractive invocations
 cancel. Operational errors discard arbitrary exception text; command output and
-logs redact paths, WebIDs and addresses. OAuth authorization URLs go only to the
+logs redact paths, WebIDs and addresses.
+`install-systemd` does the same for a Linux user unit (`jeswr-agent.service`): it asks first, never
+replaces an existing file, and prints the command that starts the service instead of running it. OAuth authorization URLs go only to the
 host's explicit browser opener, never to its logger.
 
 Run the app's `lint`, `build`, `typecheck`, `test`, then the repository gate. Tests

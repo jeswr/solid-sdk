@@ -13,6 +13,11 @@ const mocks = vi.hoisted(() => ({
   approvals: vi.fn(),
   outbox: vi.fn(),
   verify: vi.fn(),
+  memories: vi.fn(),
+}));
+vi.mock("../src/apps/agent/lib/memory", async (original) => ({
+  ...(await original<typeof import("../src/apps/agent/lib/memory")>()),
+  readMemoryRequests: mocks.memories,
 }));
 vi.mock("../src/apps/agent/lib/paths", async (original) => ({
   ...(await original<typeof import("../src/apps/agent/lib/paths")>()),
@@ -54,6 +59,57 @@ beforeEach(() => {
   mocks.proposals.mockResolvedValue(collection([]));
   mocks.approvals.mockResolvedValue(collection([]));
   mocks.outbox.mockResolvedValue(collection([]));
+  mocks.memories.mockResolvedValue(collection([]));
+});
+const proposalAt = (name: string, parameters = {}) => ({
+  ...exampleRecords["action-proposal"],
+  id: `https://pod.example/agent/proposals/${name}.ttl`,
+  intent: { ...exampleRecords["action-proposal"].intent, parameters },
+  createdAt: new Date(Date.now() - 1000).toISOString(),
+  validUntil: new Date(Date.now() + 60000).toISOString(),
+});
+it("tells of things to remember, and counts what the Approvals badge counts", async () => {
+  const memory = (name: string, fact?: string) => ({
+    id: `https://pod.example/agent/memory/pending/${name}.trig`,
+    termsDigest: name,
+    memory: fact && { fact },
+    at: fact && "2026-12-01T09:00:00Z",
+  });
+  mocks.memories.mockResolvedValue(
+    collection([
+      loaded(memory("tea", "I like tea")),
+      loaded(memory("odd")),
+      loaded(memory("done", "I like cake")),
+    ]),
+  );
+  mocks.approvals.mockResolvedValue(
+    collection([
+      loaded({
+        approves: memory("done").id,
+        termsDigest: "done",
+        decision: "approve",
+        verification: "verified",
+        createdAt: new Date(Date.now() - 1000).toISOString(),
+        expires: new Date(Date.now() + 60000).toISOString(),
+      }),
+    ]),
+  );
+  // The permissions forbid this one, so there is nothing for the owner to answer.
+  mocks.proposals.mockResolvedValue(
+    collection([loaded(proposalAt("reply")), loaded(proposalAt("never", { prohibited: true }))]),
+  );
+  const list = () =>
+    createAgentNotificationSource(account, vi.fn()).list(new AbortController().signal);
+  const items = await list();
+  expect(items.map(({ title, href }) => [title, href])).toEqual([
+    ["Your agent needs approval", "/agent/approvals/reply"],
+    ["Remember that you like tea", "/agent/approvals/tea"],
+    ["Your agent wants to remember something", "/agent/approvals/odd"],
+  ]);
+  expect(items[1]?.createdAt).toEqual(new Date("2026-12-01T09:00:00Z"));
+  // Memories that can't be read don't hide the rest.
+  mocks.memories.mockRejectedValue(new Error("offline"));
+  expect(await list()).toHaveLength(1);
 });
 it("projects sent activity and pending approvals using the agent's verified queue", async () => {
   const proposal = {

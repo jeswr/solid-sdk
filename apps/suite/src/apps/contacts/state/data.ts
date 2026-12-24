@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
+import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
+import { upcomingContactDates } from "../lib/dates";
 import { normaliseEmail, normalisePhone } from "../lib/dedupe/normalise";
 import type { ListContact } from "../lib/list";
 import type { ContactAddress, ContactData, ContactGroupData, Snapshot } from "../lib/model";
@@ -66,6 +69,49 @@ export function displayBirthday(birthday: string, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(
     new Date(`${birthday}T00:00:00Z`),
   );
+}
+export interface UpcomingBirthday {
+  id: string;
+  name: string;
+  /** The day it falls on this time, `YYYY-MM-DD`. */
+  date: string;
+  /** Whole days from today: 0 is today. */
+  days: number;
+}
+/** How many days ahead birthdays are listed. */
+export const BIRTHDAY_WINDOW = 30;
+/** Birthdays from today (the reader's own calendar day) on, soonest first. */
+export function upcomingBirthdays(
+  people: readonly Snapshot<ContactData>[],
+  now: Date,
+): UpcomingBirthday[] {
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = (time: number) => new Date(time).toISOString().slice(0, 10);
+  const contacts = people.flatMap(({ url, data }) => {
+    // The planner refuses a whole list for one bad entry, so only sound ones go in.
+    const name = singleLine(data.name);
+    const birthday = birthdayOrUndefined(data.birthday ?? "");
+    return name && birthday ? [{ id: `${url}#this`, name, birthday }] : [];
+  });
+  return upcomingContactDates(
+    contacts,
+    { start: day(today), end: day(today + BIRTHDAY_WINDOW * 86_400_000) },
+    { leapDay: "mar1" },
+  ).map(({ contactId, contactName, date }) => ({
+    id: contactId,
+    name: contactName,
+    date,
+    days: Math.round((Date.parse(date) - today) / 86_400_000),
+  }));
+}
+/** Mail's compose page, addressed to these people. */
+export function composeHref(...emails: readonly string[]): string {
+  const to = emails.map((email) => email.replace(/^mailto:/i, "")).join(",");
+  return `/mail/compose?to=${encodeURIComponent(to)}`;
+}
+/** Chat's direct conversation with this person: the existing one, or a new one. */
+export function messageHref(webId: string): string {
+  return `/chat/new?with=${encodeURIComponent(webId)}`;
 }
 export function displayPhone(phone: string): string {
   const bare = phone.replace(/^tel:/, "");
@@ -177,10 +223,9 @@ export function filterContacts(
   group?: Snapshot<ContactGroupData>,
   onlyStarred = false,
 ) {
+  const members = group && new Set(group.data.members);
   return contacts.filter(
-    (contact) =>
-      (!onlyStarred || starred.has(contact.id)) &&
-      (!group || group.data.members?.includes(contact.id)),
+    (contact) => (!onlyStarred || starred.has(contact.id)) && (!members || members.has(contact.id)),
   );
 }
 

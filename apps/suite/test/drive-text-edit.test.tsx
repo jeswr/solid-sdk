@@ -379,7 +379,8 @@ test("Markdown stays readable and editable as plain text when its formatter cann
       contentType: "text/markdown",
       body: "# Plans",
     });
-    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    // The formatter is imported on demand, which can take over a second on a busy machine.
+    await vi.waitFor(() => expect(load).toHaveBeenCalled(), 5_000);
     await act(async () => {});
     expect(get.getByText("# Plans")).toBeTruthy();
     expect(get.queryByRole("heading", { name: "Plans" })).toBeNull();
@@ -389,7 +390,7 @@ test("Markdown stays readable and editable as plain text when its formatter cann
     vi.doUnmock(formatter);
   }
   const { view } = await setup({ preview: true, contentType: "text/markdown", body: "# Plans" });
-  await vi.waitFor(() => expect(view.host.querySelector("h1")?.textContent).toBe("Plans"));
+  await vi.waitFor(() => expect(view.host.querySelector("h1")?.textContent).toBe("Plans"), 5_000);
 });
 
 test("Escape and Cancel preserve changed drafts until confirmed, and return focus to Edit", async () => {

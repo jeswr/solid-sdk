@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { AskContext, useAsk } from "../../src/apps/ask/state/ask-context";
@@ -10,18 +11,7 @@ function Consumer() {
 }
 it("exposes the session's question snapshot and fails clearly outside its provider", () => {
   expect(() => renderToStaticMarkup(<Consumer />)).toThrow("active pod session");
-  const controller = new AskController(
-    {
-      count: 0,
-      scopes: [],
-      limited: false,
-      inboxUnidentified: false,
-      retrieve: () => [],
-      dispose: () => {},
-    },
-    { answer: async () => "unused" },
-    true,
-  );
+  const controller = new AskController();
   expect(
     renderToStaticMarkup(
       <AskContext value={controller}>

@@ -1,0 +1,131 @@
+// AUTHORED-BY Claude Opus 5.6
+/** What the item readers share: the documents that were read, and the names of the people. */
+import type { PodFact, PodItem } from "@jeswr/pod-ask";
+import { textChips } from "@jeswr/suite-sdk/chips/core";
+import { canonicalize, NS } from "@jeswr/suite-vocab";
+import type { DatasetCore } from "@rdfjs/types";
+import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
+import { encodeRef } from "@/lib/refs";
+
+/** One file of the pod: RDF as a dataset, anything else that could be read as text. */
+export interface PodDocument {
+  url: string;
+  dataset?: DatasetCore;
+  body?: string;
+  modified?: string;
+}
+export interface PodOwner {
+  storageUrl: string;
+  webId: string;
+  name: string;
+}
+
+/** Long enough for a real document, short enough that one file cannot fill the memory. */
+export const MAX_TEXT = 60_000;
+
+export function documentOf(iri: string): string {
+  const hash = iri.indexOf("#");
+  return hash < 0 ? iri : iri.slice(0, hash);
+}
+export function isoOf(value: Date | undefined): string | undefined {
+  return value && !Number.isNaN(value.getTime()) ? value.toISOString() : undefined;
+}
+/** An xsd:date reads as midnight UTC, and is that calendar day in every zone. */
+export const dayOf = (value: Date | undefined) => isoOf(value)?.slice(0, 10);
+
+/** One fact, or none when there is nothing to say. */
+export function fact(
+  label: string,
+  value: string | number | undefined,
+  kind?: PodFact["kind"],
+): PodFact[] {
+  const text = String(value ?? "").trim();
+  return text ? [{ label, value: text.slice(0, 500), ...(kind ? { kind } : {}) }] : [];
+}
+/** Explicit mentions read as their label, never as the address behind them. */
+export function plain(text: string): string {
+  let result = text;
+  for (const { ref, from, to } of textChips(text).reverse())
+    result = `${result.slice(0, from)}${ref.label}${result.slice(to)}`;
+  return result;
+}
+type Loose<T> = { [Key in keyof T]: T[Key] | undefined };
+/** An item without its empty fields: no blank text, no empty list. */
+export function item(fields: Loose<PodItem> & Pick<PodItem, "url" | "kind" | "app">): PodItem {
+  const kept = Object.entries(fields).filter(
+    ([, value]) =>
+      value !== undefined &&
+      !(Array.isArray(value) && value.length === 0) &&
+      !(typeof value === "string" && !value.trim()),
+  );
+  const result = Object.fromEntries(kept) as unknown as PodItem;
+  return {
+    ...result,
+    title: (fields.title ?? "").trim().slice(0, 300) || "Untitled",
+    ...(result.text ? { text: plain(result.text).trim().slice(0, MAX_TEXT) } : {}),
+  };
+}
+
+class Typed extends TermWrapper {
+  get types() {
+    return SetFrom.subjectPredicate(
+      this,
+      `${NS.RDF}type`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+}
+/** Every subject that has a class, with its classes in the suite's current spelling. */
+export function typedSubjects(dataset: DatasetCore): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>();
+  for (const { subject } of dataset.match(null, DataFactory.namedNode(`${NS.RDF}type`)))
+    if (subject.termType === "NamedNode" && !found.has(subject.value))
+      found.set(
+        subject.value,
+        new Set([...new Typed(subject, dataset, DataFactory).types].map(canonicalize)),
+      );
+  return found;
+}
+
+export class PodSource {
+  readonly #documents: ReadonlyMap<string, PodDocument>;
+  readonly #names = new Map<string, string>();
+  readonly #cache = new Map<string, unknown>();
+
+  constructor(
+    readonly documents: readonly PodDocument[],
+    readonly owner: PodOwner,
+    readonly now: Date,
+    readonly timeZone: string,
+  ) {
+    this.#documents = new Map(documents.map((document) => [document.url, document]));
+    this.name(owner.webId, owner.name);
+  }
+
+  /** The document that describes something, when it was read. */
+  dataset(iri: string): DatasetCore | undefined {
+    return this.#documents.get(documentOf(iri))?.dataset;
+  }
+  /** Work that many items ask for again, such as the title of the calendar they are in. */
+  once<T>(kind: string, key: string, work: () => T): T {
+    const id = `${kind} ${key}`;
+    if (!this.#cache.has(id)) this.#cache.set(id, work());
+    return this.#cache.get(id) as T;
+  }
+  name(address: string, name: string | undefined): void {
+    if (name?.trim() && !this.#names.has(address)) this.#names.set(address, name.trim());
+  }
+  /** The name for a WebID or an email address, if the pod has one. */
+  person(address: string | undefined): string | undefined {
+    return address === undefined ? undefined : this.#names.get(address);
+  }
+  path(url: string): string {
+    const { storageUrl } = this.owner;
+    return url.startsWith(storageUrl) ? url.slice(storageUrl.length) : "";
+  }
+}
+
+/** Drive shows any file of the pod. */
+export const driveHref = (url: string) => `/drive/p/${encodeRef(documentOf(url))}`;

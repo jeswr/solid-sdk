@@ -19,6 +19,17 @@ describe("system folder names", () => {
     ])
       expect(currentFolderIri(iri)).toBe(iri);
   });
+  it("reads the label older imports kept spam under as the Spam folder", () => {
+    const spam = `${folders}system%3Aspam.ttl`;
+    expect(currentFolderIri(`${folders}Spam.ttl`)).toBe(spam);
+    expect(currentFolderIri(`${folders}Spam.ttl#it`)).toBe(`${spam}#it`);
+    for (const iri of [
+      `${folders}spam.ttl#it`,
+      `${folders}Spam~20traps.ttl#it`,
+      "https://pod.example/mail/me/messages/Spam.ttl#it",
+    ])
+      expect(currentFolderIri(iri)).toBe(iri);
+  });
   it("renames subjects and objects, and keeps literals and blank nodes", () => {
     const source = new Store(
       new Parser().parse(`<${folders}system:inbox.ttl#it> <https://e.example/title> "system:inbox".

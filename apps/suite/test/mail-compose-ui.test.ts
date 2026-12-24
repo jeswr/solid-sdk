@@ -10,11 +10,12 @@ import { encodeRef } from "../src/lib/refs";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
-  mode: "demo" as "demo" | "solid" | "extension",
+  session: { mode: "demo" as "demo" | "solid" | "extension" },
   params: new URLSearchParams(),
   router: { push: vi.fn(), replace: vi.fn() },
   invalidate: vi.fn(),
-  toast: vi.fn(),
+  settledAccount: vi.fn(() => Promise.resolve("personal")),
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
@@ -29,12 +30,14 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMail: () => ({
     client,
     account: "personal",
-    session: { mode: mocks.mode },
+    settledAccount: () => mocks.settledAccount(),
+    // The same object on every render, as the real provider gives.
+    session: mocks.session,
     invalidate: mocks.invalidate,
   }),
 }));
 
-import { ComposePage } from "../src/apps/mail/components/compose";
+import { AUTOSAVE_MS, ComposePage } from "../src/apps/mail/components/compose";
 
 const requireSuite = createRequire(new URL("../package.json", import.meta.url));
 const axe = createRequire(requireSuite.resolve("@axe-core/playwright"))("axe-core") as {
@@ -47,7 +50,7 @@ const fields = { to: ["bob@example.org"], cc: [], subject: "Garden rota", text: 
 let client: MailClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.mode = "demo";
+  mocks.session.mode = "demo";
   mocks.params = new URLSearchParams();
   const pod = createDemoPod({ root: "https://mail.example/" });
   client = new MailClient(pod.fetch, pod.root, `${pod.root}profile/card#me`, "demo");
@@ -100,8 +103,8 @@ it.each([
   "demo",
   "solid",
   "extension",
-] as const)("enables Send with recipients only in %s mode and keeps the form accessible", async (mode) => {
-  mocks.mode = mode;
+] as const)("enables Send once there is a recipient in %s mode and keeps the form accessible", async (mode) => {
+  mocks.session.mode = mode;
   const view = await mount(h("main", null, h(ComposePage)));
   expect(button(view.host, "Send").disabled).toBe(true);
   expect((await shortcut(view.host, "ctrlKey")).defaultPrevented).toBe(false);
@@ -110,26 +113,11 @@ it.each([
   );
   expect(mocks.toast).not.toHaveBeenCalled();
   await fill(view.host, "To", "Bob Example <bob@example.org>");
-  expect(button(view.host, "Send").disabled).toBe(mode !== "demo");
-  expect(view.host.textContent).toContain(
-    mode === "demo"
-      ? "Demo pod: Send files the message in Sent. Nothing leaves your browser."
-      : "Sending needs a connected mail account. Drafts are saved in your pod.",
-  );
-  const note = document.getElementById(
-    button(view.host, "Send").getAttribute("aria-describedby") ?? "",
-  );
-  expect(note?.textContent).toContain(
-    mode === "demo" ? "Nothing leaves" : "connected mail account",
-  );
+  expect(button(view.host, "Send").disabled).toBe(false);
   await fill(view.host, "To", " , ; ");
   expect(button(view.host, "Send").disabled).toBe(true);
   await fill(view.host, "Cc", "cara@example.org");
-  expect(button(view.host, "Send").disabled).toBe(mode !== "demo");
-  if (mode !== "demo") {
-    expect((await shortcut(view.host, "metaKey")).defaultPrevented).toBe(false);
-    expect(mocks.router.push).not.toHaveBeenCalled();
-  }
+  expect(button(view.host, "Send").disabled).toBe(false);
   const results = await axe.run(view.host, { rules: { "color-contrast": { enabled: false } } });
   expect(results.violations).toEqual([]);
   await view.unmount();
@@ -148,7 +136,7 @@ it("saves a new compose before sending, uses the new ETag, toasts with a View li
   const trigger = button(view.host, "Send");
   await act(() => trigger.focus());
   await click(trigger);
-  expect(save).toHaveBeenCalledWith("personal", fields, undefined);
+  expect(save).toHaveBeenCalledWith("personal", fields, undefined, { id: expect.any(String) });
   expect(send).not.toHaveBeenCalled();
   expect(trigger.disabled).toBe(false);
   expect(trigger.getAttribute("aria-disabled")).toBe("true");
@@ -302,14 +290,325 @@ it("keeps malformed recipients in compose and never sends after draft validation
 });
 
 it("retains explicit Save draft behaviour for non-demo compose", async () => {
-  mocks.mode = "solid";
+  mocks.session.mode = "solid";
   const view = await mount(h(ComposePage));
   await fill(view.host, "To", "bob@example.org");
   await click(button(view.host, "Save draft"));
   expect(mocks.router.replace).toHaveBeenCalledWith(
     expect.stringMatching(/^\/mail\/compose\?draft=/),
+    { scroll: false },
   );
   expect(mocks.toast).toHaveBeenCalledWith("Draft saved");
-  expect(button(view.host, "Send").disabled).toBe(true);
+  await view.unmount();
+});
+
+/** The dialogs render outside the form, at the end of the body. */
+function dialogButton(text: string) {
+  const found = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="dialog"] :is(a, button), [role="alertdialog"] button',
+    ),
+  ].find((node) => node.textContent === text);
+  if (!found) throw new Error(`Missing ${text}`);
+  return found;
+}
+/** The draft in the URL the form asked for. */
+const addressed = () =>
+  String(mocks.router.replace.mock.calls.at(-1)?.[0]).split("draft=")[1] as string;
+const waitForAutosave = () => act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_MS + 100));
+
+it("saves by itself once typing stops, and keeps the same form when the draft gets its URL", async () => {
+  vi.useFakeTimers();
+  try {
+    const save = vi.spyOn(client, "saveDraft");
+    const view = await mount(h(ComposePage));
+    await waitForAutosave();
+    expect(save).not.toHaveBeenCalled(); // Nothing typed, nothing kept.
+    await fill(view.host, "Message", "Water Thurs");
+    await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_MS - 100));
+    await fill(view.host, "Message", "Water Thursday?");
+    await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_MS - 100));
+    expect(save).not.toHaveBeenCalled();
+    const message = control(view.host, "Message");
+    await act(() => message.focus());
+    await waitForAutosave();
+    expect(save).toHaveBeenCalledOnce();
+    expect(view.host.querySelector(".mail-compose-status")?.textContent).toBe("Saved.");
+    const read = vi.spyOn(client, "draft");
+    mocks.params = new URLSearchParams(`draft=${addressed()}`);
+    await view.render(h(ComposePage));
+    // Remounting here used to lose the caret and whatever was typed meanwhile.
+    expect(control(view.host, "Message")).toBe(message);
+    expect(document.activeElement).toBe(message);
+    expect(read).not.toHaveBeenCalled();
+    await fill(view.host, "To", "bob@example.org, car");
+    await waitForAutosave();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]?.[1].to).toEqual(["bob@example.org"]);
+    expect(view.host.querySelector(".mail-compose-status")?.textContent).toContain("“car”");
+    // The sidebar's Compose starts a new message, not the draft again.
+    mocks.params = new URLSearchParams();
+    await view.render(h(ComposePage));
+    expect(control(view.host, "Message").value).toBe("");
+    await view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the last words when the person goes to another page, and nothing after a discard", async () => {
+  const save = vi.spyOn(client, "saveDraft");
+  const { saved, view } = await editing();
+  await fill(view.host, "Message", "Last words");
+  await view.unmount();
+  await vi.waitFor(async () => expect((await client.draft(saved.iri)).text).toBe("Last words"));
+  expect(mocks.router.replace).not.toHaveBeenCalled();
+  const again = await mount(h(ComposePage));
+  await vi.waitFor(() => control(again.host, "Message"));
+  save.mockClear();
+  await fill(again.host, "Message", "Never mind");
+  await click(button(again.host, "Discard"));
+  await click(dialogButton("Discard"));
+  await vi.waitFor(() => expect(mocks.router.push).toHaveBeenCalledWith("/mail/drafts"));
+  await again.unmount();
+  expect(save).not.toHaveBeenCalled();
+  await expect(client.draft(saved.iri)).rejects.toMatchObject({ code: "not-found" });
+});
+
+it("says when an autosave fails and tries again after the next change", async () => {
+  const { view } = await editing();
+  vi.useFakeTimers();
+  try {
+    vi.spyOn(client, "saveDraft").mockRejectedValueOnce(new MailError("http", 500));
+    await fill(view.host, "Message", "One");
+    await waitForAutosave();
+    const status = () => view.host.querySelector(".mail-compose-status")?.textContent;
+    expect(status()).toBe("Not saved. Can't reach your storage. Try again.");
+    await fill(view.host, "Message", "Two");
+    await waitForAutosave();
+    expect(status()).toBe("Saved.");
+  } finally {
+    vi.useRealTimers();
+    await view.unmount();
+  }
+});
+
+it("starts a message to the people and with the subject of its link", async () => {
+  mocks.params = new URLSearchParams({ to: "bob@example.org", subject: "Garden rota" });
+  const save = vi.spyOn(client, "saveDraft");
+  const view = await mount(h(ComposePage));
+  expect(control(view.host, "To").value).toBe("bob@example.org");
+  expect(control(view.host, "Subject").value).toBe("Garden rota");
+  await view.unmount();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("hands a real pod's message to the email app and files it in Sent once it went", async () => {
+  mocks.session.mode = "solid";
+  const { saved, view } = await editing();
+  await click(button(view.host, "Send"));
+  const link = dialogButton("Open email app");
+  expect(link.getAttribute("href")).toBe(
+    "mailto:bob%40example.org?subject=Garden%20rota&body=Water%20Thursday%3F",
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("can't deliver it");
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  await click(dialogButton("Mark as sent"));
+  await vi.waitFor(() => expect(mocks.router.push).toHaveBeenCalledWith("/mail/sent"));
+  await expect(client.draft(saved.iri)).rejects.toMatchObject({ code: "not-found" });
+  await view.unmount();
+});
+
+it("waits for the pod's accounts before the first save, and stays in that account", async () => {
+  // Saving under the guess made a second, empty-looking mail account.
+  const accounts = deferred<string>();
+  mocks.settledAccount.mockReturnValueOnce(accounts.promise);
+  const save = vi.spyOn(client, "saveDraft");
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Early");
+  await click(button(view.host, "Save draft"));
+  expect(save).not.toHaveBeenCalled();
+  await act(() => accounts.resolve("work"));
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(control(view.host, "Subject").readOnly).toBe(false));
+  await fill(view.host, "Subject", "Later");
+  await click(button(view.host, "Save draft"));
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls.map(([name]) => name)).toEqual(["work", "work"]);
+  await view.unmount();
+});
+
+const statusOf = (host: HTMLElement) => host.querySelector(".mail-compose-status")?.textContent;
+/** Every request to a matching address fails, as on a bad connection. */
+function failing(part: string) {
+  const load = client.store.load.bind(client.store);
+  return vi
+    .spyOn(client.store, "load")
+    .mockImplementation((url, create) =>
+      url.includes(part) ? Promise.reject(new MailError("http", 500)) : load(url, create),
+    );
+}
+
+it("keeps saving after one request behind an autosave fails", async () => {
+  // The new version was lost with the error, so every later save looked like a conflict.
+  const { saved, view } = await editing();
+  vi.useFakeTimers();
+  try {
+    const failure = failing("/folders/");
+    await fill(view.host, "Message", "One");
+    await waitForAutosave();
+    failure.mockRestore();
+    for (const text of ["Two", "Three"]) {
+      await fill(view.host, "Message", text);
+      await waitForAutosave();
+      expect(statusOf(view.host)).toBe("Saved.");
+      expect((await client.draft(saved.iri)).text).toBe(text);
+    }
+  } finally {
+    vi.useRealTimers();
+    await view.unmount();
+  }
+});
+
+it("keeps one draft when the first saves of a message fail part way", async () => {
+  vi.useFakeTimers();
+  const view = await mount(h(ComposePage));
+  try {
+    const failure = failing("/folders/");
+    for (const text of ["One", "Two"]) {
+      await fill(view.host, "Message", text);
+      await waitForAutosave();
+      expect(statusOf(view.host)).toContain("Not saved.");
+    }
+    failure.mockRestore();
+    await fill(view.host, "Message", "Three");
+    await waitForAutosave();
+    expect(statusOf(view.host)).toBe("Saved.");
+    expect(await client.store.list(`${client.root("personal")}messages/`)).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    await view.unmount();
+  }
+});
+
+it("says so when the last words can't be saved after the person has left", async () => {
+  const { view } = await editing();
+  vi.spyOn(client, "saveDraft").mockRejectedValue(new MailError("http", 500));
+  await fill(view.host, "Message", "Last words");
+  await view.unmount();
+  await vi.waitFor(() =>
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Your last changes to a draft weren't saved. Can't reach your storage. Try again.",
+    ),
+  );
+});
+
+it.each([
+  true,
+  false,
+])("finishes attaching a file before the leaving save, or says it failed (%s)", async (works) => {
+  const { saved, view } = await editing();
+  const attach = client.attachToDraft.bind(client);
+  const gate = deferred<void>();
+  vi.spyOn(client, "attachToDraft").mockImplementation(async (draft, file) => {
+    await gate.promise;
+    if (!works) throw new MailError("http", 500);
+    return attach(draft, file);
+  });
+  await fill(view.host, "Message", "Typed, then attached");
+  const picker = view.host.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!picker) throw new Error("Missing file picker");
+  Object.defineProperty(picker, "files", { value: [new File(["x"], "a.txt")] });
+  await act(() => picker.dispatchEvent(new Event("change", { bubbles: true })));
+  await view.unmount();
+  // Time for a save that does not wait its turn.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  gate.resolve();
+  await vi.waitFor(async () =>
+    expect((await client.draft(saved.iri)).text).toBe("Typed, then attached"),
+  );
+  expect((await client.draft(saved.iri)).attachments).toHaveLength(works ? 1 : 0);
+  if (works) expect(mocks.toast.error).not.toHaveBeenCalled();
+  else
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Not every file was attached to your draft. Can't reach your storage. Try again.",
+    );
+});
+
+it("does not cancel a followed link when the first save finishes meanwhile", async () => {
+  const pending = deferred<void>();
+  const persist = client.saveDraft.bind(client);
+  const save = vi.spyOn(client, "saveDraft").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return persist(...args);
+  });
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Message", "Water Thursday?");
+  await click(button(view.host, "Save draft"));
+  expect(save).toHaveBeenCalledOnce();
+  const link = document.createElement("a");
+  link.href = "/mail/inbox";
+  document.body.append(link);
+  // As the router's own link does.
+  link.addEventListener("click", (event) => event.preventDefault());
+  await act(() => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+  link.remove();
+  await act(() => pending.resolve());
+  await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("Draft saved"));
+  expect(mocks.router.replace).not.toHaveBeenCalled();
+  // Still here after all: the next save shows the draft's URL.
+  await vi.waitFor(() => expect(control(view.host, "Message").readOnly).toBe(false));
+  await fill(view.host, "Message", "Water Friday?");
+  await click(button(view.host, "Save draft"));
+  await vi.waitFor(() => expect(mocks.router.replace).toHaveBeenCalledOnce());
+  await view.unmount();
+});
+
+it("keeps line breaks from a mail link out of the subject and the email app's link", async () => {
+  mocks.session.mode = "solid";
+  mocks.params = new URLSearchParams({
+    to: "bob@example.org",
+    subject: "Hello\r\nBcc: eve@example.net",
+  });
+  const view = await mount(h(ComposePage));
+  expect(control(view.host, "Subject").value).toBe("Hello Bcc: eve@example.net");
+  await click(button(view.host, "Send"));
+  await vi.waitFor(() =>
+    expect(dialogButton("Open email app").getAttribute("href")).toBe(
+      "mailto:bob%40example.org?subject=Hello%20Bcc%3A%20eve%40example.net",
+    ),
+  );
+  await view.unmount();
+});
+
+it("offers to copy the addresses that don't fit in the email app's link", async () => {
+  mocks.session.mode = "solid";
+  const to = Array.from({ length: 100 }, (_, index) => `person-${index}@example.org`).join(", ");
+  mocks.params = new URLSearchParams({ to, subject: "Rota" });
+  const view = await mount(h(ComposePage));
+  await click(button(view.host, "Send"));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "too many addresses to hand over",
+    ),
+  );
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await click(dialogButton("Copy To addresses"));
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(to);
+  expect(() => dialogButton("Copy Cc addresses")).toThrow();
+  await view.unmount();
+});
+
+it("discards the text of a first save that failed part of the way", async () => {
+  const drop = vi.spyOn(client, "discardCreation");
+  vi.spyOn(client, "saveDraft").mockRejectedValueOnce(new Error("down"));
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Subject", "Private");
+  await click(button(view.host, "Save draft"));
+  await vi.waitFor(() => expect(view.host.querySelector('[role="alert"]')).not.toBeNull());
+  await click(button(view.host, "Discard"));
+  await click(dialogButton("Discard"));
+  await vi.waitFor(() => expect(drop).toHaveBeenCalledWith("personal", { id: expect.any(String) }));
   await view.unmount();
 });

@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import { birthdayOrUndefined } from "@jeswr/solid-task-model/contacts";
 import { z } from "zod";
 import type { ContactAddress, ContactData } from "./model";
 import { MAX_ADDRESSES } from "./model/data";
-import { normalisePhoneNumber, parsePhoneNumber } from "./phone";
+import { normalisePhoneNumber, type PhoneRegion, SUPPORTED_PHONE_REGIONS } from "./phone";
 import { MAX_ADDRESS_COMPONENT_LENGTH, MAX_STREET_LINES } from "./postal/types";
 
 /** Absolute HTTPS, with HTTP reserved for local development. Never accept URL credentials. */
@@ -21,14 +22,66 @@ export function secureContactUrl(value: string): boolean {
     return false;
   }
 }
-const phone = z
-  .string()
-  .trim()
-  .refine((value) => {
-    if (!value) return true;
-    const result = normalisePhoneNumber(value.replace(/^tel:/i, ""));
-    return result.ok && result.number.extension === null;
-  }, "Enter an international phone number, such as +1 202 555 0123, without an extension.");
+export interface PhoneOptions {
+  /** The country a number without + is read in. Without one, such a number is refused. */
+  region?: PhoneRegion | undefined;
+  /** The contact's stored numbers, kept as they are while unchanged, whoever wrote them. */
+  stored?: readonly string[] | undefined;
+}
+/** The time zones a country keeps, where the browser knows them. */
+function timeZones(country: string): readonly string[] | undefined {
+  const locale = new Intl.Locale(`und-${country}`) as Intl.Locale & {
+    getTimeZones?(): string[] | undefined;
+  };
+  return locale.getTimeZones?.();
+}
+/**
+ * The country to read local numbers in, when the phone library has its numbering plan. With the
+ * device's `timeZone`, only when that country keeps it: US English is the language of many
+ * browsers outside the US, and a local number there would be saved as a US one. Then the person is
+ * asked for the country code instead.
+ */
+export function phoneRegion(country: string, timeZone?: string): PhoneRegion | undefined {
+  const region = SUPPORTED_PHONE_REGIONS.find((region) => region === country);
+  // Some browsers say UTC everywhere, for privacy.
+  if (!region || !timeZone || timeZone === "UTC") return region;
+  return (timeZones(region)?.includes(timeZone) ?? true) ? region : undefined;
+}
+/**
+ * The number to store for what was typed, or undefined when it cannot be one. The phone library
+ * knows a few countries' numbering plans; any other country's number is taken as written once it
+ * has its country code. Extensions are refused, since the model cannot store them.
+ */
+export function phoneToStore(
+  input: string,
+  { region, stored = [] }: PhoneOptions = {},
+): string | undefined {
+  const value = input.trim().replace(/^tel:/i, "");
+  if (stored.includes(value)) return value;
+  const number = value
+    // "00" is the international prefix nearly everywhere, and "(0)" is not dialled after a code.
+    .replace(/^00(?=[1-9])/, "+")
+    .replace(/^(\+\d{1,3}) ?\(0\)/, "$1");
+  const result = normalisePhoneNumber(number, region);
+  if (result.ok) return result.number.extension === null ? result.number.e164 : undefined;
+  if (!/^\+?[0-9 .()-]+$/.test(number)) return undefined;
+  let digits = number.replace(/[ .()-]/g, "");
+  // The library has only some United Kingdom numbers: this covers the other areas.
+  if (region === "GB" && /^0[1-9]\d{8,9}$/.test(digits)) digits = `+44${digits.slice(1)}`;
+  if (/^\+44/.test(digits)) return /^\+44[1-9]\d{8,9}$/.test(digits) ? digits : undefined;
+  // The library's plans for +1 and +61 are complete, so what it refused there is a mistake.
+  return /^\+(?!1|61)[2-9]\d{6,14}$/.test(digits) ? digits : undefined;
+}
+const phoneField = (options?: PhoneOptions) =>
+  z
+    .string()
+    .trim()
+    .refine(
+      (value) => !value || phoneToStore(value, options) !== undefined,
+      options?.region
+        ? "Enter a full phone number. For another country, start with + and its code. Extensions can't be saved."
+        : "Start with + and the country code, such as +1 202 555 0123. Extensions can't be saved.",
+    );
 // AUTHORED-BY Claude Opus 5.5
 const tooLong = "This address is too long.";
 export const ADDRESS_PARTS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -107,28 +160,33 @@ function photoField(initial?: string) {
       "Enter an image address that starts with https://.",
     );
 }
-const contactFormBase = z.object({
-  name: z.string().trim().min(1, "Enter a full name."),
-  organization: z.string().trim(),
-  emails: z.array(
-    z.object({
-      value: z
-        .string()
-        .trim()
-        .refine(
-          (value) => value === "" || z.email().safeParse(value.replace(/^mailto:/i, "")).success,
-          "Enter a valid email address.",
-        ),
-    }),
-  ),
-  phones: z.array(z.object({ value: phone })),
-  webId: z
+/** An email, or one the contact already has, kept as it is whoever wrote it. */
+const emailField = (stored: readonly string[] = []) =>
+  z
     .string()
     .trim()
     .refine(
-      (value) => value === "" || secureContactUrl(value),
-      "Enter an absolute HTTPS WebID (HTTP is allowed only on localhost).",
-    ),
+      (value) =>
+        value === "" ||
+        stored.includes(value) ||
+        z.email().safeParse(value.replace(/^mailto:/i, "")).success,
+      "Enter a valid email address.",
+    );
+/** An account address, or the one the contact already has. */
+const accountField = (stored?: string) =>
+  z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || value === stored || secureContactUrl(value),
+      "Enter the whole account address, starting with https://.",
+    );
+const contactFormBase = z.object({
+  name: z.string().trim().min(1, "Enter a full name."),
+  organization: z.string().trim(),
+  emails: z.array(z.object({ value: emailField() })),
+  phones: z.array(z.object({ value: phoneField() })),
+  webId: accountField(),
   note: z.string().trim(),
   birthday: z
     .string()
@@ -143,26 +201,41 @@ const contactFormBase = z.object({
 });
 /**
  * The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits,
- * and its loaded photo so an unchanged one is accepted.
+ * its loaded photo so an unchanged one is accepted, how to read phone numbers, and its loaded
+ * emails and account address, which are accepted while unchanged.
  */
-export function contactFormSchemaFor(initial?: readonly AddressFormValues[], photo?: string) {
-  return contactFormBase.extend({ addresses: addressList(initial), photo: photoField(photo) });
+export function contactFormSchemaFor(
+  initial?: readonly AddressFormValues[],
+  photo?: string,
+  phone?: PhoneOptions,
+  stored?: { emails: readonly string[]; webId: string },
+) {
+  return contactFormBase.extend({
+    emails: z.array(z.object({ value: emailField(stored?.emails) })),
+    webId: accountField(stored?.webId),
+    addresses: addressList(initial),
+    photo: photoField(photo),
+    phones: z.array(z.object({ value: phoneField(phone) })),
+  });
 }
 export const contactFormSchema = contactFormSchemaFor();
 export type ContactFormValues = z.infer<typeof contactFormSchema>;
+/** A new contact starts with an empty email and phone; editing shows only what is there. */
 export function contactFormDefaults(
   data: ContactData = { name: "" },
   labels: string[] = [],
+  blanks = true,
 ): ContactFormValues {
+  const blank = blanks ? [{ value: "" }] : [];
   return {
     name: data.name,
     organization: data.organization ?? "",
     emails: data.emails?.length
       ? data.emails.map((value) => ({ value: value.replace(/^mailto:/i, "") }))
-      : [{ value: "" }],
+      : [...blank],
     phones: data.phones?.length
       ? data.phones.map((value) => ({ value: value.replace(/^tel:/i, "") }))
-      : [{ value: "" }],
+      : [...blank],
     addresses: (data.addresses ?? []).map((address) => ({
       kind: address.kind ?? "",
       street: address.street ?? "",
@@ -179,7 +252,11 @@ export function contactFormDefaults(
   };
 }
 /** Explicit undefined clears optional fields through ContactPatch. */
-export function contactFormData(values: ContactFormValues, schema = contactFormSchema) {
+export function contactFormData(
+  values: ContactFormValues,
+  schema = contactFormSchema,
+  phone?: PhoneOptions,
+) {
   const clean = schema.parse(values);
   return {
     name: clean.name,
@@ -189,9 +266,7 @@ export function contactFormData(values: ContactFormValues, schema = contactFormS
       .map(({ value }) => `mailto:${value.replace(/^mailto:/i, "")}`),
     phones: clean.phones
       .filter(({ value }) => value)
-      .map(({ value }) => {
-        return `tel:${parsePhoneNumber(value.replace(/^tel:/i, "")).e164}`;
-      }),
+      .map(({ value }) => `tel:${phoneToStore(value, phone)}`),
     addresses: clean.addresses
       .map(addressData)
       .filter((address): address is ContactAddress => address !== undefined),
