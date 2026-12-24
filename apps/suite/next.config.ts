@@ -110,6 +110,16 @@ const config: NextConfig = {
         enforce: true,
         priority: 5,
       };
+      // Then the small modules no other group took, which would be copied into every chunk that
+      // uses them. The lowest priority leaves larger shared code in chunks of its own.
+      config.optimization.splitChunks.cacheGroups.phoneSmall = {
+        name: "phone-small",
+        chunks: "all",
+        minChunks: 12,
+        enforce: true,
+        priority: 4,
+        test: (module: { size(): number }) => module.size() <= 4000,
+      };
       config.plugins.push(
         new webpack.IgnorePlugin({
           resourceRegExp: /^\.\/(?!en-us-)[a-z0-9-]+-[A-Za-z0-9_-]{8}\.js$/,

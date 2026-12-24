@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
 import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
 import { accessModel } from "@jeswr/pod-access/requests-solid";
-import { CapabilitiesError } from "@jeswr/storage-capabilities";
+import { CapabilitiesError, parseLinkHeaders } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
+import { SOLID } from "@jeswr/storage-capabilities/vocab";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { abortableFetch } from "./abort.js";
 import { createWacImportStorage } from "./storage-pod-writer.js";
@@ -25,6 +27,33 @@ interface SessionOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * Discovery reads the pod, plus the one address outside it that the pod's own root names as its
+ * storage description: Community Solid Server keeps a single description for all of its pods, at
+ * `<origin>/.well-known/solid`, above each of them. Only a GET of that exact address on the
+ * pod's origin is let through, without following a redirect. All else stays inside the pod.
+ */
+function createDiscoveryFetch(
+  root: string,
+  transport: typeof fetch,
+  scopedFetch: typeof fetch,
+): typeof fetch {
+  let description: string | undefined;
+  return async (input, init) => {
+    if (description && input === description && init?.method === "GET")
+      return transport(description, { ...init, redirect: "manual" });
+    const response = await scopedFetch(input, init);
+    if (input === root && init?.method === "HEAD" && response.ok) {
+      const target = parseLinkHeaders(response.headers.get("link"), root).find(
+        ({ context, rel }) =>
+          context === root && rel.includes(SOLID.storageDescription.toLowerCase()),
+      )?.target;
+      description = target && new URL(target).origin === new URL(root).origin ? target : undefined;
+    }
+    return response;
+  };
+}
+
 /** Open owner-only destination checks for an authenticated Pod session. */
 export function createSessionPrivateDestinationChecks(
   options: SessionOptions,
@@ -32,14 +61,13 @@ export function createSessionPrivateDestinationChecks(
   const { storageUrl, webId, signal } = options;
   const root = normalizePodBase(storageUrl);
   async function openStorage(signal?: AbortSignal): Promise<StorageClient> {
-    const scopedFetch = createPodScopedFetch(root, {
-      fetch: signal ? abortableFetch(options.fetch, signal, true) : options.fetch,
-    });
+    const transport = signal ? abortableFetch(options.fetch, signal, true) : options.fetch;
+    const scopedFetch = createPodScopedFetch(root, { fetch: transport });
     let discovered: StorageClient;
     try {
       const { storage } = await createPodClient({
         storage: root,
-        fetch: scopedFetch,
+        fetch: createDiscoveryFetch(root, transport, scopedFetch),
         signal,
         capabilities: createMemoryCache(),
       });
