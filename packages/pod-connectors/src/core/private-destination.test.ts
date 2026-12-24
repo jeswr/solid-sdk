@@ -1039,11 +1039,14 @@ describe("a pod below its server's storage description", () => {
     expect(new Set(outside())).toEqual(new Set([`GET ${wellKnown} manual`]));
   });
 
-  it.each([
-    ["on another origin", "https://elsewhere.test/.well-known/solid"],
-    ["that is no web address", "data:application/ld+json,{}"],
-  ])("never asks for a description %s", async (_case, described) => {
-    const { verify, outside } = server(described);
+  it("never reads a description on another origin, and goes by the pod's own rules", async () => {
+    const { verify, outside } = server("https://elsewhere.test/.well-known/solid");
+    await expect(verify(target)).resolves.toBe(true);
+    expect(outside()).toEqual([]);
+  });
+
+  it("never asks for a description that is no web address", async () => {
+    const { verify, outside } = server("data:application/ld+json,{}");
     await expect(verify(target)).rejects.toMatchObject({ name: "CapabilitiesError" });
     expect(outside()).toEqual([]);
   });

@@ -215,7 +215,8 @@ No ordered opt-in means unchanged generation bytes.
 - SHACL admission is closed: unsupported property/node constraint components and unknown
   patterns are errors. Supported patterns are exactly `^https?://`, `^https://`, `\S`
   for string-valued nonblank fields, and `^[A-Z]{3}$` on an `xsd:string` literal (the
-  ISO 4217 code shape, compiled to `guards.stringPattern: "upper-alpha-3"`). Patterns map
+  ISO 4217 code shape, compiled to `guards.stringPattern: "upper-alpha-3"`) or
+  `^([01][0-9]|2[0-3]):[0-5][0-9]$` there (a 24-hour `HH:MM`, compiled to `"time-of-day"`; also grouped, as Concord writes it). Patterns map
   by exact text through `iriSchemeForPattern` / `stringPatternFor`; never compile a regex
   from shape input, and treat equivalent spellings as unsupported. At the root, advisory flat class hints may only be
   omitted with a warning, because they cannot weaken a Violation MUST. Composite link targets must satisfy

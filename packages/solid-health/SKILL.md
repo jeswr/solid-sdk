@@ -1,6 +1,6 @@
 ---
 name: solid-health
-description: Use when writing or reading imported health-sector observations, recording doses of a medicine taken or skipped, selecting clinical codes and QUDT or UCUM units, choosing metric/month document paths, or regenerating the health measurement model.
+description: Use when writing or reading imported health-sector observations, recording doses of a medicine taken or skipped or the times it is due, selecting clinical codes and QUDT or UCUM units, choosing metric/month document paths, or regenerating the health measurement model.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
@@ -24,6 +24,8 @@ and UCUM strings; do not invent sector classes or unverified QUDT IRIs.
 Use buildDose and parseDoses for one dose of a medicine, a schema:ConsumeAction with a DOSE_STATUS.
 What they read and write has to stay what the suite Health app stores in health/doses/<YYYY-MM>.ttl;
 test/dose.test.ts has those triples. Link addresses are read as written, never respelled.
+Use buildSchedule and parseSchedules for one time of day a medicine is due, a schema:Schedule that the
+medication record has as a part; test/schedule.test.ts has the triples the app stores.
 Replace older vocabulary addresses with canonicalize before parsing.
 
 Keep monthlyDocumentPath compatible with health/observations/<metric>/<YYYY-MM>.ttl.

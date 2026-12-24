@@ -18,13 +18,18 @@ it("parses owner, archive, trash and foreign note links", () => {
     ownerRoot: "https://pod.example/bob/",
     foreign: true,
   });
+  // Each person's pod may be on its own server: this once accepted only the reader's origin.
+  expect(noteLink(encodeRef("https://elsewhere.example/notes/a.ttl"), POD)).toMatchObject({
+    ownerRoot: "https://elsewhere.example/",
+    foreign: true,
+  });
   for (const part of ["", "archive/", ".trash/"])
     expect(noteLink(encodeRef(`${POD}notes/${part}note.ttl`), POD).foreign).toBe(false);
 });
 it.each([
   "not-a-valid-ref!",
   encodeRef("https://pod.example/bob//notes/note.ttl"),
-  encodeRef("https://elsewhere.example/notes/a.ttl"),
+  encodeRef("http://elsewhere.example/notes/a.ttl"),
   // encodeRef refuses userinfo, so build the hostile ref by hand.
   Buffer.from("https://alice:secret@pod.example/bob/notes/a.ttl").toString("base64url"),
   encodeRef(`${URL}?query=1`),
@@ -37,7 +42,7 @@ it.each([
   encodeRef("https://pod.example/bob/notes/a.acl.ttl"),
   encodeRef("https://pod.example/bob/notes/media/image.png"),
   encodeRef("https://pod.example/bob/notes/a/b.ttl"),
-])("refuses ambiguous, foreign-origin or auxiliary link %s before fetching", async (reference) => {
+])("refuses ambiguous, insecure or auxiliary link %s before fetching", async (reference) => {
   const fetch = vi.fn();
   await expect(readSharedNote(reference, POD, fetch)).rejects.toThrow(
     "This note link isn't supported",

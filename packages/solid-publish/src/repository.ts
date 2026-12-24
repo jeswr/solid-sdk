@@ -125,10 +125,11 @@ export function publishRepository(
   if (storage.protocol !== "solid")
     throw new PublicationError("Publish needs a Solid pod with stable public file paths.");
   const access = storage.features.accessControl;
-  if (access.state === "available" && access.detail.model !== "wac")
-    throw new UnsupportedPublishAccessError();
+  const model = access.state === "available" ? access.detail.model : "wac";
+  // On ACP the roles use the Community Solid Server dialect; rules in another one refuse.
+  if (model !== "wac" && model !== "acp") throw new UnsupportedPublishAccessError();
   const sourceRoot = new URL("publish/", storage.root).href;
-  const roleOptions = { fetch, webId: owner, root: storage.root, model: "wac" as const };
+  const roleOptions = { fetch, webId: owner, root: storage.root, model };
   const manager: RoleGrant = {
     agent: { type: "webid", id: owner },
     role: "manager",
@@ -566,10 +567,18 @@ export function publishRepository(
       await remove(directory);
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
-      // Keep unrelated files. An own ACL prevents the site's public defaults applying here.
+      // Keep unrelated files. On WAC an own ACL prevents the site's public defaults applying here.
+      // ACP adds the site's public rule to the folder's own, so say what the check finds.
       await permissions(directory, false);
+      const { private: closed } = await checkOwnerOnly({
+        ...{ storage, url: directory, ownerWebId: owner },
+      });
       onWarning(
-        `Publish removed its page from ${directory}. Extra files were left in this folder, which is now owner-only.`,
+        `Publish removed its page from ${directory}. Extra files were left in this folder, which ${
+          closed
+            ? "is now owner-only."
+            : "others may still be able to read. Move or delete them if they should be private."
+        }`,
       );
     }
   }
@@ -602,7 +611,11 @@ export function publishRepository(
     if (!(await exists(directory))) return false;
     const access = await currentGrants(directory);
     if (!access.grants.some((grant) => !grant.inherited)) return false;
-    if (access.grants.some((grant) => grant.agent.type === "public")) return false;
+    const open = access.grants.filter((grant) => grant.agent.type === "public");
+    if (open.some((grant) => !grant.inherited)) return false;
+    // A public grant from above reaches an ACP folder whatever its own rules say, so there only
+    // the page tells a live folder with sharing of its own from one left by an unpublish.
+    if (open.length && (await exists(new URL("index.html", directory).href))) return false;
     // Some pods list the folder's own access document.
     const policies = new Set(access.grants.map((grant) => grant.source));
     for await (const entry of storage.listAll(directory)) if (!policies.has(entry.url)) return true;
@@ -764,11 +777,18 @@ export async function openPublishRepository(
 ): Promise<PublishRepository> {
   if (options?.protocol === "solid") {
     const storage = createSolidBackend({ fetch, root });
+    let model: "wac" | "acp" = "wac";
+    // Only shows that the pod's access rules can be read, and which model they are in.
+    const readable = () => readGrants(root, { fetch, root, model });
     try {
-      // Only shows that the pod's WAC rules can be read. Read the root as a resource, not a folder:
+      // Read the root as a resource, not a folder:
       // a pod root usually grants the public its own listing but not its contents (the Community
       // Solid Server default), which a folder role cannot describe.
-      await readGrants(root, { fetch, root, model: "wac" });
+      await readable().catch((error: unknown) => {
+        if (!isRoleError(error) || error.code !== "unsupported") throw error;
+        model = "acp";
+        return readable();
+      });
     } catch (cause) {
       if (isRoleError(cause) && cause.code === "unsupported")
         throw new UnsupportedPublishAccessError();
@@ -781,8 +801,8 @@ export async function openPublishRepository(
       ...storage.features,
       accessControl: {
         state: "available" as const,
-        evidence: "pod-access:readGrants(wac)",
-        detail: { model: "wac" as const },
+        evidence: "pod-access:readGrants",
+        detail: { model },
       },
     };
     return publishRepository({ ...storage, features }, fetch, owner, options.onWarning);

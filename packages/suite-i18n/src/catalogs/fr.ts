@@ -319,6 +319,11 @@ export const fr = {
     close: "Fermer",
   },
   signin: {
+    storage: {
+      title: "Choisissez où conserver vos données",
+      description:
+        "Votre profil indique le stockage ci-dessous. Solid Suite garde vos documents, fichiers et autres données dans celui que vous choisissez. Pour en utiliser un autre plus tard, déconnectez-vous puis reconnectez-vous.",
+    },
     errors: {
       "invalid-url": "Aucun service de connexion trouvé à cette adresse",
       unavailable: "La connexion n'est pas disponible ici. Veuillez réessayer.",
@@ -338,6 +343,8 @@ export const fr = {
         "Trop de tentatives de déverrouillage. Déverrouillez votre appareil avec son code, puis réessayez.",
       "storage-full":
         "Cet appareil conserve trop de connexions enregistrées. Déconnectez-vous de ce compte, puis reconnectez-vous.",
+      "no-storage":
+        "Ce compte n'indique pas où se trouve son pod. Demandez à votre fournisseur de pod d'ajouter votre stockage à votre profil, puis réessayez.",
       "invalid-identity":
         "Ce compte a besoin d'un WebID et d'un stockage de pod pour utiliser Solid Suite.",
       failed: "Connexion impossible. Veuillez réessayer.",

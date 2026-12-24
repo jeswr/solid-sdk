@@ -19,7 +19,7 @@ export class PrivateNoteError extends NoteLinkError {
   }
 }
 
-/** Same-origin foreign pods only, as in Sheets. Canonical direct note URLs, no auxiliaries. */
+/** Any pod, as people keep theirs on different servers. Canonical direct note URLs, no auxiliaries. */
 export function noteLink(reference: string, podRoot: string) {
   try {
     const resource = decodeRef(reference);
@@ -32,7 +32,7 @@ export function noteLink(reference: string, podRoot: string) {
     )
       return { url: resource, ownerRoot: root, foreign: false };
     if (
-      url.origin !== new URL(podRoot).origin ||
+      url.protocol !== new URL(podRoot).protocol ||
       url.username ||
       url.password ||
       url.search ||
@@ -47,9 +47,7 @@ export function noteLink(reference: string, podRoot: string) {
     const ownerRoot = new URL(url.pathname.slice(0, at + 1), url.origin).href;
     return { url: resource, ownerRoot, foreign: ownerRoot !== new URL(podRoot).href };
   } catch {
-    throw new NoteLinkError(
-      "This note link isn't supported. Open a direct note link on your storage's origin.",
-    );
+    throw new NoteLinkError("This note link isn't supported. Open a direct link to a note.");
   }
 }
 

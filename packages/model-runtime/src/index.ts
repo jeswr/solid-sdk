@@ -50,6 +50,7 @@ export {
   httpIriOrUndefined,
   isHttpIri,
   isSafeAbsoluteIri,
+  isTimeOfDay,
   isTurtlePrefixName,
   isUpperAlpha3,
   matchesStringPattern,

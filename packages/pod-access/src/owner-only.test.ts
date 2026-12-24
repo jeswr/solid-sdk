@@ -3,14 +3,24 @@
 import type { LinkTarget, ReadResult, StorageClient } from "@jeswr/storage-client";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
-import { describe, expect, expectTypeOf, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
+  createOwnerOnlySweep,
   type OwnerOnlyOptions,
   type OwnerOnlyResult,
 } from "./index.js";
 import { ACL, ACP } from "./rdf.js";
+
+// What the public gets from a name that does not exist in the pod: refused, as nothing above the
+// pod is open to it.
+beforeEach(() => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const ROOT = "https://pod.example/alice/";
 const FOLDER = `${ROOT}private/`;
@@ -436,18 +446,22 @@ describe.each(["css", "ess"] as const)("ACP %s", (dialect) => {
     expect((await checkOwnerOnly(options)).private).toBe(false);
   });
 
-  test("refuses a missing own ACR", async () => {
+  test("a missing own ACR leaves the ancestors' member rules on CSS, and refuses on ESS", async () => {
     const { options } = await fixture("acp", { [FILE]: undefined }, dialect);
-    expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
+    expect(await checkOwnerOnly(options)).toEqual(
+      dialect === "css" ? { private: true } : refusal("unknown"),
+    );
   });
 
-  test("refuses a missing inherited ACR", async () => {
+  test("a missing inherited ACR passes nothing on by CSS, and refuses on ESS", async () => {
     const { options } = await fixture(
       "acp",
       { [FILE]: acp(FILE, dialect), [FOLDER]: undefined },
       dialect,
     );
-    expect(await checkOwnerOnly(options)).toEqual(refusal("unknown"));
+    expect(await checkOwnerOnly(options)).toEqual(
+      dialect === "css" ? { private: true } : refusal("unknown"),
+    );
   });
 
   test("refuses a matcherless policy beside the owner policy", async () => {
@@ -664,10 +678,25 @@ describe("discovery and transport fail closed", () => {
     expect(storage.head).not.toHaveBeenCalled();
   });
 
-  test("ACP requires an explicit trusted dialect", async () => {
-    const { options, storage } = await fixture("acp", { [FILE]: acp(FILE, "css") });
+  test("ACP without a stated dialect reads it from the access documents", async () => {
+    const { options } = await fixture("acp", { [FILE]: acp(FILE, "css") });
     delete options.acpDialect;
-    expect(await checkOwnerOnly(options)).toEqual(refusal());
+    expect(await checkOwnerOnly(options)).toEqual({ private: true });
+    const shared = await fixture("acp", { [FILE]: acp(FILE, "css", `acp:agent <${BOB}>`) });
+    delete shared.options.acpDialect;
+    expect(await checkOwnerOnly(shared.options)).toMatchObject({
+      private: false,
+      reasons: [{ subject: "agent", reason: "non-owner" }],
+    });
+    // Discovery named ACP, so a document that shows WAC is a contradiction, never an answer.
+    const contradiction = await fixture("acp", { [FILE]: wac(FILE) });
+    delete contradiction.options.acpDialect;
+    expect(await checkOwnerOnly(contradiction.options)).toEqual(refusal());
+  });
+
+  test("an unknown dialect refuses before any request", async () => {
+    const { options, storage } = await fixture("acp", { [FILE]: acp(FILE, "css") });
+    expect(await checkOwnerOnly({ ...options, acpDialect: "other" as never })).toEqual(refusal());
     expect(storage.head).not.toHaveBeenCalled();
   });
 
@@ -1013,11 +1042,117 @@ describe("what a new member of a container would inherit (forNewMember)", () => 
       expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual({ private: true });
     });
 
-    test("CSS: unknown, because a new resource there has no rules this check could judge", async () => {
-      const passedOn = `${acp(ROOT, "css")} <> acp:memberAccessControl <#control>.`;
-      const { options } = await fixture("acp", { [ROOT]: passedOn }, "css", ROOT);
-      expect(await checkOwnerOnly(options)).toEqual({ private: true });
-      expect(await checkOwnerOnly({ ...options, forNewMember: true })).toEqual(refusal("unknown"));
+    test("CSS: only member policies count, as for a stock pod whose root is publicly listed", async () => {
+      const root = (member: string) => `${acp(ROOT, "css", "acp:agent acp:PublicAgent")}
+        <> acp:memberAccessControl <#mc>. <#mc> acp:apply <#mp>.
+        <#mp> acp:allow acl:Read; acp:allOf <#mm>. <#mm> ${member}.`;
+      const css = async (member: string) => {
+        const { options } = await fixture("acp", { [ROOT]: root(member) }, "css", ROOT);
+        return options;
+      };
+      const stock = await css(`acp:agent <${OWNER}>`);
+      expect(await checkOwnerOnly(stock)).toMatchObject({ private: false });
+      expect(await checkOwnerOnly({ ...stock, forNewMember: true })).toEqual({ private: true });
+      const open = await css("acp:agent acp:PublicAgent");
+      expect(await checkOwnerOnly({ ...open, forNewMember: true })).toMatchObject({
+        private: false,
+        reasons: [{ subject: "public", reason: "non-owner" }],
+      });
     });
+  });
+});
+
+describe("a CSS-dialect ACP resource without its own access document", () => {
+  const passesOn = (member: string) =>
+    acp(ROOT, "css", member, "acl:Read, acl:Write, acl:Control", "acp:memberAccessControl");
+
+  test("has the member rules of the folders above it, and only those", async () => {
+    const { options } = await fixture("acp", {
+      [ROOT]: passesOn(`acp:agent <${OWNER}>`),
+      [FOLDER]: undefined,
+      [FILE]: undefined,
+    });
+    expect(await checkOwnerOnly(options)).toEqual({ private: true });
+    delete options.acpDialect;
+    expect(await checkOwnerOnly(options)).toEqual({ private: true });
+    const shared = await fixture("acp", {
+      [ROOT]: passesOn(`acp:agent <${BOB}>`),
+      [FOLDER]: undefined,
+      [FILE]: undefined,
+    });
+    expect(await checkOwnerOnly(shared.options)).toMatchObject({ private: false });
+  });
+
+  test("refuses when no document exists up to the root, or the dialect is ESS", async () => {
+    const none = { [ROOT]: undefined, [FOLDER]: undefined, [FILE]: undefined };
+    expect(await checkOwnerOnly((await fixture("acp", none)).options)).toEqual(refusal("unknown"));
+    const ess = await fixture("acp", { [FILE]: undefined }, "ess");
+    expect(await checkOwnerOnly(ess.options)).toEqual(refusal("unknown"));
+  });
+});
+
+// A stock Community Solid Server with ACP gives everyone Read, Write and Control over everything
+// below the server's root, pods included. The check used to stop at the pod and answer private.
+describe("rules above a CSS-dialect ACP pod", () => {
+  const answering = (status: number) =>
+    vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status }));
+
+  test.each([
+    [401, { private: true }],
+    [403, { private: true }],
+    [404, "public"],
+    [200, "public"],
+    [500, "unknown"],
+    [302, "unknown"],
+  ])("a name that does not exist answers the public %i", async (status, expected) => {
+    const { options } = await fixture("acp", { [FILE]: acp(FILE, "css") });
+    const publicFetch = answering(status);
+    const verdict =
+      expected === "public"
+        ? {
+            private: false,
+            reasons: [{ subject: "public", modes: ["read"], reason: "non-owner" }],
+          }
+        : expected === "unknown"
+          ? refusal("unknown")
+          : expected;
+    expect(await checkOwnerOnly({ ...options, publicFetch })).toEqual(verdict);
+    expect(publicFetch).toHaveBeenCalledOnce();
+    const [url, init] = publicFetch.mock.calls[0] ?? [];
+    expect(String(url)).toMatch(/^https:\/\/pod\.example\/alice\/[0-9a-f-]{36}$/);
+    expect(init).toMatchObject({ method: "HEAD", credentials: "omit", redirect: "manual" });
+  });
+
+  test("an unreachable server refuses, and an aborted check rejects", async () => {
+    const { options } = await fixture("acp", { [FILE]: acp(FILE, "css") });
+    const failing = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    expect(await checkOwnerOnly({ ...options, publicFetch: failing })).toEqual(refusal("unknown"));
+    const controller = new AbortController();
+    const publicFetch = vi.fn<typeof globalThis.fetch>(async (_, init) => {
+      expect(init?.signal).toBe(controller.signal);
+      controller.abort(new Error("stop"));
+      return new Response(null, { status: 401 });
+    });
+    await expect(
+      checkOwnerOnly({ ...options, publicFetch, signal: controller.signal }),
+    ).rejects.toThrow("stop");
+  });
+
+  test("is asked once per sweep, and never about a non-owner grant, WAC or ESS", async () => {
+    const publicFetch = answering(401);
+    const { options } = await fixture("acp", { [FILE]: acp(FILE, "css") });
+    const sweep = createOwnerOnlySweep();
+    for (const url of [FILE, FOLDER])
+      expect((await checkOwnerOnly({ ...options, url, sweep, publicFetch })).private).toBe(true);
+    expect(publicFetch).toHaveBeenCalledOnce();
+    publicFetch.mockClear();
+    const shared = await fixture("acp", { [FILE]: acp(FILE, "css", `acp:agent <${BOB}>`) });
+    await checkOwnerOnly({ ...shared.options, publicFetch });
+    await checkOwnerOnly({ ...(await fixture()).options, publicFetch });
+    const ess = await fixture("acp", { [FILE]: acp(FILE, "ess") }, "ess");
+    await checkOwnerOnly({ ...ess.options, publicFetch });
+    expect(publicFetch).not.toHaveBeenCalled();
   });
 });

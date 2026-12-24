@@ -27,6 +27,7 @@ it.each([
     storage: session.storageUrl,
   });
   expect(openPlacesRepository).toHaveBeenCalledWith({
+    acpDialect: "css",
     fetch: session.fetch,
     storageUrl: session.storageUrl,
     owner: session.webId,

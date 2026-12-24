@@ -3,7 +3,7 @@
 import type { StorageClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACL, ACP } from "../rdf.js";
 import { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "./private-access.js";
 
@@ -18,6 +18,11 @@ const privateResponse = () =>
   new Response(null, { headers: { "X-Solid-Demo-Access-Control": "none" } });
 beforeEach(() => {
   vi.resetAllMocks();
+  // Nothing above the pod is open to the public.
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("verifyPrivateDemoAccess", () => {
@@ -255,12 +260,18 @@ describe("ensurePrivateContainerAccess", () => {
       },
     );
   });
-  it("never treats a missing ACP ACR on an adopted container as private", async () => {
-    const { session, storage, writes } = pod("acp", { [`${root}.acr`]: acr(root, " ") });
-    expect(
-      await ensurePrivateContainerAccess(session, folder, { created: false, storage }),
-    ).toMatchObject({ private: false });
-    expect(writes).toEqual([]);
+  it("judges an adopted container without an ACR by the member rules above it, writing nothing", async () => {
+    const check = async (extra: string) => {
+      const { session, storage, writes } = pod("acp", { [`${root}.acr`]: acr(root, extra) });
+      const result = await ensurePrivateContainerAccess(session, folder, {
+        created: false,
+        storage,
+      });
+      expect(writes).toEqual([]);
+      return result;
+    };
+    expect(await check(" ")).toEqual({ private: true });
+    expect(await check(", <#bobPolicy>")).toMatchObject({ private: false });
   });
   it("refuses when provisioning a created container fails", async () => {
     const { session, storage, refuse } = pod("wac", {

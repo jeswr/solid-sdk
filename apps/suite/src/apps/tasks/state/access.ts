@@ -5,7 +5,7 @@ import { checkOwnerOnlyAuto, checkPresetAccess, type OwnerOnlySweep } from "@jes
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
-import type { PodSession } from "@/lib/session/pod-session";
+import type { PodSession } from "@/lib/session/types";
 
 type AccessSession = Pick<PodSession, "fetch" | "storageUrl" | "webId"> & { mode: string };
 
@@ -55,15 +55,15 @@ async function verifyOwnerOnly(
   sweep?: OwnerOnlySweep,
 ): Promise<boolean> {
   if (session.mode === "demo") return verifyPrivateDemoAccess(session, target, owner);
-  if (owner !== session.webId) return false;
+  if (owner !== session.webId || !URL.canParse(target)) return false;
   try {
     const root = normalizePodBase(session.storageUrl);
     const url = assertWithinPodScope(root, target);
     const { search, hash } = new URL(url);
     if (search || hash) return false;
     const storage = await storageOf(session);
-    const ownerOnly = async (at: string) =>
-      (await checkOwnerOnlyAuto({ storage, url: at, ownerWebId: owner })).private;
+    const ownerOnly = async (at: string, forNewMember = false) =>
+      (await checkOwnerOnlyAuto({ storage, url: at, ownerWebId: owner, forNewMember })).private;
     // An existing private target, the usual case, needs no separate question about its existence.
     if ((await checkOwnerOnlyAuto({ storage, url, ownerWebId: owner, sweep })).private) return true;
     if (await exists(storage, url)) return await ownerOnly(url);
@@ -76,7 +76,8 @@ async function verifyOwnerOnly(
     let parent = new URL(url.endsWith("/") ? "../" : "./", url).href;
     while (parent !== root && !(await exists(storage, parent)))
       parent = new URL("../", parent).href;
-    return await ownerOnly(parent);
+    // Servers commonly publish the root's own listing, which nothing made in it inherits.
+    return await ownerOnly(parent, parent === root);
   } catch {
     return false;
   }

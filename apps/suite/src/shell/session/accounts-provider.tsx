@@ -80,6 +80,7 @@ import {
   type SignInOptions,
   type SignOutNotice,
   type SignOutResult,
+  type StorageChoice,
   type SuiteAccount,
 } from "./types";
 
@@ -343,6 +344,12 @@ function beforeSwitch(from: SuiteAccount | undefined): Promise<(() => void)[]> |
     .then(() => [...open].flatMap(({ unfinished }) => (unfinished ? [unfinished] : [])));
 }
 
+/** A sign-in's question: which of these storages should the suite use? */
+export interface StorageRequest extends StorageChoice {
+  /** The person's answer; nothing cancels the sign-in. */
+  answer(storage?: string): void;
+}
+
 export interface AccountsContextValue {
   status: SessionStatus;
   active: SuiteAccount | null;
@@ -385,6 +392,8 @@ export interface AccountsContextValue {
   unverified?: { checking: boolean; retry(): Promise<void> };
   /** The native unlock preference (sst-e090); absent when no backend keeps one. */
   nativeUnlock?: NativeUnlockControl;
+  /** Set while a sign-in waits for the person to pick one of their WebID's storages. */
+  storageRequest?: StorageRequest;
   /** Show a name or photo the person just saved to their profile (sst-6d96). Display only. */
   updateAccountDisplay?(id: string, display: AccountDisplay): void;
 }
@@ -425,6 +434,7 @@ export function AccountsProvider({
   const [nativeUnlock] = useState(() => nativeUnlockOf(backends));
   const [state, setState] = useState<AccountsState>(emptyAccounts);
   const [status, setStatus] = useState<SessionStatus>("loading");
+  const [storageRequest, setStorageRequest] = useState<StorageRequest>();
   const current = useRef(state);
   const currentStatus = useRef(status);
   const sessions = useRef(new Map<string, SessionBackend>());
@@ -1133,6 +1143,18 @@ export function AccountsProvider({
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the accounts change.
   useEffect(retireNotices, [state.accounts, retireNotices]);
 
+  const chooseStorage = (choice: StorageChoice, signal: AbortSignal) =>
+    new Promise<string | undefined>((resolve) => {
+      const answer = (storage?: string) => {
+        signal.removeEventListener("abort", stop);
+        setStorageRequest((open) => (open === request ? undefined : open));
+        resolve(storage);
+      };
+      const stop = () => answer();
+      const request: StorageRequest = { ...choice, answer };
+      signal.addEventListener("abort", stop, { once: true });
+      setStorageRequest(request);
+    });
   const signInWith = async (
     kind: SuiteAccount["kind"],
     hint: SignInHint,
@@ -1150,7 +1172,7 @@ export function AccountsProvider({
     attempts.add(attempt);
     let account: SuiteAccount;
     try {
-      account = await backend.signIn(hint, options);
+      account = await backend.signIn(hint, { chooseStorage, ...options });
     } finally {
       pending.set(backend, (pending.get(backend) ?? 1) - 1);
       attempts.delete(attempt);
@@ -1439,6 +1461,7 @@ export function AccountsProvider({
           status === "ready" &&
           unchecked.current.has(active.id) && { unverified: { checking, retry } }),
         ...(nativeUnlock ? { nativeUnlock } : {}),
+        ...(storageRequest ? { storageRequest } : {}),
         add: signIn,
         // Not a generation change: a sign-in still in progress completes and is recorded.
         switchTo: (id) => {

@@ -7,6 +7,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { Policy } from "@solid/object";
 import { DataFactory } from "n3";
 import {
+  type AboveThePod,
   containersAbove,
   type DetectedAccessControl,
   detect,
@@ -63,7 +64,6 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * says nothing about `url` or anything already in it, and a server may hold an access document
    * for the new resource, so check the resource itself once it exists and before filling it.
    * Control over the container alone does count, because its holder can change what is passed on.
-   * With the CSS ACP dialect the answer is `unknown`.
    * Under reactive authentication a public container's own HEAD shows only the anonymous view, so
    * here WAC-Allow on the access document that decides is accepted as WAC evidence too.
    */
@@ -76,6 +76,15 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
   signal?: AbortSignal | undefined;
   /** Shares requests between the checks of one sweep. See {@link createOwnerOnlySweep}. */
   sweep?: OwnerOnlySweep | undefined;
+  /**
+   * A fetch without anyone's credentials (default: `globalThis.fetch`), used only on a CSS-dialect
+   * ACP pod below its server's root. There the rules of the folders above the pod reach into it,
+   * and the owner cannot read them, so a `private: true` verdict also needs one HEAD of a name
+   * that does not exist in the pod to be refused to the public. That cannot show a rule above the
+   * pod for signed-in people or for one other person, or one that lets the public write but not
+   * read: only the server's operator can write those.
+   */
+  publicFetch?: typeof globalThis.fetch | undefined;
 }
 
 /**
@@ -83,8 +92,9 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
  * as checking every item of a listing, read each shared ancestor and access document once instead
  * of once per item. A verdict can then rest on a policy as old as the sweep's first read, so make
  * a new sweep for each listing, use it only with the same storage, and never keep one for a later
- * check. A check that guards a write never shares another check's sweep. Failed reads are not kept: the next check asks again. Checks already waiting
- * for the same read share its failure, including another check's abort, as a refusal.
+ * check. A check that guards a write never shares another check's sweep. Failed reads are not
+ * kept: the next check asks again. Checks already waiting for the same read share its failure,
+ * including another check's abort, as a refusal.
  */
 export function createOwnerOnlySweep(): OwnerOnlySweep {
   return walkReads();
@@ -222,6 +232,29 @@ interface Audience {
   dialect?: "css" | "ess" | undefined;
 }
 
+/**
+ * What the folders above an ACP pod give the public inside it. CSS evaluates the member rules of
+ * every folder up to the server's root, above the pod too, and a stock CSS-ACP server's root lets
+ * anyone read, write and control everything below it. The answer for a name that does not exist
+ * tells: 401 or 403 when the public may not read there, 404 (or a resource) when it may.
+ */
+async function publicFromAbove(
+  root: string,
+  publicFetch: typeof globalThis.fetch,
+  signal: AbortSignal | undefined,
+): Promise<AboveThePod> {
+  if (new URL(root).pathname === "/") return "closed";
+  const response = await publicFetch(new URL(crypto.randomUUID(), root).href, {
+    method: "HEAD",
+    credentials: "omit",
+    redirect: "manual",
+    cache: "no-store",
+    ...(signal && { signal }),
+  });
+  if (response.status === 401 || response.status === 403) return "closed";
+  return response.ok || response.status === 404 ? "public" : "unknown";
+}
+
 interface Inspection {
   result: OwnerOnlyResult;
   decidedBy?: string;
@@ -248,7 +281,10 @@ function assertAgrees(
 }
 
 async function inspect(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "sweep">,
+  options: Pick<
+    OwnerOnlyOptions,
+    "storage" | "url" | "ownerWebId" | "sweep" | "publicFetch" | "signal"
+  >,
   model: "wac" | "acp",
   acpDialect: "css" | "ess" | undefined,
   explicitModel: boolean,
@@ -293,10 +329,7 @@ async function inspect(
       if (current === url) {
         container = head.kind === "container";
         evidence = hasWacEvidence(head);
-        // CSS gives a new resource no ACR, which this check never judges, so nothing can vouch
-        // for what one would inherit there.
-        if (forNewMember && (!container || (model === "acp" && acpDialect === "css")))
-          return done(refused("unknown"));
+        if (forNewMember && !container) return done(refused("unknown"));
       }
       const found = locate(head, storage, root);
       if ("problem" in found) return done(refused("unknown"));
@@ -306,13 +339,16 @@ async function inspect(
         if (explicitModel) throw ownerOnlyConflict("model", "wac", "acp");
         return done(refused("unknown"));
       }
-      // Only a revalidated WAC HEAD 404 establishes absence and permits inheritance.
-      // An unreadable ACL, or any missing ACP ACR, never establishes private access.
+      // Only a revalidated HEAD 404 establishes absence and permits inheritance. An unreadable
+      // document never establishes private access. On ACP only CSS leaves a resource without an
+      // ACR, and it then applies the ancestors' member rules alone; a missing ACR anywhere else,
+      // or one the server names with the ACP relation, refuses.
       const document = await shared(sweep.documents, found.endpoint, () =>
         loadAccessDocument(storage, found.endpoint, sweep.documentHeads),
       );
       if (!document) {
-        if (model !== "wac") return done(refused("unknown"));
+        if (model === "acp" && (acpDialect !== "css" || found.acpLink))
+          return done(refused("unknown"));
         // Nothing of its own: whatever decides is above, so ask for all of that together.
         // What detection has walked is already asked for.
         if (depth === 0 && !expected.length)
@@ -377,8 +413,22 @@ async function inspect(
       // view (storage-client then reports no `allow`) still reads as exposed, never undecided.
       if (model === "wac")
         return evidence ? done({ private: true }, endpoint) : done(refused("no-wac-evidence"));
-      if (current === root)
+      if (current === root) {
+        // A source audience may be understated, so it needs no word on the folders above.
+        if (acpDialect === "css" && !audience?.own) {
+          const above = await shared(sweep.above, root, () =>
+            publicFromAbove(root, options.publicFetch ?? globalThis.fetch, options.signal),
+          );
+          if (above === "unknown" || (audience && above === "public"))
+            return done(refused("unknown"));
+          if (above === "public")
+            return done({
+              private: false,
+              reasons: [{ subject: "public", modes: ["read"], reason: "non-owner" }],
+            });
+        }
         return done(reasons.length ? { private: false, reasons } : { private: true }, evaluated[0]);
+      }
       current = parent(current, root);
     }
     return done(refused("unknown"));
@@ -394,7 +444,8 @@ async function inspect(
  * This is a read-time observation, not an atomic guarantee for a subsequent write.
  *
  * The model is `options.accessModel` when given, otherwise the discovered
- * `features.accessControl`; ACP additionally needs `options.acpDialect`. An explicit option
+ * `features.accessControl`; ACP additionally needs `options.acpDialect`, and without it the
+ * dialect is read from the access documents as `checkOwnerOnlyAuto` does. An explicit option
  * must agree with the access document or an `OwnerOnlyConflict` error is thrown (the only error
  * this function throws). Without a model to hand, use {@link checkOwnerOnlyAuto}.
  *
@@ -402,7 +453,8 @@ async function inspect(
  * absent); otherwise the nearest ancestor ACL decides and only its `acl:default` rules apply,
  * its `acl:accessTo`-only rules being ignored unless they give Control, whose holder could
  * change the defaults. ACP evaluates the resource's own ACR and then
- * every ancestor's member policies up to a `pim:Storage` root.
+ * every ancestor's member policies up to a `pim:Storage` root; a CSS-dialect resource without an
+ * ACR has only the ancestors' (see `publicFetch` for the folders above the pod).
  */
 export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOnlyResult> {
   const { storage, acpDialect } = options;
@@ -421,6 +473,11 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
   const model = options.accessModel ?? discovered;
   if (storage.protocol !== "solid" || (model !== "wac" && model !== "acp"))
     return refused("unsupported-model");
+  if (model === "acp" && acpDialect === undefined) {
+    const { detected, ...answer } = await checkOwnerOnlyAuto(options);
+    if (detected.model !== "acp") return refused("unrepresentable");
+    return answer.private ? { private: true } : { private: false, reasons: answer.reasons };
+  }
   if (model === "acp" && acpDialect !== "css" && acpDialect !== "ess")
     return refused("unrepresentable");
   return (
@@ -450,14 +507,17 @@ export async function checkOwnerOnly(options: OwnerOnlyOptions): Promise<OwnerOn
 export async function checkOwnerOnlyAuto(
   options: Pick<
     OwnerOnlyOptions,
-    "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep"
+    "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep" | "publicFetch"
   >,
 ): Promise<OwnerOnlyAutoResult> {
   return withSignal(options.storage, options.signal, (storage) => auto({ ...options, storage }));
 }
 
 async function auto(
-  options: Pick<OwnerOnlyOptions, "storage" | "url" | "ownerWebId" | "forNewMember" | "sweep">,
+  options: Pick<
+    OwnerOnlyOptions,
+    "storage" | "url" | "ownerWebId" | "signal" | "forNewMember" | "sweep" | "publicFetch"
+  >,
 ): Promise<OwnerOnlyAutoResult> {
   // Without a caller's sweep, judging reads everything afresh: a policy that changed after
   // detection is seen, and refused.

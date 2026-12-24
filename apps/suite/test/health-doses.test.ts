@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+import { parseSchedules } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
-import { DataFactory, Parser, Writer } from "n3";
+import { DataFactory, Parser, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
   adherence,
@@ -682,6 +683,29 @@ describe("several reminder times a day", () => {
       .filter(({ predicate }) => predicate.value === `${NS.SCHEMA}startTime`)
       .map(({ subject, object }) => `${subject.value.split("#")[1]} ${object.value}`)
       .sort();
+  /** What the model declared in Concord makes of the document. */
+  const modelled = async (pod: ReturnType<typeof setup>["pod"]) =>
+    parseSchedules(new Store(new Parser({ baseIRI: url }).parse(await text(pod))));
+  it("stores schedules that the shared health model reads", async () => {
+    const { pod, store } = setup();
+    await save(store, { ...draft, times: ["20:00", "08:00"] });
+    const each = { repeat: "P1D", timeZone: draft.timeZone };
+    const second = { id: `${url}#it-schedule-2`, time: "20:00", ...each };
+    expect(await modelled(pod)).toEqual([
+      { id: `${url}#it-schedule`, time: "08:00", ...each },
+      second,
+    ]);
+    const weekly = await load(store);
+    await save(store, { ...weekly, frequency: "weekly" }, weekly);
+    const modified = NOW;
+    expect(await modelled(pod)).toEqual([
+      { id: `${url}#it-schedule`, time: "08:00", ...each, repeat: "P1W", modified },
+      { ...second, repeat: "P1W" },
+    ]);
+    const once = await load(store);
+    await save(store, { ...once, times: ["08:00"] }, once);
+    expect(await modelled(pod)).toEqual([{ id: `${url}#it-schedule`, modified }]);
+  });
   it("keeps a schedule for every time and the earliest on the record itself", async () => {
     const { pod, store } = setup();
     await save(store, { ...draft, times: ["20:00", "08:00", "20:00"] });

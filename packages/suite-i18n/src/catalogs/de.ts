@@ -318,6 +318,11 @@ export const de = {
     close: "Schließen",
   },
   signin: {
+    storage: {
+      title: "Wähle, wo deine Daten gespeichert werden",
+      description:
+        "Dein Profil nennt den Speicher unten. Solid Suite legt deine Dokumente, Dateien und anderen Daten in dem Speicher ab, den du auswählst. Um später einen anderen zu verwenden, melde dich ab und wieder an.",
+    },
     errors: {
       "invalid-url": "Unter dieser Adresse wurde kein Anmeldedienst gefunden",
       unavailable: "Die Anmeldung ist hier nicht verfügbar. Bitte versuche es erneut.",
@@ -336,6 +341,8 @@ export const de = {
         "Zu viele Entsperrversuche. Entsperre dein Gerät mit seinem Code und versuche es dann erneut.",
       "storage-full":
         "Auf diesem Gerät sind zu viele Anmeldungen gespeichert. Melde dich von diesem Konto ab und dann erneut an.",
+      "no-storage":
+        "Dieses Konto gibt nicht an, wo sich sein Pod befindet. Bitte deinen Pod-Anbieter, deinen Speicher in dein Profil einzutragen, und versuche es dann erneut.",
       "invalid-identity":
         "Dieses Konto benötigt eine WebID und einen Pod-Speicher, um Solid Suite zu nutzen.",
       failed: "Anmeldung fehlgeschlagen. Bitte erneut versuchen.",

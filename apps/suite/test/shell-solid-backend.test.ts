@@ -22,6 +22,7 @@ import {
 } from "@jeswr/suite-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
+import { ACCOUNTS_KEY } from "../src/shell/lib/storage-keys";
 import {
   lockedSignOut,
   PENDING_DISCARDS_KEY,
@@ -2135,18 +2136,167 @@ describe("Solid shell over the account manager", () => {
   });
 
   it.each([
-    { ...alice, webId: null },
-    { ...alice, storages: [] },
-    { ...alice, storages: [...alice.storages, "https://second.example/"] },
-  ])("does not invent a WebID or storage, or select between pods", async (identity) => {
+    [{ ...alice, webId: null }, "invalid-identity"],
+    [{ ...alice, storages: [] }, "no-storage"],
+    [{ ...alice, storages: [...alice.storages, "https://second.example/"] }, "invalid-identity"],
+  ])("does not invent a WebID or storage, or select between pods", async (identity, code) => {
     const h = harness();
     h.manager.add.mockImplementationOnce(async () => h.commit(identity));
-    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({
-      code: "invalid-identity",
-    });
+    await expect(h.backend.signIn({ issuer: alice.issuer })).rejects.toMatchObject({ code });
     // Only that grant is removed, and only when the manager holds it.
     expect(h.manager.remove).toHaveBeenCalledTimes(identity.webId ? 1 : 0);
     expect((await h.backend.signIn({ issuer: alice.issuer })).webId).toBe(alice.webId);
+  });
+
+  describe("a WebID with several storages", () => {
+    const second = "https://second.example/data/";
+    const several = { ...alice, storages: [...alice.storages, second] } satisfies Identity;
+    /** What this device lists: `storageUrl` is the one the account used last. */
+    const listed = (storageUrl?: string) => {
+      const accounts = storageUrl
+        ? [{ id: `solid:${alice.webId}`, kind: "solid", name: "A", webId: alice.webId, storageUrl }]
+        : [];
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) =>
+          key === ACCOUNTS_KEY ? JSON.stringify({ accounts, activeId: null }) : null,
+        setItem: vi.fn(),
+        removeItem: vi.fn(),
+      });
+    };
+    const signedInto = (h: ReturnType<typeof harness>) =>
+      h.manager.add.mockImplementationOnce(async () => h.commit(several));
+
+    it("asks which to use once the sign-in window has closed", async () => {
+      listed();
+      const h = harness();
+      signedInto(h);
+      const chooseStorage = vi.fn(async () => {
+        expect(h.popup.close).toHaveBeenCalled();
+        return second;
+      });
+      const account = await h.backend.signIn({ issuer: alice.issuer }, { chooseStorage });
+      expect(account.storageUrl).toBe(second);
+      expect(chooseStorage).toHaveBeenCalledExactlyOnceWith(
+        { webId: alice.webId, storages: several.storages },
+        expect.any(AbortSignal),
+      );
+    });
+
+    it.each([
+      ["nothing", async () => undefined],
+      ["a storage the profile does not name", async () => "https://evil.example/"],
+      ["an error", () => Promise.reject(new Error("closed"))],
+    ])("cancels and signs out again when the answer is %s", async (_, chooseStorage) => {
+      listed();
+      const h = harness();
+      signedInto(h);
+      await expect(
+        h.backend.signIn({ issuer: alice.issuer }, { chooseStorage }),
+      ).rejects.toMatchObject({ code: "cancelled" });
+      expect(h.held.size).toBe(0);
+    });
+
+    it("cancels without another sign-out when the grant ended while the question was open", async () => {
+      listed();
+      const h = harness();
+      signedInto(h);
+      const chooseStorage = async () => {
+        h.held.clear();
+        return undefined;
+      };
+      await expect(
+        h.backend.signIn({ issuer: alice.issuer }, { chooseStorage }),
+      ).rejects.toMatchObject({ code: "cancelled" });
+      expect(h.manager.remove).not.toHaveBeenCalled();
+    });
+
+    it("withdraws the question when the sign-in is cancelled, before or while it is open", async () => {
+      listed();
+      const h = harness();
+      const attempt = new AbortController();
+      const options = {
+        signal: attempt.signal,
+        chooseStorage: vi.fn(
+          (_choice: unknown, signal: AbortSignal) =>
+            new Promise<undefined>((resolve) => {
+              signal.addEventListener("abort", () => resolve(undefined));
+              attempt.abort();
+            }),
+        ),
+      };
+      signedInto(h);
+      await expect(h.backend.signIn({ issuer: alice.issuer }, options)).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.held.size).toBe(0);
+      const early = new AbortController();
+      h.manager.add.mockImplementationOnce(async () => {
+        early.abort();
+        return h.commit(several);
+      });
+      options.chooseStorage.mockClear();
+      await expect(
+        h.backend.signIn({ issuer: alice.issuer }, { ...options, signal: early.signal }),
+      ).rejects.toMatchObject({ code: "cancelled" });
+      expect(options.chooseStorage).not.toHaveBeenCalled();
+    });
+
+    it("asks before moving an account whose own storage is gone to the one left", async () => {
+      listed("https://gone.example/");
+      const h = harness();
+      h.remembered.set(alice.webId, alice);
+      expect(await h.backend.restoreAll()).toEqual([]);
+      const chooseStorage = vi.fn(async () => alice.storages[0]);
+      const account = await h.backend.signIn({ webId: alice.webId }, { chooseStorage });
+      expect(account.storageUrl).toBe(alice.storages[0]);
+      expect(chooseStorage).toHaveBeenCalledOnce();
+    });
+
+    it("keeps using the one this device already uses, at sign-in and at start-up", async () => {
+      listed(second);
+      const h = harness();
+      signedInto(h);
+      const chooseStorage = vi.fn();
+      const account = await h.backend.signIn({ issuer: alice.issuer }, { chooseStorage });
+      expect(account.storageUrl).toBe(second);
+      expect(chooseStorage).not.toHaveBeenCalled();
+      const next = harness();
+      next.remembered.set(alice.webId, several);
+      expect((await next.backend.restoreAll()).map((item) => item.storageUrl)).toEqual([second]);
+    });
+
+    it("asks again, without a new login, when the one it used left the profile", async () => {
+      listed("https://gone.example/");
+      const h = harness();
+      h.remembered.set(alice.webId, several);
+      expect(await h.backend.restoreAll()).toEqual([]);
+      // The grant stays, so the listed account shows as ended and can be signed in again.
+      expect(h.manager.remove).not.toHaveBeenCalled();
+      const account = await h.backend.signIn(
+        { webId: alice.webId },
+        { chooseStorage: async () => second },
+      );
+      expect(account.storageUrl).toBe(second);
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
+    it("ends an unanswered sign-in at the next start: no account here uses it", async () => {
+      listed();
+      const h = harness();
+      h.remembered.set(alice.webId, several);
+      expect(await h.backend.restoreAll()).toEqual([]);
+      expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+    });
+
+    it("does not ask about a storage's own identifier beside its root", async () => {
+      listed();
+      const h = harness();
+      h.manager.add.mockImplementationOnce(async () =>
+        h.commit({ ...alice, storages: ["https://pod.example/storage-id", ...alice.storages] }),
+      );
+      const account = await h.backend.signIn({ issuer: alice.issuer });
+      expect(account.storageUrl).toBe(alice.storages[0]);
+    });
   });
 
   it("skips a restored identity without exactly one storage and keeps the others", async () => {
