@@ -299,7 +299,6 @@ describe("bounded pod storage", () => {
     const store = createTripsStore({ storage, index, protect: async () => {} });
     await store.initialise();
     expect((await store.scan([])).notice.capped).toBe(true);
-    await expect(importEmail("hello")).rejects.toThrow("Coming soon");
     const extract = vi.fn(async () => [
       { kind: "EventReservation" as const, trust: "verified" as const },
     ]);
@@ -398,7 +397,11 @@ describe("scan boundaries and recovery", () => {
       toCode: undefined,
       title: undefined,
     });
-    expect(groupIntoTrips([stay], [])[0]?.destination).toBe("Travel");
+    // Nothing says where: the trip is named after the booking, not after a made-up place.
+    expect(groupIntoTrips([stay], [])[0]).toMatchObject({
+      name: "Example Air",
+      destination: undefined,
+    });
     expect(itinerary({ reservations: [undated.id] }, [undated])[0]?.date).toBe("Undated");
   });
 });

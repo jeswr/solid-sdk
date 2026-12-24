@@ -119,6 +119,9 @@ Checks require explicit evidence and exit nonzero on failure:
   time a page that never uses the bridge comes first. The app cancels the outgoing page's reads
   when a page is replaced; cancelling the new page's own read showed people "Your session ended"
   right after signing in (sst-5rq8).
+- The same page then reads while the driver sends the app four intents, in three rounds. Android
+  pauses a running activity to hand it a link, a share or a notification tap, and that pause must
+  not cancel a read that needs no unlock prompt: it showed "Your session ended" too.
 - `/navigation.html` tries `location.assign` to the foreign origin. After a bounded two-second
   observation window, the driver requires that same navigation document and suite origin to
   survive, including after foregrounding the app. An external browser may open as designed.

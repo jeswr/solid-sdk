@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./helpers/british-dates";
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent } from "../src/apps/calendar/lib/model";
 import {
@@ -210,5 +211,34 @@ describe("month occurrence layout", () => {
         ?.days.find((day) => day.date === "2026-11-04")
         ?.timed.map((entry) => entry.id),
     ).toEqual(["Call"]);
+  });
+
+  it("adds due tasks below the events and counts the rest in +N more", () => {
+    const task = (name: string, due: string | Date) => ({
+      url: name,
+      title: name,
+      projectTitle: "Home",
+      due,
+      href: `/tasks/${name}`,
+    });
+    const tasks = [
+      task("Rent", "2026-11-04"),
+      task("Call", new Date(2026, 10, 4, 9)),
+      task("Other day", "2026-11-05"),
+    ];
+    const day = layoutMonth([timed("Lunch", 4, 12)], 2026, 11, 1, 2, tasks)[1]?.days[2];
+    expect(day?.date).toBe("2026-11-04");
+    expect(day?.tasks.map((due) => due.title)).toEqual(["Rent"]);
+    expect(day?.due).toHaveLength(2);
+    expect(day?.hidden).toBe(1);
+  });
+
+  it("leaves out weeks that hold no day of the month", () => {
+    expect(layoutMonth([], 2027, 2, 1, 2).map((week) => week.startDate)).toEqual([
+      "2027-02-01",
+      "2027-02-08",
+      "2027-02-15",
+      "2027-02-22",
+    ]);
   });
 });

@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type CalendarEvent, CalendarHttpError, calendarIO, type StoredItem } from "../lib/model";
+import { type CalendarEvent, CalendarHttpError, type StoredItem } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import {
   type DragGesture,
@@ -25,12 +25,11 @@ import {
 import {
   applySeriesPlan,
   editorRecurrence,
-  localEventItem,
+  occurrenceSource,
   planSeriesEdit,
   removeReplacement,
   type SeriesMode,
   type SeriesReplacement,
-  withSourceCalendar,
 } from "../state/editing";
 import type { Occurrence } from "../state/view";
 import { SeriesScopeDialog } from "./series-scope-dialog";
@@ -149,23 +148,8 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
 
   function sourceFor(occurrence: Occurrence): Promise<StoredItem<CalendarEvent>> {
     const list = calendars.status === "ready" ? calendars.calendars : [];
-    if (!occurrence.data.recurrence)
-      return Promise.resolve(
-        withSourceCalendar(
-          { url: occurrence.url, etag: occurrence.etag, data: occurrence.data },
-          list,
-        ),
-      );
-    // A recurring occurrence is planned against its series master, exactly as the editor does.
-    const local = localEventItem(occurrence.url, writes);
-    const loaded =
-      local === undefined
-        ? calendarIO(session.fetch, session.storageUrl).loadEvent(occurrence.url)
-        : Promise.resolve(local);
-    const source = loaded.then((item) => {
-      if (!item) throw new Error("This event is no longer here.");
-      return withSourceCalendar(item, list);
-    });
+    const source = occurrenceSource(session, list, writes, occurrence);
+    // Awaited only once a scope is chosen; until then a failure is not an unhandled one.
     source.catch(() => undefined);
     return source;
   }

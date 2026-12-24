@@ -16,17 +16,20 @@ final class SecureStoreCancellation {
         let generation: UInt64
         let keyGeneration: UInt64
         let documentGeneration: UInt64
+        /// How often the app had been put in the background when the read was asked for.
+        let pauses: UInt64
     }
     private let lock = NSRecursiveLock()
     private var generation: UInt64 = 0
     private var keyGenerations = [String: UInt64]()
     private var documentGeneration: UInt64 = 0
+    private var pauses: UInt64 = 0
 
     func ticket(key: String) -> Ticket {
         lock.lock()
         defer { lock.unlock() }
         return Ticket(key: key, generation: generation, keyGeneration: keyGenerations[key, default: 0],
-                      documentGeneration: documentGeneration)
+                      documentGeneration: documentGeneration, pauses: pauses)
     }
 
     func cancel(key: String? = nil) {
@@ -53,6 +56,26 @@ final class SecureStoreCancellation {
 
     func check(_ ticket: Ticket) throws {
         guard isCurrent(ticket) else { throw SecureStoreFailure.cancelled }
+    }
+
+    /// Backgrounding ends the prompt and every read that would need one (S9). A read without a
+    /// prompt goes on: failing it would tell the page that the person refused to unlock, and show
+    /// them an ended session (sst-5rq8).
+    func paused() {
+        lock.lock()
+        defer { lock.unlock() }
+        pauses &+= 1
+    }
+
+    /// Whether the read is current and the app has stayed out of the background since it began.
+    func mayPrompt(_ ticket: Ticket) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isCurrent(ticket) && ticket.pauses == pauses
+    }
+
+    func checkPrompt(_ ticket: Ticket) throws {
+        guard mayPrompt(ticket) else { throw SecureStoreFailure.cancelled }
     }
 
     func deliver(_ ticket: Ticket, _ result: Result<SecureStoreRead, Error>,
@@ -95,7 +118,7 @@ final class SecureStoreOperations {
     }
 
     func cancelInvalidated(using cancellation: SecureStoreCancellation) {
-        let ids = pending.filter { !cancellation.isCurrent($0.value.ticket) }.map { $0.key }
+        let ids = pending.filter { !cancellation.mayPrompt($0.value.ticket) }.map { $0.key }
         for id in ids { finish(id, .failure(SecureStoreFailure.cancelled)) }
     }
 }
@@ -196,6 +219,7 @@ final class SecureStore {
                 })
                 return
             }
+            try cancellation.checkPrompt(ticket)
             let access: SecAccessControl
             do { access = try keys.accessControl(keyId: record.keyId) }
             catch { deliver(Result { try recover(error, key: key, record: record) }); return }
@@ -207,17 +231,17 @@ final class SecureStore {
                 self.queue.async {
                     guard self.operations.contains(id) else { return }
                     let read: Result<SecureStoreRead, Error> = Result {
-                        try self.cancellation.check(ticket)
+                        try self.cancellation.checkPrompt(ticket)
                         // A rotation during the prompt must never return the previous token.
                         guard self.state.version(key) == version else { throw SecureStoreFailure.stale }
                         try result.get()
                         do {
                             let dataKey = try self.keys.unwrap(record.wrappedKey!, keyId: record.keyId, authentication: authentication)
                             let value = try self.codec.open(record, dataKey: dataKey)
-                            try self.cancellation.check(ticket)
+                            try self.cancellation.checkPrompt(ticket)
                             return SecureStoreRead(value: value, version: version)
                         } catch {
-                            try self.cancellation.check(ticket)
+                            try self.cancellation.checkPrompt(ticket)
                             return try self.recover(error, key: key, record: record)
                         }
                     }
@@ -255,7 +279,7 @@ final class SecureStore {
 
     func cancelInvalidated() { operations.cancelInvalidated(using: cancellation) }
     func cancel() { cancellation.cancel(); operations.cancel() }
-    func background() { cancel() }
+    func background() { cancellation.paused(); cancelInvalidated() }
     func navigationCommitted() { cancellation.documentChanged(); cancelInvalidated() }
     func teardown() { cancel() }
 }

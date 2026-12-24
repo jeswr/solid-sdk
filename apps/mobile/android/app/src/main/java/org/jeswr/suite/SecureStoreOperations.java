@@ -28,9 +28,10 @@ final class SecureStoreOperations {
         final String key;
         final long id, generation, keyGeneration;
         final boolean foreground;
-        Ticket(String key, long id, long generation, long keyGeneration, boolean foreground) {
+        final long pauses;
+        Ticket(String key, long id, long generation, long keyGeneration, boolean foreground, long pauses) {
             this.key = key; this.id = id; this.generation = generation; this.keyGeneration = keyGeneration;
-            this.foreground = foreground;
+            this.foreground = foreground; this.pauses = pauses;
         }
     }
     private static final class Operation {
@@ -49,6 +50,8 @@ final class SecureStoreOperations {
     private boolean foreground;
     private long nextId;
     private long generation;
+    /** How often the app left the foreground: a prompt never appears for a read from before that. */
+    private long pauses;
     /** Above zero while a new document's own page-started signal may still be queued. */
     private int settling;
     private final Map<String, Long> keyGenerations = new HashMap<>();
@@ -59,7 +62,17 @@ final class SecureStoreOperations {
         this.serial = serial; this.main = main; this.authenticator = authenticator;
     }
 
-    synchronized void foreground(boolean active) { foreground = active; if (!active) cancel(); }
+    /**
+     * Leaving the foreground, if only while Android delivers a link or a share, ends the prompt and
+     * every read that would need one. A read without a prompt goes on: failing it would tell the
+     * page that the person refused to unlock, and end their session.
+     */
+    synchronized void foreground(boolean active) {
+        foreground = active;
+        if (active) return;
+        pauses++;
+        cancelPending();
+    }
     synchronized boolean foreground() { return foreground; }
     /**
      * A new main-frame document sent its first message: every earlier read belongs to another one.
@@ -100,7 +113,7 @@ final class SecureStoreOperations {
     }
 
     synchronized Ticket ticket(String key) {
-        return new Ticket(key, ++nextId, generation, keyGenerations.getOrDefault(key, 0L), foreground);
+        return new Ticket(key, ++nextId, generation, keyGenerations.getOrDefault(key, 0L), foreground, pauses);
     }
 
     /** Called synchronously by the origin-checked WebMessage listener, before Capacitor dispatch. */
@@ -155,6 +168,7 @@ final class SecureStoreOperations {
             if (!ticket.key.equals(read.key)) throw new SecureStoreException("cancelled");
         } catch (SecureStoreException e) { result.failure(e.code); return; }
         if (!ticket.foreground || !foreground) { result.failure("background"); return; }
+        if (ticket.pauses != pauses) { result.failure("cancelled"); return; }
         cancelPending();
         Operation operation = new Operation(ticket.id, store, read, authenticator.create(), result);
         pending = operation;

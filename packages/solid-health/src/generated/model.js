@@ -268,6 +268,95 @@ const manifest = {
           "fields": []
         }
       ]
+    },
+    {
+      "name": "Dose",
+      "kind": "composite",
+      "root": "dose",
+      "nodes": [
+        {
+          "name": "dose",
+          "typeIris": [
+            "https://schema.org/ConsumeAction"
+          ],
+          "fragment": "it",
+          "fields": [
+            {
+              "name": "created",
+              "predicate": "http://purl.org/dc/terms/created",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+              "maxCount": 1,
+              "guards": {}
+            },
+            {
+              "name": "statement",
+              "predicate": "http://purl.org/dc/terms/references",
+              "kind": "iri",
+              "minCount": 1,
+              "maxCount": 1,
+              "guards": {
+                "requiredFailClosed": true
+              }
+            },
+            {
+              "name": "medication",
+              "predicate": "https://jeswr.org/ns/sectors/health#medication",
+              "kind": "iri",
+              "maxCount": 1,
+              "guards": {}
+            },
+            {
+              "name": "patient",
+              "predicate": "https://jeswr.org/ns/sectors/health#patient",
+              "kind": "nested",
+              "node": "patient",
+              "minCount": 1,
+              "guards": {
+                "requiredFailClosed": true
+              }
+            },
+            {
+              "name": "status",
+              "predicate": "https://schema.org/actionStatus",
+              "kind": "iri",
+              "minCount": 1,
+              "maxCount": 1,
+              "in": [
+                "https://schema.org/CompletedActionStatus",
+                "https://schema.org/FailedActionStatus"
+              ],
+              "guards": {
+                "requiredFailClosed": true
+              }
+            },
+            {
+              "name": "scheduledTime",
+              "predicate": "https://schema.org/scheduledTime",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+              "maxCount": 1,
+              "guards": {}
+            },
+            {
+              "name": "startTime",
+              "predicate": "https://schema.org/startTime",
+              "kind": "literal",
+              "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+              "maxCount": 1,
+              "guards": {}
+            }
+          ]
+        },
+        {
+          "name": "patient",
+          "typeIris": [
+            "https://jeswr.org/ns/sectors/health#Patient"
+          ],
+          "fragment": "subject",
+          "fields": []
+        }
+      ]
     }
   ]
 };
@@ -469,6 +558,91 @@ const nodeViewsManifest = {
         "convention": "hash-it"
       },
       "fields": []
+    },
+    {
+      "name": "DoseDoseNode",
+      "typeIris": [
+        "https://schema.org/ConsumeAction"
+      ],
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": [
+        {
+          "name": "created",
+          "predicate": "http://purl.org/dc/terms/created",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "statement",
+          "predicate": "http://purl.org/dc/terms/references",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "medication",
+          "predicate": "https://jeswr.org/ns/sectors/health#medication",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "patient",
+          "predicate": "https://jeswr.org/ns/sectors/health#patient",
+          "kind": "iri",
+          "minCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "status",
+          "predicate": "https://schema.org/actionStatus",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "https://schema.org/CompletedActionStatus",
+            "https://schema.org/FailedActionStatus"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "scheduledTime",
+          "predicate": "https://schema.org/scheduledTime",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "startTime",
+          "predicate": "https://schema.org/startTime",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "DosePatientNode",
+      "typeIris": [
+        "https://jeswr.org/ns/sectors/health#Patient"
+      ],
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": []
     }
   ]
 };
@@ -494,6 +668,18 @@ const nodeViewIndex = {
       "entity": "ObservationPatientNode",
       "fragment": "subject",
       "typeIri": "https://jeswr.org/ns/core#Person"
+    }
+  },
+  "Dose": {
+    "dose": {
+      "entity": "DoseDoseNode",
+      "fragment": "it",
+      "typeIri": "https://schema.org/ConsumeAction"
+    },
+    "patient": {
+      "entity": "DosePatientNode",
+      "fragment": "subject",
+      "typeIri": "https://jeswr.org/ns/sectors/health#Patient"
     }
   }
 };
