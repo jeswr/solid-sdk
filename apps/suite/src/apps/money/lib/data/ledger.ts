@@ -39,6 +39,7 @@ import { type MoneyClient, storeOf } from "./container";
 import { titleOf } from "./figures";
 import { assertImportDeletionAllowed } from "./import";
 import { outcomeOf, reconcileMutation } from "./mutations";
+import { aboutToMove, type MovedTransaction } from "./refiled";
 import { isIn, isSplit, portionsOf, sameParts } from "./splits";
 
 /** Shown when a stored record holds links Money could not read; saving would erase them. */
@@ -413,6 +414,7 @@ export async function bulkCategorise(
   ids: readonly string[],
   category?: string,
   from?: string,
+  moving?: (moved: MovedTransaction) => void,
 ) {
   const rows = (await allTransactions(client)).filter((row) => ids.includes(row.id));
   if (rows.length !== new Set(ids).size) throw new Error("A selected transaction no longer exists");
@@ -460,7 +462,10 @@ export async function bulkCategorise(
           const latest = current.find((value) => value.id === row.id);
           if (!latest || refused(latest) || !isTransactionWritable(latest))
             throw new MoneyIoError(412);
-          if (from !== undefined) refileParts(loaded.document, row.id, from, category);
+          if (from !== undefined) {
+            moving?.(aboutToMove(loaded.document, row.id, from, category));
+            refileParts(loaded.document, row.id, from, category);
+          }
           if (isSplit(latest) && latest.category !== from) continue;
           const { types } = loaded.document.node(row.id);
           // The model writes no single side of a transfer, but only the category changes here.

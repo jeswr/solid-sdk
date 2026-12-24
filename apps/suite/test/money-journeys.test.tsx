@@ -22,6 +22,7 @@ import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/l
 import { OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
+import { notBackText } from "../src/apps/money/components/take-category";
 import { money as amountOf } from "../src/apps/money/lib/budget";
 import {
   ACCOUNT_NOT_CHECKED,
@@ -31,7 +32,8 @@ import {
 import { loadBudgetHistory, saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { reparent, saveCategories } from "../src/apps/money/lib/data/categories";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
-import { addTransaction } from "../src/apps/money/lib/data/ledger";
+import { addTransaction, updateTransaction } from "../src/apps/money/lib/data/ledger";
+import { MERGE_STOPPED } from "../src/apps/money/lib/data/merge-category";
 import { saveRules } from "../src/apps/money/lib/data/rules";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -268,13 +270,13 @@ it("deletes an unused category at once with Undo, and merges one in use", async 
   press("Delete Coffee");
   const dialog = screen.getByRole("dialog", { name: "Delete Coffee?" });
   expect(dialog.textContent).toContain("1 transaction uses it and needs another category.");
-  // Every other delete in Money can be undone.
-  expect(dialog.textContent).toContain("This can't be undone.");
+  // It has Undo now, like every other delete in Money.
+  expect(dialog.textContent).not.toContain("undone");
   press("Move and delete", dialog);
   expect(within(dialog).getByRole("alert").textContent).toBe("Choose where its transactions go.");
   await pick("Move them to", "Food");
   press("Move and delete", dialog);
-  await screen.findByText("Moved “Coffee” into Food");
+  await screen.findByText("Merged “Coffee” into “Food”");
   expect(state.transactions[0]?.category).toBe(f.id("Food"));
   expect(
     (await loadBudgetHistory(f.session))[0]?.assignments.find(
@@ -283,6 +285,117 @@ it("deletes an unused category at once with Undo, and merges one in use", async 
   ).toBe(6000);
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Fun, 0 transactions"),
+  );
+});
+
+it("brings a merged category back with its payments, budget and rules", async () => {
+  const f = await open(() => <CategoriesScreen />, {
+    paid: [
+      ["Kiosk", "-5", TODAY, "Coffee"],
+      ["Bakery", "-3", TODAY, "Food"],
+      ["Bean There", "-4", TODAY, "Coffee"],
+    ],
+    budget: { Coffee: 5000, Food: 1000 },
+  });
+  await act(async () => {
+    await saveRules(f.session, () => [
+      { id: "r", match: "contains", value: "bean", category: f.id("Coffee") },
+    ]);
+    await state.refresh();
+  });
+  const amounts = () =>
+    Object.fromEntries(
+      (state.budgets[0]?.assignments ?? []).map((row) => [
+        row.categoryId.split("#")[1],
+        row.amount.minor,
+      ]),
+    );
+  const merge = async () => {
+    press("Delete Coffee");
+    await pick("Move them to", "Food");
+    press("Move and delete", screen.getByRole("dialog", { name: "Delete Coffee?" }));
+    await screen.findByText("Merged “Coffee” into “Food”");
+    expect(screen.queryByRole("treeitem", { name: /^Coffee/ })).toBeNull();
+    expect(amounts()).toEqual({ Coffee: 0, Food: 6000 });
+  };
+  await merge();
+  press("Undo");
+  await screen.findByRole("treeitem", { name: "Coffee, 2 transactions" });
+  await settled();
+  expect(amounts()).toEqual({ Coffee: 5000, Food: 1000 });
+  expect(state.rules[0]?.category).toBe(f.id("Coffee"));
+  await waitFor(() => expect(screen.queryByText("Merged “Coffee” into “Food”")).toBeNull());
+  // What is changed in between stays, and Undo says what that was.
+  await merge();
+  const kiosk = state.transactions.find((row) => row.description === "Kiosk");
+  if (!kiosk) throw new Error("Missing fixture");
+  await act(async () => {
+    await updateTransaction(f.session, kiosk, { ...kiosk, category: f.id("Fun") });
+  });
+  press("Undo");
+  await screen.findByText("“Coffee” is back, except for what was changed since: 1 transaction.");
+  await screen.findByRole("treeitem", { name: "Coffee, 1 transaction" });
+  expect(screen.getByRole("treeitem", { name: "Fun, 1 transaction" })).toBeTruthy();
+  expect(screen.queryByText("Undo didn't finish")).toBeNull();
+});
+
+it("offers the way back when a merge stops part-way, and one Undo for both tries", async () => {
+  const f = await open(() => <CategoriesScreen />, {
+    paid: [["Kiosk", "-5", TODAY, "Coffee"]],
+    budget: { Coffee: 5000 },
+  });
+  const { fetch } = f.session;
+  let refuse = true;
+  const stopping: typeof fetch = (input, init) =>
+    refuse && init?.method === "PUT" && String(input).endsWith("transactions/2026-12.ttl")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : fetch(input, init);
+  Object.assign(f.session, { fetch: stopping });
+  const merge = async () => {
+    press("Delete Coffee");
+    await pick("Move them to", "Food");
+    press("Move and delete", screen.getByRole("dialog", { name: "Delete Coffee?" }));
+  };
+  await merge();
+  await screen.findByText(MERGE_STOPPED);
+  // Its dialog would lie over the message with the way back.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Put it back" })).toBeTruthy();
+  refuse = false;
+  await merge();
+  await screen.findByText("Merged “Coffee” into “Food”");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Put it back" })).toBeNull());
+  press("Undo");
+  await screen.findByRole("treeitem", { name: "Coffee, 1 transaction" });
+  await settled();
+  // The first try had moved this, and the second only the payment.
+  expect(
+    state.budgets[0]?.assignments.filter((row) => row.amount.minor).map((row) => row.categoryId),
+  ).toEqual([f.id("Coffee")]);
+});
+
+it("says that a category was already deleted, and offers no Undo then", async () => {
+  const f = await open(() => <CategoriesScreen />);
+  await saveCategories(f.session, (now) => now.filter((row) => row.id !== f.id("Fun")));
+  press("Delete Fun");
+  await screen.findByText("“Fun” was already deleted");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("words what an Undo left alone", () => {
+  const none = { transactions: 0, months: [], rules: 0, rulesUnreadable: false, topLevel: false };
+  expect(notBackText("Coffee", [none])).toBeUndefined();
+  expect(
+    notBackText("Coffee", [
+      { ...none, transactions: 1200, rules: 1 },
+      { ...none, months: ["2026-12", "2026-11"], rules: 1 },
+    ]),
+  ).toBe(
+    "“Coffee” is back, except for what was changed since: 1,200 transactions, the budget for November 2026, the budget for December 2026 and 2 rules.",
+  );
+  const months = ["2026-09", "2026-10", "2026-11", "2026-12"];
+  expect(notBackText("Coffee", [{ ...none, months, topLevel: true, rulesUnreadable: true }])).toBe(
+    "“Coffee” is back, except for what was changed since: the budgets for 4 months. Your rules can't be read, so its rules were left alone. It is at the top level now, because the category it was under is gone.",
   );
 });
 
@@ -358,7 +471,7 @@ it("keeps the category that makes the ones under it income", async () => {
   await pick("Move them to", "Income");
   expect(dialog.textContent).not.toContain("isn't income");
   press("Move and delete", dialog);
-  await screen.findByText("Moved “Salary” into Income");
+  await screen.findByText("Merged “Salary” into “Income”");
   await settled();
   expect(state.transactions[0]?.category).toBe(f.id("Income"));
 });

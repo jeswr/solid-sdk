@@ -337,9 +337,8 @@ test("an unused category goes at once with Undo, and one in use is merged into a
   await page.getByRole("button", { name: "Delete Coffee", exact: true }).click();
   const merge = page.getByRole("dialog", { name: "Delete Coffee?", exact: true });
   await choose(page, "Move them to", "Eating out");
-  await expect(merge).toContainText("This can't be undone.");
   await merge.getByRole("button", { name: "Move and delete", exact: true }).click();
-  await expect(page.getByText("Moved “Coffee” into Eating out")).toBeVisible();
+  await expect(page.getByText("Merged “Coffee” into “Eating out”")).toBeVisible();
   await expect(item("Coffee")).toHaveCount(0);
   await saved(page);
   await page.goto("/money/budget");
