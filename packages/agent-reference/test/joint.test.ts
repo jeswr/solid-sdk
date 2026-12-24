@@ -195,7 +195,14 @@ it("resumes durable holder state with signed attestations after restart", async 
         })),
       },
     };
-    const trust = await TrustStore.load(cast.trust.get("holder"));
+    const held = cast.trust.get("holder")!;
+    // The holder signs its input attestations with a pin that states a current window (ID-4).
+    const trust = await TrustStore.load({
+      ...held,
+      keys: held.keys.map((key) =>
+        key.kid === source.kid ? { ...key, validFrom: "2020-01-01T00:00:00Z" } : key,
+      ),
+    });
     const ledger = new (await import("../src/store/ledger.js")).MemoryLedger();
     const makeRuntime = async () =>
       AgentRuntime.create({

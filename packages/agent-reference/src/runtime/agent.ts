@@ -4250,7 +4250,8 @@ export class AgentRuntime {
     const key = this.options.sourceKey;
     if (
       !key ||
-      this.trust.resolver("party")(key.kid)?.subject !== this.identity.party ||
+      this.trust.resolver("party", undefined, this.now())(key.kid)?.subject !==
+        this.identity.party ||
       statement.issuer !== this.identity.party ||
       statement.claimType !== JOINT_INPUT_ATTESTATION
     )
@@ -5630,12 +5631,9 @@ export class AgentRuntime {
   private async readImplementationRecord(
     entry: LedgerRangeEntry,
   ): Promise<ImplementationStatement | undefined> {
-    const statement = await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
+    return (await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
       this.trust.allowsKeyAt(kid, at),
-    );
-    return statement?.description?.describes === statement?.issuer
-      ? (statement as unknown as ImplementationStatement | undefined)
-      : undefined;
+    )) as ImplementationStatement | undefined;
   }
 
   /** Whole-record rows may repeat original statements. Inspect both the row and its proof. */
