@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState, IconButton, Input } from "@jeswr/suite-ui";
-import { Search, SearchX, X } from "lucide-react";
+import { ListFilter, SearchX, X } from "lucide-react";
 import { useViewSearch } from "../state/view-search";
 
 /** The top-bar filter for the current view (06-tasks §8: `f` focuses it). */
@@ -10,7 +10,7 @@ export function ViewSearchField() {
   if (!search.open)
     return (
       <IconButton label="Filter tasks (f)" variant="ghost" onClick={search.focus}>
-        <Search size={18} aria-hidden="true" />
+        <ListFilter size={18} aria-hidden="true" />
       </IconButton>
     );
   return (

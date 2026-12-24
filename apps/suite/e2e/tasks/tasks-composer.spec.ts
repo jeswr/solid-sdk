@@ -13,7 +13,7 @@ import { savedPod } from "../demo-storage";
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
 const home = `${root}tasks/projects/home.ttl`;
-const placeholder = "Add a task… e.g. Pay rent tomorrow 5pm #Home @bills p2 every month";
+const placeholder = "Add a task… e.g. Pay rent Friday 5pm p2";
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
   await page.route("**/__composer-reset", (route) =>
@@ -77,8 +77,18 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   const input = await openInbox(page);
   await input.fill("Pay rent tomorrow 5pm #Home @bills p2");
   const chips = page.getByRole("group", { name: "Task properties" });
-  for (const label of ["Due Tomorrow 17:00", "Create project 'Home'", "@bills", "P2"])
+  for (const label of ["Due Tomorrow 17:00", "@bills", "P2"])
     await expect(chips.getByText(label, { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Project", exact: true })).toContainText(
+    "Create project 'Home'",
+  );
+  // The words it understood are marked in the title itself.
+  await expect(page.locator(".tsk-title-highlight mark")).toHaveText([
+    "tomorrow 5pm",
+    "#Home",
+    "@bills",
+    "p2",
+  ]);
   await accessible(page);
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -104,12 +114,13 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(label?.id).toBe(`${home}#label-bills`);
   expect(task?.types.has(label?.id ?? "missing")).toBe(true);
   expect(await readTasks(page)).toHaveLength(0);
-  await expect(page.locator(".suite-sidebar-slot").locator('a[href="/tasks/inbox"]')).toContainText(
-    "0",
-  );
-  await expect(
-    page.locator(".suite-sidebar-slot").locator(`a[href="/tasks/p/${encodeRef(home)}"]`),
-  ).toContainText("1");
+  // The desktop sidebar stays beside the composer; on a phone it is a closed drawer.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) {
+    const side = page.locator(".suite-sidebar-slot");
+    // An empty list shows no number.
+    await expect(side.locator('a[href="/tasks/inbox"]')).toHaveText("Inbox");
+    await expect(side.locator(`a[href="/tasks/p/${encodeRef(home)}"]`)).toContainText("1");
+  }
   await input.fill("Buy milk today p1");
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -232,13 +243,16 @@ test("sidebar and shell create keep the current view; a small paste saves withou
     page.getByRole("heading", { name: "Nothing completed yet", exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
   await nav.getByRole("button", { name: "Add task", exact: true }).click();
   const input = page.getByPlaceholder(placeholder);
   await expect(input).toBeFocused();
   await expect(page).toHaveURL("/tasks/completed");
+  // On a phone the drawer closes as the composer opens.
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(nav).toBeHidden();
   await input.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("c");
   await expect(input).toBeFocused();
   await input.fill("Manual labels");

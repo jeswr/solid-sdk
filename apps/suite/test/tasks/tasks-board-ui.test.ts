@@ -43,7 +43,12 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
 
 import { toast } from "@jeswr/suite-ui";
 import { BoardView } from "../../src/apps/tasks/components/board/board-view";
-import { ViewToggle } from "../../src/apps/tasks/components/view-toggle";
+import {
+  useLayoutSwitch,
+  type ViewMode,
+  ViewToggle,
+} from "../../src/apps/tasks/components/view-toggle";
+import { BoardRowsMenu, ViewToolsContext } from "../../src/apps/tasks/components/view-tools";
 import { ProjectView } from "../../src/apps/tasks/components/views/project-view";
 
 const PREFS = "suite.tasks.prefs";
@@ -147,13 +152,19 @@ describe("project board", () => {
 
   it("persists horizontal lanes and moves a task to a priority row from the keyboard menu", async () => {
     const { inbox, store, pod } = await project(["Task"], ["Doing", "Done"]);
-    const { host } = await mount(h(BoardView, { projectUrl: inbox.url }));
-    const select = host.querySelector("select");
-    if (!select) throw new Error("Missing grouping control");
-    await act(() => {
-      select.value = "priority";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    // The heading's Rows menu, as the app shows it.
+    const { host } = await mount(
+      h(
+        ViewToolsContext,
+        { value: h(BoardRowsMenu, { projectUrl: inbox.url }) },
+        h(BoardView, { projectUrl: inbox.url }),
+      ),
+    );
+    const rows = byText("button", "Rows: None", host);
+    await act(() => rows.focus());
+    await key(rows, "Enter");
+    await act(async () => byText('[role="menuitemradio"]', "Priority").click());
+    await settle();
     expect(JSON.parse(localStorage.getItem(PREFS) ?? "{}").boardGrouping).toEqual({
       [encodeRef(inbox.url)]: "priority",
     });
@@ -229,7 +240,7 @@ describe("project board", () => {
       JSON.stringify({ boardGrouping: { [encodeRef(inbox.url)]: "assignee" } }),
     );
     const { host } = await mount(h(BoardView, { projectUrl: inbox.url }));
-    for (const name of [bob, "Unassigned"]) {
+    for (const name of ["bob.test", "Unassigned"]) {
       const trigger = host.querySelector<HTMLElement>("[aria-label=\"Actions for 'Task'\"]");
       if (!trigger) throw new Error("Missing task menu");
       await act(() => trigger.focus());
@@ -241,7 +252,7 @@ describe("project board", () => {
       await key(byText('[role="menuitemradio"]', name), "Enter");
       await settle();
       expect((await store.readTask(viewOf("Task").url)).task.assignee).toBe(
-        name === bob ? bob : undefined,
+        name === "bob.test" ? bob : undefined,
       );
       expect(
         host.querySelector(`.tsk-swimlane[aria-label="${name}"] .tsk-card-title`)?.textContent,
@@ -331,21 +342,24 @@ describe("project board", () => {
   });
 });
 
+function Layout({ projectUrl, mode }: { projectUrl: string; mode: ViewMode }) {
+  return h(ViewToggle, { mode, onChoose: useLayoutSwitch(projectUrl, mode) });
+}
 describe("List | Board toggle", () => {
   it("persists the layout per project and navigates; b and Shift+L switch from the keyboard", async () => {
     const { inbox } = await project([]);
     const ref = encodeRef(inbox.url);
-    const { host, render } = await mount(h(ViewToggle, { projectUrl: inbox.url, mode: "list" }));
+    const { host, render } = await mount(h(Layout, { projectUrl: inbox.url, mode: "list" }));
     await act(async () => byText("button", "Board", host).click());
     expect(router.push).toHaveBeenLastCalledWith(`/tasks/p/${ref}/board`);
     expect(JSON.parse(localStorage.getItem(PREFS) ?? "{}").viewMode).toEqual({ [ref]: "board" });
     // The route renders the board.
-    await render(h(ViewToggle, { projectUrl: inbox.url, mode: "board" }));
+    await render(h(Layout, { projectUrl: inbox.url, mode: "board" }));
     expect(byText("button", "Board", host).getAttribute("aria-checked")).toBe("true");
     await press(document.body, { key: "L", shiftKey: true });
     expect(router.push).toHaveBeenLastCalledWith(`/tasks/p/${ref}`);
     expect(JSON.parse(localStorage.getItem(PREFS) ?? "{}").viewMode).toEqual({ [ref]: "list" });
-    await render(h(ViewToggle, { projectUrl: inbox.url, mode: "list" }));
+    await render(h(Layout, { projectUrl: inbox.url, mode: "list" }));
     router.push.mockClear();
     // Typing in a field never switches; the current layout is a no-op.
     const field = document.createElement("input");
@@ -517,15 +531,14 @@ describe("keyboard reorder and multi-select", () => {
     expect(host.querySelector(".tsk-bulk")).toBeNull();
   });
 
-  it("confirms a multi-task delete and offers one Undo for the batch", async () => {
+  it("deletes several tasks at once and offers one Undo for the batch", async () => {
     await project(["a", "b", "c"]);
     const { host } = await mount(h("main", null, h(ProjectView, { inbox: true })));
     await click(row(host, "a").querySelector(".tsk-select") as Element);
     await click(row(host, "b").querySelector(".tsk-select") as Element);
     expect(host.querySelector(".tsk-bulk-count")?.textContent).toBe("2 selected");
     await click(byText('[role="toolbar"] button', "Delete", host));
-    expect(byText('[role="alertdialog"] h2', "Delete 2 tasks? This can't be undone.")).toBeTruthy();
-    await click(byText('[role="alertdialog"] button', "Delete"));
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect([...host.querySelectorAll(".tsk-task-title")].map((title) => title.textContent)).toEqual(
       ["c"],
     );

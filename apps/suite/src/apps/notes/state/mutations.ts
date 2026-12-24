@@ -14,7 +14,16 @@ type Projection = (notes: readonly StoredNote[]) => StoredNote[];
  * failed intent never restores a stale snapshot or undoes a newer intent.
  * The UI applies project(data) before selecting/filtering its notes.
  */
-export function useNotesMutations(store: NotesStore, refresh: () => Promise<unknown>) {
+export function useNotesMutations(
+  store: NotesStore,
+  refresh: () => Promise<unknown>,
+  /**
+   * Puts an acknowledged write into the loaded lists: the stored note replaces `previous`, and an
+   * absent one removes it. With it, an action settles on its own answer instead of also waiting
+   * for every note to be read again.
+   */
+  commit?: (previous: StoredNote | undefined, saved: StoredNote | undefined) => void,
+) {
   const [pending, setPending] = useState<{ store: NotesStore; id: symbol; apply: Projection }[]>(
     [],
   );
@@ -25,13 +34,20 @@ export function useNotesMutations(store: NotesStore, refresh: () => Promise<unkn
     setPending((items) => items.filter((item) => item.store === store));
     setFailure(undefined);
   }, [store]);
-  async function run<T>(apply: Projection, write: () => Promise<T>): Promise<T> {
+  async function run<T>(
+    apply: Projection,
+    write: () => Promise<T>,
+    previous?: StoredNote,
+  ): Promise<T> {
     const id = Symbol();
     setFailure(undefined);
     setPending((items) => [...items, { store, id, apply }]);
     try {
       const result = await write();
-      if (owner.current === store) await refresh();
+      if (owner.current === store) {
+        if (commit) commit(previous, (result as StoredNote | null | undefined) ?? undefined);
+        else await refresh();
+      }
       return result;
     } catch (error) {
       if (owner.current === store) setFailure({ store, error });
@@ -94,12 +110,13 @@ export function useNotesMutations(store: NotesStore, refresh: () => Promise<unkn
               : item,
           ),
         () => store.save(note, change, note.etag),
+        note,
       ),
-    archive: (note: StoredNote) => run(remove(note), () => store.archive(note)),
-    unarchive: (note: StoredNote) => run(remove(note), () => store.unarchive(note)),
-    trash: (note: StoredNote) => run(remove(note), () => store.trash(note)),
-    restore: (note: StoredNote) => run(remove(note), () => store.restore(note)),
+    archive: (note: StoredNote) => run(remove(note), () => store.archive(note), note),
+    unarchive: (note: StoredNote) => run(remove(note), () => store.unarchive(note), note),
+    trash: (note: StoredNote) => run(remove(note), () => store.trash(note), note),
+    restore: (note: StoredNote) => run(remove(note), () => store.restore(note), note),
     deleteForever: (note: StoredNote) =>
-      run(remove(note), () => store.deleteForever(note.url, note.etag)),
+      run(remove(note), () => store.deleteForever(note.url, note.etag), note),
   };
 }

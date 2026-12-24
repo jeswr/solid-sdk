@@ -8,15 +8,18 @@ import { act, click, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   path: "/notes",
+  query: "",
+  replace: vi.fn(),
   context: {} as Record<string, unknown>,
 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.path,
-  useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(mocks.query),
+  useRouter: () => ({ push: vi.fn(), replace: mocks.replace }),
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({
   useNotesContext: () => mocks.context,
+  NotesBehind: ({ children }: { children: unknown }) => children,
   NotesProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../src/lib/session/pod-session", () => ({
@@ -29,7 +32,12 @@ vi.mock("../src/components/interim-shell/suite-frame", () => ({
 vi.mock("../src/apps/notes/state/reminders", () => ({ useNoteReminders: () => {} }));
 vi.mock("../src/apps/notes/components/sidebar", () => ({ NotesSidebar: () => null }));
 vi.mock("../src/apps/notes/components/notes-grid", () => ({
-  NotesGrid: () => h("div", { "data-notes-list": true }),
+  NotesGrid: () =>
+    h(
+      "div",
+      { "data-notes-list": true },
+      h("div", { className: "notes-capture" }, h("input", { "aria-label": "Take a note" })),
+    ),
 }));
 vi.mock("../src/apps/notes/components/note-dialog", () => ({
   NoteDialog: ({ note }: { note: StoredNote }) => h("div", { role: "dialog" }, note.title),
@@ -101,6 +109,16 @@ it("keeps a moving note open until navigation completes, then forgets the old it
   mocks.path = `/notes/n/${encodeRef(url)}`;
   await ui.render(h(NotesApp, { children: null }));
   expect(ui.host.querySelector('[data-category="not-found"]')).toBeTruthy();
+});
+
+it("puts the caret in the box when arriving to write a new note", async () => {
+  mocks.path = "/notes";
+  mocks.query = "create=note";
+  const ui = await mount(h(NotesApp, { children: null }));
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Take a note");
+  expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/notes");
+  mocks.query = "";
+  await ui.unmount();
 });
 
 it("leaves the shell's toast region the only one on /notes, so a toast outlives leaving Notes", async () => {

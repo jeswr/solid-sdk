@@ -9,9 +9,20 @@ import { afterEach, expect, it, vi } from "vitest";
 import { BoardList } from "../src/apps/whiteboard/components/board-list";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
-import { activateDraftOwner, readDrafts, writeDrafts } from "../src/apps/whiteboard/lib/drafts";
+import {
+  activateDraftOwner,
+  BoardDrafts,
+  type DraftStorage,
+} from "../src/apps/whiteboard/lib/drafts";
 import type { Board } from "../src/apps/whiteboard/lib/repository";
 import { BoardAutosave } from "../src/apps/whiteboard/state/autosave";
+
+const readDrafts = (storage: DraftStorage, owner: string, root: string) =>
+  new BoardDrafts(storage, owner, root).read();
+const writeDrafts = (storage: DraftStorage, owner: string, root: string, boards: Board[]) => {
+  const drafts = new BoardDrafts(storage, owner, root);
+  for (const board of boards) drafts.write(board);
+};
 
 // Exercise app callbacks and effects without a browser dependency. Each driver owns its hooks.
 const runtime = vi.hoisted(() => ({
@@ -64,7 +75,10 @@ vi.mock("@jeswr/suite-ui", () =>
       "Toaster",
       "IconButton",
       "Input",
-      "Textarea",
+      "DropdownMenu",
+      "DropdownMenuContent",
+      "DropdownMenuItem",
+      "DropdownMenuTrigger",
     ].map((name) => [name, name]),
     ["toast", notices],
   ]),
@@ -74,6 +88,7 @@ vi.mock("@/shell/app-frame", () => ({
   AppHeading: "h1",
   AppSessionGuard: "session-guard",
 }));
+vi.mock("@/shell/lib/leave-warning", () => ({ warnBeforeLeaving: () => () => {} }));
 vi.mock("@/shell/session/accounts-context", () => ({
   useOptionalAccounts: () => runtime.accounts,
 }));
@@ -551,6 +566,9 @@ it("memoises thumbnail SVGs across unrelated list rerenders and regenerates edit
   const props: ComponentProps<typeof BoardList> = {
     boards: [board],
     ready: true,
+    query: "",
+    onSearch() {},
+    onNew() {},
     onOpen() {},
     onCreate() {},
     onRename() {},

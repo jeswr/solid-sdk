@@ -2,6 +2,7 @@
 import { filterNotesByLabels, type LabelFilterMode } from "../labels";
 import { orderNotes } from "../ordering";
 import { rankNotes } from "../organise/search";
+import { arrangeCards } from "../ui/card-order";
 import type { Note, NoteLocation } from "./note";
 import type { NotesPreferences } from "./prefs";
 import { noteText } from "./text";
@@ -64,8 +65,11 @@ export function selectNotes<T extends Note>(
   const selected = filter.query?.trim()
     ? rankNotes(ordered, filter.query).map((hit) => hit.note)
     : ordered;
+  // The person's own order holds in the main list and its labels; search ranks by relevance.
+  const arrange = (list: T[]) =>
+    filter.location === "active" && !filter.query?.trim() ? arrangeCards(list, prefs.order) : list;
   return {
-    pinned: selected.filter((note) => note.pinned).map((note) => note.original),
-    others: selected.filter((note) => !note.pinned).map((note) => note.original),
+    pinned: arrange(selected.filter((note) => note.pinned).map((note) => note.original)),
+    others: arrange(selected.filter((note) => !note.pinned).map((note) => note.original)),
   };
 }

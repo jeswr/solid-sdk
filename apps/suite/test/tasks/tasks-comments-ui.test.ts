@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TaskComments } from "../../src/apps/tasks/components/detail/comments";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
 import { memberName } from "../../src/apps/tasks/lib/views/member-name";
+import { dropSentDraft } from "../../src/apps/tasks/state/session-draft";
 import { SessionContext } from "../../src/lib/session/shell-pod-session";
 import { act, click, deferred, h, mount } from "../drive-ui-dom";
 import { webId } from "./pod";
@@ -118,6 +119,30 @@ describe("task comment UI", () => {
     expect(host.querySelector("time")?.getAttribute("datetime")).toBeTruthy();
   });
 
+  it("returns focus after sending even when a frame comes before the controls are enabled", async () => {
+    // The Reply button and the box are disabled while saving; focusing them then was lost.
+    const frame = globalThis.requestAnimationFrame;
+    onTestFinished(() => void vi.stubGlobal("requestAnimationFrame", frame));
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 0;
+    });
+    const fixture = await setup();
+    await fixture.render();
+    await settle();
+    await act(() => field().focus());
+    await type("Root");
+    await shortcut();
+    await settle();
+    expect(document.activeElement).toBe(field());
+    const reply = button("Reply");
+    await click(reply);
+    await type("Answer", "Reply");
+    await shortcut("Reply", true);
+    await settle();
+    expect(document.activeElement).toBe(reply);
+  });
+
   it("uses the assignment name helper, plain text and safe http(s) links, with own-only controls", async () => {
     const fixture = await setup();
     const other = new TaskCommentStore(
@@ -158,6 +183,50 @@ describe("task comment UI", () => {
     ).toBe(false);
   });
 
+  // The reopened form used to keep the sent words, so Send posted them twice.
+  it.each([
+    ["clears the form opened meanwhile", "", ""],
+    ["keeps other words typed meanwhile", "Something else", "Something else"],
+  ])("when a comment is saved after its pane has gone, %s", async (_, typed, left) => {
+    sessionStorage.clear();
+    const fixture = await setup();
+    const first = await fixture.render();
+    await settle();
+    await type("Sent once");
+    const gate = deferred<undefined>();
+    fixture.pod.intercept = (request) =>
+      request.method === "PUT" && request.url.startsWith(fixture.comments.container)
+        ? gate.promise
+        : undefined;
+    await shortcut();
+    await first.unmount();
+    const { host } = await fixture.render();
+    await settle();
+    expect(field().value).toBe("Sent once");
+    if (typed) await type(typed);
+    await act(() => gate.resolve(undefined));
+    await act(() =>
+      vi.waitFor(async () => {
+        expect(await fixture.comments.list()).toHaveLength(1);
+        expect(field().value).toBe(left);
+      }),
+    );
+    if (typed) expect(sessionStorage.length).toBe(1);
+    else {
+      await act(() => vi.waitFor(() => expect(host.textContent).toContain("Sent once")));
+      expect(sessionStorage.length).toBe(0);
+    }
+    sessionStorage.clear();
+  });
+  it("ignores another task's comment being saved", async () => {
+    const fixture = await setup();
+    await fixture.render();
+    await settle();
+    await type("Mine");
+    await act(() => dropSentDraft("another task", { text: "" }));
+    expect(field().value).toBe("Mine");
+    sessionStorage.clear();
+  });
   it("shows loading and inline listing errors with Retry", async () => {
     const fixture = await setup();
     const gate = deferred<Response | undefined>();

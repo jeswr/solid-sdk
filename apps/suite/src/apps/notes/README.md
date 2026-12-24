@@ -1,8 +1,9 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 Notes sharing (sst-imb.60, NOT-05 first slice) uses the shell share dialog from the
-card's Collaborator menu and the editor's Collaborator button. It supports WebID
+card's More note actions menu (Share) and the editor's Share note button. It supports WebID
 viewers, editors and public links. This slice adds access control and view-only
 reading. Realtime co-editing and the Yjs update log are out of scope; Notes retains
 its single-writer model with conditional ETag saves and conflict recovery.
@@ -152,3 +153,33 @@ Not covered: notes and Docs moved by Drive to another folder (not its trash), an
 on another device for more than a day (only the 24-hour window protects those). Notes created or
 changed offline on this device are covered: the capture queue is read like a draft, and the
 change queue holds only moves and labels.
+
+## List, capture and checklists
+
+Cards are packed by script (`lib/ui/masonry.ts`): each goes to the column that ends highest, so
+document order, Tab order and what the eye reads agree. Without a measured width they fall back
+to the CSS grid. The main list can be rearranged by dragging with a mouse, with Shift+J and
+Shift+K, or with Move earlier and Move later in a card's menu. The order is a preference of this
+browser, like pins and colours (`order` in `suite.notes.prefs.*`); notes without a place, such as
+new ones, come first. A mouse shows the select tick on hover, and the card's actions, which hang
+over its lower edge so that a card is only as tall as what it says. On touch, press and hold selects;
+More list options, Select notes does the same without a gesture. On a phone the actions for selected
+notes sit at the bottom, and the heading keeps its height, so the card under the finger stays put.
+
+Without a title, the first line typed becomes the title and is not repeated in the text. A line
+that starts a list, or is too long for a title, stays in the text and the note has no title.
+
+The capture box continues `- `, `1. ` and `[ ] ` lists on Enter and saves the first two as lists.
+Checklists there and in the editor share one model of rows with levels (`lib/ui/task-tree.ts`):
+drag the handle, or use Alt+Shift+Up and Down to move and Ctrl or Cmd with `]` and `[` to change
+the level. Images in the capture box upload when they are added, so they need a connection; one
+whose capture is abandoned is found by Clean up unused images.
+
+In the editor, ticked items fold into a count below their checklist. Moves pass folded items, and
+Backspace or Delete next to one shows it before it can join text into it. Whether they show is a
+preference (`showTicked`); the note itself does not change. An item with an open item nested in
+it never folds.
+
+A save, move or new note updates the lists from its own answer (`commit` in
+`state/notes-context.tsx`). Change notices from storage still cause a full read, at most once a
+second.

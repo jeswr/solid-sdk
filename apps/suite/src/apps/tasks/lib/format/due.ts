@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+
 import type { TaskView } from "../views/types";
+import { formatTime, readerLocale } from "./locale";
 
 type Due = Pick<TaskView, "due" | "allDay">;
 /** Calendar dates, rather than elapsed 24-hour periods, survive DST transitions. */
@@ -13,7 +15,7 @@ export function isOverdue(view: Due, now: Date): boolean {
   const due = dueDate(view);
   return Boolean(due && (view.allDay ? localDay(due) < localDay(now) : due < now));
 }
-export function formatDue(view: Due, now: Date, locale = "en-GB"): string {
+export function formatDue(view: Due, now: Date, locale = readerLocale()): string {
   const due = dueDate(view);
   if (!due) return "";
   const days = (localDay(due) - localDay(now)) / 86_400_000;
@@ -29,7 +31,5 @@ export function formatDue(view: Due, now: Date, locale = "en-GB"): string {
               month: "short",
               ...(due.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
             });
-  return view.allDay
-    ? day
-    : `${day} ${due.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+  return view.allDay ? day : `${day} ${formatTime(due, locale)}`;
 }
