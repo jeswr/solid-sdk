@@ -484,6 +484,12 @@ it("works in a room in another person's pod, once it is open, and asks nothing b
   me.receipts.want(room.url, Date.parse(sent.published as string));
   await me.receipts.refresh(room.url);
   expect(me.receipts.of(room.url).get(BOB)?.upTo.toISOString()).toBe(sent.published);
+  // Switching receipts off takes it out of that pod too, as long as the room is open.
+  const file = seenUrl((await folder(BOB)).url);
+  expect(pod.has(file)).toBe(true);
+  await away.preferences.changeSettings((now) => changeReceipts(now, false));
+  await away.receipts.withdraw();
+  expect(pod.has(file)).toBe(false);
 });
 
 const own = (id: string, published: string, extra: Partial<Message> = {}) =>

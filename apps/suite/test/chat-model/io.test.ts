@@ -147,6 +147,25 @@ it("creates a room's container, advertised ACL, and descriptor without public or
   );
 });
 
+it("says a name is taken for a 409 too, but only when the room is there", async () => {
+  const p = pod();
+  let there = true;
+  p.setFault((url, method) =>
+    url !== room
+      ? undefined
+      : method === "PUT"
+        ? new Response(null, { status: 409 })
+        : new Response(null, { status: there ? 200 : 404 }),
+  );
+  await expect(createRoom(p.fetch, storage, "team", roomInput)).rejects.toMatchObject({
+    status: 412,
+  });
+  there = false;
+  await expect(createRoom(p.fetch, storage, "team", roomInput)).rejects.toMatchObject({
+    status: 409,
+  });
+});
+
 it("resumes an interrupted room only when asked, keeping any existing ACL or index", async () => {
   const p = pod();
   const head = (url: string, method: string) =>

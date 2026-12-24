@@ -39,9 +39,9 @@ import { useRouteParams } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { RequiresOnline } from "@/shell/sync/requires-online";
-import { classifyChatError, type Message, remoteRoom } from "../lib/client";
+import { classifyChatError, type Message, remoteRoom, roomTitle } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
-import { messagePreview, personLabel, roomTitle } from "../lib/text";
+import { messagePreview, personLabel } from "../lib/text";
 import { threadRoots } from "../lib/timeline";
 import {
   useChat,
