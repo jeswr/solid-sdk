@@ -327,8 +327,8 @@ export function contactChangeTools(pod: PodPort, readOnly: boolean): PodTool[] {
               const before = describe(pod, url, contact);
               if (name !== undefined) contact.name = name;
               if (change.phones)
-                contact.updatePhones(change.phones.map((value) => value.replace(/[(). -]/g, "")));
-              if (change.emails) contact.updateEmails(change.emails);
+                contact.setPhones(change.phones.map((value) => value.replace(/[(). -]/g, "")));
+              if (change.emails) contact.setEmails(change.emails);
               if (change.organization !== undefined)
                 contact.organization = line(change.organization) || undefined;
               if (change.birthday !== undefined) contact.birthday = change.birthday || undefined;

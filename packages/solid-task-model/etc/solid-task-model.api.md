@@ -71,13 +71,18 @@ export class Contact extends TermWrapper {
     get addresses(): ContactAddress[];
     get birthday(): string | undefined;
     set birthday(value: string | undefined);
+    get birthdayMonthDay(): string | undefined;
+    set birthdayMonthDay(value: string | undefined);
     get created(): Date | undefined;
     set created(value: Date | undefined);
     get emails(): string[];
+    get emailTypes(): ContactPointTypes;
     get id(): string;
     get inAddressBook(): string | undefined;
     set inAddressBook(value: string | undefined);
     get isIndividual(): boolean;
+    get jobTitle(): string | undefined;
+    set jobTitle(value: string | undefined);
     mark(): this;
     get name(): string | undefined;
     set name(value: string | undefined);
@@ -86,19 +91,22 @@ export class Contact extends TermWrapper {
     get organization(): string | undefined;
     set organization(value: string | undefined);
     get phones(): string[];
+    get phoneTypes(): ContactPointTypes;
     get photo(): string | undefined;
     set photo(value: string | undefined);
     removeAddress(node: Term): void;
+    get role(): string | undefined;
+    set role(value: string | undefined);
     setAddresses(addresses: readonly ContactAddress[]): void;
-    setEmails(emails: string[]): void;
-    setPhones(phones: string[]): void;
+    setEmails(emails: readonly string[], types?: ContactPointTypes): void;
+    setPhones(phones: readonly string[], types?: ContactPointTypes): void;
     setWebId(webId: string | undefined): void;
+    setWebsites(websites: readonly string[]): void;
     get types(): Set<string>;
     get uid(): string | undefined;
     set uid(value: string | undefined);
-    updateEmails(emails: readonly string[]): void;
-    updatePhones(phones: readonly string[]): void;
     get webId(): string | undefined;
+    get websites(): string[];
 }
 
 // @public
@@ -139,15 +147,21 @@ export class ContactBook extends TermWrapper {
 export interface ContactData {
     addresses?: ContactAddress[];
     birthday?: string;
+    birthdayMonthDay?: string;
     created?: Date;
     emails?: string[];
+    emailTypes?: ContactPointTypes;
     inAddressBook?: string;
+    jobTitle?: string;
     name: string;
     note?: string;
     organization?: string;
     phones?: string[];
+    phoneTypes?: ContactPointTypes;
     photo?: string;
+    role?: string;
     webId?: string;
+    websites?: string[];
 }
 
 // @public
@@ -170,6 +184,20 @@ export interface ContactGroupData {
     members?: string[];
     name: string;
 }
+
+// @public
+export type ContactPointKind = "mobile" | "home" | "work" | "other";
+
+// @public
+export function contactPointKind(types: readonly ContactPointType[] | undefined): ContactPointKind;
+
+// Warning: (ae-forgotten-export) The symbol "TYPE_IRIS" needs to be exported by the entry point index.d.ts
+//
+// @public
+export type ContactPointType = keyof typeof TYPE_IRIS | (string & Record<never, never>);
+
+// @public
+export type ContactPointTypes = Record<string, ContactPointType[]>;
 
 // @public
 export const DC = "http://purl.org/dc/elements/1.1/";
@@ -227,6 +255,19 @@ export function parseTrackerTtl(docUrl: string, body: string, contentType?: stri
 
 // @public
 export function personSubject(personDocUrl: string): string;
+
+// @public
+export function phoneIri(text: string): string | undefined;
+
+// @public
+export interface PhoneParts {
+    context?: string;
+    extension?: string;
+    number: string;
+}
+
+// @public
+export function phoneParts(iri: string): PhoneParts | undefined;
 
 // @public
 export const PREFIXES: {
@@ -500,6 +541,9 @@ export const WF_STATE_STORE: string;
 
 // @public
 export const WF_TRACKER: string;
+
+// @public
+export function withContactPointKind(types: readonly ContactPointType[] | undefined, kind: ContactPointKind): ContactPointType[];
 
 // @public
 export interface WorkflowDef {
