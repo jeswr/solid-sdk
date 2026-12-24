@@ -204,6 +204,11 @@ interface Gesture {
   /** A locked shape under the press, chosen if the press was not a drag. */
   locked?: string | undefined;
 }
+/** The shape a label is in, or the shape itself. */
+function holderOf(scene: Scene, e: SceneElement): SceneElement | undefined {
+  const [id] = withoutLabels(scene, [e.id]);
+  return scene.elements.find((other) => other.id === id);
+}
 /** Every shape in the groups these belong to, without locked ones unless asked for directly. */
 function wholeGroups(scene: Scene, ids: readonly string[]): string[] {
   const chosen = new Set(ids);
@@ -1025,7 +1030,7 @@ export function BoardEditor({
     const found = named
       ? now.elements.find((e) => e.id === named)
       : hitElement(now, p, 6 / view.zoom);
-    const hit = found && now.elements.find((e) => e.id === withoutLabels(now, [found.id])[0]);
+    const hit = found && holderOf(now, found);
     if (tool === "eraser") {
       gesture.current = { ...base, kind: "erase" };
       rub(p);
@@ -1322,7 +1327,7 @@ export function BoardEditor({
       );
     }
     const found = hitElement(now, p, 6 / view.zoom);
-    const hit = found && now.elements.find((e) => e.id === withoutLabels(now, [found.id])[0]);
+    const hit = found && holderOf(now, found);
     const shape = hit && !canHoldLabel(hit) && hit.type !== "text" ? undefined : hit;
     const holder = shape ?? labelTarget(now, p);
     if (holder) writeIn(holder);
