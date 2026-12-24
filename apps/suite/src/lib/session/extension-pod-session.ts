@@ -86,9 +86,9 @@ function requestAddress(input: RequestInfo | URL): URL {
 
 /** One spelling of a path: servers differ in which characters they escape, and in which case. */
 const spelling = (path: string) =>
-  path.replace(/%[\da-f]{2}/gi, (escape) => {
-    const character = String.fromCharCode(Number.parseInt(escape.slice(1), 16));
-    return /[\w.~-]/.test(character) ? character : escape.toUpperCase();
+  path.replace(/%[\da-f]{2}/gi, (escaped) => {
+    const character = String.fromCharCode(Number.parseInt(escaped.slice(1), 16));
+    return /[\w.~-]/.test(character) ? character : escaped.toUpperCase();
   });
 
 /**
