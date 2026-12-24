@@ -1,8 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { useEffect } from "react";
+import { toast } from "@jeswr/suite-ui";
+import { useEffect, useRef } from "react";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
+
+/** Starts the id of a message that offers back a bookmark edit which was not saved. */
+export const UNSAVED_BOOKMARK = "bookmarks.unsaved:";
+const TASK_DRAFT = "suite.tasks.draft.v1:";
+const BOARD_WRITER = "whiteboard.drafts.owner";
 
 /** Whether a device-storage key holds an unsaved draft or reply receipt of this account. Keys:
  * Publish `publish:editor:1:[webId, "<mode>:<storage>", page]` and
@@ -34,7 +41,7 @@ export function isAccountDraftKey(
       return false;
     }
   }
-  if (key.startsWith(`suite.tasks.draft.v1:${webId}:`)) return true;
+  if (key.startsWith(`${TASK_DRAFT}${webId}:`)) return true;
   const boards = `whiteboard.drafts.v1:${encodeURIComponent(webId)}:${encodeURIComponent(storageUrl)}`;
   if (key === boards || key.startsWith(`${boards}:`)) return true;
   const slides = `solid-slides:drafts:${kind}:${webId}:${storageUrl}`;
@@ -57,12 +64,26 @@ export function purgeAccountDrafts(
   for (const key of keys) storage.removeItem(key);
 }
 
+/** Close the messages that offer this account's unsaved text back, or name what it was for. */
+function closeOffers({ webId }: Pick<SuiteAccount, "webId">): void {
+  const offers = [UNSAVED_BOOKMARK, TASK_DRAFT].map((start) => `${start}${webId}:`);
+  for (const { id } of toast.getToasts())
+    if (offers.some((start) => String(id).startsWith(start))) toast.dismiss(id);
+}
+
 /** Mounted once in the shell: unsaved app drafts and reply receipts must not outlive the
  * account's session on a shared device. */
 export function AppDraftCleanup() {
+  const accounts = useRef<ReturnType<typeof useOptionalAccounts>>(null);
+  accounts.current = useOptionalAccounts();
   useEffect(
     () =>
       onBeforeSignOut(async (account) => {
+        closeOffers(account);
+        const { id, webId } = account;
+        const signedInAgain = accounts.current?.accounts.some(
+          (other) => other.id !== id && other.webId === webId,
+        );
         for (const open of [() => localStorage, () => sessionStorage]) {
           let storage: Storage | undefined;
           try {
@@ -71,6 +92,9 @@ export function AppDraftCleanup() {
             /* Private browsing may block storage. */
           }
           purgeAccountDrafts(storage, account);
+          // Whiteboard writes drafts only for this owner, so a save that fails later adds none.
+          if (!signedInAgain && storage?.getItem(BOARD_WRITER) === webId)
+            storage.setItem(BOARD_WRITER, "");
         }
       }),
     [],

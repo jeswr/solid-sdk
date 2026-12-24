@@ -56,7 +56,8 @@ export function useSavedDraft({
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
       action: { label: "Use my text", onClick: () => latest.current.submit(text) },
-      onDismiss: () => latest.current.withdraw(text),
+      // Closing the message, or switching account, leaves the text to be offered another time.
+      cancel: { label: "Discard", onClick: () => latest.current.withdraw(text) },
     });
   /** Saving `text` would undo someone else's: show theirs, and let the person choose. */
   const offer = (text: string) => {

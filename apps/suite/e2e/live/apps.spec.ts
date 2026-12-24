@@ -445,6 +445,8 @@ test("Health keeps a diary entry, a goal and a dose, and Insights reads them", a
   await page.goto("/health/medications");
   await button(page, "Add medication").click();
   await sheet.getByLabel("Name", { exact: true }).fill("Vitamin C");
+  // Due from the start of the day, so that it can be taken whatever the time is.
+  await sheet.getByLabel(/^Reminder time/).fill("00:00");
   await sheet.getByRole("button", { name: /^(Save|Add)/ }).click();
   await expect(sheet).toBeHidden();
   await button(page, /Vitamin C/).click();

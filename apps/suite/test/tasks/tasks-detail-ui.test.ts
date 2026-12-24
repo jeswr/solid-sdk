@@ -742,7 +742,7 @@ describe("detail edits", () => {
     vi.mocked(toast.info).mock.calls.at(call)?.[1] as unknown as {
       id: string;
       action: { onClick: () => void };
-      onDismiss: () => void;
+      cancel: { onClick: () => void };
     };
   const idle = () => act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
   const draftOf = (parent: StoredTask, label: string) =>
@@ -777,6 +777,8 @@ describe("detail edits", () => {
     await idle();
     expect(await read()).toBe("Their text!");
     expect(sessionStorage.getItem(draftOf(parent, label))).toContain("My long text");
+    // Switching account closes every message, which used to count as turning the text down.
+    expect(offered()).not.toHaveProperty("onDismiss");
     // It is offered again the next time the task opens, a reload included.
     await first.unmount();
     vi.mocked(toast.info).mockClear();
@@ -810,8 +812,8 @@ describe("detail edits", () => {
     // Turning one down leaves the other and new typing.
     expect(offered(-2).id).not.toBe(offered().id);
     await type(field, "Newest");
-    await act(() => offered(-2).onDismiss());
-    await act(() => offered(-2).onDismiss());
+    await act(() => offered(-2).cancel.onClick());
+    await act(() => offered(-2).cancel.onClick());
     const kept = sessionStorage.getItem(draftOf(parent, "Description")) ?? "";
     expect(kept).toContain("Newest");
     expect(kept).toContain("Mine again");
@@ -1076,7 +1078,7 @@ describe("detail layout and drafts", () => {
 
   it.each([
     "Use my text",
-    "close",
+    "Discard",
   ])("offers a leftover draft when the pod's text changed meanwhile (%s)", async (choice) => {
     const { parent, store } = await setup();
     const key = `suite.tasks.draft.v1:${webId}:${parent.url} description`;
@@ -1087,12 +1089,12 @@ describe("detail layout and drafts", () => {
     expect(toast.info).toHaveBeenCalledOnce();
     const options = vi.mocked(toast.info).mock.calls[0]?.[1] as unknown as {
       action: { onClick: () => void };
-      onDismiss: () => void;
+      cancel: { onClick: () => void };
     };
-    await act(() => (choice === "close" ? options.onDismiss() : options.action.onClick()));
+    await act(() => (choice === "Discard" ? options.cancel.onClick() : options.action.onClick()));
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
     expect((await store.readTask(parent.url)).task.description).toBe(
-      choice === "close" ? "Confirmed description" : "Mine",
+      choice === "Discard" ? "Confirmed description" : "Mine",
     );
     expect(sessionStorage.length).toBe(0);
   });

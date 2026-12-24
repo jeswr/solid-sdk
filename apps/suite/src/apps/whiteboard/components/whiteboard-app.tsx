@@ -172,7 +172,7 @@ function Boards({ session }: { session: PodSession }) {
       if (!board) drafts?.remove(id);
       if (!board || kept) {
         unkept.current.delete(id);
-        return;
+        return kept !== "fenced";
       }
       unkept.current.add(id);
       toast.error(
@@ -181,6 +181,7 @@ function Boards({ session }: { session: PodSession }) {
           : "This browser could not retain your unsaved board. Export a copy before closing.",
         { id: "whiteboard-storage" },
       );
+      return false;
     },
     [drafts],
   );
@@ -240,9 +241,9 @@ function Boards({ session }: { session: PodSession }) {
       if (drawn !== sent) {
         dirty.current.set(saved.id, saved);
         pendingFields.current.set(saved.id, new Set(["scene"]));
-        keep(saved.id);
-      }
-      keep(id);
+        // Until the newer strokes are stored, the first copy is the only one.
+        if (keep(saved.id)) keep(id);
+      } else keep(id);
       arrived.current.set(saved.id, saved);
       if (!live.current) return;
       // Together, so an open board never goes missing and closes its editor.

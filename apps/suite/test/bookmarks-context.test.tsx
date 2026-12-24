@@ -372,10 +372,18 @@ it("says when an edit fails after leaving Bookmarks, unless the account changed"
   expect(isActiveAccount).toHaveBeenCalledWith("alice", 4);
   const [message, options] = notify.mock.lastCall ?? [];
   expect(message).toBe("Bookmarks: Couldn't save your change. Try again.");
+  expect(options.id).toMatch(/^bookmarks\.unsaved:https:\/\/pod\.example\/profile#me:./);
   options.action.onClick();
   expect(writeText).toHaveBeenCalledExactlyOnceWith("Read chapter two");
+  // Someone else may be at this browser by the time the button is pressed.
+  isActiveAccount.mockReturnValueOnce(false);
+  options.action.onClick();
+  expect(writeText).toHaveBeenCalledOnce();
   await leaveMidSave("", null);
-  expect(notify.mock.lastCall?.[1]).toEqual({ duration: Number.POSITIVE_INFINITY });
+  expect(notify.mock.lastCall?.[1]).toEqual({
+    id: expect.any(String),
+    duration: Number.POSITIVE_INFINITY,
+  });
   notify.mockClear();
   isActiveAccount.mockReturnValue(false);
   await leaveMidSave("Private", accounts);

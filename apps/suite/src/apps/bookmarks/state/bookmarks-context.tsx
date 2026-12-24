@@ -17,6 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { UNSAVED_BOOKMARK } from "@/lib/session/app-draft-cleanup";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
@@ -114,12 +115,16 @@ export function BookmarksProvider({
             if (!current()) return;
             const { text } = unsaved.closed;
             toast.error(`Bookmarks: ${message}`, {
+              // Signing out takes it away (`AppDraftCleanup`).
+              id: `${UNSAVED_BOOKMARK}${session.webId}:${crypto.randomUUID()}`,
               duration: Number.POSITIVE_INFINITY,
               ...(text && {
                 description: "What you typed wasn't saved.",
                 action: {
                   label: "Copy it",
-                  onClick: () => void navigator.clipboard.writeText(text),
+                  onClick: () => {
+                    if (current()) void navigator.clipboard.writeText(text);
+                  },
                 },
               }),
             });
