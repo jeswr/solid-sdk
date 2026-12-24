@@ -1119,6 +1119,17 @@ button.tsk-due:hover {
   }
 }
 
+/* On a tablet a project's List, Board and Share leave no room for its name otherwise. */
+@media (min-width: 768px) and (max-width: 959px) {
+  .tsk-view-tools:has(> .tsk-view-toggle) .tsk-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* AUTHORED-BY Claude Opus 5.6: the phone's add button, above the tab bar. */
 .tsk-fab {
   display: none;
@@ -1154,6 +1165,9 @@ button.tsk-due:hover {
     padding-inline: 16px;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  .tsk-composer-sheet .tsk-composer {
+    background: transparent;
   }
   .tsk-composer-sheet .tsk-suggestions {
     position: static;

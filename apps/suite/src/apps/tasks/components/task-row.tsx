@@ -14,6 +14,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EditableText,
   IconButton,
@@ -694,14 +695,11 @@ export function TaskRow({
                     Complete forever
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem
+                <MoveMenuItems
+                  task={task}
                   disabled={pending || completing}
-                  onSelect={() => {
-                    void deleteTask(task, now());
-                  }}
-                >
-                  Delete
-                </DropdownMenuItem>
+                  reorder={container?.kind === "section"}
+                />
                 {tree && menuOpen && (
                   <>
                     <DropdownMenuItem
@@ -718,11 +716,16 @@ export function TaskRow({
                     </DropdownMenuItem>
                   </>
                 )}
-                <MoveMenuItems
-                  task={task}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
                   disabled={pending || completing}
-                  reorder={container?.kind === "section"}
-                />
+                  onSelect={() => {
+                    void deleteTask(task, now());
+                  }}
+                >
+                  Delete
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <AlertDialog open={confirmForever} onOpenChange={setConfirmForever}>

@@ -130,16 +130,24 @@ test.describe("two people in one project", () => {
     await page.close();
   });
 
-  test("Tasks: an offline rename that meets the other person's asks, and Keep both loses neither", async () => {
+  test("Tasks: an offline edit that conflicts with the other person's asks, and Keep both loses neither", async () => {
     test.slow();
     const page = await alice.context.newPage();
     await newProject(page, "Minibus");
     await add(page, "Book the van");
+    await add(page, "Prune the pear");
     const theirs = await shareWithBob(page);
     await expect(task(theirs, "Book the van")).toBeVisible();
     await settled(page);
     await alice.context.setOffline(true);
     await rename(page, "Book the van", "Book the big van");
+    await rename(page, "Prune the pear", "Prune the pear tree");
+    // A different part of the same task: both edits can stand without asking.
+    await task(theirs, "Prune the pear").click();
+    const notes = details(theirs).getByRole("textbox", { name: "Description", exact: true });
+    await notes.fill("Use the long ladder");
+    await notes.blur();
+    await settled(theirs);
     await rename(theirs, "Book the van", "Book two vans");
     await settled(theirs);
     await alice.context.setOffline(false);
@@ -154,6 +162,10 @@ test.describe("two people in one project", () => {
     await expect(task(page, "Book two vans")).toBeVisible();
     await expect(task(page, "Book the big van (copy)")).toBeVisible();
     await expect(task(page, "Book the van")).toHaveCount(0);
+    await task(page, "Prune the pear tree").click();
+    await expect(
+      details(page).getByRole("textbox", { name: "Description", exact: true }),
+    ).toHaveText("Use the long ladder");
     await theirs.close();
     await page.close();
   });

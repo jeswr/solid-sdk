@@ -21,6 +21,17 @@ async function add(page: Page, ...titles: string[]) {
   }
   await input.press("Escape");
 }
+async function openInbox(page: Page) {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
+}
+/** The page asks before closing for as long as a change is on its way. */
+const saved = (page: Page) =>
+  expect
+    .poll(() =>
+      page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))),
+    )
+    .toBe(true);
 async function sidebar(page: Page) {
   if (wide(page)) return page.getByRole("navigation", { name: "Tasks", exact: true });
   const drawer = page.getByRole("dialog", { name: "Tasks navigation", exact: true });
@@ -40,8 +51,7 @@ async function newProject(page: Page, name: string) {
 test.describe("signed in", () => {
   test.beforeEach(async ({ page }) => {
     await seedDemoSession(page);
-    await page.goto("/tasks/inbox");
-    await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
+    await openInbox(page);
   });
 
   // Tab used to indent the task and keep focus, so the keyboard could not get past the list.
@@ -67,11 +77,11 @@ test.describe("signed in", () => {
     await add(page, "Return the ladder 2 days ago p1", "Pay the milkman tomorrow p2");
     const late = row(page, "Return the ladder");
     await expect(late).toHaveAccessibleName(/^Return the ladder, .*, overdue, priority 1$/);
-    await expect(late.getByText("P1", { exact: true })).toBeVisible();
+    await expect(late.getByText("Priority P1", { exact: true })).toBeVisible();
     await expect(late.locator(".tsk-due svg")).toBeVisible();
     const next = row(page, "Pay the milkman");
     await expect(next).toHaveAccessibleName("Pay the milkman, Tomorrow, priority 2");
-    await expect(next.getByText("P2", { exact: true })).toBeVisible();
+    await expect(next.getByText("Priority P2", { exact: true })).toBeVisible();
   });
 
   // The details of a deleted task stayed open, and edits to them went nowhere.
@@ -134,7 +144,7 @@ test.describe("signed in", () => {
     test.skip(!wide(page), "Dragging with a mouse to the sidebar");
     await newProject(page, "House");
     await expect(page.getByRole("heading", { level: 1, name: "House" })).toBeVisible();
-    await page.goto("/tasks/inbox");
+    await openInbox(page);
     await add(page, "First thing", "Fix the tap", "Last thing");
     const before = await page.locator("main .tsk-task-title").allTextContents();
     await row(page, "Fix the tap").hover();
@@ -147,6 +157,7 @@ test.describe("signed in", () => {
     await expect(row(page, "Fix the tap")).toHaveCount(0);
     await toast(page, "Moved to House").getByRole("button", { name: "Undo" }).click();
     await expect(page.locator("main .tsk-task-title")).toHaveText(before);
+    await saved(page);
     await page.reload();
     await expect(page.locator("main .tsk-task-title")).toHaveText(before);
   });
@@ -154,7 +165,7 @@ test.describe("signed in", () => {
   test("a move from the task's menu or its details can be undone too", async ({ page }) => {
     await newProject(page, "House");
     await expect(page.getByRole("heading", { level: 1, name: "House" })).toBeVisible();
-    await page.goto("/tasks/inbox");
+    await openInbox(page);
     await add(page, "Fix the tap");
     await page.getByRole("button", { name: "Actions for 'Fix the tap'" }).click();
     const move = page.getByRole("menuitem", { name: "Move to project…", exact: true });
@@ -164,10 +175,56 @@ test.describe("signed in", () => {
     await toast(page, "Moved to House").getByRole("button", { name: "Undo" }).click();
     await expect(row(page, "Fix the tap")).toBeVisible();
   });
+
+  // The date was cut off after the year, and Delete sat in the middle of the menu.
+  test("details show a short date until it is edited, and Delete ends the menu", async ({
+    page,
+  }) => {
+    await add(page, "Pay the milkman tomorrow 5pm");
+    await page.getByRole("button", { name: "Actions for 'Pay the milkman'" }).click();
+    await expect(page.getByRole("menuitem").last()).toHaveText("Delete");
+    await page.keyboard.press("Escape");
+    await row(page, "Pay the milkman").locator(".tsk-task-title").click();
+    const date = page.locator(".tsk-detail-date");
+    const shown = () =>
+      date.evaluate((form) => {
+        const { content, display } = getComputedStyle(form, "::after");
+        return display === "none" ? "none" : content;
+      });
+    await expect.poll(shown).toContain('"Tomorrow 17:00"');
+    const input = date.getByRole("textbox");
+    await expect(input).toHaveValue(/ 17:00$/);
+    await input.focus();
+    await expect.poll(shown).toBe("none");
+  });
+
+  // It said "Tasks resource request failed (0)."
+  test("a task that can't be saved stays typed, says why, and saves once connected", async ({
+    page,
+    context,
+  }) => {
+    await add(page, "Fix the tap");
+    await context.setOffline(true);
+    await page.keyboard.press("q");
+    const input = page.getByRole("textbox", { name: "Task title", exact: true });
+    await input.fill("Order seed trays");
+    await input.press("Enter");
+    await expect(toast(page, "That wasn't saved: your storage can't be reached.")).toBeVisible();
+    await expect(input).toHaveText("Order seed trays");
+    await context.setOffline(false);
+    await input.press("Enter");
+    await expect(input).toHaveText("");
+    await input.press("Escape");
+    await expect(row(page, "Order seed trays")).toHaveCount(1);
+  });
 });
 
 // Signed out, Tasks showed an endless loading page.
 test("someone signed out is asked to sign in", async ({ page }) => {
   await page.goto("/tasks/inbox");
-  await expect(page.getByRole("link", { name: "Sign in" }).first()).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Sign in to Solid Suite" }),
+  ).toBeVisible();
+  // Signing in comes back to where they were going.
+  await expect(page).toHaveURL(/next=%2Ftasks%2Finbox/);
 });

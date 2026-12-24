@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EditableText,
   EmptyState,
@@ -145,7 +146,10 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
                 Complete
               </DropdownMenuItem>
             )}
+            <MoveMenuItems task={task} disabled={pending || completing} nesting={false} flat />
+            <DropdownMenuSeparator />
             <DropdownMenuItem
+              variant="destructive"
               disabled={pending || completing}
               onSelect={() => {
                 void deleteTask(task, tasksNow());
@@ -153,7 +157,6 @@ const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: Bo
             >
               Delete
             </DropdownMenuItem>
-            <MoveMenuItems task={task} disabled={pending || completing} nesting={false} flat />
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

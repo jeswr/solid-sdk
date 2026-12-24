@@ -27,6 +27,7 @@ import {
 import { Bell, CalendarDays, Flag, Folder, Plus, Repeat2, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { fromEditorRule, recurrenceAnchor, toEditorRule } from "../../lib/detail/recurrence-map";
+import { formatDue } from "../../lib/format/due";
 import { fieldLocale, formatTime, inputLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { humanise } from "../../lib/model/recurrence";
@@ -78,6 +79,15 @@ function CommitDateField({
   return (
     <form
       className="tsk-detail-date"
+      // The whole date does not fit beside its label, so at rest the field reads "Today 18:00".
+      data-short={
+        draft
+          ? formatDue(
+              draft.kind === "date" ? { allDay: draft.date } : { due: new Date(draft.dateTime) },
+              referenceDate,
+            )
+          : undefined
+      }
       onInput={() => {
         dirty.current = true;
         setReferenceDate(new Date());

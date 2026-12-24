@@ -64,6 +64,7 @@ import {
 import { inputLocale } from "../../lib/format/locale";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { reminderChoices } from "../../lib/reminders/choices";
+import { failureMessage } from "../../state/offline";
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
   draftKey,
@@ -373,7 +374,7 @@ export function Composer({
       }
       if (saved && !mounted.current) dropSentDraft(latestKey.current, prepared.typed);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't add task");
+      toast.error(failureMessage(error));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -406,7 +407,7 @@ export function Composer({
       if (pending.entries.some((entry) => entry.result.reminders.length))
         offerNotificationPermission();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't add tasks");
+      toast.error(failureMessage(error));
       setPasteFailed(true);
     } finally {
       busyRef.current = false;

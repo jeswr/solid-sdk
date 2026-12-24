@@ -128,10 +128,23 @@ export class OfflineRefusal extends Error {
     this.name = "OfflineRefusal";
   }
 }
+const refusals: Record<number, string> = {
+  401: "Sign in again to save this",
+  403: "You don't have permission to do that",
+  404: "This was moved or deleted somewhere else",
+  409: "This changed somewhere else. Try again.",
+  410: "This was moved or deleted somewhere else",
+  412: "This changed somewhere else. Try again.",
+  507: "Your storage is full, so that wasn't saved",
+};
 /** The text of a failed change's toast (sst-3j3j: never the generic transport text for a refusal). */
 export function failureMessage(error: unknown): string {
   if (error instanceof ModelError && error.cause instanceof OfflineRefusal)
     return error.cause.message;
+  if (error instanceof ModelError)
+    return error.status === 0
+      ? "That wasn't saved: your storage can't be reached. Try again when you're connected."
+      : (refusals[error.status] ?? "Your storage couldn't save that. Try again.");
   return error instanceof Error ? error.message : "Couldn't save your changes";
 }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

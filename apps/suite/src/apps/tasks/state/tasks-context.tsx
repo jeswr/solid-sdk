@@ -15,6 +15,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
@@ -108,6 +109,13 @@ function useTasksValue(session: PodSession) {
   );
   const sharing = useMemo(() => new Map<string, TasksSharingAdapter>(), []);
   const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot, cache.getSnapshot);
+  // A reload in the moment before the pod answers would lose the change.
+  const [ask] = useState(askWhileSaving);
+  const busy = snapshot.saving.length > 0;
+  useEffect(() => {
+    ask(busy);
+    return () => ask(false);
+  }, [ask, busy]);
   useEffect(() => {
     const flush = () => {
       completionVisuals(cache).flush();
