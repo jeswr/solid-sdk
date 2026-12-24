@@ -63,6 +63,8 @@ const PAGES = [
 const ACCEPTED: Record<string, string[]> = {
   // Empty space of a day, partly under its events; "New event" does the same.
   "/calendar/week": ["target-size"],
+  // A day is named by its date. The events in it are controls with names of their own.
+  "/calendar/month": ["label-content-name-mismatch"],
   // A branch of the tree holds its own buttons, whose words are not part of its name.
   "/money/categories": ["label-content-name-mismatch"],
   // "1 year ago: Fog in the park" over two lines, which the rule reads as one word.
