@@ -220,7 +220,7 @@ test("recent recording covers app routes, honours opt-out and only links saved p
   await workerInControl(page);
   for (const [path, title] of [
     ["/drive/my", "Drive · Solid Suite"],
-    ["/docs", null],
+    ["/docs", "Documents · Docs · Solid Suite"],
     ["/tasks/today", null],
   ] as const) {
     await page.goto(path);
@@ -238,6 +238,8 @@ test("recent recording covers app routes, honours opt-out and only links saved p
         ),
       )
       .toBe(true);
+    // A page loaded directly keeps its own title in the tab too.
+    if (title) await expect(page).toHaveTitle(title);
     await expect(page.locator('span.sr-only[role="status"]')).toHaveCount(1);
     await expect.poll(() => savedPage(page, path)).toBe(true);
     await accessible(page);

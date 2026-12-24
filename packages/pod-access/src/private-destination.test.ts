@@ -189,9 +189,10 @@ describe("owner-only destination verifier", () => {
       `PUT ${container}`,
       `HEAD ${container}`,
       `HEAD ${container}.acl`,
+      // Without an access document of its own, every folder above is asked for at once.
       `HEAD ${parent}`,
-      `HEAD ${parent}.acl`,
       `HEAD ${root}`,
+      `HEAD ${parent}.acl`,
       `HEAD ${root}.acl`,
       `GET ${root}.acl`,
       `HEAD ${target}`,

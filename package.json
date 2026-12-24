@@ -58,8 +58,8 @@
       "@jeswr/guarded-fetch>undici": "8.14.1",
       "@koa/router@<15.7.2": "15.7.2",
       "nodemailer": "^9.0.1",
-      "postcss": "^8.5.10",
-      "ws": "^8.21.0"
+      "postcss": "^8.5.23",
+      "ws": "^8.23.0"
     }
   }
 }

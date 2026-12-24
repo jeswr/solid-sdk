@@ -20,6 +20,12 @@ import { NotificationsBell } from "../src/shell/notifications/notifications-bell
 import { NotificationsTray } from "../src/shell/notifications/notifications-tray";
 import { NotificationSessionProvider } from "../src/shell/notifications/provider";
 
+// The phone bell is a shell link, which moves between apps through the router.
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
 beforeEach(() => {
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   vi.stubGlobal("HTMLSelectElement", window.HTMLSelectElement);
