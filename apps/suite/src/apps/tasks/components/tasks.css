@@ -921,6 +921,45 @@ button.tsk-due:hover {
     transform: translate(-50%, -50%);
   }
 }
+/* A row pulled sideways by a finger (`useRowSwipe`), with what letting go will do beside it. */
+.tsk-swipe-hint {
+  display: none;
+}
+@media (pointer: coarse) {
+  .tsk-row {
+    touch-action: pan-y pinch-zoom;
+  }
+  .tsk-list:has(.tsk-row[data-swipe]) {
+    overflow-x: clip;
+    overflow-clip-margin: 16px;
+  }
+  .tsk-row[data-swipe] {
+    transform: translateX(var(--tsk-swipe, 0));
+  }
+  .tsk-row[data-swipe] .tsk-swipe-hint {
+    position: absolute;
+    inset-block: 0;
+    display: grid;
+    place-items: center;
+    width: 112px;
+    background: var(--surface-3);
+    color: var(--foreground-muted);
+  }
+  .tsk-row[data-swipe="complete"] .tsk-swipe-hint {
+    right: 100%;
+  }
+  .tsk-row[data-swipe="reschedule"] .tsk-swipe-hint {
+    left: 100%;
+  }
+  .tsk-row[data-swipe="complete"] .tsk-swipe-hint > :last-child,
+  .tsk-row[data-swipe="reschedule"] .tsk-swipe-hint > :first-child {
+    display: none;
+  }
+  .tsk-row[data-swipe-armed] .tsk-swipe-hint {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+}
 .tsk-property-anchor {
   position: absolute;
   inset: 0 0 auto auto;

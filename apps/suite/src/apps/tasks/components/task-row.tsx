@@ -21,6 +21,7 @@ import {
 import {
   Bell,
   CalendarDays,
+  Check,
   Ellipsis,
   GripVertical,
   Paperclip,
@@ -67,6 +68,7 @@ import { ProjectDot } from "./project-dot";
 import { RowProperties } from "./row-properties";
 import { TaskCheck, useCompleting } from "./task-check";
 import { TaskProgress, TreeToggle } from "./tree-controls";
+import { useRowSwipe } from "./use-row-swipe";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./views/views.css";
 import "./selection.css";
@@ -173,6 +175,15 @@ export function TaskRow({
   );
   const selecting = (focus?.selection.size ?? 0) > 0;
   const selected = focus?.selection.has(task.url) ?? false;
+  const swipe = useRowSwipe(
+    rowElement,
+    pending || completing || editing || selecting || task.state === "closed"
+      ? undefined
+      : (action) => {
+          if (action === "complete") void completeTask(task, tasks, { animate: true });
+          else setRescheduleOpen(true);
+        },
+  );
   const attachments = attachmentCount(storedTask(tasks.tasks[task.projectUrl]?.items, task.url));
   const hasMeta = Boolean(
     task.due ||
@@ -309,6 +320,22 @@ export function TaskRow({
         event.stopPropagation();
       }}
       {...drag.touch}
+      onTouchStart={(event) => {
+        drag.touch?.onTouchStart?.(event);
+        swipe.start(event);
+      }}
+      onTouchMove={(event) => {
+        if (drag.touch && "onTouchMove" in drag.touch) drag.touch.onTouchMove(event);
+        swipe.move(event);
+      }}
+      onTouchEnd={(event) => {
+        if (drag.touch && "onTouchEnd" in drag.touch) drag.touch.onTouchEnd();
+        swipe.end(event);
+      }}
+      onTouchCancel={() => {
+        if (drag.touch && "onTouchCancel" in drag.touch) drag.touch.onTouchCancel();
+        swipe.cancel();
+      }}
     >
       <td className="tsk-drag-cell">
         {drag.handle && (
@@ -347,6 +374,10 @@ export function TaskRow({
         <TaskCheck task={task} pending={pending} completing={completing} />
       </td>
       <td className="tsk-row-body">
+        <span className="tsk-swipe-hint" aria-hidden="true">
+          <Check size={20} />
+          <CalendarDays size={20} />
+        </span>
         {editing ? (
           <div
             className="tsk-inline-title"
