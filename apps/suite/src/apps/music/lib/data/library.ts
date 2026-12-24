@@ -42,6 +42,8 @@ export interface MusicTrack extends LibraryTrack {
   imageUrl: string | undefined;
   sourceUrl: string | undefined;
   added: string;
+  /** The folder it is in, for a song that someone else shared: it is not in the library. */
+  shared?: string;
 }
 export interface Library {
   tracks: MusicTrack[];
@@ -80,10 +82,7 @@ export async function provision(
   storage: string,
   owner: MusicOwner,
 ): Promise<void> {
-  const root = normalizePodBase(storage);
-  const requirePrivate = privateContainerCheck({ ...owner, fetch, storageUrl: root }, "Music");
-  const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
-  for (const path of [
+  await createPrivateContainers(fetch, storage, owner, [
     "music/",
     "music/tracks/",
     "music/albums/",
@@ -91,7 +90,19 @@ export async function provision(
     "music/playlists/",
     "music/history/",
     "music/files/",
-  ]) {
+  ]);
+}
+/** Each of these paths in turn: created and closed to others, or proven to be closed already. */
+export async function createPrivateContainers(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: MusicOwner,
+  paths: readonly string[],
+): Promise<void> {
+  const root = normalizePodBase(storage);
+  const requirePrivate = privateContainerCheck({ ...owner, fetch, storageUrl: root }, "Music");
+  const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
+  for (const path of paths) {
     const response = await scoped(new URL(path, root).href, {
       method: "PUT",
       headers: {
@@ -147,9 +158,12 @@ export async function loadLibrary(
   }
   const base = musicRoot(root);
   const history = new URL("history/", base).href;
-  // Audio is only read when it plays, and Music's own settings are read by themselves.
+  // Audio is only read when it plays, and Music's own settings are read by themselves. What is
+  // shared with others is a copy of songs that the library already has.
   const apart = new Set(
-    ["files/", "preferences.json", "smart-playlists.json"].map((name) => new URL(name, base).href),
+    ["files/", "shared/", "preferences.json", "smart-playlists.json", "sharing.json"].map(
+      (name) => new URL(name, base).href,
+    ),
   );
   const limited = createConcurrentMapper(READS_AT_ONCE);
   /** A readable document and, for a container, its members being read. */
