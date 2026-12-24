@@ -255,6 +255,51 @@ export const clashes: Answerer = (context) => {
 };
 const isStay = ({ span }: Held) => span.lastDay !== span.start.day;
 
+/** "Does anything clash with parents' evening?" */
+export const clashing: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const match = asks(
+    context,
+    /^(?:does|do|is|are|will|would) (?:anything|something|any(?: of my)? \w+)(?: else)? (?:clash|overlap|conflict)(?:es|s|ing)? with (?:the |my |our )?(.+)$|^what(?: else)? (?:clash|overlap|conflict)(?:es|s)? with (?:the |my |our )?(.+)$/u,
+  );
+  const terms = corpus.stemsOf(match?.[1] ?? match?.[2] ?? "");
+  if (!match || !terms.length || reading.past) return undefined;
+  const { today } = corpus.calendar;
+  const [first] = having(corpus, terms, [...TIMED])
+    .filter(({ entry }) => terms.every((term) => entry.title.has(term)))
+    .flatMap(({ entry }) => {
+      const span = occurrence(entry, corpus, false, reading.period);
+      return span && !isOver(span, corpus) ? [{ entry, span }] : [];
+    })
+    .sort((a, b) => a.span.start.at - b.span.start.at);
+  if (!first) return undefined;
+  const { entry, span } = first;
+  const range = { from: span.start.day, to: span.lastDay, label: "" };
+  const others = held(corpus, range).filter(
+    (other) => other.entry !== entry && !isCopy(other, first) && !isCopy(first, other),
+  );
+  const all = others.filter(
+    ({ span: other }) =>
+      !other.start.time ||
+      !span.start.time ||
+      (other.start.at < minutesAt(span) && minutesAt(other) > span.start.at),
+  );
+  const near = others.filter((other) => !all.includes(other));
+  const say = ({ entry, span }: Held) =>
+    `${quote(titleOf(entry.item), 80)} (${span.start.time ? time(span) : "all day"})`;
+  return result(
+    all.length ? "list" : "fact",
+    `${all.length ? `Yes: ${listed(all.map(say))}.` : "No, nothing in your calendar overlaps it."} ${happening(entry, span, corpus)}${
+      !all.length && near.length && span.lastDay === span.start.day
+        ? ` The same day also has ${listed(near.map(say))}.`
+        : ""
+    }`,
+    [entry, ...all.map(({ entry }) => entry)],
+    `What overlaps ${quote(titleOf(entry.item), 80)} ${onDay(span.start.day, today)}`,
+    [first],
+  );
+};
+
 /** "Where do I need to be at 3pm on Wednesday?" */
 export const whereabouts: Answerer = (context) => {
   const { corpus, reading } = context;

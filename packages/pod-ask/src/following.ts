@@ -27,7 +27,12 @@ const ABOUT =
 const ASKING =
   /^(?:what|when|where|who|whose|which|why|how|did|do|does|have|has|is|are|am|was|were|can|could|will|should|show|list|find|tell|give)\b/iu;
 const STEP =
-  /^(?:(?:in|for|on|during) )?(?:the )?(?:(day|week|month|year|one) (before|after)(?: that)?|(previous|next|following|prior) (day|week|month|year|one))$|^(before|after) that$/iu;
+  /^(?:(?:in|for|on|during) )?(?:the )?(?:(day|night|week|month|year|one) (before|after)(?: that)?|(previous|next|following|prior) (day|week|month|year|one))$|^(before|after) that$/iu;
+/** "On groceries?", after "How much did I spend last month?" */
+const ADDS =
+  /^(?:on|for|with|from|at|in|to) (?!(?:it|that|this|what|which|whom?)\b)\S+(?: \S+){0,3}$/iu;
+/** "Since the start of December?" */
+const SINCE = /^(?:since|until|from|before|after) /iu;
 const PREPOSITION = /^(?:on|in|at|for|to|from|with|about|by|of)\s+/iu;
 /** Names of days and months, which a reading has in small letters. */
 const NAMED = new RegExp(`\\b(?:${[...MONTHS, ...WEEKDAYS].join("|")})\\b`, "gu");
@@ -83,7 +88,13 @@ export function followingShape(question: string, own: Reading): FollowingShape |
     !asks &&
     (about || bare !== text || (short && (STEP.test(rest) || (empty && !own.kind && own.period))))
   )
-    return { rest, swaps: true, leans: about || bare !== text, points: false };
+    return {
+      rest,
+      swaps: true,
+      leans: about || bare !== text || SINCE.test(rest),
+      points: false,
+    };
+  if (!asks && short && ADDS.test(rest)) return { rest, swaps: true, leans: true, points: false };
   if (DETAIL.test(rest)) return { rest, swaps: true, leans: false, points: false };
   const points =
     (!own.mentions.length && PRONOUN.test(rest.replace(/\b(?:is|are|was|were) there\b/giu, " "))) ||
@@ -113,7 +124,7 @@ function stepped(rest: string, { period }: Reading, { today }: Calendar): Step |
   const said = (unitA ?? unitB)?.toLowerCase();
   const unit =
     said && said !== "one"
-      ? said
+      ? said.replace("night", "day")
       : length === 1
         ? "day"
         : length === 7
@@ -239,7 +250,7 @@ export function swapped(
       span.replace(/^on (?=(?:this|last|next|today|yesterday)\b)/u, ""),
     );
     // "How did I sleep last night?" has a time that is no period of the calendar.
-    const there = first ?? (/\blast night\b/iu.test(asked) ? "last night" : undefined);
+    const there = first ?? (/\blast night\b(?! shift)/iu.test(asked) ? "last night" : undefined);
     const changed = there && swap(asked, there, time, true);
     // Never ask of two times at once.
     if (!changed && before.period) return undefined;

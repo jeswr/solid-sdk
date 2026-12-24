@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What there is to eat: the plan for the week, the recipes, the food diary and where it was. */
-import { onDay } from "../calendar.js";
+import { addDays, onDay } from "../calendar.js";
 import { type Entry, fact } from "../corpus.js";
+import type { Period } from "../period.js";
 import { amountOf, capital, clean, happening, listed, quote, result, titleOf } from "../phrases.js";
 import { type Answerer, asks, during, having, inPeriod, overlaps } from "./common.js";
 import { totals, value, written } from "./money.js";
@@ -150,7 +151,7 @@ export const eaten: Answerer = (context) => {
   const match = asks(
     context,
     new RegExp(
-      `^what (?:did|have) (?:i|we) (?:have|had|eat|eaten|ate)(?: (?:for|at) (${MEAL}))?$`,
+      `^what (?:did|have) (?:i|we) (?:have|had|eat|eaten|ate)(?: (?:for|at) (${MEAL}))?( last night| the night before last)?$`,
       "u",
     ),
   );
@@ -161,7 +162,14 @@ export const eaten: Answerer = (context) => {
   const diary = corpus.entries.filter(isEaten);
   if (!diary.length) return undefined;
   const { today } = corpus.calendar;
-  const period = reading.period ?? { from: today, to: today, label: onDay(today, today) };
+  const night = match[2] && addDays(today, /before/u.test(match[2]) ? -2 : -1);
+  const period: Period = night
+    ? {
+        from: night,
+        to: night,
+        label: match[2] === " last night" ? "last night" : onDay(night, today),
+      }
+    : (reading.period ?? { from: today, to: today, label: onDay(today, today) });
   const { fromTime: _from, toTime: _to, ...days } = period;
   const found = diary.filter(
     (entry) =>
@@ -195,6 +203,115 @@ export const eaten: Answerer = (context) => {
     `Your food diary${what} ${period.label} has ${parts.length > 1 ? `${parts.slice(0, 9).join("; ")}` : (parts[0] ?? "")}.`,
     found,
     understood,
+  );
+};
+
+/** "When did I last have pizza?" is in the food diary, before it is a payment to somewhere. */
+export const lastEaten: Answerer = (context) => {
+  const { corpus, reading } = context;
+  if (reading.period) return undefined;
+  const text = reading.full
+    .trim()
+    .replace(/[\s?.!,]+$/u, "")
+    .slice(0, 200);
+  const match =
+    /^when (?:did|have) (?:i|we) (?:last )?(?:eat|eaten|have|had|drink|cook|make) (?:an? |any |some |the )?(.+?)(?: last)?$|^when was the last time (?:i|we) (?:ate|had|drank|cooked|made) (?:an? |any |some |the )?(.+)$/u.exec(
+      text,
+    );
+  const terms = corpus.stemsOf(match?.[1] ?? match?.[2] ?? "");
+  if (!match || !terms.length) return undefined;
+  const { today } = corpus.calendar;
+  const found = corpus.entries
+    .filter((entry) => isEaten(entry) && entry.date && terms.every((term) => entry.title.has(term)))
+    .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
+  const [last] = found;
+  if (!last) return undefined;
+  context.claims.all();
+  const meal = (last.item.group ?? "").toLowerCase();
+  return result(
+    "fact",
+    `Your food diary has ${quote(titleOf(last.item), 80)} ${onDay(last.date?.day ?? "", today)}${meal ? `, for ${meal}` : ""}. That is the last time it mentions ${quote(clean(match[1] ?? match[2] ?? "", 40))}.`,
+    [last],
+    "Your food diary",
+  );
+};
+
+/** "How long does the pear cake take?", "Is there garlic in the traybake?", "How do I make the dal?" */
+export const cooking: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const text = reading.full
+    .trim()
+    .replace(/[\s?.!,]+$/u, "")
+    .slice(0, 200);
+  const time =
+    /^how (?:long|much time) (?:does|do|will|would) (?:it take to (?:make|cook|bake) )?(?:the |my |an? )?(.+?)(?: (?:take|need|take to (?:make|cook|bake)))?$/u.exec(
+      text,
+    )?.[1];
+  const method =
+    /^how (?:do|would|should|can) (?:i|you|we) (?:make|cook|bake|prepare) (?:the |my |an? )?(.+)$|^(?:what is the )?(?:method|recipe|instructions) (?:for|of) (?:the |my |an? )?(.+)$/u.exec(
+      text,
+    );
+  const has =
+    /^(?:is|are) there (?:any |an? )?(.+?) in (?:the |my |an? )?(.+)$|^(?:does|do) (?:the |my |an? )?(.+?) (?:have|contain|need|use)(?: any| an?)? (.+?)(?: in it)?$/u.exec(
+      text,
+    );
+  const dish = time ?? method?.[1] ?? method?.[2] ?? has?.[2] ?? has?.[3] ?? "";
+  const terms = corpus.stemsOf(dish);
+  if (!terms.length) return undefined;
+  const found = corpus.entries.filter(
+    ({ item, title }) => item.kind === "recipe" && terms.every((term) => title.has(term)),
+  );
+  const [recipe] = found;
+  if (!recipe || found.length > 1) return undefined;
+  const { item } = recipe;
+  const name = quote(titleOf(item), 80);
+  if (time) {
+    const total = fact(item, "total time")?.value;
+    if (!total) return undefined;
+    context.claims.all();
+    const parts = ["preparation time", "cooking time"].flatMap((label) => {
+      const part = fact(item, label)?.value;
+      return part
+        ? [`${clean(part, 40)} ${label === "preparation time" ? "to prepare" : "to cook"}`]
+        : [];
+    });
+    return result(
+      "fact",
+      `${name} takes ${clean(total, 40)} in all${parts.length ? `: ${parts.join(" and ")}` : ""}.`,
+      [recipe],
+      "The time that a recipe takes",
+    );
+  }
+  const list = /^Ingredients: (.+)$/mu.exec(item.text ?? "")?.[1];
+  if (has) {
+    const what = has[1] ?? has[4] ?? "";
+    const wanted = corpus.stemsOf(what);
+    if (!list || !wanted.length) return undefined;
+    context.claims.all();
+    const line = list
+      .split("; ")
+      .find((one) => wanted.every((term) => corpus.stemsOf(one).includes(term)));
+    return result(
+      "fact",
+      line
+        ? `Yes: ${quote(line, 100)} is in the ingredients of ${name}.`
+        : `The ingredients of ${name} don't mention ${quote(what, 40)}. I only compare words, so check the list if it matters.`,
+      [recipe],
+      "The ingredients of a recipe",
+    );
+  }
+  const steps = (item.text ?? "")
+    .split("\n")
+    .slice((item.text ?? "").split("\n").findIndex((line) => line.startsWith("Ingredients: ")) + 1)
+    .join(" ")
+    .trim();
+  if (!list || !steps) return undefined;
+  context.claims.all();
+  return result(
+    "fact",
+    `The recipe ${name} says: ${quote(steps, 900)}`,
+    [recipe],
+    "The method of a recipe",
   );
 };
 
@@ -240,9 +357,34 @@ export const eatenAt: Answerer = (context) => {
             (entry.date?.day ?? "") >= span.start.day && (entry.date?.day ?? "") <= span.lastDay,
         )),
   );
-  if (!terms.length && !period) return undefined;
   if (!places.length && !paid.length) return undefined;
   const { today } = corpus.calendar;
+  if (!terms.length && !period) {
+    // Of all the years, the last few times.
+    const day = (entry: Entry) => entry.date?.at ?? entry.spans.at(-1)?.start.at ?? 0;
+    const coffee = /\bcoffee\b/u.test(reading.full);
+    const recent = [...places, ...paid]
+      .filter(
+        ({ item }) =>
+          !coffee ||
+          /coffee|caf[eé]/iu.test(`${item.title} ${item.group ?? ""} ${item.text ?? ""}`),
+      )
+      .sort((a, b) => day(b) - day(a))
+      .slice(0, 5);
+    if (!recent.length) return undefined;
+    return result(
+      "list",
+      `Most recently: ${listed(
+        recent.map(
+          (entry) =>
+            `${quote(titleOf(entry.item), 80)} ${onDay(entry.date?.day ?? entry.spans.at(-1)?.start.day ?? today, today)}`,
+        ),
+        5,
+      )}.`,
+      recent,
+      "The last places you went to eat or drink",
+    );
+  }
   return result(
     "list",
     [

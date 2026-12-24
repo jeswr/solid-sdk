@@ -332,12 +332,12 @@ function dueOn(
 /** "Last night" is the evening before for a dose, though not for sleep, so it is read here. */
 function lastNight(context: Context): Context {
   const { reading, corpus } = context;
-  if (reading.period || !/\blast night\b/u.test(reading.full)) return context;
+  if (reading.period || !/\blast night\b(?! shift)/u.test(reading.full)) return context;
   const day = addDays(corpus.calendar.today, -1);
   const period = { from: day, to: day, fromTime: "17:00", toTime: "23:59", label: "last night" };
   return {
     ...context,
-    reading: { ...reading, period, text: reading.text.replace(/\blast night\b/gu, "") },
+    reading: { ...reading, period, text: reading.text.replace(/\blast night\b(?! shift)/gu, "") },
   };
 }
 export const medicines: Answerer = (asked) => {
@@ -373,7 +373,7 @@ export const medicines: Answerer = (asked) => {
   const { period } = reading;
   const { calendar } = corpus;
   const { today } = calendar;
-  if (period?.label === "last night") claims.says(/\blast night\b/gu);
+  if (period?.label === "last night") claims.says(/\blast night\b(?! shift)/gu);
   const day = (entry: Entry, label: string) => calendar.read(fact(entry.item, label)?.value)?.day;
   const ended = (entry: Entry) => (day(entry, "ends") ?? "9999") < today;
   const future = (entry: Entry) => (startOf(context, entry) ?? "") > today;
@@ -866,9 +866,9 @@ export const readings: Answerer = (context) => {
   );
   // A total of a whole day says nothing about a part of it.
   const part = reading.period?.fromTime ?? reading.period?.toTime;
-  if (!(series.daily && part) || /\blast night\b/u.test(full)) claims.period();
+  if (!(series.daily && part) || /\blast night\b(?! shift)/u.test(full)) claims.period();
   // The night just gone ends on the morning of the day that is now.
-  const lastNight = nightly(title) && /\blast night\b/u.test(full);
+  const lastNight = nightly(title) && /\blast night\b(?! shift)/u.test(full);
   const period: Period | undefined = lastNight
     ? { from: today, to: today, label: "last night" }
     : reading.period;
@@ -1041,6 +1041,12 @@ export const workouts: Answerer = (context) => {
     .filter((entry) => corpus.relevance(entry, terms).all)
     .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
   if (!all.length) return undefined;
+  // "My long run" is one of them by name, and no other run is an answer about it.
+  if (
+    /(?<!\bhow )\blong (?:\p{L}+ )?(?:run|ride|walk|swim|hike)s?\b/u.test(full) &&
+    !all.every(({ title }) => title.has("long"))
+  )
+    return undefined;
   const [kind] = activity ?? [];
   const noun = !kind
     ? "workout"

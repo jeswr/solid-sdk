@@ -60,6 +60,8 @@ const NOT_NAMES = new Set(
   saturday sunday january february march april may june july august september october november
   december christmas`.split(/\s+/u),
 );
+/** What stands before a surname: "Dr Farah" is Amina Farah. */
+const HONORIFICS = new Set("dr doctor mr mrs ms miss mx prof professor sir dame".split(" "));
 /** What people call the things in Health, which are filed under one word there. */
 const HEALTH_NAMES: Record<string, string> = {
   medication: "medicine meds tablet pill supplement prescription dose",
@@ -283,6 +285,7 @@ export class Corpus {
     const partOfName = ({ token, capital, possessive }: (typeof said)[number], at: number) =>
       !isStop(token) &&
       !NOT_NAMES.has(token) &&
+      !HONORIFICS.has(token) &&
       ((capital && !titled) || possessive || at === 0) &&
       !/^\d/u.test(token);
     for (let at = 0; at < said.length; at++) {

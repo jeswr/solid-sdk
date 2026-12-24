@@ -135,6 +135,30 @@ export const affording: Answerer = (context) => {
 };
 
 /** "How much do I owe on my credit card?" */
+export const overdrawn: Answerer = (context) => {
+  const { corpus } = context;
+  if (
+    context.reading.period ||
+    !asks(
+      context,
+      /^(?:am|are) (?:i|we) (?:overdrawn|in the red|in my overdraft|in debt)(?: (?:on|with|in) (?:any|anything|any of my|any of the|my|the)(?: (?:bank )?accounts?| cards?| bank)?)?$|^(?:is|are) (?:any|any of my|my|the|either)(?: of my)? (?:bank )?accounts? (?:overdrawn|in the red|negative|below zero|empty)$|^(?:which|what) (?:of my )?(?:accounts?|cards?) (?:is|are) (?:overdrawn|in the red|negative|below zero)$/u,
+    )
+  )
+    return undefined;
+  const all = accounts(corpus).filter(({ item }) => fact(item, "balance"));
+  if (!all.length) return undefined;
+  const balance = ({ item }: Entry) => clean(fact(item, "balance")?.value ?? "", 40);
+  const below = all.filter((entry) => /^[-−]/u.test(balance(entry)));
+  const say = (entry: Entry) => `${quote(titleOf(entry.item), 60)} is at ${balance(entry)}`;
+  return result(
+    "fact",
+    below.length
+      ? `Yes. ${capital(listed(below.map(say), 6))}.${below.length < all.length ? " The others are not below zero." : ""}`
+      : `No. ${capital(listed(all.map(say), 6))}.`,
+    below.length ? below : all,
+    "Accounts with less than nothing in them",
+  );
+};
 export const cardOwed: Answerer = (context) => {
   const { corpus } = context;
   if (

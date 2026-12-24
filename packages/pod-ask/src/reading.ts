@@ -205,7 +205,8 @@ export function read(question: string, corpus: Corpus): Reading {
       !UNDERSTOOD.has(term) &&
       !/\d/u.test(word)
     ) {
-      const near = nearest(term, corpus);
+      // "Coffe" is a letter short of "coffee", and its stem is two.
+      const near = nearest(term, corpus) ?? (term === word ? undefined : nearest(word, corpus));
       // Someone else with a similar name is not a slip of the keyboard.
       if (
         near &&

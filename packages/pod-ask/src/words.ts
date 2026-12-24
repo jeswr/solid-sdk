@@ -14,6 +14,10 @@ export function fold(text: string): string {
 }
 
 const PHRASES: readonly (readonly [RegExp, string])[] = [
+  // "What time's my flight?" and "what times my flight" on a phone.
+  [/\bwhat (time|day|date)(?:'s|s(?= (?:my|the|our|is)\b))(?! is\b)/gu, "what $1 is"],
+  [/\b(what|who|where|when|how)'?ve\b/gu, "$1 have"],
+  [/\b(what|who|where|when|how)'d\b/gu, "$1 did"],
   [/\bwhat'?s\b/gu, "what is"],
   [/\bwhen'?s\b/gu, "when is"],
   [/\bwhere'?s\b/gu, "where is"],
@@ -40,6 +44,15 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   [/\bwhats\b/gu, "what is"],
   [/\bwhos\b/gu, "who is"],
   [/\bwen\b/gu, "when"],
+  [/(?<![\p{L}\p{N}])'?til\b/gu, "until"],
+  [/\blately\b/gu, "recently"],
+  [/\b(?:ticked|checked|crossed) off\b/gu, "completed"],
+  [/\b(?<=(?:school|nursery|the|doing) )pick up\b/gu, "pick-up"],
+  [/\bpickup(s?)\b/gu, "pick-up$1"],
+  [
+    /\b(membership|account|policy|card|passport|phone|reference|licen[cs]e|booking|flight|order) no\b\.?(?=\W*$)/gu,
+    "$1 number",
+  ],
   // How people type these on a phone.
   [/\btme\b/gu, "time"],
   [/\b(?:tmrw|tmr|tmw|tmoro|2moro|2morrow)\b/gu, "tomorrow"],
@@ -165,6 +178,18 @@ const IRREGULAR: Record<string, string> = {
   electricity: "energy",
   electric: "energy",
   license: "licence",
+  petrol: "fuel",
+  diesel: "fuel",
+  rail: "train",
+  railway: "train",
+  practise: "practice",
+  practis: "practice",
+  married: "wed",
+  marry: "wed",
+  podiatrist: "podiatry",
+  physiotherapist: "physio",
+  physiotherapy: "physio",
+  teacher: "teach",
   foggy: "fog",
   snowy: "snow",
   rainy: "rain",
@@ -212,7 +237,7 @@ const STOP = new Set(
   its just know last latest left let like list long look made make many me mine more most much must
   my myself need needs new next no not now of off ok on one ones only or other our ours out over
   please put really recent recently right say said says saying see seeing seen shall she should show
-  so some somebody someone something soon still tell than thank thanks that the their them then there
+  so some somebody someone something soon still stuff tell than thank thanks that the their them then there
   these they thing things this those through to told too up us use very want wants was we went were
   what when where which while who whom whose why will with would yes yet you your remind find give
   hi hello hey come coming comes came happen happens happening happened plan plans planned planning

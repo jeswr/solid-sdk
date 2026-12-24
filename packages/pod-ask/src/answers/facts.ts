@@ -18,6 +18,7 @@ import {
   quote,
   result,
   titleOf,
+  whenOf,
 } from "../phrases.js";
 import { stem, stemmed, stems } from "../words.js";
 import {
@@ -298,6 +299,31 @@ export const attribute: Answerer = (context) => {
     hits = having(corpus, specific).filter(({ entry }) => holds(entry));
   }
   if (!hits.length) return undefined;
+  // "Which passports run out this year?" leaves out the others.
+  if (
+    labels[0] === "expires" &&
+    period &&
+    /^(?:which|what|do any|does any|are any|is any|will any)\b/u.test(full)
+  ) {
+    claims.period();
+    claims.says(/\bany\b/gu);
+    const day = (entry: Entry) =>
+      corpus.calendar.read(fact(entry.item, "expires")?.value)?.day ?? "";
+    const { today } = corpus.calendar;
+    const say = ({ entry }: { entry: Entry }) =>
+      `${quote(titleOf(entry.item))} ${day(entry) < today ? "expired" : "expires"} on ${longDay(day(entry), today)}`;
+    hits.sort((a, b) => day(a.entry).localeCompare(day(b.entry)));
+    const within = hits.filter(
+      ({ entry }) => day(entry) >= (period.from ?? "") && day(entry) <= (period.to ?? "9999"),
+    );
+    const shown = within.length ? within : hits;
+    return result(
+      "list",
+      `${within.length ? "" : `None ${period.label}. `}${listed(shown.map(say), 8)}.`,
+      shown.map(({ entry }) => entry),
+      understood,
+    );
+  }
   if (labels[0] === "booking reference" || labels[0] === "flight number") {
     const spans = hits
       .flatMap(({ entry }) => {
@@ -355,17 +381,31 @@ export const attribute: Answerer = (context) => {
     .slice(0, 4)
     .map(({ entry, value }) => statement(entry, value, wanted, corpus));
   // "Is my passport still valid?" is a question about today.
-  if (values.length === 1 && /^(?:is|are) .*\bvalid\W*$/u.test(full) && !period)
-    text.unshift(
-      (corpus.calendar.read(fact(first.entry.item, "expires")?.value)?.day ?? "") >=
-        corpus.calendar.today
-        ? "Yes."
-        : "No.",
-    );
+  if (values.length === 1 && /^(?:is|are) .*\bvalid\W*$/u.test(full) && !period) {
+    const day = corpus.calendar.read(fact(first.entry.item, "expires")?.value)?.day ?? "";
+    const valid = day >= corpus.calendar.today;
+    text.unshift(valid ? "Yes." : "No.");
+    // Good today, and not on the journey that is booked.
+    const trip = valid ? tripsAfter(day, corpus)[0] : undefined;
+    if (trip)
+      text.push(
+        `That is before the end of ${quote(titleOf(trip.entry.item), 80)}, ${whenOf(trip.span, corpus)}.`,
+      );
+  }
   if (disagree.length)
     text.unshift(`Your pod gives different answers for ${quote(titleOf(first.entry.item))}.`);
   return result(near.length > 1 ? "list" : "fact", text.join(" "), near, understood);
 };
+
+/** The trips that are not over when something expires. */
+const tripsAfter = (day: string, corpus: Corpus) =>
+  corpus.entries
+    .filter(({ item }) => item.kind === "trip")
+    .flatMap((entry) => {
+      const span = occurrence(entry, corpus, false);
+      return span && !isOver(span, corpus) && span.lastDay > day ? [{ entry, span }] : [];
+    })
+    .sort((a, b) => a.span.start.at - b.span.start.at);
 
 const JOURNEY =
   /\b(?:trips?|holidays?|travel(?:ling)?|fly|flying|flights?|(?:get|come|are|be) (?:back|home)|away)\b/u;
@@ -421,6 +461,37 @@ export const covered: Answerer = ({ corpus, reading, claims }) => {
   const [trip] = trips.sort((a, b) => a.span.start.at - b.span.start.at);
   const [paper] = papers;
   const day = paper && corpus.calendar.read(fact(paper.entry.item, "expires")?.value)?.day;
+  // "The summer holiday" is what no trip is called, and there may be only one that it can be.
+  if (
+    terms.length &&
+    papers.length === 1 &&
+    paper &&
+    !trip &&
+    day &&
+    /\b(?:holiday|trip)\b/u.test(full)
+  ) {
+    const coming = corpus.entries
+      .filter(({ item }) => item.kind === "trip")
+      .flatMap((entry) => {
+        const span = occurrence(entry, corpus, false);
+        return span && !isOver(span, corpus) ? [{ entry, span }] : [];
+      })
+      .sort((a, b) => a.span.start.at - b.span.start.at);
+    if (!coming.length) return undefined;
+    claims.all();
+    return result(
+      "fact",
+      `${quote(titleOf(paper.entry.item))} ${day < corpus.calendar.today ? "expired" : "expires"} on ${longDay(day, corpus.calendar.today)}. ${listed(
+        coming.map(
+          ({ entry, span }) =>
+            `${quote(titleOf(entry.item))} is ${whenOf(span, corpus)}, ${day >= span.lastDay ? "before that" : "so not over by then"}`,
+        ),
+        3,
+      )}.`,
+      [paper.entry, ...coming.map(({ entry }) => entry)],
+      `The expiry date of ${quote(typed(reading, terms), 80)} and your coming trips`,
+    );
+  }
   if (!terms.length || papers.length !== 1 || !paper || !trip || !day) return undefined;
   claims.says(
     /\b(?:still|valid|expires?|run out|last|cover(?:ed|s)?|before|after|until|till|during|while|for|when)\b/gu,
@@ -534,7 +605,15 @@ function addressOf(terms: readonly string[], corpus: Corpus, understood: string)
         own.size > 0 && terms.every((term) => own.has(term) || title.has(term) || term === type)
       );
     })
-    .sort((a, b) => Number(b.item.kind === "place") - Number(a.item.kind === "place"));
+    // The flat that is still to come, before the one of last month.
+    .map((entry) => ({ entry, span: occurrence(entry, corpus, false) }))
+    .sort(
+      (a, b) =>
+        Number(b.entry.item.kind === "place") - Number(a.entry.item.kind === "place") ||
+        Number(!!a.span && isOver(a.span, corpus)) - Number(!!b.span && isOver(b.span, corpus)) ||
+        (a.span?.start.at ?? 0) - (b.span?.start.at ?? 0),
+    )
+    .map(({ entry }) => entry);
   const [first] = placed;
   if (!first) return undefined;
   return result(

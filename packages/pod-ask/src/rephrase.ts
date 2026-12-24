@@ -3,9 +3,11 @@
  * Other ways to ask what an answerer already understands. Each pattern is the whole question, so
  * nothing of it is lost, and names keep the capitals that they were typed with.
  */
+
+import { relationIn, relative } from "./answers/state.js";
 import { addDays, daysBetween, MONTHS, WEEKDAYS, weekday } from "./calendar.js";
 import { type Corpus, fact } from "./corpus.js";
-import { stems } from "./words.js";
+import { fold, stems } from "./words.js";
 
 export interface Rephrased {
   readonly question: string;
@@ -108,6 +110,10 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
       "How much did I last pay for $1?",
     ],
     [
+      "how much (?:is|are|does|do) (?:my |the |our )?(.{2,40}?)(?: cost(?: me| us)?)?(?: (?:a|per|each|every) (?:month|year|week))?",
+      "How much did I last pay for $1?",
+    ],
+    [
       `when (?:does|is|do|are) (?:my |the |our )?${BILL}(?: bill| payment)? (?:go out|come out|get taken|leave my account|due|next due|taken)`,
       "When is my $1 due?",
     ],
@@ -147,6 +153,122 @@ const RULES: readonly (readonly [RegExp, string, string?])[] = (
   ] as [string, string, string?][]
 ).map(([pattern, ...rest]) => [new RegExp(`^${pattern}$`, "iu"), ...rest] as const);
 
+const DETAIL_WORDS =
+  "number|numbers|phone|mobile|cell|email|e-mail|address|birthday|bday|surname|job|tasks|passport|house|place";
+/** "bobs number" and "sam briars mobile", as people type them, with the apostrophe that they mean. */
+function possessives(asked: string, corpus: Corpus): string {
+  return asked.replace(
+    new RegExp(`(?<![\\p{L}'’])(\\p{L}{2,}?)s(?= (?:${DETAIL_WORDS})\\b)`, "giu"),
+    (word, name: string) => {
+      const [said, whole] = [fold(name), fold(word)];
+      const has = (one: string) => corpus.people.some(({ tokens }) => tokens.includes(one));
+      return (has(said) && !has(whole)) || relationIn(said) === said ? `${name}'s` : word;
+    },
+  );
+}
+
+const LEADS = "(?:i was wondering |do you know |can you tell me |tell me |please )?";
+const PERSON = "(\\p{L}[\\p{L}'’-]*(?: \\p{Lu}[\\p{L}'’-]*)?)";
+/** Ways to ask that would be taken for something else, so that they are put right beforehand. */
+const INSTEAD: readonly (readonly [RegExp, string, string?])[] = (
+  [
+    [
+      `what (?:does|did|do) (?!i\\b|we\\b)${PERSON} (?:want|need|expect)(?: from (?:me|us)| (?:me|us) to (?:do|get|buy|bring|send))`,
+      "What did $1 say last?",
+      "I can't tell what they need beyond what they wrote.",
+    ],
+    [
+      "what (?:jobs|chores|to-?dos) (?:has|does) (.{2,40}?) (?:got|have)(?: to do)?",
+      "Which tasks are assigned to $1?",
+    ],
+    [
+      "what (?:jobs|chores) (?:have i|do i have)(?: got)?(?: to do)?(.*)",
+      "What tasks do I have$1?",
+    ],
+    ["who do i know (?:at|from|in) (.{2,60})", "Who works at $1?"],
+    [
+      "how many (?:people|contacts) (?:are )?(?:there )?(?:in|on) (?:my |the |our )?(.{2,40})",
+      "Who is in $1?",
+    ],
+    [
+      "(?:did i|have i) (?:save|saved|bookmark|bookmarked|keep|kept) (?:anything|something|any (?:links?|pages?|articles?)|an? (?:link|page|article)) (?:about|on|for) (.{2,60})",
+      "Which bookmarks mention $1?",
+    ],
+    [
+      "what (?:was|is) (?:that|the) (?:link|page|website|article|site) (?:i saved |i had )?(?:about|on|for) (.{2,60})",
+      "Which bookmarks mention $1?",
+    ],
+    [
+      "how many hours(?: of)? sleep (?:am i|do i|have i been) (?:averag\\w+|get(?:ting)?)(?: on average)?(?: (?:a|per|each) night)?",
+      "How much do I sleep on average?",
+    ],
+    [
+      `(?:is|will) ${PERSON} (?:be )?(book|buy|order|send|bring|mak|pay|organis|sort)ing (?:the |a |an |our |my )?(.{2,40})`,
+      "Who is $2ing $3?",
+    ],
+    [
+      "(?:is|are) (.{2,40}?) (?:still )?(?:ok|okay|good|fine|all right|alright|in date) for (?:the |my |our )?(.{2,60})",
+      "Is $1 valid for $2?",
+    ],
+    [
+      "is (.{2,40}?) valid for (?:the |my |our )?(?:whole|entire|full)(?: of)? (?:the |my |our )?(.{2,60})",
+      "Is $1 valid for $2?",
+    ],
+    ["is (.{2,40}?) (?:getting|gonna get|going to get) married(?: soon)?", "When is $1 wedding?"],
+    [
+      "(?:am i|are we) (?:travelling|going|flying) (?:to (.{2,30}) with .{2,40}|with .{2,40} to (.{2,30}))",
+      "Who is coming to $1$2?",
+    ],
+    [
+      `has ${PERSON} (?:been in touch|written|been in contact|messaged|been in touch with me)`,
+      "What did $1 say last?",
+    ],
+    [
+      "(?:has|have) (?:anyone|anybody|someone) (?:from|at) (.{2,40}) (?:been in touch|written|got in touch|replied|messaged|emailed)(?: (?:to|with) me)?",
+      "What emails did I get from $1?",
+    ],
+    ["what(?:'s|s| is) (.{2,40}?)['’]?s? (?:surname|last name|full name)", "Who is $1?"],
+    [
+      "can i (?:do|make|manage) (?:it (?:on )?)?((?:on |next |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day.{0,20}?|tomorrow|today|tonight)(?: for .{2,40})?",
+      "Am I free $1?",
+    ],
+    [
+      "(?:is|was) it (?:true|right|correct) that (?:the |my |our )?(.{2,60}?) (?:is|launches|starts|begins|opens|happens|takes place)(?: on)? (.{2,40})",
+      "Is the $1 on $2?",
+    ],
+    [
+      "how much (?:was|is) (?:the |my |our )?(.{2,30}?)(?: bill)? in (\\p{L}+) (?:compared (?:to|with)|versus|vs\\.?|against)(?: in)? (\\p{L}+)",
+      "How much did I spend on $1 in $2 compared to in $3?",
+    ],
+  ] as [string, string, string?][]
+).map(([pattern, ...rest]) => [new RegExp(`^${LEADS}${pattern}$`, "iu"), ...rest] as const);
+
+const trimmed = (asked: string) =>
+  asked
+    .replace(/^(?:(?:please|hi|hello|hey|ok|okay|so|also)\b[\s,]*)+/iu, "")
+    .replace(/[\s?.!]+$/u, "");
+const filled = (question: string, match: RegExpExecArray) =>
+  question.replace(/\$(\d)/gu, (_all, at: string) => match[Number(at)] ?? "");
+/** The question with its apostrophes, and in plainer words where it would be misread. */
+export function plainly(asked: string, corpus: Corpus): Rephrased | undefined {
+  const own = possessives(asked, corpus);
+  const bare = trimmed(own);
+  if (bare.length <= 160)
+    for (const [pattern, question, preface] of INSTEAD) {
+      const match = pattern.exec(bare);
+      if (match) return { question: filled(question, match), ...(preface ? { preface } : {}) };
+    }
+  return own === asked ? undefined : { question: own };
+}
+/** "What did mum say?" with the name of the one contact who is that. */
+export function byName(asked: string, corpus: Corpus): string | undefined {
+  const relation = relationIn(fold(asked));
+  const name = relation && relative(relation, corpus);
+  return name
+    ? asked.replace(new RegExp(`\\b(?:my |our )?${relation}\\b`, "iu"), name.replace(/\$/gu, ""))
+    : undefined;
+}
+
 /** The same question in words that an answerer knows, if this is one of the other ways to ask it. */
 export function rephrased(asked: string): Rephrased | undefined {
   const bare = asked
@@ -162,7 +284,7 @@ export function rephrased(asked: string): Rephrased | undefined {
     const match = pattern.exec(bare);
     if (match)
       return {
-        question: question.replace(/\$(\d)/gu, (_all, at: string) => match[Number(at)] ?? ""),
+        question: filled(question, match),
         ...(preface ? { preface } : {}),
       };
   }

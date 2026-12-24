@@ -48,7 +48,7 @@ const RECENT =
 const LAST =
   /^what (?:is|was) the (?:last|latest|most recent) (?:song|track|music|thing) (?:that )?i (?:have )?(?:played|listened to|heard)$|^what (?:song )?did i last (?:listen to|play)$|^what did i (?:listen to|play) last$/u;
 const MOST =
-  /^(?:what|who|which) (?:is|are) my (?:favourite|favorite|most played|most listened to|top) (?:\d+ )?(song|track|artist|band|singer|musician)s?$|^(?:who|which (?:artist|band|singer)) (?:do|did|have) i (?:listen(?:ed)? to|play(?:ed)?) (?:the )?most(?: often)?$|^(?:what|which) (song|track|music) (?:do|did|have) i (?:listen(?:ed)? to|play(?:ed)?) (?:the )?most(?: often)?$/u;
+  /^(?:what|who|which) (?:is|are) my (?:favourite|favorite|most played|most listened to|top) (?:\d+ )?(song|track|artist|band|singer|musician)s?$|^(?:who|which (?:artist|band|singer)) (?:do|did|have) i (?:listen(?:ed)? to|play(?:ed)?) (?:the )?most(?: often)?$|^(?:what|which) (song|track|music) (?:do|did|have) i (?:listen(?:ed)? to|play(?:ed)?) (?:the )?most(?: often)?$|^what (?:have i been|am i|was i) (?:listening to|playing) (?:the )?most(?: often)?$|^what (?:do|did|have) i (?:listen(?:ed)? to|play(?:ed)?) (?:the )?most(?: often)?$/u;
 const COUNT = /^how many (?:songs|tracks) (?:did|have) i (?:listen(?:ed)? to|play(?:ed)?|heard)$/u;
 const WHEN =
   /^when did i last (?:play|listen to|hear) (.+)$|^when was the last time i (?:played|listened to|heard) (.+)$|^how (?:often|many times) (?:do|did|have) i (?:play(?:ed)?|listen(?:ed)? to) (.+)$/u;

@@ -9,21 +9,30 @@ import {
   cardOwed,
   groupBudget,
   outAndIn,
+  overdrawn,
   paidTo,
   refund,
   upcomingBills,
 } from "./answers/bills.js";
 import { type Answerer, about, having, occurrence, type Question } from "./answers/common.js";
 import { compared, comparison, difference, versus, without } from "./answers/compare.js";
-import { awaited, lastContact, replied } from "./answers/contact.js";
+import { awaited, lastContact, replied, wroteBack } from "./answers/contact.js";
 import { busiest, lastTime } from "./answers/days.js";
 import { bestDay, mood } from "./answers/diary.js";
 import { attribute, covered, missingAttribute, owned, reachable, who } from "./answers/facts.js";
-import { clashes, companions, gaps, leaving, whereabouts } from "./answers/gaps.js";
+import { clashes, clashing, companions, gaps, leaving, whereabouts } from "./answers/gaps.js";
 import { conditions, jabs, medicines, overview, readings, workouts } from "./answers/health.js";
 import { listening, songs } from "./answers/listening.js";
 import { done, list, tasks, topic } from "./answers/lists.js";
-import { cookable, eaten, eatenAt, ingredients, planned } from "./answers/meals.js";
+import {
+  cookable,
+  cooking,
+  eaten,
+  eatenAt,
+  ingredients,
+  lastEaten,
+  planned,
+} from "./answers/meals.js";
 import { messages, unanswered } from "./answers/messages.js";
 import { balances, MONEY_WORDS, payer, spending } from "./answers/money.js";
 import { bringing, gifts, news, priorities, shopping, whatIs, wishes } from "./answers/plan.js";
@@ -31,6 +40,8 @@ import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./
 import { newestOne, whereIs, worked } from "./answers/recent.js";
 import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
+import { shifts } from "./answers/shifts.js";
+import { ages, isOn, state, whoDoes } from "./answers/state.js";
 import { symptoms } from "./answers/symptoms.js";
 import { contents, excerpt, guide } from "./answers/text.js";
 import { ticks } from "./answers/ticks.js";
@@ -59,7 +70,7 @@ import type { AnswerOptions, PodAnswer, PodItem } from "./items.js";
 import { measured, measureOf } from "./measures.js";
 import { capital, clean, isOver, join, quote } from "./phrases.js";
 import { type Reading, read } from "./reading.js";
-import { inTrip, rephrased } from "./rephrase.js";
+import { byName, inTrip, plainly, rephrased } from "./rephrase.js";
 import { fold, introduces, isStop, stem, stems, words } from "./words.js";
 
 const MAX_QUESTION = 2000;
@@ -71,8 +82,10 @@ const ANSWERERS: readonly Answerer[] = [
   myself,
   command,
   shared,
+  shifts,
   gaps,
   clashes,
+  clashing,
   whereabouts,
   leaving,
   companions,
@@ -83,10 +96,12 @@ const ANSWERERS: readonly Answerer[] = [
   gifts,
   wishes,
   replied,
+  wroteBack,
   awaited,
   lastContact,
   upcomingBills,
   affording,
+  overdrawn,
   cardOwed,
   groupBudget,
   outAndIn,
@@ -101,8 +116,14 @@ const ANSWERERS: readonly Answerer[] = [
   planned,
   cookable,
   eaten,
+  lastEaten,
   eatenAt,
   ingredients,
+  cooking,
+  ages,
+  whoDoes,
+  isOn,
+  state,
   listening,
   songs,
   symptoms,
@@ -186,13 +207,58 @@ export function answerQuestion(
 ): PodAnswer {
   const corpus = corpusOf(items, options);
   return writingIn(options.locale, () => {
+    const after =
+      options.after && (plainly(tidied(options.after), corpus)?.question ?? options.after);
     const answer =
-      following(question, options.after, corpus) ??
+      following(question, after, corpus) ??
       unnamed(question, corpus) ??
-      solve(question, corpus);
+      pointed(question, after, solve(question, corpus), corpus);
     const followUps = follow(answer, answer.asked ?? question, corpus);
     return followUps.length ? { ...answer, followUps } : answer;
   });
+}
+
+/**
+ * "Can I renew them?", after an answer that has no answer to it, is about those and nothing else: a
+ * closest text about renewing something would be the wrong thing.
+ */
+function pointed(
+  question: string,
+  after: string | undefined,
+  answer: PodAnswer,
+  corpus: Corpus,
+): PodAnswer {
+  if (!after || isFound(answer)) return answer;
+  const asked = tidied(question);
+  const shape = followingShape(asked, read(asked, corpus));
+  if (!shape?.points || !/\b(?:it|they|them|that|those|these)\b/iu.test(shape.rest)) return answer;
+  return lost(asked, shape.rest);
+}
+const lost = (asked: string, rest: string): PodAnswer => ({
+  kind: "not-found",
+  text: `I can't tell what ${quote(asked)} asks after your last question. Ask it as a whole question.`,
+  sources: [],
+  unchecked: [rest],
+});
+
+const WAY_BACK =
+  /^(?:(?:when|what time) (?:is|do i|do we|are we|am i) )?(?:the |my |our )?(?:(?:way|flight|train|ferry|bus|coach|trip|journey|one) )?(?:back|home|coming (?:back|home)|going (?:back|home)|return(?: (?:one|flight|train|ferry|journey|leg|trip))?)$/iu;
+/** "And coming back?", after the journey out. */
+function wayBack(rest: string, first: PodAnswer, corpus: Corpus): PodAnswer | undefined {
+  const [out] = first.sources;
+  if (!out || !WAY_BACK.test(rest)) return undefined;
+  const [from, to] = [fact(out, "from")?.value, fact(out, "to")?.value];
+  if (!from || !to) return undefined;
+  const type = clean(fact(out, "type")?.value ?? "journey", 20);
+  const question = `When is my ${type} home?`;
+  const answer = solve(question, corpus);
+  const [back] = answer.sources;
+  return isClear(answer) &&
+    back &&
+    fact(back, "from")?.value === to &&
+    fact(back, "to")?.value === from
+    ? { ...answer, asked: question }
+    : undefined;
 }
 
 const tidied = (question: string) =>
@@ -213,6 +279,8 @@ function following(
   const shape = followingShape(asked, own);
   if (!shape || /^(?:thanks?|thank you|cheers|great|hi|hello|hey)\b/iu.test(shape.rest))
     return undefined;
+  const home = wayBack(shape.rest, solve(last, corpus), corpus);
+  if (home) return home;
   if (shape.swaps) {
     const about = read(shape.rest, corpus);
     const before = read(last, corpus);
@@ -232,14 +300,7 @@ function following(
         return { ...answer, asked: written(`${whole}?`) };
     }
     // "And next month?" says nothing by itself, so nothing is made of it.
-    return shape.leans
-      ? {
-          kind: "not-found",
-          text: `I can't tell what ${quote(asked)} asks after your last question. Ask it as a whole question.`,
-          sources: [],
-          unchecked: [shape.rest],
-        }
-      : undefined;
+    return shape.leans ? lost(asked, shape.rest) : undefined;
   }
   const first = solveOne(last, corpus);
   // "What is her address?" can be asked after "No birthday is saved there."
@@ -284,10 +345,22 @@ function unnamed(question: string, corpus: Corpus): PodAnswer | undefined {
 }
 
 function solve(question: string, corpus: Corpus): PodAnswer {
-  const asked = inTrip(tidied(question), corpus);
+  const typed = tidied(question);
+  const plain = plainly(typed, corpus);
+  if (plain) {
+    const answer = settle(inTrip(plain.question, corpus), corpus);
+    if (isFound(answer) || (isClear(answer) && !UNKNOWN.test(answer.text)))
+      return plain.preface ? { ...answer, text: `${answer.text} ${plain.preface}` } : answer;
+  }
+  const asked = inTrip(typed, corpus);
   const answer = settle(asked, corpus);
+  if (isFound(answer)) return answer;
+  // "What did mum say?" is about the contact whose note says that she is.
+  const named = byName(asked, corpus);
+  const known = named === undefined ? undefined : settle(named, corpus);
+  if (known && isFound(known)) return known;
   // Only a question that got no real answer is asked again in other words.
-  const again = isFound(answer) ? undefined : rephrased(asked);
+  const again = rephrased(asked);
   if (!again) return answer;
   const other = settle(again.question, corpus);
   if (!isClear(other) || (other.kind === "not-found" && UNKNOWN.test(other.text))) return answer;
@@ -519,6 +592,16 @@ function secondHalf(
         ]
       : []),
     ...(again ? [again] : []),
+    // "Is that more than last month?", after the last payment of a bill.
+    ...(than &&
+    !spent &&
+    bought &&
+    source?.kind === "transaction" &&
+    /\blast (?:month|week|year)\b/iu.test(than[2] ?? "")
+      ? [
+          `did I spend ${/^(?:less|lower)$/iu.test(than[1] ?? "") ? "less" : "more"} on ${bought} this ${/(month|week|year)/iu.exec(than[2] ?? "")?.[1]} than ${than[2]}`,
+        ]
+      : []),
     // "And is that more than usual?"
     ...(than && spent && bought
       ? [
@@ -535,7 +618,9 @@ function secondHalf(
     // "What did Bram say about it?" is not answered by all that Bram ever said.
     ...(asksIt.test(two) || /\b(?:her|his|him|he|she)\b/iu.test(two) ? [] : [two]),
   ];
-  for (const question of than ? tries.slice(0, spent && bought ? 1 : 0) : tries) {
+  for (const question of than
+    ? tries.slice(0, bought && (spent || source?.kind === "transaction") ? 1 : 0)
+    : tries) {
     const answer = solve(`${question.replace(/\s+/gu, " ")}?`, corpus);
     if (isClear(answer) && answer.kind !== "not-found")
       return { ...answer, asked: written(`${question}?`) };

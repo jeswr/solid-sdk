@@ -3,6 +3,7 @@
 import { clockText, onDay } from "../calendar.js";
 import { type Corpus, type Entry, isDraft, type Mention } from "../corpus.js";
 import { amountOf, capital, clean, listed, quote, result, timesText, titleOf } from "../phrases.js";
+import { isStop } from "../words.js";
 import { type Answerer, asks, inPeriod } from "./common.js";
 import { bestPassage, wrote } from "./passage.js";
 
@@ -77,6 +78,64 @@ export const replied: Answerer = (context) => {
     "fact",
     `${answers ? "Yes. " : ""}${name} has written ${timesText(since.length)} since you last wrote to them ${onDay(sent.date?.day ?? "", corpus.calendar.today)}. ${wrote(since[0] as Entry, [], corpus)}`,
     [since[0] as Entry, sent],
+    understood,
+  );
+};
+
+/** "Did I reply to Bram about the launch?": the owner's last word, against the other's. */
+export const wroteBack: Answerer = (context) => {
+  const { corpus, reading } = context;
+  const { mentions, period } = reading;
+  const [who, ...others] = mentions;
+  if (!who || period) return undefined;
+  const match = asks(
+    context,
+    /^(?:did|have|had) (?:i|we) (?:ever |already |even )?(?:reply|replied|respond|responded|answer|answered|(?:write|written|wrote|get|got|gotten) back)(?: to)? (\S+(?: \S+)?)(?: (?:about|on|regarding) (?:the |my |our )?(.+?))?(?: already| yet)?$/u,
+  );
+  if (!match) return undefined;
+  const name = nameOf(who);
+  const topic = corpus
+    .stemsOf(match[2] ?? "")
+    .filter((term) => !isStop(term) && !who.stems.includes(term));
+  if (others.length && !topic.length) return undefined;
+  const about = ({ title, body, side }: Entry) =>
+    topic.every((term) => title.has(term) || body.has(term) || side.has(term));
+  const all = corpus.entries
+    .filter(({ item }) => item.kind === "chat" || item.kind === "email")
+    .sort(newest);
+  const toThem = (entry: Entry) =>
+    corpus.isOwner(entry.item.from) &&
+    !!entry.item.people?.some((one) => isPerson(one, who, corpus));
+  const theirs = all.find((entry) => isPerson(entry.item.from, who, corpus) && about(entry));
+  const threads = new Set(theirs ? [thread(theirs)] : []);
+  const sent = all.find(
+    (entry) =>
+      !isDraft(entry) &&
+      entry.date &&
+      toThem(entry) &&
+      (about(entry) || threads.has(thread(entry))),
+  );
+  const draft = all.find(
+    (entry) => isDraft(entry) && toThem(entry) && (about(entry) || threads.has(thread(entry))),
+  );
+  const unsent = draft
+    ? ` A draft to ${name}, ${quote(titleOf(draft.item), 80)}, has not been sent.`
+    : "";
+  const understood = `Whether you wrote back to ${name}`;
+  if (!theirs)
+    return result(
+      sent ? "fact" : "not-found",
+      `Your pod has no message from ${name}${topic.length ? ` about ${quote(match[2] ?? "", 60)}` : ""} to reply to.${sent ? ` ${wrote(sent, topic, corpus)}` : ""}${unsent}`,
+      [...(sent ? [sent] : []), ...(draft ? [draft] : [])],
+      understood,
+    );
+  const after = !!sent && at(sent) > at(theirs);
+  return result(
+    "fact",
+    after
+      ? `Yes. ${wrote(sent, topic, corpus)}`
+      : `Not since their last message, as far as your pod shows. ${wrote(theirs, topic, corpus)}${unsent}`,
+    [...(after ? [sent] : []), theirs, ...(draft ? [draft] : [])],
     understood,
   );
 };

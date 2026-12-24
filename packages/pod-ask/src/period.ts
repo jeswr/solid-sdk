@@ -179,6 +179,29 @@ function rules(calendar: Calendar, past: boolean): Rule[] {
         return to && isDay(from) && from < to ? { from, to } : {};
       },
     ],
+    // "The weekend of the 22nd" and "the week beginning 24 May" have one day in them.
+    [
+      new RegExp(
+        `\\b(?:in |on |over |for |during )?(?:the )?(week|weekend) (?:of|beginning|starting|commencing|with) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?:(?: of)? (${MONTH_WORDS}))?\\b(?!:)`,
+        "gu",
+      ),
+      ([, unit, date, name]) => {
+        const at = name
+          ? dated(date as string, monthIndex(name)).from
+          : [-2, -1, 0, 1, 2]
+              .map(
+                (offset) =>
+                  `${startOfMonth(today, offset).slice(0, 8)}${(date as string).padStart(2, "0")}`,
+              )
+              .filter(isDay)
+              [past ? "findLast" : "find"]((day) => (past ? day <= today : day >= today));
+        if (!at) return {};
+        const monday = startOfWeek(at);
+        const [from, to] =
+          unit === "week" ? [monday, addDays(monday, 6)] : [addDays(monday, 5), addDays(monday, 6)];
+        return { from, to, label: `in the ${unit} of ${daySpan(from, to, today)}` };
+      },
+    ],
     [/\bthe day after tomorrow\b|\bday after tomorrow\b/gu, () => day(addDays(today, 2))],
     [/\bthe day before yesterday\b|\bday before yesterday\b/gu, () => day(addDays(today, -2))],
     [

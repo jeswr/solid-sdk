@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** When, where, how long, how soon, what is next and what is on. */
 import { addDays, clockText, daySpan, daysBetween, longDay, onDay, weekday } from "../calendar.js";
-import { type Entry, fact, type Span } from "../corpus.js";
+import { type Entry, fact, passages, type Span } from "../corpus.js";
 import type { PodAnswer } from "../items.js";
 import type { Period } from "../period.js";
 import {
@@ -39,6 +39,7 @@ import {
 import { lastTime } from "./days.js";
 import { attending } from "./facts.js";
 import { spent } from "./money.js";
+import { bestPassage, ended } from "./passage.js";
 
 interface Hit {
   entry: Entry;
@@ -178,6 +179,7 @@ function sentence({ entry, span }: Hit, context: Context): string {
   return happening(entry, span, corpus);
 }
 
+const CLOCKED = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2} ?[ap]m\b/iu;
 const ASKS_WHEN =
   /\bwhen\b|\bwhat (?:time|day|date)\b|\bwhich day\b|\bhow soon\b|\b(?:date|time) (?:of|for)\b|\bwhat is the (?:date|time)\b|\bwhat (?:was|is) (?:my|our|the) (?:last|previous|most recent)\b/gu;
 /** Verbs for going somewhere, which the booking of it does not repeat. */
@@ -254,12 +256,12 @@ export const arrival: Answerer = (context) => {
   const { full, past, period } = reading;
   if (!/\bwhen\b|\btimes?\b|\bhow (?:late|early|soon)\b/u.test(full)) return undefined;
   const out = claims.says(
-    /\bcheck(?:ing)?[- ]?out\b|\b(?:leave|vacate|be out of|get out of) (?:the|our|my) (?:flat|hotel|apartment|airbnb|hostel|room|rooms)\b/gu,
+    /\bcheck(?:ing)?[- ]?out\b|\b(?:leave|vacate|be out of|get out of) (?:the|our|my) (?:flat|hotel|apartment|airbnb|hostel|rooms?|campsite|cottage|villa|cabin|lodge)\b/gu,
   );
   const into =
     !out &&
     claims.says(
-      /\bcheck(?:ing)?[- ]?in(?:to)?\b|\b(?:get into|arrive at) (?:the|our|my) (?:flat|hotel|apartment|airbnb|hostel|room|rooms)\b/gu,
+      /\bcheck(?:ing)?[- ]?in(?:to)?\b|\b(?:get into|arrive at) (?:the|our|my) (?:flat|hotel|apartment|airbnb|hostel|rooms?|campsite|cottage|villa|cabin|lodge)\b/gu,
     );
   if (!out && !into) return undefined;
   claims.says(/\b(?:times?|late|early|soon|need|earliest|latest)\b/gu);
@@ -555,6 +557,43 @@ export const when: Answerer = (context) => {
     if (seen) return seen;
   }
   const { item } = first.entry;
+  // The entry fee for a marathon is not the marathon, when that is still to come.
+  if (past && ["transaction", "task"].includes(item.kind)) {
+    const [ahead] = dated(
+      context,
+      terms,
+      false,
+      (span, { item, title }) =>
+        ["event", "booking", "trip"].includes(item.kind) &&
+        span.start.at > corpus.calendar.now.at &&
+        terms.every((term) => title.has(term)),
+    );
+    if (ahead && !paying)
+      return result(
+        "fact",
+        `That is still to come: ${sentence(ahead, context)}${item.kind === "transaction" ? ` ${sentence(first, context)}` : ""}`,
+        [ahead.entry, ...(item.kind === "transaction" ? [first.entry] : [])],
+        `The time of ${quote(typed(reading, terms), 80)}${during(period)}`,
+        [ahead],
+      );
+  }
+  // "When does our fixed rate end?" is not the day that somebody has to ring about it.
+  if (
+    asked &&
+    item.kind === "task" &&
+    !item.done &&
+    !DUE.test(full) &&
+    !called(first.entry, terms)
+  ) {
+    const says = bestPassage(first.entry, terms, corpus);
+    if (!says) return undefined;
+    return result(
+      "fact",
+      ended(`The task ${quote(titleOf(item), 80)} says: ${quote(says, 300)}`),
+      [first.entry],
+      `What is written about ${quote(typed(reading, terms), 80)}`,
+    );
+  }
   const twinned = twins(first, hits);
   const same = [
     ...twinned,
@@ -614,6 +653,17 @@ export const when: Answerer = (context) => {
     const next = first.entry.spans.find((span) => span.start.at > first.span.start.at);
     if (!past && next && first.entry.item.occurrences)
       text.push(`After that it is ${onDay(next.start.day, today)}.`);
+  }
+  // The day is known, and the time may be in what somebody wrote with it.
+  if (
+    asked &&
+    !past &&
+    /\bwhat time\b|\btime (?:is|does|do)\b/u.test(full) &&
+    !first.span.start.time &&
+    ["event", "trip"].includes(item.kind)
+  ) {
+    const line = passages(item.text ?? "").find((one) => CLOCKED.test(one));
+    text.push(line ? ended(`It says: ${quote(line, 200)}`) : "No time is saved with it.");
   }
   const over = isOver(first.span, corpus);
   const { now } = corpus.calendar;
@@ -915,6 +965,28 @@ export const where: Answerer = (context) => {
       return result("fact", happening(first.entry, first.span, corpus), sources, understood, [
         first,
       ]);
+    // "Where is practice?" when there is football and the band: both, or the wrong one looks sure.
+    const rivals = placed.filter(
+      ({ entry }) =>
+        entry.item.kind === "event" &&
+        entry.item.occurrences &&
+        item.occurrences &&
+        titleOf(entry.item) !== titleOf(item) &&
+        entry.item.location !== item.location,
+    );
+    if (rivals.length && !period)
+      return result(
+        "list",
+        [first, ...rivals.slice(0, 2)]
+          .map(
+            ({ entry, span }) =>
+              `${quote(titleOf(entry.item))} is at ${clean(entry.item.location ?? "", 160)}, next ${whenOf(span, corpus)}.`,
+          )
+          .join(" "),
+        [first, ...rivals].map(({ entry }) => entry),
+        understood,
+        [first, ...rivals],
+      );
     return result(
       "fact",
       `${quote(titleOf(item))} ${isOver(first.span, corpus) ? "was" : "is"} at ${clean(item.location ?? "", 160)}, ${whenOf(first.span, corpus)}.`,
@@ -1121,6 +1193,14 @@ export const agenda: Answerer = (context) => {
       `${lead}${amountOf(shown.length, meetings ? "event" : "thing")}${about(reading, terms)} ${day}: ${listed(parts, single ? 6 : 5)}.`,
     );
   } else if (free) text.push(`You have nothing in your calendar ${day}.`);
+  // "Am I doing pick-up on Friday?" is a no when somebody else is down for it.
+  const [only] = shown;
+  if (only && shown.length === 1 && terms.length && /^(?:am|are) (?:i|we)\b/u.test(full)) {
+    const names = attending(only.entry, corpus);
+    if (names.length) text.push(`It is down for ${listed(names)}.`);
+    else if (only.entry.item.people?.some((name) => corpus.isOwner(name)))
+      text.push("It is down for you.");
+  }
   if (tasks.length)
     text.push(
       `${tasks.length === 1 ? "One task is" : `${capital(amountOf(tasks.length, "task"))} are`} due${shown.length ? " too" : ` ${day}`}: ${listed(tasks.map((entry) => dayName(`${quote(titleOf(entry.item), 80)}${single ? (entry.due?.time ? ` at ${clockText(entry.due.time)}` : "") : ` (${longDay(entry.due?.day ?? today, today)})`}`)))}.`,

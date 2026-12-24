@@ -76,12 +76,20 @@ export function isOver(span: Span, corpus: Corpus): boolean {
   if (span.lastDay !== now.day) return span.lastDay < now.day;
   return !!span.start.time && (span.end?.at ?? span.start.at) < now.at;
 }
+/** A night shift, or a ferry that sails in the evening and lands in the morning. */
+export const isOvernight = ({ start, end, lastDay }: Span): boolean =>
+  !!start.time &&
+  !!end?.time &&
+  daysBetween(start.day, lastDay) === 1 &&
+  end.at - start.at < 24 * 60 * 60_000;
 /** "on Friday 8 January, from 09:30 to 12:15", or "from Friday 8 to Monday 11 January". */
 export function whenOf(span: Span, corpus: Corpus): string {
   const { today } = corpus.calendar;
   const { start, end, lastDay } = span;
-  if (lastDay !== start.day) return `from ${daySpan(start.day, lastDay, today)}`;
   const day = onDay(start.day, today);
+  if (isOvernight(span))
+    return `${day}, from ${clockText(start.time as string)} to ${clockText(end?.time as string)} the next day`;
+  if (lastDay !== start.day) return `from ${daySpan(start.day, lastDay, today)}`;
   if (!start.time) return day;
   return end?.time && end.at > start.at
     ? `${day}, from ${clockText(start.time)} to ${clockText(end.time)}`
@@ -91,7 +99,8 @@ export function whenOf(span: Span, corpus: Corpus): string {
 export function briefly(entry: Entry, span: Span, singleDay: boolean, today: string): string {
   const { start, lastDay } = span;
   const title = quote(titleOf(entry.item), 80);
-  if (lastDay !== start.day) return `${title} (${daySpan(start.day, lastDay, today)})`;
+  if (lastDay !== start.day && !isOvernight(span))
+    return `${title} (${daySpan(start.day, lastDay, today)})`;
   if (!start.time) return title;
   // Tickets show the time where it leaves from.
   const elsewhere = start.elsewhere && entry.item.kind === "booking";

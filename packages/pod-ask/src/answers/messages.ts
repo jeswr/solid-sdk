@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Who wrote what: chats, email and what was agreed with someone. */
 
-import { onDay } from "../calendar.js";
+import { addDays, onDay } from "../calendar.js";
 import { type Corpus, type Entry, fact, isDraft, type Mention } from "../corpus.js";
 import type { PodItemKind } from "../items.js";
 import { measured } from "../measures.js";
@@ -15,7 +15,7 @@ const SAID =
 const REPLY = /\b(?:reply|replied|replies)\b/gu;
 /** "Did I send", "I told", "my reply" and "from me". */
 const OUTGOING =
-  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer|messages?|emails?)\b|\bfrom me\b/gu;
+  /\b(?:did|have|had|do) (?:i|we) (?:ever |last |just )*(?:say|said|tell|told|write|written|wrote|send|sent|ask|asked|email|emailed|message|messaged|text|texted|promise|promised|answer|answered)\b|\b(?:i|we) (?:have |had |last )?(?:say|said|tell|told|write|written|wrote|sent|asked|email|emailed|messaged|texted|promise|promised)\b|\bmy (?:answer|messages?|emails?)\b|(?<!\b(?:want|wants|need|needs|expect|expects|waiting for) )\bfrom me\b/gu;
 /** "Did I get", "sent me" and "to me". */
 const INCOMING =
   /\b(?:get|got|gotten|receive|received)\b|\b(?:have|had) (?:i|we) had\b|\b(?:sent|send|to|told|tell|asked|ask|emailed|messaged|texted|wrote|write|email|message|text) (?:me|us)\b/gu;
@@ -339,6 +339,43 @@ export const unanswered: Answerer = ({ corpus, reading, claims }) => {
   claims.terms(drop);
   claims.says(/\b(?:need|have|got|should|must|ought|not|yet|still)\b/gu);
   const understood = "Emails from your contacts that you have not written back to";
+  // In a chat, the owner is next when somebody else has the last word.
+  const rooms = new Map<string, Entry>();
+  if (!/\bemails?\b|\bmails?\b/u.test(full))
+    for (const entry of corpus.entries) {
+      if (entry.item.kind !== "chat" || !entry.date) continue;
+      const room = entry.item.group ?? entry.item.title;
+      if (at(entry) >= at(rooms.get(room) ?? entry)) rooms.set(room, entry);
+    }
+  const since = addDays(corpus.calendar.today, -30);
+  const chats = [...rooms]
+    .filter(
+      ([, { item, date }]) => item.from && !corpus.isOwner(item.from) && (date?.day ?? "") >= since,
+    )
+    .sort(([, a], [, b]) => at(b) - at(a));
+  const open = chats.length
+    ? ` In chats, somebody else wrote last: ${listed(
+        chats.map(
+          ([room, { item, date }]) =>
+            `${clean(item.from ?? "", 60)}${room === item.from ? "" : ` in ${quote(room, 40)}`} ${onDay(date?.day ?? "", corpus.calendar.today)}, ${quote(item.text ?? "", 90)}`,
+        ),
+        5,
+      )}.`
+    : "";
+  const strangers = emails.filter(
+    ({ item, date }) =>
+      item.from && !corpus.isOwner(item.from) && !contact(item.from) && (date?.day ?? "") >= since,
+  ).length;
+  const left = strangers
+    ? ` That leaves out ${amountOf(strangers, "email")} of the last 30 days from senders who aren't in your contacts.`
+    : "";
+  if (!waiting.length && chats.length)
+    return result(
+      "list",
+      `You have written back to every email from your contacts.${open}${left}`,
+      chats.map(([, entry]) => entry),
+      `${understood}, and chats`,
+    );
   if (!waiting.length)
     return emails.some(({ item }) => !corpus.isOwner(item.from) && contact(item.from))
       ? result(
@@ -356,8 +393,8 @@ export const unanswered: Answerer = ({ corpus, reading, claims }) => {
           `${quote(titleOf(item), 80)} from ${clean(item.from ?? "", 80)} ${onDay(date?.day ?? "", corpus.calendar.today)}`,
       ),
       5,
-    )}. Your pod doesn't say which of them need an answer.`,
-    waiting,
-    understood,
+    )}.${open} Your pod doesn't say which of them need an answer.${left}`,
+    [...waiting, ...chats.map(([, entry]) => entry)],
+    chats.length ? `${understood}, and chats` : understood,
   );
 };

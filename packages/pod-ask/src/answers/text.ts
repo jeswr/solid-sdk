@@ -116,6 +116,9 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
     ? kind?.kinds
     : undefined;
   if (!terms.length) return undefined;
+  // A seat on the plane is on a ticket, and not in a café with a window seat.
+  const journey = /\b(?:flight|plane|train|ferry)\b/u.exec(reading.full)?.[0];
+  const about = journey ? stems(journey) : [];
   // Nor is one about Ghent answered by a text about Lisbon.
   const places = reading.said.flatMap(({ word, term }, at) =>
     at > 0 && /^\p{Lu}\p{Ll}/u.test(word) && terms.includes(term) ? [term] : [],
@@ -141,7 +144,10 @@ export const excerpt: Answerer = ({ corpus, reading }) => {
         coverage >= ENOUGH &&
         (entry.item.kind !== "contact" || !!entry.item.text) &&
         mentions.every(({ stems }) => corpus.relevance(entry, stems).all) &&
-        corpus.relevance(entry, places).all,
+        corpus.relevance(entry, places).all &&
+        about.every(
+          (term) => entry.title.has(term) || entry.side.has(term) || entry.body.has(term),
+        ),
     )
     .sort((a, b) => b.score * b.coverage ** 2 - a.score * a.coverage ** 2);
   const spoken = ranked.filter(({ entry }) => entry.item.text);

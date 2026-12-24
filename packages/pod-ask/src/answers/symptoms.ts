@@ -9,7 +9,7 @@ const isSymptom = ({ item }: Entry) => fact(item, "type")?.value === "symptom";
 const LAST =
   /^when (?:did|was) (?:i last (?:have|get|had)|the last time i (?:had|got)|my last|my most recent) (?:an? |any |the )?(.+)$/u;
 const OFTEN =
-  /^how (?:often|many times) (?:do|did|have) i (?:have|had|get|got)(?: an?| any)? (.+)$|^how many (.+) (?:did|have) i (?:have|had|get|got)$/u;
+  /^how (?:often|many times) (?:do|did|have) i (?:have|had|get|got)(?: an?| any)? (.+)$|^how many (.+?)(?: (?:did|have) i (?:have|had|get|got|been having))?$|^how (?:often|many times) (?:have|did|do|was|am) i (?:been |feel |felt )?(.+?)(?: recently)?$/u;
 const BAD = /^how (?:bad|severe|strong) (?:was|is|were) (?:my|the) (?:last |latest )?(.+)$/u;
 const HAD = /^(?:have|did) i (?:had|have|get|got) (?:an? |any )?(.+)$/u;
 const ALL =
@@ -62,10 +62,16 @@ export const symptoms: Answerer = (context) => {
   const pattern = patterns[which];
   if (!pattern) return undefined;
   const match = pattern.exec(text);
-  const terms = corpus.stemsOf(match?.[1] ?? match?.[2] ?? "");
+  const terms = corpus
+    .stemsOf(match?.[1] ?? match?.[2] ?? match?.[3] ?? "")
+    .filter((term) => term !== "recent" && term !== "recently");
+  // "Bloated" is what the diary calls "Bloating".
+  const has = (entry: Entry, term: string) =>
+    entry.title.has(term) ||
+    (term.length > 4 && [...entry.title].some((one) => one.slice(0, 5) === term.slice(0, 5)));
   const named = (entry: Entry) =>
     terms.length > 0 &&
-    terms.every((term) => entry.title.has(term)) &&
+    terms.every((term) => has(entry, term)) &&
     entry.title.size === terms.length;
   const known = all.find(named);
   // "When did I last have a haircut?" is for the others.

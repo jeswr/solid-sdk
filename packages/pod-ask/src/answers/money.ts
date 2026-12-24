@@ -185,7 +185,7 @@ function excluded(full: string): string | undefined {
   return match && full.slice(match.index + match[0].length);
 }
 export const MONEY_WORDS = new Set(
-  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
+  "first small smallest lowest least less more usual typic spend pay buy cost pric money total amount earn incom receiv cash pound euro dollar zloty swiss franc yen expens cheap biggest larg largest high highest top averag purchas payment transaction out altogether overall sum bill each per category sort type".split(
     " ",
   ),
 );
@@ -354,9 +354,16 @@ export const spending: Answerer = (context) => {
     without === undefined ? [] : terms.filter((term) => stems(without).includes(term));
   if (without !== undefined && !outsideOf.length) return undefined;
   // "In euros" is about the payments in that currency, and not a sum that has none.
-  const [, currency = ""] = /\bin (euros?|pounds?|dollars?)\b/u.exec(full) ?? [];
-  const wanted = { e: "EUR", p: "GBP", d: "USD" }[currency[0] ?? ""];
-  if (wanted) claims.says(/\bin (?:euros?|pounds?|dollars?)\b/gu);
+  const [, currency = ""] =
+    /\bin (euros?|pounds?|dollars?|zlot(?:y|ys|ies)|(?:swiss )?francs?|yen|kron(?:a|or|e|er))\b/u.exec(
+      full,
+    ) ?? [];
+  const wanted = { e: "EUR", p: "GBP", d: "USD", z: "PLN", f: "CHF", s: "CHF", y: "JPY" }[
+    currency[0] ?? ""
+  ];
+  if (wanted) {
+    claims.says(/\bin (?:euros?|pounds?|dollars?|zlot(?:y|ys|ies)|(?:swiss )?francs?|yen)\b/gu);
+  }
   const pool = corpus.entries.filter(
     (entry) =>
       entry.item.kind === "transaction" &&
