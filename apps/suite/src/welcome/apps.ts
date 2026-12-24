@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { AppSlug } from "@jeswr/suite-ui";
 import { plannedApps } from "../apps/planned/planned";
+import { hasApp } from "../lib/left-out-apps";
 import { appRegistry } from "../shell/registry";
 
 export const descriptions: Record<AppSlug, string> = {
@@ -77,7 +78,7 @@ export const companionApps: readonly CompanionApp[] = [
   companion("app-store", "App Store", "Discover apps that work with your pod.", true),
   companion("pod-drive", "Pod Drive", "A standalone file browser for your pod.", true),
   companion("pod-docs", "Pod Docs", "A standalone document editor.", true),
-  companion("pod-chat", "Pod Chat", "A standalone chat app.", true),
+  ...(hasApp("chat") ? [companion("pod-chat", "Pod Chat", "A standalone chat app.", true)] : []),
   companion("pod-mail", "Pod Mail", "A standalone email app.", true),
   companion("pod-photos", "Pod Photos", "A standalone photo library.", true),
   companion("pod-music", "Pod Music", "A standalone music player.", true),
@@ -85,7 +86,7 @@ export const companionApps: readonly CompanionApp[] = [
   companion("pod-health", "Pod Health", "A standalone health record viewer.", true),
   companion("extension", "Browser extension", "Connect your browser to your pod."),
   companion("mobile", "Mobile apps", "Use the suite on a phone or tablet."),
-  companion("pod-migrator", "Pod migrator", "Move data between pods.", true),
+  companion("pod-migrator", "Pod Migrator", "Copy your files to a pod at another provider.", true),
   companion("mcp-server", "MCP server", "Connect an assistant to your pod."),
   // The standalone Access Manager moved into Permissions; its old entry point redirects there.
   {

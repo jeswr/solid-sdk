@@ -8,6 +8,7 @@ export interface CssAccount {
   podRoot: string;
   fetch: typeof fetch;
   clientId: string;
+  login: { email: string; password: string };
   side: PodSide;
 }
 
@@ -47,6 +48,8 @@ export async function createAccount(
   base: string,
   origins = [base],
   fetcher: typeof fetch = boundedFetch,
+  // As the server's own form does by default: the profile names the pod as its storage.
+  linkStorage = true,
 ): Promise<CssAccount> {
   const cookies = new Map<string, string>();
   const name = `migration-${randomUUID()}`;
@@ -65,11 +68,9 @@ export async function createAccount(
   };
   if (!controls?.password?.create || !controls.account?.pod || !controls.account.clientCredentials)
     throw new Error("CSS account API is missing registration, pod or client credential controls");
-  await request(controls.password.create, {
-    email: `${name}@example.test`,
-    password: randomUUID(),
-  });
-  const pod = await request(controls.account.pod, { name });
+  const login = { email: `${name}@example.test`, password: randomUUID() };
+  await request(controls.password.create, login);
+  const pod = await request(controls.account.pod, { name, settings: { linkStorage } });
   if (typeof pod.pod !== "string" || typeof pod.webId !== "string")
     throw new Error("CSS pod creation did not return its pod and WebID");
   const podRoot = localUrl(pod.pod, new URL(base).origin);
@@ -97,6 +98,7 @@ export async function createAccount(
     webId,
     podRoot,
     clientId: credentials.id,
+    login,
     fetch: authenticated,
     side: {
       root: podRoot,
