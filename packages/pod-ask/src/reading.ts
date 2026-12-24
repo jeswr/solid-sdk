@@ -199,12 +199,13 @@ export function read(question: string, corpus: Corpus): Reading {
     if (
       !corpus.knows(term) &&
       word.length > 4 &&
-      term.length > 4 &&
+      term.length > 3 &&
       // "Spend" is no slip for "send", nor is one part number for another.
       !UNDERSTOOD.has(term) &&
       !/\d/u.test(word)
     ) {
-      const near = nearest(term, corpus);
+      // "Coffe" loses its last letter to the stemmer, and is one slip away only as it was typed.
+      const near = (term.length > 4 && nearest(term, corpus)) || nearest(word, corpus);
       // Someone else with a similar name is not a slip of the keyboard.
       if (
         near &&

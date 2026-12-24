@@ -81,7 +81,10 @@ function dated(
 ): Hit[] {
   const { corpus, reading } = context;
   const wanted = reading.kind?.kinds;
-  const place = /\bto (?:the )?([a-z]+)/u.exec(reading.text)?.[1];
+  const place =
+    /\b(?:to|(?:land|landing|lands|arrive|arrives|arriving|get|getting) (?:in|at|into)) (?:the )?([a-z]+)/u.exec(
+      reading.text,
+    )?.[1];
   const towards = reading.corrected.find(([from]) => from === place)?.[1] ?? place;
   const hits = having(corpus, terms).flatMap(({ entry, score }): Hit[] => {
     const { item } = entry;
@@ -170,7 +173,7 @@ function sentence({ entry, span }: Hit, context: Context): string {
   const { today } = corpus.calendar;
   if (item.kind === "task")
     return item.done
-      ? `You finished ${quote(titleOf(item))} ${onDay(span.start.day, today)}.`
+      ? `${assignee(item, corpus) ?? "You"} finished ${quote(titleOf(item))} ${onDay(span.start.day, today)}.`
       : `${quote(titleOf(item))} is ${dueOf(entry, corpus)}${assignee(item, corpus) ? `, for ${assignee(item, corpus)}` : ""}.`;
   if (item.kind === "transaction") return spent(entry, corpus);
   if (item.kind === "journal")
@@ -459,6 +462,26 @@ export const when: Answerer = (context) => {
     )
   )
     return undefined;
+  const [, got] =
+    /^when did (?:i|we) (?:last )?(?:get|renew) (?:my|our|the) (.+?)\W*$/u.exec(full) ?? [];
+  const card =
+    got &&
+    having(corpus, stems(got)).find(
+      ({ entry }) =>
+        fact(entry.item, "valid from") && stems(got).every((term) => entry.title.has(term)),
+    )?.entry;
+  if (card) {
+    const from = corpus.calendar.read(fact(card.item, "valid from")?.value);
+    claims.terms([...stems(got), "renew"]);
+    claims.says(/\blast\b/gu);
+    if (from)
+      return result(
+        "fact",
+        `${quote(titleOf(card.item))} is valid from ${longDay(from.day, corpus.calendar.today)}.`,
+        [card],
+        `When ${quote(titleOf(card.item))} began`,
+      );
+  }
   const back =
     /\b(?:get|come|coming|fly|go|be|are|arrive|return) (?:back|home)\b|\breturn(?:ing)?\b/u.test(
       full,
@@ -788,6 +811,9 @@ export const howLong: Answerer = (context) => {
     );
   const length = /\bhow (?:long|many (?:days|nights|hours))\b/u.test(full);
   if (!until && !since && !length) return undefined;
+  // One event's length is not how much somebody worked.
+  if (/\bhow many hours (?:have|had|did|do) (?:i|we) (?:worked|work|put in)\b/u.test(full))
+    return undefined;
   claims.says(
     /\bhow (?:long|many \w+|soon)\b|\b(?:until|till|before|ago|since|countdown|to go|last|lasts?|time|take|takes|took)\b/gu,
   );
@@ -867,6 +893,32 @@ function daysTo({ corpus }: Context, { from, to }: Period) {
   );
 }
 
+const WORKPLACE =
+  /^where (?:do|does|did) (?:i|we) work\W*$|^where is (?:my|our|the) (?:work|workplace|office)\W*$/u;
+/** No field holds this, but the calendar says where most of the work is. */
+function workplace({ corpus, claims }: Context) {
+  const places = new Map<string, Entry[]>();
+  let all = 0;
+  for (const entry of corpus.entries) {
+    const { item } = entry;
+    if (item.kind !== "event" || !item.location || !stems(item.group ?? "").includes("work"))
+      continue;
+    all++;
+    const name = clean(item.location, 160);
+    places.set(name, [...(places.get(name) ?? []), entry]);
+  }
+  const [first, second] = [...places].sort((a, b) => b[1].length - a[1].length);
+  if (!first || first[1].length < 3 || first[1].length < 2 * (second?.[1].length ?? 0))
+    return undefined;
+  claims.terms(["work", "workplac", "offic"]);
+  return result(
+    "fact",
+    `The work in your calendar is most often at ${first[0]}: ${first[1].length} of ${all} events with a place.`,
+    first[1],
+    "Where most of your work events are",
+  );
+}
+
 export const where: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   if (
@@ -876,6 +928,7 @@ export const where: Answerer = (context) => {
   )
     return undefined;
   const { past, period } = reading;
+  if (WORKPLACE.test(reading.full)) return workplace(context);
   const terms = subjectOf(context, stemmed("place venue location live take meet held stay eat"));
   const staying = reading.terms.includes("stay");
   claims.terms([...terms, ...stemmed("place venue location take meet held stay eat")]);

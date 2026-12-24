@@ -95,6 +95,10 @@ export function having(
     });
 }
 
+/** "Do I still need to book flights?" asks whether it is left to do, not whether it is done. */
+export const STILL_TO_DO =
+  /^(?:do|does) .+? still (?:need|have) to\b|^(?:is|are) .+ still to do\b/u;
+
 /** "Open" and "day" when the question has them side by side as some title has them. */
 export function nameWords(corpus: Corpus, { tokens, termOf }: Reading): ReadonlySet<string> {
   return new Set(

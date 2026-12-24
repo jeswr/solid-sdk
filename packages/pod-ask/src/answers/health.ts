@@ -814,7 +814,9 @@ export const readings: Answerer = (context) => {
     if (
       terms.length ||
       reading.period ||
-      !/\b(?:readings?|measurements?|vitals|health stats)\b|^how is my health\W*$/u.test(full)
+      !/\b(?:readings?(?! list)|measurements?|vitals|health stats)\b|^how is my health\W*$/u.test(
+        full,
+      )
     )
       return undefined;
     claims.says(/\b(?:latest|last|recent|current|health|readings?|measurements?|vitals|stats)\b/gu);

@@ -262,18 +262,25 @@ export const regulars: Answerer = (context) => {
   const { full, period } = reading;
   if (
     period ||
-    !/^(?:what|which) .*\b(?:do i (?:have|pay(?: for)?)|am i paying(?: for)?|have i got)\b|^(?:what are|list|show me) (?:all )?my \w+\W*$/u.test(
+    !/^(?:what|which) .*\b(?:do i (?:have|pay(?: for)?)|am i paying(?: for)?|have i got)\b|^(?:what are|list|show me) (?:all )?my (?:monthly |regular )?\w+\W*$/u.test(
       full,
     ) ||
     /\b(?:budget\w*|how much|most|biggest|last|total|average)\b/u.test(full)
   )
     return undefined;
-  const terms = reading.subject.filter((term) => !["pay", "money"].includes(term));
+  const often = /\bmy (?:monthly|regular) /u.test(full);
+  const terms = reading.subject.filter(
+    (term) => !["pay", "money", ...(often ? ["monthly", "regular"] : [])].includes(term),
+  );
   if (!terms.length) return undefined;
   const { matches, category } = pick(context, terms, outgoing(context));
   if (!category || !matches.length) return undefined;
-  const names = grouped(matches);
-  if (names.length > 12) return undefined;
+  // What was paid in one month only is not known to be monthly.
+  const names = grouped(matches).filter(
+    ([, paid]) => !often || new Set(paid.map((entry) => dayOf(entry).slice(0, 7))).size > 1,
+  );
+  if (!names.length || names.length > 12) return undefined;
+  claims.says(/\bmy (?:monthly|regular)\b/gu);
   claims.says(/\b(?:pay(?:ing)?|have|got|list|show)\b/gu);
   claims.terms(terms);
   const { today } = corpus.calendar;

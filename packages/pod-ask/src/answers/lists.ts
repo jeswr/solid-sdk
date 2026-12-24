@@ -30,10 +30,11 @@ import {
   nameWords,
   occurrence,
   overlaps,
+  STILL_TO_DO,
   typed,
 } from "./common.js";
 import { detailOf } from "./facts.js";
-import { excerptOf } from "./passage.js";
+import { excerptOf, wrote } from "./passage.js";
 
 const TASK_TALK =
   /\btasks?\b|\btodos?\b|\bnot (?:i |we |yet )*done\b|\boverdue\b|\bchores?\b|\bneeds? doing\b|\b(?:need|have|want|got|supposed|left|still) to (?:do|finish)\b|\bwhat should i do\b|\bwhat (?:else )?do (?:i|we) (?:still )?(?:need|have) to (?:buy|pay|get|order|book|send|sort|call)\b|\b(?:is|are|what is) (?:left|due|outstanding)\b|\bdue\b|\bdeadlines?\b|\bworking on\b|\b(?:finish|finished|completed?|get done|got done)\b/u;
@@ -135,6 +136,19 @@ export const tasks: Answerer = ({ corpus, reading, claims }) => {
   const kind = level ? `${level}-priority ` : "";
   const understood = `${capital(state)} ${kind}tasks${whose}${topic}${overdue ? ", due before now" : ""}${notLate ? ", not overdue" : ""}${undated ? ", with no date" : ""}${!overdue && period ? `, ${done ? "" : "due "}${period.label}` : ""}`;
   if (!found.length) {
+    // "Has Bob finished the labels?": what he wrote about them says more than having no task.
+    const [told] =
+      forThem && !notTheirs && done && subject.length && /^(?:has|have|did|is|are)\b/u.test(full)
+        ? corpus.entries
+            .filter(
+              ({ item }) =>
+                (item.kind === "chat" || item.kind === "email") &&
+                names.has(corpus.person(item.from ?? "")?.tokens.join(" ") ?? "") &&
+                subject.every((term) => stems(item.text ?? "").includes(term)),
+            )
+            .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0))
+        : [];
+    if (told) return result("excerpt", wrote(told, subject, corpus), [told], understood);
     if (!related.length && subject.length) return undefined;
     return result(
       "not-found",
@@ -188,7 +202,7 @@ const AUXILIARY = new Set(
 export const done: Answerer = ({ corpus, reading, claims }) => {
   const { full, mentions } = reading;
   if (
-    !/^(?:have|has|did|do i still|is|are|am i|was|were)\b/u.test(full) ||
+    !/^(?:have|has|did|do (?:i|we) still|is|are|am i|was|were)\b/u.test(full) ||
     /\bhow\b|\bfree\b|\bbusy\b/u.test(full)
   )
     return undefined;
@@ -255,9 +269,10 @@ export const done: Answerer = ({ corpus, reading, claims }) => {
         ({ entry }) =>
           entry.item.done && entry.item.title.toLowerCase() === item.title.toLowerCase(),
       )?.entry;
+  const left = STILL_TO_DO.test(full);
   const text = item.done
-    ? `Yes, ${name} is done${date ? `. ${person ? "It was finished" : "You finished it"} ${onDay(date.day, today)}` : ""}.`
-    : `Not yet. ${name} is still open${first.entry.due ? ` and is ${dueOf(first.entry, corpus)}` : ""}${person ? `. It is for ${person}` : ""}.${before?.date ? ` An earlier one of the same name was finished ${onDay(before.date.day, today)}.` : ""}`;
+    ? `${left ? "No" : "Yes"}, ${name} is done${date ? `. ${person ? "It was finished" : "You finished it"} ${onDay(date.day, today)}` : ""}.`
+    : `${left ? "Yes" : "Not yet"}. ${name} is still open${first.entry.due ? ` and is ${dueOf(first.entry, corpus)}` : ""}${person ? `. It is for ${person}` : ""}.${before?.date ? ` An earlier one of the same name was finished ${onDay(before.date.day, today)}.` : ""}`;
   return result(
     "fact",
     text,
