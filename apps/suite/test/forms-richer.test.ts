@@ -294,6 +294,13 @@ describe("quizzes", () => {
     };
     expect(score(model, { q_1: true, q_2: "flour" })).toMatchObject({ got: 6, of: 6 });
     expect(score(model, { q_1: false })).toMatchObject({ got: 0, of: 1 });
+    // What was answered was asked, even if the section now waits for another answer.
+    const [cooks] = model.groups as [FormModel["groups"][number]];
+    const later: FormModel = {
+      ...model,
+      groups: [{ ...cooks, when: { question: first(base).path, answers: ["false"] } }],
+    };
+    expect(score(later, { q_1: true, q_2: "flour" })).toMatchObject({ got: 6, of: 6 });
     const all = scores(model, [answered({ q_1: false }), answered({ q_1: true, q_2: "flour" })]);
     expect(all).toMatchObject({ of: 6, low: 0, high: 6 });
     expect([...(all?.right ?? [])]).toEqual([
@@ -431,7 +438,9 @@ describe("quizzes", () => {
     await expect(store.save(unread, turned)).rejects.toThrow();
     // Refused for good: the form is still there, and what can't be read is never written over.
     status = 403;
-    expect((await store.read(made.url)).model.label).toBe("Tea");
+    const hidden = await store.read(made.url);
+    expect(hidden.model).toMatchObject({ label: "Tea", quiz: { shown: false, unread: true } });
+    expect(unfinished(hidden.model)).toEqual([]);
     // Something is there, and then it isn't.
     status = 412;
     const seen = vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
@@ -442,6 +451,42 @@ describe("quizzes", () => {
     });
     await expect(store.save(unread, turned)).rejects.toThrow(FormChangedError);
     seen.mockRestore();
+  });
+  it("keep what questions are worth while the right answers can't be read", async () => {
+    const { store, pod } = await setup();
+    const made = await store.create({
+      ...form(["text", "Who?", { right: ["Ada"], marks: 5 }]),
+      quiz: { shown: false },
+    });
+    const real = pod.fetch;
+    const refuse = () =>
+      vi
+        .spyOn(pod, "fetch")
+        .mockImplementation(async (input, init) =>
+          String(input).includes("/marks/")
+            ? new Response(null, { status: 403 })
+            : real(input, init),
+        );
+    let refused = refuse();
+    const unread = await store.read(made.url);
+    const renamed = await store.save(unread, { ...unread.model, label: "People" });
+    expect(renamed.model.quiz?.unread).toBe(true);
+    refused.mockRestore();
+    const back = await store.read(made.url);
+    expect(back.model).toMatchObject({ label: "People", quiz: { shown: false } });
+    expect(back.model.quiz).not.toHaveProperty("unread");
+    expect(first(back.model)).toMatchObject({ marks: 5, right: ["Ada"] });
+    // Turned off and on again, the quiz starts afresh, even if the old answers can't be deleted.
+    refused = refuse();
+    const { quiz: _quiz, ...off } = renamed.model;
+    expect((await store.save(back.model.quiz ? renamed : back, off)).model.quiz).toBeUndefined();
+    refused.mockRestore();
+    const again = { ...off, quiz: { shown: false } };
+    const fresh = await store.save(
+      { ...(await store.read(made.url)), model: renamed.model },
+      replaceQuestion(again, withRight(first(again), ["Grace"])),
+    );
+    expect(rightAnswers(first(fresh.model))).toEqual(["Grace"]);
   });
   it("only take marks and right answers that make sense", () => {
     const field = first(form(["text", "Who?", { right: [" Ada ", ""], marks: 2.6 }]));

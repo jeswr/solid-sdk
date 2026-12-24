@@ -60,7 +60,11 @@ export interface FormModel extends Omit<ShapeForm, "fields" | "groups"> {
    * Answers are marked. `shown`: people see their marks once they have answered, for which the
    * right answers have to travel with the form.
    */
-  quiz?: { shown: boolean };
+  quiz?: {
+    shown: boolean;
+    /** The right answers are kept somewhere that couldn't be read just now. Never stored. */
+    unread?: boolean;
+  };
 }
 
 /** The choice stored when someone writes their own; their words are the answer to `otherField`. */
@@ -618,7 +622,7 @@ export function storable(form: FormModel): FormModel {
         maxInclusive: high,
         minLength,
         rows,
-        marks: _marks,
+        marks,
         right,
         ...kept
       } = field;
@@ -653,7 +657,11 @@ export function storable(form: FormModel): FormModel {
         ...(lines
           ? { rows: lines.length ? lines : [{ id: rows?.[0]?.id ?? newRowId(), label: "Row 1" }] }
           : {}),
-        ...(quiz && rightAnswers(field).length ? { marks: worthOf(field) } : {}),
+        ...(quiz && rightAnswers(field).length
+          ? { marks: worthOf(field) }
+          : quiz?.unread && marks !== undefined
+            ? { marks }
+            : {}),
         ...(rightOnes?.length ? { right: rightOnes } : {}),
         ...(number(low) ? { minInclusive: low } : {}),
         ...(number(high) ? { maxInclusive: high } : {}),
@@ -672,7 +680,7 @@ export function unfinished(form: FormModel): { key?: string; message: string }[]
   if (!form.fields.length) issues.push({ message: "Add a question." });
   if (hasClosed(form))
     issues.push({ message: "The last day for answers has passed. Change it below the questions." });
-  if (form.quiz && !form.fields.some(worthOf))
+  if (form.quiz && !form.quiz.unread && !form.fields.some(worthOf))
     issues.push({ message: "Mark the right answer to a question, or turn the quiz off." });
   for (const { iri, label, when } of form.groups)
     if (when && !conditionFor(form, iri))

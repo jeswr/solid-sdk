@@ -3,7 +3,12 @@
 // The editor itself: what pasted HTML becomes, and what copying gives back.
 import { Editor } from "@tiptap/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changeColumns, columnsHere, insertColumns } from "../src/apps/publish/lib/body/columns";
+import {
+  afterBlock,
+  changeColumns,
+  columnsHere,
+  insertColumns,
+} from "../src/apps/publish/lib/body/columns";
 import { insertPictures } from "../src/apps/publish/lib/body/insert";
 import { openBody } from "../src/apps/publish/lib/body/parse";
 import { bodyExtensions } from "../src/apps/publish/lib/body/schema";
@@ -104,6 +109,24 @@ describe("the editor", () => {
     insertColumns(editor);
     editor.commands.insertContent("b");
     expect(markdown()).toMatch(/^!\[A gate\][^\n]*\n\n<div class="columns">[\s\S]*b[\s\S]*After$/);
+  });
+  it("puts a dropped picture after the words it was dropped on, in the same column", () => {
+    const page = `Before\n\n<div class="columns">\n<div>\n\nLeft\n\n- One\n\n</div>\n<div>\n\nRight\n\n</div>\n</div>\n\nAfter`;
+    edit({ type: "doc", content: openBody(page).content });
+    const { doc } = editor.state;
+    const drop = (words: string) => {
+      let at = 0;
+      doc.descendants((node, pos) => {
+        if (node.isText && node.text === words) at = pos + 1;
+      });
+      const { parent, nodeBefore } = doc.resolve(afterBlock(doc.resolve(at)));
+      return [parent.type.name, nodeBefore?.textContent];
+    };
+    expect(drop("Before")).toEqual(["doc", "Before"]);
+    expect(drop("Left")).toEqual(["column", "Left"]);
+    // Not into the list.
+    expect(drop("One")).toEqual(["column", "One"]);
+    expect(afterBlock(doc.resolve(0))).toBe(0);
   });
   // Backspace straight after Home once split the text beside columns into columns of its own.
   it("deletes from where the caret is, before the browser has reported that it moved", () => {

@@ -516,7 +516,11 @@ function Question({
           </div>
           {field.rows && <Rows rows={field.rows} change={(rows) => update({ ...field, rows })} />}
           {field.options && (
-            <Choices field={field} quiz={!!form.quiz && markable(field)} update={update} />
+            <Choices
+              field={field}
+              quiz={!!form.quiz && !form.quiz.unread && markable(field)}
+              update={update}
+            />
           )}
           {field.files && <Files field={field} update={update} />}
           {type === "scale" && <ScaleEnds field={field} update={update} />}
@@ -542,7 +546,7 @@ function Question({
               update={update}
             />
           )}
-          {form.quiz && <RightAnswer field={field} update={update} />}
+          {form.quiz && !form.quiz.unread && <RightAnswer field={field} update={update} />}
           {form.groups.length > 0 && (
             <div className="fm-field">
               <Label htmlFor={`${id}-section`}>Section</Label>
@@ -641,7 +645,7 @@ function Question({
           </p>
           {field.description && <span className="fm-muted">{field.description}</span>}
           <Sketch field={field} quiz={!!form.quiz} />
-          {form.quiz && markable(field) && (
+          {form.quiz && !form.quiz.unread && markable(field) && (
             <span className="fm-muted">
               {worth ? marksText(worth) : "Not marked: no right answer chosen"}
             </span>

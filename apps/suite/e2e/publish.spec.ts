@@ -264,6 +264,7 @@ test("writes with the toolbar, links, pasted Markdown and pasted pages", async (
   await text(page).click();
   await button(page, /^Text style/).click();
   await page.getByRole("menuitem", { name: "Heading", exact: true }).click();
+  await expect(text(page)).toBeFocused();
   await page.keyboard.type("Plans");
   await page.keyboard.press("Enter");
   await button(page, "Bulleted list").click();
@@ -580,7 +581,8 @@ test("puts words side by side, one under the other on a phone, and takes them ap
     await words("Building").boundingBox(),
     await words("Mending").boundingBox(),
   ];
-  if ((page.viewportSize()?.width ?? 0) >= 1000) {
+  // A tablet has the room as well.
+  if ((page.viewportSize()?.width ?? 0) >= 700) {
     const [left, right] = await places();
     expect(Math.abs((left?.y ?? 0) - (right?.y ?? 99))).toBeLessThan(2);
     expect(right?.x).toBeGreaterThan(left?.x ?? 0);

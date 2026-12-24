@@ -104,16 +104,19 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
   const [question, setQuestion] = useState<Question>();
   const [find, setFind] = useState("");
   const root = repository.publicUrl(site);
-  const status = siteStatus(site, pages);
+  // Until readers can't open a page any more, it stays where it was.
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, StoredPage>>(new Map());
+  const status = leaving.size ? "public" : siteStatus(site, pages);
   const demo = session.mode === "demo";
   const content = useMemo(() => previewPages(pages), [pages]);
   const shown = pages.filter((page) =>
     working(page).title.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()),
   );
-  const drafts = shown
+  const listed = shown.map((page) => leaving.get(page.url) ?? page);
+  const drafts = listed
     .filter((page) => page.data.status === "draft")
     .sort((a, b) => Number(changed(b)) - Number(changed(a)));
-  const live = shown.filter((page) => page.data.status === "published");
+  const live = listed.filter((page) => page.data.status === "published");
   const posts = live
     .filter((page) => page.data.kind === "post")
     .sort((a, b) => Number(b.data.published) - Number(a.data.published));
@@ -131,7 +134,9 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
     void workspace.reorder(site.url, ordered);
   }
   async function unpublish(page: StoredPage) {
+    setLeaving((all) => new Map(all).set(page.url, page));
     await tellUnpublished(workspace.savePage(site.url, page.url, page.data, "unpublish"));
+    setLeaving((all) => new Map([...all].filter(([url]) => url !== page.url)));
   }
   async function remove(page: StoredPage) {
     if (await workspace.deletePage(site.url, page.url))
@@ -165,6 +170,11 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
           </PlaceLink>
           <p className="pub-muted">
             {meta}
+            {leaving.has(page.url) && (
+              <span className="pub-status" data-state="published">
+                Unpublishing…
+              </span>
+            )}
             {page.changes && (
               <span className="pub-status" data-state="changes">
                 Unpublished changes
@@ -198,7 +208,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  disabled={offline.disabled}
+                  disabled={offline.disabled || leaving.has(page.url)}
                   onSelect={() =>
                     setQuestion(questions.unpublish(title, () => void unpublish(page)))
                   }

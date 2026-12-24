@@ -151,16 +151,18 @@ export function QuizSettings({
       {quiz ? (
         <>
           <p className="fm-muted" role="status">
-            {total
-              ? `The questions are worth ${total} in all.`
-              : "Now open a question above and choose its right answer."}
+            {quiz.unread
+              ? "The right answers couldn't be read just now, so they can't be changed. Reload to try again. To choose them afresh, turn this off and on."
+              : total
+                ? `The questions are worth ${total} in all.`
+                : "Now open a question above and choose its right answer."}
           </p>
           <Label className="fm-switch" htmlFor={`${id}-shown`}>
             <Switch
               id={`${id}-shown`}
               aria-describedby={`${id}-help`}
               checked={quiz.shown}
-              onCheckedChange={(shown) => change({ ...form, quiz: { shown } })}
+              onCheckedChange={(shown) => change({ ...form, quiz: { ...quiz, shown } })}
             />
             Show people their marks once they have answered
           </Label>

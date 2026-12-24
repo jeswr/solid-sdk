@@ -246,6 +246,11 @@ export function AnswersView({
           </div>
         </div>
       )}
+      {form.quiz?.unread && (
+        <p className="fm-notice" role="status">
+          The right answers couldn't be read just now, so no marks are shown. Reload to try again.
+        </p>
+      )}
       {unreadable.length > 0 && (
         <div className="fm-notice">
           <p>
@@ -420,7 +425,7 @@ function Sender({ sender }: { sender: string | undefined }) {
 
 function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
   const marks = score(form, answer.values);
-  const shown = new Set(askedOf(form, answer.values).fields.map(({ key }) => key));
+  const shown = askedOf(form, answer.values);
   const named = new Set(
     form.fields.flatMap(({ files, key }) => (files ? [answer.values[key] ?? []].flat() : [])),
   );
@@ -481,8 +486,8 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
         <div>
           <dt>Files that the answer doesn't mention</dt>
           <dd className="fm-muted">
-            They arrived with it, but were taken out before it was sent. Deleting the answer deletes
-            them too.
+            The sender took them out before sending, or their question has changed since. Deleting
+            the answer deletes them too.
           </dd>
           {others.slice(0, MAX_FILES).map(([url, name]) => (
             <dd key={url}>

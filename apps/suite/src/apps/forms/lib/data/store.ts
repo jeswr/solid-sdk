@@ -220,7 +220,7 @@ export function createFormsStore(options: {
   /** Where a quiz keeps its right answers: the same name, in a folder that is never opened. */
   const keyUrl = (url: string) =>
     new URL(`marks/${url.slice(formsFolder.length)}`, formsFolder).href;
-  const readKey = async (url: string) => {
+  const readKey = async (url: string): Promise<StoredForm["key"] | "unread"> => {
     try {
       const { etag, dataset } = await storage.readRdf(keyUrl(url), {
         maxBytes: MAX_FORM_BYTES,
@@ -231,13 +231,15 @@ export function createFormsStore(options: {
       // Right answers that can't be read must not take the form away with them. They are never
       // written over: saving asks for a place where there is nothing yet.
       if (interrupted(error)) throw error;
-      return undefined;
+      return missing(error) ? undefined : "unread";
     }
   };
   const readForm = async (url: string) => {
     const result = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
     const model = formFrom(result.dataset, `${url}#form`);
-    const key = model.quiz && (await readKey(url));
+    const found = model.quiz && (await readKey(url));
+    if (model.quiz && found === "unread") model.quiz = { ...model.quiz, unread: true };
+    const key = found === "unread" ? undefined : found;
     const right =
       key &&
       readRightAnswers(
@@ -286,11 +288,14 @@ export function createFormsStore(options: {
   };
   /** Save a quiz's right answers beside the form, and take them away with the quiz. */
   const saveKey = async (
-    { url, key }: Pick<StoredForm, "url" | "key">,
+    { url, key, model: before }: Pick<StoredForm, "url" | "key"> & Partial<StoredForm>,
     model: FormModel,
     keepalive = false,
   ): Promise<boolean> => {
     const at = keyUrl(url);
+    if (model.quiz?.unread) return true;
+    // Turning the quiz off is how to start again when they can't be read.
+    if (before?.quiz?.unread) await discard(storage, at).catch(() => {});
     if (!model.quiz) {
       if (key) await discard(storage, at);
       return true;
@@ -312,7 +317,11 @@ export function createFormsStore(options: {
       if (!clash(error)) throw error;
       // Its own, from a save whose reply was lost or from before the quiz was turned off.
       const left = await readKey(url);
-      return !!left && (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive));
+      return (
+        !!left &&
+        left !== "unread" &&
+        (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive))
+      );
     }
   };
   const listAnswers = async (form: FormModel) => {

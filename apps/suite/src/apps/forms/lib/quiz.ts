@@ -53,8 +53,9 @@ export interface Score {
  */
 export function score(form: FormModel, values: FormValues): Score | undefined {
   if (!form.quiz) return undefined;
-  const questions = asked(askedOf(form, values))
-    .filter(worthOf)
+  const shown = askedOf(form, values);
+  const questions = asked(form)
+    .filter((field) => shown.has(field.key) && worthOf(field))
     .map((field) => mark(field, values));
   if (!questions.length) return undefined;
   const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);

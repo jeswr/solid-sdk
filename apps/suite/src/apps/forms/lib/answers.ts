@@ -57,14 +57,15 @@ export function formFor(form: FormModel, inputs: Inputs): FormModel {
   };
 }
 
-/** The form as somebody had to answer it, worked out from the answers they sent. */
-export const askedOf = (form: FormModel, values: FormValues): FormModel =>
-  formFor(
-    form,
-    Object.fromEntries(
-      Object.entries(values).map(([key, value]) => [key, [value].flat().map(String)]),
-    ),
-  );
+/**
+ * The keys of what somebody was asked, worked out from the answers they sent. What they answered
+ * they were asked, even if the form has changed since.
+ */
+export function askedOf(form: FormModel, values: FormValues): Set<string> {
+  const inputs = Object.entries(values).map(([key, value]) => [key, [value].flat().map(String)]);
+  const { fields } = formFor(form, Object.fromEntries(inputs));
+  return new Set([...fields.map(({ key }) => key), ...Object.keys(values)]);
+}
 
 const NUMBERS = /#(integer|decimal|double|float|long|int|short|byte|.*Integer|unsigned.*)$/;
 /** The value the form stores for one typed text, or the text itself when it is not one. */

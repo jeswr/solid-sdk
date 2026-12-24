@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Putting text side by side, and what can be done with it from the toolbar. */
-import { Fragment, type Node } from "@tiptap/pm/model";
+import { Fragment, type Node, type ResolvedPos } from "@tiptap/pm/model";
 import { type EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { MAX_SIDE_BY_SIDE } from "./schema";
@@ -20,6 +20,11 @@ function finish(editor: Editor, tr: Transaction, caret: number) {
   tr.setSelection(TextSelection.near(tr.doc.resolve(caret))).scrollIntoView();
   editor.view.dispatch(tr);
   editor.view.focus();
+}
+/** After the block at a place, which inside columns is a block of that column. */
+export function afterBlock(place: ResolvedPos): number {
+  const depth = place.node(1)?.type.name === "columns" ? 3 : 1;
+  return place.depth >= depth ? place.after(depth) : place.pos;
 }
 /** Two empty columns after the block the caret is in, or in its place when it is empty. */
 export function insertColumns(editor: Editor) {

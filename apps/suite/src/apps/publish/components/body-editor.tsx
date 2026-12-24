@@ -16,7 +16,6 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Placeholder } from "@tiptap/extensions";
-import type { ResolvedPos } from "@tiptap/pm/model";
 import {
   type ChainedCommands,
   type Editor,
@@ -60,7 +59,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
+import { afterBlock, changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
 import { insertPictures as insertInto } from "../lib/body/insert";
 import { typedLink } from "../lib/body/links";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
@@ -329,11 +328,6 @@ export function BodyEditor({
       </div>
     </Tools>
   );
-}
-/** After the block at a place, which inside columns is a block of that column. */
-function afterBlock(place: ResolvedPos): number {
-  const depth = place.node(1)?.type.name === "columns" ? 3 : 1;
-  return place.depth >= depth ? place.after(depth) : place.pos;
 }
 const picturesIn = (data: DataTransfer | null) =>
   [...(data?.files ?? [])].filter((file) => file.type.startsWith("image/"));

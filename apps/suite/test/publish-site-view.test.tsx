@@ -148,3 +148,76 @@ it.each([
     host.remove();
   }
 });
+
+// It used to move to "Drafts: Only you can see these" while readers could still open it.
+it("keeps a page out of the drafts until readers can't open it", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const at = new Date();
+  const site: StoredSite = {
+    url: "https://pod.example/publish/site/site.ttl",
+    etag: '"1"',
+    data: {
+      name: "Site",
+      description: "",
+      author: "Writer",
+      theme: "paper",
+      inLanguage: "en",
+      created: at,
+      modified: at,
+      publicUrl: "https://pod.example/public/sites/site/",
+    },
+  };
+  const page: StoredPage = {
+    url: "https://pod.example/publish/site/pages/a.ttl",
+    etag: '"1"',
+    data: {
+      title: "A",
+      slug: "a",
+      kind: "post",
+      position: 0,
+      status: "published",
+      published: at,
+      body: "",
+      summary: "",
+      modified: at,
+    },
+  };
+  const draft: StoredPage = { ...page, data: { ...page.data, status: "draft" } };
+  let finish = (_worked: boolean) => {};
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const draw = (one: StoredPage) =>
+    act(async () => root.render(<SiteView site={site} pages={[one]} />));
+  seam.savePage.mockImplementation(() => {
+    void draw(draft);
+    return new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const item = async (name: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem], button")].find(
+      (one) => one.textContent === name,
+    );
+    await act(async () => found?.click());
+  };
+  try {
+    await draw(page);
+    const more = host.querySelector<HTMLButtonElement>('button[aria-label="More for A"]');
+    await act(async () => {
+      more?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await item("Unpublish");
+    await item("Unpublish");
+    expect(seam.savePage).toHaveBeenCalled();
+    await draw(draft);
+    expect(host.textContent).toContain("Unpublishing…");
+    expect(host.textContent).not.toContain("Only you can see");
+    await act(async () => finish(true));
+    expect(host.textContent).not.toContain("Unpublishing…");
+    expect(host.textContent).toContain("Only you can see these");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

@@ -19,7 +19,7 @@ import { ShareDialog } from "../src/apps/forms/components/share-dialog";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
 import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
-import { asked, type FormModel } from "../src/apps/forms/lib/questions";
+import { asked, type FormModel, literal } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
@@ -544,4 +544,86 @@ it("takes no more thanks than people will be shown", async () => {
   show(session);
   const thanks = (await screen.findByLabelText(/^Thank-you message/)) as HTMLTextAreaElement;
   expect(thanks.maxLength).toBe(2000);
+});
+
+/** An answer that came with more than most people send. */
+async function withFiles() {
+  const all = await setup();
+  const base = buildForm("https://x.example/quiz.ttl#form", { label: "Sky" }, [
+    ["choice", "Team?", { options: [literal("Red"), literal("Blue")] }],
+    ["text", "Which planet?", { right: ["Mars"], marks: 5, group: "https://x.example/quiz.ttl#b" }],
+    ["file", "Your drawings", { maxCount: 20 }],
+  ]);
+  const [team, , drawings] = base.fields;
+  const form = await all.store.create({
+    ...base,
+    quiz: { shown: false },
+    groups: [
+      {
+        iri: "https://x.example/quiz.ttl#b",
+        label: "Blue",
+        order: 1,
+        when: { question: team?.path as string, answers: ["Blue"] },
+      } as FormModel["groups"][number],
+    ],
+  });
+  await all.access.open(form.model.shape, { kind: "anyone" });
+  const folder = answersFolder(form.model.shape);
+  const names = new Map<string, string>();
+  for (let i = 0; i < 13; i++) {
+    const url = `${folder}a-file-${crypto.randomUUID()}`;
+    names.set(url, `drawing ${i}.png`);
+    await all.pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: "x",
+    });
+  }
+  const [taken, ...kept] = names.keys();
+  const { body } = await storeModule.writeAnswer(
+    form.model,
+    `${folder}a.ttl#it`,
+    { [team?.key as string]: "Red", [drawings?.key as string]: kept } as never,
+    undefined,
+    names,
+  );
+  await all.pod.fetch(`${folder}a.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body,
+  });
+  at.query = `form=${encodeURIComponent(formParam(form.url, all.store.formsFolder))}&view=answers&show=each`;
+  return { ...all, form, taken: taken as string };
+}
+
+it("lists files an answer doesn't mention, shows only some pictures, and says what wasn't asked", async () => {
+  const { session, requests, taken } = await withFiles();
+  requests.length = 0;
+  show(session);
+  const others = (await screen.findByText("Files that the answer doesn't mention")).parentElement;
+  expect(within(others as HTMLElement).getAllByRole("button")).toHaveLength(1);
+  expect(others?.textContent).toContain("drawing 0.png");
+  expect(others?.textContent).toContain("their question has changed since");
+  expect(screen.getAllByRole("button", { name: /^Download drawing/ })).toHaveLength(13);
+  const asks = () => requests.filter(({ url }) => url.includes("-file-")).map(({ url }) => url);
+  await waitFor(() => expect(new Set(asks()).size).toBe(10));
+  expect(asks()).not.toContain(taken);
+  expect(screen.getByText("Which planet?").parentElement?.textContent).toContain("Not asked");
+});
+
+it("says so when a quiz's right answers can't be read, and offers no marks to change", async () => {
+  const { session, pod, form, store } = await withFiles();
+  const real = pod.fetch;
+  vi.spyOn(pod, "fetch").mockImplementation(async (input, init) =>
+    String(input instanceof Request ? input.url : input).includes("/marks/")
+      ? new Response(null, { status: 403 })
+      : real(input, init),
+  );
+  const page = show(session);
+  await screen.findByText(/^The right answers couldn't be read just now, so no marks/);
+  page.unmount();
+  at.query = `form=${encodeURIComponent(formParam(form.url, store.formsFolder))}`;
+  show(session);
+  await screen.findByText(/^The right answers couldn't be read just now, so they can't be changed/);
+  expect(screen.queryByText("Not marked: no right answer chosen")).toBeNull();
 });
