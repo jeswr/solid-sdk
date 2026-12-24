@@ -5711,7 +5711,7 @@ export class AgentRuntime {
     const statement = await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
       this.trust.allowsKeyAt(kid, at),
     );
-    return statement?.description?.describes === statement?.issuer
+    return statement?.issuer && statement.description?.describes === statement.issuer
       ? (statement as unknown as ImplementationStatement | undefined)
       : undefined;
   }

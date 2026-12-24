@@ -9,8 +9,10 @@
  */
 import { expect, it } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
-import type { ActionIntent } from "../src/core/types.js";
-import { TrustStore } from "../src/mechanisms/trust.js";
+import { digestOf } from "../src/core/canonical.js";
+import type { ActionIntent, JsonObject } from "../src/core/types.js";
+import { TYP } from "../src/mechanisms/statements.js";
+import { TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
@@ -18,6 +20,8 @@ import { Cast, mandateOf } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore, type WireMessage } from "../src/store/state.js";
 import { carriageBytes } from "../src/wire/carriage.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { signCompact } from "../src/wire/jws-compact.js";
 
 const operation = { id: "urn:op:fictional-catalogue", version: "0.1" };
 const provider = { name: "provider", actor: "urn:agent:provider", party: "urn:party:provider" };
@@ -74,11 +78,17 @@ async function fixture() {
     saved.set(who.name, { store: new MemoryStateStore(), ledger: new MemoryLedger() });
   const open = async (
     who: Omit<Who, "party"> & { party?: Who["party"] },
-    over: { mandateOf?: Who; store?: MemoryStateStore; ledger?: MemoryLedger } = {},
+    over: {
+      mandateOf?: Who;
+      store?: MemoryStateStore;
+      ledger?: MemoryLedger;
+      trust?: (data: TrustStoreData) => TrustStoreData;
+    } = {},
   ) => {
     const p = cast.get(who.name);
     const own = required(saved.get(who.name));
-    const trust = await TrustStore.load(cast.trust.get(who.name));
+    const data = required(cast.trust.get(who.name));
+    const trust = await TrustStore.load(over.trust?.(data) ?? data);
     return AgentRuntime.create({
       identity: { actor: who.actor, party: who.party },
       actorKeys: [p.actorKey],
@@ -94,7 +104,7 @@ async function fixture() {
       now,
     });
   };
-  return { open, saved };
+  return { open, saved, cast };
 }
 
 it("keeps two principals apart in one process over one transport", async () => {
@@ -270,6 +280,75 @@ it("requires a valid local signature to adopt a paired legacy snapshot", async (
   });
   const adopted = await f.open(ash, { store: MemoryStateStore.from(state), ledger: legitimate });
   adopted.close();
+});
+
+it.each([
+  "a blocked key",
+  "a key outside its window",
+  "a description of another agent",
+  "no issuer or description",
+] as const)("takes no proof of its principal from an activation row with %s (sst-ans.186)", async (fault) => {
+  const f = await fixture();
+  (await f.open(ash)).close();
+  const saved = required(f.saved.get(ash.name));
+  const activation = required(
+    saved.ledger.entries().find(({ record }) => record.type === "implementation-statement"),
+  );
+  const key = f.cast.get(ash.name).actorKey;
+  const ledger = new MemoryLedger();
+  if (fault === "a blocked key" || fault === "a key outside its window")
+    ledger.append(activation.record, activation.at, activation.statement);
+  else {
+    const { issuer, description, ...rest } = decodeCompactPayload(
+      String(activation.record.jws),
+    ) as JsonObject;
+    const statement = {
+      ...rest,
+      ...(fault === "a description of another agent"
+        ? { issuer, description: { ...(description as JsonObject), describes: provider.actor } }
+        : {}),
+    } as JsonObject;
+    ledger.append(
+      {
+        ...activation.record,
+        digest: digestOf(statement),
+        jws: await signCompact(key, TYP.implementation, statement),
+      },
+      activation.at,
+      digestOf(statement),
+    );
+  }
+  const state = saved.store.load();
+  delete state.domain._principal;
+  state.ledgerAuditHead = ledger.head();
+  const trust = (data: TrustStoreData): TrustStoreData => {
+    if (fault === "a blocked key")
+      return { ...data, blockedKeys: [{ kid: key.kid, from: "2026-11-13T08:00:00.000Z" }] };
+    if (fault === "a key outside its window")
+      return {
+        ...data,
+        keys: [
+          ...data.keys.filter(({ kid }) => kid !== key.kid),
+          {
+            kid: key.kid,
+            alg: key.alg,
+            publicJwk: key.publicJwk,
+            role: "actor",
+            subject: ash.actor,
+            party: ash.party,
+            validUntil: "2026-11-13T08:30:00.000Z",
+          },
+        ],
+      };
+    return data;
+  };
+  await expect(
+    f.open(ash, {
+      store: MemoryStateStore.from(state),
+      ledger: MemoryLedger.from(ledger.entries(), { expectedHead: ledger.head() }),
+      trust,
+    }),
+  ).rejects.toThrow(/saved state has no proof of its principal/);
 });
 
 it("requires independent party proof when a paired legacy description names only the actor", async () => {
