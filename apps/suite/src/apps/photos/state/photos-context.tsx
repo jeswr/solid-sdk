@@ -18,7 +18,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
-import { sharedWith } from "../lib/data/access";
+import { sharedFromHere } from "../lib/data/access";
 import {
   changeMembers,
   createAlbum,
@@ -278,7 +278,7 @@ function usePhotosState(session: PodSession) {
         const shown = baseline.current.albums.find((album) => album.url === url);
         const kept = new Set(shown && transform(shown).members);
         const leaving = shown?.members.filter((member) => !kept.has(member)) ?? [];
-        const who = leaving.length ? await sharedWith(session, url) : [];
+        const who = leaving.length ? await sharedFromHere(session, url) : [];
         const closing = who.length
           ? access.prepare({ op: "close", target: url, refs: leaving, who })
           : undefined;
@@ -333,7 +333,7 @@ function usePhotosState(session: PodSession) {
         albums: s.albums.filter((value) => value.url !== album.url),
       });
       return run(patch, async () => {
-        const who = await sharedWith(session, album.url);
+        const who = await sharedFromHere(session, album.url);
         const closing = who.length
           ? access.prepare({ op: "close", target: album.url, refs: album.members, who })
           : undefined;

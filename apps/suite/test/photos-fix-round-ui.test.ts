@@ -11,7 +11,7 @@ import { act, click, h, mount } from "./drive-ui-dom";
 
 const state = vi.hoisted(() => ({ usePhotos: vi.fn(), PhotosProvider: vi.fn() }));
 const route = vi.hoisted(() => ({ pathname: "/photos", search: "", back: vi.fn(), go: vi.fn() }));
-const who = vi.hoisted(() => ({ sharedWith: vi.fn() }));
+const who = vi.hoisted(() => ({ sharedFromHere: vi.fn() }));
 const others = vi.hoisted(() => ({ readSharedPhotos: vi.fn() }));
 const messages = vi.hoisted(() => ({ toast: vi.fn(), error: vi.fn(), dismiss: vi.fn() }));
 const account = vi.hoisted(() => ({ session: {} as object }));
@@ -103,14 +103,14 @@ function use(more: Record<string, unknown> = {}) {
 beforeEach(() => {
   use();
   Object.assign(route, { pathname: "/photos", search: "" });
-  who.sharedWith.mockResolvedValue([]);
+  who.sharedFromHere.mockResolvedValue([]);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
 });
 afterEach(() => {
   returnTo("/photos");
   vi.useRealTimers();
   vi.restoreAllMocks();
-  for (const mock of [route.back, route.go, who.sharedWith, others.readSharedPhotos])
+  for (const mock of [route.back, route.go, who.sharedFromHere, others.readSharedPhotos])
     mock.mockReset();
   for (const mock of Object.values(messages)) mock.mockReset();
 });
@@ -374,7 +374,7 @@ it("deletes an album at once with Undo when nobody else can open it", async () =
   expect(restoreAlbum).toHaveBeenCalledWith(album);
 });
 it("asks before it deletes a shared album, and says who loses it", async () => {
-  who.sharedWith.mockResolvedValue([{ type: "webid", id: "https://bob.example/#me" }]);
+  who.sharedFromHere.mockResolvedValue([{ type: "webid", id: "https://bob.example/#me" }]);
   const { removeAlbum } = await deleteAlbum();
   await vi.waitFor(() =>
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
@@ -384,7 +384,7 @@ it("asks before it deletes a shared album, and says who loses it", async () => {
   expect(removeAlbum).not.toHaveBeenCalled();
 });
 it("deletes nothing when it can't tell who an album is shared with", async () => {
-  who.sharedWith.mockRejectedValue(new Error("Offline"));
+  who.sharedFromHere.mockRejectedValue(new Error("Offline"));
   const { removeAlbum } = await deleteAlbum();
   await vi.waitFor(() =>
     expect(messages.error).toHaveBeenCalledWith(expect.stringContaining("so it wasn't deleted")),

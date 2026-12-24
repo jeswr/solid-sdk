@@ -2,7 +2,7 @@
 // A pod that uses ACP. Photos used to take every file there as shared with nobody, so a shared
 // album opened without any of its photos, and nobody was told.
 import { afterEach, expect, it, vi } from "vitest";
-import { endAccess, sharedWith } from "../src/apps/photos/lib/data/access";
+import { endAccess, sharedFromHere, sharedWith } from "../src/apps/photos/lib/data/access";
 
 const POD = "https://photos-acp.example/alice/";
 const OWNER = `${POD}profile/card#me`;
@@ -17,17 +17,16 @@ const rules = (of: string, own: string, members: string) =>
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("reads and ends the access that someone has to a photo", async () => {
+function pod(own: string, anyoneReads = false) {
   const documents = new Map([
     [POD, ""],
     [`${POD}photos/`, ""],
     [`${POD}photos/items/`, ""],
     [FILE, ""],
     [`${POD}.acr`, rules(POD, all, `; acp:memberAccessControl ${all}`)],
-    [`${FILE}.acr`, rules(FILE, `${all}, ${control(BOB, "acl:Read")}`, "")],
+    [`${FILE}.acr`, rules(FILE, own, "")],
   ]);
-  // Nobody without an account can read the pod.
-  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", async () => new Response(null, { status: anyoneReads ? 200 : 401 }));
   let version = 0;
   const server: typeof fetch = async (input, init) => {
     const url = String(input);
@@ -44,8 +43,35 @@ it("reads and ends the access that someone has to a photo", async () => {
     return new Response(init?.method === "HEAD" ? null : body, { headers });
   };
   const session = { fetch: server, webId: OWNER, storageUrl: POD, mode: "pod" } as never;
+  return { session, documents };
+}
+
+it("reads and ends the access that someone has to a photo", async () => {
+  const { session, documents } = pod(`${all}, ${control(BOB, "acl:Read")}`);
   expect(await sharedWith(session, FILE)).toEqual([{ type: "webid", id: BOB }]);
   await endAccess(session, FILE, [{ type: "webid", id: BOB }]);
   expect(await sharedWith(session, FILE)).toEqual([]);
   expect(documents.get(`${FILE}.acr`)).toContain(OWNER);
+});
+
+it.each([
+  ["anyone can read the storage", all, true],
+  [
+    "a rule depends on the app",
+    `${all}, [ acp:apply [ acp:allow acl:Read; acp:anyOf [ acp:agent <${BOB}>; acp:client <https://app.example/id> ] ] ]`,
+    false,
+  ],
+])("lets albums change where %s, without calling them unshared", async (_, own, anyoneReads) => {
+  const { session } = pod(own, anyoneReads);
+  await expect(sharedWith(session, FILE)).rejects.toThrow();
+  expect(await sharedFromHere(session, FILE)).toEqual([]);
+});
+
+it("doesn't change an album while its rules can't be read", async () => {
+  const { session } = pod(all);
+  const offline = {
+    ...(session as object),
+    fetch: async () => new Response(null, { status: 503 }),
+  };
+  await expect(sharedFromHere(offline as never, FILE)).rejects.toThrow();
 });

@@ -36,7 +36,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
-import { sharedWith } from "../lib/data/access";
+import { sharedFromHere } from "../lib/data/access";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
 import { collectionPhotos, countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
@@ -373,7 +373,7 @@ function AlbumPage({ album, from }: { album: StoredAlbum; from: string }) {
   }
   async function askOrDelete() {
     try {
-      const text = sharedText(await sharedWith(state.session, album.url));
+      const text = sharedText(await sharedFromHere(state.session, album.url));
       setLosing(text);
       if (text) setDialog("delete");
       else await remove(true);

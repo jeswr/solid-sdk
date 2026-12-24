@@ -133,6 +133,28 @@ test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
   await expect(file).toBeVisible();
 });
 
+test("Slides brings a deleted presentation back from Trash", async ({ page }) => {
+  await page.goto("/slides");
+  await button(page, "Blank").click();
+  const name = page.getByLabel("Presentation name", { exact: true });
+  await name.fill("Seed list");
+  await name.press("Enter");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await reload(page, "/slides");
+  await button(page, "Options for Seed list").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  // It moves to Trash once it can no longer be undone.
+  await expect(page.getByText("Deleted “Seed list”")).toBeVisible();
+  await expect(page.getByText("Deleted “Seed list”")).toBeHidden({ timeout: 15_000 });
+  await settled(page);
+  await page.goto("/drive/trash");
+  await button(page, "Restore: Seed list").click();
+  await expect(page.getByText("Restored Seed list")).toBeVisible();
+  await reload(page, "/slides");
+  await button(page, "Seed list").click();
+  await expect(name).toHaveValue("Seed list");
+});
+
 test("Whiteboard keeps a board", async ({ page }) => {
   await page.goto("/whiteboard");
   await button(page, "New board").click();

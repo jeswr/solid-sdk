@@ -5,10 +5,12 @@ import { DOCS_SLUG } from "@jeswr/solid-docs/layout";
 export function importTransaction(session: { storageUrl: string; fetch: typeof fetch }) {
   const root = new URL(DOCS_SLUG, session.storageUrl).href;
   const created = new Map<string, { etag: string | null; body: BodyInit | null | undefined }>();
+  const gone = ({ status }: Response) => status === 404 || status === 410;
   /** Community Solid Server answers a PUT without an ETag: take it from what is stored, and only
-   * while that is byte for byte what this import sent. */
+   * while that is byte for byte what this import sent. Undefined when nothing is stored. */
   const readBack = async (url: string, body: BodyInit | null | undefined) => {
     const response = await session.fetch(url, { cache: "no-store", redirect: "error" });
+    if (gone(response)) return undefined;
     const etag = response.headers.get("etag");
     if (!response.ok || !etag || etag.startsWith("W/")) return null;
     const [stored, sent] = await Promise.all([
@@ -65,10 +67,13 @@ export function importTransaction(session: { storageUrl: string; fetch: typeof f
         if (url.endsWith("/")) {
           // Membership changes the container validator as children are removed.
           const current = await session.fetch(url, { method: "HEAD", redirect: "error" });
-          if (current.status === 404 || current.status === 410) continue;
+          if (gone(current)) continue;
           if (!current.ok) throw new Error("Couldn't inspect an incomplete import");
           etag = current.headers.get("etag");
-        } else if (!etag) etag = await readBack(url, made?.body);
+        } else if (!etag) {
+          etag = await readBack(url, made?.body);
+          if (etag === undefined) continue;
+        }
         // A changed snapshot/asset belongs to another writer. Never delete it.
         if (!etag || etag.startsWith("W/")) throw new Error("Missing import cleanup validator");
         const response = await session.fetch(url, {
@@ -76,7 +81,7 @@ export function importTransaction(session: { storageUrl: string; fetch: typeof f
           redirect: "error",
           headers: { "if-match": etag },
         });
-        if (!response.ok && response.status !== 404 && response.status !== 410)
+        if (!response.ok && !gone(response))
           throw new Error("Couldn't remove an incomplete import");
       }
     },

@@ -258,6 +258,24 @@ describe("Import rollback ownership", () => {
       }
     expect(http.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
   });
+  it("cleans up the rest when a file is gone already", async () => {
+    const http = vi.fn<typeof fetch>(async (input, init) =>
+      init?.method === "PUT"
+        ? new Response(null, { status: 201 })
+        : init?.method === "DELETE"
+          ? new Response(null, { status: 205 })
+          : String(input).endsWith("1.png")
+            ? new Response(null, { status: 404 })
+            : new Response("ours", { headers: { etag: '"ours"' } }),
+    );
+    const transaction = importTransaction({ storageUrl: root, fetch: http });
+    const put = { method: "PUT", headers: { "if-none-match": "*" }, body: "ours" };
+    for (const name of ["1.png", "2.png"])
+      await transaction.fetch(`${root}docs/import/${name}`, put);
+    await transaction.rollback();
+    const removed = http.mock.calls.filter(([, init]) => init?.method === "DELETE");
+    expect(removed.map(([url]) => url)).toEqual([`${root}docs/import/2.png`]);
+  });
   it("keeps an import going when the file can't be read back", async () => {
     const http = vi
       .fn<typeof fetch>()

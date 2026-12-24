@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type AgentRef, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { PodSession } from "@/lib/session/pod-session";
-import { wacView } from "@/lib/wac-view";
+import { refusalOf, wacView } from "@/lib/wac-view";
 
 /** Someone other than the owner who can open a file: a person, a group, or anyone at all. */
 export type Principal = Extract<AgentRef, { type: "webid" | "group" | "public" }>;
@@ -56,6 +56,20 @@ export async function sharedWith(session: AccessSession, url: string): Promise<P
     );
   } catch (error) {
     if (await outsideWac(session, url)) return [];
+    throw error;
+  }
+}
+/**
+ * The same for changes that follow an edit. Where the rules can never be managed from here, as on
+ * a storage that anyone can read, Photos has shared nothing: nobody loses access with the edit,
+ * and it must not be refused each time.
+ */
+export async function sharedFromHere(session: AccessSession, url: string): Promise<Principal[]> {
+  try {
+    return await sharedWith(session, url);
+  } catch (error) {
+    const refusal = refusalOf(error);
+    if (refusal === "open" || refusal === "unsupported") return [];
     throw error;
   }
 }
