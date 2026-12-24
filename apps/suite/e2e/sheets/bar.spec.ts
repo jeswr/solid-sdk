@@ -313,9 +313,14 @@ test("each shortcut does what the list says", async ({ page }) => {
 
   await select(page, "C1");
   await page.keyboard.press(`${mod}+Semicolon`);
-  await expect.poll(() => csv(page)).toMatch(/1234\.5,,\d\d\/\d\d\/\d{4}/);
+  const now = await page.evaluate(() => {
+    const today = new Date();
+    return Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86_400_000 + 25_569;
+  });
+  await expect.poll(() => cell(page, 0, 2)).toMatchObject({ v: now, n: { pattern: "dd/mm/yyyy" } });
   await page.keyboard.press(`${mod}+Shift+Semicolon`);
-  await expect.poll(() => csv(page)).toMatch(/1234\.5,,\d\d:\d\d\r/);
+  await expect.poll(() => cell(page, 0, 2)).toMatchObject({ n: { pattern: "hh:mm" } });
+  expect((await cell(page, 0, 2)).v).toBeLessThan(1);
   await chooseFrom(page, "Insert", "New sheet");
   const sheet = () => page.evaluate(() => window.__sheetsEngine?.activeSheet().name);
   await expect.poll(sheet).toBe("Sheet2");
