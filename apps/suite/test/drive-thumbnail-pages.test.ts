@@ -49,7 +49,9 @@ describe("which files get a page", () => {
   it("PDFs and Office files, on a card and up to a size", () => {
     for (const kind of ["pdf", "docx", "xlsx", "pptx"] as const) {
       expect(thumbnailKind(item(`Plan.${kind}`, 1))).toBe(kind);
-      expect(thumbnailLimit(item(`Plan.${kind}`, MB), "card")).toBeGreaterThan(MB);
+      // A big workbook takes long to lay out as a table.
+      const size = kind === "xlsx" ? MB / 8 : MB;
+      expect(thumbnailLimit(item(`Plan.${kind}`, size), "card")).toBeGreaterThan(size);
       expect(thumbnailLimit(item(`Plan.${kind}`, 5 * MB), "card")).toBeUndefined();
       // A row has no room for words.
       expect(thumbnailLimit(item(`Plan.${kind}`, MB), "row")).toBeUndefined();

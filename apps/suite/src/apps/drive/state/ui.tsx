@@ -102,7 +102,7 @@ export type DriveDialog =
   | { kind: "delete-source"; items: DriveItem[] }
   | {
       kind: "delete-forever" | "empty-trash";
-      entries: TrashEntry[];
+      entries: readonly TrashEntry[];
       onRemoved?: (urls: readonly string[]) => void;
     };
 
@@ -590,11 +590,14 @@ interface TransferProgress {
  * One message that counts as items are copied or moved, with a way to stop it. A single file is
  * usually done before anybody needs to be told, so its message waits.
  */
-function showTransfer(label: string, wait = 0): TransferProgress {
+function showTransfer(
+  label: string,
+  wait = 0,
+  { stoppable = true }: { stoppable?: boolean } = {},
+): TransferProgress {
   const stop = new AbortController();
   let id: string | number | undefined;
   let text = `${label}…`;
-  let stoppable = true;
   const show = () => {
     id = toast.loading(text, {
       ...(id === undefined ? {} : { id }),
@@ -628,6 +631,7 @@ function showTransfer(label: string, wait = 0): TransferProgress {
     end: () => {
       clearTimeout(timer);
       if (id !== undefined) toast.dismiss(id);
+      id = undefined;
     },
   };
 }
@@ -929,7 +933,7 @@ export function useDriveActions() {
     async (
       items: readonly DriveItem[],
       target: string,
-      { undoable, keepBoth }: { undoable: boolean; keepBoth: boolean },
+      { undoable, keepBoth, filed }: { undoable: boolean; keepBoth: boolean; filed: () => void },
     ) => {
       const transfer = showTransfer(
         items.length === 1 ? `Moving ${items[0]?.name}` : `Moving ${items.length} items`,
@@ -998,6 +1002,7 @@ export function useDriveActions() {
           show: toast.success,
         },
       );
+      if (canUndo) filed();
       return result;
     },
     [
@@ -1021,7 +1026,7 @@ export function useDriveActions() {
       if (!rules.canAddTo(target)) return void toast.error("Items can't be moved here from Drive");
       return leavingOf(client).run(
         items,
-        () => moveListed(items, target, { undoable, keepBoth }),
+        (filed) => moveListed(items, target, { undoable, keepBoth, filed }),
         (result) => result.done.map(({ from }) => from),
         { undoable },
       );
@@ -1144,6 +1149,8 @@ export function useDriveActions() {
           undefined,
           transfer.watch,
         );
+        // It may have the name of something that was just deleted.
+        leavingOf(client).back([url]);
         if (!quiet) {
           toast.success(`Created ${nameOf(url)}`);
           void noteSharedCopies([url]);
@@ -1207,6 +1214,7 @@ export function useDriveActions() {
               }
             : undefined,
         );
+        leavingOf(client).back([url]);
         if (queued) toast.success("Saved on this device. It will sync when you're back online.");
         else {
           invalidate(url);
@@ -1228,6 +1236,13 @@ export function useDriveActions() {
     async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
       leavingOf(client).back(entries.map((entry) => entry.original));
+      const transfer = showTransfer(
+        entries.length === 1
+          ? `Restoring ${entries[0]?.name}`
+          : `Restoring ${entries.length} items`,
+        QUIET_MS,
+        { stoppable: false },
+      );
       try {
         const result = await refreshAfter(
           client,
@@ -1271,6 +1286,8 @@ export function useDriveActions() {
       } catch (error) {
         reportFailure(error, "Couldn't restore", client, invalidate);
         return undefined;
+      } finally {
+        transfer.end();
       }
     },
     [client, driveRoot, invalidate, retargetDetails, followHistory, session],
@@ -1278,18 +1295,18 @@ export function useDriveActions() {
 
   /** Answers with the addresses that are gone. */
   const trashListed = useCallback(
-    async (items: readonly DriveItem[]): Promise<readonly string[]> => {
+    async (items: readonly DriveItem[], filed: () => void): Promise<readonly string[]> => {
       if (!driveRoot) return [];
       let gone: readonly string[] = [];
+      const transfer = showTransfer(
+        items.length === 1 ? `Deleting ${items[0]?.name}` : `Deleting ${items.length} items`,
+        QUIET_MS,
+      );
       try {
         items = await Promise.all(
           items.map(async (item) =>
             item.etag !== undefined ? item : { ...item, ...(await client.stat(item.url)) },
           ),
-        );
-        const transfer = showTransfer(
-          items.length === 1 ? `Deleting ${items[0]?.name}` : `Deleting ${items.length} items`,
-          QUIET_MS,
         );
         const result = await refreshAfter(
           client,
@@ -1311,7 +1328,8 @@ export function useDriveActions() {
           },
           undefined,
           transfer.watch,
-        ).finally(transfer.end);
+        );
+        transfer.end();
         gone = result.done.map((entry) => entry.original);
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
@@ -1357,8 +1375,11 @@ export function useDriveActions() {
               : undefined,
           },
         );
+        if (!result.warnings?.length) filed();
       } catch (error) {
         toast.error(errorMessage(error, "Couldn't delete"));
+      } finally {
+        transfer.end();
       }
       return gone;
     },
@@ -1371,7 +1392,7 @@ export function useDriveActions() {
       if (!rules.canDelete(items)) return void toast.error(rules.whyNotDelete(items));
       await leavingOf(client).run(
         items,
-        () => trashListed(items),
+        (filed) => trashListed(items, filed),
         (gone) => gone,
       );
     },

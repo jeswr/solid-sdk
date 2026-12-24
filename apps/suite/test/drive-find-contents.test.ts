@@ -71,6 +71,13 @@ describe("which files are looked in", () => {
   });
 });
 
+const drawing = "BT /F1 10 Tf (lantern in a PDF) Tj ET";
+const pdf = `1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+  2 0 obj << /Kids [3 0 R] >> endobj
+  3 0 obj << /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+  4 0 obj << /Length ${drawing.length} >> stream\n${drawing}\nendstream endobj
+  5 0 obj << /Type /Font /Subtype /Type1 >> endobj`;
+
 describe("searching inside files", () => {
   it("finds every word in any order, and shows the line", async () => {
     const { client, readLimited } = reader({
@@ -109,12 +116,6 @@ describe("searching inside files", () => {
         slide(n === 39 ? "lantern on slide 40" : "other"),
       ]),
     );
-    const drawing = "BT /F1 10 Tf (lantern in a PDF) Tj ET";
-    const pdf = `1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-      2 0 obj << /Kids [3 0 R] >> endobj
-      3 0 obj << /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
-      4 0 obj << /Length ${drawing.length} >> stream\n${drawing}\nendstream endobj
-      5 0 obj << /Type /Font /Subtype /Type1 >> endobj`;
     const { client } = reader({
       "a.docx": word as BlobPart,
       "b.pptx": zipSync({ "[Content_Types].xml": types, ...slides }) as BlobPart,
@@ -212,9 +213,55 @@ describe("searching inside files", () => {
     expect((await searchInside(client, many, ["lantern"], { signal: live() })).unsearched).toBe(0);
     readLimited.mockClear();
     const large = Array.from({ length: 8 }, (_, n) => file(`${n}.pdf`, { size: 9 * MB }));
+    readLimited.mockImplementation(async () => new Blob([pdf]));
     const { unsearched } = await searchInside(client, large, ["x"], { signal: live() });
     expect(readLimited).toHaveBeenCalledTimes(Math.floor(MAX_READ_BYTES / (9 * MB)));
     expect(unsearched).toBe(2);
+  });
+
+  // It said "No results" for a word in a scanned contract, as if the file didn't have it.
+  it("counts a file whose words it could not see, unless they were found", async () => {
+    const scan =
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Page >> endobj";
+    const { client } = reader({
+      "scan.pdf": scan,
+      "long.txt": `start ${"x ".repeat(TEXT_KEPT / 2)}lantern`,
+      "short.txt": "start",
+    });
+    const files = [file("scan.pdf"), file("long.txt"), file("short.txt")];
+    const count = async (word: string) =>
+      (await searchInside(client, files, [word], { signal: live() })).unsearched;
+    expect(await count("lantern")).toBe(2);
+    expect(await count("start")).toBe(1);
+  });
+
+  it("counts files of unknown size as large until they are read", async () => {
+    const body = "x".repeat(9 * MB);
+    const readLimited = vi.fn(async () => new Blob([body]));
+    const client = { readLimited } as unknown as DriveClient;
+    const files = Array.from({ length: 20 }, (_, n) => {
+      const { size, ...item } = file(`${n}.pdf`);
+      return item;
+    });
+    await searchInside(client, files, ["x"], { signal: live() });
+    expect(readLimited.mock.calls.length * 9 * MB).toBeLessThanOrEqual(MAX_READ_BYTES);
+  });
+
+  it("reads UTF-16 text by its mark, and a file without a version every time", async () => {
+    const utf16 = (little: boolean) => {
+      const view = new DataView(new ArrayBuffer(16));
+      for (const [n, letter] of [..."\ufefflantern"].entries())
+        view.setUint16(2 * n, letter.charCodeAt(0), little);
+      return view.buffer;
+    };
+    const { client, readLimited } = reader({ "le.txt": utf16(true), "be.txt": utf16(false) });
+    const plain = (name: string) => ({ url: `${ROOT}${name}`, name, kind: "file" as const });
+    const files = [plain("le.txt"), plain("be.txt")];
+    for (let n = 0; n < 2; n += 1)
+      expect(
+        (await searchInside(client, files, ["lantern"], { signal: live() })).hits,
+      ).toHaveLength(2);
+    expect(readLimited).toHaveBeenCalledTimes(4);
   });
 
   it("keeps the start of a long file, and forgets the oldest files", async () => {

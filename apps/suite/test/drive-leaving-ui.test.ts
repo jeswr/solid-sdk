@@ -7,10 +7,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DriveClient, DriveItem } from "../src/apps/drive/lib/client/client";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 
-const mocks = vi.hoisted(() => ({ undo: vi.fn(async () => ({ status: "done" })) }));
+const mocks = vi.hoisted(() => ({
+  undo: vi.fn(async () => ({ status: "done" })),
+  toast: Object.assign(vi.fn(), { loading: vi.fn(() => 1), dismiss: vi.fn() }),
+}));
+vi.mock("@jeswr/suite-ui", () => ({ toast: mocks.toast }));
 vi.mock("@/shell/undo/provider", () => ({ useOptionalUndo: () => mocks }));
 
-import { leavingOf, useStaying, useUndoOfLeaving } from "../src/apps/drive/state/leaving";
+import {
+  leavingOf,
+  noteFiled,
+  useStaying,
+  useUndoOfLeaving,
+} from "../src/apps/drive/state/leaving";
 
 const item = (name: string, etag = '"v1"'): DriveItem => ({
   url: `https://pod.example/drive/${name}`,
@@ -33,18 +42,38 @@ function List({ items }: { items: readonly DriveItem[] | undefined }) {
   );
 }
 const shown = () => document.querySelector("p")?.textContent;
+/** Nothing a test began may still be running in the next. */
+const finish: (() => Promise<void>)[] = [];
 /** Start a change to `items` that ends when the test says which are gone. */
-async function leave(items: readonly DriveItem[], options?: { undoable: boolean }) {
+async function leave(
+  items: readonly DriveItem[],
+  options?: { undoable?: boolean; noUndo?: boolean },
+) {
   const end = deferred<readonly DriveItem[]>();
+  let used = () => {};
   const done = leavingOf(client).run(
     items,
-    () => end.promise,
+    async (filed) => {
+      const gone = await end.promise;
+      if (gone.length > 0 && !options?.noUndo) {
+        used = noteFiled();
+        filed();
+      }
+      return gone;
+    },
     (gone) => gone.map(({ url }) => url),
     options,
   );
   await act(async () => {});
+  finish.push(async () => {
+    end.resolve([]);
+    await done.catch(() => {});
+    used();
+  });
   return {
     done,
+    /** Its Undo has been used. */
+    undone: () => used(),
     end: (gone: readonly DriveItem[]) => act(async () => void (end.resolve(gone), await done)),
     fail: () => act(async () => void (end.reject(new Error("no")), await done.catch(() => {}))),
   };
@@ -64,7 +93,10 @@ const press = (target: EventTarget, change: KeyboardEventInit = {}) => {
 beforeEach(() => {
   client = {} as DriveClient;
 });
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => {
+    for (const end of finish.splice(0)) await end();
+  });
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -144,6 +176,66 @@ it("Ctrl+Z during a deletion waits for it, and then takes back that one", async 
   expect(mocks.undo).toHaveBeenCalledOnce();
   // Afterwards the key is the shell's again.
   expect(press(document.body).defaultPrevented).toBe(false);
+});
+
+// It took back whatever had been done before the move instead.
+it("Ctrl+Z says so when the change it was meant for can't be undone", async () => {
+  await mount(h(List, { items: [A, B] }));
+  const change = await leave([A], { noUndo: true });
+  press(document.body);
+  await change.end([A]);
+  expect(mocks.undo).not.toHaveBeenCalled();
+  expect(mocks.toast).toHaveBeenCalledWith("This change can't be undone.");
+});
+
+it("Ctrl+Z means the newest thing: one done during a slow deletion goes first", async () => {
+  await mount(h(List, { items: [A, B] }));
+  const slow = await leave([A]);
+  const renamed = noteFiled();
+  expect(press(document.body).defaultPrevented).toBe(false);
+  renamed();
+  expect(press(document.body).defaultPrevented).toBe(true);
+  await slow.end([]);
+});
+
+it("after two deletions of which the later ends first, Ctrl+Z goes on to the one still running", async () => {
+  await mount(h(List, { items: [A, B] }));
+  const slow = await leave([A]);
+  const quick = await leave([B]);
+  await quick.end([B]);
+  expect(press(document.body).defaultPrevented).toBe(false);
+  quick.undone();
+  expect(press(document.body).defaultPrevented).toBe(true);
+  await slow.end([A]);
+  expect(mocks.undo).toHaveBeenCalledOnce();
+  slow.undone();
+});
+
+it("pressing Ctrl+Z twice during two deletions takes back both", async () => {
+  await mount(h(List, { items: [A, B] }));
+  const [one, two] = [await leave([A]), await leave([B])];
+  press(document.body);
+  press(document.body);
+  expect(press(document.body).defaultPrevented).toBe(true);
+  await one.end([A]);
+  expect(mocks.undo).toHaveBeenCalledTimes(1);
+  one.undone();
+  await two.end([B]);
+  expect(mocks.undo).toHaveBeenCalledTimes(2);
+});
+
+it("closing the page while a change runs asks first", async () => {
+  const closing = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(closing()).toBe(false);
+  const [one, two] = [await leave([A]), await leave([B], { undoable: false })];
+  await one.end([]);
+  expect(closing()).toBe(true);
+  await two.end([]);
+  expect(closing()).toBe(false);
 });
 
 it("Ctrl+Z takes back nothing when the deletion it was meant for failed", async () => {

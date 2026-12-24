@@ -5,7 +5,8 @@ import { extractOfficeParts, readXlsx } from "@/apps/sheets/lib/xlsx/read";
 
 export const OFFICE_LIMIT = 8 * 1024 * 1024;
 export type OfficeKind = "docx" | "xlsx" | "pptx";
-const maxText = 100_000;
+export const MAX_OFFICE_TEXT = 100_000;
+const maxText = MAX_OFFICE_TEXT;
 function xml(bytes: Uint8Array | undefined) {
   if (!bytes) throw new Error("Missing part");
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);

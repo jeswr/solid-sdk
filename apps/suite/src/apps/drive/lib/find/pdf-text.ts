@@ -11,8 +11,14 @@ const MAX_OBJECTS = 100_000;
 const MAX_PAGES = 500;
 /** Bytes unpacked, and read again, in all: a small file can't fill the memory or hold up the page. */
 const MAX_UNPACKED = 16 * 1024 * 1024;
-/** Entries in a font's tables. */
-const MAX_CODES = 0x20000;
+/** Entries in the tables of all fonts together. */
+const MAX_CODES = 0x100000;
+/** The highest code that a font's table may name: four bytes. */
+const LAST_CODE = 0xffffffff;
+/** Characters that one code can stand for. */
+const MAX_LETTERS = 32;
+/** Bytes that are read of one drawn string. */
+const MAX_STRING = 0x10000;
 /** Characters of a trailer that are read. */
 const MAX_TRAILER = 4096;
 /** Milliseconds for one file. The page can't answer meanwhile, so a file made to be slow is left. */
@@ -47,6 +53,13 @@ class OutOfTime extends Error {}
 class Clock {
   readonly #end = performance.now() + MAX_TIME;
   #steps = 0;
+  #codes = 0;
+  /** Counts an entry in a font's table; false once there are too many. */
+  code(): boolean {
+    this.step();
+    this.#codes += 1;
+    return this.#codes <= MAX_CODES;
+  }
   step(): void {
     this.#steps += 1;
     if (this.#steps % LOOK_EVERY === 0) this.look();
@@ -228,17 +241,22 @@ function toBinary(bytes: Uint8Array): string {
 }
 
 /** Bytes written as printable characters, five for every four. */
-function fromAscii85(packed: Uint8Array): Uint8Array {
-  const out: number[] = [];
+function fromAscii85(packed: Uint8Array, room: number, clock: Clock): Uint8Array {
+  const out = new Uint8Array(Math.min(packed.length * 4, Math.max(0, room)));
+  let length = 0;
   let group: number[] = [];
   const flush = (count: number) => {
     const value = group.reduce((sum, digit) => sum * 85 + digit, 0);
-    for (let n = 0; n < count; n += 1) out.push(Math.floor(value / 256 ** (3 - n)) & 0xff);
+    // What has no room left is dropped by the array itself.
+    for (let n = 0; n < count; n += 1) out[length + n] = Math.floor(value / 256 ** (3 - n)) & 0xff;
+    length += count;
     group = [];
   };
-  for (const byte of packed) {
-    if (byte === 0x7e) break;
-    if (byte === 0x7a && group.length === 0) out.push(0, 0, 0, 0);
+  for (const [at, byte] of packed.entries()) {
+    clock.at(at);
+    if (byte === 0x7e || length >= out.length) break;
+    // One character for four zeros, which the array holds already.
+    if (byte === 0x7a && group.length === 0) length += 4;
     if (byte < 0x21 || byte > 0x75) continue;
     group.push(byte - 0x21);
     if (group.length === 5) flush(4);
@@ -248,7 +266,7 @@ function fromAscii85(packed: Uint8Array): Uint8Array {
     while (group.length < 5) group.push(84);
     flush(count);
   }
-  return Uint8Array.from(out);
+  return out.subarray(0, length);
 }
 
 class PdfFile {
@@ -349,8 +367,10 @@ class PdfFile {
     let packed = this.#bytes.subarray(...stored.stream);
     for (const name of filters) {
       if (name === "FlateDecode" || name === "Fl") packed = this.#inflate(packed);
-      else if (name === "ASCII85Decode" || name === "A85") packed = fromAscii85(packed);
-      else return "";
+      else if (name === "ASCII85Decode" || name === "A85") {
+        packed = fromAscii85(packed, MAX_UNPACKED - this.#unpacked, this.clock);
+        this.#unpacked += packed.length;
+      } else return "";
     }
     this.#unpacked += packed.length;
     return toBinary(packed);
@@ -441,6 +461,7 @@ const utf16 = (raw: string): string => {
     out += String.fromCharCode((raw.charCodeAt(at) << 8) | raw.charCodeAt(at + 1));
   return out;
 };
+const letters = (to: Bytes) => utf16(to.raw.slice(0, 2 * MAX_LETTERS));
 const codeOf = (raw: string): number =>
   [...raw].reduce((code, character) => code * 256 + character.charCodeAt(0), 0);
 
@@ -449,7 +470,6 @@ function readToUnicode(source: string, clock: Clock): Map<number, string> {
   const map = new Map<number, string>();
   const reader = new Reader(source, clock);
   let operands: Value[] = [];
-  let left = MAX_CODES;
   for (let value = reader.next(); value !== undefined; value = reader.next()) {
     if (!(value instanceof Word)) {
       operands.push(value);
@@ -458,21 +478,21 @@ function readToUnicode(source: string, clock: Clock): Map<number, string> {
     if (value.word === "endbfchar")
       for (let n = 0; n + 1 < operands.length; n += 2) {
         const [from, to] = [operands[n], operands[n + 1]];
-        if (from instanceof Bytes && to instanceof Bytes) map.set(codeOf(from.raw), utf16(to.raw));
+        if (from instanceof Bytes && to instanceof Bytes && clock.code())
+          map.set(codeOf(from.raw), letters(to));
       }
     else if (value.word === "endbfrange")
       for (let n = 0; n + 2 < operands.length; n += 3) {
         const [low, high, to] = [operands[n], operands[n + 1], operands[n + 2]];
         if (!(low instanceof Bytes) || !(high instanceof Bytes)) continue;
         const start = codeOf(low.raw);
-        const last = Math.min(codeOf(high.raw), start + 0xffff, start + left);
-        left -= Math.max(0, last - start);
-        for (let code = start; code <= last; code += 1) {
+        const last = Math.min(codeOf(high.raw), start + 0xffff, LAST_CODE);
+        const text = to instanceof Bytes ? letters(to) : "";
+        for (let code = start; code <= last && clock.code(); code += 1) {
           if (Array.isArray(to)) {
             const entry = to[code - start];
-            if (entry instanceof Bytes) map.set(code, utf16(entry.raw));
+            if (entry instanceof Bytes) map.set(code, letters(entry));
           } else if (to instanceof Bytes) {
-            const text = utf16(to.raw);
             const end = text.charCodeAt(text.length - 1) + code - start;
             map.set(code, text.slice(0, -1) + String.fromCharCode(end));
           }
@@ -484,7 +504,7 @@ function readToUnicode(source: string, clock: Clock): Map<number, string> {
 }
 
 /** Glyph names that aren't a letter themselves, as far as words are made of them. */
-const GLYPHS: Record<string, string> = Object.fromEntries(
+const GLYPHS = new Map(
   (
     "space=  zero=0 one=1 two=2 three=3 four=4 five=5 six=6 seven=7 eight=8 nine=9 period=. comma=, " +
     "colon=: semicolon=; hyphen=- minus=− endash=– emdash=— slash=/ parenleft=( parenright=) " +
@@ -494,27 +514,31 @@ const GLYPHS: Record<string, string> = Object.fromEntries(
     "ffl=ffl germandbls=ß ae=æ AE=Æ oe=œ OE=Œ oslash=ø Oslash=Ø dotlessi=ı"
   )
     .split(/ (?=\w+=)/u)
-    .map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]),
+    .map(
+      (entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)] as const,
+    ),
 );
-const ACCENTS: Record<string, string> = {
-  acute: "\u0301",
-  grave: "\u0300",
-  circumflex: "\u0302",
-  dieresis: "\u0308",
-  tilde: "\u0303",
-  cedilla: "\u0327",
-  ring: "\u030a",
-  caron: "\u030c",
-};
+const ACCENTS = new Map(
+  Object.entries({
+    acute: "\u0301",
+    grave: "\u0300",
+    circumflex: "\u0302",
+    dieresis: "\u0308",
+    tilde: "\u0303",
+    cedilla: "\u0327",
+    ring: "\u030a",
+    caron: "\u030c",
+  }),
+);
 
 function glyph(name: string): string {
-  const known = GLYPHS[name];
+  const known = GLYPHS.get(name);
   if (known !== undefined) return known;
   if (/^[A-Za-z]$/.test(name)) return name;
   const code = /^(?:uni|u)([\dA-F]{4,5})$/.exec(name)?.[1];
   if (code) return String.fromCodePoint(Number.parseInt(code, 16));
   const accented = /^([A-Za-z])([a-z]+)$/.exec(name);
-  const accent = accented && ACCENTS[accented[2] as string];
+  const accent = accented && ACCENTS.get(accented[2] as string);
   return accent ? `${accented[1]}${accent}`.normalize("NFC") : "";
 }
 
@@ -526,17 +550,17 @@ function compositeWidths(file: PdfFile, font: Dict): Font["width"] {
   const widths = new Map<number, number>();
   const list = file.get(descendant?.get("W"));
   const entries = Array.isArray(list) ? list.map((entry) => file.get(entry)) : [];
-  let left = MAX_CODES;
   for (let n = 0; n + 1 < entries.length; ) {
     const from = Number(entries[n]);
     const next = entries[n + 1];
     if (Array.isArray(next)) {
-      for (const [index, width] of next.entries()) widths.set(from + index, Number(width));
+      for (const [index, width] of next.entries())
+        if (file.clock.code()) widths.set(from + index, Number(width));
       n += 2;
     } else {
-      const last = Math.min(Number(next), from + 0xffff, from + left);
-      left -= Math.max(0, last - from);
-      for (let code = from; code <= last; code += 1) widths.set(code, Number(entries[n + 2]));
+      const last = Math.min(Number(next), from + 0xffff, LAST_CODE);
+      const width = Number(entries[n + 2]);
+      for (let code = from; code <= last && file.clock.code(); code += 1) widths.set(code, width);
       n += 3;
     }
   }
@@ -557,6 +581,11 @@ function simpleWidths(file: PdfFile, font: Dict): Font["width"] {
     [...raw].reduce((sum, code) => sum + (widths[code.charCodeAt(0) - first] ?? 500), 0) / 1000;
 }
 
+const charactersOf = (encoding: string): readonly string[] =>
+  Array.from({ length: 256 }, (_, code) => new TextDecoder(encoding).decode(Uint8Array.of(code)));
+const WINDOWS = charactersOf("windows-1252");
+const MAC = charactersOf("macintosh");
+
 function readFont(file: PdfFile, font: Dict | undefined): Font {
   if (!font) return NO_FONT;
   const composite = nameOf(file.get(font.get("Subtype"))) === "Type0";
@@ -573,7 +602,7 @@ function readFont(file: PdfFile, font: Dict | undefined): Font {
     };
   const encoding = file.get(font.get("Encoding"));
   const base = nameOf(encoding) ?? nameOf(file.get(dictOf(encoding)?.get("BaseEncoding")));
-  const plain = new TextDecoder(base === "MacRomanEncoding" ? "macintosh" : "windows-1252");
+  const plain = base === "MacRomanEncoding" ? MAC : WINDOWS;
   const named = new Map<number, string>();
   let code = 0;
   const differences = file.get(dictOf(encoding)?.get("Differences"));
@@ -589,7 +618,7 @@ function readFont(file: PdfFile, font: Dict | undefined): Font {
       [...raw]
         .map((character) => {
           const value = character.charCodeAt(0);
-          return table.get(value) ?? named.get(value) ?? plain.decode(Uint8Array.of(value));
+          return table.get(value) ?? named.get(value) ?? (plain[value] as string);
         })
         .join(""),
     width: simpleWidths(file, font),
@@ -623,8 +652,9 @@ function drawnText(
   };
   const show = (value: Value | undefined) => {
     if (!(value instanceof Bytes)) return true;
-    drawn += font.width(value.raw) * size;
-    return add(font.decode(value.raw));
+    const raw = value.raw.slice(0, MAX_STRING);
+    drawn += font.width(raw) * size;
+    return add(font.decode(raw));
   };
   /** The next text starts `along` from where the last move went, on the same line or another. */
   const move = (along: number, sameLine: boolean) => {
@@ -728,8 +758,14 @@ function drawPages(file: PdfFile, add: (text: string) => boolean): void {
   }
 }
 
-/** At most `limit` characters of a PDF's text; empty when there is none that can be read. */
-export function pdfText(bytes: Uint8Array, limit: number): string {
+export interface FileWords {
+  readonly text: string;
+  /** Whether that is all the text there is; a scan or a locked file has none that can be read. */
+  readonly complete: boolean;
+}
+
+/** At most `limit` characters of a PDF's text. */
+export function pdfText(bytes: Uint8Array, limit: number): FileWords {
   const parts: string[] = [];
   let length = 0;
   const add = (text: string) => {
@@ -737,20 +773,21 @@ export function pdfText(bytes: Uint8Array, limit: number): string {
     length += text.length;
     return length < limit;
   };
+  let complete = true;
   try {
     drawPages(new PdfFile(bytes, new Clock()), add);
   } catch {
+    complete = false;
     // It took too long, or is damaged. What was read until then can still be found.
   }
-  return (
-    parts
-      .join("")
-      .slice(0, limit)
-      .replace(/[ \t\r]+/gu, " ")
-      .replace(/ ?\n[ \n]*/gu, "\n")
-      // A word divided at the end of a line is one word.
-      .replace(/(\p{L})[-\u00ad]\n(\p{Ll})/gu, "$1$2")
-      .toWellFormed()
-      .trim()
-  );
+  const text = parts
+    .join("")
+    .slice(0, limit)
+    .replace(/[ \t\r]+/gu, " ")
+    .replace(/ ?\n[ \n]*/gu, "\n")
+    // A word divided at the end of a line is one word.
+    .replace(/(\p{L})[-\u00ad]\n(\p{Ll})/gu, "$1$2")
+    .toWellFormed()
+    .trim();
+  return { text, complete: complete && length < limit && text !== "" };
 }

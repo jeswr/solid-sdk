@@ -65,7 +65,9 @@ export function useInsideSearch<T extends DriveItem>(
       onHits: (hits) => show({ hits, unsearched: 0 }, true),
     }).then(
       (found) => show(found, false),
-      () => undefined,
+      () => {
+        if (!signal.aborted) setInFiles({ ...NONE, query, client, unsearched: files.length });
+      },
     );
     return () => controller.abort();
   }, [client, files, query, words]);

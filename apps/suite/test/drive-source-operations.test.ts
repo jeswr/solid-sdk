@@ -74,6 +74,21 @@ it("work that already holds an item never waits, so two can't wait for each othe
   await part.done;
 });
 
+it("waiting for a copy ends when the person cancels, and not otherwise", async () => {
+  const copy = begin(["stop/a", "stop/b"], ["stop/b"]);
+  const stop = new AbortController();
+  const wait = (signal: AbortSignal) =>
+    sourceOperation(["stop/b"], async () => 1, none, { waits: true, signal });
+  const stopped = expect(wait(stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+  stop.abort();
+  await stopped;
+  await expect(wait(stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+  const other = wait(new AbortController().signal);
+  copy.finish();
+  await copy.done;
+  expect(await other).toBe(1);
+});
+
 it("new contents for a copy that is still being made are refused, not kept waiting", async () => {
   const copy = begin(["write/a", "write/b"], ["write/b"]);
   await expect(sourceOperation(["write/b"], async () => 1)).rejects.toMatchObject(refused);

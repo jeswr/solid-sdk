@@ -716,7 +716,9 @@ export function SearchView() {
         ]
       : []),
     ...(!looking && inside.unsearched > 0
-      ? ["Some files are too large to search inside, or hold no text that can be read."]
+      ? [
+          "Some files couldn't be searched, or not all of them: they are too large, scanned or locked.",
+        ]
       : []),
   ];
   return (
@@ -873,7 +875,7 @@ export function TrashView() {
   const [snapshot, setSnapshot] = useState<{
     client: DriveClient;
     root: string;
-    entries?: TrashEntry[];
+    entries?: readonly TrashEntry[];
     /** The storage's own TrashService lists (and keeps) some entries. */
     server?: boolean;
     /** The storage's trash could not be listed (or checked); Drive's own entries still show. */
@@ -945,7 +947,7 @@ export function TrashView() {
     );
     focusAfterRemoval(result?.done.map(({ entry }) => entry.url) ?? []);
   };
-  const confirmDelete = (targets: TrashEntry[], empty = false) =>
+  const confirmDelete = (targets: readonly TrashEntry[], empty = false) =>
     ui.openDialog({
       kind: empty ? "empty-trash" : "delete-forever",
       entries: targets,

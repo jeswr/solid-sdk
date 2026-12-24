@@ -373,7 +373,9 @@ function MoveDialog({
       return { valid: false, reason: "unsupported" };
     }
   };
-  const targetValidity = target ? validity(target) : undefined;
+  // A folder chosen for other words, and no longer in sight, isn't where to move to.
+  const inSight = !finding || finder.found.some((folder) => folder.url === target);
+  const targetValidity = target && inSight ? validity(target) : undefined;
   const canMove = targetValidity?.valid === true;
 
   const focusTarget = (url: string) => {
@@ -608,7 +610,7 @@ function MoveDialog({
             Move {items.length === 1 ? `"${items[0]?.name}"` : `${items.length} items`}
           </DialogTitle>
           <DialogDescription>
-            {target
+            {target && inSight
               ? `To ${target === driveRoot ? "My Drive" : nameOf(target)}`
               : "Choose a folder"}
           </DialogDescription>
@@ -803,7 +805,7 @@ function TrashConfirmDialog({
               const deleted =
                 dialog?.kind === "delete-source"
                   ? actions.removeSourcesForever(dialog.items)
-                  : actions.removeForever(entries as TrashEntry[]);
+                  : actions.removeForever(entries as readonly TrashEntry[]);
               void deleted.then((result) => {
                 removal.urls = result?.done.map((entry) => entry.url) ?? [];
                 settleRemovalFocus(removal);

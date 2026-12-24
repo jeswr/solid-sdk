@@ -3331,7 +3331,7 @@ export function createSolidDriveClient(options: {
           return copy(from, to, policy, held, scopeFor(this), opts);
         },
         scopes.get(this),
-        { made: [to], waits: true },
+        { made: [to], waits: true, signal: opts?.watch?.signal },
       );
     },
     move(from, to, ...args) {
@@ -3343,7 +3343,7 @@ export function createSolidDriveClient(options: {
           return move(from, to, args[0], args[1], held, scopeFor(this));
         },
         scopes.get(this),
-        { made: [to], waits: true },
+        { made: [to], waits: true, signal: args[1]?.watch?.signal },
       );
     },
     remove(url, opts) {

@@ -28,7 +28,8 @@ const LIMITS: Record<ThumbnailKind, number> = {
   csv: 256 * 1024,
   pdf: 4 * MB,
   docx: 2 * MB,
-  xlsx: 2 * MB,
+  // Read whole for a few cells, on the page's own thread.
+  xlsx: 256 * 1024,
   pptx: 4 * MB,
 };
 const isPage = (kind: string): kind is PageKind =>
@@ -199,7 +200,7 @@ export async function makeThumbnail(
     return lines ? { kind: "text", text: lines } : undefined;
   }
   if (isPage(kind)) {
-    const words = await wordsOf(kind, blob, 1200, { sheets: 1, rows: 12, slides: 2 });
+    const { text: words } = await wordsOf(kind, blob, 1200, { sheets: 1, rows: 12, slides: 2 });
     // A workbook's words are its sheet's name, then rows that start with their number.
     if (kind === "xlsx")
       return table(

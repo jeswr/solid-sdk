@@ -32,7 +32,8 @@ import { DriveDialogs } from "../src/apps/drive/components/dialogs";
 import { SearchView } from "../src/apps/drive/components/views";
 import { nameOf } from "../src/apps/drive/lib/client/client";
 import { DriveProvider, useDrive } from "../src/apps/drive/state/drive-context";
-import { DriveUiProvider, useDriveUi } from "../src/apps/drive/state/ui";
+import { leavingOf } from "../src/apps/drive/state/leaving";
+import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const STORAGE = "https://find.test/";
@@ -40,11 +41,13 @@ const ROOT = `${STORAGE}drive/`;
 let session: PodSession;
 let drive: ReturnType<typeof useDrive>;
 let ui: ReturnType<typeof useDriveUi>;
+let actions: ReturnType<typeof useDriveActions>;
 let reads: string[];
 let refuse: (url: string) => Promise<Response | undefined>;
 function Probe() {
   drive = useDrive();
   ui = useDriveUi();
+  actions = useDriveActions();
   return null;
 }
 const tree = (view: ReturnType<typeof h> | null = null) =>
@@ -175,7 +178,7 @@ describe("search", () => {
     });
     expect(document.body.textContent).toContain("Try other words, or fewer of them");
     await settled();
-    expect(said()).toContain("Some files are too large to search inside");
+    expect(said()).toContain("Some files couldn't be searched, or not all of them");
     expect(document.querySelector(".drv-footnote a")?.getAttribute("href")).toBe(
       "/search?q=lantern",
     );
@@ -240,7 +243,7 @@ describe("search", () => {
     expect(document.querySelector(".drv-match")?.textContent).toBe("Hang a lantern by the gate");
     expect(document.querySelectorAll(".drv-match")).toHaveLength(1);
     expect(document.body.textContent).not.toContain("Silent");
-    expect(said()).toContain("hold no text that can be read");
+    expect(said()).toContain("too large, scanned or locked");
     await page.unmount();
     expect(signals.every((signal) => signal.aborted)).toBe(true);
   });
@@ -343,6 +346,22 @@ describe("finding a folder in Move", () => {
     expect(await drive.client.stat(`${ROOT}Archive/top.txt`)).toBeDefined();
   });
 
+  // Enter moved the file to a folder that was no longer to be seen.
+  it("forgets a folder that other words no longer find", async () => {
+    pod(files);
+    await open("top.txt");
+    await find("old");
+    await click(dialog().querySelector('[role="option"]') as HTMLElement);
+    expect(dialog().textContent).toContain("To Old plans");
+    await find("archive");
+    expect(button("Move").disabled).toBe(true);
+    expect(dialog().textContent).not.toContain("To Old plans");
+    await key(field(), "Enter");
+    expect(dialog()).not.toBeNull();
+    expect(chosen()).toContain("Archive");
+    expect(await drive.client.stat(`${ROOT}top.txt`)).toBeDefined();
+  });
+
   it("goes back to the tree at the folder that was found", async () => {
     pod(files);
     await open("top.txt");
@@ -398,4 +417,21 @@ describe("finding a folder in Move", () => {
     await find("plans");
     expect(dialog().textContent).toContain("Some folders couldn't be searched");
   });
+});
+
+// The new one was hidden for a while, because an item with its address had just gone.
+it("shows a folder made again right after the old one was deleted", async () => {
+  pod({ "Work/a.txt": "x", "b.txt": "x" });
+  await mount(tree());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(drive.driveRoot).toBe(ROOT);
+  });
+  const url = `${ROOT}Work/`;
+  const item = await drive.client.stat(url);
+  await act(async () => void (await actions.trash([item])));
+  const hidden = () => leavingOf(drive.client).snapshot().has(url);
+  expect(hidden()).toBe(true);
+  await act(async () => void (await actions.newFolder(ROOT, "Work", vi.fn())));
+  expect(hidden()).toBe(false);
 });

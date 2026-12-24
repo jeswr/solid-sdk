@@ -26,12 +26,16 @@ export async function sourceOperation<T>(
   urls: readonly string[],
   work: (held: ReadonlySet<string>) => Promise<T>,
   held: ReadonlySet<string> = new Set(),
-  { made = [], waits = false }: { made?: readonly string[]; waits?: boolean } = {},
+  {
+    made = [],
+    waits = false,
+    signal,
+  }: { made?: readonly string[]; waits?: boolean; signal?: AbortSignal | undefined } = {},
 ): Promise<T> {
   const requested = [...new Set(urls)].filter((url) => !held.has(url)).sort();
   for (let used = inUse(requested); used; used = inUse(requested)) {
     if (!used.ready || !waits || held.size > 0) throw new DriveOperationInProgressError(used.url);
-    await used.ready;
+    await until(used.ready, signal);
   }
   let finished = () => {};
   const ready = new Promise<void>((resolve) => {
@@ -63,4 +67,18 @@ function inUse(urls: readonly string[]) {
   const used = urls.filter((url) => active.has(url));
   const url = used.find((each) => !active.get(each)) ?? used[0];
   return url === undefined ? undefined : { url, ready: active.get(url) };
+}
+
+/** Wait, unless the person stops it meanwhile. */
+function until(ready: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return ready;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    void ready.then(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    });
+  });
 }

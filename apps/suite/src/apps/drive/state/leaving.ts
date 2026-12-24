@@ -4,6 +4,7 @@
  * Items on their way out of a listing. Deleting or moving a file takes many checked requests, which
  * is seconds on a slow server, so its row goes at once and comes back only if the change fails.
  */
+import { toast } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import type { DriveClient, DriveItem } from "../lib/client/client";
@@ -15,21 +16,58 @@ const SETTLE_MS = 10_000;
 const versionOf = (item: Version) =>
   JSON.stringify([item.etag ?? null, item.modified?.getTime() ?? null]);
 
+/** Everything a person did in Drive that can be told apart in time, counted. */
+let actions = 0;
+/** When the changes were filed that Ctrl+Z would still take back. */
+const filings = new Set<number>();
+/** Note that an Undo was filed. The answer is called once it has been used. */
+export function noteFiled(): () => void {
+  actions += 1;
+  const at = actions;
+  filings.add(at);
+  return () => filings.delete(at);
+}
+
+/** A change that is still being made and will file an Undo of its own. */
+interface Work {
+  readonly started: number;
+  /** Whether it filed that Undo: not every server lets a change be taken back. */
+  filed: boolean;
+  /** What to do with it once it is done, because the person has asked for it back. */
+  wanted?: (outcome: "undo" | "nothing" | "impossible") => void;
+}
+
+const stay = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+  event.returnValue = "";
+};
+let running = 0;
+/** The list looks finished while a change runs, so closing the page part way asks first. */
+function hold(by: 1 | -1) {
+  running += by;
+  if (typeof window === "undefined") return;
+  if (running > 0) window.addEventListener("beforeunload", stay);
+  else window.removeEventListener("beforeunload", stay);
+}
+
 class Leaving {
   /** By address: the version that was sent away, and whether the change is still being made. */
   #items: ReadonlyMap<string, { version: string; busy: boolean }> = new Map();
   readonly #listeners = new Set<() => void>();
-  /** Settles when the last change does, with whether it did anything. */
-  #work: Promise<boolean> | undefined;
+  readonly #work = new Set<Work>();
 
   readonly subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
   readonly snapshot = () => this.#items;
-  /** Settles with whether the latest change did anything; undefined while none is being made. */
-  get work(): Promise<boolean> | undefined {
-    return this.#work;
+  /** The change that Ctrl+Z means now, if that is one still being made: the newest not yet asked for. */
+  get latest(): Work | undefined {
+    const filed = Math.max(0, ...filings);
+    const works = [...this.#work]
+      .filter(({ started }) => started > filed)
+      .sort((a, b) => b.started - a.started);
+    return works.find(({ wanted }) => !wanted) ?? works[0];
   }
 
   #set(change: (items: Map<string, { version: string; busy: boolean }>) => void) {
@@ -48,12 +86,12 @@ class Leaving {
   }
 
   /**
-   * Hide `items` while `change` runs. Afterwards those that `goneOf` names stay away. `undoable`
-   * says that the change files its own Undo before it ends.
+   * Hide `items` while `change` runs. Afterwards those that `goneOf` names stay away. A change that
+   * is `undoable` calls `filed` when it has filed its own Undo, just before it ends.
    */
   async run<T>(
     items: readonly Version[],
-    change: () => Promise<T>,
+    change: (filed: () => void) => Promise<T>,
     goneOf: (result: T) => readonly string[],
     { undoable = true } = {},
   ): Promise<T> {
@@ -61,13 +99,14 @@ class Leaving {
       for (const item of items) all.set(item.url, { version: versionOf(item), busy: true });
     });
     let gone: readonly string[] = [];
-    let settle = (_done: boolean) => {};
-    const work = new Promise<boolean>((resolve) => {
-      settle = resolve;
-    });
-    if (undoable) this.#work = work;
+    actions += 1;
+    const work: Work = { started: actions, filed: false };
+    if (undoable) this.#work.add(work);
+    hold(1);
     try {
-      const result = await change();
+      const result = await change(() => {
+        work.filed = true;
+      });
       gone = goneOf(result);
       return result;
     } finally {
@@ -76,8 +115,9 @@ class Leaving {
         for (const item of items) all.delete(item.url);
         for (const item of left) all.set(item.url, { version: versionOf(item), busy: false });
       });
-      if (this.#work === work) this.#work = undefined;
-      settle(gone.length > 0);
+      this.#work.delete(work);
+      hold(-1);
+      work.wanted?.(gone.length === 0 ? "nothing" : work.filed ? "undo" : "impossible");
       if (left.length > 0) setTimeout(() => this.#forget(left), SETTLE_MS);
     }
   }
@@ -122,20 +162,26 @@ export function useStaying<T extends Version>(
 
 /**
  * Ctrl+Z just after Delete means that deletion, though it isn't finished yet: without this it would
- * take back whatever was done before it.
+ * take back whatever was done before it. Something done since then goes first, as always.
  */
 export function useUndoOfLeaving(client: DriveClient): void {
   const undo = useOptionalUndo();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { work } = leavingOf(client);
+      const work = leavingOf(client).latest;
       const plain = event.key.toLowerCase() === "z" && !event.shiftKey && !event.altKey;
       if (!undo || !work || !plain || !(event.ctrlKey || event.metaKey)) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest?.("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!event.repeat) void work.then((done) => done && undo.undo());
+      if (event.repeat || work.wanted) return;
+      const id = toast.loading("Undoing as soon as it's done…");
+      work.wanted = (outcome) => {
+        toast.dismiss(id);
+        if (outcome === "undo") void undo.undo();
+        else if (outcome === "impossible") toast("This change can't be undone.");
+      };
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

@@ -5,7 +5,7 @@ import { pdfText } from "../src/apps/drive/lib/find/pdf-text";
 
 const bytes = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0) & 0xff);
 const binary = (data: Uint8Array) => Array.from(data, (b) => String.fromCharCode(b)).join("");
-const read = (file: string, limit = 100_000) => pdfText(bytes(file), limit);
+const read = (file: string, limit = 100_000) => pdfText(bytes(file), limit).text;
 const stream = (body: string, dict = "") =>
   `<< /Length ${body.length} ${dict} >>\nstream\n${body}\nendstream`;
 const flate = (body: string, dict = "") =>
@@ -40,6 +40,73 @@ function page(
 }
 afterEach(() => vi.restoreAllMocks());
 const text = (drawing: string) => `BT /F1 10 Tf ${drawing} ET`;
+
+describe("files made to be slow", () => {
+  const within = (file: string, milliseconds = 2_500) => {
+    const start = performance.now();
+    const words = pdfText(bytes(file), 100_000);
+    expect(performance.now() - start).toBeLessThan(milliseconds);
+    return words;
+  };
+  const composite = (more: string) =>
+    `<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R /DescendantFonts [<< ${more} >>] >>`;
+  const cmap = (lines: string) => stream(`begincmap ${lines} endcmap`);
+
+  // Beyond 2^53 a number plus one is the same number, so these went on for ever.
+  it("codes too large to count", () => {
+    const huge = "9".repeat(20);
+    within(page(text("<0041> Tj"), { font: composite(`/W [${huge} ${huge} 5]`) }));
+    const range = `1 beginbfrange <${"F".repeat(16)}><${"F".repeat(16)}><0041> endbfrange`;
+    within(page(text("<0041> Tj"), { font: composite(""), objects: { 6: cmap(range) } }));
+  });
+
+  it("a long text for each of many codes", () => {
+    const range = `1 beginbfrange <0000><FFFF><${"0041".repeat(5000)}> endbfrange`;
+    const file = page(text("<0001> Tj"), {
+      font: composite(""),
+      objects: { 6: cmap(range) },
+    });
+    expect(within(file).text).toBe(`${"A".repeat(31)}B`);
+  });
+
+  it("many fonts with large tables", () => {
+    const fonts = Array.from({ length: 3000 }, (_, n) => n + 10);
+    const objects = Object.fromEntries(
+      fonts.map((id) => [id, "<< /Subtype /Type0 /DescendantFonts [<< /W 7 0 R >>] >>"]),
+    );
+    within(
+      page(fonts.map((id) => `/G${id} 1 Tf`).join(" "), {
+        objects: { ...objects, 7: "[0 65535 5 0 [5]]" },
+        resources: `/Font << ${fonts.map((id) => `/G${id} ${id} 0 R`).join(" ")} >>`,
+      }),
+    );
+  });
+
+  it("one endless string, and zeros packed twice", () => {
+    within(page("", { objects: { 4: flate(text(`(${"a".repeat(3_000_000)}) Tj`)) } }));
+    const zeros = stream(
+      binary(zlibSync(bytes("z".repeat(15_000_000)))),
+      "/Filter [/FlateDecode /ASCII85Decode]",
+    );
+    within(page("", { objects: { 4: zeros } }));
+  });
+});
+
+describe("whether that is all of it", () => {
+  const all = (file: string, limit = 1000) => pdfText(bytes(file), limit).complete;
+  it("says so for a file read to its end, and not for a scan, a locked or a long one", () => {
+    expect(all(page(text("(all of it) Tj")))).toBe(true);
+    expect(all(page("0 0 1 1 re f"))).toBe(false);
+    expect(all(page(text("(x) Tj")).replace("/Root", "/Encrypt 9 0 R /Root"))).toBe(false);
+    expect(all(page(text("(a long one) Tj")), 5)).toBe(false);
+  });
+});
+
+it("takes no text from the names that every JavaScript object has", () => {
+  const font =
+    "<< /Subtype /Type1 /Encoding << /Differences [65 /constructor /aconstructor /b] >> >>";
+  expect(read(page(text("(ABC) Tj"), { font }))).toBe("b");
+});
 
 describe("the words of a PDF", () => {
   it("reads a line of text, plain or packed", () => {
