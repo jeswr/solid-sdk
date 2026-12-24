@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
+import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import {
@@ -24,13 +25,15 @@ import {
   MAIL_ACCOUNT_KEY,
   readAccountPreference,
 } from "@/shell/lib/account-storage";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import type { Unsaved } from "@/shell/lib/unsaved";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
+import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import {
+  type FiledMessage,
   folderIriFromKey,
   folderKey,
-  leavesFolder,
   MailClient,
-  type MessageView,
   mailErrorMessage,
   type Placement,
   placesOf,
@@ -38,14 +41,20 @@ import {
   type ThreadRow,
   type ThreadView,
 } from "../lib/client";
-import type { Place } from "../lib/model";
+import type { MessageChange, Place } from "../lib/model";
+import {
+  type Change,
+  changeOf,
+  missingFrom,
+  type Patch,
+  type PatchFields,
+  patchedCount,
+  patchRows,
+  undone,
+} from "./patches";
 
-interface Patch {
-  id: number;
-  thread: string;
-  fields: Partial<ThreadRow> & { place?: Place | undefined; deleted?: boolean };
-  confirmedAt?: number;
-}
+/** The conversations that could not be changed, and why. */
+type Failed = Map<string, unknown>;
 interface MailContextValue {
   client: MailClient;
   session: PodSession;
@@ -56,8 +65,16 @@ interface MailContextValue {
   version: number;
   invalidate: () => void;
   patches: Patch[];
-  mutate: (thread: string, fields: Patch["fields"], work: () => Promise<void>) => Promise<boolean>;
+  /** The conversations as last shown, for what a change does to the counts. */
+  rows: ReadonlyMap<string, ThreadRow>;
+  show: (rows: readonly ThreadRow[]) => void;
+  /**
+   * Shows changes at once and saves them after those made before. What fails is put back, with
+   * one message. The lists are read again once everything waiting is saved.
+   */
+  run: (changes: readonly Change[], work: () => Promise<Failed>, act?: Act) => Promise<Failed>;
 }
+type Act = NonNullable<Unsaved["act"]>;
 const Context = createContext<MailContextValue | null>(null);
 /**
  * The chosen mail account is remembered per signed-in account, never across them. Without an
@@ -65,26 +82,35 @@ const Context = createContext<MailContextValue | null>(null);
  */
 export const mailAccountKey = (webId: string, accountId?: string) =>
   accountId ? accountPreferenceKey(MAIL_ACCOUNT_KEY, accountId) : legacyMailAccountKey(webId);
+function failure(failed: Failed, of: number): string {
+  const reason = mailErrorMessage(failed.values().next().value);
+  if (of === 1) return reason;
+  return `${failed.size === of ? "The" : `${failed.size} of the`} ${of} conversations couldn't be changed. ${reason}`;
+}
 /** The pod account whose Mail last mounted in this tab: toasts are global and outlive a remount. */
 let toastAccount: string | undefined;
 export function MailProvider({ session, children }: { session: PodSession; children: ReactNode }) {
-  const client = useMemo(
-    () =>
-      new MailClient(
-        appFolderFetch(session, "mail"),
-        session.storageUrl,
-        session.webId,
-        session.mode,
-      ),
-    [session],
-  );
+  const client = useMemo(() => {
+    const client = new MailClient(
+      appFolderFetch(session, "mail"),
+      session.storageUrl,
+      session.webId,
+      session.mode,
+    );
+    client.store.keep();
+    return client;
+  }, [session]);
+  const leftUnsaved = useLeftUnsaved(session);
   const [account, choose] = useState("imported");
   const [version, setVersion] = useState(0);
   const versionRef = useRef(0);
   const nextId = useRef(0);
   const accountChoice = useRef(0);
   const settled = useRef<string | undefined>(undefined);
-  const queue = useRef(Promise.resolve());
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
+  const mounted = useRef(true);
+  const rows = useRef(new Map<string, ThreadRow>()).current;
   const [patches, setPatches] = useState<Patch[]>([]);
   const invalidate = useCallback(() => {
     versionRef.current++;
@@ -161,44 +187,88 @@ export function MailProvider({ session, children }: { session: PodSession; child
   useEffect(() => {
     const root = new URL("mail/", session.storageUrl).href;
     let timer: ReturnType<typeof setTimeout>;
-    const unsubscribe = session.subscribe((url) => {
-      if (!url.startsWith(root)) return;
+    const refresh = () => {
       clearTimeout(timer);
       timer = setTimeout(invalidate, 80);
+    };
+    const unsubscribe = session.subscribe((url) => {
+      if (!url.startsWith(root)) return;
+      client.store.changed(url);
+      // While changes are being saved nearly every one is our own, and a refresh follows them.
+      if (!waiting.current) refresh();
     });
-    const focus = () => invalidate();
+    const focus = () => {
+      client.store.doubt();
+      refresh();
+    };
     window.addEventListener("focus", focus);
     return () => {
       unsubscribe();
       clearTimeout(timer);
       window.removeEventListener("focus", focus);
     };
-  }, [session, invalidate]);
-  const mutate = useCallback(
-    async (thread: string, fields: Patch["fields"], work: () => Promise<void>) => {
-      const id = ++nextId.current;
-      setPatches((current) => [...current, { id, thread, fields }]);
-      let success = false;
+  }, [client, session, invalidate]);
+  useEffect(() => {
+    mounted.current = true;
+    const release = warnBeforeLeaving(() => waiting.current > 0, {
+      within: "/mail",
+      // What fails after the person has left is reported by the shell.
+      save: () => queue.current.then(() => true),
+    });
+    return () => {
+      mounted.current = false;
+      release();
+    };
+  }, []);
+  const show = useCallback(
+    (shown: readonly ThreadRow[]) => {
+      for (const row of shown) rows.set(row.iri, row);
+    },
+    [rows],
+  );
+  const run = useCallback(
+    (changes: readonly Change[], work: () => Promise<Failed>, act: Act = "save") => {
+      const added = changes.map((change) => ({ ...change, id: ++nextId.current }));
+      const ids = new Set(added.map(({ id }) => id));
+      for (const { thread, fields } of changes) {
+        const row = rows.get(thread);
+        if (!row) continue;
+        const { unread = row.unread, starred = row.starred, folders = row.folders } = fields;
+        rows.set(thread, { ...row, unread, starred, ...(folders ? { folders } : {}) });
+      }
+      setPatches((current) => [...current, ...added]);
+      waiting.current++;
+      const attempt = () =>
+        work().catch((error: unknown): Failed => new Map(changes.map((c) => [c.thread, error])));
+      const lost = (failed: Failed): Unsaved | undefined =>
+        failed.size
+          ? {
+              app: "Mail",
+              what: "mail",
+              act,
+              detail: failure(failed, changes.length),
+              retry: () => attempt().then(lost),
+            }
+          : undefined;
       const operation = queue.current.then(async () => {
-        try {
-          await work();
-          const confirmedAt = versionRef.current + 1;
-          setPatches((current) =>
-            current.map((patch) => (patch.id === id ? { ...patch, confirmedAt } : patch)),
-          );
-          success = true;
-        } catch (error) {
-          setPatches((current) => current.filter((patch) => patch.id !== id));
-          toast.error(mailErrorMessage(error));
-        } finally {
-          invalidate();
-        }
+        const failed = await attempt();
+        const confirmedAt = versionRef.current + 1;
+        setPatches((current) =>
+          current.flatMap((patch) => {
+            if (!ids.has(patch.id)) return [patch];
+            return failed.has(patch.thread) ? [] : [{ ...patch, confirmedAt }];
+          }),
+        );
+        const unsaved = lost(failed);
+        if (unsaved && mounted.current) toast.error(failure(failed, changes.length));
+        else if (unsaved) leftUnsaved(unsaved);
+        if (!--waiting.current) invalidate();
+        return failed;
       });
       queue.current = operation;
-      await operation;
-      return success;
+      return operation;
     },
-    [invalidate],
+    [invalidate, leftUnsaved, rows],
   );
   const value = useMemo(
     () => ({
@@ -210,9 +280,23 @@ export function MailProvider({ session, children }: { session: PodSession; child
       version,
       invalidate,
       patches,
-      mutate,
+      rows,
+      show,
+      run,
     }),
-    [client, session, account, setAccount, settledAccount, version, invalidate, patches, mutate],
+    [
+      client,
+      session,
+      account,
+      setAccount,
+      settledAccount,
+      version,
+      invalidate,
+      patches,
+      rows,
+      show,
+      run,
+    ],
   );
   return <Context value={value}>{children}</Context>;
 }
@@ -230,7 +314,7 @@ export interface AsyncMail<T> {
   loadedVersion: number;
 }
 function useResource<T>(load: () => Promise<T>, key: string, requestArgs = ""): AsyncMail<T> {
-  const { version } = useMail();
+  const { client, version } = useMail();
   const [attempt, setAttempt] = useState(0);
   const generation = useRef(0);
   const [state, setState] = useState<{
@@ -265,7 +349,10 @@ function useResource<T>(load: () => Promise<T>, key: string, requestArgs = ""): 
       generation.current++;
     };
   }, [key, requestArgs, version, attempt]);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const retry = useCallback(() => {
+    client.store.doubt();
+    setAttempt((n) => n + 1);
+  }, [client]);
   return {
     status: state.key === key ? state.status : "loading",
     data: state.key === key ? state.data : undefined,
@@ -279,29 +366,31 @@ export function useAccounts() {
   return useResource(() => client.accounts(), `accounts:${session.webId}`);
 }
 export function useFolders() {
-  const { client, account } = useMail();
-  return useResource(() => client.folders(account), `folders:${account}`);
+  const { client, account, patches } = useMail();
+  const result = useResource(() => client.folders(account), `folders:${account}`);
+  const missing = missingFrom(patches, result.loadedVersion);
+  return {
+    ...result,
+    data: result.data?.map((folder) => ({
+      ...folder,
+      unread: patchedCount(folder.key, folder.unread, missing),
+    })),
+  };
 }
-type PatchedRow = ThreadRow & Patch["fields"];
-function patched(row: ThreadRow, patches: Patch[], loadedVersion: number): PatchedRow {
-  const value: PatchedRow = { ...row };
-  for (const patch of patches) {
-    if (
-      patch.thread === row.iri &&
-      (patch.confirmedAt === undefined || patch.confirmedAt > loadedVersion)
-    )
-      Object.assign(value, patch.fields);
-  }
-  return value;
+/** The rows with the changes they don't have yet, remembered for the next change. */
+function usePatchedRows(
+  rows: readonly ThreadRow[] | undefined,
+  loadedVersion: number,
+  key?: string,
+) {
+  const { patches, show } = useMail();
+  const shown = rows && patchRows(rows, missingFrom(patches, loadedVersion), key);
+  useEffect(() => show(shown ?? []));
+  return shown;
 }
-/** Whether a row still belongs in the open folder (or, with no key, in search) after a move. */
-function stays({ place, deleted }: PatchedRow, key?: string): boolean {
-  return !deleted && (place === undefined || !leavesFolder(place, key));
-}
-const away = (place: Place) => place === "trash" || place === "spam";
 
 export function useThreads(key: string, pageSize = 50) {
-  const { client, account, patches } = useMail();
+  const { client, account } = useMail();
   const identity = `${account}:${key}:${pageSize}`;
   const [paging, setPaging] = useState({ key: identity, limit: pageSize });
   const limit = paging.key === identity ? paging.limit : pageSize;
@@ -310,9 +399,7 @@ export function useThreads(key: string, pageSize = 50) {
     `threads:${identity}`,
     String(limit),
   );
-  const items = result.data?.items
-    .map((row) => patched(row, patches, result.loadedVersion))
-    .filter((row) => stays(row, key));
+  const items = usePatchedRows(result.data?.items, result.loadedVersion, key);
   return {
     ...result,
     data: result.data && { ...result.data, items: items ?? [] },
@@ -325,12 +412,9 @@ export function useThread(iri: string) {
     () => client.thread(iri),
     `thread:${session.webId}:${iri}`,
   );
-  const active = patches.filter(
-    (p) =>
-      p.thread === iri && (p.confirmedAt === undefined || p.confirmedAt > result.loadedVersion),
-  );
-  const fields: Patch["fields"] = {};
-  for (const patch of active) Object.assign(fields, patch.fields);
+  const fields: PatchFields = {};
+  for (const patch of missingFrom(patches, result.loadedVersion))
+    if (patch.thread === iri) Object.assign(fields, patch.fields);
   const data = result.data && {
     ...result.data,
     messages: result.data.messages.map((message) => ({
@@ -342,17 +426,9 @@ export function useThread(iri: string) {
   return { ...result, data };
 }
 export function useMailSearch(query: string) {
-  const { client, account, patches } = useMail();
+  const { client, account } = useMail();
   const result = useResource(() => client.search(account, query), `search:${account}:${query}`);
-  return {
-    ...result,
-    data: result.data
-      ?.map((row) => patched(row, patches, result.loadedVersion))
-      .filter((row) => stays(row)),
-  };
-}
-function checkBatch(result: Awaited<ReturnType<MailClient["markRead"]>>) {
-  if (result.failed.length) throw result.failed[0]?.error;
+  return { ...result, data: usePatchedRows(result.data, result.loadedVersion) };
 }
 type Conversation = Pick<ThreadRow, "iri" | "subject">;
 const MOVED: Record<Place, string> = {
@@ -361,12 +437,13 @@ const MOVED: Record<Place, string> = {
   spam: "Moved to Spam",
   trash: "Moved to Trash",
 };
+const away = (place: Place) => place === "trash" || place === "spam";
 /**
  * Where each message of a conversation goes, leaving out those that stay as they are. One that is
  * `placed` already is still filed again: an interrupted move may have left it on another list.
  */
 function placement(
-  messages: readonly MessageView[],
+  messages: readonly FiledMessage[],
   place: Place,
   from?: string,
 ): (Placement[number] & { placed: boolean })[] {
@@ -383,83 +460,143 @@ function placement(
     return draft || (stay && !placed) ? [] : [{ iri, places, placed }];
   });
 }
+/** How long a move may take to look at the mail before Undo is offered without having done so. */
+const OFFER_MS = 150;
+const count = (conversations: number) =>
+  conversations === 1 ? "" : `: ${conversations} conversations`;
+
 export function useMailActions() {
-  const { client, mutate, invalidate } = useMail();
-  const markRead = (iris: string[], read: boolean, thread: string) =>
-    mutate(thread, { unread: !read }, async () => {
-      checkBatch(await client.markRead(iris, read));
+  const { client, run, rows, invalidate } = useMail();
+  const change = (thread: string, fields: PatchFields) =>
+    changeOf(thread, rows.get(thread), fields);
+  /** What is changed in each conversation, saved together. Unsent drafts are left alone. */
+  const save = async (
+    threads: Iterable<string>,
+    plan: (thread: string, messages: FiledMessage[]) => Iterable<readonly [string, MessageChange]>,
+    planned?: () => void,
+  ): Promise<Failed> => {
+    const failed: Failed = new Map();
+    const changes = new Map<string, MessageChange>();
+    const threadOf = new Map<string, string>();
+    await createConcurrentMapper(12)([...threads], async (thread) => {
+      try {
+        const messages = (await client.filed(thread)).filter(({ draft }) => !draft);
+        for (const [iri, change] of plan(thread, messages)) {
+          changes.set(iri, change);
+          threadOf.set(iri, thread);
+        }
+      } catch (error) {
+        failed.set(thread, error);
+      }
     });
-  const star = (iris: string[], on: boolean, thread: string) =>
-    mutate(thread, { starred: on }, async () => {
-      for (const iri of iris) await client.star(iri, on);
-    });
+    planned?.();
+    for (const { iri, error } of (await client.change(changes)).failed) {
+      const thread = threadOf.get(iri) as string;
+      if (!failed.has(thread)) failed.set(thread, error);
+    }
+    return failed;
+  };
+  const starring = (thread: string, starred: boolean): MessageChange => ({
+    folders: { [folderIriFromKey(client.root(client.accountOf(thread)), "starred")]: starred },
+  });
+  /** Changes these messages of one conversation. */
+  const these = async (iris: string[], change: MessageChange, thread: string): Promise<Failed> => {
+    const { failed } = await client.change(new Map(iris.map((iri) => [iri, change])));
+    return new Map(failed.slice(0, 1).map(({ error }) => [thread, error]));
+  };
+  const markRead = async (iris: string[], read: boolean, thread: string) => {
+    const changes = [change(thread, { unread: !read })];
+    return !(await run(changes, () => these(iris, { read }, thread))).size;
+  };
+  const star = async (iris: string[], starred: boolean, thread: string) => {
+    const changes = [change(thread, { starred })];
+    return !(await run(changes, () => these(iris, starring(thread, starred), thread))).size;
+  };
   /**
-   * Moves conversations at once, with one message and one Undo for all of them. `from` is the
-   * folder they are taken from: only its messages go back to the Inbox.
+   * Moves conversations at once, with one message and one Undo for all of them, offered while
+   * they are still being saved. `from` is the folder they are taken from: only its messages go
+   * back to the Inbox.
    */
   const move = async (conversations: readonly Conversation[], place: Place, from?: string) => {
+    const threads = conversations.map(({ iri }) => iri);
+    const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
+    const changes = threads.map((iri) => change(iri, { place }));
     const before = new Map<string, Placement>();
-    const results = await Promise.all(
-      conversations.map(({ iri }) =>
-        mutate(iri, { place }, async () => {
-          const { messages } = await client.thread(iri);
-          const change = placement(messages, place, from);
-          const moving = new Set(change.filter((item) => !item.placed).map((item) => item.iri));
-          // Kept even when the move fails part way, so Undo can repair either outcome.
-          if (moving.size)
-            before.set(
-              iri,
-              messages
-                .filter((message) => moving.has(message.iri))
-                .map((message) => ({ iri: message.iri, places: placesOf(message.labels) })),
-            );
-          checkBatch(await client.file(change));
-        }),
-      ),
-    );
-    if (before.size)
-      toast(
-        results.includes(false)
-          ? "Some mail couldn't be moved"
-          : before.size === 1
-            ? MOVED[place]
-            : `${MOVED[place]}: ${before.size} conversations`,
-        {
-          duration: 8000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              for (const [iri, places] of before)
-                void mutate(iri, { place: undefined }, async () => {
-                  checkBatch(await client.file(places));
-                });
-            },
-          },
-        },
+    const id = `mail-move-${crypto.randomUUID()}`;
+    let offered = false;
+    let taken = false;
+    const undo = () => {
+      taken = true;
+      void run(
+        changes.map((change) => undone(change, shown.get(change.thread))),
+        () =>
+          save(before.keys(), (thread) =>
+            (before.get(thread) as Placement).map(({ iri, places }) => [iri, { places }]),
+          ),
+        "put back",
       );
-    return results.every(Boolean);
+    };
+    const offer = (text: string) => {
+      if (taken) return;
+      offered = true;
+      toast(text, { id, duration: 8000, action: { label: "Undo", onClick: undo } });
+    };
+    const soon = setTimeout(() => offer(`${MOVED[place]}${count(threads.length)}`), OFFER_MS);
+    const failed = await run(
+      changes,
+      () =>
+        save(
+          threads,
+          (thread, messages) => {
+            const moves = placement(messages, place, from);
+            const moving = new Set(moves.filter(({ placed }) => !placed).map(({ iri }) => iri));
+            // Kept even when the move fails part way, so Undo can repair either outcome.
+            if (moving.size)
+              before.set(
+                thread,
+                messages
+                  .filter(({ iri }) => moving.has(iri))
+                  .map(({ iri, labels }) => ({ iri, places: placesOf(labels) })),
+              );
+            return moves.map(({ iri, places }) => [iri, { places }]);
+          },
+          () => {
+            clearTimeout(soon);
+            if (before.size) offer(`${MOVED[place]}${count(before.size)}`);
+            else if (offered) toast.dismiss(id);
+          },
+        ),
+      "move",
+    );
+    if (failed.size && before.size) offer("Some mail couldn't be moved");
+    return !failed.size;
   };
   /** Deletes what these conversations have in this place, and nothing else. Can't be undone. */
   const deleteForever = async (conversations: readonly Conversation[], place: "trash" | "spam") => {
+    const threads = conversations.map(({ iri }) => iri);
     let gone = 0;
-    const results = await Promise.all(
-      conversations.map(({ iri }) =>
-        mutate(iri, { deleted: true }, async () => {
-          const { messages } = await client.thread(iri);
-          // Also what the folder still lists after an interrupted move out of it.
-          const listed = new Set(await client.messagesIn(client.accountOf(iri), place));
-          const result = await client.deleteForever(
-            messages
-              .filter((m) => placesOf(m.labels).includes(place) || listed.has(m.iri))
-              .map((m) => m.iri),
-            place,
-          );
-          if (result.deleted) gone++;
-          checkBatch(result);
-        }),
-      ),
-    );
-    const done = results.every(Boolean);
+    const work = async (): Promise<Failed> => {
+      const failed: Failed = new Map();
+      // Also what the folder still lists after an interrupted move out of it.
+      const listed = new Set<string>();
+      for (const account of new Set(threads.map((iri) => client.accountOf(iri))))
+        for (const iri of await client.messagesIn(account, place)) listed.add(iri);
+      const threadOf = new Map<string, string>();
+      await createConcurrentMapper(12)(threads, async (thread) => {
+        try {
+          for (const { iri, labels } of await client.filed(thread))
+            if (listed.has(iri) || placesOf(labels).includes(place)) threadOf.set(iri, thread);
+        } catch (error) {
+          failed.set(thread, error);
+        }
+      });
+      const result = await client.deleteForever([...threadOf.keys()], place);
+      gone = new Set(result.gone.map((iri) => threadOf.get(iri))).size;
+      for (const { iri, error } of result.failed) failed.set(threadOf.get(iri) as string, error);
+      return failed;
+    };
+    const changes = threads.map((iri) => change(iri, { deleted: place }));
+    const done = !(await run(changes, work, "delete")).size;
     if (done)
       toast(
         gone === 0
@@ -472,33 +609,51 @@ export function useMailActions() {
   };
   /** Deletes everything in Trash or Spam, also what the list hasn't loaded. Can't be undone. */
   const empty = async (account: string, place: "trash" | "spam") => {
-    const done = await mutate("", {}, async () => {
-      checkBatch(await client.deleteForever(await client.messagesIn(account, place), place));
-    });
+    const root = client.root(account);
+    const shown = [...rows.values()].filter(
+      ({ iri, folders }) => iri.startsWith(root) && folders?.includes(place),
+    );
+    // Without a row to take away, the change still shows that something is being saved.
+    const changes = shown.length
+      ? shown.map(({ iri }) => change(iri, { deleted: place }))
+      : [change("", {})];
+    const work = async (): Promise<Failed> => {
+      const iris = await client.messagesIn(account, place);
+      const { failed } = await client.deleteForever(iris, place);
+      if (failed[0]) throw failed[0].error;
+      return new Map();
+    };
+    const done = !(await run(changes, work, "delete")).size;
     if (done) toast(place === "trash" ? "Trash emptied" : "Spam emptied");
     return done;
   };
   const label = async (conversations: readonly Conversation[], folder: string, on: boolean) => {
-    const results = await Promise.all(
-      conversations.map(({ iri }) =>
-        mutate(iri, {}, async () => {
-          const { messages } = await client.thread(iri);
-          for (const message of messages)
-            if (!message.draft) await client.label(message.iri, folder, on);
-        }),
+    const key = folderKey(folder);
+    const threads = conversations.map(({ iri }) => iri);
+    const changes = threads.map((iri) => {
+      const folders = rows.get(iri)?.folders;
+      if (!folders) return change(iri, {});
+      const others = folders.filter((name) => name !== key);
+      return change(iri, { folders: on ? [...others, key] : others });
+    });
+    const failed = await run(changes, () =>
+      save(threads, (_thread, messages) =>
+        messages.map(({ iri }) => [iri, { folders: { [folder]: on } }]),
       ),
     );
-    return results.every(Boolean);
+    return !failed.size;
   };
-  const forRows = (rows: readonly ThreadRow[], kind: "read" | "star", on = true) =>
-    Promise.all(
-      rows.map((row) =>
-        mutate(row.iri, kind === "read" ? { unread: !on } : { starred: on }, async () => {
-          const iris = (await client.thread(row.iri)).messages.map((m) => m.iri);
-          if (kind === "read") checkBatch(await client.markRead(iris, on));
-          else for (const iri of iris) await client.star(iri, on);
-        }),
+  const forRows = async (shown: readonly ThreadRow[], kind: "read" | "star", on = true) => {
+    const threads = shown.map(({ iri }) => iri);
+    const changes = threads.map((iri) =>
+      change(iri, kind === "read" ? { unread: !on } : { starred: on }),
+    );
+    const failed = await run(changes, () =>
+      save(threads, (thread, messages) =>
+        messages.map(({ iri }) => [iri, kind === "read" ? { read: on } : starring(thread, on)]),
       ),
     );
+    return threads.map((iri) => !failed.has(iri));
+  };
   return { markRead, star, move, deleteForever, empty, label, forRows, refresh: invalidate };
 }

@@ -1,0 +1,232 @@
+// AUTHORED-BY Claude Opus 5.6
+import { createConcurrentMapper } from "@/lib/parallel";
+import { type LoadedMail, MailError, type MailStore } from "./io.js";
+import type { Message } from "./message.js";
+import { documentOf, systemFolderDocument } from "./paths.js";
+
+/** Where a message is kept. Sent, Starred and labels say something else about it and stay. */
+export const PLACES = ["inbox", "archive", "spam", "trash"] as const;
+export type Place = (typeof PLACES)[number];
+/** Folders made when they are first used; a label is made by the person. */
+const TITLES: Readonly<Record<string, string>> = {
+  inbox: "Inbox",
+  archive: "Archive",
+  spam: "Spam",
+  trash: "Trash",
+  starred: "Starred",
+};
+const ATTEMPTS = 3;
+/** Requests under way at once. */
+const REQUESTS = 12;
+
+/** What to change about one message; what is left out stays as it is. */
+export interface MessageChange {
+  /** Keep it in exactly these places. */
+  places?: readonly Place[];
+  read?: boolean;
+  /** Folders to add it to (true) or take it out of (false): labels and Starred. */
+  folders?: Readonly<Record<string, boolean>>;
+}
+export interface ChangeResult {
+  done: string[];
+  failed: { iri: string; error: unknown }[];
+}
+export const systemFolder = (root: string, key: string) => `${systemFolderDocument(root, key)}#it`;
+const conflicted = (error: unknown) => error instanceof MailError && error.code === "conflict";
+/** Filed under the account's Drafts: written, not sent. */
+export const isUnsentDraft = (root: string, message: Message) =>
+  message.folderIris.has(systemFolder(root, "drafts"));
+
+/** Collects what went wrong for each message; the first reason stands. */
+export class Failures {
+  private readonly reasons = new Map<string, unknown>();
+  has = (iri: string) => this.reasons.has(iri);
+  add(iris: Iterable<string>, error: unknown): void {
+    for (const iri of iris) if (!this.reasons.has(iri)) this.reasons.set(iri, error);
+  }
+  /** Runs the work, and notes a failure of it for each of these messages. */
+  async during(iris: Iterable<string>, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.add(iris, error);
+    }
+  }
+  of(iris: Iterable<string>): ChangeResult {
+    const all = [...iris];
+    return {
+      done: all.filter((iri) => !this.reasons.has(iri)),
+      failed: all.flatMap((iri) =>
+        this.reasons.has(iri) ? [{ iri, error: this.reasons.get(iri) }] : [],
+      ),
+    };
+  }
+}
+/**
+ * Changes one document in one conditional save, and makes the change again on the newer version
+ * when someone else saved it first. `change` answers whether there was anything to change. A kept
+ * copy may be outdated, so "nothing to change" counts only once it is read again.
+ */
+export async function changeDocument(
+  store: MailStore,
+  url: string,
+  change: (loaded: LoadedMail) => boolean,
+  create = false,
+): Promise<void> {
+  let loaded = await store.recall(url, create);
+  for (let attempt = 1; ; attempt++) {
+    if (!change(loaded)) {
+      if (attempt > 1) return;
+    } else {
+      try {
+        await store.save(loaded);
+        return;
+      } catch (error) {
+        if (!conflicted(error) || attempt === ATTEMPTS) throw error;
+      }
+    }
+    loaded = await store.load(url, create);
+  }
+}
+/** Adds messages to a folder's own list, or takes them off it, in one save. */
+export function changeList(
+  store: MailStore,
+  root: string,
+  folder: string,
+  iris: Iterable<string>,
+  on: boolean,
+): Promise<void> {
+  const title = Object.keys(TITLES).find((key) => systemFolder(root, key) === folder);
+  return changeDocument(
+    store,
+    documentOf(folder),
+    ({ mailbox }) => {
+      let found = mailbox.findFolder(folder);
+      const listed = new Set(found?.messageIris);
+      const changing = [...iris].filter((iri) => listed.has(iri) !== on);
+      if (!changing.length) return false;
+      if (!found) {
+        // A label that is gone stays gone.
+        if (title === undefined) throw new MailError("not-found", 404);
+        found = mailbox.createFolder(folder);
+        found.title = TITLES[title];
+      }
+      for (const iri of changing) {
+        if (on) found.addMessage(iri);
+        else found.removeMessage(iri);
+      }
+      return true;
+    },
+    // Nothing is on the list of a folder that doesn't exist.
+    title !== undefined || !on,
+  );
+}
+/** Groups the folders each message goes on or off by folder: one list, one save. */
+function byFolder(iris: readonly string[], folders: (iri: string) => Iterable<string>) {
+  const groups = new Map<string, string[]>();
+  for (const iri of iris)
+    for (const folder of folders(iri)) {
+      const group = groups.get(folder);
+      if (group) group.push(iri);
+      else groups.set(folder, [iri]);
+    }
+  return [...groups];
+}
+interface Plan {
+  on: Set<string>;
+  off: Set<string>;
+  read: boolean | undefined;
+}
+function planFor(root: string, message: Message, change: MessageChange): Plan {
+  const plan: Plan = { on: new Set(), off: new Set(), read: change.read };
+  // An unsent draft stays only in Drafts: a write to it would conflict with an open Compose.
+  // Taking it out of Drafts still works.
+  const drafts = isUnsentDraft(root, message) && systemFolder(root, "drafts");
+  if (change.places && !drafts)
+    for (const place of PLACES)
+      plan[change.places.includes(place) ? "on" : "off"].add(systemFolder(root, place));
+  for (const [folder, on] of Object.entries(change.folders ?? {}))
+    if (!drafts || folder === drafts) plan[on ? "on" : "off"].add(folder);
+  return plan;
+}
+/** Applies the plan to the message; answers whether anything changed, and notes what it left. */
+function apply(message: Message, { on, off, read }: Plan, at: Date, left: Set<string>): boolean {
+  const folders = new Set(message.folderIris);
+  const added = [...on].filter((folder) => !folders.has(folder));
+  const removed = [...off].filter((folder) => folders.has(folder));
+  for (const folder of added) message.folderIris.add(folder);
+  for (const folder of removed) {
+    message.folderIris.delete(folder);
+    left.add(folder);
+  }
+  const marks = read !== undefined && message.isRead !== read;
+  if (marks) message.setRead(read, at);
+  return marks || added.length > 0 || removed.length > 0;
+}
+/**
+ * Changes many messages, saving every document at most once: each message, and the list of each
+ * folder they join or leave. A message is listed in its new folder before it leaves the old one:
+ * an interrupted move shows it twice, never nowhere, and repeating the move finishes it. One that
+ * fails doesn't stop the rest.
+ */
+export async function changeMessages(
+  store: MailStore,
+  root: string,
+  changes: ReadonlyMap<string, MessageChange>,
+  at: Date = new Date(),
+): Promise<ChangeResult> {
+  if (!Number.isFinite(at.getTime())) throw new TypeError("Invalid read date");
+  const failures = new Failures();
+  const each = createConcurrentMapper(REQUESTS);
+  const iris = [...changes.keys()];
+  const waiting = () => iris.filter((iri) => !failures.has(iri));
+  const plans = new Map<string, Plan>();
+  const planned = (iri: string) => plans.get(iri) as Plan;
+  const find = ({ mailbox }: LoadedMail, iri: string): Message => {
+    const message = mailbox.findMessage(iri);
+    if (!message) throw new MailError("not-found", 404);
+    return message;
+  };
+  await each(iris, (iri) =>
+    failures.during([iri], async () => {
+      const message = find(await store.recall(documentOf(iri)), iri);
+      plans.set(iri, planFor(root, message, changes.get(iri) as MessageChange));
+    }),
+  );
+  await each(
+    byFolder(waiting(), (iri) => planned(iri).on),
+    ([folder, joining]) =>
+      failures.during(joining, () => changeList(store, root, folder, joining, true)),
+  );
+  const left = new Map(iris.map((iri) => [iri, new Set<string>()]));
+  await each(waiting(), (iri) =>
+    failures.during([iri], async () => {
+      const { on, off, read } = planned(iri);
+      if (!on.size && !off.size && read === undefined) return;
+      await changeDocument(store, documentOf(iri), (loaded) =>
+        apply(find(loaded, iri), planned(iri), at, left.get(iri) as Set<string>),
+      );
+    }),
+  );
+  await each(
+    byFolder(waiting(), (iri) => {
+      // With nothing to take off the message, an interrupted move may still have left it listed.
+      const from = left.get(iri) as Set<string>;
+      return from.size ? from : planned(iri).off;
+    }),
+    ([folder, leaving]) =>
+      failures.during(leaving, () => changeList(store, root, folder, leaving, false)),
+  );
+  return failures.of(iris);
+}
+/** One message, which fails with the reason itself. */
+export async function changeMessage(
+  store: MailStore,
+  root: string,
+  iri: string,
+  change: MessageChange,
+  at?: Date,
+): Promise<void> {
+  const { failed } = await changeMessages(store, root, new Map([[iri, change]]), at);
+  if (failed[0]) throw failed[0].error;
+}

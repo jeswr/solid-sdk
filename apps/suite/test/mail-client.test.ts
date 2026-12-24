@@ -14,7 +14,7 @@ import {
   SYSTEM_KEYS,
 } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, mailDocument, TypeIndexDataset } from "../src/apps/mail/lib/model";
-import { parseQuery, SearchQueryError } from "../src/apps/mail/lib/search";
+import { SearchQueryError } from "../src/apps/mail/lib/search";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { mailboxChunks, mailboxFixture } from "./fixtures/mail-mbox";
@@ -156,7 +156,8 @@ describe("MailClient demo pod integration", () => {
     const results = await client.search(account, "");
     expect(results).toHaveLength(10);
     expect(results[0]!.latest.getTime()).toBeGreaterThan(results[1]!.latest.getTime());
-    await expect(client.search(account, "unknown:bad")).rejects.toBeInstanceOf(SearchQueryError);
+    // Not an operator, so it is looked for as it stands.
+    expect(await client.search(account, "unknown:bad")).toEqual([]);
     await expect(client.search(account, "", 0)).rejects.toThrow("Invalid search limit");
   });
   it("searches past a folder member whose document is gone, and still reports access failures", async () => {
@@ -365,13 +366,8 @@ describe("Folder keys and error copy", () => {
   it("maps every model code and safe query errors to readable copy", () => {
     for (const code of ["not-found", "forbidden", "conflict", "no-validator", "http"] as const)
       expect(mailErrorMessage(new MailError(code, 0))).not.toContain("Mail operation failed");
-    let queryError: unknown;
-    try {
-      parseQuery("bad:query");
-    } catch (error) {
-      queryError = error;
-    }
-    expect(mailErrorMessage(queryError)).toBe((queryError as Error).message);
+    // Words for developers are never shown.
+    expect(mailErrorMessage(new SearchQueryError("invalid-ast"))).toContain("Couldn't finish");
     expect(mailErrorMessage(new MailFileError())).toContain("Takeout .zip");
     expect(mailErrorMessage(new RangeError("Mail message exceeds import limit"))).toContain(
       "25 MiB",

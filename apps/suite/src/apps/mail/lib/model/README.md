@@ -43,13 +43,20 @@ Paging is stable over the loaded snapshot; it does not imply server paging.
 `setRead`, `setLabel`, `setStarred` and
 `setPlaces` persist conditional mutations. Stars are collection membership; read state is
 `schema:dateRead`. Membership is maintained as folder `schema:hasPart` and message
-`sioc:has_container`, preserving other labels. Cross-document writes are sequential.
+`sioc:has_container`, preserving other labels. They all go through `changeMessages` (`changes.ts`),
+which takes many messages and saves each document once: every message, and the list of every folder
+they join or leave. A save that finds a newer version makes the same change again on that version.
+The result names what failed and why; the rest is done.
+
+`MailStore.keep()` turns on a cache of the documents read (`kept.ts`). `changed(url)` drops one;
+`doubt()` has each compared with its folder's listing (time and size) before it is used again. A
+kept copy is only for showing and for starting a conditional save: the pod refuses an outdated one.
 
 A message is kept in at most one *place*: Inbox, Archive, Spam or Trash (`filing.ts`). `setPlaces`
 lists it in the new place before it leaves the old one, so an interrupted move shows it twice and
 never nowhere; repeating the move finishes it. Sent, Starred and labels are not places: they stay
 on a message in Trash or Spam, but paging, counts, search and suggestions show such mail only in
-Trash or Spam itself. `deleteForever` deletes only a message kept in the place it is given, Trash
+Trash or Spam itself. `deleteMessages` deletes only messages kept in the place it is given, Trash
 or Spam; any other message only leaves that place's list. The message document goes first, under
 its validator, so a message put back meanwhile keeps its files. Its own `.eml` and the files stored
 under its own name follow, never another address the document lists, then its conversation and

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import type { Place } from "../model";
+import type { ChangeResult, Place } from "../model";
 import type { QuotedText } from "../quotes";
 export interface FolderView {
   iri: string;
@@ -24,6 +24,15 @@ export interface ThreadRow {
   unread: boolean;
   starred: boolean;
   hasAttachment: boolean;
+  /** The keys of the folders it shows in. */
+  folders?: readonly string[];
+}
+/** A message of a conversation, as far as filing it goes. */
+export interface FiledMessage {
+  iri: string;
+  labels: string[];
+  /** An unsent draft, which stays in Drafts whatever happens to its conversation. */
+  draft: boolean;
 }
 export interface ThreadPage {
   items: ThreadRow[];
@@ -66,10 +75,7 @@ export interface ThreadView {
   subject: string;
   messages: MessageView[];
 }
-export interface BatchResult {
-  done: string[];
-  failed: { iri: string; error: unknown }[];
-}
+export type BatchResult = ChangeResult;
 export interface ImportProgress {
   messages: number;
   attachments: number;

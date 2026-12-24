@@ -21,9 +21,10 @@ metadata. Accounts use the model's reversible tilde escaping, decoded on listing
 The binary `mail/attachments/` namespace is excluded from the account picker.
 
 Folder paging and search operate on loaded pod snapshots. Search evaluates only
-the newest 5,000 message summaries, deduplicates matching conversations and
-returns at most 200 by default. The pod has no date-sorted server index, so
-obtaining that snapshot still requires reading folder-member metadata.
+the newest 5,000 messages, bodies included, deduplicates matching conversations and
+returns at most 200 by default, each with the text around the first match. The pod
+has no date-sorted server index, so the first search or folder reads the messages;
+after that the store's kept copies answer.
 
 The streaming importer uses one model splitter and one MIME parse per message.
 Per-message MIME and persistence failures are reported and processing continues.

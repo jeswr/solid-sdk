@@ -31,6 +31,6 @@ it("says a message is the reader's from its address, never from the sender's nam
   expect(row("named")?.recipients).toBeUndefined();
   const open = async (subject: string) =>
     (await client.thread(row(subject)?.iri as string)).messages[0];
-  expect(await open("mine")).toMatchObject({ fromMe: true, from: "me <sam@example.org>" });
+  expect(await open("mine")).toMatchObject({ fromMe: true, from: "me <SAM@example.org>" });
   expect(await open("named")).toMatchObject({ fromMe: false, from: "pat@example.org" });
 });
