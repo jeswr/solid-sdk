@@ -121,13 +121,17 @@ test("a day is read off a trend by touch, mouse and keyboard, and opens in its a
   await expect(spending.getByText(/^On average .* a day over \d+ days/)).toBeVisible();
   await noOverflow(page);
   // Leaving by the link and coming Back returns to the day as well as the period.
-  await expect(page).toHaveURL(/period=150&money\.spending\.GBP=2026-\d\d-\d\d$/);
+  // The day before it, which the click chose, may still be in the address for a moment.
+  const at = new URL((await day.getAttribute("href")) as string, page.url()).searchParams;
+  await expect(page).toHaveURL(new RegExp(`period=150&money\\.spending\\.GBP=${at.get("to")}$`));
   const link = await day.innerText();
   await day.click();
   await expect(page.getByRole("heading", { name: "Transactions", level: 1 })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("radio", { name: "5 months" })).toBeChecked({ timeout: 30_000 });
   await expect(day).toHaveText(link);
+  // Its dot is lit again too.
+  await expect(plot.locator(".sc-chosen")).toHaveCount(1);
 });
 
 test("a comparison survives a reload, trades sides, and leads to the days behind it", async ({
@@ -197,7 +201,9 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible({
     timeout: 30_000,
   });
+  // The heading is there from the start, the numbers once the samples are read.
   const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week).toBeVisible({ timeout: 30_000 });
   await expect(week.getByRole("listitem").filter({ hasText: "Steps" })).toContainText("a day");
   await expect(
     page.getByRole("region", { name: "What stands out" }).getByRole("listitem").first(),
@@ -257,4 +263,74 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(page.getByRole("heading", { name: "Health", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await context.setOffline(false);
+});
+
+test("goes back week by week, keeps the week after a reload, and returns to this one", async ({
+  page,
+}) => {
+  await open(page);
+  const now = page.getByRole("region", { name: "Last seven days" });
+  const before = page.getByRole("region", { name: "Seven earlier days" });
+  const thisWeek = await now.getByRole("listitem").filter({ hasText: "Steps" }).innerText();
+  await now.getByRole("button", { name: "Earlier" }).click();
+  await expect(before.getByText(/^28 Oct.*3 Nov 2026$/)).toBeVisible();
+  await before.getByRole("button", { name: "Earlier" }).click();
+  await expect(before.getByRole("heading", { name: "2 weeks before" })).toBeVisible();
+  await expect(page).toHaveURL(/\?week=2$/);
+  await accessible(page);
+  await noOverflow(page);
+  await page.reload();
+  await expect(before.getByText(/^21.*27 Oct 2026$/)).toBeVisible({ timeout: 30_000 });
+  const steps = before.getByRole("listitem").filter({ hasText: "Steps" });
+  expect(await steps.innerText()).not.toBe(thisWeek);
+  await before.getByRole("button", { name: "Last 7 days" }).click();
+  await expect(now).toBeVisible();
+  await expect(page).toHaveURL(/\/insights\/?$/);
+});
+test("shows everything that goes with one thing, from its trend to each chart", async ({
+  page,
+}) => {
+  await open(page, "/trends");
+  await page
+    .getByRole("navigation", { name: "Jump to" })
+    .getByRole("link", { name: "Sleep", exact: true })
+    .click();
+  const sleep = page.getByRole("region", { name: "Sleep", exact: true });
+  await expect(sleep).toBeInViewport();
+  await accessible(page);
+  await noOverflow(page);
+  await sleep.getByRole("link", { name: "What goes with sleep" }).click();
+  await expect(page.getByRole("heading", { name: "Compare", level: 1 })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Compare", exact: true })).toHaveText("Sleep");
+  const around = page.getByRole("region", { name: "What goes with sleep" });
+  const links = around.getByRole("button");
+  await expect(links.nth(1)).toBeVisible();
+  await expect(links.first()).toHaveAttribute("aria-current", "true");
+  await accessible(page);
+  await noOverflow(page);
+  const title = await links.nth(1).evaluate((element) => element.firstChild?.textContent ?? "");
+  await links.nth(1).click();
+  await expect(page.getByRole("status").getByRole("heading", { name: title })).toBeInViewport();
+  await expect(around.getByText(/^No clear link with /)).toBeVisible();
+});
+test("shows what it read last at once when someone comes back from another app", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(page.getByText(/^Read at /)).toBeVisible();
+  await page.getByRole("link", { name: "Steps", exact: true }).click();
+  await page.getByRole("link", { name: "Open steps in Health" }).click();
+  await expect(page).toHaveURL(/\/health\/m\/steps/);
+  await page.evaluate(() => {
+    const seen = window as unknown as { skeleton?: boolean };
+    seen.skeleton = false;
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Reading your records"]')) seen.skeleton = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Steps", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { skeleton?: boolean }).skeleton)).toBe(
+    false,
+  );
 });

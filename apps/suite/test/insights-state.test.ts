@@ -365,3 +365,47 @@ describe("a refresh that fails, and sources turned off", () => {
     set.mockRestore();
   });
 });
+
+describe("coming back to Insights", () => {
+  const before = { sources: [source("found")], now: new Date("2026-11-11T09:00:00Z") };
+  const deps = (load: () => Promise<Source[]>) => ({
+    load: vi.fn(load),
+    seed: vi.fn().mockResolvedValue(undefined),
+    now: () => now,
+  });
+  it("shows what was read last at once, then what is there now, and hands that on", async () => {
+    const onRead = vi.fn();
+    const fresh = [{ ...source("found"), days: 3 }];
+    const store = createInsightsStore(
+      session,
+      "UTC",
+      deps(async () => fresh),
+      before,
+      onRead,
+    );
+    expect(store.getSnapshot()).toEqual({ status: "ready", refreshing: false, ...before });
+    await store.refresh();
+    expect(store.getSnapshot()).toMatchObject({ sources: fresh, now });
+    expect(onRead).toHaveBeenCalledExactlyOnceWith({ sources: fresh, now });
+  });
+  it("keeps it when reading again fails", async () => {
+    const onRead = vi.fn();
+    const store = createInsightsStore(
+      session,
+      "UTC",
+      deps(async () => {
+        throw new Error("offline");
+      }),
+      before,
+      onRead,
+    );
+    await store.refresh();
+    expect(store.getSnapshot()).toEqual({
+      status: "ready",
+      refreshing: false,
+      stale: true,
+      ...before,
+    });
+    expect(onRead).not.toHaveBeenCalled();
+  });
+});

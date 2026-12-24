@@ -2,13 +2,64 @@
 "use client";
 import type { Series } from "@jeswr/suite-insights";
 import { Button, EmptyState } from "@jeswr/suite-ui";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Link2 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatDay } from "@/lib/dates";
 import { APPS, recordsLink } from "../lib/apps";
 import { inSentence } from "../lib/metrics";
+import type { Link as Found, goesWith } from "../lib/presentation";
 import type { Source } from "../lib/sources";
+
+/** Everything there is to say about one kind of record, each link a press away from its chart. */
+export function GoesWith({
+  subject,
+  around: { links, none, tooFew },
+  shown,
+  onChoose,
+}: {
+  subject: Series;
+  around: ReturnType<typeof goesWith>;
+  shown(link: Found): boolean;
+  onChoose(link: Found): void;
+}) {
+  const title = `What goes with ${inSentence(subject.label)}`;
+  /** The one link there is needs no list when it is the one already on the page. */
+  const listed = links.length > 1 || !links.every(shown);
+  if (!listed && none.length + tooFew.length === 0) return null;
+  const names = (series: readonly Series[]) => list(series.map((s) => inSentence(s.label)));
+  return (
+    <section aria-label={title}>
+      <h2>{title}</h2>
+      {listed && (
+        <ul className="ins-notices">
+          {links.map((link) => (
+            <li key={link.partner.id}>
+              <Link2 size={18} aria-hidden="true" />
+              <button
+                type="button"
+                data-slot="insights"
+                aria-current={shown(link) ? "true" : undefined}
+                onClick={() => onChoose(link)}
+              >
+                {link.title}
+                <span className="ins-muted">{shown(link) ? "Shown above" : link.verdict}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {none.length > 0 && (
+        <p className="ins-muted">
+          No clear link with {names(none)}, on the same day or a day apart.
+        </p>
+      )}
+      {tooFew.length > 0 && (
+        <p className="ins-muted">Too few days yet to compare with {names(tooFew)}.</p>
+      )}
+    </section>
+  );
+}
 
 const list = (names: string[]) => new Intl.ListFormat().format(names);
 

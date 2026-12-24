@@ -1,5 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type Finding, laggedCorrelation, type Series, shiftDay } from "@jeswr/suite-insights";
+import {
+  type Finding,
+  insights,
+  laggedCorrelation,
+  type Series,
+  shiftDay,
+} from "@jeswr/suite-insights";
 import { describe, expect, it } from "vitest";
 import { APPS, recordsLink } from "../src/apps/insights/lib/apps";
 import { drawn, duration, inSentence, metric } from "../src/apps/insights/lib/metrics";
@@ -8,11 +14,15 @@ import {
   changeText,
   compareDays,
   describeFinding,
+  goesWith,
   lastSevenDays,
   longEnough,
   notices,
   pairVerdict,
   pickedPair,
+  sameEveryWeekday,
+  weekDays,
+  weeksBack,
   wholeDays,
 } from "../src/apps/insights/lib/presentation";
 
@@ -423,4 +433,115 @@ describe("ways on", () => {
       ),
     ).toBe(false);
   });
+});
+
+describe("weeks before this one", () => {
+  it("names the days of each, back to the first record", () => {
+    expect(weekDays(now, "UTC", 0)).toEqual({ from: "2026-11-04", to: "2026-11-10" });
+    expect(weekDays(now, "UTC", 2)).toEqual({ from: "2026-10-21", to: "2026-10-27" });
+    const days = (count: number) => [
+      daily(
+        "health.steps",
+        repeat(count, () => 1),
+      ),
+    ];
+    expect(weeksBack([], now, "UTC")).toBe(0);
+    expect(weeksBack([daily("health.steps", []), ...days(7)], now, "UTC")).toBe(0);
+    expect(weeksBack(days(8), now, "UTC")).toBe(1);
+    expect(weeksBack(days(21), now, "UTC")).toBe(2);
+  });
+  it("tells an earlier week beside the one before it, and nothing later", () => {
+    const steps = daily("health.steps", [
+      ...repeat(7, () => 1000),
+      ...repeat(7, () => 3000),
+      ...repeat(7, () => 9000),
+    ]);
+    expect(lastSevenDays(steps, now, "UTC", 1)).toEqual({
+      value: expect.closeTo(3000),
+      days: 7,
+      delta: expect.closeTo(2000),
+    });
+    expect(lastSevenDays(steps, now, "UTC", 2)).toEqual({
+      value: expect.closeTo(1000),
+      days: 7,
+      delta: null,
+    });
+  });
+});
+describe("what goes with one thing", () => {
+  const steps = daily(
+    "health.steps",
+    repeat(60, (i) => 4000 + ((i * 11) % 35) * 100),
+  );
+  const next = daily(
+    "health.sleep",
+    repeat(60, (i) => 300 + (((i - 1) * 11 + 35) % 35) * 5),
+  );
+  const tired = { ...next, id: "journal.mood", points: next.points.slice(-9) };
+  const flat = daily(
+    "health.weight",
+    repeat(60, (i) => 60 + ((i * 17) % 29) / 10),
+  );
+  const all = [steps, next, tired, flat];
+  const findings = insights(all, { timeZone: "UTC", limit: Number.POSITIVE_INFINITY });
+  it("tells a link from either side, with the days apart turned round", () => {
+    const one = goesWith(steps, all, findings, "UTC");
+    expect(one.links.map((l) => [l.partner.id, l.lagDays])).toEqual([["health.sleep", 1]]);
+    const other = goesWith(next, all, findings, "UTC");
+    expect(other.links.map((l) => [l.partner.id, l.lagDays])).toEqual([["health.steps", -1]]);
+    expect(other.links[0]?.title).toBe(one.links[0]?.title);
+    expect(one.links[0]?.verdict).toBe("A strong link. 59 days");
+    expect(one.none).toEqual([flat]);
+    expect(one.tooFew).toEqual([tired]);
+  });
+  it("leaves the same day as it is, and a finding it can't put in words out", () => {
+    const same = { ...next, points: steps.points.map((p) => ({ ...p, value: p.value / 10 })) };
+    const pair = [same, steps];
+    const [finding] = insights(pair, { timeZone: "UTC" }) as [Finding];
+    expect(goesWith(steps, pair, [finding], "UTC").links[0]?.lagDays).toBe(0);
+    // Worked out again from the days themselves.
+    const again = goesWith(steps, pair, [{ ...finding, pairs: [] }], "UTC");
+    expect(again.links.map((l) => l.partner.id)).toEqual(["health.sleep"]);
+  });
+});
+describe("weekdays that are all alike", () => {
+  const week = (...values: number[]) => values.map((value) => ({ value }));
+  it("says so in words, with the range where there is one", () => {
+    const rate = daily("health.heartRate", []);
+    expect(sameEveryWeekday(rate, week(60, 61, 60, 62, 61, 60, 60))).toBe(
+      "About the same every day of the week: from 60 bpm to 62 bpm on average.",
+    );
+    expect(sameEveryWeekday(rate, week(60, 60, 60, 60, 60, 60, 60))).toBe(
+      "About the same every day of the week: 60 bpm on average.",
+    );
+  });
+  it("leaves the bars where they differ, are few, or count things", () => {
+    const rate = daily("health.heartRate", []);
+    expect(sameEveryWeekday(rate, week(60, 61, 60, 70, 61, 60, 60))).toBeNull();
+    expect(sameEveryWeekday(rate, week(60, 60))).toBeNull();
+    expect(sameEveryWeekday(daily("music.listens", []), week(6, 6, 6, 6, 6, 6, 6))).toBeNull();
+  });
+});
+
+it("never says there is no link where Compare shows one", () => {
+  // Nearly every day the same, so the days can't be split evenly by it.
+  const low = (i: number) => (i * 7) % 60 < 6;
+  const mood = daily(
+    "journal.mood",
+    repeat(60, (i) => (low(i) ? 1 : 5)),
+  );
+  const steps = daily(
+    "health.steps",
+    repeat(60, (i) => (low(i) ? 2000 : 8000) + ((i * 13) % 11)),
+  );
+  const all = [mood, steps];
+  for (const [subject, partner] of [all, [steps, mood]] as [Series, Series][]) {
+    const { linked } = pickedPair(laggedCorrelation(subject, partner, "UTC"), 0, 2);
+    expect(linked).toBe(true);
+    const around = goesWith(subject, all, [], "UTC");
+    expect(around.none).toEqual([]);
+    expect(around.links.map((l) => l.partner.id)).toEqual(
+      subject === steps ? ["journal.mood"] : [],
+    );
+  }
 });

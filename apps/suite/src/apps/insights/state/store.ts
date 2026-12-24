@@ -18,6 +18,11 @@ export interface StoreDependencies {
   load: typeof loadSources;
   now: () => Date;
 }
+/** What was read last, kept while someone moves between apps. */
+export interface LastRead {
+  sources: Source[];
+  now: Date;
+}
 /** Session-owned state; late reads and unmounted sessions can never publish results. */
 export function createInsightsStore(
   session: PodSession,
@@ -27,13 +32,10 @@ export function createInsightsStore(
     load: loadSources,
     now: () => new Date(),
   },
+  /** Shown at once, until it has been read again. */
+  last?: LastRead,
+  onRead?: (read: LastRead) => void,
 ) {
-  let snapshot: InsightsSnapshot = {
-    status: "loading",
-    sources: [],
-    refreshing: false,
-    now: dependencies.now(),
-  };
   let generation = 0;
   let off = readOff(session.webId);
   /** Whether what is stored is what was chosen, and so also what another tab chose. */
@@ -42,7 +44,7 @@ export function createInsightsStore(
     if (kept) off = readOff(session.webId);
   };
   /** As read. What is shown leaves out the sources turned off since. */
-  let loaded: Source[] = [];
+  let loaded: Source[] = last?.sources ?? [];
   const listeners = new Set<() => void>();
   const publish = (next: InsightsSnapshot) => {
     snapshot = next;
@@ -54,6 +56,12 @@ export function createInsightsStore(
         return { id: source.id, label: source.label, status: "off", days: 0, series: [] };
       return source.status === "off" ? { ...source, status: "unread" } : source;
     });
+  let snapshot: InsightsSnapshot = {
+    status: last ? "ready" : "loading",
+    sources: shown(),
+    refreshing: false,
+    now: last?.now ?? dependencies.now(),
+  };
   /** One failed refresh doesn't take away what is already on the screen. */
   const failed = (sources: Source[]) => {
     if (loaded.some((source) => source.status === "found"))
@@ -80,6 +88,7 @@ export function createInsightsStore(
       if (wanted.length > 0 && wanted.every((source) => source.status === "error"))
         return failed(sources);
       loaded = sources;
+      onRead?.({ sources, now });
       publish({ status: "ready", sources: shown(), now, refreshing: false });
       // Turned on while the rest was being read without it.
       if (left.some((id) => !off.includes(id))) await refresh();

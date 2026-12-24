@@ -281,7 +281,7 @@ it("preserves the newest undo when an earlier deletion settles or is undone", as
   const undoFirst = state.remove(item);
   state.remove(second);
   undoFirst();
-  expect(state.getSnapshot().undo?.item.url).toBe(second.url);
+  expect(state.getSnapshot().undoable?.map((entry) => entry.item.url)).toEqual([second.url]);
   state.dispose();
   const other = fixture();
   vi.mocked(other.repository.list).mockResolvedValue([item, second]);
