@@ -153,3 +153,13 @@ test("FIX F: a symlinked scan ROOT is rejected, not silently followed", () => {
   // The real directory itself still scans normally.
   expect(scanInsigniaTree([realRoot], { ...MARKS, rootDir: ROOT }).length).toBeGreaterThan(0);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+test("reports the right line after emoji and other characters beyond the basic plane", () => {
+  // Each one is two UTF-16 units but was counted once, so every later line was too high.
+  const text = `${"\u{1F600}".repeat(60)}\nplain line\nthe Acme\nCorp seal\nplain\nplain\nplain\nthe XYZ token`;
+  expect(insigniaFindings(text, MARKS).map(({ id, line }) => [id, line])).toEqual([
+    ["banned-mark-2", 8],
+    ["banned-mark-1", 3],
+  ]);
+});
