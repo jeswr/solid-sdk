@@ -4,16 +4,18 @@
  * PowerPoint, Google Slides, Keynote, LibreOffice or Slides itself.
  *
  * What comes in: slide order, titles, text with its lists, bold, italic, strikethrough, code and
- * links, two columns, speaker notes, hidden slides, the shape of the slides, and one picture for
- * each slide with its description. Everything else is counted in `skipped`, to be told to the
+ * links, tables, the words of diagrams, two columns, speaker notes, hidden slides, the shape of the
+ * slides, and one picture for each slide with its crop and description. Everything else is counted in `skipped`, to be told to the
  * person. Reading happens in memory: nothing is requested from the network, whatever the file
  * points at, and nothing is written.
  */
 import { type Deck, decodeDeck, newDeck, newSlide, type Slide, THEMES } from "@jeswr/solid-slides";
 import type { Box } from "../design";
 import { PICTURE_LIMIT } from "../picture-files";
+import { type BlockNote, blockNote } from "../pptx-text";
 import { UNTITLED } from "../templates";
 import { isSlideLink, type TextMark, type TextNode } from "../text/markdown";
+import type { Crop } from "./crop";
 import { ImportFileError, type Skipped, type SkippedKind, skip } from "./files";
 import {
   damaged,
@@ -23,7 +25,7 @@ import {
   resolvePart,
   tooLarge,
 } from "./package";
-import { type ImportedParagraph, paragraphsToMarkdown, plainText } from "./text";
+import { type ImportedParagraph, paragraphsToMarkdown, plainText, withoutBold } from "./text";
 
 export const MAX_SLIDES = 500;
 /** Letters in all slides together: what a presentation can still be saved with. */
@@ -33,6 +35,8 @@ export const MAX_PICTURE_BYTES = 200 * 1024 * 1024;
 export interface ImportedPicture {
   name: string;
   file: Blob;
+  /** The edges its author hid. */
+  crop?: Crop;
 }
 export interface ImportedDeck {
   deck: Deck;
@@ -136,6 +140,18 @@ function markerFrom(sources: readonly (Element | undefined)[]): ImportedParagrap
   return undefined;
 }
 
+/** What Slides' own export noted about a paragraph that PowerPoint has no word for. */
+function blockOf(look: Element | undefined): Pick<ImportedParagraph, "heading" | "quote" | "rule"> {
+  const noted = kids(kid(look, "extLst"), "ext").map((note) => note.getAttribute("uri") ?? "");
+  const has = (name: BlockNote) => noted.includes(blockNote(name));
+  const heading = ([1, 2, 3] as const).find((level) => has(`heading-${level}`));
+  return {
+    ...(heading ? { heading } : {}),
+    ...(has("quote") ? { quote: true } : {}),
+    ...(has("rule") ? { rule: true } : {}),
+  };
+}
+
 const PICTURE_TYPES: [type: string, extension: string, signature: RegExp][] = [
   ["image/png", "png", /^\x89PNG/],
   ["image/jpeg", "jpg", /^\xff\xd8\xff/],
@@ -146,6 +162,16 @@ const PICTURE_TYPES: [type: string, extension: string, signature: RegExp][] = [
 /** Some apps describe a picture by its file's name, which tells a listener nothing. */
 const FILE_NAME = /^\S+\.(?:png|jpe?g|gif|webp|bmp|tiff?|svg)$/i;
 
+/** The edges hidden by a crop, given in thousandths of a percent; undefined when there are none. */
+function cropOf(edges: Element | undefined): Crop | undefined {
+  const side = (name: string) => Math.max(0, number(edges, name)) / 100_000;
+  const crop = { left: side("l"), top: side("t"), right: side("r"), bottom: side("b") };
+  const { left, top, right, bottom } = crop;
+  // A crop that leaves nothing is a mistake in the file.
+  if (left + right >= 1 || top + bottom >= 1) return undefined;
+  return left || top || right || bottom ? crop : undefined;
+}
+
 interface TextShape {
   mark: Element | undefined;
   box: Box | undefined;
@@ -155,21 +181,97 @@ interface PictureShape {
   path: string;
   alt: string;
   area: number;
-  cropped: boolean;
+  crop: Crop | undefined;
 }
 const hasText = ({ paragraphs }: TextShape) =>
-  paragraphs.some(({ nodes }) => plainText(nodes).trim());
+  paragraphs.some(({ nodes, table }) => table || plainText(nodes).trim());
 const plainShape = ({ paragraphs }: TextShape) =>
   paragraphs.map(({ nodes }) => plainText(nodes)).join("\n");
+
+/** The share of a slide below which a picture beside a table is left out. */
+const LOGO = 0.08;
+/** More cells than this can't be read on a slide, and a file could claim millions. */
+export const MAX_CELLS = 2_000;
+interface ReadCell {
+  paragraphs: ImportedParagraph[];
+  align: "center" | "right" | undefined;
+  /** How many columns it covers. */
+  span: number;
+  /** Covered by the cell to its left. */
+  covered: boolean;
+}
+const saysSomething = ({ paragraphs }: ReadCell) =>
+  paragraphs.some(({ nodes }) => plainText(nodes).trim());
+/**
+ * A table as the slide keeps it: every row as long, each cell its lines of text. Rows merged into
+ * one cell at the top or bottom are a caption, and become text above or below.
+ */
+function tableOf(read: readonly ReadCell[][], width: number): ImportedParagraph[] {
+  const caption = (row: readonly ReadCell[] | undefined) =>
+    width > 1 && row !== undefined && (row[0]?.span ?? 1) >= width;
+  let first = 0;
+  let last = read.length;
+  while (caption(read[first])) first++;
+  while (last > first && caption(read[last - 1])) last--;
+  const words = (rows: readonly ReadCell[][]) =>
+    rows.flatMap((cells) => (cells[0] as ReadCell).paragraphs);
+  const rows = read.slice(first, last);
+  // Merging the same cells in every row makes them one column.
+  const columns = Array.from({ length: width }, (_, x) => x).filter((x) =>
+    rows.some((cells) => cells[x] && !cells[x].covered),
+  );
+  const aligned = columns.map((x) => {
+    const filled = rows.slice(1).flatMap((cells) => {
+      const cell = cells[x];
+      return cell && saysSomething(cell) ? [cell.align] : [];
+    });
+    return (["center", "right"] as const).find(
+      (side) => filled.filter((align) => align === side).length * 2 > filled.length,
+    );
+  });
+  const table: TextNode = {
+    type: "table",
+    content: rows.map((cells, y) => ({
+      type: "tableRow",
+      content: columns.map((x, column) => {
+        const lines = (cells[x]?.paragraphs ?? []).filter(({ nodes }) => plainText(nodes).trim());
+        const align = aligned[column];
+        return {
+          type: y ? "tableCell" : "tableHeader",
+          ...(align ? { attrs: { align } } : {}),
+          content: lines.map(({ nodes, marker }) => ({
+            type: "paragraph",
+            content: [
+              // A cell can't hold a list, so a bullet becomes part of its line.
+              ...(marker === "bullet" && lines.length > 1 ? [{ type: "text", text: "• " }] : []),
+              ...(y ? nodes : nodes.map(withoutBold)),
+            ],
+          })),
+        };
+      }),
+    })),
+  };
+  return [
+    ...words(read.slice(0, first)),
+    ...(rows.length ? [{ nodes: [], level: 0, table }] : []),
+    ...words(read.slice(last)),
+  ];
+}
+const ALIGNED: Record<string, "center" | "right"> = { ctr: "center", r: "right" };
 
 class PresentationReader {
   readonly skipped: Skipped = new Map();
   readonly pictures = new Map<string, ImportedPicture>();
   private sheets = new Map<string, Sheet>();
   private media = new Map<string, ImportedPicture | SkippedKind>();
+  private cuts = new Map<string, ImportedPicture>();
   private pictureBytes = 0;
   private letters = 0;
-  constructor(private file: OfficePackage) {}
+  constructor(
+    private file: OfficePackage,
+    /** Whether Slides made the file, whose layouts are then taken at their word. */
+    private own: boolean,
+  ) {}
 
   private sheet(path: string): Sheet {
     const known = this.sheets.get(path);
@@ -229,6 +331,37 @@ class PresentationReader {
       return [{ type: "text", text, ...(marks.length ? { marks } : {}) }];
     });
   }
+  /** The points of a diagram, each one level below the point it belongs to. */
+  private diagram(path: string, note: (kind: SkippedKind) => void): ImportedParagraph[] {
+    const model = this.file.size(path) === undefined ? undefined : this.file.xml(path);
+    const points = new Map(
+      kids(kid(model, "ptLst"), "pt").map((point) => [point.getAttribute("modelId"), point]),
+    );
+    const below = new Map<string | null, Element[]>();
+    for (const line of kids(kid(model, "cxnLst"), "cxn")) {
+      if (!/^(?:parOf)?$/.test(line.getAttribute("type") ?? "")) continue;
+      const from = line.getAttribute("srcId");
+      below.set(from, [...(below.get(from) ?? []), line]);
+    }
+    const found: ImportedParagraph[] = [];
+    const visit = (id: string | null, level: number) => {
+      const lines = below.get(id) ?? [];
+      // Each point is taken once, so a file that goes round in circles still ends.
+      below.delete(id);
+      for (const line of lines.sort((a, b) => number(a, "srcOrd") - number(b, "srcOrd"))) {
+        const next = line.getAttribute("destId");
+        const nodes = kids(kid(points.get(next), "t"), "p").flatMap((paragraph, at): TextNode[] => [
+          ...(at ? [{ type: "text", text: " " }] : []),
+          ...this.nodes(paragraph, new Map(), note),
+        ]);
+        const said = plainText(nodes).trim() !== "";
+        if (said) found.push({ nodes, level, marker: "bullet" });
+        visit(next, said ? Math.min(8, level + 1) : level);
+      }
+    };
+    for (const [id, point] of points) if (point.getAttribute("type") === "doc") visit(id, 0);
+    return found;
+  }
   private notes(path: string): string {
     const notes = this.related(path, "notesSlide");
     if (!notes) return "";
@@ -262,6 +395,14 @@ class PresentationReader {
     return picture;
   }
 
+  /** One picture for each way it is cropped, so slides that show the same part share it. */
+  private cropped(path: string, picture: ImportedPicture, crop: Crop): ImportedPicture {
+    const key = `${path}|${Object.values(crop).join()}`;
+    const known = this.cuts.get(key) ?? { ...picture, crop };
+    this.cuts.set(key, known);
+    return known;
+  }
+
   slide(path: string, position: number, size: { w: number; h: number }): Slide {
     const root = this.file.xml(path);
     const relations = this.file.relations(path);
@@ -286,8 +427,67 @@ class PresentationReader {
         path: resolvePart(path, relation.target),
         alt: alt.replace(FILE_NAME, ""),
         area: box ? box.w * box.h : 0,
-        cropped: [...(kid(fill, "srcRect")?.attributes ?? [])].some(({ value }) => Number(value)),
+        crop: cropOf(kid(fill, "srcRect")),
       });
+    };
+    /** Paragraphs with their lists, from their own look or the nearest style that says. */
+    const paragraphsOf = (
+      body: Element | undefined,
+      styles: readonly (Element | undefined)[],
+    ): ImportedParagraph[] =>
+      kids(body, "p").map((paragraph) => {
+        const look = kid(paragraph, "pPr");
+        const level = Math.min(8, Math.max(0, number(look, "lvl")));
+        const marker = markerFrom([
+          look,
+          ...styles.map((style) => kid(style, `lvl${level + 1}pPr`)),
+        ]);
+        return {
+          nodes: this.nodes(paragraph, relations, note),
+          level,
+          ...(marker ? { marker } : {}),
+          ...blockOf(look),
+        };
+      });
+    const addTable = (frame: Element, space: Space) => {
+      const rows = kids(kid(frame, "graphic", "graphicData", "tbl"), "tr").map((row) =>
+        kids(row, "tc"),
+      );
+      const width = Math.max(0, ...rows.map((cells) => cells.length));
+      if (!width || rows.length * width > MAX_CELLS) {
+        note("table");
+        return;
+      }
+      const box = boxOf(kid(frame, "xfrm"), space);
+      const read = rows.map((cells) =>
+        cells.map((cell): ReadCell => {
+          const body = kid(cell, "txBody");
+          for (const _ of all(body, "oMath")) note("equation");
+          return {
+            paragraphs: paragraphsOf(body, [kid(body, "lstStyle")]),
+            align: ALIGNED[kid(body, "p", "pPr")?.getAttribute("algn") ?? ""],
+            span: number(cell, "gridSpan", 1),
+            covered: isOn(cell.getAttribute("hMerge")),
+          };
+        }),
+      );
+      // A table of one cell is a box around some text.
+      const paragraphs =
+        rows.length * width === 1
+          ? read.flat().flatMap(({ paragraphs }) => paragraphs)
+          : tableOf(read, width);
+      texts.push({ mark: undefined, box, paragraphs });
+    };
+    /** A diagram's words as the list its author typed, or false when it can't be read. */
+    const addDiagram = (frame: Element, space: Space): boolean => {
+      const ids = kid(frame, "graphic", "graphicData", "relIds");
+      const target = relations.get(String(reference(ids, "dm")));
+      if (!target || target.external) return false;
+      const paragraphs = this.diagram(resolvePart(path, target.target), note);
+      if (!paragraphs.length) return false;
+      note("diagramText");
+      texts.push({ mark: undefined, box: boxOf(kid(frame, "xfrm"), space), paragraphs });
+      return true;
     };
     const addShape = (shape: Element, space: Space) => {
       const own = kid(shape, "nvSpPr", "nvPr");
@@ -306,19 +506,7 @@ class PresentationReader {
         ...[shape, ...sources].map((source) => kid(source, "txBody", "lstStyle")),
         mark && !TITLES.includes(type) ? kid(master, "bodyStyle") : undefined,
       ];
-      const paragraphs = kids(body, "p").map((paragraph): ImportedParagraph => {
-        const look = kid(paragraph, "pPr");
-        const level = Math.min(8, Math.max(0, number(look, "lvl")));
-        const marker = markerFrom([
-          look,
-          ...styles.map((style) => kid(style, `lvl${level + 1}pPr`)),
-        ]);
-        return {
-          nodes: this.nodes(paragraph, relations, note),
-          level,
-          ...(marker ? { marker } : {}),
-        };
-      });
+      const paragraphs = paragraphsOf(body, styles);
       const text = { mark, box, paragraphs };
       const equations = all(body, "oMath");
       for (const _ of equations) note("equation");
@@ -361,8 +549,10 @@ class PresentationReader {
           }
           case "graphicFrame": {
             const uri = kid(child, "graphic", "graphicData")?.getAttribute("uri") ?? "";
-            const kinds = ["table", "chart", "diagram"] as const;
-            note(kinds.find((kind) => uri.includes(`/${kind}`)) ?? "object");
+            const kinds = ["chart", "diagram"] as const;
+            if (uri.endsWith("/table")) addTable(child, space);
+            else if (!uri.endsWith("/diagram") || !addDiagram(child, space))
+              note(kinds.find((kind) => uri.includes(`/${kind}`)) ?? "object");
             break;
           }
           case "grpSp":
@@ -388,17 +578,22 @@ class PresentationReader {
       note("animation");
     if ([...relations.values()].some(({ type }) => type === "comments")) note("comment");
 
+    // A picture takes half the slide, which a table needs more than a logo does.
+    const tabled = texts.some(({ paragraphs }) => paragraphs.some(({ table }) => table));
     let picture: ImportedPicture | undefined;
     let alt = "";
     for (const shape of shown.sort((a, b) => b.area - a.area)) {
-      const loaded = picture ? "extraPicture" : this.picture(shape.path);
+      const loaded = picture
+        ? "extraPicture"
+        : tabled && shape.area < LOGO * size.w * size.h
+          ? "tablePicture"
+          : this.picture(shape.path);
       if (typeof loaded === "string") {
         note(loaded);
         continue;
       }
-      picture = loaded;
+      picture = shape.crop ? this.cropped(shape.path, loaded, shape.crop) : loaded;
       alt = shape.alt;
-      if (shape.cropped) note("crop");
     }
 
     const { title, columns } = arrange(texts, size);
@@ -406,8 +601,17 @@ class PresentationReader {
       paragraphsToMarkdown(column.flatMap(({ paragraphs }) => paragraphs)),
     );
     const kind = layout?.type ?? "";
-    const opening =
-      kind === "secHead"
+    const both = [body, second].filter(Boolean).join("\n\n");
+    // Some decks put every slide on the title layout. An opening has room for a few lines only.
+    const said = texts.flatMap(({ paragraphs }) => paragraphs);
+    const brief =
+      this.own ||
+      (both.length <= OPENING_LETTERS &&
+        !tabled &&
+        said.filter(({ nodes }) => plainText(nodes).trim()).length <= OPENING_LINES);
+    const opening = !brief
+      ? undefined
+      : kind === "secHead"
         ? "section"
         : kind === "title" ||
             texts.some(({ mark }) =>
@@ -417,7 +621,6 @@ class PresentationReader {
           : undefined;
     // A column left empty still makes two, if the slide was laid out that way.
     const twoColumns = columns.length > 1 && ((body && second) || /^two/.test(kind));
-    const both = [body, second].filter(Boolean).join("\n\n");
     const slide: Slide = {
       ...newSlide(),
       position,
@@ -436,6 +639,9 @@ class PresentationReader {
   }
 }
 
+/** The most an opening's subtitle holds before it has to be set small; its title counts as a line. */
+const OPENING_LETTERS = 240;
+const OPENING_LINES = 5;
 const NOWHERE: Box = { x: 0, y: Number.MAX_SAFE_INTEGER, w: 0, h: 0 };
 const LONGEST_HEADING = 120;
 /** Sorts a slide's text into its title and one or two columns, in reading order. */
@@ -461,6 +667,7 @@ function arrange(
     !first.mark &&
     first.paragraphs.length === 1 &&
     !first.paragraphs[0]?.marker &&
+    !first.paragraphs[0]?.table &&
     hasText(first) &&
     plainShape(first).length <= LONGEST_HEADING &&
     (!next || row(first) < row(next))
@@ -504,14 +711,15 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
       );
     const sizes = kid(root, "sldSz");
     const size = { w: number(sizes, "cx", 12192000), h: number(sizes, "cy", 6858000) };
-    const reader = new PresentationReader(file);
+    const theme = [...relations.values()].find(({ type }) => type === "theme");
+    const own = theme && file.xml(resolvePart(path, theme.target)).getAttribute("name");
+    const look = THEMES.find((value) => own === `Suite ${value}`);
+    const reader = new PresentationReader(file, look !== undefined);
     const slides = listed.map((entry, position) => {
       const relation = relations.get(String(reference(entry, "id")));
       if (!relation) throw damaged();
       return reader.slide(resolvePart(path, relation.target), position, size);
     });
-    const theme = [...relations.values()].find(({ type }) => type === "theme");
-    const own = theme && file.xml(resolvePart(path, theme.target)).getAttribute("name");
     const deck: Deck = {
       ...newDeck(
         name
@@ -520,7 +728,7 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
           .slice(0, 200) || UNTITLED,
         now,
       ),
-      theme: THEMES.find((value) => own === `Suite ${value}`) ?? "light",
+      theme: look ?? "light",
       // Halfway between 4:3 and 16:9.
       aspectRatio: size.w / size.h < 1.55 ? "4:3" : "16:9",
       slides,
