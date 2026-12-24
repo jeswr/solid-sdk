@@ -55,6 +55,9 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "postcss": "^8.5.10"
+    "@jeswr/guarded-fetch": {
+      "undici": "8.14.1"
+    },
+    "postcss": "^8.5.23"
   }
 }

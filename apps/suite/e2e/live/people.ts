@@ -145,14 +145,22 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
 
 /**
  * Wait until the page has stopped talking to the pod. Apps show a change before it is saved, so a
- * test that reloads straight away would be asking whether an unfinished save survives.
+ * test that reloads straight away would be asking whether an unfinished save survives. Each look
+ * first has the page answer: one busy preparing something sends nothing, but has not finished.
  */
 export async function settled(page: Page) {
   let quiet = 0;
   await expect
     .poll(
-      () => {
-        quiet = pending.get(page)?.size ? 0 : quiet + 1;
+      async () => {
+        const answered = await page
+          .evaluate(() => new Promise<void>((done) => setTimeout(done)))
+          .then(
+            () => true,
+            // The page was replaced while it was asked: look again.
+            () => false,
+          );
+        quiet = answered && !pending.get(page)?.size ? quiet + 1 : 0;
         return quiet;
       },
       { intervals: [100], timeout: 20_000, message: "the page never stopped using the pod" },

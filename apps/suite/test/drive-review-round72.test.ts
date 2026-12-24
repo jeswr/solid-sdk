@@ -415,7 +415,8 @@ it.each([
   });
   let hydrated = step === "read";
   f.after(async (url, method, response) => {
-    if (url === PUBLIC && method === "GET") hydrated = true;
+    // The namespace sweep sees this file once; it becomes unavailable straight afterwards.
+    if (url === source && method === "HEAD") hydrated = true;
     return response;
   });
   f.intercept(async (url, init) =>

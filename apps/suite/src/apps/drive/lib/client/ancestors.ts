@@ -312,8 +312,8 @@ export function ancestorGuard(options: {
         if (policy) {
           installed = policy;
           binding.installed(policy);
+          await binding.recheck();
         }
-        await binding.recheck();
         compensation.disarm();
         return { response, ...(policy ? { policy } : {}) };
       } catch (error) {
