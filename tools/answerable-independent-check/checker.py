@@ -46,13 +46,20 @@ def thumbprint(raw_public_key):
     return base64.urlsafe_b64encode(hashlib.sha256(jwk.encode()).digest()).rstrip(b"=").decode()
 
 
-def verify_jws(jws, keys, bad="bad-signature"):
-    """A compact JWS under the `jws` profile. Returns header, payload bytes and the key's binding."""
+def verify_jws(jws, keys, bad="bad-signature", detached=None):
+    """A compact JWS under the `jws` profile. Returns header, payload bytes and the key's binding.
+
+    `detached` is the payload to use when the JWS carries none (RFC 7515, appendix F). The
+    specification does not say that a proof may be detached. Added after the first comparison:
+    see FINDINGS.md, finding 1.
+    """
     try:
         head, payload, signature = jws.split(".")
         header = json.loads(b64(head))
     except ValueError as error:
         raise Refused("malformed", "not a compact JWS") from error
+    if payload == "" and detached is not None:
+        payload = base64.urlsafe_b64encode(detached).rstrip(b"=").decode()
     if KEY_SUPPLYING_HEADERS & set(header):
         raise Refused(bad, "the header supplies its own key")
     if header.get("alg") != "EdDSA":
@@ -108,16 +115,21 @@ class Message:
 
     def statements(self):
         """Each evidence item as (role, compact JWS), in the order the message gives them."""
-        for reference in self.document.get("evidence", []):
+        references = self.document.get("evidence", [])
+        for reference in references if isinstance(references, list) else [references]:
+            reference = {"id": reference} if isinstance(reference, str) else reference
             item = self.nodes.get(reference.get("id"), reference)
             credential = self.get("embeddedCredential", item)
             if not isinstance(credential, dict) or "proofGraph" not in credential:
                 yield item.get("role"), item.get("format"), None, None
                 continue
-            holder = self.nodes.get(credential["proofGraph"], {})
+            graph = credential["proofGraph"]
+            holder = self.nodes.get(graph["id"] if isinstance(graph, dict) else graph, {})
             for node in holder.get("@graph", []):
                 if node.get("type") == "CompactJwsProof":
-                    yield item.get("role"), item.get("format"), node["jws"], credential
+                    # A proof held in an attachment is not in the trace, so it cannot be checked here.
+                    jws = node["jws"] if isinstance(node["jws"], str) else None
+                    yield item.get("role"), item.get("format"), jws, credential
 
 
 class Receiver:
@@ -152,8 +164,8 @@ class Receiver:
         elif proof.get("type") == "JwsProof":
             if self.authenticity == "data-integrity" and not public:
                 raise Refused("configuration-mismatch", "a JWS under data-integrity")
-            _, payload, binding = verify_jws(proof["jws"], self.keys)
             signed = canonical_bytes({k: v for k, v in document.items() if k != "proof"})
+            _, payload, binding = verify_jws(proof["jws"], self.keys, detached=signed)
             if payload != signed:
                 raise Refused("bad-signature", "the signed bytes are not this document")
         else:
@@ -176,6 +188,62 @@ class Receiver:
         if now < when(document["createdAt"]):
             raise Refused("not-yet-valid")
         key, value = (sender.get("actor"), document["id"]), digest(signed)
-        if self.seen.setdefault(key, value) != value:
-            raise Refused("replay-conflict", "", )
+        if key in self.seen:
+            if self.seen[key] != value:
+                raise Refused("replay-conflict")
+            return "retry", None, "CORE-IN-2a, case 2: no verdict", value
+        self.seen[key] = value
         return "pass", "unsigned-public-request" if proof is None else "intact", "", value
+
+
+def matches(pattern, kind):
+    return pattern == kind or pattern.endswith(".*") and kind.startswith(pattern[:-1])
+
+
+def check_representation(jws, keys, message, now):
+    """CORE-E-1 (representation), for a statement of representation under the `mandate-signed` profile."""
+    try:
+        _, payload, binding = verify_jws(jws, keys, bad="representation-invalid")
+    except Refused as refusal:
+        return "representation-invalid", refusal.detail
+    s, sender = json.loads(payload), message.get("from") or {}
+    if binding["identity"] != s.get("party") or s.get("party") != sender.get("onBehalfOf"):
+        return "representation-invalid", "the party did not sign it, or is not the party the header names"
+    if s.get("actor") != sender.get("actor"):
+        return "representation-invalid", "it names another agent"
+    if s.get("operator") and sender.get("operator") and s["operator"] != sender["operator"]:
+        return "representation-invalid", "it names another operator"
+    if now >= when(s["validUntil"]) or now < when(s["validFrom"]):
+        return "representation-expired", s["validUntil"]
+    operation = message.document.get("operation")
+    if operation and operation not in (s.get("operations") or []):
+        return "representation-out-of-scope", operation
+    return "authority-valid", ""
+
+
+def check_claim(jws, keys, rules, claims, now):
+    """CORE-E-1 (source, fitness) for one signed statement: returns (source reason, fitness reason)."""
+    try:
+        _, payload, binding = verify_jws(jws, keys)
+    except Refused as refusal:
+        return refusal.reason, None
+    s = json.loads(payload)
+    if not isinstance(s.get("claimType"), str):
+        return "unreadable", None
+    if binding["identity"] != s.get("issuer"):
+        return "issuer-differs", None
+    kind = s["claimType"]
+    named = [r for r in rules if r.get("source") == s["issuer"]]
+    covering = [r for r in named if any(matches(t, kind) for t in r["claimTypes"])
+                and (r["subjects"] == "any" or s.get("subject") in r["subjects"])
+                and (not r.get("validUntil") or now < when(r["validUntil"]))]
+    if not covering:
+        return "source-not-authoritative" if named else "source-unknown", None
+    for c in claims:
+        if matches(c["kind"], kind):
+            if c.get("methods") and s.get("method") not in c["methods"]:
+                return "source-accepted", "method-not-accepted"
+            made = s.get("asOf") or s.get("issuedAt")
+            if c.get("maxAgeDays") and made and (now - when(made)).total_seconds() > c["maxAgeDays"] * 86400:
+                return "source-accepted", "stale-data"
+    return "source-accepted", "fit-for-use"

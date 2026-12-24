@@ -1,0 +1,4 @@
+cryptography
+PyLD==3.3.0
+rdflib==7.6.0
+pyshacl==0.40.2
