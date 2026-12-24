@@ -3,6 +3,12 @@
 "use client";
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -33,6 +39,7 @@ import { documentOf, isSharedLink } from "../lib/data/shared-link";
 
 import { usePhotos } from "../state/photos-context";
 import { usePlaceNames } from "../state/places";
+import { useViewing } from "./address";
 import { AlbumDialog } from "./album-dialogs";
 import { downloadPhoto } from "./download";
 import { LibraryState } from "./library-state";
@@ -44,8 +51,21 @@ import { Viewer } from "./viewer";
 
 const PATTERN = "/photos/p/[ref]";
 
+function useClose() {
+  const router = useRouter();
+  return useCallback(
+    (from: string) => {
+      // Going back keeps the collection's place in the history; a link opened directly has none.
+      if (openedFrom(from)) router.back();
+      else router.replace(from, { scroll: false });
+    },
+    [router],
+  );
+}
 export function LightboxScreen() {
   const state = usePhotos();
+  const viewing = useViewing();
+  const close = useClose();
   const pathname = usePathname() ?? "";
   const search = useSearchParams();
   const from = safeFrom(search.get("from"));
@@ -61,6 +81,8 @@ export function LightboxScreen() {
   }, [pathname]);
   // A photo is deleted once the viewer has left it, so that it never shows as missing.
   const leaving = useRef<LibraryPhoto>(undefined);
+  /** Deleted here just now: the page is on its way to what comes next. */
+  const deleted = useRef<string>(undefined);
   const trash = useRef(state.moveToTrash);
   trash.current = state.moveToTrash;
   const removeLeft = useCallback(() => {
@@ -76,6 +98,7 @@ export function LightboxScreen() {
     (photo: LibraryPhoto) => {
       removeLeft();
       leaving.current = photo;
+      deleted.current = photo.ref;
       // Never kept waiting for long by a page that is slow to open.
       setTimeout(removeLeft, 500);
     },
@@ -87,6 +110,7 @@ export function LightboxScreen() {
     [photos, albums, favourites, from, places],
   );
   const photo = photos.find((item) => item.ref === ref);
+  if (deleted.current !== ref) deleted.current = undefined;
   if (photo)
     return (
       <OwnPhoto
@@ -99,6 +123,24 @@ export function LightboxScreen() {
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
     return <SharedPhotoScreen key={documentOf(ref)} url={documentOf(ref)} />;
+  if (viewing) {
+    // The page below shows that the library is loading, or can't be read.
+    const known = state.status === "ready" || state.status === "empty";
+    if (!known || deleted.current) return null;
+    return (
+      <Dialog open onOpenChange={(open) => !open && close(from)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Photo not found</DialogTitle>
+            <DialogDescription>It may be in the trash, or deleted.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button onClick={() => close(from)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <div className="pho-page">
       <LibraryState>
@@ -131,7 +173,7 @@ function OwnPhoto({
   onDelete: (photo: LibraryPhoto) => void;
 }) {
   const state = usePhotos();
-  const router = useRouter();
+  const leave = useClose();
   const [dialog, setDialog] = useState<"add" | "share">();
   const favourite = state.favourites.includes(photo.ref);
   const album = from.startsWith("/photos/a/")
@@ -150,11 +192,7 @@ function OwnPhoto({
     },
     [from],
   );
-  const close = useCallback(() => {
-    // Going back keeps the collection's place in the history; a link opened directly has none.
-    if (openedFrom(from)) router.back();
-    else router.replace(from, { scroll: false });
-  }, [from, router]);
+  const close = useCallback(() => leave(from), [from, leave]);
   const download = () => void downloadPhoto(state.session, photo);
   return (
     <Viewer

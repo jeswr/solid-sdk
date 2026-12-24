@@ -6,6 +6,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 export function exclusiveLocks(timeoutMs = 2_000) {
   const queues = new Map<string, Promise<void>>();
   return {
+    query: async () => ({ held: [...queues.keys()].map((name) => ({ name })), pending: [] }),
     request<T>(
       name: string,
       options: LockOptions | ((lock: Lock | null) => T | PromiseLike<T>),

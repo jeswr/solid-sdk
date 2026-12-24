@@ -10,13 +10,19 @@
  *
  * - A write that answers without an ETag is read back. Its version is taken only when what is
  *   stored is exactly what was sent, and only for something this transport itself made (or an
- *   access document): then nobody else's work can be what a later clean-up removes.
+ *   access document): then nobody else's work can be what a later clean-up removes. The same
+ *   reading says where the item's access document is, without which nothing may be cleaned up.
  * - A folder whose version our write may change is listed when it is checked, and after the write. The new version
  *   is taken only when the listings differ by nothing but the item that was written.
  * - A weak ETag is handed on as a "checked" one. Checks against it are made here, by asking for the
  *   current version immediately before the write. The server itself cannot refuse the write, so a
  *   change made in that moment can be missed. `isCheckedTag` tells callers, who compare the bytes
  *   too before they remove an original, and the screens, which say so.
+ * - A proxy may weaken the ETag of some answers and not of others. A weak and a strong ETag with the
+ *   same value name one version, which keeps the name this transport first gave it.
+ * - A read that depends on a version is asked again without its condition when it is answered 304:
+ *   Community Solid Server 7 does so for every file whose media type has a hyphen in it, changed or
+ *   not. The version is then compared here. Writes always keep their condition.
  */
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
@@ -36,11 +42,14 @@ export const isCheckedTag = (etag: string | null | undefined): boolean =>
 /** The strong form of a checked tag. A server whose ETag a proxy weakened still accepts it. */
 const strongForm = (etag: string) => `"${etag.slice(CHECKED.length)}`;
 
-function shownTag(headers: Headers): string | null {
+function tagOf(headers: Headers): string | null {
   const etag = headers.get("etag");
   const weak = /^W\/"([\x21\x23-\x7e\x80-\xff]*)"$/.exec(etag ?? "");
   return weak ? `${CHECKED}${weak[1]}"` : etag;
 }
+
+/** An ETag's value, the same for its weak and its strong form. */
+const valueIn = (etag: string) => (isCheckedTag(etag) ? strongForm(etag) : etag);
 
 /** The same response with other headers. Its address and its stream stay as they were. */
 function withHeaders(response: Response, changes: Record<string, string>): Response {
@@ -52,11 +61,6 @@ function withHeaders(response: Response, changes: Record<string, string>): Respo
     clone: { value: () => withHeaders(clone(), changes), configurable: true },
   });
 }
-
-const show = (response: Response): Response => {
-  const etag = shownTag(response.headers);
-  return isCheckedTag(etag) ? withHeaders(response, { etag: etag as string }) : response;
-};
 
 /** The version a write gave the folder at `url`, when its answer says. */
 export function folderReceipt(headers: Headers, url: string): string | undefined {
@@ -73,6 +77,9 @@ export function folderReceipt(headers: Headers, url: string): string | undefined
     return undefined;
   }
 }
+
+const ACCESS_LINK = /<([^>]*)>\s*;\s*rel="?acl"?(?=\s*(?:[;,]|$))/i;
+const namesAccess = (headers: Headers): boolean => ACCESS_LINK.test(headers.get("link") ?? "");
 
 interface Listing {
   readonly etag: string;
@@ -106,11 +113,26 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
   const explaining = new Set<string>();
   /** Servers that refused the strong form of a weak ETag that had not changed. */
   const weakOnly = new Set<string>();
+  /** What the current version of each address was first called. */
+  const names = new Map<string, string>();
+
+  const shownTag = (url: string, headers: Headers): string | null => {
+    const etag = tagOf(headers);
+    if (!etag) return null;
+    const name = names.get(url);
+    if (name && valueIn(name) === valueIn(etag)) return name;
+    names.set(url, etag);
+    return etag;
+  };
+  const show = (url: string, response: Response): Response => {
+    const etag = shownTag(url, response.headers);
+    return etag && etag !== response.headers.get("etag")
+      ? withHeaders(response, { etag })
+      : response;
+  };
 
   const learn = (url: string, headers: Headers) => {
-    for (const [, target] of (headers.get("link") ?? "").matchAll(
-      /<([^>]*)>\s*;\s*rel="?acl"?(?=\s*(?:[;,]|$))/gi,
-    ))
+    for (const [, target] of (headers.get("link") ?? "").matchAll(new RegExp(ACCESS_LINK, "gi")))
       if (target && URL.canParse(target, url)) accessDocuments.add(new URL(target, url).href);
   };
 
@@ -119,8 +141,8 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
       cache: "no-store",
       headers: { accept: "text/turtle" },
     });
-    const etag = shownTag(response.headers);
-    if (!response.ok || !etag) return undefined;
+    const etag = response.ok && shownTag(folder, response.headers);
+    if (!etag) return undefined;
     const dataset = await parseRdf(await response.text(), response.headers.get("content-type"), {
       baseIRI: folder,
     });
@@ -160,11 +182,21 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
     init: RequestInit & { headers: Headers },
   ): Promise<Response> => {
     const refusal = async (): Promise<Response | undefined> => {
-      const current = await fetch(url, { method: "HEAD", cache: "no-store" });
+      const asked = fetch(url, { method: "HEAD", cache: "no-store" });
+      // No answer to this check says nothing about a deletion, which has not been sent: that must
+      // not pass for a deletion whose own answer was lost.
+      const current = init.method === "DELETE" ? await asked.catch(() => undefined) : await asked;
+      if (
+        !current ||
+        (init.method === "DELETE" && (current.status >= 500 || current.status === 429))
+      )
+        return new Response(null, { status: 424 });
       if (current.status === 404 || current.status === 410)
         return init.method === "DELETE" ? current : new Response(null, { status: 412 });
       if (!current.ok) return current;
-      return shownTag(current.headers) === etag ? undefined : new Response(null, { status: 412 });
+      return shownTag(url, current.headers) === etag
+        ? undefined
+        : new Response(null, { status: 412 });
     };
     const changed = await refusal();
     if (changed) return changed;
@@ -200,18 +232,24 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
       )
         await readListing(url).catch(() => {});
       if (checked) headers.delete("if-match");
-      const response = await (checked
+      let compare = checked;
+      let response = await (checked
         ? fetch(input, { ...init, headers })
         : init
           ? fetch(input, init)
           : fetch(input));
+      if (response.status === 304 && ifMatch && !checked && !headers.has("if-none-match")) {
+        headers.delete("if-match");
+        compare = true;
+        response = await fetch(input, { ...init, headers });
+      }
       learn(url, response.headers);
-      if (checked && response.ok && shownTag(response.headers) !== ifMatch) {
+      if (compare && response.ok && shownTag(url, response.headers) !== ifMatch) {
         await response.body?.cancel();
         return new Response(null, { status: 412 });
       }
       if (ifMatch && response.ok && url.endsWith("/")) checkedFolders.set(url, ifMatch);
-      return show(response);
+      return show(url, response);
     }
     const before = folderBefore(url);
     const sent = init?.body ?? undefined;
@@ -225,7 +263,7 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
         })
       : await fetch(input, init);
     learn(url, response.headers);
-    if (!response.ok) return show(response);
+    if (!response.ok) return show(url, response);
     const ours =
       headers.get("if-none-match") === "*" ||
       accessDocuments.has(url) ||
@@ -234,9 +272,17 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
     listings.delete(url);
     const changes: Record<string, string> = {};
     if (method === "PUT") {
-      let etag: string | null | undefined = shownTag(response.headers);
-      if (!etag && ours && (typeof sent === "string" || sent instanceof Blob))
-        etag = await storedValidator(bridge, url, sent, headers.get("content-type") ?? "");
+      let etag: string | null | undefined = shownTag(url, response.headers);
+      if (!etag && ours && (typeof sent === "string" || sent instanceof Blob)) {
+        let link: string | null = null;
+        const read: Fetch = async (input, init) => {
+          const stored = await bridge(input, init);
+          link = stored.headers.get("link");
+          return stored;
+        };
+        etag = await storedValidator(read, url, sent, headers.get("content-type") ?? "");
+        if (etag && link && !namesAccess(response.headers)) changes.link = link;
+      }
       if (etag) changes.etag = etag;
       if (etag && ours) made.set(url, etag);
     }

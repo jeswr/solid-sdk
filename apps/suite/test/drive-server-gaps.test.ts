@@ -19,6 +19,14 @@ interface Server {
   readonly weak?: boolean;
   /** PUT says which version it made. */
   readonly receipts?: boolean;
+  /** Its answers to PUT don't say where the item's access document is. */
+  readonly linkless?: boolean;
+  /** Reads with If-Match are answered 304, whatever the version. */
+  readonly unmatched?: boolean;
+  /** A proxy makes the ETags of answers to these methods weak. The server itself checks If-Match. */
+  readonly weakens?: readonly string[];
+  /** Only this item's ETag is weak. */
+  readonly weakItem?: string;
 }
 const FOLDER = "https://pod.test/f/";
 const SECRET = `${PRIVATE}secret`;
@@ -43,6 +51,8 @@ async function serve(server: Server) {
     if (method === "PUT" || method === "DELETE")
       writes.push({ url, method, ifMatch: headers.get("if-match") });
     if (server.weak && headers.has("if-match")) return new Response(null, { status: 412 });
+    if (server.unmatched && headers.has("if-match") && (method === "GET" || method === "HEAD"))
+      return new Response(null, { status: 304 });
     const access = url.endsWith(".policy");
     const ifMatch = headers.get("if-match");
     if (access && ifMatch)
@@ -56,8 +66,10 @@ async function serve(server: Server) {
     if (access && own) sent.set("etag", short(own));
     sent.delete("x-solid-drive-parent-validators");
     if (method === "PUT" && !server.receipts) sent.delete("etag");
+    if (method === "PUT" && server.linkless) sent.delete("link");
     const etag = sent.get("etag");
-    if (etag && server.weak) sent.set("etag", `W/${etag}`);
+    if (etag && (server.weak || server.weakens?.includes(method) || url === server.weakItem))
+      sent.set("etag", `W/${etag}`);
     return new Response(response.body, { status: response.status, headers: sent });
   };
   const options = { storageUrl: ROOT, fetch, webId: OWNER };
@@ -85,7 +97,15 @@ const undo = (
 describe.each([
   ["weak ETags", { weak: true, receipts: true }],
   ["weak ETags and no version in answers to writes", { weak: true }],
-  ["no version in answers to writes, like Community Solid Server", {}],
+  ["no version in answers to writes", {}],
+  // Community Solid Server 7 does all three, the last for media types with a hyphen, such as
+  // Word's. Such files could not be uploaded, copied, moved or deleted at all.
+  [
+    "no version or access document in answers to writes, and no conditional reads",
+    { linkless: true, unmatched: true },
+  ],
+  ["weak ETags for reads and strong ones for writes", { receipts: true, weakens: ["GET", "HEAD"] }],
+  ["weak ETags for bodies only", { receipts: true, weakens: ["GET"] }],
 ] as [string, Server][])("a server with %s", (_name, server) => {
   it("makes folders, uploads, copies and renames", async () => {
     const { client, text, f } = await serve(server);
@@ -159,10 +179,227 @@ describe.each([
   });
 });
 
+describe("a new file whose contents are refused", () => {
+  /** Refuses, or loses the answer to, the second PUT at an address ending like this. */
+  const refuse = async (end: string, answer: () => Response) => {
+    const server = await serve({ linkless: true });
+    let puts = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      init?.method === "PUT" && String(input).endsWith(end) && ++puts === 2
+        ? answer()
+        : server.options.fetch(input, init);
+    const confirmAccess = async () => "move" as const;
+    return {
+      ...server,
+      client: createSolidDriveClient({ ...server.options, fetch, confirmAccess }),
+    };
+  };
+  const full = () => new Response(null, { status: 507 });
+  const leftIn = async (client: DriveClient, folder: string) =>
+    (await client.list(folder)).map(({ name }) => name);
+
+  // An empty file used to stay at the address of every refused upload.
+  it.each(["protect-ancestors", "owner-only"] as const)("is not left empty (%s)", async (kind) => {
+    const { client, f } = await refuse("/a.txt", full);
+    await expect(
+      client.write(
+        `${PRIVATE}a.txt`,
+        "hello",
+        { contentType: "text/plain", ifNoneMatch: "*" },
+        { kind },
+      ),
+    ).rejects.toMatchObject({ status: 507 });
+    expect(f.pod.has(`${PRIVATE}a.txt`)).toBe(false);
+  });
+
+  it("stays when somebody has filled it since", async () => {
+    let write = async () => {};
+    const { client, f, text } = await refuse("/a.txt", full);
+    const url = `${PRIVATE}a.txt`;
+    write = async () => void (await f.pod.fetch(url, { method: "PUT", body: "theirs" }));
+    f.intercept(async (target, init) => {
+      if (target === url && !init?.method && f.pod.has(url)) await write();
+      return undefined;
+    });
+    await expect(ops.uploadFile(client, PRIVATE, new Blob(["mine"]), "a.txt")).rejects.toThrow();
+    expect(await text(url)).toBe("theirs");
+  });
+
+  it("still says why it was refused when the server can't be reached to take it away", async () => {
+    let gone = false;
+    const { client, f } = await refuse("/a.txt", () => {
+      gone = true;
+      return full();
+    });
+    f.intercept(async () => {
+      if (gone) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    await expect(
+      ops.uploadFile(client, PRIVATE, new Blob(["mine"]), "a.txt"),
+    ).rejects.toMatchObject({ status: 507 });
+  });
+
+  it("is left alone when the answer was lost, since the contents may have arrived", async () => {
+    const { client, writes } = await refuse("/a.txt", () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(ops.uploadFile(client, PRIVATE, new Blob(["mine"]), "a.txt")).rejects.toThrow(
+      "Failed to fetch",
+    );
+    expect(writes.filter(({ method }) => method === "DELETE")).toEqual([]);
+  });
+
+  // Without the address of its access document the copy could not be taken away again: it stayed,
+  // with a second one in a recovery folder.
+  it("is taken away again by a move that fails or is stopped", async () => {
+    const { client, f } = await refuse("/New/secret", full);
+    const folder = await ops.createFolder(client, DRIVE, "New");
+    const moved = await ops.moveItems(client, [await client.stat(SECRET)], folder);
+    expect(moved.failed).toMatchObject([{ url: SECRET, error: { status: 507 } }]);
+    expect(await leftIn(client, folder)).toEqual([]);
+    const stop = new AbortController();
+    const watch = { signal: stop.signal, onProgress: () => stop.abort() };
+    await expect(
+      client.move(PRIVATE, `${folder}private/`, { kind: "confirm-move" }, { watch }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(await leftIn(client, folder)).toEqual([]);
+    expect(f.pod.has(SECRET)).toBe(true);
+    expect(await leftIn(client, ROOT)).not.toContainEqual(expect.stringContaining("recovery"));
+  });
+});
+
+describe("a server like Community Solid Server 7", () => {
+  // It read back nothing for kinds Drive can't parse, so no access could be given to them.
+  it.each([
+    "application/rdf+xml",
+    "text/n3",
+    "application/ld+json",
+  ])("keeps, copies and moves a private %s file", async (contentType) => {
+    const { client, text, f } = await serve({ linkless: true });
+    const url = `${PRIVATE}data`;
+    const body = contentType === "application/ld+json" ? "{}" : "<x/>";
+    await client.write(
+      url,
+      body,
+      { contentType, ifNoneMatch: "*" },
+      { kind: "owner-only", webId: OWNER },
+    );
+    const copy = await ops.copyItem(client, await client.stat(url));
+    expect(await text(copy)).toBe(body);
+    const result = await trash(client, url);
+    expect(result.failed).toEqual([]);
+    expect(f.pod.has(url)).toBe(false);
+  });
+
+  it("gives no access to a new file whose version it never says", async () => {
+    const server = await serve({ linkless: true });
+    const url = `${PRIVATE}a.txt`;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await server.options.fetch(input, init);
+      if (String(input) !== url) return response;
+      const headers = new Headers(response.headers);
+      headers.delete("etag");
+      return new Response(response.body, { status: response.status, headers });
+    };
+    const client = createSolidDriveClient({ ...server.options, fetch });
+    await expect(
+      client.write(
+        url,
+        "mine",
+        { contentType: "text/plain", ifNoneMatch: "*" },
+        { kind: "owner-only", webId: OWNER },
+      ),
+    ).rejects.toMatchObject({ cause: "Creation receipt unavailable" });
+    expect(server.writes.map((write) => write.url)).not.toContain(`${url}.policy`);
+    expect(await server.text(url)).toBe("");
+  });
+});
+
+describe("stopping", () => {
+  it("leaves the items whose turn had not come, without another request for them", async () => {
+    const { client, f, writes } = await serve({ receipts: true });
+    const names = ["one", "two", "three"];
+    for (const name of names) await ops.uploadFile(client, PRIVATE, new Blob([name]), name);
+    const folder = await ops.createFolder(client, PRIVATE, "New");
+    const items = await Promise.all(names.map((name) => client.stat(`${PRIVATE}${name}`)));
+    const stopAfterOne = () => {
+      const stop = new AbortController();
+      const begun: string[] = [];
+      const scoped: DriveClient = {
+        ...client,
+        async move(from, ...rest) {
+          begun.push(from);
+          stop.abort();
+          return client.move.call(this, from, ...rest);
+        },
+      };
+      return { scoped, begun, signal: stop.signal };
+    };
+    const first = stopAfterOne();
+    const trashed = await ops.trashItems(first.scoped, DRIVE, items, {
+      webId: OWNER,
+      signal: first.signal,
+    });
+    expect(first.begun).toEqual([`${PRIVATE}one`]);
+    expect(trashed.done).toHaveLength(1);
+    expect(trashed.failed).toMatchObject([
+      { url: `${PRIVATE}two`, error: { name: "AbortError" } },
+      { url: `${PRIVATE}three`, error: { name: "AbortError" } },
+    ]);
+    const second = stopAfterOne();
+    const moved = await ops.moveItems(second.scoped, items.slice(1), folder, {
+      signal: second.signal,
+    });
+    expect(second.begun).toEqual([`${PRIVATE}two`]);
+    expect(moved.done).toHaveLength(1);
+    expect(moved.failed).toMatchObject([{ url: `${PRIVATE}three`, error: { name: "AbortError" } }]);
+    expect(f.pod.has(`${PRIVATE}three`)).toBe(true);
+    expect(writes.filter(({ url }) => url.includes("three"))).toHaveLength(2);
+  });
+});
+
+describe("a deletion that was never sent", () => {
+  // The file could then not be deleted, renamed or saved: "Still deleting on the server".
+  it.each([
+    ["is lost", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["is refused", async () => new Response(null, { status: 503 })],
+    ["has to wait", async () => new Response(null, { status: 429 })],
+  ])("doesn't count as one when the check before it %s", async (_what, answer) => {
+    const server = await serve({ weak: true });
+    let checks = Number.POSITIVE_INFINITY;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input) === SECRET && init?.method === "HEAD") {
+        // The bridge's own check is the one without a condition, right after the last with one.
+        if (checks-- === 0) return answer();
+      }
+      return server.options.fetch(input, init);
+    };
+    const client = createSolidDriveClient({ ...server.options, fetch });
+    const count = async () => {
+      const probe = await serve({ weak: true });
+      let heads = 0;
+      const counting: typeof globalThis.fetch = (input, init) => {
+        if (String(input) === SECRET && init?.method === "HEAD") heads++;
+        if (init?.method === "DELETE") throw new TypeError("stop here");
+        return probe.options.fetch(input, init);
+      };
+      const other = createSolidDriveClient({ ...probe.options, fetch: counting });
+      await other.remove(SECRET, {}).catch(() => {});
+      return heads;
+    };
+    checks = (await count()) - 1;
+    await expect(client.remove(SECRET, {})).rejects.toMatchObject({ status: 424 });
+    expect(server.writes.filter(({ method }) => method === "DELETE")).toEqual([]);
+    await client.remove(SECRET, {});
+    expect(server.f.pod.has(SECRET)).toBe(false);
+  });
+});
+
 describe("weak ETags that stay the same while the bytes change", () => {
   /** The original or its copy changes without its ETag changing, once the copy is complete. */
-  const swap = async (which: "original" | "copy") => {
-    const server = await serve({ weak: true, receipts: true });
+  const swap = async (which: "original" | "copy", kind: Server = { weak: true }) => {
+    const server = await serve({ receipts: true, ...kind });
     let copy: string | undefined;
     const pod = server.f.pod.fetch;
     server.onRequest(async (url, method) => {
@@ -186,6 +423,13 @@ describe("weak ETags that stay the same while the bytes change", () => {
     expect(result.done).toEqual([]);
     expect(f.pod.has(SECRET)).toBe(true);
     expect(writes).not.toContainEqual(expect.objectContaining({ url: SECRET, method: "DELETE" }));
+  });
+  // The comparison used to be made only when the copy's version was the weak one.
+  it("compares when only the original's version is weak", async () => {
+    const { client, f } = await swap("original", { weakItem: SECRET });
+    const result = await trash(client, SECRET);
+    expect(result.done).toEqual([]);
+    expect(f.pod.has(SECRET)).toBe(true);
   });
 });
 
@@ -234,13 +478,13 @@ describe("the bridge", () => {
   });
 
   it("shows a weak ETag as a checked one, on clones too, and leaves others alone", async () => {
-    const { fetch } = script(answer('W/"1"'), answer('"1"'), answer());
+    const { fetch } = script(answer('W/"1"'), answer('"2"'), answer());
     const weak = await fetch(Url_);
     expect(weak.headers.get("etag")).toBe(Checked);
     expect(weak.clone().headers.get("etag")).toBe(Checked);
     expect(isCheckedTag(weak.headers.get("etag"))).toBe(true);
     const strong = (await fetch(Url_)).headers.get("etag");
-    expect(strong).toBe('"1"');
+    expect(strong).toBe('"2"');
     expect(isCheckedTag(strong)).toBe(false);
     expect((await fetch(Url_)).headers.get("etag")).toBeNull();
     expect(isCheckedTag(undefined)).toBe(false);
@@ -252,6 +496,41 @@ describe("the bridge", () => {
     expect((await fetch(Url_, init)).status).toBe(200);
     expect((await fetch(Url_, init)).status).toBe(412);
     expect(asked.map(([, , ifMatch]) => ifMatch)).toEqual([null, null]);
+  });
+
+  it("calls a version by its first name, weak or strong", async () => {
+    const { fetch } = script(
+      answer('W/"1"'),
+      answer('"1"'),
+      answer('"2"', 201),
+      answer('W/"2"'),
+      answer('W/"3"'),
+    );
+    const seen = async (init?: RequestInit) => (await fetch(Url_, init)).headers.get("etag");
+    expect(await seen()).toBe(Checked);
+    expect(await seen()).toBe(Checked);
+    expect(await seen({ method: "PUT", headers: { "if-match": '"1"' } })).toBe('"2"');
+    expect(await seen({ headers: { "if-match": '"2"' } })).toBe('"2"');
+    expect(await seen()).toBe('"drive-checked:3"');
+  });
+
+  it("compares the version itself when a conditional read is answered 304", async () => {
+    const { fetch, asked } = script(
+      answer(undefined, 304),
+      answer('"1"', 200, "x"),
+      answer(undefined, 304),
+      answer('"2"', 200, "y"),
+      answer(undefined, 304),
+    );
+    const init = { headers: { "if-match": '"1"' } };
+    const same = await fetch(Url_, init);
+    expect([same.status, await same.text()]).toEqual([200, "x"]);
+    expect((await fetch(new Request(Url_, init))).status).toBe(412);
+    // The caller asked for a 304 here.
+    expect(
+      (await fetch(Url_, { headers: { ...init.headers, "if-none-match": '"1"' } })).status,
+    ).toBe(304);
+    expect(asked.map(([, , ifMatch]) => ifMatch)).toEqual(['"1"', null, '"1"', null, '"1"']);
   });
 
   it("lets the server check when only a proxy made the ETag weak", async () => {
@@ -290,7 +569,11 @@ describe("the bridge", () => {
     ["changed", "PUT", answer('W/"2"'), 412],
     ["was removed", "PUT", answer(undefined, 404), 412],
     ["was already deleted", "DELETE", answer(undefined, 404), 404],
-    ["can't be read", "DELETE", answer(undefined, 503), 503],
+    ["can't be read", "DELETE", answer(undefined, 503), 424],
+    ["can't be reached", "DELETE", new Error("offline"), 424],
+    ["may not be read", "DELETE", answer(undefined, 403), 403],
+    // A write may be tried again later, so what stood in its way is passed on.
+    ["can't be read", "PUT", answer(undefined, 503), 503],
   ])("sends nothing when the item %s", async (_what, method, current, status) => {
     const { fetch, asked } = script(current);
     const init = { method, headers: { "if-match": Checked } };
@@ -332,6 +615,22 @@ describe("the bridge", () => {
     // Somebody else's version: its replacement is never taken for ours.
     expect((await put("text", { "if-match": '"9"' })).headers.get("etag")).toBeNull();
     expect(asked).toHaveLength(5);
+  });
+
+  it("learns where a new file's access document is while reading it back", async () => {
+    const type = { "content-type": "text/plain" };
+    const link = '<a.txt.acl>; rel="acl"';
+    const put = async (said: Record<string, string>, read: Record<string, string>) => {
+      const { fetch } = script(
+        answer(undefined, 201, null, said),
+        answer('"1"', 200, "", { ...type, ...read }),
+      );
+      const init = { method: "PUT", body: "", headers: { ...type, "if-none-match": "*" } };
+      return (await fetch(Url_, init)).headers.get("link");
+    };
+    expect(await put({}, { link })).toBe(link);
+    expect(await put({ link: '<b>; rel="acl"' }, { link })).toBe('<b>; rel="acl"');
+    expect(await put({ link: '<c>; rel="type"' }, {})).toBe('<c>; rel="type"');
   });
 
   it("takes no version for a new file sent without its kind", async () => {
@@ -440,6 +739,14 @@ describe("reading back", () => {
     expect(
       await stored("<urn:a> <urn:b> 1 .", "<urn:a> <urn:b> 2 .", "text/turtle", url),
     ).toBeUndefined();
+  });
+  it("takes the very bytes it sent, also of a kind it can't parse, and never too many", async () => {
+    const url = `${FOLDER}a.rdf`;
+    const kind = "application/rdf+xml";
+    expect(await stored("", "", kind, url)).toBe('"1"');
+    expect(await stored("<x/>", "<x/>", kind, url)).toBe('"1"');
+    expect(await stored("<y/>", "<x/>", kind, url)).toBeUndefined();
+    expect(await stored(" ".repeat(5 * 1024 * 1024 + 1), "", "text/turtle", url)).toBeUndefined();
   });
   it("compares every byte", async () => {
     const holds = (body: string | null, status = 200) =>

@@ -202,7 +202,7 @@ export function createPlayer({
 
   const downloads = downloadStore(webId, storageUrl);
   const engine: AudioEngine = createAudioEngine(
-    keptFirst(downloads, fetch),
+    keptFirst(downloads, fetch, storageUrl),
     storageUrl,
     (status) => {
       const { elapsed: at, listened, ...audio } = status;

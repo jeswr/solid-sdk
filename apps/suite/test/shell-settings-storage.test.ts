@@ -225,6 +225,10 @@ describe("clearing saved copies", () => {
       spreadsheets: 2,
       queued: 3,
     });
+    const photos = keptCopies({ documents: 0, spreadsheets: 0, queued: 0, photos: 2 });
+    expect(keptChangesMessage({ notes: 0, noteChanges: 0, contacts: 0, ...photos })).toBe(
+      "2 photos not uploaded yet are still waiting to be saved and will stay on this device.",
+    );
   });
   it("reports unavailable enumeration and browser storage failures", async () => {
     await expect(

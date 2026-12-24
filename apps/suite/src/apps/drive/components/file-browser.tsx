@@ -403,7 +403,7 @@ export function FileBrowser(props: FileBrowserProps) {
     setSelection(selection);
     previousIds.current = ids;
   }, [ids, selection]);
-  const listingFocus = useDriveListingFocus(ids, container);
+  const listingFocus = useDriveListingFocus(ids, container, title);
   const [renaming, setRenaming] = useState<{ url: string; value?: string; error?: string }>();
   /** Items this listing made or renamed: selected once they are all in it. */
   const [awaited, setAwaited] = useState<readonly string[]>();
@@ -534,6 +534,16 @@ export function FileBrowser(props: FileBrowserProps) {
     else if (container.current?.contains(active) && !isTyping(active)) focusRow(first);
   }, [awaited, ids, select, focusRow]);
 
+  // Which listing is on screen. A name can be refused after the person has gone elsewhere.
+  const place = JSON.stringify([title, folder]);
+  const shown = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    shown.current = place;
+    return () => {
+      shown.current = undefined;
+    };
+  }, [place]);
+
   /** Take on a new name, or say what is wrong with it. */
   const submitName = (item: BrowserItem, typed: string, leaving: boolean): string | undefined => {
     const name = typed.trim();
@@ -554,7 +564,10 @@ export function FileBrowser(props: FileBrowserProps) {
     }
     setSaving((current) => new Map(current).set(item.url, name));
     void actions
-      .rename(item, name, (error) => setRenaming({ url: item.url, value: name, error }))
+      .rename(item, name, (error) => {
+        if (shown.current === place) setRenaming({ url: item.url, value: name, error });
+        else toast.error(error);
+      })
       .then((url) => url && folder && setAwaited([url]))
       .finally(() =>
         setSaving((current) => new Map([...current].filter(([url]) => url !== item.url))),

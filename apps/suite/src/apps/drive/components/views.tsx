@@ -121,7 +121,7 @@ export function FolderView({ url }: { url?: string }) {
   if (folder && grant) return <PrivateItem grant={grant} url={folder} onGranted={consent} />;
   return (
     <>
-      {folder && driveRoot && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
+      {folder && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
       <FileBrowser
         title={!folder || isRoot ? "My Drive" : isPod ? "All files" : nameOf(folder)}
         items={items}
@@ -922,7 +922,11 @@ export function TrashView() {
   const chosen = (entries ?? []).filter((entry) => selected.has(entry.url));
   const { restore } = useDriveActions();
   const listing = useRef<HTMLDivElement>(null);
-  const listingFocus = useDriveListingFocus(entries?.map((entry) => entry.url) ?? [], listing);
+  const listingFocus = useDriveListingFocus(
+    entries?.map((entry) => entry.url) ?? [],
+    listing,
+    "Trash",
+  );
   const focusAfterRemoval = (removedUrls: readonly string[]) => {
     const removed = new Set(removedUrls);
     if (removed.size === 0) return;

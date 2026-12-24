@@ -30,6 +30,7 @@ import { PlayerProvider, usePlayer } from "../src/apps/music/state/player-contex
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { settleCopies } from "../src/lib/session/device-databases";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 vi.stubGlobal("matchMedia", window.matchMedia);
@@ -46,12 +47,14 @@ vi.stubGlobal(
 const mocks = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
   push: vi.fn(),
+  remember: vi.fn(),
   audio: (_status: Partial<AudioStatus>) => {},
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
   usePathname: () => "/music",
 }));
+vi.mock("../src/shell/sync/service-worker", () => ({ rememberPage: mocks.remember }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: mocks.toast,
@@ -120,10 +123,13 @@ async function open(
     children: h(PlayerProvider, { session, children: h("div", null, h(Probe), child) }),
   });
   const view = await mount(downloads ? h(DownloadsProvider, { session, children: app }) : app);
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(music.status).toBe("ready");
-  });
+  await vi.waitFor(
+    async () => {
+      await act(async () => {});
+      expect(music.status).toBe("ready");
+    },
+    { timeout: 15_000 },
+  );
   return { pod, view };
 }
 const tracks = () => music.snapshot?.library.tracks ?? [];
@@ -165,10 +171,13 @@ function DeviceProbe() {
   return null;
 }
 const until = (check: () => void) =>
-  vi.waitFor(async () => {
-    await act(async () => {});
-    check();
-  });
+  vi.waitFor(
+    async () => {
+      await act(async () => {});
+      check();
+    },
+    { timeout: 15_000 },
+  );
 
 it("keeps the library and downloaded songs without a connection, and only those can be played", async () => {
   let online = true;
@@ -198,46 +207,181 @@ it("keeps the library and downloaded songs without a connection, and only those 
   expect(music.snapshot?.downloaded).toBeUndefined();
 });
 
-it("says which downloads failed, stops the ones nobody wants any more, and goes on later", async () => {
-  let online = true;
-  let answer: Fetch = async () => new Response("no", { status: 500 });
+/** Music with a device to keep songs on, and three songs that are not on it yet. */
+async function openDevice(files: Fetch = sound) {
+  const pod = { online: true, files, asked: [] as string[] };
   const options = withDevice(
-    () => online,
-    (input, init) => answer(input, init),
+    () => pod.online,
+    (input, init) => {
+      pod.asked.push(String(input));
+      return pod.files(input, init);
+    },
   );
-  await open(h(DeviceProbe), options);
+  const { pod: storage } = await open(h(DeviceProbe), options);
   const urls = tracks().map(({ contentUrl }) => contentUrl as string);
-  await act(async () => device.download(urls.slice(0, 2)));
-  await until(() => expect(device.waiting.size).toBe(0));
-  expect(mocks.toast.error).toHaveBeenCalledWith(
-    "Couldn’t download 2 songs. Check your connection and try again.",
+  return { pod, storage, urls };
+}
+const said = () => mocks.toast.error.mock.calls.map(([text]) => text);
+/** An answer that never comes, until nobody waits for it. */
+const silence: Fetch = (_input, init) =>
+  new Promise((_resolve, reject) =>
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
   );
-  expect(device.kept.size).toBe(0);
+const databaseOf = async () =>
+  (await indexedDB.databases()).map(({ name }) => name as string).filter(Boolean);
 
-  mocks.toast.error.mockClear();
-  answer = (_input, init) =>
-    new Promise((_resolve, reject) =>
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
-    );
+it("gives up the songs that the pod refuses, says how many, and takes the others", async () => {
+  const { pod, urls } = await openDevice(async (input, init) =>
+    String(input).endsWith("1.wav") ? sound(input, init) : new Response("no", { status: 500 }),
+  );
+  await act(async () => device.download(urls));
+  await until(() => expect(device.waiting.size).toBe(0));
+  expect(said()).toEqual(["Couldn’t download 2 songs. Please try again."]);
+  expect([...device.kept.keys()]).toEqual([urls[1]]);
+  // What is here already is not fetched again.
+  pod.asked.length = 0;
+  await act(async () => device.download([urls[1] as string]));
+  expect(device.waiting.size).toBe(0);
+  expect(pod.asked).toEqual([]);
+});
+
+it("stops downloads that nobody wants any more, also one that is just being saved", async () => {
+  const { pod, urls } = await openDevice(silence);
   await act(async () => device.download(urls));
   expect(device.waiting.size).toBe(3);
   await act(async () => device.remove(urls));
   await until(() => expect(device.waiting.size).toBe(0));
-  expect(mocks.toast.error).not.toHaveBeenCalled();
+  pod.files = async () => {
+    const file = new Response("sound", { headers: { "Content-Type": "audio/wav" } });
+    // The whole file is here when Stop is pressed.
+    vi.spyOn(Blob.prototype, "arrayBuffer").mockImplementationOnce(async () => {
+      device.remove([urls[0] as string]);
+      return new ArrayBuffer(5);
+    });
+    return file;
+  };
+  await act(async () => device.download([urls[0] as string]));
+  await until(() => expect(device.waiting.size).toBe(0));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(device.kept.size).toBe(0);
+  pod.files = sound;
+  expect((await openAgain()).kept.size).toBe(0);
+  expect(said()).toEqual([]);
+});
+/** What a new visit to Music finds on the device. */
+async function openAgain({ online = true } = {}) {
+  const kept = indexedDB;
+  const options = withDevice(() => online, sound);
+  vi.stubGlobal("indexedDB", kept);
+  await open(h(DeviceProbe), options);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  return device;
+}
 
-  // The connection goes while they are on their way: they wait for the next visit.
-  vi.stubGlobal("navigator", Object.create(navigator, { onLine: { get: () => online } }));
-  online = false;
+// They used to leave the list of someone who stayed, and only came back at the next visit.
+it("keeps songs waiting while the pod can't be reached, and goes on by itself once it can", async () => {
+  const { pod, urls } = await openDevice();
+  pod.files = async (input, init) => {
+    if (pod.asked.length > 1) throw new TypeError("Failed to fetch");
+    return sound(input, init);
+  };
+  await act(async () => device.download(urls));
+  await until(() => expect(said()).toHaveLength(1));
+  expect(said()).toEqual(["Your pod can’t be reached. 2 songs will be downloaded when it can."]);
+  expect(device.kept.size).toBe(1);
+  expect(device.waiting.size).toBe(2);
+  // Still away: nothing more is said.
+  await act(async () => music.refresh());
+  expect(device.waiting.size).toBe(2);
+  pod.files = sound;
+  await act(async () => window.dispatchEvent(new Event("online")));
+  await until(() => expect(device.kept.size).toBe(3));
+  expect(device.waiting.size).toBe(0);
+  expect(said()).toHaveLength(1);
+});
+
+it("goes on at the next visit with what was left, one song that never answers aside", async () => {
+  const { pod, urls } = await openDevice(silence);
+  await act(async () => device.download(urls));
+  await until(() => expect(pod.asked).toHaveLength(1));
+  await openAgain();
+  await until(() => expect(device.kept.size).toBe(3));
+  expect(said()).toEqual([]);
+
+  const other = await openDevice(async (input, init) => {
+    if (String(input).endsWith("0.wav")) throw new TypeError("The pod stopped answering");
+    return sound(input, init);
+  });
+  await act(async () => device.download(other.urls));
+  await until(() => expect(device.kept.size).toBe(2));
+  await until(() => expect(said()).toHaveLength(1));
+  expect([...device.waiting]).toEqual([other.urls[0]]);
+});
+
+// The demo used to stop at its own first question, and pages that were never opened were missing.
+it("opens from nothing without a connection, with what was downloaded", async () => {
+  const { urls } = await openDevice();
+  expect(mocks.remember).not.toHaveBeenCalled();
+  await act(async () => device.download(urls.slice(0, 1)));
+  await until(() => expect(device.kept.size).toBe(1));
+  const pages = mocks.remember.mock.calls.map(([path]) => path);
+  expect(pages).toEqual(expect.arrayContaining(["/music", "/music/playlists"]));
+  await act(async () => music.refresh());
+  await openAgain({ online: false });
+  expect(music.snapshot?.offline).toBe(true);
+  expect(tracks().map(({ contentUrl }) => contentUrl)).toEqual([urls[0], undefined, undefined]);
+});
+
+it("says that the device is full once, and asks for no more songs", async () => {
+  const { pod, urls } = await openDevice();
+  const full = new DOMException("No room", "QuotaExceededError");
+  vi.spyOn(Blob.prototype, "arrayBuffer").mockRejectedValueOnce(full);
   await act(async () => device.download(urls));
   await until(() => expect(device.waiting.size).toBe(0));
-  expect(mocks.toast.error).toHaveBeenCalledTimes(1);
-  online = true;
-  answer = sound;
-  const kept = indexedDB;
-  const again = withDevice(() => online, sound);
-  vi.stubGlobal("indexedDB", kept);
-  await open(h(DeviceProbe), again);
-  await until(() => expect(device.kept.size).toBe(3));
+  await until(() => expect(said()).toHaveLength(1));
+  expect(said()).toEqual(["This device is full, so 3 songs couldn’t be downloaded."]);
+  expect(pod.asked).toHaveLength(1);
+  // It was not only for this visit.
+  expect((await openAgain()).kept.size).toBe(0);
+});
+
+it("says so where the browser has no place for songs, instead of downloading for ever", async () => {
+  const { urls } = await openDevice();
+  vi.stubGlobal("indexedDB", undefined);
+  await act(async () => device.download(urls));
+  await until(() => expect(device.waiting.size).toBe(0));
+  expect(said()).toEqual(["Couldn’t download 3 songs. Please try again."]);
+});
+
+// Songs used to look downloaded after their copies had gone, and new downloads never ended.
+it("notices that the copies were cleared, and can download again", async () => {
+  const { urls } = await openDevice();
+  await act(async () => device.download(urls.slice(0, 2)));
+  await until(() => expect(device.kept.size).toBe(2));
+  const account = { webId: `${root}profile#me`, storageUrl: root };
+  await act(async () => {
+    await settleCopies([account], { remove: true });
+  });
+  await until(() => expect(device.kept.size).toBe(0));
+  await act(async () => music.refresh());
+  // Nothing that names the account is made again by an open page.
+  expect(await databaseOf()).toEqual([]);
+  await act(async () => device.download(urls.slice(0, 1)));
+  await until(() => expect(device.kept.size).toBe(1));
+});
+
+it("lets go of songs that left the library, those still on their way included", async () => {
+  const { pod, storage, urls } = await openDevice();
+  await act(async () => device.download(urls.slice(0, 1)));
+  await until(() => expect(device.kept.size).toBe(1));
+  pod.files = silence;
+  await act(async () => device.download(urls.slice(1)));
+  const document = `${musicRoot(root)}tracks/a.ttl`;
+  await storage.fetch(document, { method: "DELETE" });
+  await createDocument(storage.fetch, root, document, new Store());
+  await act(async () => music.refresh());
+  await until(() => expect(device.kept.size).toBe(0));
+  expect(device.waiting.size).toBe(0);
 });
 
 // The message used to appear before the save, and also when the save failed.

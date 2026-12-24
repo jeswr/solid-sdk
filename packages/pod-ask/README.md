@@ -24,6 +24,10 @@ and owns retrieval, consent and the `AnswerModel` implementation.
   `checks` are lines to tick (`answers/ticks.ts`). A trend (`answers/trends.ts`) compares whole
   months, or the same number of days of each, so that a month that is not over never looks
   cheap. Two questions in one sentence get two answers, and a half without one is named.
+  `after` in the options is the whole question that came before, so that "And the month
+  before?" or "Where is it?" can lean on it. `asked` in the answer is then the whole question
+  that was answered (`src/following.ts`): show it, and pass it as `after` next time when
+  `canFollow(answer)`. Nothing is guessed when no whole question has a clear answer.
   An item that repeats says in `repeats` which days its `occurrences` were written out for, so
   that an answer about a later day can say what it did not see.
   Health facts (`kind: "health"`) answer what medication, conditions, jabs, readings and

@@ -13,6 +13,8 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { rememberPage } from "@/shell/sync/service-worker";
+import { DOWNLOADED } from "../lib/collections";
 import {
   type DownloadStore,
   downloadSong,
@@ -21,8 +23,13 @@ import {
   readLibraryWith,
 } from "../lib/data/downloads";
 import type { Library } from "../lib/data/library";
+import { playlistHref } from "../lib/navigation";
+import { smartId } from "../lib/smart/saved";
 import { songs } from "../lib/words";
 
+const PAGES = ["", "/tracks", "/albums", "/artists", "/playlists", "/liked", "/history"].map(
+  (path) => `/music${path}`,
+);
 type Urls = readonly string[];
 export interface Downloads {
   /** Kept on this device, with the size of each file in bytes. */
@@ -34,8 +41,16 @@ export interface Downloads {
   remove(urls: Urls): void;
   /** Reads the library in a way that also works without a connection. */
   reading(fetch: typeof globalThis.fetch): Promise<LibraryReading>;
-  /** The library as it is on the pod now: songs that left it leave this device too. */
+  /** The library as it is on the pod now: songs that left it leave this device, and waiting ones go on. */
   settle(library: Library, reading: LibraryReading): void;
+}
+interface Work {
+  readonly store: DownloadStore;
+  readonly ready: Promise<ReadonlyMap<string, number>>;
+  /** Songs still to come, the one that is on its way included. */
+  readonly queue: Set<string>;
+  current: { url: string; controller: AbortController } | undefined;
+  readonly last: { signature?: string };
 }
 const NONE: Downloads = {
   kept: new Map(),
@@ -63,76 +78,105 @@ export function DownloadsProvider({
   const latest = useRef(session);
   latest.current = session;
   const { webId, storageUrl } = session;
-  const work = useRef<
-    | {
-        store: DownloadStore;
-        ready: Promise<ReadonlyMap<string, number>>;
-        queue: Set<string>;
-        current: { url: string; controller: AbortController } | undefined;
-        last: { signature?: string };
-      }
-    | undefined
-  >(undefined);
+  /** Counts how often the copies were deleted while Music was open; each time it starts afresh. */
+  const [deletions, setDeletions] = useState(0);
+  const work = useRef<Work | undefined>(undefined);
 
-  /** Downloads one song after another until none is left. */
-  const start = useCallback(async () => {
-    const mine = work.current;
-    if (!mine || mine.current) return;
-    const { store, queue } = mine;
-    let failed = 0;
-    let problem: unknown;
-    for (;;) {
-      const [url] = queue;
-      if (url === undefined || work.current !== mine) break;
-      const controller = new AbortController();
-      mine.current = { url, controller };
-      try {
-        const saved = await downloadSong(store, {
-          fetch: (input, init) => latest.current.fetch(input, init),
-          storage: storageUrl,
-          url,
-          signal: controller.signal,
-        });
-        if (!saved) break;
-        const size = (await store.sizes()).get(url) ?? 0;
-        if (work.current === mine) setKept((now) => new Map(now).set(url, size));
-      } catch (error) {
-        // Leaving Music, or the person, stopped it.
-        if (work.current !== mine) break;
-        if (!controller.signal.aborted) {
-          failed++;
-          problem = error;
-          if (navigator.onLine === false) {
-            // They stay on the list, for when Music is opened with a connection.
-            failed = queue.size;
+  /**
+   * Downloads one song after another until none is left. A song that the pod refuses is given up;
+   * while the pod can't be reached the songs stay on the list, and go on once it can.
+   */
+  const start = useCallback(
+    async (asked: boolean) => {
+      const mine = work.current;
+      if (!mine || mine.current) return;
+      const { store, queue } = mine;
+      let refused = 0;
+      let unreached = 0;
+      let problem: unknown;
+      for (;;) {
+        const [url] = queue;
+        if (url === undefined || work.current !== mine) break;
+        const controller = new AbortController();
+        const { signal } = controller;
+        mine.current = { url, controller };
+        try {
+          const saved = await downloadSong(store, {
+            fetch: (input, init) => latest.current.fetch(input, init),
+            storage: storageUrl,
+            url,
+            signal,
+          });
+          if (work.current !== mine) break;
+          if (!saved) {
+            // This browser keeps nothing, which goes for the others too.
+            refused += queue.size;
             queue.clear();
             setWaiting(NONE.waiting);
             break;
           }
-          if (full(error)) {
-            failed = queue.size;
-            queue.clear();
+          unreached = 0;
+          const size = (await store.sizes()).get(url) ?? 0;
+          // Stopped while it was being saved, which can't be broken off.
+          if (signal.aborted) await store.remove([url]);
+          else if (work.current === mine) setKept((now) => new Map(now).set(url, size));
+        } catch (error) {
+          // Leaving Music, or the person, stopped it.
+          if (work.current !== mine) break;
+          if (!signal.aborted) {
+            if (error instanceof TypeError) {
+              // The next one may do better, unless it is the connection that is gone.
+              queue.delete(url);
+              queue.add(url);
+              if (++unreached < Math.min(2, queue.size)) continue;
+              break;
+            }
+            refused++;
+            problem = error;
+            if (full(error)) {
+              refused += queue.size - 1;
+              queue.clear();
+            }
           }
         }
+        // One that was stopped has left the list already, and may have been put back on it.
+        if (!signal.aborted) queue.delete(url);
+        if (work.current !== mine) break;
+        setWaiting(new Set(queue));
+        await store.want([...queue]).catch(() => {});
       }
-      queue.delete(url);
-      if (work.current !== mine) break;
-      setWaiting(new Set(queue));
-      await store.want([...queue]).catch(() => {});
-    }
-    mine.current = undefined;
-    if (failed && work.current === mine)
-      toast.error(
-        full(problem)
-          ? `This device is full, so ${songs(failed)} couldn’t be downloaded.`
-          : `Couldn’t download ${songs(failed)}. Check your connection and try again.`,
-      );
-  }, [storageUrl]);
+      mine.current = undefined;
+      if (work.current !== mine) return;
+      if (refused)
+        toast.error(
+          full(problem)
+            ? `This device is full, so ${songs(refused)} couldn’t be downloaded.`
+            : `Couldn’t download ${songs(refused)}. Please try again.`,
+        );
+      if (asked && queue.size)
+        toast.error(
+          `Your pod can’t be reached. ${songs(queue.size)} will be downloaded when it can.`,
+        );
+    },
+    [storageUrl],
+  );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A deletion ends what was there.
   useEffect(() => {
-    const store = downloadStore(webId, storageUrl);
+    const store = downloadStore(webId, storageUrl, () => {
+      if (work.current !== mine) return;
+      end();
+      setDeletions((count) => count + 1);
+    });
     const ready = store.sizes().catch(() => NONE.kept);
-    const mine = { store, ready, queue: new Set<string>(), current: undefined, last: {} };
+    const mine: Work = { store, ready, queue: new Set(), current: undefined, last: {} };
+    const end = () => {
+      work.current = undefined;
+      mine.current?.controller.abort();
+      store.close();
+      setKept(NONE.kept);
+      setWaiting(NONE.waiting);
+    };
     work.current = mine;
     void ready.then(async (sizes) => {
       if (work.current !== mine) return;
@@ -142,17 +186,20 @@ export function DownloadsProvider({
       if (work.current !== mine || !wanted.length) return;
       for (const url of wanted) if (!sizes.has(url)) mine.queue.add(url);
       setWaiting(new Set(mine.queue));
-      void start();
+      void start(false);
     });
     return () => {
-      const { current } = work.current ?? {};
-      work.current = undefined;
-      current?.controller.abort();
-      store.close();
-      setKept(NONE.kept);
-      setWaiting(NONE.waiting);
+      if (work.current === mine) end();
     };
-  }, [webId, storageUrl, start]);
+  }, [webId, storageUrl, start, deletions]);
+
+  // A page that was never opened could not be shown without a connection, so these are kept too.
+  const any = kept.size > 0;
+  useEffect(() => {
+    if (any)
+      for (const page of [...PAGES, playlistHref(smartId(storageUrl, DOWNLOADED))])
+        rememberPage(page);
+  }, [any, storageUrl]);
 
   const value = useMemo<Downloads>(
     () => ({
@@ -168,7 +215,7 @@ export function DownloadsProvider({
         for (const url of missing) mine.queue.add(url);
         setWaiting(new Set(mine.queue));
         void mine.store.want([...mine.queue]).catch(() => {});
-        void start();
+        void start(true);
       },
       remove(urls) {
         const mine = work.current;
@@ -198,8 +245,10 @@ export function DownloadsProvider({
         const mine = work.current;
         if (!mine || reading.offline()) return;
         const there = new Set(library.tracks.map((track) => track.contentUrl));
-        const gone = [...kept.keys()].filter((url) => !there.has(url));
+        const gone = [...kept.keys(), ...mine.queue].filter((url) => !there.has(url));
         if (gone.length) value.remove(gone);
+        // The pod answers, so the songs that could not be reached before get another try.
+        void start(false);
       },
     }),
     [kept, waiting, start],

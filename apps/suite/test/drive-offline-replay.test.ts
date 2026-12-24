@@ -768,3 +768,34 @@ it("keeps the storage's Retry-After, and only for the refusal it came with", asy
     })(delivery, ctx()),
   ).rejects.toMatchObject({ status: 500, retryAfterMs: null });
 });
+
+// A server that gives only weak ETags can't refuse the save itself, so Drive asks for the version
+// right before it writes. What was queued is written over the version it was made from, no other.
+it.each([
+  ["is written while the file has the weak version it was opened at", false],
+  ["is a conflict once the file has another weak version", true],
+])("a queued save %s", async (_title, changed) => {
+  const f = await wacPod();
+  const weakly: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith(".policy")) return f.fetch(input, init);
+    const conditional = new Headers(init?.headers).has("if-match");
+    if (conditional) return new Response(null, { status: 412 });
+    const response = await f.fetch(input, init);
+    const headers = new Headers(response.headers);
+    const etag = headers.get("etag");
+    if (etag) headers.set("etag", `W/${etag}`);
+    return new Response(response.body, { status: response.status, headers });
+  };
+  const weak = { ...f, fetch: weakly };
+  const { version } = await opened(weak);
+  expect(version.etag).toMatch(/^"drive-checked:/);
+  if (changed) await f.pod.fetch(FILE, { method: "PUT", body: "changed elsewhere" });
+  const delivery = textDelivery(FILE, version.etag, textGuard(version.discovery, FILE).assertions);
+  const sent = driveReplayDelegate({ root: DRIVE })(session(weak))(delivery, ctx());
+  if (changed) await expect(sent).rejects.toMatchObject({ code: "precondition-failed" });
+  else await expect(sent).resolves.toMatchObject({ url: FILE, created: false });
+  expect(await (await f.pod.fetch(FILE)).text()).toBe(
+    changed ? "changed elsewhere" : "edited offline",
+  );
+});

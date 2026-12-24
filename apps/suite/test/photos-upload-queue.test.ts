@@ -7,6 +7,7 @@ import { timeLeft } from "../src/apps/photos/components/upload-panel";
 import { isTransient, UploadQueue, type UploadWork } from "../src/apps/photos/state/upload-queue";
 import { uploadStore } from "../src/apps/photos/state/upload-store";
 import { explainUpload, uploadFetch } from "../src/apps/photos/state/upload-work";
+import { settleCopies } from "../src/lib/session/device-databases";
 import { exclusiveLocks } from "./drive-locks";
 
 const ME = "https://me.example/#me";
@@ -23,6 +24,12 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+const stored = async () => {
+  const store = uploadStore(ME, POD);
+  const all = await store.all();
+  store.close();
+  return all;
+};
 
 function setup(overrides: Partial<UploadWork> = {}) {
   /** Uploads on their way, by name, for the test to answer. */
@@ -303,7 +310,194 @@ it("stays paused for the next visit, until the person goes on", async () => {
   await second.answer("p2");
   await second.answer("p3");
   await vi.waitFor(() => expect(second.statuses()).toEqual(["done", "done"]));
+  await vi.waitFor(async () => expect((await stored()).kept).toEqual([]));
   second.queue.close();
-  const { started } = await uploadStore(ME, POD).all();
+  await second.queue.settled;
+  const { started } = await stored();
   expect([...started].filter((key) => key.startsWith("paused:"))).toEqual([]);
+});
+
+// Only the first visit's own files kept a pause: at the third visit they were sent.
+it("stays paused at every later visit, also when the pause began with files of an earlier one", async () => {
+  const visit = async () => {
+    const next = setup();
+    next.queue.start();
+    await vi.waitFor(() => expect(next.queue.snapshot().items).toHaveLength(2));
+    return next;
+  };
+  const first = setup();
+  first.queue.add([file("p1"), file("p2")], true);
+  first.queue.close();
+  const second = await visit();
+  second.queue.pause();
+  await second.answer("p1", new Error("No"));
+  second.queue.close();
+  for (let again = 0; again < 2; again += 1) {
+    const next = await visit();
+    expect(next.queue.snapshot().paused).toBe(true);
+    expect(next.order).toEqual([]);
+    next.queue.close();
+  }
+  // Paused before the files of the earlier visit were read.
+  const early = setup();
+  early.queue.pause();
+  early.queue.start();
+  await vi.waitFor(() => expect(early.queue.snapshot().items).toHaveLength(2));
+  early.queue.resume();
+  await early.answer("p1");
+  await early.answer("p2");
+  await vi.waitFor(() => expect(early.statuses()).toEqual(["done", "done"]));
+});
+
+// Photos still waiting were deleted at sign-out, and by "Clear saved copies", without a word.
+it("keeps and counts photos still to upload when the account signs out", async () => {
+  const s = setup();
+  const settle = (queues?: boolean) =>
+    settleCopies([{ webId: ME, storageUrl: POD }], {
+      remove: true,
+      ...(queues === undefined ? {} : { queues }),
+    });
+  s.queue.add([file("a"), file("b")], true);
+  s.queue.close();
+  await s.queue.settled;
+  expect(await settle()).toEqual({ documents: 0, spreadsheets: 0, queued: 0, photos: 2 });
+  const next = setup();
+  next.queue.start();
+  await next.answer("a");
+  await next.answer("b");
+  await vi.waitFor(async () => expect((await stored()).kept).toEqual([]));
+  // Nothing waits: it goes, but not while the account is signed in and may use it.
+  const name = expect.stringContaining("suite.photos.uploads:");
+  expect(await settle(false)).toEqual({ documents: 0, spreadsheets: 0, queued: 0 });
+  expect(await indexedDB.databases()).toContainEqual(expect.objectContaining({ name }));
+  await settle();
+  expect(await indexedDB.databases()).not.toContainEqual(expect.objectContaining({ name }));
+});
+
+// The file was sent as it was first chosen, with its location, although the box was ticked since.
+it("follows the last choice about the location, also at the next visit", async () => {
+  const sent: [string, boolean][] = [];
+  const recover = vi.fn(async (_id: string, renew: boolean) => !renew);
+  let fail = true;
+  const upload: UploadWork["upload"] = async ({ id, name, stripLocation }) => {
+    sent.push([name, stripLocation]);
+    return fail ? { ok: false, id, error: new Error("No") } : { ok: true, id, url: `${POD}${id}` };
+  };
+  const first = setup({ upload, recover });
+  first.queue.start();
+  first.queue.add([file("a")], false);
+  await vi.waitFor(() => expect(first.statuses()).toEqual(["failed"]));
+  await vi.waitFor(async () => expect((await stored()).kept[0]?.file).toBeDefined());
+  first.queue.pause();
+  // Closed right after the choice was made, before anything was sent again.
+  vi.spyOn(first.queue as unknown as { go: () => void }, "go").mockImplementation(() => {});
+  first.queue.tryAgain(true);
+  first.queue.close();
+  expect(sent).toEqual([["a", false]]);
+  fail = false;
+  const next = setup({ upload, recover });
+  next.queue.start();
+  await vi.waitFor(() => expect(next.statuses()).toEqual(["done"]));
+  // What the first try may have left is replaced, not taken for the photo.
+  expect(recover).toHaveBeenLastCalledWith(expect.any(String), true);
+  expect(sent.at(-1)).toEqual(["a", true]);
+});
+
+it("follows the choice made with a file that is chosen again", async () => {
+  Object.defineProperty(navigator, "storage", {
+    configurable: true,
+    value: { estimate: async () => ({ quota: 1, usage: 0 }) },
+  });
+  try {
+    const first = setup();
+    first.queue.add([file("a")], false);
+    first.queue.close();
+    const strips: boolean[] = [];
+    const next = setup({
+      upload: async ({ id, stripLocation }) => {
+        strips.push(stripLocation);
+        return { ok: true, id, url: `${POD}${id}` };
+      },
+    });
+    next.queue.start();
+    await vi.waitFor(() => expect(next.statuses()).toEqual(["missing"]));
+    next.queue.add([file("a")], true);
+    await vi.waitFor(() => expect(next.statuses()).toEqual(["done"]));
+    expect(strips).toEqual([true]);
+  } finally {
+    Reflect.deleteProperty(navigator, "storage");
+  }
+});
+
+it("tries a file again without taking its own earlier try for a duplicate", async () => {
+  // An upload that couldn't be confirmed private is in the library, and was then left out as known.
+  let known = false;
+  const s = setup({ duplicate: async () => known });
+  s.queue.start();
+  s.queue.add([file("a")], true);
+  await s.answer("a", new Error("Unconfirmed"));
+  await vi.waitFor(() => expect(s.statuses()).toEqual(["failed"]));
+  known = true;
+  s.queue.tryAgain(true);
+  await s.answer("a");
+  await vi.waitFor(() => expect(s.statuses()).toEqual(["done"]));
+});
+
+it("uploads a duplicate that was asked for also after the page was closed", async () => {
+  const duplicate = async () => true;
+  const s = setup({ duplicate });
+  s.queue.start();
+  s.queue.add([file("a")], true);
+  await vi.waitFor(() => expect(s.statuses()).toEqual(["duplicate"]));
+  s.queue.pause();
+  vi.spyOn(s.queue as unknown as { go: () => void }, "go").mockImplementation(() => {});
+  s.queue.uploadDuplicates();
+  s.queue.close();
+  const next = setup({ duplicate });
+  next.queue.start();
+  await vi.waitFor(() => expect(next.statuses()).toEqual(["queued"]));
+  next.queue.resume();
+  await next.answer("a");
+  await vi.waitFor(() => expect(next.statuses()).toEqual(["done"]));
+});
+
+// The next page looked once, while the last one was still writing, and showed only some.
+it("shows every file at the next visit, also those still being copied when Photos closed", async () => {
+  const store = uploadStore(ME, POD);
+  const s = setup({
+    store: {
+      ...store,
+      // A phone takes its time to write a photo.
+      keep: async (upload) => {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        await store.keep(upload);
+      },
+    },
+  });
+  s.queue.add(
+    Array.from({ length: 100 }, (_, index) => file(`${index}`)),
+    true,
+  );
+  await vi.waitFor(async () => expect((await stored()).kept.length).toBeGreaterThan(5));
+  s.queue.close();
+  const next = setup({ parallel: 1 });
+  next.queue.start();
+  await vi.waitFor(() => expect(next.queue.snapshot().items).toHaveLength(100), {
+    timeout: 10_000,
+  });
+});
+
+// The device's copy was gone, but the page said that closing it would lose nothing.
+it("doesn't say that a file is kept once this device's copies were deleted", async () => {
+  const s = setup();
+  s.queue.add([file("a")], true);
+  await vi.waitFor(async () => expect((await stored()).kept).toHaveLength(1));
+  const [{ name }] = (await indexedDB.databases()) as [{ name: string }];
+  await new Promise((resolve) => {
+    indexedDB.deleteDatabase(name).onsuccess = resolve;
+  });
+  s.queue.add([file("b")], true);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(s.queue.snapshot().kept).toBe(false);
+  expect(await indexedDB.databases()).toEqual([]);
 });

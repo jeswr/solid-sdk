@@ -4,7 +4,7 @@ import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { alreadyUploaded } from "../lib/data/duplicates";
 import type { LibraryPhoto } from "../lib/data/library";
 import { VERIFIED_DESTINATION_TTL_MS } from "../lib/data/private-destination";
-import { children, statusOf } from "../lib/data/shared";
+import { children, requireEtag, statusOf } from "../lib/data/shared";
 import { photoDataStorage } from "../lib/data/storage";
 import { takeoutFailure } from "../lib/data/takeout-import";
 import { limitedFetch } from "../lib/data/time-limit";
@@ -14,6 +14,7 @@ import {
   type ConfirmPrivateWrite,
   type PhotoStorageOptions,
   PrivateDestinationError,
+  PrivateWriteUnconfirmedError,
   type VerifyDestination,
 } from "../lib/model";
 import { VideoLocationError } from "../lib/model/mp4";
@@ -36,7 +37,10 @@ export function uploadFetch(fetch: typeof globalThis.fetch, root: string): typeo
     if (folder && Date.now() - (folders.get(url) ?? 0) < VERIFIED_DESTINATION_TTL_MS)
       return new Response(null, { status: 412 });
     const bytes = init?.body instanceof Blob ? init.body.size : 0;
-    const response = await limitedFetch(fetch, REQUEST_MS + bytes / BYTES_PER_MS)(input, init);
+    const response = await limitedFetch(fetch, REQUEST_MS + Math.ceil(bytes / BYTES_PER_MS))(
+      input,
+      init,
+    );
     // 409: some servers answer that for a folder that exists, and the caller has looked then.
     if (folder && (response.ok || response.status === 409 || response.status === 412))
       folders.set(url, Date.now());
@@ -108,17 +112,28 @@ export function uploadWork({
           return undefined;
         }
       }),
-    recover: async (id) => {
-      try {
-        await io.read(`${io.root}items/${id}.ttl`);
-        return true;
-      } catch (error) {
+    recover: async (id, renew) => {
+      const item = `${io.root}items/${id}.ttl`;
+      const found = await io.loadPhoto(item).catch((error: unknown) => {
         if (statusOf(error) !== 404 && statusOf(error) !== 410) throw error;
+        return undefined;
+      });
+      if (found && !renew) {
+        // The visit that sent it may have closed before it could look, or was refused.
+        const { contentUrl, thumbnailUrl } = found.photo ?? {};
+        for (const url of [item, contentUrl, ...(thumbnailUrl ? [thumbnailUrl] : [])])
+          if (!url || !(await confirmWrite(url, {}))) throw new PrivateWriteUnconfirmedError(false);
+        return true;
       }
+      if (found) await io.remove(item, requireEtag(found.etag));
       // Files whose photo was never finished: this id was made here, and nothing else uses it.
       for (const folder of ["originals/", "thumbs/"])
         for (const url of await children(io, folder))
-          if (url.startsWith(`${io.root}${folder}${id}.`)) await io.removeBinary(url);
+          if (url.startsWith(`${io.root}${folder}${id}.`)) {
+            await io.removeBinary(url);
+            io.forgetBinary(url);
+          }
+      io.uploads.delete(id);
       return false;
     },
     explain: explainUpload,

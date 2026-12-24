@@ -14,8 +14,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { signedOutAccounts } from "@/shell/session/signed-out";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
 import { sharedWith } from "../lib/data/access";
@@ -104,6 +106,13 @@ const neverChanges = () => () => {};
 /** How long restoring photos waits for changes to who can open them. */
 const CLOSING_WAIT_MS = 3_000;
 const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
+
+/** With photos that have just been uploaded, except those that are there already. */
+const withArrived = (photos: LibraryPhoto[], arrived: readonly LibraryPhoto[]) => {
+  const there = new Set(photos.map(({ ref }) => ref));
+  const more = arrived.filter(({ ref }) => !there.has(ref));
+  return more.length ? orderLibrary([...photos, ...more]) : photos;
+};
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const deletedMessage = (photos: readonly Pick<LibraryPhoto, "name">[]) =>
@@ -220,24 +229,26 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       setSnapshot(pending.current.reduce((value, item) => item.patch(value), baseline.current));
   }, []);
   const refreshAgain = useRef<() => Promise<void>>(async () => {});
+  /** Uploaded since the library was last asked for, so a listing on its way may lack them. */
+  const arrived = useRef<LibraryPhoto[]>([]);
   const refresh = useCallback(async () => {
-    // Uploads show each photo themselves, and read the library again at their end.
-    if (pending.current.length || (fresh.current && uploading.current?.busy)) return;
+    if (pending.current.length) return;
     const request = ++generation.current;
+    arrived.current = [];
     try {
       // These are small, and a part of the library is shown only together with them.
       const beside = Promise.all([listAlbums(io), listTrash(io), preferences.read()]);
-      let arrived: Awaited<typeof beside> | undefined;
+      let others: Awaited<typeof beside> | undefined;
       beside.then(
         (value) => {
-          arrived = value;
+          others = value;
         },
         () => {},
       );
       const showPart = ({ photos, read, total }: LibraryPart) => {
         if (!alive.current || request !== generation.current || pending.current.length) return;
-        if (loaded.current || !arrived || photos.length < baseline.current.photos.length) return;
-        const [albums, trash, { favourites }] = arrived;
+        if (loaded.current || !others || photos.length < baseline.current.photos.length) return;
+        const [albums, trash, { favourites }] = others;
         baseline.current = {
           ...empty,
           photos,
@@ -254,7 +265,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       ]);
       if (!alive.current || request !== generation.current || pending.current.length) return;
       baseline.current = {
-        photos: library.items,
+        photos: withArrived(library.items, arrived.current),
         albums: albums.items,
         trash: trash.items,
         favourites: prefs.favourites,
@@ -265,7 +276,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       fresh.current = true;
       redraw();
       setReading(undefined);
-      setStatus(library.items.length ? "ready" : "empty");
+      setStatus(baseline.current.photos.length ? "ready" : "empty");
       keepCopy();
     } catch {
       if (!alive.current || request !== generation.current) return;
@@ -338,6 +349,9 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     const unsubscribe = session.subscribe((url) => {
       if (!url.startsWith(io.root) && !url.startsWith(io.googlePhotos.root)) return;
       known.current.delete(url);
+      // Uploads show each photo themselves, and the library is read again at their end. A listing
+      // that is on its way, for the person's own change, goes on.
+      if (fresh.current && uploading.current?.busy) return;
       ++generation.current;
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -803,11 +817,11 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       const photos = landed;
       landed = [];
       if (!alive.current || !photos.length) return;
-      // A listing that is on its way was made before these arrived.
-      ++generation.current;
+      // A listing that is on its way may have been made before these arrived.
+      arrived.current.push(...photos);
       baseline.current = {
         ...baseline.current,
-        photos: orderLibrary([...baseline.current.photos, ...photos]),
+        photos: withArrived(baseline.current.photos, photos),
       };
       setStatus("ready");
       redraw();
@@ -832,11 +846,21 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     );
     uploading.current = opened;
     setUploadQueue(opened);
+    let signingOut = false;
+    // Sign-out counts what is still to upload, so it waits until that is on this device.
+    const settled = registerOpenCopy(session.webId, () => {
+      signingOut = true;
+      opened.close();
+      return opened.settled;
+    });
+    void opened.settled.then(settled);
     return () => {
       clearTimeout(timer);
       const left = opened.close();
       uploading.current = undefined;
-      if (left)
+      // Its own notice says what is left, here or in the tab where the person signs out.
+      signingOut ||= signedOutAccounts().some(({ webId }) => webId === session.webId);
+      if (left && !signingOut)
         toast(`${plural(left, "photo")} still to upload. Open Photos to go on.`, {
           id: "photos-upload-left",
         });

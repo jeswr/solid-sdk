@@ -4,6 +4,7 @@
  * and played without a connection. One database for each account.
  */
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { alive, readBlob } from "../whole-file";
 
 /** `<prefix>[webId, storageUrl]`. Listed in `lib/session/device-databases.ts`. */
 export const MUSIC_DOWNLOADS_PREFIX = "suite.music.downloads:";
@@ -23,14 +24,22 @@ type Pages = ReadonlyMap<string, Page>;
 interface Song {
   readonly bytes: ArrayBuffer;
   readonly type: string;
+  /** Its ETag, which tells when the pod has another file at the same address. */
+  readonly version: string | undefined;
+}
+export interface KeptSong {
+  readonly file: Blob;
+  readonly version?: string | undefined;
 }
 
 export interface DownloadStore {
   /** The files that are kept, with their size in bytes. */
   sizes(): Promise<ReadonlyMap<string, number>>;
-  song(url: string): Promise<Blob | undefined>;
-  /** False when the account signed out meanwhile, so that nothing was kept. */
-  save(url: string, file: Blob): Promise<boolean>;
+  song(url: string): Promise<KeptSong | undefined>;
+  /** False when nothing was kept, because the copies were deleted or there is no place for them. */
+  save(url: string, song: KeptSong): Promise<boolean>;
+  /** Puts another file in the place of a kept one. A song that is not kept stays that way. */
+  replace(url: string, song: KeptSong): Promise<void>;
   remove(urls: readonly string[]): Promise<void>;
   /** Songs still to be downloaded, for when Music is opened again. */
   wanted(): Promise<readonly string[]>;
@@ -40,40 +49,57 @@ export interface DownloadStore {
   close(): void;
 }
 
-export function downloadStore(webId: string, storageUrl: string): DownloadStore {
-  let opening: Promise<IDBDatabase> | undefined;
+export function downloadStore(
+  webId: string,
+  storageUrl: string,
+  /** The copies were deleted: at sign-out, or in Settings. */
+  onDeleted: () => void = () => {},
+): DownloadStore {
+  let connection: Promise<IDBDatabase | undefined> = Promise.resolve(undefined);
+  let deleted = false;
   let closed = false;
-  const open = () => {
-    opening ??= new Promise<IDBDatabase>((resolve, reject) => {
+  const open = (create: boolean) =>
+    new Promise<IDBDatabase | undefined>((resolve, reject) => {
       const request = indexedDB.open(
         `${MUSIC_DOWNLOADS_PREFIX}${JSON.stringify([webId, storageUrl])}`,
         1,
       );
+      let none = false;
       request.onupgradeneeded = () => {
-        for (const store of STORES) request.result.createObjectStore(store);
+        if (create) for (const store of STORES) request.result.createObjectStore(store);
+        else {
+          none = true;
+          request.transaction?.abort();
+        }
       };
-      request.onerror = () => reject(request.error);
+      request.onerror = () => (none ? resolve(undefined) : reject(request.error));
       request.onsuccess = () => {
         const db = request.result;
         // Signing out deletes the database; it must not wait for this page.
         db.onversionchange = () => {
-          closed = true;
           db.close();
+          connection = Promise.resolve(undefined);
+          deleted = true;
+          onDeleted();
         };
         resolve(db);
       };
     });
-    return opening;
-  };
-  /** All of the work is kept, or none of it. Undefined once the account has signed out. */
+  /**
+   * All of the work is kept, or none of it. Undefined when there is no database. Only work that
+   * keeps something creates one, and never after a deletion, which it would undo; reading goes
+   * on, because someone may have downloaded songs again since.
+   */
   const run = async <T>(
-    mode: IDBTransactionMode,
+    mode: "read" | "change" | "create",
     work: (store: (name: string) => IDBObjectStore) => IDBRequest<T>,
   ): Promise<T | undefined> => {
-    if (closed || typeof indexedDB === "undefined") return undefined;
-    const db = await open();
-    if (closed) return undefined;
-    const transaction = db.transaction(STORES, mode);
+    const create = mode === "create";
+    if (closed || (create && deleted) || typeof indexedDB === "undefined") return undefined;
+    connection = connection.catch(() => undefined).then((db) => db ?? open(create));
+    const db = await connection;
+    if (!db || closed) return undefined;
+    const transaction = db.transaction(STORES, mode === "read" ? "readonly" : "readwrite");
     const asked = work((name) => transaction.objectStore(name));
     return new Promise<T>((resolve, reject) => {
       transaction.oncomplete = () => resolve(asked.result);
@@ -81,10 +107,19 @@ export function downloadStore(webId: string, storageUrl: string): DownloadStore 
       transaction.onabort = () => reject(transaction.error);
     });
   };
+  const put = (
+    store: (name: string) => IDBObjectStore,
+    url: string,
+    bytes: ArrayBuffer,
+    { file, version }: KeptSong,
+  ) => {
+    store(SIZES).put(file.size, url);
+    return store(SONGS).put({ bytes, type: file.type, version } satisfies Song, url);
+  };
   return {
     async sizes() {
       const kept = new Map<string, number>();
-      await run("readonly", (store) => {
+      await run("read", (store) => {
         const cursor = store(SIZES).openCursor();
         cursor.onsuccess = () => {
           const at = cursor.result;
@@ -97,84 +132,114 @@ export function downloadStore(webId: string, storageUrl: string): DownloadStore 
       return kept;
     },
     async song(url) {
-      const song = await run<Song | undefined>("readonly", (store) => store(SONGS).get(url));
-      return song && new Blob([song.bytes], { type: song.type });
+      const song = await run<Song | undefined>("read", (store) => store(SONGS).get(url));
+      return song && { file: new Blob([song.bytes], { type: song.type }), version: song.version };
     },
-    async save(url, file) {
-      const song: Song = { bytes: await file.arrayBuffer(), type: file.type };
-      const saved = await run("readwrite", (store) => {
-        store(SIZES).put(file.size, url);
-        return store(SONGS).put(song, url);
+    async save(url, song) {
+      const bytes = await song.file.arrayBuffer();
+      return (await run("create", (store) => put(store, url, bytes, song))) !== undefined;
+    },
+    async replace(url, song) {
+      const bytes = await song.file.arrayBuffer();
+      await run("change", (store) => {
+        const there = store(SIZES).getKey(url);
+        there.onsuccess = () => {
+          if (there.result !== undefined) put(store, url, bytes, song);
+        };
+        return there;
       });
-      return saved !== undefined;
     },
     async remove(urls) {
       if (!urls.length) return;
-      await run("readwrite", (store) => {
+      await run("change", (store) => {
         for (const url of urls) store(SIZES).delete(url);
         return urls.map((url) => store(SONGS).delete(url))[0] as IDBRequest<undefined>;
       });
     },
     wanted: async () =>
-      (await run<readonly string[] | undefined>("readonly", (store) =>
-        store(LIBRARY).get(WANTED),
-      )) ?? [],
+      (await run<readonly string[] | undefined>("read", (store) => store(LIBRARY).get(WANTED))) ??
+      [],
     async want(urls) {
-      await run("readwrite", (store) => store(LIBRARY).put([...urls], WANTED));
+      await run(urls.length ? "create" : "change", (store) =>
+        store(LIBRARY).put([...urls], WANTED),
+      );
     },
-    pages: () => run<Pages | undefined>("readonly", (store) => store(LIBRARY).get(LIBRARY)),
+    pages: () => run<Pages | undefined>("read", (store) => store(LIBRARY).get(LIBRARY)),
     async savePages(pages) {
-      await run("readwrite", (store) => store(LIBRARY).put(pages, LIBRARY));
+      await run("change", (store) => store(LIBRARY).put(pages, LIBRARY));
     },
     close() {
       closed = true;
-      void opening?.then(
-        (db) => db.close(),
+      void connection.then(
+        (db) => db?.close(),
         () => {},
       );
     },
   };
 }
 
+interface PodFile {
+  readonly fetch: typeof globalThis.fetch;
+  readonly storage: string;
+  readonly url: string;
+}
+/** A page that came instead of the song, such as a sign-in form, is not one. */
+const isSong = (response: Response) =>
+  response.ok && !(response.headers.get("content-type") ?? "").startsWith("text/");
+const versionOf = (response: Response) => response.headers.get("etag") ?? undefined;
+const strong = (version: string | undefined) => version?.replace(/^W\//u, "");
+
 /** The song from this device, or else from the pod. */
 export function keptFirst(
-  store: Pick<DownloadStore, "song">,
+  store: Pick<DownloadStore, "song" | "replace">,
   fetch: typeof globalThis.fetch,
+  storage: string,
 ): typeof globalThis.fetch {
+  const checked = new Set<string>();
   return async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     // A copy that can't be read is no reason not to play the song.
     const kept = await store.song(url).catch(() => undefined);
-    return kept
-      ? new Response(kept, { headers: { "Content-Type": kept.type } })
-      : fetch(input, init);
+    if (!kept) return fetch(input, init);
+    if (kept.version && !checked.has(url)) {
+      checked.add(url);
+      // Playing does not wait for this, which without a connection could take long.
+      void renew(store, { fetch, storage, url }, kept.version).catch(() => checked.delete(url));
+    }
+    return new Response(kept.file, { headers: { "Content-Type": kept.file.type } });
   };
 }
+/** Fetches a kept song again if the pod has another file there now, for the next time it plays. */
+async function renew(
+  store: Pick<DownloadStore, "replace">,
+  { fetch, storage, url }: PodFile,
+  version: string,
+): Promise<void> {
+  const { signal } = new AbortController();
+  const response = await createPodScopedFetch(storage, { fetch })(url, {
+    headers: { "If-None-Match": version },
+    signal,
+  });
+  const now = versionOf(response);
+  if (!isSong(response) || !now || strong(now) === strong(version)) {
+    await response.body?.cancel();
+    return;
+  }
+  await store.replace(url, { file: await readBlob(response, signal), version: now });
+}
 
-/** Fetches a song and keeps it. False when the account signed out meanwhile. */
+/** Fetches a song and keeps it. False when nothing was kept, as for `save`. */
 export async function downloadSong(
   store: Pick<DownloadStore, "save">,
-  {
-    fetch,
-    storage,
-    url,
-    signal,
-  }: {
-    fetch: typeof globalThis.fetch;
-    storage: string;
-    url: string;
-    signal: AbortSignal;
-  },
+  { fetch, storage, url, signal }: PodFile & { readonly signal: AbortSignal },
 ): Promise<boolean> {
-  const response = await createPodScopedFetch(storage, { fetch })(url, { signal });
-  const type = response.headers.get("content-type") ?? "";
-  if (!response.ok || type.startsWith("text/")) {
+  const response = await alive(createPodScopedFetch(storage, { fetch })(url, { signal }), signal);
+  if (!isSong(response)) {
     await response.body?.cancel();
     throw new Error("The pod did not send the song");
   }
-  const bytes = await response.arrayBuffer();
-  signal.throwIfAborted();
-  return store.save(url, new Blob([bytes], { type }));
+  const file = await readBlob(response, signal);
+  return store.save(url, { file, version: versionOf(response) });
 }
 
 /** One reading of the library: from the pod, and from the copy where the pod can't be reached. */

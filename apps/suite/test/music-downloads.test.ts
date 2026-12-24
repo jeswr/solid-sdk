@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   downloadSong,
   downloadStore,
@@ -18,7 +18,10 @@ const POD = "https://me.example/";
 const A = `${POD}music/files/a.mp3`;
 const B = `${POD}music/files/b.mp3`;
 const NAME = `${MUSIC_DOWNLOADS_PREFIX}${JSON.stringify([ME, POD])}`;
-const song = (text: string) => new Blob([text], { type: "audio/mpeg" });
+const song = (text: string, version?: string) => ({
+  file: new Blob([text], { type: "audio/mpeg" }),
+  version,
+});
 const names = async () => (await indexedDB.databases()).map(({ name }) => name);
 
 beforeEach(() => vi.stubGlobal("indexedDB", new Factory()));
@@ -41,8 +44,8 @@ it("keeps songs with their sizes, plays them from here, and removes them", async
     [B, 3],
   ]);
   const kept = await again.song(A);
-  expect(kept?.type).toBe("audio/mpeg");
-  expect(await kept?.text()).toBe("first");
+  expect(kept?.file.type).toBe("audio/mpeg");
+  expect(await kept?.file.text()).toBe("first");
   await again.remove([]);
   await again.remove([A, B]);
   expect((await again.sizes()).size).toBe(0);
@@ -64,9 +67,28 @@ it("belongs to one account, and goes with it at sign-out without waiting for an 
     queued: 0,
   });
   expect(await names()).not.toContain(NAME);
-  // A download that was still running must not bring the copy back.
+  // A download that was still running must not bring the copy back, and neither must looking.
   expect(await store.save(A, song("late"))).toBe(false);
+  await store.want([A]);
+  await store.replace(A, song("late"));
+  await store.remove([A]);
+  expect(await store.song(A)).toBeUndefined();
+  expect(await downloadStore(ME, POD).pages()).toBeUndefined();
   expect(await names()).not.toContain(NAME);
+});
+
+// The player outlives Music's pages. It used to stay without downloads until the page was loaded again.
+it("finds songs that were downloaded again after the copies were cleared", async () => {
+  const deleted = vi.fn();
+  const player = downloadStore(ME, POD, deleted);
+  const before = downloadStore(ME, POD);
+  await before.save(A, song("first"));
+  expect(await (await player.song(A))?.file.text()).toBe("first");
+  await deleteDatabase(NAME);
+  expect(deleted).toHaveBeenCalledOnce();
+  expect(await player.song(A)).toBeUndefined();
+  await downloadStore(ME, POD).save(A, song("again"));
+  expect(await (await player.song(A))?.file.text()).toBe("again");
 });
 
 it("keeps nothing once closed, even while it was still opening", async () => {
@@ -76,7 +98,7 @@ it("keeps nothing once closed, even while it was still opening", async () => {
   expect((await reading).size).toBe(0);
   expect(await store.save(A, song("late"))).toBe(false);
   downloadStore(ME, POD).close();
-  await deleteDatabase(NAME);
+  expect(await names()).not.toContain(NAME);
 });
 
 it("does without a database where the browser has none or refuses it", async () => {
@@ -97,8 +119,11 @@ it("does without a database where the browser has none or refuses it", async () 
   await expect(refused.sizes()).rejects.toThrow("no");
   refused.close();
   const fetch = vi.fn(async () => new Response("from the pod"));
-  const response = await keptFirst(downloadStore(ME, POD), fetch)(A);
-  expect(await response.text()).toBe("from the pod");
+  const store = downloadStore(ME, POD);
+  expect(await (await keptFirst(store, fetch, POD)(A)).text()).toBe("from the pod");
+  // The next try can do better.
+  vi.stubGlobal("indexedDB", new Factory());
+  expect(await store.save(A, song("a"))).toBe(true);
 });
 
 it("says so when the device is full, and counts nothing of that song", async () => {
@@ -126,12 +151,79 @@ it("plays a kept song without asking the pod, and any other from the pod", async
   const store = downloadStore(ME, POD);
   await store.save(A, song("kept"));
   const fetch = vi.fn(async () => new Response("from the pod"));
-  const read = keptFirst(store, fetch);
+  const read = keptFirst(store, fetch, POD);
   const kept = await read(new Request(A));
   expect(kept.headers.get("content-type")).toBe("audio/mpeg");
   expect(await kept.text()).toBe("kept");
   expect(fetch).not.toHaveBeenCalled();
   expect(await (await read(new URL(B))).text()).toBe("from the pod");
+});
+
+describe("a kept song whose file was replaced on the pod", () => {
+  const answer = (text: string, etag: string | undefined, type = "audio/mpeg", status = 200) =>
+    vi.fn<typeof fetch>(
+      async () =>
+        new Response(text, {
+          status,
+          headers: { "Content-Type": type, ...(etag && { ETag: etag }) },
+        }),
+    );
+  const open = async (pod: typeof fetch, version: string | undefined = '"1"') => {
+    const store = downloadStore(ME, POD);
+    await store.save(A, song("old", version));
+    const read = keptFirst(store, pod, POD);
+    return { store, play: async () => (await read(A)).text() };
+  };
+
+  it("plays the copy at once and the new file the next time, asking once", async () => {
+    const pod = answer("the new one", '"2"');
+    const { store, play } = await open(pod);
+    expect(await play()).toBe("old");
+    await vi.waitFor(async () => expect(await play()).toBe("the new one"));
+    expect(pod).toHaveBeenCalledOnce();
+    expect(new Headers(pod.mock.calls[0]?.[1]?.headers).get("if-none-match")).toBe('"1"');
+    expect([...(await store.sizes())]).toEqual([[A, 11]]);
+    expect((await store.song(A))?.version).toBe('"2"');
+  });
+
+  it.each([
+    ["it is the same file", answer("old", 'W/"1"')],
+    ["the pod says that nothing changed", vi.fn(async () => new Response(null, { status: 304 }))],
+    ["the file is gone", answer("gone", '"2"', "text/plain", 404)],
+    ["a page came instead of it", answer("<p>Sign in</p>", '"2"', "text/html")],
+    ["the pod names no version", answer("who knows", undefined)],
+  ])("stays as it is when %s", async (_why, pod) => {
+    const { store, play } = await open(pod);
+    const replace = vi.spyOn(store, "replace");
+    await play();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await play()).toBe("old");
+    expect(pod).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("is asked about again after the pod could not be reached, and not at all without a version", async () => {
+    const away = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")));
+    const { play } = await open(away);
+    expect(await play()).toBe("old");
+    await vi.waitFor(async () => {
+      await play();
+      expect(away.mock.calls.length).toBeGreaterThan(1);
+    });
+    const never = vi.fn(async () => new Response("x"));
+    await downloadStore(ME, POD).save(B, song("plain"));
+    const read = keptFirst(downloadStore(ME, POD), never, POD);
+    expect(await (await read(B)).text()).toBe("plain");
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it("is not brought back when its download was removed meanwhile", async () => {
+    const { store } = await open(answer("", '"2"'));
+    await store.remove([A]);
+    await store.replace(A, song("new", '"2"'));
+    expect(await store.song(A)).toBeUndefined();
+    expect((await store.sizes()).size).toBe(0);
+  });
 });
 
 it("downloads a song, but not a page that came instead of it, nor one that was stopped", async () => {
@@ -145,19 +237,27 @@ it("downloads a song, but not a page that came instead of it, nor one that was s
       signal: controller.signal,
     });
   const audio = (status = 200, type?: string) =>
-    new Response("sound", { status, headers: { "Content-Type": type ?? "audio/mpeg" } });
+    new Response("sound", {
+      status,
+      headers: { "Content-Type": type ?? "audio/mpeg", ETag: '"7"' },
+    });
   await expect(get(() => audio(404))).rejects.toThrow("did not send");
   await expect(get(() => audio(200, "text/html"))).rejects.toThrow("did not send");
   await expect(get(() => new Response(null, { status: 500 }))).rejects.toThrow("did not send");
+  // Without a type it is taken for what it was asked as, and explained when it is played.
+  expect(await get(() => new Response(new Uint8Array(2)))).toBe(true);
+  await store.remove([A]);
   expect((await store.sizes()).size).toBe(0);
   expect(await get(() => audio())).toBe(true);
-  expect(await (await store.song(A))?.text()).toBe("sound");
+  expect(await (await store.song(A))?.file.text()).toBe("sound");
+  expect((await store.song(A))?.version).toBe('"7"');
   controller.abort();
   await expect(get(() => audio())).rejects.toThrow();
 });
 
 it("reads the library from the copy when the pod can't be reached", async () => {
   const store = downloadStore(ME, POD);
+  await store.save(A, song("kept"));
   const root = `${POD}music/`;
   const missing = `${POD}integrations/`;
   const pod: typeof fetch = async (input) =>

@@ -154,6 +154,9 @@
   padding: 2px var(--space-1);
   border-radius: var(--radius-sm);
 }
+.drv-crumbs-wait :is(span, li) {
+  padding-block: 2px;
+}
 .drv-crumbs a:hover {
   color: var(--foreground);
   background: var(--surface-2);

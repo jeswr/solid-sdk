@@ -41,8 +41,11 @@ export interface UploadWork {
   ): Promise<UploadResult>;
   /** Whether the library already has this file. */
   duplicate(file: File): Promise<boolean>;
-  /** Whether an upload that an earlier visit began did get through; removes its rest if not. */
-  recover(id: string): Promise<boolean>;
+  /**
+   * Whether an upload that was begun did get through and is private to the person; removes its
+   * rest if it did not. `renew`: removes it in any case, because it has to be sent differently.
+   */
+  recover(id: string, renew: boolean): Promise<boolean>;
   /** A photo is in the pod: show it. */
   uploaded(url: string): Promise<void>;
   /** Nothing is left to do for now. */
@@ -63,6 +66,10 @@ interface Entry extends QueuedUpload {
   anyway?: true;
   /** An earlier visit may have sent part of it. */
   begun?: true;
+  /** This visit may have sent part of it. */
+  attempted?: true;
+  /** It was begun with the other choice about its location, so what is there is replaced. */
+  renew?: true;
   /** A copy is on this device. */
   kept?: true;
   tries: number;
@@ -100,9 +107,13 @@ const stopsAll = (error: unknown) => [401, 403, 507].includes(statusOf(error) ??
 export class UploadQueue {
   private entries: Entry[] = [];
   private paused = false;
+  /** Whether the pause is the person's own, which lasts until they go on. */
+  private lasting = false;
   private waiting = false;
   private started = false;
   private closed = false;
+  /** Closed, with nothing left to write. */
+  private over = false;
   private active = 0;
   /** The first upload may have to create the private folders, which must not happen twice. */
   private proven = false;
@@ -118,6 +129,11 @@ export class UploadQueue {
   private pace = { bytes: 0, ms: 0, since: 0 };
   private screen: WakeLockSentinel | undefined;
   private leave: (() => void) | undefined;
+  private finished = () => {};
+  /** After `close`: once nothing is on its way, and what is left is on this device. */
+  readonly settled = new Promise<void>((resolve) => {
+    this.finished = resolve;
+  });
   constructor(
     private readonly work: UploadWork,
     private readonly lock: string,
@@ -161,6 +177,7 @@ export class UploadQueue {
       if (found) {
         missing.delete(key(file));
         found.file = file;
+        this.choose(found, stripLocation);
         this.set(found, "queued");
         added.push(found);
         continue;
@@ -187,11 +204,17 @@ export class UploadQueue {
   }
   pause() {
     this.paused = true;
-    // A pause lasts, e.g. until the person is back on Wi-Fi, also when the page is closed.
-    const { store } = this.work;
-    if (store)
-      this.keeping = this.keeping.then(() => store.start(pausedKey(this.batch))).catch(() => {});
+    this.lasting = true;
+    this.keepPause();
     this.show(true);
+  }
+  /** A pause lasts, e.g. until the person is back on Wi-Fi, also when the page is closed. */
+  private keepPause() {
+    for (const batch of this.batches) this.mark(pausedKey(batch));
+  }
+  private mark(id: string) {
+    const { store } = this.work;
+    if (store) this.keeping = this.keeping.then(() => store.start(id)).catch(() => {});
   }
   resume() {
     this.unpause();
@@ -199,6 +222,7 @@ export class UploadQueue {
   }
   private unpause() {
     this.paused = false;
+    this.lasting = false;
     this.forget([...this.batches].map((batch) => ({ id: pausedKey(batch) })));
   }
   /** Stops what has not begun; a file that is being saved is finished. */
@@ -209,13 +233,23 @@ export class UploadQueue {
     clearTimeout(this.retry);
     if (!this.active) this.settle();
   }
+  /** Takes over the choice about the location; true when it is another one than before. */
+  private choose(entry: Entry, stripLocation: boolean): boolean {
+    if (entry.stripLocation === stripLocation) return false;
+    entry.stripLocation = stripLocation;
+    if (entry.begun || entry.attempted) Object.assign(entry, { begun: true, renew: true });
+    return true;
+  }
   tryAgain(stripLocation: boolean) {
+    const changed: Entry[] = [];
     for (const entry of this.entries)
       if (entry.status === "failed") {
-        entry.stripLocation = stripLocation;
+        if (this.choose(entry, stripLocation)) changed.push(entry);
         entry.tries = 0;
         this.set(entry, "queued");
       }
+    // The next visit has to follow the new choice too.
+    this.keep(changed);
     this.unpause();
     this.go();
   }
@@ -249,8 +283,13 @@ export class UploadQueue {
     return this.left().length + this.active;
   }
   private finish() {
-    for (const release of this.releases) release();
-    void this.keeping.finally(() => this.work.store?.close());
+    // The next page reads what is left once: it waits until everything has been written.
+    void this.keeping.finally(() => {
+      this.work.store?.close();
+      this.over = true;
+      for (const release of this.releases) release();
+      this.finished();
+    });
   }
   private online = () => {
     this.waiting = false;
@@ -296,8 +335,11 @@ export class UploadQueue {
           size: entry.size,
           type: entry.file.type,
           stripLocation: entry.stripLocation,
+          ...(entry.anyway ? { anyway: true } : {}),
+          ...(entry.renew ? { renew: true } : {}),
         };
-        room &&= await hasRoom(entry.size);
+        // One that is here already only changes.
+        room &&= entry.kept || (await hasRoom(entry.size));
         const saved =
           room &&
           (await store.keep({ ...kept, file: entry.file }).then(
@@ -308,6 +350,7 @@ export class UploadQueue {
         else {
           // Its name is kept at least, so that it can be asked for.
           room = false;
+          delete entry.kept;
           await store.keep(kept).catch(() => {});
         }
       }
@@ -318,17 +361,24 @@ export class UploadQueue {
   private async takeUp() {
     const { store } = this.work;
     if (!store) return;
+    // First the pages that are open or still writing what they have: that may not be here yet.
+    const locks = (await navigator.locks?.query?.())?.held ?? [];
+    const writing = locks.flatMap(({ name }) =>
+      name?.startsWith(`${this.lock}:`) ? [name.slice(this.lock.length + 1)] : [],
+    );
     const { kept } = await store.all();
-    for (const batch of new Set(kept.map((upload) => upload.batch)))
-      if (batch !== this.batch) void this.inherit(batch, store);
+    for (const batch of new Set([...writing, ...kept.map((upload) => upload.batch)]))
+      if (batch !== this.batch) void this.inherit(batch, store).catch(() => {});
   }
   private async inherit(batch: string, store: UploadStore) {
     await this.hold(batch);
     if (this.closed) return;
     // Read again: the page that had them may have finished some.
     const { kept, started } = await store.all();
+    if (!kept.some((upload) => upload.batch === batch)) return;
     this.batches.add(batch);
-    if (started.has(pausedKey(batch))) this.paused = true;
+    if (started.has(pausedKey(batch))) this.paused = this.lasting = true;
+    if (this.lasting) this.keepPause();
     for (const { file, ...upload } of kept) {
       if (upload.batch !== batch || this.entries.some(({ id }) => id === upload.id)) continue;
       this.entries.push({
@@ -353,7 +403,7 @@ export class UploadQueue {
           `${this.lock}:${batch}`,
           () =>
             new Promise<void>((release) => {
-              if (this.closed && !this.active) release();
+              if (this.over) release();
               else this.releases.push(release);
               held();
             }),
@@ -395,18 +445,20 @@ export class UploadQueue {
   private async send(entry: Entry) {
     const file = entry.file as File;
     try {
-      if (entry.begun && (await this.work.recover(entry.id))) {
+      if (entry.begun && (await this.work.recover(entry.id, Boolean(entry.renew)))) {
         this.done(entry);
         return;
       }
       delete entry.begun;
-      if (!entry.anyway && (await this.work.duplicate(file))) {
+      delete entry.renew;
+      // What an earlier try left in the library is this very file, which the upload settles.
+      if (!entry.anyway && !entry.attempted && (await this.work.duplicate(file))) {
         this.forget([entry]);
         this.set(entry, "duplicate");
         return;
       }
-      const { store } = this.work;
-      if (store) this.keeping = this.keeping.then(() => store.start(entry.id)).catch(() => {});
+      this.mark(entry.id);
+      entry.attempted = true;
       const { id, name, stripLocation } = entry;
       const result = await this.work.upload(
         // Files sent side by side still get the order in which they were chosen.
