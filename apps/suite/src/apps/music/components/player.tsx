@@ -729,20 +729,32 @@ function PlayerMessage() {
   ) : null;
 }
 
-/** When the player first appears it takes room from the page: what was just pressed stays in view. */
+/**
+ * The player takes room from the page when it appears, and again when it has something to say, such
+ * as that the song is loading. What was just pressed stays in view.
+ */
 function useKeepInView(shown: boolean, bar: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
-    const content = shown && bar.current?.parentElement?.querySelector(".mus-content");
-    if (!content) return;
-    const pressed = content.contains(document.activeElement)
-      ? document.activeElement
-      : content.querySelector(".mus-row[data-state]");
-    if (!pressed || !bar.current) return;
-    const { top, bottom } = pressed.getBoundingClientRect();
-    const edge = content.getBoundingClientRect().bottom;
-    // Only what the player has covered just now, not what was already out of sight.
-    if (bottom > edge && top < edge + bar.current.offsetHeight)
-      pressed.scrollIntoView?.({ block: "nearest" });
+    const player = bar.current;
+    const content = player?.parentElement?.querySelector(".mus-content");
+    if (!shown || !player || !content) return;
+    let edge = content.getBoundingClientRect().bottom + player.offsetHeight;
+    const keep = () => {
+      const before = edge;
+      edge = content.getBoundingClientRect().bottom;
+      const pressed = content.contains(document.activeElement)
+        ? document.activeElement
+        : content.querySelector(".mus-row[data-state]");
+      if (!pressed) return;
+      const { top, bottom } = pressed.getBoundingClientRect();
+      // Only what the player has covered just now, not what was already out of sight.
+      if (bottom > edge && top < before) pressed.scrollIntoView?.({ block: "nearest" });
+    };
+    keep();
+    if (typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(keep);
+    sizes.observe(content);
+    return () => sizes.disconnect();
   }, [shown, bar]);
 }
 
