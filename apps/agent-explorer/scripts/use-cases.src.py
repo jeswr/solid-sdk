@@ -919,7 +919,8 @@ cc = Counter(name for u in U for name in dict.fromkeys(check_names[c] for c in u
 w('Checks that carry the weight, by number of use cases: ' + ', '.join('%s %d' % (k, v) for k, v in cc.most_common()) + '.\n')
 ac = Counter(u['assurance'] for u in U if u['assurance'])
 w('Use cases that convey a derived answer instead of records: %d (%s).\n' % (sum(ac.values()), ', '.join('%s %d' % (k, v) for k, v in ac.most_common())))
-w('Use cases with a real run: %d of %d. The rest are specified and not yet run.\n' % (sum(1 for u in U if u['status'] == 'worked'), len(U)))
+worked = sum(1 for u in U if u['status'] == 'worked')
+w('Use cases with a real run: %d of %d.%s\n' % (worked, len(U), ' The rest are specified and not yet run.' if worked < len(U) else ''))
 allp = [(u, r) for u in U for r in u.get('runs', [])]
 if allp:
     st = Counter(r['status'] for _, r in allp)
