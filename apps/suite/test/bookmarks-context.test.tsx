@@ -18,6 +18,7 @@ import {
 import { undoHovered } from "../src/apps/bookmarks/state/undo-window";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { AccountsContext } from "../src/shell/session/accounts-context";
+import { markSignedOut } from "../src/shell/session/signed-out";
 
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -353,7 +354,14 @@ it("says when an edit fails after leaving Bookmarks, unless the account changed"
   // The failure went unreported, so the typed words were gone without a sign.
   const writeText = vi.fn(async (_text: string) => {});
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  const alice = { webId: "https://pod.example/profile#me", storageUrl: "https://pod.example/" };
+  const alice = {
+    id: "alice",
+    kind: "solid" as const,
+    webId: "https://pod.example/profile#me",
+    storageUrl: "https://pod.example/",
+    issuer: "https://login.example/",
+    name: "Alice",
+  };
   const getActiveAccount = vi.fn((): typeof alice | undefined => alice);
   // Expired: this is when saves fail, and the message used not to appear or to copy nothing.
   const isActiveAccount = () => false;
@@ -394,17 +402,27 @@ it("says when an edit fails after leaving Bookmarks, unless the account changed"
   // The message holds the only copy, so it stays when the browser refuses the clipboard.
   writeText.mockRejectedValueOnce(new Error("denied"));
   await press();
-  expect(notify).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't copy"));
+  // Refused again and again, there is one message about it, and it goes once a copy succeeds.
+  const refused = { id: "bookmarks.copy-refused" };
+  expect(notify).toHaveBeenLastCalledWith(expect.stringContaining("Couldn't copy"), refused);
   expect(dismiss).not.toHaveBeenCalled();
   await press();
+  expect(dismiss).toHaveBeenCalledWith(refused.id);
   expect(writeText).toHaveBeenLastCalledWith("Read chapter two");
-  expect(dismiss).toHaveBeenLastCalledWith(options.id);
+  expect(dismiss).toHaveBeenCalledWith(options.id);
   // Someone else may be at this browser by the time the button is pressed.
   writeText.mockClear();
   getActiveAccount.mockReturnValueOnce({ ...alice, webId: "https://bob.example/#me" });
   await press();
   getActiveAccount.mockReturnValueOnce(undefined);
   await press();
+  // Sign-out has begun but still waits for something: the account is active until it ends.
+  markSignedOut([alice], true);
+  await press();
+  notify.mockClear();
+  await leaveMidSave("Typed as sign-out began", accounts);
+  expect(notify).not.toHaveBeenCalled();
+  markSignedOut([alice], false);
   expect(writeText).not.toHaveBeenCalled();
   await leaveMidSave("", null);
   expect(notify.mock.lastCall?.[1]).toEqual({

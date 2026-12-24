@@ -19,6 +19,7 @@ import {
   parseBookmark,
   storeToTurtle,
 } from "./bookmark.js";
+import { createBreather } from "./breather.js";
 import { httpIriOrUndefined } from "./iri.js";
 import { BOOKMARK_CLASS } from "./vocab.js";
 
@@ -35,13 +36,25 @@ export interface BookmarkListing {
   /** A rate-limited entry means listing stopped early; items is an incomplete collection. */
   skipped: { url: string; reason: StorageErrorCode | "unknown" }[];
 }
+export interface BookmarkListOptions {
+  /**
+   * Called each time more bookmarks have been read, which starts with those written last, with
+   * all of them so far.
+   */
+  onProgress?: (items: readonly StoredBookmark[]) => void;
+  /**
+   * Take a bookmark this repository has already read when the folder's listing says that it has
+   * not been written since, instead of reading it again.
+   */
+  onlyChanged?: boolean;
+}
 export type BookmarkRegistrationStatus = "pending" | "registered" | "failed";
 export interface BookmarkRepository {
   readonly registration: BookmarkRegistrationStatus;
   /** Settles, never rejects, with any registration under way: `list()` on Solid doesn't wait. */
   readonly registrationSettled?: Promise<void>;
   initialize(): Promise<void>;
-  list(): Promise<BookmarkListing>;
+  list(options?: BookmarkListOptions): Promise<BookmarkListing>;
   create(data: BookmarkData): Promise<StoredBookmark>;
   update(record: StoredBookmark, patch: BookmarkPatch): Promise<StoredBookmark>;
   remove(record: StoredBookmark): Promise<void>;
@@ -62,7 +75,9 @@ function checkSize(body: string): void {
     throw new RangeError("Bookmark exceeds the 1 MiB limit");
 }
 const READ_TIMEOUT_MS = 10_000;
-const READ_CONCURRENCY = 8;
+const READ_CONCURRENCY = 16;
+/** Times in a listing are to the second: a later write in the same second would look the same. */
+const SETTLED_MS = 2000;
 const readOptions = () => ({
   maxBytes: BOOKMARK_MAX_BYTES,
   signal: AbortSignal.timeout(READ_TIMEOUT_MS),
@@ -100,6 +115,8 @@ export function createBookmarkRepository(options: {
   let attempts = 0;
   let registering: Promise<void> | undefined;
   let links: { rel: string; target: string }[] = [];
+  /** What the listings read, with the time of writing that the folder gave for each. */
+  const known = new Map<string, { record: StoredBookmark | undefined; written: number }>();
   const verify = async (url: string) => {
     const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
     const proofStorage: StorageClient = {
@@ -235,30 +252,49 @@ export function createBookmarkRepository(options: {
       return registering ?? Promise.resolve();
     },
     initialize,
-    async list() {
+    async list({ onProgress, onlyChanged = false } = {}) {
       await openCollection();
+      const started = Date.now();
       // Registration only helps other apps find the folder. On LWS it sends nothing.
       const registered = register();
       if (storage.protocol === "lws") await registered;
       const records: StoredBookmark[] = [];
       const skipped: BookmarkListing["skipped"] = [];
-      const urls: string[] = [];
+      const found: { url: string; written: number }[] = [];
       for await (const entry of storage.listAll(container, { maxBytes: 4_000_000 }))
-        if (entry.kind !== "container") urls.push(entry.url);
-      for (let start = 0; start < urls.length; start += READ_CONCURRENCY) {
-        const group = urls.slice(start, start + READ_CONCURRENCY);
-        const results = await Promise.allSettled(group.map(read));
+        if (entry.kind !== "container")
+          found.push({ url: entry.url, written: entry.modified?.getTime() ?? 0 });
+      // What was saved last is what a collection opens on.
+      found.sort((a, b) => b.written - a.written);
+      const seen = new Map(known);
+      known.clear();
+      const changed = found.filter(({ url, written }) => {
+        const before = onlyChanged ? seen.get(url) : undefined;
+        if (before?.written !== written) return true;
+        known.set(url, before);
+        if (before.record) records.push(before.record);
+        return false;
+      });
+      const breathe = createBreather();
+      for (let start = 0; start < changed.length; start += READ_CONCURRENCY) {
+        const group = changed.slice(start, start + READ_CONCURRENCY);
+        const results = await Promise.allSettled(group.map(({ url }) => read(url)));
         for (const [index, result] of results.entries()) {
+          const { url, written } = group[index] as (typeof group)[number];
           if (result.status === "fulfilled") {
-            if (result.value) records.push(result.value);
+            const record = result.value;
+            if (written && written < started - SETTLED_MS) known.set(url, { record, written });
+            if (record) records.push(record);
             continue;
           }
           const reason = result.reason instanceof StorageError ? result.reason.code : "unknown";
           if (reason === "unauthenticated") throw result.reason;
-          skipped.push({ url: group[index] as string, reason });
+          skipped.push({ url, reason });
           // Later results of this group are dropped too: the listing ends at the refusal.
           if (reason === "rate-limited") return { items: records, skipped };
         }
+        onProgress?.(records);
+        await breathe();
       }
       return { items: records, skipped };
     },

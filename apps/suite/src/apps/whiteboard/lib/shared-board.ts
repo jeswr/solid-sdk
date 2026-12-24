@@ -1,0 +1,133 @@
+// AUTHORED-BY Claude Opus 5.6
+/** A board in someone else's pod, opened from its link: two files, read and saved by address. */
+import { LIMITS, parseSceneStream, serializeScene } from "@jeswr/excalidraw-scene";
+import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { parseSceneTtl } from "@jeswr/solid-drawing";
+import { StorageError } from "@jeswr/storage-client";
+import type { Board } from "./drawing-io";
+import type { BoardAccess } from "./repository";
+
+const DESCRIPTOR_LIMIT = 256 * 1024;
+/** A shared board its reader can't open: without signing in to it, or with their account. */
+export class PrivateBoardError extends Error {
+  constructor(readonly reason: "private" | "denied") {
+    super(
+      reason === "private"
+        ? "This board is private. If its owner has shared it with you, open it with your account."
+        : "Your account doesn’t have access to this board. Ask its owner to share it with you.",
+    );
+  }
+}
+/** The board's two files, when a link names a board file in another pod. */
+export function sharedBoardFiles(id: string, ownRoot: string): readonly [string, string] | null {
+  try {
+    const url = new URL(id);
+    if (
+      url.href !== id ||
+      id.startsWith(ownRoot) ||
+      url.protocol !== new URL(ownRoot).protocol ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^(?:\/[^/%\\]+)+\.ttl$/.test(url.pathname) ||
+      /\.(?:acl|acr|meta)\./i.test(url.pathname)
+    )
+      return null;
+    return [id, id.replace(/\.ttl$/, ".excalidraw")];
+  } catch {
+    return null;
+  }
+}
+export interface SharedBoard extends BoardAccess {
+  /** Whether the pod says this reader may change the drawing. Known once it has been read. */
+  readonly canEdit: boolean;
+}
+const strong = (etag: string | null) => (etag?.startsWith("W/") ? null : etag);
+/** `account` sends the reader's sign-in, and is used only after they agreed to for this board. */
+export function openSharedBoard(files: readonly [string, string], account?: typeof fetch) {
+  const http = refuseRedirects(account ?? globalThis.fetch);
+  const [descriptor, canvas] = files;
+  let canEdit = false;
+  const ask = async (url: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    const response = await http(url, {
+      ...init,
+      cache: "no-store",
+      ...(account ? {} : { credentials: "omit" as const }),
+    });
+    if (response.ok) return response;
+    void response.body?.cancel().catch(() => {});
+    if (response.status === 401 || response.status === 403)
+      throw new PrivateBoardError(account ? "denied" : "private");
+    const code =
+      response.status === 404 || response.status === 410
+        ? "not-found"
+        : response.status === 412
+          ? "precondition-failed"
+          : "invalid-response";
+    throw new StorageError(code, { url, method });
+  };
+  /**
+   * The version of the drawing, but only while the pod still has exactly `body`: someone else may
+   * have saved since, and theirs must not pass for this reader's own.
+   */
+  const versionOf = async (body: string): Promise<string | null> => {
+    const response = await ask(canvas, { headers: { accept: "application/json" } });
+    const etag = strong(response.headers.get("etag"));
+    return etag && (await response.text()) === body ? etag : null;
+  };
+  const access: SharedBoard = {
+    get canEdit() {
+      return canEdit;
+    },
+    async read() {
+      const described = await ask(descriptor, { headers: { accept: "text/turtle" } });
+      const text = await described.text();
+      if (text.length > DESCRIPTOR_LIMIT) throw new Error("This board can’t be read.");
+      const metadata = await parseSceneTtl(
+        descriptor,
+        text,
+        described.headers.get("content-type") ?? "text/turtle",
+      );
+      // Only the drawing kept beside the board is ever asked for, whatever its description says.
+      if (!metadata || metadata.sceneDocument !== canvas)
+        throw new Error("This link isn’t a board that can be opened here.");
+      const drawing = await ask(canvas, { headers: { accept: "application/json" } });
+      const etag = drawing.headers.get("etag");
+      const user = /user="([^"]*)"/.exec(drawing.headers.get("wac-allow") ?? "")?.[1] ?? "";
+      canEdit = !!account && /\bwrite\b/.test(user) && !!etag && !etag.startsWith("W/");
+      return {
+        id: descriptor,
+        title: metadata.title ?? "Untitled board",
+        scene: await parseSceneStream(drawing.body),
+        descriptor,
+        blob: canvas,
+        etag,
+        descriptorEtag: described.headers.get("etag"),
+        descriptorText: text,
+        metadata,
+      } satisfies Board;
+    },
+    async save(board, scene, keepalive = false) {
+      const body = serializeScene(scene);
+      const version = board.etag ?? (await versionOf(serializeScene(board.scene)));
+      if (!version) throw new StorageError("precondition-failed", { url: canvas, method: "PUT" });
+      const response = await ask(canvas, {
+        method: "PUT",
+        body,
+        headers: { "content-type": "application/json", "if-match": version },
+        keepalive: keepalive && body.length < LIMITS.bytes / 256,
+      });
+      // Community Solid Server names no version here. The drawing is saved all the same: without
+      // one the next save looks at what is there first.
+      const etag =
+        strong(response.headers.get("etag")) ?? (await versionOf(body).catch(() => null));
+      return { ...board, scene, etag };
+    },
+    async version() {
+      return (await ask(canvas, { method: "HEAD" })).headers.get("etag");
+    },
+  };
+  return access;
+}

@@ -78,6 +78,7 @@ beforeEach(() => {
     error: null,
     saving: 0,
     importRemaining: 0,
+    progress: null,
   };
   vi.stubGlobal(
     "ResizeObserver",
@@ -320,9 +321,33 @@ it("shows a large library in steps", async () => {
     data: { url: `https://example.org/${index}` },
   }));
   await render();
-  expect(host.querySelectorAll(".bkm-item")).toHaveLength(100);
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(50);
+  await click(button("Show 50 more"));
   await click(button("Show 30 more"));
   expect(host.querySelectorAll(".bkm-item")).toHaveLength(130);
+});
+
+it("brings the next bookmarks before the end of the list is reached", async () => {
+  let reach: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof reach) {
+        reach = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  snapshot.items = Array.from({ length: 130 }, (_, index) => ({
+    id: `item-${index}`,
+    data: { url: `https://example.org/${index}` },
+  }));
+  await render();
+  await act(async () => reach?.([{ isIntersecting: false }]));
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(50);
+  await act(async () => reach?.([{ isIntersecting: true }]));
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(100);
 });
 
 it("announces only debounced user filter count changes, keeping the message stable during reads and selection", async () => {
@@ -630,12 +655,93 @@ it("does not import a link that is already saved under another spelling", async 
     '<DL><DT><A HREF="http://www.example.org">Same</A><DT><A HREF="https://example.com/new">New</A></DL>';
   const picker = input("#bkm-import");
   Object.defineProperty(picker, "files", {
-    value: [{ size: html.length, text: async () => html }],
+    value: [
+      {
+        name: "bookmarks.html",
+        size: html.length,
+        arrayBuffer: async () => new TextEncoder().encode(html).buffer,
+      },
+    ],
   });
   await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
-  expect(document.querySelector("[role=dialog] [role=status]")?.textContent).toContain(
-    "1 bookmark to import. 1 duplicates",
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=dialog] p[role=status]")?.textContent).toBe(
+      "1 bookmark to import. 1 already saved.",
+    ),
   );
+});
+
+it("takes a link from the browser's button, with its title and the words chosen there", async () => {
+  const page = { add: "https://example.com/", title: "Bread", note: "Chosen words" };
+  history.replaceState(null, "", "/bookmarks?view=unread");
+  location.hash = new URLSearchParams(page).toString();
+  await render();
+  expect(location.href).toMatch(/\/bookmarks\?view=unread$/);
+  expect(field("Notes").value).toBe("Chosen words");
+  vi.mocked(store.add).mockResolvedValueOnce(false);
+  await click(button("Save"));
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      data: expect.objectContaining({ title: "Bread", notes: "Chosen words" }),
+    }),
+  ]);
+  // A failed save gives back all of it, not only the link.
+  expect(field("Title").value).toBe("Bread");
+  expect(field("Notes").value).toBe("Chosen words");
+});
+
+it("shows one site's links when its name is pressed, without naming it in the address", async () => {
+  await render();
+  await click(button("example.net"));
+  expect(titles()).toEqual(["Second"]);
+  expect(location.search).toBe("");
+  await click(button("Stop showing only example.net"));
+  expect(titles()).toHaveLength(2);
+});
+
+it("starts the sidebar with the most used tags and offers the rest", async () => {
+  snapshot.items = Array.from({ length: 30 }, (_, index) => ({
+    id: `${index}`,
+    data: {
+      url: `https://example.org/${index}`,
+      tags: Array.from({ length: index + 1 }, (_, tag) => `tag-${`${tag}`.padStart(2, "0")}`),
+    },
+  }));
+  await render();
+  const names = () => host.querySelectorAll("[aria-label='Bookmark tags'] a").length;
+  expect(names()).toBe(20);
+  await click(button("Show all 30 tags"));
+  expect(names()).toBe(30);
+  await click(button("Show fewer tags"));
+  expect(names()).toBe(20);
+});
+
+it("shows how far a long change has come, and the bookmarks that arrived while opening", async () => {
+  snapshot = {
+    ...snapshot,
+    status: "loading",
+    saving: 1,
+    progress: { done: 1200, total: 3000 },
+  };
+  await render();
+  expect(titles()).toHaveLength(2);
+  expect(host.textContent).toContain("Loading more bookmarks…");
+  expect(host.textContent).toContain("Saved 1,200 of 3,000 bookmarks.");
+});
+
+it("explains the browser button and copies its code", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  await render();
+  await menuAction("Bookmark options", "Save from your browser");
+  const dialog = document.querySelector("[role=dialog]") as Element;
+  expect(dialog.querySelector("a")?.getAttribute("href")).toMatch(/^javascript:/);
+  writeText.mockRejectedValueOnce(new Error("denied"));
+  await click(button("Copy", dialog));
+  expect(dialog.querySelector("[role=status]")?.textContent).toContain("Couldn't copy");
+  await click(button("Copy", dialog));
+  expect(writeText).toHaveBeenLastCalledWith(dialog.querySelector("a")?.getAttribute("href"));
+  expect(dialog.querySelector("[role=status]")?.textContent).toBe("Copied.");
 });
 it("keeps the help under the link box in place, so the list never jumps from under a click", () => {
   const css = readFileSync("src/apps/bookmarks/components/bookmarks.css", "utf8");

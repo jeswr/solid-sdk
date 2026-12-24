@@ -21,6 +21,7 @@ import {
 import {
   Bell,
   CalendarDays,
+  Check,
   Ellipsis,
   GripVertical,
   Paperclip,
@@ -39,18 +40,26 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { DropContainer } from "../lib/dnd/types";
-import { formatDue, isOverdue } from "../lib/format/due";
+import { formatDue, isOverdue, rowName } from "../lib/format/due";
 import { formatTime } from "../lib/format/locale";
 import { attachmentCount } from "../lib/views/attachments";
 import { addDays, localDayKey } from "../lib/views/days";
+import { firstLine } from "../lib/views/first-line";
 import { labelColour } from "../lib/views/label-colours";
 import { storedTask } from "../lib/views/lookup";
 import type { Row } from "../lib/views/project-groups";
 import { planTreeMove, taskLevel, taskProgress } from "../lib/views/tree";
+import type { TaskView } from "../lib/views/types";
 import { priorityValue } from "../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../state/actions";
 import { openAddTask } from "../state/add-focus";
-import { completeTasks, editableViews } from "../state/bulk-actions";
+import {
+  completeTasks,
+  deleteTasks,
+  editableViews,
+  prioritizeTasks,
+  rescheduleMany,
+} from "../state/bulk-actions";
 import { useNow } from "../state/clock";
 import { useTaskListFocus } from "../state/list-focus";
 import { type MoveSubmenu, openMoveSubmenu } from "../state/menu-shortcut";
@@ -64,9 +73,11 @@ import { useIssueAccess } from "./issues/use-issue-access";
 import { LabelChip } from "./label-chip";
 import { MoveMenuItems, moveDown, moveUp, useTaskMoves } from "./move-menu";
 import { ProjectDot } from "./project-dot";
+import { RowMenuItems } from "./row-menu-items";
 import { RowProperties } from "./row-properties";
 import { TaskCheck, useCompleting } from "./task-check";
 import { TaskProgress, TreeToggle } from "./tree-controls";
+import { useRowSwipe } from "./use-row-swipe";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./views/views.css";
 import "./selection.css";
@@ -123,6 +134,8 @@ export function TaskRow({
     if (editing) rowElement.current?.querySelector<HTMLButtonElement>(".suite-editable")?.click();
   }, [editing]);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  /** The selected tasks, while their date is being chosen from this row. */
+  const [scheduling, setScheduling] = useState<readonly TaskView[]>();
   const [slow, setSlow] = useState(false);
   const saving = tasks.saving.includes(task.url);
   useEffect(() => {
@@ -173,7 +186,17 @@ export function TaskRow({
   );
   const selecting = (focus?.selection.size ?? 0) > 0;
   const selected = focus?.selection.has(task.url) ?? false;
+  const swipe = useRowSwipe(
+    rowElement,
+    pending || completing || editing || selecting || task.state === "closed"
+      ? undefined
+      : (action) => {
+          if (action === "complete") void completeTask(task, tasks, { animate: true });
+          else setRescheduleOpen(true);
+        },
+  );
   const attachments = attachmentCount(storedTask(tasks.tasks[task.projectUrl]?.items, task.url));
+  const note = firstLine(task.description);
   const hasMeta = Boolean(
     task.due ||
       task.allDay ||
@@ -221,7 +244,27 @@ export function TaskRow({
       else if (task.state === "closed") void reopenTask(task, tasks);
       else void completeTask(task, tasks, { animate: true });
     }
-    if (command.type === "edit") setEditing(true);
+    if (command.type === "edit") return setEditing(true);
+    // With tasks selected, a key changes all of them, as the toolbar above the list does.
+    const chosen = editableViews(selectedTasks(), tasks);
+    if (chosen.length) {
+      if (command.type === "due") {
+        setScheduling(chosen);
+        return setRescheduleOpen(true);
+      }
+      const change =
+        command.type === "delete"
+          ? () => deleteTasks(chosen, tasks)
+          : command.type === "reschedule"
+            ? () => void rescheduleMany(chosen, localDayKey(addDays(now, command.days)), tasks)
+            : command.type === "priority"
+              ? () => void prioritizeTasks(chosen, command.level, tasks)
+              : undefined;
+      if (change) {
+        focus?.clearSelection();
+        return change();
+      }
+    }
     if (command.type === "delete") void deleteTask(task, tasks);
     if (command.type === "due") setRescheduleOpen(true);
     if (command.type === "labels") setPanel("labels");
@@ -250,6 +293,7 @@ export function TaskRow({
   return (
     <tr
       className="tsk-row"
+      aria-label={rowName(task, now)}
       data-tsk-row={task.url}
       data-task-url={task.url}
       data-depth={depth}
@@ -269,6 +313,21 @@ export function TaskRow({
       aria-selected={selected}
       ref={rowRef}
       onKeyDown={(event) => {
+        // Tab only ever moves on: it used to nest the task, for anyone passing through the list.
+        const outdent = event.key === "[";
+        if (
+          tree &&
+          (outdent || event.key === "]") &&
+          event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          event.target === event.currentTarget &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          if (depthPlan(outdent)) changeDepth(outdent);
+          return;
+        }
         if (
           tree &&
           event.target === event.currentTarget &&
@@ -277,11 +336,6 @@ export function TaskRow({
           !event.metaKey &&
           !event.altKey
         ) {
-          if (event.key === "Tab" && depthPlan(event.shiftKey)) {
-            event.preventDefault();
-            changeDepth(event.shiftKey);
-            return;
-          }
           if (event.key === "ArrowRight" && tree.hasChildren) {
             event.preventDefault();
             if (tree.expanded) onMove(1);
@@ -309,6 +363,22 @@ export function TaskRow({
         event.stopPropagation();
       }}
       {...drag.touch}
+      onTouchStart={(event) => {
+        drag.touch?.onTouchStart?.(event);
+        swipe.start(event);
+      }}
+      onTouchMove={(event) => {
+        if (drag.touch && "onTouchMove" in drag.touch) drag.touch.onTouchMove(event);
+        swipe.move(event);
+      }}
+      onTouchEnd={(event) => {
+        if (drag.touch && "onTouchEnd" in drag.touch) drag.touch.onTouchEnd();
+        swipe.end(event);
+      }}
+      onTouchCancel={() => {
+        if (drag.touch && "onTouchCancel" in drag.touch) drag.touch.onTouchCancel();
+        swipe.cancel();
+      }}
     >
       <td className="tsk-drag-cell">
         {drag.handle && (
@@ -347,6 +417,10 @@ export function TaskRow({
         <TaskCheck task={task} pending={pending} completing={completing} />
       </td>
       <td className="tsk-row-body">
+        <span className="tsk-swipe-hint" aria-hidden="true">
+          <Check size={20} />
+          <CalendarDays size={20} />
+        </span>
         {editing ? (
           <div
             className="tsk-inline-title"
@@ -403,6 +477,7 @@ export function TaskRow({
             {task.title}
           </Link>
         )}
+        {note && <p className="tsk-row-note">{note}</p>}
         {hasMeta && (
           <div className="tsk-meta">
             {(task.due || task.allDay) && (
@@ -484,15 +559,26 @@ export function TaskRow({
       <td className="tsk-actions-cell">
         <ReschedulePopover
           open={rescheduleOpen}
-          onOpenChange={setRescheduleOpen}
+          current={scheduling ? undefined : task}
+          onOpenChange={(open) => {
+            setRescheduleOpen(open);
+            if (!open) setScheduling(undefined);
+          }}
           onSelect={(dayKey) => {
-            void rescheduleTasks([task], dayKey, tasks);
+            if (scheduling) {
+              focus?.clearSelection();
+              void rescheduleMany(scheduling, dayKey, tasks);
+            } else void rescheduleTasks([task], dayKey, tasks);
           }}
-          onDue={(due) => {
-            void setTaskDue(task, due, tasks);
-          }}
+          onDue={
+            scheduling
+              ? undefined
+              : (due) => {
+                  void setTaskDue(task, due, tasks);
+                }
+          }
           onClear={
-            task.due || task.allDay
+            !scheduling && (task.due || task.allDay)
               ? () => {
                   void clearTaskDue(task, tasks);
                 }
@@ -582,6 +668,12 @@ export function TaskRow({
                 >
                   Repeat…
                 </DropdownMenuItem>
+                <RowMenuItems
+                  task={task}
+                  href={href}
+                  disabled={pending || completing}
+                  issue={issue}
+                />
                 {task.recurring && task.state === "open" && (
                   <DropdownMenuItem
                     disabled={pending || completing || saving}

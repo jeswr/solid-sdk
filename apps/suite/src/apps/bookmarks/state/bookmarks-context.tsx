@@ -22,10 +22,12 @@ import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
+import { signedOutAccounts } from "@/shell/session/signed-out";
 import { ensureSample } from "../demo/sample";
 import { createLibraryStore, type LibraryStore, type Unsaved } from "./library-store";
 
 const Context = createContext<LibraryStore | null>(null);
+const COPY_REFUSED = "bookmarks.copy-refused";
 const DISCOVERY_TIMEOUT_MS = 30_000;
 /** The same bound as the bookmark package's own reads. */
 const BOOKMARK_MAX_BYTES = 1_048_576;
@@ -70,8 +72,13 @@ export function BookmarksProvider({
      * when saves fail. The session's own `active` ends with the app, so ask the shell. */
     const current = () => {
       if (!opening?.active) return true;
-      const { webId, storageUrl } = opening.getActiveAccount?.() ?? {};
-      return webId === session.webId && storageUrl === session.storageUrl;
+      const account = opening.getActiveAccount?.();
+      return (
+        account?.webId === session.webId &&
+        account.storageUrl === session.storageUrl &&
+        // Signing out can take a while, with the messages of this account already closed.
+        !signedOutAccounts().some(({ id }) => id === account.id)
+      );
     };
     const controller = new AbortController();
     let opened: LibraryStore | undefined;
@@ -120,8 +127,13 @@ export function BookmarksProvider({
               try {
                 if (current()) await navigator.clipboard.writeText(typed);
                 toast.dismiss(id);
+                toast.dismiss(COPY_REFUSED);
               } catch {
-                toast.error("Couldn't copy. Allow this site to use the clipboard, then try again.");
+                // One message however often it is refused.
+                toast.error(
+                  "Couldn't copy. Allow this site to use the clipboard, then try again.",
+                  { id: COPY_REFUSED },
+                );
               }
             };
             toast.error(`Bookmarks: ${message}`, {
@@ -157,7 +169,7 @@ export function BookmarksProvider({
         setStore(opened);
         void opened.load();
         const library = opened;
-        const reloads = groupReloads(() => library.load());
+        const reloads = groupReloads(() => library.reload());
         const stop = session.subscribe((url) => {
           const { items, saving } = library.getSnapshot();
           const folders = foldersOf(
@@ -205,6 +217,7 @@ const initial = {
   error: null,
   saving: 0,
   importRemaining: 0,
+  progress: null,
 };
 const noSubscribe = () => () => {};
 export function useBookmarkSnapshot() {

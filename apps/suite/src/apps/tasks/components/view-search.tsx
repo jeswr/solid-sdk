@@ -41,6 +41,16 @@ export function ViewSearchField() {
   );
 }
 
+/** Says how many tasks the filter leaves; when it leaves none, `NoTaskMatches` says that. */
+export function TaskMatches({ count }: { count: number }) {
+  const { query } = useViewSearch();
+  return (
+    <p className="sr-only" role="status">
+      {query && count ? `${count} ${count === 1 ? "task matches" : "tasks match"}` : ""}
+    </p>
+  );
+}
+
 /** §3 "Empty (filtered/sorted search)": No tasks match '{q}' + Clear (the Team table says issues). */
 export function NoTaskMatches({ noun = "tasks" }: { noun?: string }) {
   const search = useViewSearch();

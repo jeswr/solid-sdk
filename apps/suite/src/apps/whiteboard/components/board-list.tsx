@@ -16,6 +16,7 @@ import {
 import { Copy, Ellipsis, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { memo, useMemo, useRef, useState } from "react";
 import { boardUpdated, recentBoards, searchBoards, shapeCount, updatedLabel } from "../lib/boards";
+import { withoutComments } from "../lib/comments";
 import type { Board } from "../lib/repository";
 import { NameDialog } from "./name-dialog";
 
@@ -103,7 +104,7 @@ export function BoardList({
                 (json) => {
                   onCreate(
                     file.name.replace(/\.excalidraw$/i, "") || "Imported board",
-                    parseScene(json),
+                    withoutComments(parseScene(json)),
                   );
                 },
                 () => toast.error("Couldn't read this file."),
@@ -164,7 +165,9 @@ export function BoardList({
                     <DropdownMenuItem
                       // Its pictures are still in the pod, so a copy made now would lack them.
                       disabled={!!board.awaiting?.length}
-                      onSelect={() => onCreate(`${board.title} — copy`, board.scene)}
+                      onSelect={() =>
+                        onCreate(`${board.title} — copy`, withoutComments(board.scene))
+                      }
                     >
                       <Copy size={16} aria-hidden="true" />
                       Duplicate

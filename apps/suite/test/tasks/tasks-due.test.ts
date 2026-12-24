@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex GPT-6
 import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
-import { dueDate, formatDue, isOverdue, localDay } from "../../src/apps/tasks/lib/format/due";
+import {
+  dueDate,
+  formatDue,
+  isOverdue,
+  localDay,
+  rowName,
+} from "../../src/apps/tasks/lib/format/due";
 
 const now = new Date("2026-11-01T12:00:00Z");
 describe("due labels and local calendar boundaries", () => {
@@ -34,6 +40,17 @@ describe("due labels and local calendar boundaries", () => {
     expect(isOverdue(view, new Date("2026-11-02T00:00Z"))).toBe(true);
     expect(isOverdue({ due: now }, now)).toBe(false);
     expect(isOverdue({ due: new Date(now.getTime() - 1) }, now)).toBe(true);
+  });
+  it("names a row by what matters: title, date, late, priority", () => {
+    const task = { title: "Call Carol", priority: 4, state: "open" } as const;
+    expect(rowName(task, now)).toBe("Call Carol");
+    const late = new Date("2026-11-03T12:00Z");
+    expect(rowName({ ...task, priority: 1, allDay: "2026-11-02" }, late)).toBe(
+      "Call Carol, 2 Nov, overdue, priority 1",
+    );
+    expect(rowName({ ...task, state: "closed", allDay: "2026-11-02" }, late)).toBe(
+      "Call Carol, 2 Nov, completed",
+    );
   });
   it("uses local days across both Europe/London DST changes", () => {
     const spring = new Date("2026-03-28T23:00Z");

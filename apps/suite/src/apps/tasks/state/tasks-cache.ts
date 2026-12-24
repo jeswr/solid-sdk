@@ -25,7 +25,7 @@ import { archivedFamily, archivedProjects } from "../lib/views/archived";
 import { runBulk } from "../lib/views/bulk";
 import { completedHistoryToKeep, completedParentsToKeep } from "../lib/views/clear-completed";
 import { type CompletionPlan, planComplete, planUndo } from "../lib/views/completion";
-import { type FilterQuery, serializeFilterQuery } from "../lib/views/filter-query";
+import { type AnyFilter, serializeFilterQuery } from "../lib/views/filter-query";
 import { type DropPosition, positionForDrop } from "../lib/views/positions";
 import { projectColour } from "../lib/views/project-colours";
 import { compareTasks } from "../lib/views/project-groups";
@@ -112,6 +112,9 @@ export interface TaskMoveMapping {
 }
 /** Shared projects read per background poll; the rest wait for later polls. */
 const SHARED_POLL_LIMIT = 4;
+/** Projects whose tasks are read at the same time, when none of them is on screen. */
+const PROJECTS_AT_ONCE = 4;
+const LOADING_REPORT_MS = 200;
 const replaceProject = (state: TasksSnapshot, project: StoredProject): TasksSnapshot => ({
   ...state,
   projects: [...state.projects.filter((item) => item.url !== project.url), project],
@@ -307,7 +310,17 @@ export class TasksCache {
       this.moveListeners.delete(listener);
     };
   };
+  private emitTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Projects loading in the background report together. Each report draws the page again, and one
+   * for every step of forty projects kept it busy for seconds after its tasks were on screen.
+   */
+  private emitSoon() {
+    this.emitTimer ??= setTimeout(() => this.emit(), LOADING_REPORT_MS);
+  }
   private emit() {
+    clearTimeout(this.emitTimer);
+    this.emitTimer = undefined;
     const visible = optimisticValue(
       this.baseline,
       this.pending.map((entry) => entry.apply),
@@ -533,7 +546,7 @@ export class TasksCache {
       (url.endsWith("/") ? undefined : await this.openProject(url));
     if (project && !this.projectFailures.has(url)) await this.loadTasks(project, true);
   }
-  loadTasks(project: StoredProject, force = false): Promise<void> {
+  loadTasks(project: StoredProject, force = false, background = false): Promise<void> {
     const current = this.baseline.projects.find((item) => item.url === project.url);
     if (current) project = current;
     if (this.projectFailures.has(project.url)) {
@@ -544,7 +557,12 @@ export class TasksCache {
     const existing = this.reads.get(project.url);
     if (existing) {
       if (force) this.dirtyReads.add(project.url);
-      return existing;
+      // Someone is waiting for this project now, so its report does not wait for the others.
+      return background
+        ? existing
+        : existing.then(() => {
+            if (this.emitTimer !== undefined) this.emit();
+          });
     }
     if (
       !force &&
@@ -553,7 +571,7 @@ export class TasksCache {
     )
       return Promise.resolve();
     this.dirtyReads.delete(project.url);
-    const request = this.readTasks(project).finally(() => {
+    const request = this.readTasks(project, false, background).finally(() => {
       this.reads.delete(project.url);
       const dirty = this.dirtyReads.has(project.url);
       if (!this.pending.length && (dirty || this.baseline.tasks[project.url]?.status === "loading"))
@@ -562,7 +580,36 @@ export class TasksCache {
     this.reads.set(project.url, request);
     return request;
   }
-  private async readTasks(project: StoredProject, strict = false) {
+  private loadingEvery = false;
+  /**
+   * Load what no view has asked for yet, a few projects at a time. All at once, no project was
+   * complete, and Today showed nothing, until the last task of the last project had arrived.
+   */
+  async loadEveryProject(): Promise<void> {
+    if (this.loadingEvery) return;
+    this.loadingEvery = true;
+    const tried = new Set<string>();
+    // The projects can change meanwhile, so each turn looks again.
+    const next = () =>
+      this.snapshot.projects.find(
+        ({ url }) =>
+          !tried.has(url) &&
+          (!this.baseline.tasks[url] || this.baseline.tasks[url].status === "loading"),
+      );
+    const work = async () => {
+      for (let project = next(); project; project = next()) {
+        tried.add(project.url);
+        await this.loadTasks(project, false, true);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: PROJECTS_AT_ONCE }, work));
+    } finally {
+      this.loadingEvery = false;
+      if (this.emitTimer !== undefined) this.emit();
+    }
+  }
+  private async readTasks(project: StoredProject, strict = false, background = false) {
     const epoch = this.epoch;
     const generation = this.taskReadGenerations.get(project.url);
     const stateStore = project.tracker.stateStore as string;
@@ -585,9 +632,10 @@ export class TasksCache {
         },
       },
     };
-    this.emit();
+    if (background) this.emitSoon();
+    else this.emit();
     try {
-      const items = await this.store.listTasks(stateStore, { strict });
+      const items = await this.store.listTasks(stateStore, { strict, reuse: !strict });
       if (!isCurrent()) return;
       if (epoch !== this.epoch) {
         this.dirtyReads.add(project.url);
@@ -612,7 +660,8 @@ export class TasksCache {
         tasks: { ...this.baseline.tasks, [project.url]: { status: "error", items: [], error } },
       };
     }
-    this.emit();
+    if (background) this.emitSoon();
+    else this.emit();
   }
   /** Include remembered remote projects even when the last tracker read failed. */
   sharedProjectUrls(): string[] {
@@ -2168,7 +2217,7 @@ export class TasksCache {
     return run;
   }
   /** Personal filters always live on the user's Inbox, including when a shared project is open. */
-  saveFilter(name: string, query: FilterQuery, iri?: string, original?: SavedViewDef) {
+  saveFilter(name: string, query: AnyFilter, iri?: string, original?: SavedViewDef) {
     const payload = serializeFilterQuery(query);
     const inbox = this.snapshot.projects.find((project) => project.url === this.inboxUrl);
     if (!inbox) return Promise.resolve(undefined);

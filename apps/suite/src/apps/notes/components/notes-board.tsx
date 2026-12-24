@@ -34,11 +34,14 @@ function scrollParent(element: HTMLElement): HTMLElement {
  */
 export function NotesBoard({
   urls,
+  drawn = urls.length,
   list,
   onReorder,
   children,
 }: {
   urls: readonly string[];
+  /** How many of them are drawn so far. */
+  drawn?: number;
   /** One readable column, laid out by CSS alone. */
   list: boolean;
   onReorder?: ((urls: string[]) => void) | undefined;
@@ -71,7 +74,7 @@ export function NotesBoard({
     });
     element.style.height = `${height}px`;
   }, [list]);
-  const key = urls.join("\n");
+  const key = urls.slice(0, drawn).join("\n");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the cards themselves change with their addresses
   useLayoutEffect(() => {
     const element = grid.current;

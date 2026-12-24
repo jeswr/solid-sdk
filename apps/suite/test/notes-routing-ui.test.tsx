@@ -48,6 +48,7 @@ const note = { url, title: "A saved idea" } as StoredNote;
 const resource = { loading: false, data: [], error: undefined };
 
 beforeEach(() => {
+  mocks.replace.mockClear();
   mocks.path = `/notes/n/${encodeRef(url)}`;
   mocks.context = {
     offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
@@ -124,6 +125,21 @@ it("keeps a moving note open until navigation completes, then forgets the old it
   mocks.path = `/notes/n/${encodeRef(url)}`;
   await ui.render(h(NotesApp, { children: null }));
   expect(ui.host.querySelector('[data-category="not-found"]')).toBeTruthy();
+});
+
+it("follows a link to a note that has been archived since", async () => {
+  const archived = url.replace("/notes/", "/notes/archive/");
+  mocks.context.notes = [{ url: archived, title: "A saved idea" }];
+  // Until every folder is read, the note may still turn up at the address itself.
+  mocks.context.active = { ...resource, loading: true, data: undefined };
+  const ui = await mount(h(NotesApp, { children: null }));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  mocks.context.active = resource;
+  await ui.render(h(NotesApp, { children: null }));
+  expect(ui.host.querySelector('[data-category="not-found"]')).toBeNull();
+  expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(`/notes/n/${encodeRef(archived)}`, {
+    scroll: false,
+  });
 });
 
 it("puts the caret in the box when arriving to write a new note", async () => {

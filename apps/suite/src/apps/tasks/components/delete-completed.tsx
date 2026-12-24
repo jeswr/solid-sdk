@@ -19,14 +19,13 @@ import {
 } from "@jeswr/suite-ui";
 import { type ReactNode, useRef, useState } from "react";
 import type { StoredProject } from "../lib/model/store";
+import { projectCounts } from "../lib/views/counts";
 import { deleteCompletedTasks } from "../state/bulk-actions";
 import { useTasks } from "../state/tasks-context";
 
 function useCompleted(project: StoredProject) {
   const tasks = useTasks();
-  const count = tasks.views.filter(
-    (view) => view.projectUrl === project.url && view.state === "closed",
-  ).length;
+  const count = projectCounts(tasks.views, project.url).closed;
   const load = tasks.tasks[project.url];
   const ready = load?.status === "ready" && !load.refreshing;
   return {

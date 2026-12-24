@@ -15,7 +15,7 @@ export function Photo({
   /** A small square that is only read from the pod once it is about to be seen. */
   thumb?: boolean;
 }) {
-  const { store } = useJournal();
+  const { photo } = useJournal();
   const [src, setSrc] = useState("");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -42,8 +42,7 @@ export function Photo({
     let objectUrl: string | undefined;
     setFailed(false);
     setSrc("");
-    void store
-      .photo(url)
+    void photo(url)
       .then((blob) => {
         if (!live) return;
         objectUrl = rasterBlobUrl(blob);
@@ -56,7 +55,7 @@ export function Photo({
       live = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [store, url, attempt, near]);
+  }, [photo, url, attempt, near]);
   const alt = `Journal attachment ${number}`;
   if (thumb)
     return src ? (

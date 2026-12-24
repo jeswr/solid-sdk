@@ -1,6 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Labels inside shapes and arrows attached to shapes, stored the way Excalidraw stores them. */
-import { elementCentre, isRenderable, localBounds, rotatePoint } from "./geometry.js";
+import {
+  elementBounds,
+  elementCentre,
+  isRenderable,
+  localBounds,
+  rotatePoint,
+} from "./geometry.js";
 import { changed, createElement, deleteElements, isFull, updateElements } from "./operations.js";
 import { validateScene } from "./parse.js";
 import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
@@ -12,6 +18,7 @@ export const estimateWidth: Measure = (row, { fontSize = 24 }) => row.length * f
 const LABEL_PADDING = 5;
 const LABEL_SIZE = 20;
 const GAP = 5;
+const apart = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const ENDS = ["startBinding", "endBinding"] as const;
 type End = (typeof ENDS)[number];
 /** The words in a text element as they were typed, before any wrapping. */
@@ -55,17 +62,29 @@ export function withLabels(scene: Scene, ids: readonly string[]): string[] {
       all.add(e.id);
   return [...all];
 }
+/** These ids with what is in any sections among them, and every label. */
+export function withMembers(scene: Scene, ids: readonly string[]): string[] {
+  const chosen = new Set(ids);
+  const inside = scene.elements
+    .filter((e) => typeof e.frameId === "string" && chosen.has(e.frameId))
+    .map((e) => e.id);
+  return withLabels(scene, inside.length ? [...chosen, ...inside] : ids);
+}
 /** These ids with each label swapped for the shape that holds it, so a label is never moved alone. */
 export function withoutLabels(scene: Scene, ids: readonly string[]): string[] {
-  const live = new Set(scene.elements.filter((e) => !e.isDeleted).map((e) => e.id));
+  if (!ids.length) return [];
   const chosen = new Set(ids);
-  const found = new Set<string>();
-  for (const e of scene.elements)
-    if (chosen.has(e.id) && live.has(e.id))
-      found.add(
+  const held = scene.elements.filter((e) => chosen.has(e.id) && !e.isDeleted);
+  // Asked for at every move of the pointer, so the whole board is looked at only for a label.
+  if (!held.some((e) => typeof e.containerId === "string")) return held.map((e) => e.id);
+  const live = new Set(scene.elements.filter((e) => !e.isDeleted).map((e) => e.id));
+  return [
+    ...new Set(
+      held.map((e) =>
         typeof e.containerId === "string" && live.has(e.containerId) ? e.containerId : e.id,
-      );
-  return [...found];
+      ),
+    ),
+  ];
 }
 
 /** Breaks text into rows no wider than `width`, between words where it can. */
@@ -289,7 +308,179 @@ function clip(shape: SceneElement, from: Point, to: Point, gap: number): Point {
   }
   return [from[0] + (to[0] - from[0]) * outside, from[1] + (to[1] - from[1]) * outside];
 }
+/** Marks an arrow whose corners this package chose, and so may choose again. */
+export const ELBOW_DATA = "elbow";
+const isOwnElbow = (e: SceneElement) =>
+  e.elbowed === true && (e.customData as { route?: unknown } | null)?.route === ELBOW_DATA;
+interface ElbowRoute {
+  points: Point[];
+  sides: [Point, Point];
+}
+const middle = (b: Bounds): Point => [b.x + b.width / 2, b.y + b.height / 2];
+/** The middle of a shape's edge, on the way the path goes. Not quite half, as Excalidraw writes it. */
+const edge = (sideways: boolean, way: number): Point =>
+  sideways ? [way > 0 ? 1 : 0, 0.5001] : [0.5001, way > 0 ? 1 : 0];
+/**
+ * A path of level and upright runs between two shapes, or the points an arrow has where it is loose.
+ * It leaves and arrives on the sides that face each other across the wider gap.
+ */
+function elbowRoute(from: Bounds, to: Bounds, gaps: Point): ElbowRoute {
+  const [a, b] = [middle(from), middle(to)];
+  const across = Math.max(to.x - from.x - from.width, from.x - to.x - to.width);
+  const down = Math.max(to.y - from.y - from.height, from.y - to.y - to.height);
+  // Everything is worked out for a path that sets off sideways, and turned over for the other.
+  const sideways = across >= down;
+  const turn = ([x, y]: Point): Point => (sideways ? [x, y] : [y, x]);
+  const half = (box: Bounds) => (sideways ? box.width : box.height) / 2;
+  const [[ax, ay], [bx, by]] = [turn(a), turn(b)];
+  const way = bx < ax ? -1 : 1;
+  // Shapes one over the other have no gap to cross, so the path goes round their far side.
+  const round = Math.max(across, down) < 0;
+  const back = round ? way : -way;
+  const start = ax + way * (half(from) + gaps[0]);
+  const end = bx + back * (half(to) + gaps[1]);
+  const turnAt = round ? way * (Math.max(way * start, way * end) + 30) : (start + end) / 2;
+  const points: Point[] =
+    Math.abs(ay - by) < 1 && !round
+      ? [
+          [start, ay],
+          [end, ay],
+        ]
+      : [
+          [start, ay],
+          [turnAt, ay],
+          [turnAt, by],
+          [end, by],
+        ];
+  return { points: points.map(turn), sides: [edge(sideways, way), edge(sideways, back)] };
+}
+/** The paths with one corner, for two shapes with room between them both across and down. */
+function cornerRoutes(from: Bounds, to: Bounds, gaps: Point): ElbowRoute[] {
+  const [[ax, ay], [bx, by]] = [middle(from), middle(to)];
+  const [right, down] = [bx < ax ? -1 : 1, by < ay ? -1 : 1];
+  const room =
+    Math.abs(bx - ax) > (from.width + to.width) / 2 + gaps[0] + gaps[1] &&
+    Math.abs(by - ay) > (from.height + to.height) / 2 + gaps[0] + gaps[1];
+  if (!room) return [];
+  return [
+    {
+      points: [
+        [ax, ay + down * (from.height / 2 + gaps[0])],
+        [ax, by],
+        [bx - right * (to.width / 2 + gaps[1]), by],
+      ],
+      sides: [edge(false, down), edge(true, -right)],
+    },
+    {
+      points: [
+        [ax + right * (from.width / 2 + gaps[0]), ay],
+        [bx, ay],
+        [bx, by - down * (to.height / 2 + gaps[1])],
+      ],
+      sides: [edge(true, right), edge(false, -down)],
+    },
+  ];
+}
+/** Whether a path runs through any of the boxes. Its runs are level or upright. */
+const crosses = (points: Point[], boxes: Bounds[]) =>
+  points.some((p, i) => {
+    const q = points[Math.max(0, i - 1)] as Point;
+    return boxes.some(
+      (b) =>
+        Math.max(p[0], q[0]) > b.x &&
+        Math.min(p[0], q[0]) < b.x + b.width &&
+        Math.max(p[1], q[1]) > b.y &&
+        Math.min(p[1], q[1]) < b.y + b.height,
+    );
+  });
+function routeElbow(
+  e: SceneElement,
+  shapes: Map<string, SceneElement>,
+): Partial<SceneElement> | null {
+  const old = absolutePoints(e);
+  const ends = ENDS.map((end, i) => {
+    const binding = bindingOf(e, end);
+    const shape = binding && shapes.get(binding.elementId);
+    const [x, y] = old.at(i ? -1 : 0) as Point;
+    return {
+      end,
+      binding,
+      shape,
+      box: shape ? elementBounds(shape) : { x, y, width: 0, height: 0 },
+    };
+  });
+  const [from, to] = ends as [(typeof ends)[number], (typeof ends)[number]];
+  const gaps: Point = [from.shape ? GAP : 0, to.shape ? GAP : 0];
+  const usual = elbowRoute(from.box, to.box, gaps);
+  const others = cornerRoutes(from.box, to.box, gaps);
+  const inTheWay = others.length
+    ? [...shapes.values()].filter((e) => e !== from.shape && e !== to.shape).map(elementBounds)
+    : [];
+  // Round by one corner when the usual path would go through another shape.
+  const { points, sides } =
+    [usual, ...others].find((way) => !crosses(way.points, inTheWay)) ?? usual;
+  const same =
+    points.length === old.length && points.every((p, i) => apart(p, old[i] as Point) < 0.01);
+  if (same) return null;
+  const patch: Partial<SceneElement> = {};
+  // Excalidraw holds an elbow arrow to a place on the shape's edge.
+  for (const [i, { end, binding, shape }] of ends.entries())
+    if (shape) patch[end] = { ...binding, fixedPoint: [...(sides[i] as Point)] };
+  return { ...patch, ...pathThrough(points) };
+}
+/** Gives an arrow corners, a bend, or neither. */
+export function shapeArrow(
+  scene: Scene,
+  ids: readonly string[],
+  shape: "straight" | "curved" | "elbow",
+  revision: Revision = {},
+): Scene {
+  const next = updateElements(
+    scene,
+    ids,
+    (e) => {
+      if (e.type !== "arrow" && e.type !== "line") return {};
+      const points = absolutePoints(e);
+      const [a, b] = [points[0] as Point, points.at(-1) as Point];
+      const { route: _, ...data } = (e.customData ?? {}) as Record<string, unknown>;
+      const elbow = shape === "elbow" && e.type === "arrow";
+      const bent = e.elbowed !== true && points.length > 2;
+      const bow: Point = [
+        (a[0] + b[0]) / 2 + (b[1] - a[1]) * 0.2,
+        (a[1] + b[1]) / 2 - (b[0] - a[0]) * 0.2,
+      ];
+      // A loose end keeps its place on the shape only while the arrow has corners.
+      const loosen = (end: End) => {
+        const { fixedPoint: _place, ...binding } = (bindingOf(e, end) ?? {}) as Binding;
+        return binding.elementId ? { [end]: binding } : {};
+      };
+      return {
+        ...(elbow ? {} : { ...loosen("startBinding"), ...loosen("endBinding") }),
+        elbowed: elbow,
+        fixedSegments: null,
+        customData: elbow ? { ...data, route: ELBOW_DATA } : data,
+        roundness: shape === "curved" ? { type: 2 } : null,
+        ...pathThrough(
+          elbow
+            ? elbowRoute(
+                { x: a[0], y: a[1], width: 0, height: 0 },
+                { x: b[0], y: b[1], width: 0, height: 0 },
+                [0, 0],
+              ).points
+            : bent
+              ? points
+              : shape === "curved"
+                ? [a, bow, b]
+                : [a, b],
+        ),
+      };
+    },
+    revision,
+  );
+  return followArrows(next, ids, revision);
+}
 function route(e: SceneElement, shapes: Map<string, SceneElement>): Partial<SceneElement> | null {
+  if (isOwnElbow(e)) return routeElbow(e, shapes);
   const old = absolutePoints(e);
   const points = [...old];
   const last = points.length - 1;
@@ -419,10 +610,16 @@ export function attachArrow(
 /** Clears references to deleted shapes from the ones that stay. */
 export function detachDeleted(scene: Scene, revision: Revision): Scene {
   const gone = new Set(scene.elements.filter((e) => e.isDeleted).map((e) => e.id));
+  // What was in a section stays on the board without it.
+  const homeless = (e: SceneElement) => gone.has(e.frameId as string);
   const stale = (e: SceneElement) =>
     ENDS.filter((end) => gone.has(bindingOf(e, end)?.elementId as string));
   const ids = scene.elements
-    .filter((e) => !e.isDeleted && (stale(e).length || boundLinks(e).some((b) => gone.has(b.id))))
+    .filter(
+      (e) =>
+        !e.isDeleted &&
+        (homeless(e) || stale(e).length || boundLinks(e).some((b) => gone.has(b.id))),
+    )
     .map((e) => e.id);
   return ids.length
     ? updateElements(
@@ -430,6 +627,7 @@ export function detachDeleted(scene: Scene, revision: Revision): Scene {
         ids,
         (e) => ({
           ...Object.fromEntries(stale(e).map((end) => [end, null])),
+          ...(homeless(e) ? { frameId: null } : {}),
           ...(Array.isArray(e.boundElements)
             ? { boundElements: boundLinks(e).filter((b) => !gone.has(b.id)) }
             : {}),

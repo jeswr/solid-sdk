@@ -216,7 +216,7 @@ test("Whiteboard keeps a board", async ({ page }) => {
   await page.getByLabel("Board name", { exact: true }).fill("Bed layout");
   await page.getByRole("button", { name: "Create board", exact: true }).click();
   await page.getByRole("button", { name: "Rectangle (R)", exact: true }).click();
-  const shapes = page.locator(".wb-svg > g > *:not(.wb-selection)");
+  const shapes = page.locator(".wb-svg > g > *:not(.wb-selection, .wb-marks)");
   await expect(shapes).toHaveCount(0);
   const canvas = await page.locator(".wb-svg").boundingBox();
   if (!canvas) throw new Error("The board has no canvas");

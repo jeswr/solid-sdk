@@ -23,12 +23,25 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { CalendarClock, CloudSun, ImagePlus, Lightbulb, MapPin, X } from "lucide-react";
+import {
+  Bold,
+  CalendarClock,
+  CloudSun,
+  Heading2,
+  ImagePlus,
+  Italic,
+  Lightbulb,
+  List,
+  MapPin,
+  Quote,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/tag-field";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
+import { applyStyle, continueLine, type TextEdit, type TextStyle } from "../lib/format";
 import { useJournal } from "../state/journal-context";
 import { MoodIcon, moodName } from "./mood";
 import { Photo } from "./photo";
@@ -72,6 +85,14 @@ function fieldsOf(value: Omit<EditorStart, "created"> | undefined, date: Date): 
     images: [...(value?.images ?? [])],
   };
 }
+const STYLES = [
+  { style: "bold", label: "Bold", icon: Bold },
+  { style: "italic", label: "Italic", icon: Italic },
+  { style: "heading", label: "Heading", icon: Heading2 },
+  { style: "list", label: "List", icon: List },
+  { style: "quote", label: "Quote", icon: Quote },
+] as const satisfies readonly { style: TextStyle; label: string; icon: typeof Bold }[];
+const KEYS: Record<string, TextStyle> = { b: "bold", i: "italic" };
 const photoKey = (file: File) => `${file.name}-${file.lastModified}-${file.size}`;
 
 export function Editor({
@@ -124,7 +145,9 @@ export function Editor({
   const [prompt, setPrompt] = useState<number>();
   const [suggestions] = useState(() => ({
     tags: entryTags(entries).map(([tag]) => tag),
-    places: entryPlaces(entries).slice(0, 20),
+    places: entryPlaces(entries)
+      .slice(0, 20)
+      .map(([place]) => place),
   }));
   const words = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
@@ -189,6 +212,25 @@ export function Editor({
         ? undefined
         : { title: fields.title, text: fields.text, photos: photos.length },
     );
+  /** Changes the words where the cursor is, as typing would, so the browser can undo it. */
+  const applyEdit = ({ from, to, insert, start, end }: TextEdit) => {
+    const field = words.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(from, to);
+    const typed = insert
+      ? document.execCommand?.("insertText", false, insert)
+      : document.execCommand?.("delete");
+    if (!typed)
+      flushSync(() =>
+        change({ text: field.value.slice(0, from) + insert + field.value.slice(to) }),
+      );
+    field.setSelectionRange(start, end);
+  };
+  const style = (chosen: TextStyle) => {
+    const field = words.current;
+    if (field) applyEdit(applyStyle(field.value, field.selectionStart, field.selectionEnd, chosen));
+  };
   const addPhotos = (chosen: File[]) => {
     try {
       for (const file of chosen) validatePhoto(file);
@@ -341,6 +383,26 @@ export function Editor({
                 words.current?.focus();
               }}
             />
+            {!preview && (
+              <div className="jn-styles" role="toolbar" aria-label="Text style">
+                {STYLES.map(({ style: name, label, icon: Icon }) => (
+                  <IconButton
+                    key={name}
+                    label={label}
+                    variant="ghost"
+                    // The words keep the focus, and a phone its keyboard.
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => style(name)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                  </IconButton>
+                ))}
+                <Button type="button" variant="ghost" onClick={() => files.current?.click()}>
+                  <ImagePlus size={18} aria-hidden="true" />
+                  Add photos
+                </Button>
+              </div>
+            )}
             {preview ? (
               <section className="jn-words" aria-label="Markdown preview">
                 <SafeMarkdown className="jn-prose" linkTarget="_blank">
@@ -356,6 +418,26 @@ export function Editor({
                 placeholder="Write about your day"
                 value={fields.text}
                 onChange={(event) => change({ text: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  const field = event.currentTarget;
+                  const chosen =
+                    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
+                      ? KEYS[event.key.toLowerCase()]
+                      : undefined;
+                  if (chosen) {
+                    event.preventDefault();
+                    style(chosen);
+                    return;
+                  }
+                  if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.ctrlKey)
+                    return;
+                  if (field.selectionStart !== field.selectionEnd) return;
+                  const next = continueLine(field.value, field.selectionStart);
+                  if (!next) return;
+                  event.preventDefault();
+                  applyEdit(next);
+                }}
                 onPaste={(event) => {
                   const pasted = [...event.clipboardData.files].filter((file) =>
                     file.type.startsWith("image/"),
@@ -484,10 +566,6 @@ export function Editor({
                     onChange={(event) => change({ weather: event.target.value })}
                   />
                 </div>
-                <Button type="button" variant="outline" onClick={() => files.current?.click()}>
-                  <ImagePlus size={16} aria-hidden="true" />
-                  Add photos
-                </Button>
                 <input
                   ref={files}
                   type="file"

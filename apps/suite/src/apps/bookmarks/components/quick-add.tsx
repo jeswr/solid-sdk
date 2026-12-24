@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, Input, toast } from "@jeswr/suite-ui";
+import { Button, Input, Textarea, toast } from "@jeswr/suite-ui";
 import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type BookmarkItem, bookmarkTitle, cleanTags, localDay } from "../lib/library";
-import { findSaved, guessTitle, parseQuickAdd } from "../lib/links";
+import { findSaved, guessTitle, parseQuickAdd, sharedLink } from "../lib/links";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 
 /** Paste a link, press Enter. Anywhere on the page, pasting a link does the same. */
@@ -24,11 +24,13 @@ export function QuickAdd({
   const online = useConnectionState() === "online";
   const ready = !!store && snapshot.status === "ready" && online;
   const [text, setText] = useState("");
-  /** The title a shared link came with. It is shown, and belongs to that link only. */
-  const [title, setTitle] = useState<string>();
+  /** What a shared link came with. It is shown, and belongs to that link only. */
+  const [details, setDetails] = useState<{ title: string; notes?: string }>();
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; title: string }>();
-  const add = (raw: string, givenTitle = "", again = false) => {
+  const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; given: typeof details }>();
+  const latest = useRef(text);
+  latest.current = text;
+  const add = (raw: string, given?: typeof details, again = false) => {
     const link = parseQuickAdd(raw);
     if (!link) {
       setError("That doesn't look like a link. Paste a web address, such as example.com.");
@@ -36,23 +38,24 @@ export function QuickAdd({
     }
     const duplicate = again ? undefined : findSaved(snapshot.items, link.url);
     if (duplicate) {
-      setSaved({ item: duplicate, raw, title: givenTitle });
+      setSaved({ item: duplicate, raw, given });
       return;
     }
     const item: BookmarkItem = {
       id: crypto.randomUUID(),
       data: {
         url: link.url,
-        title: givenTitle.trim() || guessTitle(link.url),
+        title: given?.title.trim() || guessTitle(link.url),
         tags: cleanTags(link.tags),
         created: new Date(),
         archived: false,
+        ...(given?.notes?.trim() ? { notes: given.notes.trim() } : {}),
       },
     };
     // A link pasted on the page leaves a half-typed one alone.
     if (raw === text) {
       setText("");
-      setTitle(undefined);
+      setDetails(undefined);
     }
     setSaved(undefined);
     setError("");
@@ -65,22 +68,34 @@ export function QuickAdd({
       if (ok) return;
       toast.dismiss(toastId);
       // The link goes back in the box unless something else has been typed since.
-      setText((current) => current || raw);
+      if (latest.current) return;
+      setText(raw);
+      setDetails(given);
     });
   };
   // A link handed over in the address (from a phone's share sheet or a browser button) waits
   // for Save: another site must not be able to add bookmarks by linking here.
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const shared = params.get("add");
-    if (!shared) return;
-    setText(shared);
-    setTitle(params.get("title")?.trim() || undefined);
-    params.delete("add");
-    params.delete("title");
-    const rest = params.toString();
-    history.replaceState(null, "", `${location.pathname}${rest ? `?${rest}` : ""}`);
-    input.current?.focus();
+    const take = () => {
+      const params = new URLSearchParams(location.search);
+      // After the `#` it never reaches a server, which is where the browser button puts it.
+      const given = params.has("add") ? params : new URLSearchParams(location.hash.slice(1));
+      const shared = given.get("add");
+      if (!shared) return;
+      const title = given.get("title")?.trim();
+      const notes = given.get("note")?.trim();
+      setText(sharedLink(shared));
+      setDetails(title || notes ? { title: title ?? "", ...(notes ? { notes } : {}) } : undefined);
+      setSaved(undefined);
+      setError("");
+      for (const name of ["add", "title", "note"]) params.delete(name);
+      const rest = params.toString();
+      history.replaceState(null, "", `${location.pathname}${rest ? `?${rest}` : ""}`);
+      input.current?.focus();
+    };
+    take();
+    addEventListener("hashchange", take);
+    return () => removeEventListener("hashchange", take);
   }, [input]);
   const paste = useRef((_text: string) => {});
   paste.current = (pasted) => {
@@ -104,7 +119,7 @@ export function QuickAdd({
   }, []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (ready && text.trim()) add(text, title);
+    if (ready && text.trim()) add(text, details);
   };
   return (
     <form className="bkm-quick" onSubmit={submit}>
@@ -123,7 +138,7 @@ export function QuickAdd({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
-            setTitle(undefined);
+            setDetails(undefined);
             setError("");
             setSaved(undefined);
           }}
@@ -132,12 +147,21 @@ export function QuickAdd({
       <Button type="submit" disabled={!ready || !text.trim()}>
         Save
       </Button>
-      {title !== undefined && (
+      {details && (
         <Input
           aria-label="Title"
           placeholder="Title"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          value={details.title}
+          onChange={(event) => setDetails({ ...details, title: event.target.value })}
+        />
+      )}
+      {details?.notes !== undefined && (
+        <Textarea
+          aria-label="Notes"
+          placeholder="Notes"
+          rows={3}
+          value={details.notes}
+          onChange={(event) => setDetails({ ...details, notes: event.target.value })}
         />
       )}
       <p id="bkm-quick-help" className="bkm-muted bkm-quick-help">
@@ -161,12 +185,12 @@ export function QuickAdd({
               onShow(saved.item);
               setSaved(undefined);
               setText((current) => (current === saved.raw ? "" : current));
-              setTitle(undefined);
+              setDetails(undefined);
             }}
           >
             Show it
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => add(saved.raw, saved.title, true)}>
+          <Button size="sm" variant="ghost" onClick={() => add(saved.raw, saved.given, true)}>
             Save again
           </Button>
         </div>

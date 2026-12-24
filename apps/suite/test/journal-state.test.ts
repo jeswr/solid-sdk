@@ -6,7 +6,7 @@ import {
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
 import { JournalController } from "../src/apps/journal/state/journal-controller";
 
@@ -630,4 +630,124 @@ it("hides a deleted entry at once, brings it back on Undo and deletes it on leav
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("shows a screenful as soon as it is here, then the rest as it arrives", async () => {
+  const { store, controller } = fixture();
+  const all = Array.from({ length: 60 }, (_, index) => ({
+    ...original,
+    url: `https://pod.example/journal/${index}.ttl`,
+  }));
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const seen: number[] = [];
+  controller.subscribe(() => seen.push(controller.getSnapshot().entries.length));
+  vi.mocked(store.list).mockImplementation(async (options) => {
+    for (let count = 1; count <= 60; count++) {
+      if (count === 40) now.mockReturnValue(2000);
+      options?.onProgress?.(() => all.slice(0, count));
+    }
+    return all;
+  });
+  try {
+    await controller.load();
+    expect(seen).toEqual([20, 40, 60]);
+    expect(controller.getSnapshot().loading).toBe(false);
+    // Everything is on screen from then on: reading it again must not make it shrink.
+    seen.length = 0;
+    await controller.load();
+    expect(seen).toEqual([60]);
+  } finally {
+    now.mockRestore();
+  }
+});
+it("shows nothing from a first reading that a save has overtaken", async () => {
+  const { store, controller } = fixture();
+  const reading = deferred<void>();
+  vi.mocked(store.list).mockImplementationOnce(async (options) => {
+    await reading.promise;
+    for (let count = 0; count < 30; count++) options?.onProgress?.(() => [original]);
+    return [original];
+  });
+  const opening = controller.load();
+  controller.save(data);
+  reading.resolve();
+  await opening;
+  await controller.settled();
+  expect(controller.getSnapshot()).toMatchObject({ loading: false, saving: 0 });
+  expect(controller.getSnapshot().entries).toHaveLength(2);
+  expect(store.list).toHaveBeenLastCalledWith(expect.objectContaining({ onlyChanged: true }));
+});
+describe("importing entries", () => {
+  const items = (count: number, photos: () => Blob[] = () => []) =>
+    Array.from({ length: count }, (_, index) => ({
+      data: { ...data, text: `Entry ${index}` },
+      photos,
+    }));
+  function importing() {
+    const setup = fixture();
+    let id = 0;
+    vi.mocked(setup.store.save).mockImplementation(async (value) => {
+      const saved = { ...value, url: `https://pod.example/journal/i${++id}.ttl`, etag: '"1"' };
+      setup.server.set(saved.url, saved);
+      return saved;
+    });
+    return setup;
+  }
+  it("adds every entry with its photos and reports how far it is", async () => {
+    const { store, controller } = importing();
+    await controller.load();
+    let time = 1000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => (time += 300));
+    const progress: (number | undefined)[] = [];
+    controller.subscribe(() => progress.push(controller.getSnapshot().importing?.done));
+    const under = controller.importEntries(items(8, () => [new Blob(["a"]), new Blob(["b"])]));
+    // A second import waits for the first.
+    await controller.importEntries(items(1));
+    await under;
+    now.mockRestore();
+    expect(store.attach).toHaveBeenCalledTimes(16);
+    expect(vi.mocked(store.save).mock.calls[0]?.[0].images).toHaveLength(2);
+    expect(progress[0]).toBe(0);
+    expect(progress).toContain(8);
+    expect(controller.getSnapshot().importing).toBeNull();
+    expect(controller.getSnapshot().entries).toHaveLength(9);
+  });
+  it("goes on past an entry that can't be saved, and says how many are left", async () => {
+    const { store, controller } = importing();
+    vi.mocked(store.save).mockRejectedValueOnce(new Error("Too long"));
+    await controller.importEntries(items(7));
+    expect(controller.getSnapshot().importing).toEqual({
+      done: 6,
+      failed: 1,
+      total: 7,
+      running: false,
+    });
+    controller.dismissImport();
+    expect(controller.getSnapshot().importing).toBeNull();
+  });
+  it.each([
+    new JournalPrivacyError("shared"),
+    Object.assign(new Error("offline"), { code: "network" }),
+  ])("stops when no entry could be saved: %s", async (error) => {
+    const { store, controller } = importing();
+    vi.mocked(store.save).mockRejectedValue(error);
+    await controller.importEntries(items(40));
+    expect(vi.mocked(store.save).mock.calls.length).toBeLessThanOrEqual(5);
+    expect(controller.getSnapshot().importing).toMatchObject({ done: 0, failed: 40 });
+  });
+  it("stops when Journal closes, and leaves reading again to a save under way", async () => {
+    const { store, controller } = importing();
+    const slow = deferred<JournalEntry>();
+    vi.mocked(store.save).mockReturnValueOnce(slow.promise);
+    controller.save(data);
+    await vi.waitFor(() => expect(store.save).toHaveBeenCalled());
+    await controller.importEntries(items(1));
+    expect(store.list).not.toHaveBeenCalled();
+    slow.resolve(original);
+    await controller.settled();
+    vi.mocked(store.save).mockClear();
+    controller.dispose();
+    await controller.importEntries(items(3));
+    expect(store.save).not.toHaveBeenCalled();
+  });
 });

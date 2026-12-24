@@ -21,6 +21,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { duplicateTaskData } from "../../lib/detail/task-data";
+import { formatDue, isOverdue } from "../../lib/format/due";
 import { readerLocale } from "../../lib/format/locale";
 import { isIssuesProject } from "../../lib/issues/model";
 import { IssuesTaskStore } from "../../lib/issues/store";
@@ -29,9 +30,11 @@ import { compareTasks, treeRows } from "../../lib/views/project-groups";
 import { expandedRows, taskLevel, taskProgress } from "../../lib/views/tree";
 import { toTaskView } from "../../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../../state/actions";
+import { useNow } from "../../state/clock";
 import { draftKey } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
 import { useSavedDraft } from "../../state/use-saved-draft";
+import { Composer } from "../composer/composer";
 import { IssuesDetail } from "../issues/issues-detail";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
@@ -50,6 +53,7 @@ export function TaskDetail({
   onClose: () => void;
 }) {
   const tasks = useTasks();
+  const now = useNow();
   const pathname = usePathname();
   const params = useSearchParams();
   const view = toTaskView(stored, project);
@@ -81,9 +85,7 @@ export function TaskDetail({
     changedElsewhere: `The description of '${view.title}' changed somewhere else while you were editing it.`,
   });
   const title = titleDraft.value;
-  const [childTitle, setChildTitle] = useState("");
   const [addingChild, setAddingChild] = useState(false);
-  const childField = useRef<HTMLInputElement>(null);
   const childTrigger = useRef<HTMLButtonElement>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   useEffect(() => {
@@ -247,8 +249,9 @@ export function TaskDetail({
             <DropdownMenuItem
               disabled={!stored.etag}
               onSelect={() => {
-                void deleteTask(view, tasks);
+                // First, so that nothing says the open task isn't here any more.
                 onClose();
+                void deleteTask(view, tasks);
               }}
             >
               Delete
@@ -352,7 +355,7 @@ export function TaskDetail({
                 role="treeitem"
                 className="tsk-detail-tree-row"
                 style={{ "--tsk-depth": depth } as CSSProperties}
-                aria-label={child.title}
+                aria-label={child.due ? `${child.title}, ${formatDue(child, now)}` : child.title}
                 aria-level={taskLevel(child, tasks.views)}
                 aria-expanded={hasChildren ? expanded : undefined}
                 tabIndex={
@@ -398,6 +401,7 @@ export function TaskDetail({
                     type="checkbox"
                     aria-label={`${child.state === "closed" ? "Reopen" : "Complete"} '${child.title}'`}
                     checked={child.state === "closed"}
+                    data-priority={child.priority}
                     onChange={() => {
                       const item = tasks.tasks[child.projectUrl]?.items.find(
                         (item) => item.url === child.url,
@@ -406,52 +410,34 @@ export function TaskDetail({
                     }}
                   />
                 </label>
-                <Link href={href(child.url)}>{child.title}</Link>
+                <Link href={href(child.url)}>{child.title}</Link>{" "}
+                {child.due && (
+                  <span className="tsk-due" data-overdue={isOverdue(child, now) || undefined}>
+                    {formatDue(child, now)}
+                  </span>
+                )}
                 <TaskProgress tasks={tasks.views} id={child.id} />
               </li>
             );
           })}
         </ul>
         {addingChild ? (
-          <form
-            className="tsk-detail-inline"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!childTitle.trim()) return;
-              void tasks.createTask(project, {
-                title: childTitle.trim(),
-                parent: view.id,
-                sectionId: view.sectionId,
-              });
-              setChildTitle("");
+          <Composer
+            key={stored.url}
+            project={project}
+            sectionId={view.sectionId}
+            parent={stored}
+            onClose={() => {
+              setAddingChild(false);
+              requestAnimationFrame(() => childTrigger.current?.focus());
             }}
-          >
-            <input
-              ref={childField}
-              aria-label="Sub-task title"
-              placeholder="+ Add sub-task"
-              value={childTitle}
-              onChange={(event) => setChildTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setAddingChild(false);
-                  setChildTitle("");
-                  requestAnimationFrame(() => childTrigger.current?.focus());
-                }
-              }}
-            />
-          </form>
+          />
         ) : (
           <button
             ref={childTrigger}
             type="button"
             className="tsk-ghost"
-            onClick={() => {
-              setAddingChild(true);
-              requestAnimationFrame(() => childField.current?.focus());
-            }}
+            onClick={() => setAddingChild(true)}
           >
             <Plus size={16} aria-hidden="true" />
             Add sub-task

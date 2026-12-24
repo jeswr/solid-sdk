@@ -28,6 +28,8 @@ export interface LibrarySnapshot {
   skipped: BookmarkListing["skipped"];
   registration: BookmarkRegistrationStatus;
   importRemaining: number;
+  /** How far a change to many bookmarks has come. */
+  progress: { done: number; total: number } | null;
 }
 /** How much of a change was left undone. */
 export interface Unsaved {
@@ -36,6 +38,10 @@ export interface Unsaved {
   /** Set once Bookmarks has closed, when no form is left to give the words back to. */
   closed?: { text: string };
 }
+/** A change to many bookmarks sends this many at once. */
+const AT_ONCE = 6;
+/** While much is arriving, show it this often: enough to see progress, and little to render. */
+const SHOW_EVERY_MS = 500;
 /** What the person typed or pasted for a change. */
 const typedText = (change: Change): string => {
   if (change.kind === "add") return change.items.map((item) => item.data.url).join("\n");
@@ -88,7 +94,9 @@ export function createLibraryStore(
     error: null,
     saving: 0,
     importRemaining: 0,
+    progress: null,
   };
+  let shown = new Map<string, BookmarkItem>();
   let queue = Promise.resolve();
   let generation = 0;
   let readGeneration = 0;
@@ -118,9 +126,17 @@ export function createLibraryStore(
           else if (data) items.set(id, { ...data, ...patchFor(change, data) });
         }
     }
+    const before = shown;
+    // An unchanged bookmark stays the same object, so its row is not drawn again.
+    shown = new Map(
+      [...items].map(([id, data]) => {
+        const old = before.get(id);
+        return [id, old?.data === data ? old : { id, data }];
+      }),
+    );
     snapshot = {
       ...snapshot,
-      items: [...items].map(([id, data]) => ({ id, data })),
+      items: [...shown.values()],
       saving: pending.length,
       importRemaining: remainingImports.size,
       registration: repository.registration,
@@ -145,15 +161,35 @@ export function createLibraryStore(
     if (fresh) confirmed.set(id, fresh);
     else confirmed.delete(id);
   };
-  const load = async () => {
+  const confirm = (records: readonly StoredBookmark[]) => {
+    const knownIds = new Map([...confirmed].map(([id, record]) => [record.url, id]));
+    confirmed.clear();
+    for (const record of records) confirmed.set(knownIds.get(record.url) ?? record.url, record);
+  };
+  /** With `onlyChanged`, catches up after a change without reading every bookmark again. */
+  const load = async ({ onlyChanged = false } = {}) => {
     const read = ++readGeneration;
     const started = generation;
+    const overtaken = () =>
+      disposed || read !== readGeneration || started !== generation || pending.length > 0;
+    let last = 0;
+    let wait = SHOW_EVERY_MS;
     try {
-      const { items: records, skipped } = await repository.list();
-      if (disposed || read !== readGeneration || started !== generation || pending.length) return;
-      const knownIds = new Map([...confirmed].map(([id, record]) => [record.url, id]));
-      confirmed.clear();
-      for (const record of records) confirmed.set(knownIds.get(record.url) ?? record.url, record);
+      const { items: records, skipped } = await repository.list({
+        onlyChanged,
+        onProgress: (items) => {
+          // Only while opening: later on, everything is already on screen.
+          if (snapshot.status !== "loading" || !items.length || overtaken()) return;
+          if (last && Date.now() - last < wait) return;
+          // Less and less often: what is still to come is older, and lower down.
+          if (last) wait *= 1.5;
+          last = Date.now();
+          confirm(items);
+          publish();
+        },
+      });
+      if (overtaken()) return;
+      confirm(records);
       snapshot = { ...snapshot, skipped, status: "ready", error: null };
       publish();
       // The bookmarks are shown before the Type Index answers; its outcome follows.
@@ -189,9 +225,11 @@ export function createLibraryStore(
     // Runs on after `dispose`: the session still sends briefly, and only as this account.
     const run = async () => {
       let failure: unknown;
-      let left = 0;
+      let done = 0;
+      let stopped = false;
+      let last = Date.now();
       const ids = change.kind === "add" ? change.items.map((item) => item.id) : change.ids;
-      for (const [position, id] of ids.entries()) {
+      const save = async (position: number, id: string) => {
         const record = confirmed.get(id);
         try {
           if (change.kind === "add") {
@@ -205,24 +243,36 @@ export function createLibraryStore(
               !matchesOpening(record?.data, change.patch, change.opening)
             )
               throw editConflict();
-            if (!record) continue;
-            const current = await versioned(record);
-            if (change.kind === "remove") {
-              await repository.remove(current);
-              confirmed.delete(id);
-            } else
-              confirmed.set(id, await repository.update(current, patchFor(change, record.data)));
+            if (record) {
+              const current = await versioned(record);
+              if (change.kind === "remove") {
+                await repository.remove(current);
+                confirmed.delete(id);
+              } else
+                confirmed.set(id, await repository.update(current, patchFor(change, record.data)));
+            }
           }
+          done++;
         } catch (error) {
           failure = error;
-          left++;
           if (record && isConflict(error)) await refresh(id, record);
-          if (stopsBatch(error)) {
-            left += ids.length - position - 1;
-            break;
-          }
+          stopped ||= stopsBatch(error);
         }
-      }
+      };
+      const waiting = ids.entries();
+      const work = async () => {
+        for (const [position, id] of waiting) {
+          if (stopped) return;
+          await save(position, id);
+          if (ids.length === 1 || Date.now() - last < SHOW_EVERY_MS) continue;
+          last = Date.now();
+          snapshot = { ...snapshot, progress: { done, total: ids.length } };
+          publish();
+        }
+      };
+      await Promise.all(Array.from({ length: AT_ONCE }, work));
+      const left = ids.length - done;
+      snapshot = { ...snapshot, progress: null };
       finishPending(change);
       if (failure)
         onFailure(failure, {
@@ -242,7 +292,7 @@ export function createLibraryStore(
     if (change.kind === "edit" || change.kind === "tag") {
       const edit = change;
       change.ids = change.ids.filter((id) => {
-        const data = snapshot.items.find((item) => item.id === id)?.data;
+        const data = shown.get(id)?.data;
         if (edit.kind === "edit" && edit.opening && !matchesOpening(data, edit.patch, edit.opening))
           throw editConflict();
         return (
@@ -267,7 +317,8 @@ export function createLibraryStore(
         listeners.delete(listener);
       };
     },
-    load,
+    load: () => load(),
+    reload: () => load({ onlyChanged: true }),
     add: (items: BookmarkItem[]) => enqueue({ kind: "add", items }),
     importBookmarks: (items: BookmarkItem[]) => enqueue({ kind: "add", items, importing: true }),
     retryImport: () => {

@@ -10,9 +10,10 @@ import {
   Progress,
   toast,
 } from "@jeswr/suite-ui";
-import { FileJson, FolderOpen } from "lucide-react";
+import { FileArchive, FolderOpen } from "lucide-react";
 import { useRef, useState } from "react";
 import {
+  isKeepArchive,
   KEEP_SKIP_REASONS,
   type KeepImportItem,
   type KeepImportPlan,
@@ -20,10 +21,9 @@ import {
   keepFingerprint,
   MAX_KEEP_NOTE_BYTES,
   planKeepImport,
+  readKeepArchive,
 } from "../lib/keep";
-import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { useNotesContext } from "../state/notes-context";
-import { NoteFailures } from "./note-failures";
 
 type Phase =
   | { kind: "choose"; reading?: boolean }
@@ -34,9 +34,10 @@ type Phase =
       imported: number;
       failed: KeepImportItem[];
       remaining: KeepImportItem[];
-      unarchived: number;
-      archiveFailures: NoteFailure[];
     };
+
+/** Notes saved at the same time. */
+const AT_ONCE = 4;
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString()} ${count === 1 ? one : many}`;
@@ -47,8 +48,12 @@ async function readSelection(list: FileList) {
   const oversized: { fileName: string; reason: string }[] = [];
   let ignored = 0;
   const media = new Map<string, File>();
-  for (const file of Array.from(list)) {
-    const fileName = file.webkitRelativePath || file.name;
+  const chosen: { path: string; file: File }[] = [];
+  // A large Takeout comes in several ZIPs, which can be chosen together.
+  for (const file of Array.from(list))
+    if (isKeepArchive(file)) chosen.push(...(await readKeepArchive(file)));
+    else chosen.push({ path: file.webkitRelativePath || file.name, file });
+  for (const { path: fileName, file } of chosen) {
     if (!/\.json$/i.test(file.name)) {
       media.set(fileName, file);
       ignored++;
@@ -116,19 +121,15 @@ export function KeepImportDialog({
     );
     const items = selected.filter((item) => !present.has(keepFingerprint(item.input)));
     const failed: KeepImportItem[] = [];
-    const archiveFailures: NoteFailure[] = [];
-    let remaining: KeepImportItem[] = [];
     let imported = 0;
-    let unarchived = 0;
-    setPhase({ kind: "importing", total: items.length, done: 0, stopping: false });
-    for (const [index, item] of items.entries()) {
-      if (stopped.current) {
-        remaining = items.slice(index);
-        break;
-      }
-      // Write through the store and refresh the lists once at the end: the context's
-      // mutations reload every note after each write, which a large import can't afford.
-      let note: StoredNote;
+    let done = 0;
+    let started = 0;
+    const progress = () =>
+      setPhase({ kind: "importing", total: items.length, done, stopping: stopped.current });
+    progress();
+    // Write through the store and refresh the lists once at the end: the context's
+    // mutations reload every note after each write, which a large import can't afford.
+    const bring = async (item: KeepImportItem) => {
       try {
         let body = item.input.body;
         for (const file of item.images ?? []) {
@@ -138,41 +139,34 @@ export function KeepImportDialog({
           image.alt = "";
           body += image.outerHTML;
         }
-        note = await store.create({ ...item.input, body });
+        const { url } = await store.create(
+          { ...item.input, body },
+          { created: item.created, updated: item.updated, archived: item.archived },
+        );
         imported++;
+        if (item.pinned || item.colour !== "default")
+          updatePrefs((prefs) => ({
+            ...prefs,
+            pinned: item.pinned ? [...prefs.pinned, url] : prefs.pinned,
+            colours:
+              item.colour === "default" ? prefs.colours : { ...prefs.colours, [url]: item.colour },
+          }));
       } catch {
         failed.push(item);
-        setPhase({
-          kind: "importing",
-          total: items.length,
-          done: index + 1,
-          stopping: stopped.current,
-        });
-        continue;
       }
-      if (item.archived)
-        note = await store.archive(note).catch((error) => {
-          unarchived++;
-          archiveFailures.push({ url: note.url, error });
-          return note;
-        });
-      const url = note.url;
-      if (item.pinned || item.colour !== "default")
-        updatePrefs((prefs) => ({
-          ...prefs,
-          pinned: item.pinned ? [...prefs.pinned, url] : prefs.pinned,
-          colours:
-            item.colour === "default" ? prefs.colours : { ...prefs.colours, [url]: item.colour },
-        }));
-      setPhase({
-        kind: "importing",
-        total: items.length,
-        done: index + 1,
-        stopping: stopped.current,
-      });
-    }
+      done++;
+      progress();
+    };
+    const lane = async () => {
+      while (!stopped.current && started < items.length)
+        await bring(items[started++] as KeepImportItem);
+    };
+    // The first note makes the folders; then a few go at once, as each waits on the network.
+    if (items.length) await bring(items[started++] as KeepImportItem);
+    await Promise.all(Array.from({ length: AT_ONCE }, lane));
+    const remaining = items.slice(started);
     await refresh().catch(() => undefined);
-    setPhase({ kind: "finished", imported, failed, remaining, unarchived, archiveFailures });
+    setPhase({ kind: "finished", imported, failed, remaining });
   };
 
   const stop = () => {
@@ -198,10 +192,9 @@ export function KeepImportDialog({
       >
         <DialogTitle>Import from Google Keep</DialogTitle>
         <DialogDescription>
-          Choose the Keep folder from your Google Takeout download, or the note files inside it.
-          Notes keeps their text, checklists, labels, colours, pins and archive state. Images
-          included in a Keep folder are imported as decorative; you can add descriptions in the
-          note.
+          Choose the ZIP you downloaded from Google Takeout, or the Keep folder inside it. Notes
+          keeps the text, checklists, labels, colours, pins, archive state and dates. Pictures come
+          along without a description; you can add one in the note.
         </DialogDescription>
         {phase.kind === "choose" && (
           <div className="notes-keep-choose">
@@ -219,24 +212,21 @@ export function KeepImportDialog({
               type="file"
               hidden
               multiple
-              accept=".json,application/json"
-              aria-label="Keep note files"
+              accept=".zip,.json,application/zip,application/json"
+              aria-label="Takeout ZIP or note files"
               onChange={(event) => void choose(event.target.files)}
             />
+            <Button disabled={phase.reading || !loaded} onClick={() => filesInput.current?.click()}>
+              <FileArchive size={18} aria-hidden="true" />
+              Choose ZIP or note files
+            </Button>
             <Button
+              variant="outline"
               disabled={phase.reading || !loaded}
               onClick={() => folderInput.current?.click()}
             >
               <FolderOpen size={18} aria-hidden="true" />
               Choose Keep folder
-            </Button>
-            <Button
-              variant="outline"
-              disabled={phase.reading || !loaded}
-              onClick={() => filesInput.current?.click()}
-            >
-              <FileJson size={18} aria-hidden="true" />
-              Choose note files
             </Button>
             {phase.reading && <p role="status">Reading your notes…</p>}
             {!loaded && !failedLists && <p role="status">Loading the notes you already have…</p>}
@@ -265,7 +255,7 @@ export function KeepImportDialog({
               {phase.plan.attachments > 0 && (
                 <li>
                   {plural(phase.plan.attachments, "image or recording", "images or recordings")}{" "}
-                  will stay in Takeout. Choose the Keep folder to include supported images.
+                  will stay in Takeout. Choose the ZIP or the Keep folder to include pictures.
                 </li>
               )}
               {phase.plan.adjusted > 0 && (
@@ -312,7 +302,7 @@ export function KeepImportDialog({
           <div className="notes-keep-progress">
             <p role="status">
               {phase.stopping
-                ? "Stopping after this note…"
+                ? "Stopping after the notes being saved…"
                 : `Importing ${phase.done.toLocaleString()} of ${phase.total.toLocaleString()}…`}
             </p>
             <Progress value={phase.done} max={phase.total} aria-label="Import progress" />
@@ -328,13 +318,6 @@ export function KeepImportDialog({
                 ? `Imported ${plural(phase.imported, "note")}.`
                 : "No notes were imported."}
             </p>
-            {phase.unarchived > 0 && (
-              <p>
-                {plural(phase.unarchived, "note")} couldn't be moved to the Archive and{" "}
-                {phase.unarchived === 1 ? "is" : "are"} in Notes instead.
-              </p>
-            )}
-            <NoteFailures failures={phase.archiveFailures} />
             {phase.remaining.length > 0 && (
               <p>Stopped with {plural(phase.remaining.length, "note")} still to import.</p>
             )}

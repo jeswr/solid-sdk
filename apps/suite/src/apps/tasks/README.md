@@ -48,6 +48,27 @@ accents. Before, a saved filter matched its text as one phrase, case-insensitive
 only. An existing saved filter "pay rent" therefore now also matches "Rent: pay
 later", and "cafe" matches "Café". Stored filters are not rewritten.
 
+# Filters written as text
+
+A filter is stored either as ticked choices (version 1) or as text (version 2,
+`{"v":2,"text":"(today | overdue) & #Work"}`, read by `lib/views/query.ts`). Releases
+that only know version 1 leave a version 2 filter out of the sidebar and never change it.
+`&` is and, `|` is or, `!` is not, and brackets group; `&` binds tighter than `|`. `#` names a
+project, `@` a label and `/` a section, with `*` for any letters; a backslash keeps a sign
+inside a name. Names are matched when the filter runs, so renaming a project or label means
+editing the text. Text filters list open tasks only. Dates are read again each day, so one without
+a year means the next one to come; a date in numbers alone is refused, because 3/4 is March to some
+readers and April to others.
+
+# Quick add names
+
+`/name` picks a section of the project the task is going to, spaces included, and `+name` gives
+the task to someone that project is shared with. Text that names neither stays in the title.
+A name two members share can't be typed, only picked, and `+me` is always the person using the app.
+Names come from people's own servers, so they are read for the task's project only, and only once
+a `+` is typed or the Assignee menu is opened; Enter waits for them.
+A sub-task always stays where its parent is, so `#name` and `/name` in its title are only text.
+
 # Tasks repeats
 
 A repeat rule carries no time zone. Weekdays, ordinal weekdays ("3rd Friday") and
@@ -58,8 +79,22 @@ midnight can move the next occurrence by a day for the other collaborator.
 A timed occurrence whose wall-clock time does not exist on that day (a DST gap) is
 skipped rather than moved; the series keeps its wall-clock time on later days.
 
+Completing a repeat moves it to its next time still to come. Done early, the occurrence it was for
+is the one that is done. Done late, times already past are passed over, so one completion always
+clears an overdue repeat; its days and time keep their pattern.
+
 `count` is measured in closed copies of the series. Skipping an occurrence does not
 use up the count, so a skipped series can run past its RRULE extent. Skipping the
 final counted occurrence ends the series and closes the task, but records no
 completion time: nothing was completed.
 
+
+# Long lists
+
+Documents the pod has too are saved on the device in IndexedDB (`state/saved-documents.ts`), one
+record each, with the time of change their folder's listing gave. A task whose time is unchanged is
+taken from that copy or from memory instead of being fetched again (`TaskStore.listTasks` with
+`reuse`); one changed within the last minute is always fetched, because servers give whole seconds.
+Local storage holds only changes that are not yet sent. Both copies go at sign-out
+(`state/offline-cache-key.ts`). `TasksCache.loadEveryProject` reads four projects at a time, so
+Today and Upcoming fill in as projects arrive.

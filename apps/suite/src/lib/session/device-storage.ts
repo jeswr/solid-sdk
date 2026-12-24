@@ -197,6 +197,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     remove: purgeCacheKey,
   },
   { prefix: "suite.notes.labels.", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Where other people's notes opened here are.
+  { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "suite.drive.upload-job.",
@@ -375,6 +377,11 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.drive.prefs.", byWebId, "Drive view settings"],
       ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
+      [
+        "whiteboard.deleting.v1:",
+        byJsonAccount,
+        "boards deleted but still in the pod, so the next visit finishes it",
+      ],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],

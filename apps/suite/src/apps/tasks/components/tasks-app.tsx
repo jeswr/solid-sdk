@@ -167,11 +167,16 @@ function TasksChrome({ children }: { children: ReactNode }) {
       );
     }
   }, [taskRef, taskUrl]);
+  /** The task whose details were just closed; the address follows a moment later. */
+  const [closed, setClosed] = useState<string>();
+  useEffect(() => {
+    if (taskRef === null) setClosed(undefined);
+  }, [taskRef]);
   const closeDetails = useCallback(() => {
     // A Sheet dismisses on document capture, before a TagInput can consume Escape.
     if (document.querySelector('.tsk-detail input[role="combobox"][aria-expanded="true"]')) return;
-    // The sub-task composer consumes Escape to collapse its own row first.
-    if (document.activeElement?.matches('.tsk-detail input[aria-label="Sub-task title"]')) return;
+    // The sub-task composer consumes Escape to close itself first.
+    if (document.activeElement?.closest(".tsk-composer")) return;
     if (
       document.activeElement?.closest(
         ".tsk-detail [data-tsk-attachment-form], .tsk-detail [data-tsk-comment-form]",
@@ -180,9 +185,10 @@ function TasksChrome({ children }: { children: ReactNode }) {
       return;
     const query = new URLSearchParams(params.toString());
     query.delete("task");
+    setClosed(taskRef ?? undefined);
     // A shared link's pane must close after a hard load too (see replaceQuery).
     replaceQuery(pathname, query);
-  }, [params, pathname]);
+  }, [params, pathname, taskRef]);
   useEffect(() => {
     if (taskRef === null) return;
     const keydown = (event: KeyboardEvent) => {
@@ -226,7 +232,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
         <div className="tsk-detail">
           <LoadingSkeleton preset="list" />
         </div>
-      ) : (
+      ) : taskRef === closed ? undefined : (
         <section className="tsk-detail" aria-labelledby="tsk-not-found-heading">
           <h2 className="sr-only" id="tsk-not-found-heading">
             Task details

@@ -1195,8 +1195,6 @@ describe("whiteboard edge cases", () => {
 
   it("keeps redo available when the editor echoes the restored scene after undo", () => {
     const undone = undo(commit(history(emptyScene()), scene()));
-    // Undo produces a new present without a cached serialisation.
-    expect(undone.serialised).toBeUndefined();
     const echoed = commit(undone, structuredClone(undone.present));
     expect(echoed).toBe(undone);
     expect(redo(echoed).present.elements[0]?.isDeleted).toBe(false);

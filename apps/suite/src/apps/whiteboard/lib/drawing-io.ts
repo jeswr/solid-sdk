@@ -75,11 +75,13 @@ export function isBoardEntry(entry: Pick<Entry, "kind" | "url" | "types">): bool
     (entry.url.endsWith(".ttl") || entry.types.includes(DRAW_SCENE_IRI))
   );
 }
+const isTaken = (error: unknown) =>
+  error instanceof StorageError && ["conflict", "precondition-failed"].includes(error.code);
 /** In a canvas file: the board it belongs to, kept when the server chose the files' names. */
 const BOARD_KEY = "board";
 export interface DrawingAccess {
   read(url: string): Promise<Board>;
-  create(title: string, scene?: Scene): Promise<Board>;
+  create(title: string, scene?: Scene, name?: string): Promise<Board>;
   save(board: Board, scene: Scene, keepalive?: boolean): Promise<Board>;
   rename(board: Board, title: string): Promise<Board>;
   remove(board: Board): Promise<void>;
@@ -215,9 +217,26 @@ export class DrawingIO implements DrawingAccess {
       metadata,
     };
   }
-  async create(title: string, scene: Scene = emptyScene()): Promise<Board> {
+  /** The version of a board's drawing now in the pod, without reading it. */
+  async version(board: Board): Promise<string | null> {
+    return (await this.storage.head(board.blob, freshRead)).etag;
+  }
+  /**
+   * `name` stands for one new board, so asking twice makes one: the second time gives back what
+   * the first one made, with the drawing it was made with.
+   */
+  async create(title: string, scene: Scene = emptyScene(), name?: string): Promise<Board> {
+    try {
+      return await this.make(title, scene, name ?? newId());
+    } catch (error) {
+      if (!name || !isTaken(error)) throw error;
+      const made = await this.read(new URL(`${name}.ttl`, this.container).href).catch(() => null);
+      // Given up half way: what is there is no board, so this one goes under another name.
+      return made ?? this.make(title, scene, newId());
+    }
+  }
+  private async make(title: string, scene: Scene, id: string): Promise<Board> {
     const titleValue = title.trim().slice(0, 200) || "Untitled board";
-    const id = newId();
     let json = serializeScene(scene);
     let blob: WriteResult = await this.storage.create(this.container, json, {
       name: `${id}.excalidraw`,

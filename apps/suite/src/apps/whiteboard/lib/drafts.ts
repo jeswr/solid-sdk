@@ -2,7 +2,13 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { dropDeleted, parseScene, type Scene, serializeScene } from "@jeswr/excalidraw-scene";
+import {
+  checkEdited,
+  dropDeleted,
+  parseScene,
+  type Scene,
+  serializeScene,
+} from "@jeswr/excalidraw-scene";
 import type { Board } from "./repository";
 /** Only unsaved whiteboard snapshots, scoped to the active account and pod. */
 export interface DraftStorage {
@@ -29,6 +35,18 @@ const weight = (file: unknown) => {
   const data = (file as { dataURL?: unknown } | null)?.dataURL;
   return typeof data === "string" ? data.length : 0;
 };
+/** A copy of a board larger than this takes long enough to write to be felt while drawing. */
+const LARGE = 200_000;
+export function isLarge(scene: Scene): boolean {
+  try {
+    return checkEdited(scene) > LARGE;
+  } catch {
+    return false;
+  }
+}
+const COPIED = ["scene", "title", "etag", "descriptorEtag", "awaiting", "descriptor"] as const;
+/** Whether a copy of one would say the same as a copy of the other. */
+export const isSameCopy = (a: Board, b: Board) => COPIED.every((field) => a[field] === b[field]);
 /** The pictures a drawing shows but does not hold. */
 export const missingPictures = (scene: Scene): string[] =>
   scene.elements

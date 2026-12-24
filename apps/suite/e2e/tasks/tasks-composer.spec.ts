@@ -221,14 +221,14 @@ test("date presets, priority and reminders mirror chips; Today opens a responsiv
   await page.getByRole("button", { name: "Priority P4", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "P2", exact: true }).click();
   await page.getByRole("button", { name: "Reminder", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "1 hour before", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "On the day at 09:00", exact: true }).click();
   await accessible(page);
   await input.press("Enter");
   await expect(input).toHaveValue("");
   const [task] = await readTasks(page);
   expect(task?.priority).toBe("medium");
   expect(task?.allDay).toBeTruthy();
-  expect(task?.reminders[0]?.offset).toBe("-PT1H");
+  expect(task?.reminders[0]?.offset).toBe("PT9H");
   await input.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL("/tasks/today");

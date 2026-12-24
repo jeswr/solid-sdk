@@ -15,6 +15,10 @@
   justify-content: space-between;
   gap: var(--space-3);
 }
+/* A phone has no room for a long month, "Read 12 entries" and both arrows side by side. */
+.jn-card > .jn-row {
+  flex-wrap: wrap;
+}
 .jn-step {
   display: flex;
   align-items: center;
@@ -422,6 +426,22 @@
 .jn-sheet .jn-words:focus-visible {
   outline: none;
 }
+/* Stays in reach under the bar while a long entry scrolls. */
+.jn-styles {
+  position: sticky;
+  top: calc(var(--control-h) + 2 * var(--space-2) + env(safe-area-inset-top, 0px));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline: calc(-1 * var(--space-2));
+  background: var(--background);
+  color: var(--foreground-muted);
+}
+.jn-styles > button:last-child {
+  margin-inline-start: auto;
+  font-weight: 450;
+}
 .jn-prompt {
   display: flex;
   flex-wrap: wrap;
@@ -487,7 +507,7 @@
 }
 .jn-details {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
 }
 .jn-error {
@@ -656,6 +676,115 @@
   justify-self: center;
   font-size: var(--text-sm);
 }
+/* A year at a glance */
+.jn-year {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.jn-year > button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: start;
+}
+.jn-year > button:hover {
+  background: var(--surface-2);
+}
+.jn-year-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+.jn-year-days i,
+.jn-year-key i {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+.jn-year-days i[data-blank] {
+  visibility: hidden;
+}
+:is(.jn-year-days, .jn-year-key) i[data-level="0"] {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--app-journal);
+}
+:is(.jn-year-days, .jn-year-key) i[data-level="1"] {
+  background: color-mix(in oklch, var(--app-journal) 22%, var(--surface));
+}
+:is(.jn-year-days, .jn-year-key) i[data-level="2"] {
+  background: color-mix(in oklch, var(--app-journal) 40%, var(--surface));
+}
+:is(.jn-year-days, .jn-year-key) i[data-level="3"] {
+  background: color-mix(in oklch, var(--app-journal) 58%, var(--surface));
+}
+:is(.jn-year-days, .jn-year-key) i[data-level="4"] {
+  background: color-mix(in oklch, var(--app-journal) 78%, var(--surface));
+}
+:is(.jn-year-days, .jn-year-key) i[data-level="5"] {
+  background: var(--app-journal);
+}
+.jn-year-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+}
+.jn-year-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.jn-year-key i {
+  width: 12px;
+}
+.jn-card > .jn-tabs {
+  margin-bottom: var(--space-3);
+}
+/* Printing: only the entries, in the paper's own colours whatever the theme. */
+.jn-print {
+  display: none;
+}
+@media print {
+  body:has(> .jn-print) > :not(.jn-print) {
+    display: none;
+  }
+  .jn-print {
+    display: block;
+    color-scheme: light;
+    color: CanvasText;
+    background: Canvas;
+    font-family: var(--font-serif);
+  }
+  .jn-print article {
+    margin-bottom: var(--space-8);
+  }
+  .jn-print article > p,
+  .jn-print h2 {
+    break-after: avoid;
+  }
+  .jn-print h2 {
+    font-size: var(--text-xl);
+  }
+  .jn-print img {
+    display: block;
+    max-width: 100%;
+    max-height: 16cm;
+    margin-top: var(--space-3);
+    break-inside: avoid;
+  }
+  .jn-print .jn-prose :is(blockquote, a) {
+    color: inherit;
+  }
+}
 /* Moods over time */
 .jn-moods-view {
   display: flex;
@@ -795,6 +924,13 @@
   .jn-sheet .jn-title {
     font-size: 24px;
   }
+  .jn-year {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .jn-year-days {
+    gap: 2px;
+  }
   .jn-moods {
     justify-content: space-between;
   }
@@ -805,12 +941,6 @@
     gap: 2px;
     padding: 0;
     font-size: var(--text-sm);
-  }
-  .jn-details {
-    grid-template-columns: 1fr 1fr;
-  }
-  .jn-details > button {
-    grid-column: 1 / -1;
   }
   .jn-calendar .jn-calendar-day {
     height: 48px;

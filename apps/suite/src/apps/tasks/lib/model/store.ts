@@ -33,6 +33,10 @@ const initializationOwner = `${NS.SCHEDULING}initializationOwner`;
 const cleanupResources = `${NS.SCHEDULING}cleanupResources`;
 const cleanupEtag = `${NS.SCHEDULING}cleanupEtag`;
 const deletionState = `${NS.SCHEDULING}deletionState`;
+/** How long ago a task must have changed before its time of change identifies what it says. */
+const SETTLED_MS = 60_000;
+/** The start of the validator of a change still waiting on this device (`TasksOffline`). */
+const OFFLINE_ETAG = '"tasks-offline-';
 /**
  * Whether the tracker was only claimed since `mine` was read: a client that is setting it up saves
  * it again to take its revision, which moves `dct:modified` and says nothing new.
@@ -636,14 +640,18 @@ export class TaskStore {
     {
       strict = false,
       skipInvalid = false,
+      reuse = false,
       onInvalid,
     }: {
       strict?: boolean;
+      /** Take tasks whose time of change in the listing is as it was from what is already read. */
+      reuse?: boolean;
       skipInvalid?: boolean;
       /** Parsed documents rejected by task validation, for narrowly scoped membership cleanup. */
       onInvalid?: (resource: Resource) => Promise<void>;
     } = {},
   ): Promise<StoredTask[]> {
+    if (reuse) return this.listKnownTasks(stateStore);
     const tasks: StoredTask[] = [];
     const members = (await this.io.list(stateStore, { strict })).filter((url) =>
       isTaskMember(url, stateStore),
@@ -674,6 +682,53 @@ export class TaskStore {
       if (task.isTask) tasks.push({ ...resource, task });
     }
     return tasks;
+  }
+  /** Tasks as last read, with the time of change their folder gave then. */
+  private readonly known = new Map<string, { item: StoredTask; modified: number }>();
+  /**
+   * A task is read again only when its folder gives it another time of change than when it was
+   * last read. Servers give that time in whole seconds, so one within the last minute says
+   * nothing yet: the task may change again in the same second.
+   */
+  private async listKnownTasks(stateStore: string): Promise<StoredTask[]> {
+    const members = (await this.io.members(stateStore)).filter(({ url }) =>
+      isTaskMember(url, stateStore),
+    );
+    const listed = new Set(members.map(({ url }) => url));
+    for (const url of this.known.keys())
+      if (url.startsWith(stateStore) && !listed.has(url)) this.known.delete(url);
+    const settled = this.now().getTime() - SETTLED_MS;
+    const read = async ({ url, modified }: (typeof members)[number]) => {
+      const dated = modified !== undefined && modified < settled;
+      const known = this.known.get(url);
+      if (dated && known?.modified === modified) return known.item;
+      const saved = dated
+        ? await this.savedMember(url, modified).catch(() => undefined)
+        : undefined;
+      const resource = saved ?? (await this.readListedResource(url));
+      if (!resource) return undefined;
+      const task = new TaskItem(`${resource.url}#it`, resource.dataset, DataFactory);
+      if (!task.isTask) return undefined;
+      const item = { ...resource, task };
+      // A change that has yet to reach the pod is not what the folder's time describes.
+      if (!dated || resource.etag?.startsWith(OFFLINE_ETAG)) this.known.delete(url);
+      else if (saved || this.keepMember(url, modified)) this.known.set(url, { item, modified });
+      return item;
+    };
+    const tasks: StoredTask[] = [];
+    for (const result of await readEach(members, read)) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value) tasks.push(result.value);
+    }
+    return tasks;
+  }
+  /** This device's own copy of a task that has not changed since `modified`, if it keeps any. */
+  protected async savedMember(_url: string, _modified: number): Promise<Resource | undefined> {
+    return undefined;
+  }
+  /** Whether the task just read is what its folder describes: false for an old copy of it. */
+  protected keepMember(_url: string, _modified: number): boolean {
+    return true;
   }
   /** Remove only the revoked member's assignee triple, even if other task fields are invalid. */
   async unassignInvalidTask(resource: Resource, webId: string): Promise<boolean> {
@@ -724,6 +779,7 @@ export class TaskStore {
     const data = taskDetails(item.url, dataset);
     if (!data) throw new TypeError("Expected a wf:Task.");
     validateTask(data);
+    this.known.delete(item.url);
     const resource = await this.io.write(item.url, dataset, { etag: item.etag });
     return { ...resource, task };
   }

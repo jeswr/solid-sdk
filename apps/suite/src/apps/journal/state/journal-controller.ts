@@ -36,7 +36,27 @@ export interface JournalSnapshot {
   skipped: number;
   needsPrivacy: boolean;
   privacyMessage: string | null;
+  /** An import under way, or one that ended with entries left out, until it is dismissed. */
+  importing: { done: number; failed: number; total: number; running: boolean } | null;
 }
+
+/** An entry from another app's file. Its photos are only taken out of the file when it is saved. */
+export interface ImportedEntry {
+  data: EntryData;
+  photos: () => Blob[];
+}
+/** Requests go out for this many imported entries at once. */
+const IMPORT_AT_ONCE = 5;
+/** While much is arriving, show it this often: enough to see progress, and little to render. */
+const SHOW_EVERY_MS = 500;
+/** A screenful: what a journal opens on is shown as soon as this many entries are here. */
+const FIRST_SCREEN = 20;
+const stopsImport = (error: unknown) =>
+  error instanceof JournalPrivacyError ||
+  (typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    ["forbidden", "unauthenticated", "rate-limited", "network"].includes(String(error.code)));
 
 /** Keep observed validators; resolve missing ones only after this tab's pending write. */
 export class JournalController {
@@ -49,6 +69,8 @@ export class JournalController {
   private queue = Promise.resolve();
   private generation = 0;
   private readGeneration = 0;
+  private arrived = 0;
+  private disposed = false;
   private snapshot: JournalSnapshot = {
     entries: [],
     loading: true,
@@ -59,6 +81,7 @@ export class JournalController {
     skipped: 0,
     needsPrivacy: false,
     privacyMessage: null,
+    importing: null,
   };
   constructor(
     private store: JournalStore,
@@ -90,11 +113,26 @@ export class JournalController {
   async load(list: JournalStore["list"] = (options) => this.store.list(options)) {
     const generation = ++this.readGeneration;
     const writes = this.generation;
+    const overtaken = () =>
+      generation !== this.readGeneration || writes !== this.generation || this.edits.length > 0;
+    let shown = 0;
+    let wait = SHOW_EVERY_MS;
     try {
       let skipped = 0;
-      const entries = await list({ onPrivacySkip: () => skipped++ });
-      if (generation !== this.readGeneration || writes !== this.generation || this.edits.length)
-        return;
+      const entries = await list({
+        onPrivacySkip: () => skipped++,
+        onProgress: (soFar) => {
+          // Only while opening: later on, everything is already on screen.
+          if (!this.snapshot.loading || overtaken()) return;
+          if (shown ? Date.now() - shown < wait : ++this.arrived < FIRST_SCREEN) return;
+          // Less and less often: what is still to come is older, and lower down.
+          if (shown) wait *= 1.5;
+          shown = Date.now();
+          this.baseline = new Map(soFar().map((entry) => [entry.url, entry]));
+          this.publish();
+        },
+      });
+      if (overtaken()) return;
       this.baseline = new Map(entries.map((entry) => [entry.url, entry]));
       this.publish({
         loading: false,
@@ -120,6 +158,50 @@ export class JournalController {
         privacyMessage: error instanceof JournalPrivacyError ? error.message : null,
       });
     }
+  }
+  /** Catch up with the pod without reading every entry again. */
+  reload(): Promise<void> {
+    return this.load((options) => this.store.list({ ...options, onlyChanged: true }));
+  }
+  /** Adds entries from another app's file, a few at a time. Leaving Journal stops it. */
+  async importEntries(items: readonly ImportedEntry[]): Promise<void> {
+    if (this.snapshot.importing?.running) return;
+    const total = items.length;
+    let done = 0;
+    let failed = 0;
+    let stopped = false;
+    let shown = Date.now();
+    const show = (running: boolean) => {
+      shown = Date.now();
+      this.publish({ importing: { done, failed, total, running } });
+    };
+    show(true);
+    const queue = items.values();
+    const work = async () => {
+      for (const { data, photos } of queue) {
+        if (stopped || this.disposed) return;
+        try {
+          const images = [];
+          for (const photo of photos()) images.push(await this.store.attach(photo));
+          const result = await this.store.save({ ...data, images });
+          this.generation++;
+          this.baseline.set(result.url, result);
+          done++;
+        } catch (error) {
+          failed++;
+          stopped ||= stopsImport(error);
+        }
+        if (Date.now() - shown >= SHOW_EVERY_MS) show(true);
+      }
+    };
+    await Promise.all(Array.from({ length: IMPORT_AT_ONCE }, work));
+    failed = total - done;
+    show(false);
+    if (!failed) this.publish({ importing: null });
+    if (!this.edits.length) await this.reload();
+  }
+  dismissImport(): void {
+    this.publish({ importing: null });
   }
   save(
     data: EntryData,
@@ -160,6 +242,7 @@ export class JournalController {
   }
   /** Leaving Journal carries out the deletions whose undo window is still open. */
   dispose(): void {
+    this.disposed = true;
     this.undoWindow.flush();
   }
   private enqueue(edit: Edit) {
@@ -266,7 +349,7 @@ export class JournalController {
       } finally {
         this.edits = this.edits.filter((item) => item.id !== edit.id);
         this.publish();
-        if (!this.edits.length) await this.load();
+        if (!this.edits.length) await this.reload();
       }
     });
   }
