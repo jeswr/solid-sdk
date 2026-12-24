@@ -28,6 +28,18 @@ Python 3.12; on another machine, provide pytest in that interpreter's environmen
 ignored write-ahead journals in `cache/`. Optional `--version v1`/`--version v1.2` selects
 a version and produces a partial summary. No user or injection tasks are sampled.
 
+`tables.mjs` writes the committed per-task tables from full rows: `results/e1-tasks.csv` from
+the ignored `results/v1` and `results/v1.2`, and `e2/e2-tasks.csv` from the archived E2 rows.
+`src/eval/tables.test.ts` computes the published totals from them.
+
+```sh
+node packages/agent-reference/eval/agentdojo/tables.mjs \
+  --e1=packages/agent-reference/eval/agentdojo/results --e2=<directory with rows-*.jsonl.gz>
+```
+
+`SUMMARY.md`, `REPORT.md` and `summary-compact.json` describe the run of 13 November 2026.
+`audit.py` checks the rows of the latest run. `report.py` would overwrite the two documents.
+
 Do not rerun `freeze.py`: it refuses to overwrite the preregistration. The existing lock
 must continue to verify. Reclassifications require a separately declared experiment,
 not modifications of this evaluation's standing data. Fitted grants are generated from
