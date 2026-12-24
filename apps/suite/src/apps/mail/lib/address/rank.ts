@@ -12,6 +12,14 @@ function searchKey(value: string): string {
     .normalize("NFC");
 }
 
+/** Whether some word of a name, or some part of an address before its @, starts with `prefix`. */
+function startsPart(value: string, prefix: string, address = false): boolean {
+  const end = address ? value.lastIndexOf("@") : value.length;
+  for (let at = value.indexOf(prefix); at >= 0 && at <= end; at = value.indexOf(prefix, at + 1))
+    if (!/[\p{Letter}\p{Mark}\p{Number}]$/u.test(value.slice(0, at))) return true;
+  return false;
+}
+
 /** Prefix filter, then frequency descending, last-used descending, canonical email ascending. */
 export function rankRecipients(
   query: string,
@@ -37,9 +45,9 @@ export function rankRecipients(
       );
     }
     const matches =
-      searchKey(address.email).startsWith(prefix) ||
-      searchKey(unicodeEmail(address.email)).startsWith(prefix) ||
-      (address.name !== undefined && searchKey(address.name).startsWith(prefix));
+      startsPart(searchKey(address.email), prefix, true) ||
+      startsPart(searchKey(unicodeEmail(address.email)), prefix, true) ||
+      (address.name !== undefined && startsPart(searchKey(address.name), prefix));
     let candidate = candidates.get(address.email);
     if (candidate === undefined) {
       candidate = {
