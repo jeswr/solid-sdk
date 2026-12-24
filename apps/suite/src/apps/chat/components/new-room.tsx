@@ -383,7 +383,7 @@ function NewConversation({
               {!group && (
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="link"
                   size="sm"
                   className="chat-as-room"
                   onClick={() => setAsRoom(!asRoom)}

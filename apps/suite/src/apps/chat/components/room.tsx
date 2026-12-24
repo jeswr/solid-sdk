@@ -288,7 +288,6 @@ export function RoomView({
   const readSaved = useRef(0);
   const saveRead = useRef<() => void>(undefined);
   const [renderedAt, setRenderedAt] = useState(0);
-  const [messageNotice, setMessageNotice] = useState("");
   const historyRequest = useRef(false);
   // A linked message or thread that isn't loaded yet is looked for in older pages.
   const seek = messageId ?? thread ?? undefined;
@@ -345,13 +344,9 @@ export function RoomView({
   useEffect(() => {
     if (jump.current.seek !== seek) {
       jump.current = { seek, pages: 0, cursor: "" };
-      setMessageNotice("");
     }
     if (!seek || !messages.data || messages.status !== "ready") return;
-    if (messages.data.messages.some((message) => message.id === seek)) {
-      setMessageNotice("");
-      return;
-    }
+    if (messages.data.messages.some((message) => message.id === seek)) return;
     const cursor = messages.data.next?.toISOString();
     if (!cursor || jump.current.pages >= 4) {
       setExhausted(seek);
@@ -364,6 +359,16 @@ export function RoomView({
     historyRequest.current = true;
     messages.loadOlder();
   }, [seek, messages.data, messages.status, messages.loadOlder]);
+  // Closing a thread leaves the reader on the message it belongs to.
+  const leftThread = useRef<string>(undefined);
+  useEffect(() => {
+    const root = leftThread.current;
+    if (thread !== undefined || root === undefined) return;
+    leftThread.current = undefined;
+    // After the shell has moved the focus to the page that has just opened.
+    const frame = requestAnimationFrame(() => messageElement(root)?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [thread]);
   // A link to a reply opens the thread it belongs to, which shows the reply in context.
   const linkedReply =
     messageId !== undefined &&
@@ -488,8 +493,13 @@ export function RoomView({
   }, [actions, url, isJoined, messages.data, room.data, renderedAt, offline]);
   useEffect(() => () => saveRead.current?.(), []);
   const notice = (
-    <p key="message-notice" className="chat-message-notice" role="status" aria-atomic="true">
-      {messageNotice || <span className="sr-only">{said}</span>}
+    <p
+      key="message-notice"
+      className="chat-message-notice sr-only"
+      role="status"
+      aria-atomic="true"
+    >
+      {said}
     </p>
   );
   // Every state shares this wrapper, so the notice above stays one element for a screen reader,
@@ -904,7 +914,10 @@ export function RoomView({
         onTask={setTask}
         retry={send.retry}
         discard={send.discard}
-        onClose={() => router.push(roomHref(url))}
+        onClose={() => {
+          leftThread.current = threadRoot;
+          router.push(roomHref(url));
+        }}
       />
     ),
   );

@@ -436,8 +436,12 @@ it("bounds missing-message history loads to four older pages and announces an un
     ),
   );
   expect(view.host.querySelector(".chat-message-notice")).toBe(notice);
+  // Apart from the week of the message itself, which is read once the way back was given up.
+  const around = Date.parse("2026-02-01");
   const earliest = Math.min(
-    ...loads.mock.calls.map(([, options]) => options?.before?.getTime() ?? Date.now()),
+    ...loads.mock.calls
+      .map(([, options]) => options?.before?.getTime() ?? Date.now())
+      .filter((before) => before > around),
   );
   expect(earliest).toBeGreaterThanOrEqual(Date.now() - 28 * 86400000 - 1000);
   expect(earliest).toBeLessThan(Date.now() - 27 * 86400000);

@@ -190,25 +190,31 @@ export function MessageArticle({
             </div>
           )}
           {message.forwarded && !message.deleted && <ForwardedMark />}
-          {message.deleted ? (
-            <p className="chat-deleted">Message deleted</p>
-          ) : (
-            <MessageText text={message.content} room={url} about={`${name}, ${time}`} />
-          )}
-          <div className="chat-message-meta">
-            {settled && <StarMark id={message.id} />}
-            {message.edited && <span className="chat-edited">edited</span>}
-            <time className="chat-timestamp" dateTime={message.published} title={message.published}>
-              {time}
-            </time>
-            {message.status === "sending" ? (
-              <span className="chat-delivery">
-                <Clock size={12} aria-hidden="true" />
-                <span className="sr-only">Sending…</span>
-              </span>
+          <div className="chat-bubble-line">
+            {message.deleted ? (
+              <p className="chat-deleted">Message deleted</p>
             ) : (
-              own && settled && <MessageTicks seen={seen?.get(message.id)} />
+              <MessageText text={message.content} room={url} about={`${name}, ${time}`} />
             )}
+            <div className="chat-message-meta">
+              {settled && <StarMark id={message.id} />}
+              {message.edited && <span className="chat-edited">edited</span>}
+              <time
+                className="chat-timestamp"
+                dateTime={message.published}
+                title={message.published}
+              >
+                {time}
+              </time>
+              {message.status === "sending" ? (
+                <span className="chat-delivery">
+                  <Clock size={12} aria-hidden="true" />
+                  <span className="sr-only">Sending…</span>
+                </span>
+              ) : (
+                own && settled && <MessageTicks seen={seen?.get(message.id)} />
+              )}
+            </div>
           </div>
         </div>
         {message.task && !message.deleted && (
@@ -302,6 +308,7 @@ export function MessageArticle({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
+              collisionPadding={8}
               className="chat-message-actions"
               data-touch={menu === "touch" ? "" : undefined}
               onCloseAutoFocus={(event) => {

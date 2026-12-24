@@ -14,7 +14,16 @@ import {
   SheetTitle,
 } from "@jeswr/suite-ui";
 import { Plus, SmilePlus } from "lucide-react";
-import { Component, lazy, type ReactNode, type RefObject, Suspense, useRef, useState } from "react";
+import {
+  Component,
+  type KeyboardEvent,
+  lazy,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  useRef,
+  useState,
+} from "react";
 import { PHONE, useMedia } from "@/apps/drive/state/media";
 
 /** The quick reactions on a message. */
@@ -37,6 +46,18 @@ export function EmojiChoices({
     </DropdownMenuItem>
   ));
 }
+/** A menu only knows up and down; these sit in a row, so left and right move along it too. */
+function alongRow(event: KeyboardEvent<HTMLElement>) {
+  const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  if (!step) return;
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const next = items[items.indexOf(document.activeElement as HTMLElement) + step];
+  // Past either end the key keeps its use in the menu: left closes a submenu.
+  if (!next) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
+}
 /** The quick reactions and "More emoji", for the inside of a `chat-reaction-picker` menu. */
 export function ReactionBar({
   onPick,
@@ -47,12 +68,12 @@ export function ReactionBar({
   onMore: () => void;
 }) {
   return (
-    <>
+    <div className="chat-reaction-bar" role="none" onKeyDown={alongRow}>
       <EmojiChoices emoji={REACTION_EMOJI} verb="React with" onPick={onPick} />
       <DropdownMenuItem aria-label="More emoji" className="chat-reaction-plus" onSelect={onMore}>
         <Plus size={18} aria-hidden="true" />
       </DropdownMenuItem>
-    </>
+    </div>
   );
 }
 

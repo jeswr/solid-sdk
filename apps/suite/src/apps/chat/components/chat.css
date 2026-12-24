@@ -106,13 +106,6 @@
   align-items: center;
   gap: var(--space-2);
 }
-.chat-message-notice {
-  padding: var(--space-3) var(--space-6);
-}
-.chat-message-notice:empty {
-  margin: 0;
-  padding: 0;
-}
 .chat-sidebar h2 {
   font-size: var(--text-xs);
   line-height: var(--lh-xs);
@@ -793,8 +786,13 @@
 .chat-dialog [data-slot="dialog-footer"] {
   margin-top: var(--space-4);
 }
-.chat-as-room {
+.chat-dialog .chat-as-room {
   align-self: flex-start;
+  height: auto;
+  min-height: 32px;
+  padding-inline: 0;
+  text-align: start;
+  white-space: normal;
 }
 .chat-invite p {
   font-size: var(--text-sm);
@@ -848,6 +846,7 @@
   border-bottom: 1px solid var(--border);
 }
 .chat-thread-header h2 {
+  margin: 0;
   font-size: var(--text-base);
   font-weight: var(--weight-lg);
 }

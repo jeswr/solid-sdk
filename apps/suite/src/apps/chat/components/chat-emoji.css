@@ -221,3 +221,6 @@
     grid-template-columns: repeat(5, 1fr);
   }
 }
+.chat-reaction-bar {
+  display: contents;
+}
