@@ -54,9 +54,8 @@ export const MAX_GROUPS = 1000;
 export const MAX_ACROSS = 50;
 
 const blank = (value: unknown) => value === undefined || value === null || value === "";
-/** Excel, and formulas here, take "north" and "North" for the same. */
-const key = (value: unknown) =>
-  typeof value === "string" ? `s${value.toLowerCase()}` : `n${Number(value)}`;
+/** Excel, and formulas here, take "north" and "North" for the same, and nobody sees "7" from 7. */
+const key = (value: unknown) => String(value).toLowerCase();
 
 type Label = { v: string | number | boolean; pattern?: string | undefined };
 function groups(rows: SummarySource["rows"], column: number): Label[] {
@@ -74,10 +73,15 @@ function groups(rows: SummarySource["rows"], column: number): Label[] {
 }
 
 /**
- * Whether SUMIF would read a label as a pattern or a comparison instead of as itself.
- * The engine's own = reads patterns too, so those labels are compared with EXACT.
+ * Whether SUMIF would read a label as a pattern, a comparison, a number, a date or a yes or no
+ * instead of as itself: to it "01", "1" and 1 are the same. The engine's own = reads patterns too,
+ * so columns with such a label are compared with EXACT.
  */
-const special = ({ v }: Label) => typeof v === "string" && /[*?~]|^[<>=]/.test(v);
+const special = ({ v }: Label) =>
+  typeof v === "string" &&
+  /[*?~]|^[<>=]|^\W*\d|^\W*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\W*\d|^\s*(true|false)\s*$/i.test(
+    v,
+  );
 
 /** The columns a summary of this table most likely wants. */
 export function suggestSummary({ rows, headings }: SummarySource): SummaryChoice {
@@ -121,10 +125,13 @@ export function summarySheet(source: SummarySource, choice: SummaryChoice): Summ
     const from = source.startRow + 1;
     return `'${source.sheet.replace(/'/g, "''")}'!$${letter}$${from}:$${letter}$${from + rows.length - 1}`;
   };
+  const exact = new Set<number | undefined>();
+  if (down.some(special)) exact.add(by);
+  if (along.some(special)) exact.add(across);
   /** One total, of the rows with these labels; without a label, of those with anything there. */
-  const total = (conditions: { column: number; at?: string; label?: Label }[]) => {
+  const total = (conditions: { column: number; at?: string }[]) => {
     const values = range(value);
-    if (conditions.some(({ label }) => label && special(label))) {
+    if (conditions.some(({ column, at }) => at && exact.has(column))) {
       const test = conditions
         .map(({ column, at }) =>
           at ? `--EXACT(LOWER(${range(column)}),LOWER(${at}))` : `--(${range(column)}<>"")`,
@@ -150,9 +157,12 @@ export function summarySheet(source: SummarySource, choice: SummaryChoice): Summ
       : (rows.map((row) => row[value]).find((cell) => typeof cell?.v === "number")?.pattern ??
         (kind === "average" ? "#,##0.00" : undefined));
   const text = (v: string, end = false): NewCell => ({ v, s: { bl: 1, ...(end && { ht: 3 }) } });
-  const named = ({ v, pattern }: Label, end = false): NewCell => ({
-    v,
-    s: { bl: 1, ...(end && { ht: 3 }), ...(pattern && { n: { pattern } }) },
+  // Without its type the engine would turn the text "01" into the number 1.
+  const typed = ({ v }: Label): NewCell =>
+    typeof v === "number" ? { v } : typeof v === "string" ? { v, t: 1 } : { v: Number(v), t: 3 };
+  const named = (label: Label, end = false): NewCell => ({
+    ...typed(label),
+    s: { bl: 1, ...(end && { ht: 3 }), ...(label.pattern && { n: { pattern: label.pattern } }) },
   });
   const result = (f: string, bold = false): NewCell => ({
     f,
@@ -172,12 +182,12 @@ export function summarySheet(source: SummarySource, choice: SummaryChoice): Summ
   const cells: SummarySheet["cells"] = { 0: head };
   down.forEach((label, index) => {
     const row = index + 1;
-    const own = { column: by, at: `$A${row + 1}`, label };
+    const own = { column: by, at: `$A${row + 1}` };
     const line: Record<number, NewCell> = {
-      0: { v: label.v, s: label.pattern ? { n: { pattern: label.pattern } } : {} },
+      0: { ...typed(label), s: label.pattern ? { n: { pattern: label.pattern } } : {} },
     };
-    along.forEach((other, i) => {
-      const top = { column: across as number, at: `${letter(i + 1)}$1`, label: other };
+    along.forEach((_, i) => {
+      const top = { column: across as number, at: `${letter(i + 1)}$1` };
       line[i + 1] = result(total([own, top]));
     });
     line[last] = result(total([own, ...anyAcross]), along.length > 0);
@@ -186,8 +196,9 @@ export function summarySheet(source: SummarySource, choice: SummaryChoice): Summ
   const end = down.length + 1;
   const foot: Record<number, NewCell> = { 0: text("Total") };
   for (let index = 1; index <= last; index++) {
-    const label = along[index - 1];
-    const top = label ? [{ column: across as number, at: `${letter(index)}$1`, label }] : anyAcross;
+    const top = along[index - 1]
+      ? [{ column: across as number, at: `${letter(index)}$1` }]
+      : anyAcross;
     foot[index] = result(
       // An average of averages is not the average.
       kind === "average"

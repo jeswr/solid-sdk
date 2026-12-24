@@ -188,6 +188,14 @@ describe("everyday typing", () => {
       headless.formula.IDescriptionService,
     );
     expect(search.getSearchListByNameFirstLetter("su")[0]?.name).toBe("SUM");
+    engine.dispose();
+    const names = { n: { id: "n", name: "Rate", formulaOrRefString: "=0.2" } };
+    engine = await open(
+      book({}, { resources: [{ name: "SHEET_DEFINED_NAME_PLUGIN", data: JSON.stringify(names) }] }),
+    );
+    const named = get<typeof search>(headless.formula.IDescriptionService);
+    expect(named.getSearchListByNameFirstLetter("rate")).toEqual([]);
+    expect(named.getSearchListByNameFirstLetter("rat")[0]?.name).toBe("RATE");
   });
 
   it("colours, sizes and frames the selected cells", async () => {
@@ -398,5 +406,57 @@ describe("a summary of a table", () => {
       ["Item,A,B,Total", "Tea,0,1,1", "Tea*,1,1,2", "Total,1,2,3"],
       ["Item,A,B,Total", "Tea,,2,2", "Tea*,1,5,3", "Total,1,3.5,2.6666666666666665"],
     ]);
+  });
+
+  // SUMIF takes "01", "1" and 1 for the same, so these rows were counted twice.
+  it("keeps codes that are text apart, and puts a 7 with a 7 that is text", async () => {
+    const code = (v: string) => ({ v, t: 1 });
+    const codes = [code("01"), code("1"), code("10%"), code("0.1"), code("x"), { v: 7, t: 2 }];
+    codes.push(code("7"), code("1 Jan"), code("Jan 1"), code("true"), { v: 1, t: 3 });
+    codes.push({ v: 0.1 + 0.2, t: 2 });
+    const rows = codes.map((cell, i) => [i + 1, { 0: cell, 1: { v: 2 ** i, t: 2 } }]);
+    engine = await open(
+      book({ 0: { 0: { v: "Code" }, 1: { v: "Cost" } }, ...Object.fromEntries(rows) }),
+    );
+    select(engine, "A2");
+    const table = engine.table?.();
+    if (!table) throw new Error("no table");
+    const made: string[][] = [];
+    for (const kind of ["sum", "count", "average"] as const) {
+      engine.addSheet?.(kind, summarySheet(table, { by: 0, kind, value: 1 }).cells);
+      await settle();
+      made.push(lines(engine));
+    }
+    expect(made[0]).toEqual([
+      "Code,Sum of Cost",
+      "0.1,8",
+      "0.30000000000000004,2048",
+      "01,1",
+      "1,2",
+      "1 Jan,128",
+      "7,96",
+      "10%,4",
+      "Jan 1,256",
+      "true,1536",
+      "x,16",
+      "Total,4095",
+    ]);
+    const counts = made[1]?.map((line) => line.split(",")[1]).slice(1);
+    expect(counts).toEqual(["1", "1", "1", "1", "1", "2", "1", "1", "2", "1", "12"]);
+    expect(made[2]?.slice(6, 7)).toEqual(["7,48"]);
+  });
+
+  // TRUE was looked for as the number 1, so its rows were in no total.
+  it("counts the rows with TRUE and FALSE", async () => {
+    const paid = [1, 0, 1].map((v, i) => [i + 1, { 0: { v, t: 3 }, 1: { v: i + 1, t: 2 } }]);
+    engine = await open(
+      book({ 0: { 0: { v: "Paid" }, 1: { v: "Cost" } }, ...Object.fromEntries(paid) }),
+    );
+    select(engine, "A2");
+    const table = engine.table?.();
+    if (!table) throw new Error("no table");
+    engine.addSheet?.("paid", summarySheet(table, { by: 0, kind: "sum", value: 1 }).cells);
+    await settle();
+    expect(lines(engine)).toEqual(["Paid,Sum of Cost", "false,2", "true,4", "Total,6"]);
   });
 });

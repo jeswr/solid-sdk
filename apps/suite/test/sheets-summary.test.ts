@@ -83,6 +83,19 @@ describe("a summary", () => {
     expect(plain.cells[1]?.[1]?.s).toEqual({ n: { pattern: "#,##0.00" } });
   });
 
+  // To SUMIF the codes "01" and "1" are one, and "Q1" is only itself.
+  it("compares labels exactly in a column where one reads as something else", () => {
+    const formula = (...labels: string[]) => {
+      const rows = labels.map((label) => [label, "x", 1]);
+      const choice = { by: 0, across: 1, kind: "count", value: 2 } as const;
+      return summarySheet(table(["A", "B", "C"], rows), choice).cells[1];
+    };
+    expect(formula("a", "Q1", "May", "octopus", "true north")?.[1]?.f).toContain("=COUNTIFS(");
+    for (const label of ["01", "10%", "£5", "-3", "1/2/2026", "Jan 5", "TRUE", "a*", ">b"])
+      expect(formula("a", label)?.[1]?.f).toContain("EXACT(");
+    expect(formula("01")?.[0]).toMatchObject({ v: "01", t: 1 });
+  });
+
   it("says why it can't be made", () => {
     const many = (count: number) => Array.from({ length: count }, (_, i) => [`v${i}`, i]);
     const sum = { by: 0, kind: "sum", value: 1 } as const;
