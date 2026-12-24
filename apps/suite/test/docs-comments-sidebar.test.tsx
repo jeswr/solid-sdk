@@ -125,6 +125,11 @@ beforeEach(() => {
     ],
   };
 });
+const { watch, stopWatch } = vi.hoisted(() => ({ watch: vi.fn(), stopWatch: vi.fn() }));
+vi.mock("../src/lib/session/watch-live", () => ({ watchLive: watch }));
+beforeEach(() => {
+  watch.mockReset().mockReturnValue(stopWatch);
+});
 afterEach(() => {
   cleanup();
   editor.destroy();
@@ -348,6 +353,19 @@ it("prevents new comments and quote updates on a legacy read-only document", asy
   expect(refresh).not.toHaveBeenCalled();
 });
 
+// The other person's comment appeared only once the list was opened or the page got the focus.
+it("shows others' comments as they are posted, with the list closed", async () => {
+  const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([]);
+  const view = render(<Harness />);
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  const [, folder, posted] = watch.mock.calls.at(-1) as [unknown, string, () => void];
+  expect(folder).toMatch(/\/comments\/$/);
+  list.mockResolvedValue([thread]);
+  posted();
+  await waitFor(() => expect(button("Comments, 1 open")).toBeTruthy());
+  view.unmount();
+  expect(stopWatch).toHaveBeenCalled();
+});
 it("refreshes on open, focus and visible polling, retains rows on failures, and ignores late results", async () => {
   const list = vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);
   const interval = vi.spyOn(window, "setInterval");

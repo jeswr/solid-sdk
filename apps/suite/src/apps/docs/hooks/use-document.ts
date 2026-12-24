@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
@@ -103,6 +104,28 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       },
     );
   }, [session, resource, router, recovery, draft, caps]);
+  // Other people's changes, as they are saved, where the document can't be edited live. A reader
+  // follows the document itself, which is written a moment after its writer pauses.
+  const stored = runtime?.session === session ? runtime.stored?.url : undefined;
+  const readOnly = !!runtime?.readOnly;
+  const log = runtime?.collaboration?.store.container;
+  const topic = readOnly ? stored : log;
+  useEffect(() => {
+    if (!topic || !runtime || session.mode === "demo") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = watchLive(session, topic, () => {
+      // One save tells of itself more than once: the folder, and what was added to it.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        if (runtime.online && (readOnly || runtime.collaboration?.shouldPoll))
+          void runtime.reconnect();
+      }, 50);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [topic, readOnly, runtime, session]);
   useEffect(() => {
     const flush = () => {
       void current.current?.flush();

@@ -27,6 +27,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatAge } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
+import { watchLive } from "@/lib/session/watch-live";
 import {
   type Answer,
   answerTexts,
@@ -98,17 +99,19 @@ function useAnswers(entry: FormEntry, page: number) {
     } catch {
       // A form that can't be opened gets no answers to watch for.
     }
-    const stop = session.subscribe((url) => {
-      if (!folder || !url.startsWith(folder)) return;
-      clearTimeout(soon);
-      soon = setTimeout(look, 500);
-    });
+    const stop =
+      folder === undefined
+        ? undefined
+        : watchLive(session, folder, () => {
+            clearTimeout(soon);
+            soon = setTimeout(look, 500);
+          });
     return () => {
       reads.current++;
       clearInterval(timer);
       clearTimeout(soon);
       document.removeEventListener("visibilitychange", look);
-      stop();
+      stop?.();
     };
   }, [refresh, session, shape]);
   return { received, status, refresh, since };

@@ -81,6 +81,11 @@ A page fails its test on an uncaught error, or when its owner's own pod answers 
 `SUITE_E2E_CHROMIUM` names another Chromium. Run them with `--trace off`: a trace would hold the
 throwaway accounts' sign-in.
 
+`documents-together.spec.ts` puts two people in one document, spreadsheet, presentation and form at the same
+time, takes one of them offline or closes their tab, and takes their access away. The suite can't
+subscribe to this server's notifications (it answers 401), so an open item is looked at every 3
+seconds.
+
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
 identity providers, and type indexes made by another app.

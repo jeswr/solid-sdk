@@ -13,7 +13,7 @@ import {
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
-import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
+import { prosemirrorJSONToYDoc, updateYFragment, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
@@ -1129,6 +1129,24 @@ export class DocumentPersistence {
     this.accessConflict = undefined;
     this.state = "saved";
   }
+  /** A reader sees what the writers saved, without losing the place or the selection. */
+  private async refreshReader() {
+    if (this.accessConflict || this.trashed) return;
+    const remote = await this.activeDocument();
+    if (!remote.readOnly || this.stopped || remote.etag === this.stored?.etag) return;
+    this.stored = remote;
+    this.title = remote.data.title;
+    this.body = remote.data.body;
+    const extensions = baseExtensions(this.session.fetch);
+    const next = getSchema(extensions).nodeFromJSON(parseDocumentHtml(this.body, extensions));
+    this.doc.transact(() =>
+      updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
+        mapping: new Map(),
+        isOMark: new Map(),
+      }),
+    );
+    this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
+  }
   async resolveAccessConflict(saveCopy: boolean) {
     const remote = this.accessConflict;
     if (!remote) return;
@@ -1860,6 +1878,8 @@ export class DocumentPersistence {
     }
     this.online = true;
     if (this.readOnly) {
+      // Without an answer the reader keeps what is on the screen, and it is asked for again.
+      await this.refreshReader().catch(() => {});
       this.notify();
       return;
     }

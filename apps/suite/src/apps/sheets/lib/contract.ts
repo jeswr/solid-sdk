@@ -260,7 +260,7 @@ export interface WorkbookService {
 }
 
 export interface WorkbookServiceOptions {
-  readonly subscribe?: (listener: (url: string) => void) => () => void;
+  readonly subscribe?: (listener: (url: string) => void, log: string) => () => void;
   readonly fetch: typeof globalThis.fetch;
   /** Pristine, credential-free transport for public shared workbooks. Defaults to global fetch. */
   readonly publicFetch?: typeof globalThis.fetch;
