@@ -720,7 +720,8 @@ it("sends the last edit to someone else's board before letting go of their pod",
   expect(shapes()).toBe(2);
   unmount();
   await vi.waitFor(() => expect(order).toContain("let go"));
-  expect(order).toEqual(["saved", "let go", "let go"]);
+  // The board, its canvas and the folder of comments.
+  expect(order).toEqual(["saved", "let go", "let go", "let go"]);
 });
 
 it("can only be looked at when its owner lets anyone read it, and is never saved", async () => {

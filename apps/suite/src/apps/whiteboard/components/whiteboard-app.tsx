@@ -62,6 +62,7 @@ import {
 } from "../lib/drafts";
 import { lookOften } from "../lib/look";
 import { mergeScenes } from "../lib/merge";
+import { BoardRemarks, remarksOf } from "../lib/remarks";
 import {
   type Board,
   type BoardAccess,
@@ -826,6 +827,12 @@ function Boards({ session }: { session: PodSession }) {
         }),
     };
   }, [repository, keepsVersions, session.webId]);
+  /** The board's address, when people it is shared with can leave comments beside it. */
+  const talkedAbout = repository && board && canShare(board) ? board.descriptor : null;
+  const remarks = useMemo(
+    () => (talkedAbout ? new BoardRemarks(remarksOf(talkedAbout), session.fetch) : undefined),
+    [talkedAbout, session.fetch],
+  );
   /** A link to a board in someone else's pod. */
   const shared = useMemo(
     () => (selected ? sharedBoardFiles(selected, session.storageUrl) : null),
@@ -948,6 +955,7 @@ function Boards({ session }: { session: PodSession }) {
         onDeleted={() => void showConflict(board, "deleted")}
         hasDraft={dirty.current.has(board.id)}
         versions={versions}
+        remarks={remarks}
       />
     );
   else if (missing || (selected !== null && boot === "loading"))

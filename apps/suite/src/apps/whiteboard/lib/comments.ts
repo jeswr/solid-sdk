@@ -80,12 +80,16 @@ export function withThreads(scene: Scene, threads: readonly BoardThread[]): Scen
   const { [COMMENTS_KEY]: _, ...rest } = scene;
   return (threads.length ? { ...rest, [COMMENTS_KEY]: threads } : rest) as Scene;
 }
-const TALK = [COMMENTS_KEY, ROUNDS_KEY];
+/** The names of the comments by viewers that have been taken into the board, the newest last. */
+export const HEARD_KEY = "whiteboardHeard";
+const MOST_HEARD = 500;
+const TALK = [COMMENTS_KEY, ROUNDS_KEY, HEARD_KEY];
 /** A drawing without what was said about it or voted for, for a copy or a file handed on. */
 export function withoutComments(scene: Scene): Scene {
   if (!TALK.some((key) => key in scene)) return scene;
-  const { [COMMENTS_KEY]: _, [ROUNDS_KEY]: _votes, ...rest } = scene;
-  return rest as Scene;
+  return Object.fromEntries(
+    Object.entries(scene).filter(([key]) => !TALK.includes(key)),
+  ) as unknown as Scene;
 }
 /** Undo and redo go through the drawing, and leave the conversation and votes about it alone. */
 export function keepComments(from: Scene, to: Scene): Scene {
@@ -209,3 +213,79 @@ export function mergeThreads(base: Scene, mine: Scene, theirs: Scene): BoardThre
     ),
   })).filter(({ messages }) => messages.length);
 }
+
+/** A comment by someone who may only read the board, before it is part of the board. */
+export interface Remark {
+  /** What its file is called, once the pod has it. */
+  name: string;
+  /** The conversation it belongs to, which it begins when the board doesn't have it. */
+  place: Omit<BoardThread, "messages">;
+  begins: boolean;
+  message: BoardMessage;
+}
+export function readRemark(name: string, text: string): Remark | null {
+  try {
+    const { place, begins, message } = JSON.parse(text);
+    const [thread] = readThread({ ...place, resolved: false, messages: [message] });
+    if (!thread || !isName(name)) return null;
+    const { messages, ...where } = thread;
+    return { name, place: where, begins: begins === true, message: messages[0] as BoardMessage };
+  } catch {
+    return null;
+  }
+}
+/** What was newly said between two versions of a board. */
+export function saidSince(before: Scene, after: Scene): Remark[] {
+  const known = new Map(threadsOf(before).map((thread) => [thread.id, thread]));
+  return threadsOf(after).flatMap(({ messages, ...place }) => {
+    const had = known.get(place.id);
+    return messages
+      .filter(({ id }) => !had?.messages.some((message) => message.id === id))
+      .map((message) => ({ name: message.id, place, begins: !had, message }));
+  });
+}
+export function heardOf(scene: Scene): string[] {
+  const kept = scene[HEARD_KEY];
+  return Array.isArray(kept) ? kept.filter(isName).slice(-MOST_HEARD) : [];
+}
+export function withHeard(scene: Scene, heard: readonly string[]): Scene {
+  const { [HEARD_KEY]: _, ...rest } = scene;
+  return (heard.length ? { ...rest, [HEARD_KEY]: heard.slice(-MOST_HEARD) } : rest) as Scene;
+}
+/**
+ * The board with these comments in it, or the same board when it has them all. Each is taken in
+ * once, so one that is deleted from the board afterwards stays deleted.
+ */
+export function hear(scene: Scene, remarks: readonly Remark[]): Scene {
+  const heard = new Set(heardOf(scene));
+  const threads = new Map(threadsOf(scene).map((thread) => [thread.id, thread]));
+  const fresh = remarks
+    .filter(({ name }) => !heard.has(name))
+    .sort(
+      (a, b) => Number(b.begins) - Number(a.begins) || a.message.at.localeCompare(b.message.at),
+    );
+  const taken: string[] = [];
+  for (const { name, place, begins, message } of fresh) {
+    const thread = threads.get(place.id);
+    if (thread?.messages.some(({ id }) => id === message.id)) taken.push(name);
+    else if (
+      thread ? thread.messages.length < MOST_MESSAGES : begins && threads.size < MOST_THREADS
+    ) {
+      const { messages, ...where } = thread ?? { ...place, messages: [] };
+      threads.set(place.id, {
+        ...where,
+        resolved: false,
+        messages: inOrder([...messages, message], messages[0]?.id),
+      });
+      taken.push(name);
+    } else if (!thread && !begins) {
+      // An answer in a conversation that has been deleted.
+      taken.push(name);
+    }
+  }
+  if (!taken.length) return scene;
+  return withHeard(withThreads(scene, [...threads.values()]), [...heard, ...taken]);
+}
+export const mergeHeard = (mine: Scene, theirs: Scene) => [
+  ...new Set([...heardOf(theirs), ...heardOf(mine)]),
+];

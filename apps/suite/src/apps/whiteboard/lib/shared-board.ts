@@ -5,6 +5,7 @@ import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseSceneTtl } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
 import type { Board } from "./drawing-io";
+import { BoardRemarks, remarksOf } from "./remarks";
 import type { BoardAccess } from "./repository";
 
 const DESCRIPTOR_LIMIT = 256 * 1024;
@@ -42,6 +43,8 @@ export function sharedBoardFiles(id: string, ownRoot: string): readonly [string,
 export interface SharedBoard extends BoardAccess {
   /** Whether the pod says this reader may change the drawing. Known once it has been read. */
   readonly canEdit: boolean;
+  /** Where to leave comments, when the pod lets this reader. Known once it has been read. */
+  readonly remarks: BoardRemarks | undefined;
 }
 const strong = (etag: string | null) => (etag?.startsWith("W/") ? null : etag);
 /** `account` sends the reader's sign-in, and is used only after they agreed to for this board. */
@@ -49,6 +52,7 @@ export function openSharedBoard(files: readonly [string, string], account?: type
   const http = refuseRedirects(account ?? globalThis.fetch);
   const [descriptor, canvas] = files;
   let canEdit = false;
+  let remarks: BoardRemarks | undefined;
   const ask = async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const response = await http(url, {
@@ -81,6 +85,9 @@ export function openSharedBoard(files: readonly [string, string], account?: type
     get canEdit() {
       return canEdit;
     },
+    get remarks() {
+      return remarks;
+    },
     async read() {
       const described = await ask(descriptor, { headers: { accept: "text/turtle" } });
       const text = await described.text();
@@ -97,6 +104,10 @@ export function openSharedBoard(files: readonly [string, string], account?: type
       const etag = drawing.headers.get("etag");
       const user = /user="([^"]*)"/.exec(drawing.headers.get("wac-allow") ?? "")?.[1] ?? "";
       canEdit = !!account && /\bwrite\b/.test(user) && !!etag && !etag.startsWith("W/");
+      if (account && !remarks) {
+        const place = new BoardRemarks(remarksOf(descriptor), account);
+        if (await place.open()) remarks = place;
+      }
       return {
         id: descriptor,
         title: metadata.title ?? "Untitled board",

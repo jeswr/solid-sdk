@@ -68,7 +68,13 @@ export function wacOnlyFetch(transport: typeof fetch): typeof fetch {
 export class VerifiedWacSharingAdapter extends WacSharingAdapter {
   private readonly http: typeof fetch;
   private readonly loaded = new Set<string>();
-  constructor(private readonly session: SharingSession & { mode: string }) {
+  constructor(
+    private readonly session: SharingSession & {
+      mode: string;
+      /** The folder a commenter may add to, which has its own access document already. */
+      commentsUrl?: string;
+    },
+  ) {
     const http = wacOnlyFetch(wacView(session.fetch, session.storageUrl));
     super({ ...session, fetch: http });
     this.http = http;

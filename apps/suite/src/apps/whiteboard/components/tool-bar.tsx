@@ -24,6 +24,7 @@ export const ToolBar = memo(function ToolBar({
   onSticker,
   onShape,
   canComment,
+  mayDraw,
 }: {
   tool: Tool;
   /** Stay on the chosen tool after each shape. */
@@ -37,6 +38,8 @@ export const ToolBar = memo(function ToolBar({
   /** Chooses one of the shapes behind "More shapes" to draw. */
   onShape: (kind: PolygonKind) => void;
   canComment: boolean;
+  /** Someone who may comment and no more has the tools for that. */
+  mayDraw: boolean;
 }) {
   const [picking, setPicking] = useState<"sticker" | "shape" | null>(null);
   const picked = useRef(false);
@@ -48,8 +51,13 @@ export const ToolBar = memo(function ToolBar({
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [tool]);
   return (
-    <div className="wb-toolbar" role="toolbar" aria-label="Drawing tools" ref={row}>
-      {TOOLS.filter(({ id }) => id !== "comment" || canComment).map(
+    <div
+      className="wb-toolbar"
+      role="toolbar"
+      aria-label={mayDraw ? "Drawing tools" : "Tools"}
+      ref={row}
+    >
+      {TOOLS.filter(({ id }) => (id === "comment" ? canComment : mayDraw || id === "hand")).map(
         ({ id, label, key, icon: Icon }) =>
           id === "sticker" || id === "shape" ? (
             <Popover
@@ -125,15 +133,23 @@ export const ToolBar = memo(function ToolBar({
             </IconButton>
           ),
       )}
-      <span className="wb-divider" />
-      <IconButton
-        label="Keep tool selected (Q)"
-        aria-pressed={keep}
-        variant="ghost"
-        onClick={onKeep}
-      >
-        {keep ? <Lock size={17} aria-hidden="true" /> : <LockOpen size={17} aria-hidden="true" />}
-      </IconButton>
+      {mayDraw && (
+        <>
+          <span className="wb-divider" />
+          <IconButton
+            label="Keep tool selected (Q)"
+            aria-pressed={keep}
+            variant="ghost"
+            onClick={onKeep}
+          >
+            {keep ? (
+              <Lock size={17} aria-hidden="true" />
+            ) : (
+              <LockOpen size={17} aria-hidden="true" />
+            )}
+          </IconButton>
+        </>
+      )}
     </div>
   );
 });

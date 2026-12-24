@@ -12,6 +12,7 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import { BoardDrafts } from "../lib/drafts";
 import { downloadBoard } from "../lib/export";
 import { lookOften } from "../lib/look";
+import { remarksOf } from "../lib/remarks";
 import type { Board } from "../lib/repository";
 import { openSharedBoard, PrivateBoardError, type SharedBoard } from "../lib/shared-board";
 import { SharedDraft } from "../lib/shared-draft";
@@ -142,10 +143,10 @@ export function SharedBoardView({
   const grant = session.mode === "solid" ? session.grantResource : undefined;
   const withAccount = grant && !account && (
     <OpenWithAccount
-      url={files}
+      url={[...files, remarksOf(descriptor)]}
       kind="board"
       open={async () => {
-        for (const url of files) grants.current.push(await grant(url));
+        for (const url of [...files, remarksOf(descriptor)]) grants.current.push(await grant(url));
         setOpened(null);
         // A function in state would be called, so it goes in one.
         setAccount(() => session.fetch);
@@ -204,7 +205,7 @@ export function SharedBoardView({
           <summary>
             {kept
               ? "Your last changes to this board aren’t saved yet. Open it with your account to send them."
-              : "You are looking at someone else’s board. Were you invited to draw on it?"}
+              : "You are looking at someone else’s board. Were you invited to draw or comment on it?"}
           </summary>
           {withAccount}
         </details>
@@ -216,7 +217,8 @@ export function SharedBoardView({
         readOnly={!access.canEdit}
         headerSlot={headerSlot}
         watch={lookOften}
-        me={access.canEdit ? session.webId : undefined}
+        me={access.canEdit || access.remarks ? session.webId : undefined}
+        remarks={access.remarks}
         owner={false}
         onBack={onBack}
         onWriter={onWriter}

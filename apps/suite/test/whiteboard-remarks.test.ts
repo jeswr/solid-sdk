@@ -1,0 +1,410 @@
+// AUTHORED-BY Claude Opus 5.6
+// Comments by people who may read a board but not draw on it: files beside the board that are
+// taken into it by someone who may, and the access that lets them be left there.
+import { emptyScene, type Scene } from "@jeswr/excalidraw-scene";
+import { StorageError } from "@jeswr/storage-client";
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  HEARD_KEY,
+  hear,
+  heardOf,
+  keepComments,
+  placeAt,
+  type Remark,
+  readRemark,
+  removeMessage,
+  reply,
+  resolveThread,
+  saidSince,
+  startThread,
+  threadsOf,
+  withHeard,
+  withoutComments,
+  withThreads,
+} from "../src/apps/whiteboard/lib/comments";
+import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
+import { BoardRemarks, remarksOf } from "../src/apps/whiteboard/lib/remarks";
+import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
+import { RemarkPost } from "../src/apps/whiteboard/state/outbox";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { DependentSharingAdapter } from "../src/shell/share/dependent-adapter";
+
+const POD = "https://pod.example/alice/";
+const OWNER = `${POD}profile/card#me`;
+const BOB = "https://bob.example/profile/card#me";
+const BOARD = `${POD}whiteboards/b1.ttl`;
+const CANVAS = `${POD}whiteboards/b1.excalidraw`;
+const FOLDER = `${POD}whiteboards/b1.comments/`;
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 24, 12, minute));
+const words = (scene: Scene) =>
+  threadsOf(scene).map(({ messages }) => messages.map(({ text }) => text));
+
+const empty = emptyScene();
+const asked = startThread(empty, placeAt(empty, [10, 20]), BOB, "Why is this blue?", at(1));
+const [question] = saidSince(empty, asked) as [Remark];
+const thread = question.place.id;
+const answered = reply(asked, thread, BOB, "And this one?", at(2));
+const [answer] = saidSince(asked, answered) as [Remark];
+
+it("finds what was newly said, and whether it begins a conversation", () => {
+  expect(question).toMatchObject({ begins: true, message: { by: BOB, text: "Why is this blue?" } });
+  expect(answer).toMatchObject({ begins: false, message: { text: "And this one?" } });
+  expect(saidSince(answered, answered)).toEqual([]);
+});
+it("takes comments into a board once, in the order they were said", () => {
+  const board = hear(empty, [answer, question]);
+  expect(words(board)).toEqual([["Why is this blue?", "And this one?"]]);
+  expect(hear(board, [question, answer])).toBe(board);
+  // Deleted from the board, it is not brought back while its file is still there.
+  const without = removeMessage(board, thread, question.message.id);
+  expect(hear(without, [question, answer])).toBe(without);
+});
+it("opens a resolved conversation again when a viewer answers in it", () => {
+  const board = resolveThread(asked, thread, true);
+  expect(threadsOf(hear(board, [answer]))[0]).toMatchObject({ resolved: false });
+});
+it("knows its own comment under the name the pod gave the file", () => {
+  const board = hear(asked, [{ ...question, name: "renamed.json" }]);
+  expect(words(board)).toEqual([["Why is this blue?"]]);
+  expect(heardOf(board)).toEqual(["renamed.json"]);
+});
+it("puts two waiting questions in the order they were asked", () => {
+  const second = startThread(empty, placeAt(empty, [0, 0]), BOB, "Second", at(5));
+  const [later] = saidSince(empty, second) as [Remark];
+  expect(words(hear(empty, [later, question]))).toEqual([["Why is this blue?"], ["Second"]]);
+});
+it("lets an answer go when its conversation has been deleted", () => {
+  const board = hear(empty, [answer]);
+  expect(threadsOf(board)).toEqual([]);
+  expect(heardOf(board)).toEqual([answer.name]);
+});
+it("leaves a comment waiting while a conversation or the board is full", () => {
+  const [full] = threadsOf(asked);
+  const message = question.message;
+  const messages = Array.from({ length: 200 }, (_, i) => ({ ...message, id: `m${i}` }));
+  const talked = withThreads(empty, [{ ...(full as typeof full & object), messages }]);
+  expect(hear(talked, [answer])).toBe(talked);
+  const many = Array.from({ length: 1000 }, (_, i) => ({ ...(full as object), id: `t${i}` }));
+  const crowded = withThreads(empty, many as never);
+  expect(hear(crowded, [question])).toBe(crowded);
+});
+it("keeps both people's record of what has been taken in", () => {
+  const mine = hear(empty, [question]);
+  const theirs = withHeard(empty, ["other.json"]);
+  const both = mergeScenes(empty, mine, theirs);
+  expect(heardOf(both)).toEqual(["other.json", question.name]);
+  expect(words(both)).toEqual([["Why is this blue?"]]);
+  expect(HEARD_KEY in withoutComments(both)).toBe(false);
+  expect(heardOf(keepComments(both, empty))).toEqual(heardOf(both));
+  expect(
+    heardOf(
+      withHeard(
+        empty,
+        Array.from({ length: 600 }, (_, i) => `${i}`),
+      ),
+    ),
+  ).toHaveLength(500);
+  expect(HEARD_KEY in withHeard(both, [])).toBe(false);
+});
+it.each([
+  "nonsense",
+  "null",
+  "{}",
+  JSON.stringify({ place: question.place, message: { ...question.message, by: "javascript:1" } }),
+  JSON.stringify({ place: { ...question.place, x: "far" }, message: question.message }),
+])("reads nothing from a file that is no comment: %s", (text) => {
+  expect(readRemark("a.json", text)).toBeNull();
+});
+it("reads nothing from a file whose name is too long to keep", () => {
+  expect(readRemark("a".repeat(300), JSON.stringify(question))).toBeNull();
+});
+
+const pod = () => createDemoPod({ root: POD, seed: [] });
+type Fetch = typeof globalThis.fetch;
+const putFolder = (fetch: Fetch) =>
+  fetch(FOLDER, {
+    method: "PUT",
+    headers: {
+      "content-type": "text/turtle",
+      link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+    },
+  });
+
+it("leaves comments in the folder beside the board, and clears them away", async () => {
+  expect(remarksOf(BOARD)).toBe(FOLDER);
+  const { fetch } = pod();
+  const calls = vi.fn(fetch as Fetch);
+  const remarks = new BoardRemarks(FOLDER, calls);
+  expect(await remarks.list()).toBeNull();
+  await putFolder(fetch as Fetch);
+  expect(await remarks.list()).toEqual([]);
+  await remarks.post(question);
+  await remarks.post(answer);
+  const found = (await remarks.list()) as Remark[];
+  expect(words(hear(empty, found))).toEqual([["Why is this blue?", "And this one?"]]);
+  // A comment never changes, so each is read once.
+  calls.mockClear();
+  await remarks.list();
+  expect(calls).toHaveBeenCalledTimes(1);
+  await remarks.clear([...found.map(({ name }) => name), "gone.json"]);
+  expect(await remarks.list()).toEqual([]);
+});
+it("ignores what is no comment, and waits for one that is out of reach", async () => {
+  const { fetch } = pod();
+  await putFolder(fetch as Fetch);
+  const http = fetch as Fetch;
+  await http(`${FOLDER}big.json`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...question, padding: "x".repeat(70_000) }),
+  });
+  let down = true;
+  const remarks = new BoardRemarks(FOLDER, async (input, init) =>
+    down && String(input).includes(question.message.id) && init?.method !== "POST"
+      ? new Response("busy", { status: 503 })
+      : http(input, init),
+  );
+  await remarks.post(question);
+  await remarks.post(answer);
+  // The answer is not shown to be in a deleted conversation while its question can't be read.
+  expect(await remarks.list()).toEqual([]);
+  down = false;
+  expect(await remarks.list()).toHaveLength(2);
+});
+it.each([
+  ['user="read append"', true],
+  ['user="read write"', true],
+  ['user="read"', false],
+  [null, false],
+])("asks the pod whether this person may comment: %s", async (allow, may) => {
+  const remarks = new BoardRemarks(
+    FOLDER,
+    async () => new Response(null, { headers: allow ? { "wac-allow": allow } : {} }),
+  );
+  expect(await remarks.open()).toBe(may);
+});
+it("can't comment where the folder is closed, and says what went wrong", async () => {
+  // Letting go of an answer that isn't wanted can fail too.
+  const stuck = () =>
+    new ReadableStream({
+      cancel() {
+        throw new Error("stuck");
+      },
+    });
+  const closed = new BoardRemarks(FOLDER, async () => new Response(stuck(), { status: 403 }));
+  expect(await closed.open()).toBe(false);
+  await expect(closed.list()).rejects.toMatchObject({ code: "forbidden" });
+  const broken = new BoardRemarks(FOLDER, async () => new Response("no", { status: 500 }));
+  await expect(broken.post(question)).rejects.toMatchObject({ code: "invalid-response" });
+});
+
+const told = { found: vi.fn(), late: vi.fn(), refused: vi.fn() };
+const box = {
+  list: vi.fn(async (): Promise<Remark[] | null> => []),
+  post: vi.fn(async (_remark: Remark) => {}),
+  clear: vi.fn(async (_names: readonly string[]) => {}),
+};
+beforeEach(() => {
+  vi.clearAllMocks();
+  box.list.mockResolvedValue([]);
+  box.post.mockResolvedValue();
+});
+const fail = (code: ConstructorParameters<typeof StorageError>[0]) =>
+  new StorageError(code, { url: FOLDER, method: "POST" });
+
+it("sends a comment again until the pod has it, and says so only once", async () => {
+  const post = new RemarkPost(box, told);
+  box.post.mockRejectedValue(new TypeError("offline"));
+  await post.send(question);
+  await post.look();
+  expect(told.late).toHaveBeenCalledTimes(1);
+  expect(post.unsent).toBe(true);
+  box.post.mockResolvedValue();
+  await post.look();
+  expect(post.unsent).toBe(false);
+  expect(box.post).toHaveBeenCalledTimes(3);
+});
+it("doesn't send a comment twice when it arrived but the answer was lost, or is still on its way", async () => {
+  const post = new RemarkPost(box, told);
+  let arrive = () => {};
+  box.post.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+  const sending = post.send(question);
+  await post.look();
+  expect(box.post).toHaveBeenCalledTimes(1);
+  arrive();
+  await sending;
+  box.post.mockRejectedValueOnce(new TypeError("cut off"));
+  await post.send(answer);
+  box.list.mockResolvedValue([answer]);
+  await post.look();
+  expect(box.post).toHaveBeenCalledTimes(2);
+  expect(post.unsent).toBe(false);
+  expect(told.found).toHaveBeenCalledWith([answer]);
+});
+it.each(["forbidden", "not-found"] as const)("gives a comment back when it is %s", async (code) => {
+  const post = new RemarkPost(box, told);
+  box.post.mockRejectedValue(fail(code));
+  await post.send(question);
+  expect(told.refused).toHaveBeenCalledWith(question);
+  expect(post.unsent).toBe(false);
+});
+it("clears away only what the pod's copy of the board has", async () => {
+  let stored: Scene | null = null;
+  const post = new RemarkPost(box, told, () => stored);
+  box.list.mockResolvedValue([question, answer]);
+  await post.look();
+  stored = empty;
+  await post.look();
+  expect(box.clear).not.toHaveBeenCalled();
+  stored = hear(empty, [question]);
+  await post.look();
+  expect(box.clear).toHaveBeenCalledWith([question.name]);
+});
+it("looks one at a time, and less often while there is no folder", async () => {
+  const post = new RemarkPost(box, told);
+  box.list.mockResolvedValue(null);
+  await Promise.all([post.look(), post.look()]);
+  expect(box.list).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 20; i++) await post.look();
+  expect(box.list).toHaveBeenCalledTimes(1);
+  await post.look();
+  expect(box.list).toHaveBeenCalledTimes(2);
+  box.list.mockRejectedValueOnce(new TypeError("offline"));
+  for (let i = 0; i < 20; i++) await post.look();
+  await expect(post.look()).rejects.toThrow("offline");
+});
+
+/** The demo pod, keeping a board, with a way to make requests fail. */
+async function shared() {
+  const { fetch } = pod();
+  const http = fetch as Fetch;
+  for (const [url, type] of [
+    [BOARD, "text/turtle"],
+    [CANVAS, "application/json"],
+  ] as const)
+    await http(url, {
+      method: "PUT",
+      headers: { "content-type": type },
+      body: type === "text/turtle" ? "" : "{}",
+    });
+  let refuse: (url: string, method: string) => boolean = () => false;
+  const session = {
+    fetch: (async (input, init) =>
+      refuse(String(input), init?.method ?? "GET")
+        ? new Response(null, { status: 500 })
+        : http(input, init)) as Fetch,
+    storageUrl: POD,
+    webId: OWNER,
+    mode: "demo",
+  };
+  const adapter = () => new BoardSharingAdapter({ descriptor: BOARD, blob: CANVAS }, session);
+  const signal = new AbortController().signal;
+  return {
+    adapter,
+    session,
+    signal,
+    when: (test: typeof refuse) => {
+      refuse = test;
+    },
+    policy: async (url: string) => (await http(`${url}.acl`)).text(),
+    roleOf: async (webId = BOB) =>
+      (await adapter().load(BOARD, signal)).people.find((person) => person.webId === webId)?.role,
+  };
+}
+it("shares a board with a commenter, who may add to its folder and no more", async () => {
+  const { adapter, signal, policy, roleOf } = await shared();
+  const access = adapter();
+  expect(access.supportsCommenter).toBe(false);
+  await access.load(BOARD, signal);
+  expect(access.supportsCommenter).toBe(true);
+  await access.setPerson(BOARD, BOB, "commenter", { signal });
+  expect(await roleOf()).toBe("commenter");
+  const folder = await policy(FOLDER);
+  expect(folder).toContain("Append");
+  expect(await policy(CANVAS)).toContain(BOB);
+  // Again changes nothing.
+  await access.setPerson(BOARD, BOB, "commenter");
+  expect(await policy(FOLDER)).toBe(folder);
+  await access.setPerson(BOARD, BOB, null, { narrowOnly: true });
+  expect(await roleOf()).toBeUndefined();
+  for (const url of [BOARD, CANVAS, FOLDER]) expect(await policy(url)).not.toContain(BOB);
+});
+it("gives an editor the folder as well, and takes only drawing away for a commenter", async () => {
+  const { adapter, signal, policy, roleOf } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "editor");
+  expect(await roleOf()).toBe("editor");
+  expect(await policy(FOLDER)).toContain(BOB);
+  await access.setPerson(BOARD, BOB, "commenter", { narrowOnly: true });
+  expect(await roleOf()).toBe("commenter");
+  await access.setPerson(BOARD, BOB, "editor");
+  expect(await roleOf()).toBe("editor");
+  await access.setPerson(BOARD, BOB, "viewer", { narrowOnly: true });
+  expect(await roleOf()).toBe("viewer");
+  expect(await policy(FOLDER)).not.toContain(BOB);
+  await access.setPerson(BOARD, BOB, "commenter");
+  expect(await roleOf()).toBe("commenter");
+  await access.setPerson(BOARD, BOB, "viewer", { narrowOnly: true });
+  // Someone else took it away meanwhile: a change that was to narrow access must not give any.
+  await expect(
+    access.setPerson(BOARD, BOB, "commenter", { narrowOnly: true }),
+  ).rejects.toMatchObject({ code: "would-grant" });
+});
+it.each([
+  null,
+  "viewer",
+] as const)("puts things back when an editor who was %s can't be let in", async (before) => {
+  const { adapter, signal, policy, roleOf, when } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  if (before) await access.setPerson(BOARD, BOB, before);
+  let writes = 0;
+  // A viewer has the board already; anyone else is given it to comment on first.
+  when(
+    (url, method) => method === "PUT" && url === `${BOARD}.acl` && ++writes === (before ? 1 : 2),
+  );
+  await expect(access.setPerson(BOARD, BOB, "editor")).rejects.toBeTruthy();
+  when(() => false);
+  expect(await roleOf()).toBe(before ?? undefined);
+  expect(await policy(FOLDER)).not.toContain(BOB);
+});
+it("leaves an editor as they were when letting them in again fails", async () => {
+  const { adapter, signal, roleOf } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "editor");
+  const again = vi.spyOn(DependentSharingAdapter.prototype, "setPerson");
+  again.mockRejectedValueOnce(new Error("offline"));
+  await expect(access.setPerson(BOARD, BOB, "editor")).rejects.toThrow("offline");
+  again.mockRestore();
+  expect(await roleOf()).toBe("editor");
+});
+it("says that an editor wasn't let in even when nothing can be put back", async () => {
+  const { adapter, signal, when } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  let writes = 0;
+  when((url, method) => method === "PUT" && url === `${BOARD}.acl` && ++writes > 1);
+  await expect(access.setPerson(BOARD, BOB, "editor", { signal })).rejects.toBeTruthy();
+});
+it("still shares a board on a pod that won't make the folder", async () => {
+  const { adapter, signal, roleOf, when } = await shared();
+  when((url, method) => method === "PUT" && url === FOLDER);
+  const access = adapter();
+  await access.load(BOARD, signal);
+  expect(access.supportsCommenter).toBe(false);
+  await access.setPerson(BOARD, BOB, "editor");
+  await expect(access.setPerson(BOARD, BOB, "commenter")).rejects.toMatchObject({
+    code: "unsupported",
+  });
+  expect(await roleOf()).toBe("editor");
+});
+it("shares with anyone who has the link, who can't comment", async () => {
+  const { adapter, signal, policy } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setGeneral(BOARD, { mode: "link", role: "viewer" });
+  expect((await adapter().load(BOARD, signal)).general).toMatchObject({ mode: "link" });
+  expect(await policy(FOLDER)).not.toContain("foaf/0.1/Agent");
+});

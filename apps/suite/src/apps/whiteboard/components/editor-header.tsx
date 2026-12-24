@@ -118,6 +118,7 @@ export const EditorHeader = memo(function EditorHeader({
   onOnlySelected,
   onShare,
   readOnly,
+  canComment,
   selected,
   onlySelected,
   comments,
@@ -152,6 +153,7 @@ export const EditorHeader = memo(function EditorHeader({
   /** Absent while the board has no address, or can't be shared from here. */
   onShare: (() => void) | undefined;
   readOnly: boolean;
+  canComment: boolean;
   selected: boolean;
   onlySelected: boolean;
   /** How many comments are not resolved. */
@@ -199,7 +201,7 @@ export const EditorHeader = memo(function EditorHeader({
       </IconButton>
       <BoardTitle title={title} onRename={onRename} />
       <span className="wb-save" data-state={readOnly ? "readonly" : status}>
-        {readOnly ? "View only" : SAVE_TEXT[status]}
+        {readOnly ? (canComment ? "Can comment" : "View only") : SAVE_TEXT[status]}
       </span>
       {/* Every pause saves, so only trouble is read out, and the end of it. */}
       <span role="status" className="wb-hidden">

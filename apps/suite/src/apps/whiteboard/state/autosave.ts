@@ -72,6 +72,10 @@ export class BoardAutosave {
   get saved(): Board {
     return this.board;
   }
+  /** The drawing as the pod has it, when that is known. */
+  get stored(): Scene | null {
+    return this.base;
+  }
   /** Whether there are edits the pod does not have. */
   get unsent(): boolean {
     return this.pending !== null || this.blocked;

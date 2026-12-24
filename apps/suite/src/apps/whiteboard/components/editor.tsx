@@ -90,13 +90,18 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import {
   type BoardThread,
   bringBack,
+  hear,
   pinOf,
   placeAt,
+  type Remark,
+  removeMessage,
   resolveThread,
+  saidSince,
   threadsOf,
   withoutComments,
 } from "../lib/comments";
@@ -106,6 +111,7 @@ import { BoardCanvasError } from "../lib/drawing-io";
 import { copyPicture, downloadBoard, scenePng } from "../lib/export";
 import { centreOn } from "../lib/find";
 import { readImage } from "../lib/images";
+import { lookOften } from "../lib/look";
 import { mergeScenes } from "../lib/merge";
 import {
   addNotes,
@@ -118,6 +124,7 @@ import {
 } from "../lib/notes";
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
+import type { BoardRemarks } from "../lib/remarks";
 import type { Board, BoardAccess } from "../lib/repository";
 import { carryStickers, isSticker, STICKER_DATA, withStickers } from "../lib/stickers";
 import { measureRow } from "../lib/text-metrics";
@@ -145,6 +152,7 @@ import {
   type TextEntry,
   undo,
 } from "../state/history";
+import { RemarkPost } from "../state/outbox";
 import {
   DEFAULT_DRAW_STYLE,
   type DrawStyle,
@@ -195,6 +203,8 @@ const VIEW_KEYS = new Set([
   "arrowup",
   "arrowdown",
 ]);
+/** For someone who may comment on a board and no more. */
+const COMMENT_KEYS = new Set(["c", "h"]);
 const SIDE_KEYS: Record<string, Side | undefined> = {
   arrowup: "n",
   arrowright: "e",
@@ -219,6 +229,8 @@ const WIDE = 900;
 /** Others' changes are mentioned once, not each time while they draw. */
 const MENTION_AGAIN = 60_000;
 const COMMENT_NOTICE = "whiteboard-comment";
+const LATE_NOTICE = "whiteboard-comment-late";
+const REFUSED_NOTICE = "whiteboard-comment-refused";
 /** How long a finger rests on the board before its menu opens. */
 const LONG_PRESS = 550;
 /** As wide as the menu is, with a margin. */
@@ -309,6 +321,7 @@ export function BoardEditor({
   me,
   owner = true,
   versions,
+  remarks,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -342,6 +355,8 @@ export function BoardEditor({
   me?: string | undefined;
   /** Whether the board is this person's own. */
   owner?: boolean;
+  /** Where people who may not draw on the board leave their comments. */
+  remarks?: BoardRemarks | undefined;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
@@ -681,11 +696,78 @@ export function BoardEditor({
     },
     [],
   );
+  const post = useRef<RemarkPost | null>(null);
+  const forget = ({ place, message }: Remark) => {
+    const next = removeMessage(current.current.present, place.id, message.id);
+    current.current = comment(current.current, next);
+    latest.current = next;
+    setState(current.current);
+    toast.error("You can't comment on this board any more, so your comment wasn't added.", {
+      id: REFUSED_NOTICE,
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Copy your comment",
+        onClick: () => void navigator.clipboard?.writeText(message.text).catch(() => {}),
+      },
+    });
+  };
+  const listen = useRef<(found: Remark[]) => void>(() => {});
+  listen.current = (found) =>
+    whenStill(() => {
+      const now = current.current.present;
+      let next = now;
+      try {
+        next = hear(now, found);
+        if (next === now) return;
+        current.current = comment(current.current, next);
+      } catch {
+        // A full board takes no more. The comments stay where they are.
+        return;
+      }
+      latest.current = next;
+      setState(current.current);
+      const fresh = saidSince(now, next).filter(({ message }) => message.by !== me).length;
+      if (fresh) say(fresh === 1 ? "New comment" : `${fresh} new comments`);
+    });
+  const refused = useRef(forget);
+  refused.current = forget;
+  useEffect(() => {
+    if (!remarks) return;
+    const sender = new RemarkPost(
+      remarks,
+      {
+        found: (found) => listen.current(found),
+        late: () =>
+          toast.warning(
+            "Your comment isn't sent yet. Keep the board open and it will be tried again.",
+            { id: LATE_NOTICE },
+          ),
+        refused: (remark) => refused.current(remark),
+      },
+      owner ? () => writer.stored : undefined,
+    );
+    post.current = sender;
+    const look = () => void sender.look().catch(() => {});
+    look();
+    const stop = lookOften(look);
+    const stopWarning = warnBeforeLeaving(() => sender.unsent);
+    return () => {
+      stop();
+      stopWarning();
+      post.current = null;
+    };
+  }, [remarks, owner, writer]);
   /** Changes what is said about the board, which is saved with it but is no step to undo. */
   const discuss = (make: (scene: Scene) => Scene): boolean => {
     if (!me) return false;
     try {
-      const next = comment(current.current, make(current.current.present));
+      const before = current.current.present;
+      const next = comment(current.current, make(before));
+      if (readOnly) {
+        // The board isn't this person's to change: what they say goes beside it.
+        if (!post.current) return false;
+        for (const remark of saidSince(before, next.present)) void post.current.send(remark);
+      }
       current.current = next;
       latest.current = next.present;
       setState(next);
@@ -882,7 +964,7 @@ export function BoardEditor({
     const found = on ? undefined : hitElement(now, at, 6 / view.zoom);
     setTalk({ place: placeAt(now, at, on ?? (found && holderOf(now, found)?.id)) });
     aboveCard(at);
-    setTool("select");
+    setTool(readOnly ? "hand" : "select");
   };
   /** On the corner of the chosen shape, or in the middle of the screen. */
   const commentHere = () => {
@@ -1757,7 +1839,8 @@ export function BoardEditor({
       return;
     }
     if (mod && key === "f" && !event.shiftKey) return does(() => setFinding(true));
-    if (readOnly && (mod || !VIEW_KEYS.has(key))) return;
+    const commenting = !!me && (COMMENT_KEYS.has(key) || (key === "enter" && tool === "comment"));
+    if (readOnly && (mod || !(VIEW_KEYS.has(key) || commenting))) return;
     if (mod) {
       if (event.altKey && event.code === "KeyC") return does(actions.copyStyle);
       if (event.altKey && event.code === "KeyV") return does(() => actions.pasteStyle?.());
@@ -2023,10 +2106,11 @@ export function BoardEditor({
       onRename={onRename ? stable.onRename : undefined}
       onShare={onShare ? stable.onShare : undefined}
       readOnly={readOnly}
+      canComment={me !== undefined}
       comments={threadsOf(scene).filter(({ resolved }) => !resolved).length}
       listing={listing}
       hasVersions={versions !== undefined}
-      canVote={me !== undefined && !roundsOf(scene).some(({ closed }) => !closed)}
+      canVote={!readOnly && me !== undefined && !roundsOf(scene).some(({ closed }) => !closed)}
       lastVote={roundsOf(scene).findLast(({ closed }) => closed)?.id}
       selected={selection.length > 0}
       onlySelected={onlySelected}
@@ -2106,7 +2190,13 @@ export function BoardEditor({
         ]
       : [
           readOnly
-            ? []
+            ? [
+                !!me && {
+                  label: "Comment",
+                  keys: "C",
+                  run: () => commentAt(pointer.current ?? middle()),
+                },
+              ]
             : [
                 {
                   label: "Paste here",
@@ -2271,7 +2361,7 @@ export function BoardEditor({
           scene={typed}
           view={view}
           size={size}
-          me={me}
+          me={readOnly ? undefined : me}
           owner={owner}
           shown={result}
           onShown={stable.onResult}
@@ -2326,6 +2416,7 @@ export function BoardEditor({
           size={size}
           me={me}
           owner={owner}
+          mayChange={!readOnly}
           pins={preferences.comments}
           open={talk}
           listing={listing}
@@ -2364,7 +2455,7 @@ export function BoardEditor({
             Some shapes in this board can't be shown here. They stay in the file.
           </p>
         )}
-        {!readOnly && (
+        {(!readOnly || me) && (
           <ToolBar
             tool={tool}
             keep={keep}
@@ -2375,6 +2466,7 @@ export function BoardEditor({
             onSticker={stable.onSticker}
             onShape={stable.onShape}
             canComment={me !== undefined}
+            mayDraw={!readOnly}
           />
         )}
         {finding && (

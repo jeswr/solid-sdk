@@ -11,6 +11,7 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
 import { shapeCount } from "./boards";
 import { type Board, namedTogether } from "./drawing-io";
+import { remarksOf } from "./remarks";
 
 export type BoardVersion = DocumentVersion;
 /** Drawing for longer than this keeps another version. */
@@ -139,11 +140,15 @@ export class BoardVersions {
     this.kept.set(board.id, now);
     await this.keep(board, before, { creator, now: new Date(now) }).catch(() => {});
   }
-  /** Clears away the versions of a board that has been deleted. */
+  /** Clears away what was kept beside a board that has been deleted: versions and comments. */
   async remove(board: Board): Promise<void> {
     const folder = this.folderOf(board);
     if (!folder) return;
     this.kept.delete(board.id);
+    await this.removeFolder(folder);
+    await this.removeFolder(remarksOf(board.descriptor));
+  }
+  private async removeFolder(folder: string): Promise<void> {
     try {
       await mapConcurrent(await this.files(folder), (url) => this.drop(url));
       await this.drop(folder);
