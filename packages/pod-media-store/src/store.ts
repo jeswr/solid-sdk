@@ -125,7 +125,8 @@ const present = (value: unknown): boolean => typeof value === "object" && value 
 
 function normaliseExtension(value: string): string {
   const lower = value.trim().toLowerCase().replace(/^\./, "");
-  return lower === "jpeg" ? "jpg" : lower;
+  if (lower === "jpeg") return "jpg";
+  return lower === "aif" || lower === "aifc" ? "aiff" : lower;
 }
 
 /** A sniffer's answer is untrusted too: it names the stored type and the resource's extension. */

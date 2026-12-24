@@ -7,6 +7,7 @@ import { displayNameOf, type Entry } from "@jeswr/storage-client";
 import { suiteApps } from "@jeswr/suite-ui";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
+import { inLeftOutApp } from "../../lib/left-out-apps";
 import { SearchIndex } from "../../lib/search";
 import type { PodResult } from "./pod-results";
 
@@ -51,6 +52,8 @@ const WORKING_DATA = [
   /^private\/pkg\//u,
   /^chat\/rooms\/[^/]+\/members\//u,
   /^(?:pod-)?docs\/[^/]+\//u,
+  // Written by whoever answers a form, who chooses every word and type in it.
+  /^forms\/[^/]+-answers\//u,
   /^mail\/[^/]+\/(?:folders|messages)\//u,
   /^money\/(?:budgets|statements|transactions)\//u,
   /^photos\/(?:originals|thumbs)\//u,
@@ -163,7 +166,7 @@ export class PodIndex {
   /** Whether search leaves this address alone; see `WORKING_DATA`. */
   skips(url: string): boolean {
     const path = url.startsWith(this.#root) ? url.slice(this.#root.length) : "";
-    return !path || WORKING_DATA.some((rule) => rule.test(path));
+    return !path || inLeftOutApp(path) || WORKING_DATA.some((rule) => rule.test(path));
   }
 
   /** For either document of a spreadsheet, the addresses of both. */

@@ -4,6 +4,7 @@ description: Use when showing authenticated pod images, audio, video or GLB mode
 ---
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY GPT 6.2 Astra (Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Work with `@jeswr/pod-media-loader`
 
@@ -76,6 +77,8 @@ and `data:`). Do not skip this because "the blob is safe".
 - Add a type to `allow` only if it is passive media. The loader throws at creation for anything
   naming svg, xml, html or script, and for `application/*` and `text/*`. Never add a sniffed type
   to show it in an `<iframe>`, `<object>`, `<embed>` or a new tab.
+- AIFF, HEIC and QuickTime are sniffed but off the default list, since only some browsers show them.
+  Add them to `allow` only for a webview that does.
 - Errors are a closed set; branch on `error.code` and never build UI text from a URL.
 - A media URL with a query, fragment, credentials or an encoded delimiter is `out-of-scope`, with no request.
 - With `maxPixels` set (it defaults to 64 MP) an allowed `image/*` type without a dimension reader is refused; use `inert` for such files.
@@ -86,7 +89,7 @@ and `data:`). Do not skip this because "the blob is safe".
 - 100% statements, branches, functions and lines are enforced by `vitest.config.ts`; run
   `pnpm --filter @jeswr/pod-media-loader test`.
 - `src/sniff.ts` is a port of the pod-media-store sniffer: change both copies together until one
-  shared module exists. The type decision is magic bytes only (no text scan): safety is the passive output type, so
+  shared module exists. `src/sniff-audio.ts` is byte-identical in both (a root test checks it). The type decision is magic bytes only (no text scan): safety is the passive output type, so
   never add an active type to the sniffer or `allow`. Pin every sniffing change with a test.
 - Keep the purge guard (`purged || epoch !== flight.epoch`) synchronous with `createObjectURL`: no
   `await` may sit between them. The tests that pin it queue a purge in a microtask for that reason.

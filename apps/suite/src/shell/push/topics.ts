@@ -3,6 +3,7 @@ import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { createInboxReader } from "@jeswr/pod-access/notify";
 import type { PushTopicSpec } from "@jeswr/suite-native/push";
 import { ChatClient } from "@/apps/chat/lib/client";
+import { hasApp } from "@/lib/left-out-apps";
 import { encodeRef } from "@/lib/refs";
 import type { SuiteAccount } from "../session/types";
 
@@ -22,7 +23,9 @@ export async function discoverPushTopics(
       route: "/notifications",
       enabled: true,
     });
-  const rooms = await new ChatClient(fetch, account.storageUrl, account.webId).joinedRooms();
+  const rooms = hasApp("chat")
+    ? await new ChatClient(fetch, account.storageUrl, account.webId).joinedRooms()
+    : [];
   for (const room of rooms) {
     if ("error" in room) continue;
     const topic = assertWithinPodScope(account.storageUrl, room.url);

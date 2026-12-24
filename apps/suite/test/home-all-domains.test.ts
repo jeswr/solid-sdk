@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { discoverDomainItems } from "../src/apps/home/lib/model/discovery";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -53,4 +53,30 @@ it("does not discover template metadata, Docs snapshots or Sheets content as Hom
     expect(result.failures).toEqual([]);
   }
   expect(reads.every((url) => !url.includes("/templates/"))).toBe(true);
+});
+
+it("reads nothing in the folder of an app that the build leaves out", async () => {
+  const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+  const container = `${DEMO_ROOT}chat/`;
+  await pod.fetch(`${container}note.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: '<#it> a <https://schema.org/TextDigitalDocument>; <https://schema.org/name> "In a room".',
+  });
+  const titles = async () => {
+    const { items } = await discoverDomainItems("all", {
+      storage: DEMO_ROOT,
+      webId: DEMO_WEBID,
+      fetch: pod.fetch,
+      typeIndex: [{ forClass: "https://schema.org/TextDigitalDocument", container }],
+    });
+    return items.map(({ title }) => title);
+  };
+  expect(await titles()).toContain("In a room");
+  vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+  try {
+    expect(await titles()).not.toContain("In a room");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

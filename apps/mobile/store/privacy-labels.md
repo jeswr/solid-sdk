@@ -20,7 +20,7 @@ run, everything a person can store must be declared too, here and in
 | Diagnostics: other diagnostic data | App version and browser engine, sent with feedback | Yes | No | App functionality |
 | Identifiers: user ID | WebID, for push notifications | Yes | No | App functionality |
 | Identifiers: device ID | Push token and installation ID | Yes | No | App functionality |
-| Other data | Addresses of the inbox and chats to watch for push | Yes | No | App functionality |
+| Other data | Address of the inbox to watch for push | Yes | No | App functionality |
 
 The last three apply only to a build with a push relay. No relay is deployed yet. The privacy
 manifest lists them already because push code ships in every build; the App Store answers can leave

@@ -2,7 +2,7 @@
 import type { Entry } from "@jeswr/storage-client";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Store } from "n3";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeDocument, PodIndex } from "../src/shell/search/pod-index";
 
 const root = "https://pod.example/alice/";
@@ -113,10 +113,16 @@ describe("the pod index", () => {
       "wallet/credentials/a.json",
       "mail/a/messages/1.ttl",
       "photos/originals/a.jpg",
+      "forms/survey-answers/1.ttl",
     ])
       expect(index.skips(root + path), path).toBe(true);
     expect(index.skips("https://other.example/a.ttl")).toBe(true);
-    for (const path of ["drive/settings/a.ttl", "notes/a.ttl", "mail/a/threads/1.ttl"])
+    for (const path of [
+      "forms/survey.ttl",
+      "drive/settings/a.ttl",
+      "notes/a.ttl",
+      "mail/a/threads/1.ttl",
+    ])
       expect(index.skips(root + path), path).toBe(false);
   });
 
@@ -244,4 +250,16 @@ it("knows when a task is due", () => {
     ).get(`${url}#it`)?.due;
   expect(due("2026-12-24T09:00:00Z")).toEqual(new Date("2026-12-24T09:00:00Z"));
   expect(due("soon")).toBeUndefined();
+});
+
+describe("in a build without Chat", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("leaves Chat's folder out, which is searched otherwise", () => {
+    const index = new PodIndex(root);
+    const day = `${root}chat/rooms/a/2026/12/24.ttl`;
+    expect(index.skips(day)).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_SUITE_WITHOUT", "chat");
+    expect(index.skips(day)).toBe(true);
+    expect(index.skips(`${root}notes/a.ttl`)).toBe(false);
+  });
 });
