@@ -9,7 +9,7 @@ import { TaskStore } from "@/apps/tasks/lib/model/store";
 import { ensurePrivateIndexAccess, ensurePrivateTasksAccess } from "@/apps/tasks/state/access";
 import type { PodSession } from "@/lib/session/pod-session";
 import { cardType } from "../lib/card-types";
-import { localDay, renewalDay } from "../lib/dates";
+import { localDay, longDate, renewalDay } from "../lib/dates";
 import { addReminder, reminderTitle } from "../lib/reminder";
 import { useWallet } from "../state/wallet-context";
 
@@ -24,7 +24,11 @@ const tasksStore = (session: PodSession) =>
 
 /** One task in the Tasks Inbox, due when it is time to renew. */
 export function RenewalReminder({ item }: { item: WalletRecord & { expires: Date } }) {
-  const { session } = useWallet();
+  const { session, snapshot } = useWallet();
+  const plainName = (card: WalletRecord) => card.name.trim().toLowerCase();
+  const nameShared = snapshot.items.some(
+    (other) => other.url !== item.url && plainName(other) === plainName(item),
+  );
   const router = useRouter();
   const field = useId();
   const [open, setOpen] = useState(false);
@@ -54,14 +58,16 @@ export function RenewalReminder({ item }: { item: WalletRecord & { expires: Date
         if (!day) return setError("Choose a day for the reminder.");
         setBusy(true);
         setError("");
-        addReminder(tasksStore(session), reminderTitle(item), day, session.webId).then(
+        addReminder(tasksStore(session), reminderTitle(item), day, session.webId, nameShared).then(
           (outcome) => {
             setBusy(false);
             setOpen(false);
             toast.success(
               outcome === "added"
                 ? `“${reminderTitle(item)}” is in your Tasks`
-                : `“${reminderTitle(item)}” is already in your Tasks`,
+                : outcome === "moved"
+                  ? `“${reminderTitle(item)}” was already in your Tasks. It is now for ${longDate(new Date(day))}`
+                  : `“${reminderTitle(item)}” is already in your Tasks for that day`,
               { action: { label: "Open Tasks", onClick: () => router.push("/tasks/inbox") } },
             );
           },

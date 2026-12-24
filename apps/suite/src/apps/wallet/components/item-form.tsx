@@ -37,7 +37,7 @@ import {
 } from "../lib/card-types";
 import { claimLabel } from "../lib/claims";
 import { drawCode } from "../lib/code-engine";
-import { addYears, localDay, storedDay } from "../lib/dates";
+import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
@@ -315,7 +315,8 @@ function CardForm({
   const hasFrom = !signed && (type.from || !!item?.validFrom || !!from);
   const hasHolder = !signed && (type.holder || !!item?.holderName || !!holder);
   const hasCode = !signed && (type.scannable || !!item?.code || !!code);
-  const start = from || localDay(new Date());
+  const today = localDay(new Date());
+  const start = from || (renew ? renewsFrom(type, item?.expires, new Date()) : today);
   function fail(text: string) {
     setError(text);
     requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
@@ -447,7 +448,11 @@ function CardForm({
           {type.years && (
             <fieldset className="wallet-quick">
               <legend>
-                {from && hasFrom ? "Expires after its start date" : "Expires from today"}
+                {from && hasFrom
+                  ? "Expires after its start date"
+                  : start > today
+                    ? "Expires after the old one ends"
+                    : "Expires from today"}
               </legend>
               {type.years.map((years) => (
                 <button
@@ -482,6 +487,9 @@ function CardForm({
                 <X aria-hidden="true" /> Remove
               </Button>
             </div>
+          )}
+          {item?.file && (file || !attached) && (
+            <p className="wallet-muted">The old one is deleted when you save.</p>
           )}
           {file ? (
             <div className="wallet-attached">

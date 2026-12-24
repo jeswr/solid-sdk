@@ -494,7 +494,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
             close={selection.close}
             edit={() => selection.open({ view: "edit", card: detail })}
             renew={() => selection.open({ view: "renew", card: detail })}
-            edited={last.current === "edit"}
+            cameFrom={last.current}
             show={() => selection.open({ view: "show", card: detail })}
             onChecked={(result) =>
               setChecks((known) => ({ ...known, [detail.credential as string]: result }))

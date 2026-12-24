@@ -140,7 +140,10 @@ export function WalletProvider({
       if (openSaved()) return;
       await ensureWalletSample(session);
       if (!live) return;
-      const { repository } = await openWallet({ ...session, fetch: copy.wrap(session.fetch) });
+      const { repository, removeFile } = await openWallet({
+        ...session,
+        fetch: copy.wrap(session.fetch),
+      });
       if (!live) return;
       await repository.initialise({ opening: true });
       if (!live) return;
@@ -156,7 +159,20 @@ export function WalletProvider({
               ? "Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again."
               : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
           ),
-        { copy, began, ...(shown && { shown }) },
+        {
+          copy,
+          began,
+          ...(shown && { shown }),
+          removeFile,
+          onFileKept: (url, sessionEnded) =>
+            toast.error(
+              !url.startsWith(new URL("wallet/files/", session.storageUrl).href)
+                ? "The photo or PDF you removed is kept outside Wallet's folder, so Wallet didn't delete it."
+                : sessionEnded
+                  ? "A photo or PDF you removed from Wallet couldn't be deleted. Open Drive with the account you removed it from, and look in wallet, files."
+                  : "The photo or PDF you removed couldn't be deleted. It is still in your pod: open Drive and look in wallet, files.",
+            ),
+        },
       );
       clearTimeout(silence);
       const state = controller;

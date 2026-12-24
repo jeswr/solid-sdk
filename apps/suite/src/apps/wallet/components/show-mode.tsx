@@ -48,7 +48,7 @@ export function ShowMode({
         <div className="wallet-show-body">
           <CardCodeView item={item} own={own} made={made} />
           {item.identifier && (
-            <p className="wallet-show-number" data-long={item.identifier.length > 16}>
+            <p className="wallet-show-number" data-long={item.identifier.length > 12}>
               <span className="wallet-sr">{type.numberLabel}: </span>
               {item.identifier}
             </p>

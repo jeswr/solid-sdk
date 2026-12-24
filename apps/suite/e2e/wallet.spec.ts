@@ -221,6 +221,13 @@ test("shows the sample ticket's own code large and square, in black on white", a
   await axe(page);
   await page.goto("/wallet?card=demo-loyalty.ttl&view=show");
   await expect(page.getByRole("img", { name: "EAN barcode for Green Lane Market" })).toBeVisible();
+  // Its thirteen digits used to break over two lines.
+  const lines = await page.locator(".wallet-show-number").evaluate((element) => {
+    const text = document.createRange();
+    text.selectNodeContents(element.lastChild as Node);
+    return new Set([...text.getClientRects()].map(({ top }) => Math.round(top))).size;
+  });
+  expect(lines).toBe(1);
 });
 test("reads a ticket's code from a photo, shows it again after a reload and removes it", async ({
   page,
@@ -472,7 +479,11 @@ test("renews a card that ran out, keeping its place, its notes and its star", as
   await page.reload();
   const warnings = page.getByRole("region", { name: "Expiring soon" });
   await warnings.getByRole("button", { name: /^Travel insurance/ }).click();
-  await page.getByRole("button", { name: "Enter the new one" }).click();
+  const renew = page.getByRole("button", { name: "Enter the new one" });
+  await renew.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(renew).toBeFocused();
+  await renew.click();
   const form = page.getByRole("dialog", { name: "Renew Travel insurance", exact: true });
   await expect(form.getByLabel("Policy number")).toHaveValue("DEMO-INS-731");
   await form.getByRole("button", { name: "Save changes" }).click();
@@ -515,14 +526,14 @@ test("finds one card among forty by its kind and by a word, on a phone and besid
       Shop: `Shop ${String(at).padStart(2, "0")}`,
       "Card number": `55500010${String(at).padStart(2, "0")}`,
     });
-    // The message lies over the round button, so it is put away as a person would.
-    await page.getByRole("button", { name: "Close toast" }).first().click();
-    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+    // The message about it stands clear of the round button, so the next card can follow at once.
   }
   await expect(page.locator("[data-card]")).toHaveCount(40);
   // The kinds are chips on a phone, and Back takes the choice back.
   await page.getByRole("button", { name: "Travel 1" }).click();
   await expect(page.locator("[data-card]")).toHaveCount(1);
+  // Pressing it again is no step for Back.
+  await page.getByRole("button", { name: "Travel 1" }).click();
   await page.goBack();
   await expect(page.locator("[data-card]")).toHaveCount(40);
   await searchFor(page, "Search your cards", "shop 27");

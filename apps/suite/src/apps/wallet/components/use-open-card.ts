@@ -62,11 +62,10 @@ export function useOpenCard() {
     [group],
   );
   /** Each kind looked at is a step the back button takes back. */
-  const showGroup = useCallback(
-    (next: CardGroup | "all", keep = "") =>
-      window.history.pushState(null, "", groupHref(next, keep)),
-    [],
-  );
+  const showGroup = useCallback((next: CardGroup | "all", keep = "") => {
+    const { href } = new URL(groupHref(next, keep), window.location.href);
+    if (href !== window.location.href) window.history.pushState(null, "", href);
+  }, []);
   return {
     ref: query.get("card"),
     view: query.get("view"),

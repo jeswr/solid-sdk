@@ -44,7 +44,7 @@ export function ItemDetail({
   show,
   onChecked,
   focusCard,
-  edited,
+  cameFrom,
 }: {
   item: WalletRecord & CodedItem;
   close: () => void;
@@ -55,8 +55,8 @@ export function ItemDetail({
   show: () => void;
   onChecked: (state: CredentialCheck["state"]) => void;
   focusCard: () => void;
-  /** Back from the form, so the keyboard carries on from Edit. */
-  edited?: boolean;
+  /** Back from the form this opened ("edit" or "renew"): the keyboard carries on from its button. */
+  cameFrom?: string | null;
 }) {
   const { snapshot } = useWallet();
   const { online, reason } = usePodAccess();
@@ -66,6 +66,7 @@ export function ItemDetail({
   const scans = showsCode(item) && (!!own || !!made?.ok);
   useWakeLock(scans);
   const editButton = useRef<HTMLButtonElement>(null);
+  const renewButton = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(!type.secret);
   const locked = snapshot.busy.includes(item.url);
   const now = new Date();
@@ -84,9 +85,12 @@ export function ItemDetail({
       <DialogContent
         className="wallet-dialog"
         onOpenAutoFocus={(event) => {
-          if (!edited || !editButton.current) return;
+          if (cameFrom !== "edit" && cameFrom !== "renew") return;
+          // A card that has been renewed no longer asks for it.
+          const button = (cameFrom === "renew" && renewButton.current) || editButton.current;
+          if (!button) return;
           event.preventDefault();
-          editButton.current.focus();
+          button.focus();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -169,7 +173,13 @@ export function ItemDetail({
                   " Some countries ask for six months left on a passport."}
               </span>
               <OnlineGate online={online} reason={reason}>
-                <Button variant="outline" size="sm" onClick={renew} disabled={locked}>
+                <Button
+                  ref={renewButton}
+                  variant="outline"
+                  size="sm"
+                  onClick={renew}
+                  disabled={locked}
+                >
                   Enter the new one
                 </Button>
               </OnlineGate>
@@ -207,8 +217,9 @@ export function ItemDetail({
           </OnlineGate>
           {(item.file || item.credential) && (
             <p className="wallet-muted">
-              Deleting removes the card. The attached {item.credential ? "credential" : "file"}{" "}
-              stays in your Drive, in the wallet folder.
+              Deleting removes the card{item.file && " and its attached file"}.
+              {item.credential &&
+                " The attached credential stays in your Drive, in the wallet folder."}
             </p>
           )}
         </div>

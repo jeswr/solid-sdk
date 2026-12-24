@@ -15,7 +15,14 @@ import {
   searchCards,
   storedTags,
 } from "@/apps/wallet/lib/card-types";
-import { addYears, daysUntil, expiryAlert, expiryText, renewalDay } from "@/apps/wallet/lib/dates";
+import {
+  addYears,
+  daysUntil,
+  expiryAlert,
+  expiryText,
+  renewalDay,
+  renewsFrom,
+} from "@/apps/wallet/lib/dates";
 import { addReminder, type ReminderSink, reminderTitle } from "@/apps/wallet/lib/reminder";
 import { trustLimit, verdict } from "@/apps/wallet/lib/verdict";
 
@@ -200,6 +207,13 @@ it("suggests a renewal day ahead of the warning, or tomorrow when that has passe
   expect(addYears("2024-02-29", 1)).toBe("2025-02-28");
   expect(addYears("2026-12-23", 10)).toBe("2036-12-23");
 });
+it("counts a renewal on from the old one's end, except for an ID, which counts from its issue", () => {
+  const now = new Date("2026-12-24T12:00:00Z");
+  expect(renewsFrom(type("insurance"), day("2027-01-20"), now)).toBe("2027-01-20");
+  expect(renewsFrom(type("insurance"), day("2026-12-01"), now)).toBe("2026-12-24");
+  expect(renewsFrom(type("insurance"), undefined, now)).toBe("2026-12-24");
+  expect(renewsFrom(type("passport"), day("2027-01-20"), now)).toBe("2026-12-24");
+});
 
 it("only calls a completed, passing check good", () => {
   const states = [
@@ -232,6 +246,9 @@ function sink(tasks: Awaited<ReturnType<Sink["listTasks"]>>, stateStore = "https
     bootstrapInbox: vi.fn(async () => ({ tracker: { stateStore } })),
     listTasks: vi.fn(async () => tasks),
     createTask: vi.fn(async (..._args: Parameters<Sink["createTask"]>) => undefined),
+    updateTask: vi.fn(async (...[item, change]: Parameters<Sink["updateTask"]>) => {
+      change(item.task);
+    }),
   };
 }
 it("adds one all-day task after the others, carrying nothing but the card's name", async () => {
@@ -250,16 +267,42 @@ it("adds one all-day task after the others, carrying nothing but the card's name
     allDay: "2027-01-04",
   });
 });
-it("leaves an open task with the same title alone", async () => {
+it("leaves an open task with the same title and day alone", async () => {
   const store = sink([
     { task: { title: "Untitled", state: "open" } },
-    { task: { title: " renew travel insurance", state: "open" } },
+    { task: { title: " renew travel insurance", state: "open", allDay: "2027-01-04" } },
     { task: { state: "open" } },
   ]);
   expect(await addReminder(store, "Renew Travel insurance", "2027-01-04", "https://me/#i")).toBe(
     "existing",
   );
   expect(store.createTask).not.toHaveBeenCalled();
+  expect(store.updateTask).not.toHaveBeenCalled();
+  const timed = sink([
+    { task: { title: "Renew it", state: "open", dueDate: new Date(2027, 0, 4, 9) } },
+  ]);
+  expect(await addReminder(timed, "Renew it", "2027-01-04", "https://me/#i")).toBe("existing");
+});
+// The task from the last renewal used to count as this one, so nothing came up in the new year.
+it("moves last year's open task to the new day", async () => {
+  const old = { task: { title: "Renew it", state: "open", allDay: "2026-12-04" } };
+  const store = sink([{ task: { title: "Renew it", state: "closed" } }, old]);
+  expect(await addReminder(store, "Renew it", "2027-12-04", "https://me/#i")).toBe("moved");
+  expect(old.task.allDay).toBe("2027-12-04");
+  expect(store.createTask).not.toHaveBeenCalled();
+  const undated = { task: { title: "Renew it", state: "open", allDay: undefined } };
+  expect(await addReminder(sink([undated]), "Renew it", "2027-12-04", "https://me/#i")).toBe(
+    "moved",
+  );
+});
+it("leaves the task of another card with the same name where it is, and adds one", async () => {
+  const theirs = { task: { title: "Renew Passport", state: "open", allDay: "2026-12-04" } };
+  const store = sink([theirs]);
+  const add = (day: string) => addReminder(store, "Renew Passport", day, "https://me/#i", true);
+  expect(await add("2027-12-04")).toBe("added");
+  expect(await add("2026-12-04")).toBe("existing");
+  expect(theirs.task.allDay).toBe("2026-12-04");
+  expect(store.createTask).toHaveBeenCalledOnce();
 });
 it("fails rather than guessing where an Inbox without a task folder keeps its tasks", async () => {
   await expect(

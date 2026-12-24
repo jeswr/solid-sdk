@@ -16,6 +16,8 @@ import { WalletHome } from "@/apps/wallet/components/wallet-home";
 import { type SidebarCards, WalletSidebar } from "@/apps/wallet/components/wallet-sidebar";
 import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
 import { drawCode, type Found, readCode } from "@/apps/wallet/lib/code-engine";
+import { addYears, longDate, storedDay } from "@/apps/wallet/lib/dates";
+import { addReminder } from "@/apps/wallet/lib/reminder";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
 import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 import { serveZxing } from "./wallet-zxing";
@@ -49,9 +51,18 @@ vi.mock("@/apps/wallet/lib/code-picture", async (original) => ({
     return {};
   },
 }));
+vi.mock("@/apps/wallet/lib/reminder", async (original) => ({
+  ...(await original<typeof import("@/apps/wallet/lib/reminder")>()),
+  addReminder: vi.fn(),
+}));
 let state: WalletState;
 // One object for the whole test, as the real provider gives: a new one starts a new check.
-const session = { mode: "demo" };
+const session = {
+  mode: "demo",
+  storageUrl: "https://pod.example/",
+  webId: "https://pod.example/profile#me",
+  fetch: vi.fn(),
+};
 vi.mock("next/navigation", () => {
   const subscribe = (listener: () => void) => {
     window.addEventListener("popstate", listener);
@@ -1026,6 +1037,31 @@ it("puts a new card in the place of the old one, and asks for its date", async (
   });
   expect(Number(savedCard(save).expires)).toBeGreaterThan(Date.now());
 });
+// A policy renewed early used to end a year from today, short of what was paid for.
+it("counts an early renewal from the day the old one ends", async () => {
+  const until = day(27);
+  const early = cardOf("cover", { name: "Travel cover", kind: "insurance", expires: until });
+  await holding(early);
+  await press("Travel cover");
+  await press("Enter the new one");
+  expect(document.body.textContent).toContain("Expires after the old one ends");
+  await press("1 year");
+  expect(field("Expires").value).toBe(addYears(storedDay(until), 1));
+});
+// It used to start again at the top of the card.
+it("goes back to Enter the new one when a renewal is given up, and to Edit once it is saved", async () => {
+  const old = cardOf("cover", { name: "Travel cover", kind: "insurance", expires: day(-3) });
+  await holding(old);
+  await press("Travel cover");
+  await press("Enter the new one");
+  await press("Cancel");
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("Enter the new one"));
+  await press("Enter the new one");
+  state.repository.save = vi.fn(async () => ({ ...old, expires: day(400) }));
+  await press("1 year");
+  await press("Save changes");
+  await vi.waitFor(() => expect(focused()?.trim()).toBe("Edit"));
+});
 // There was no way to take an old scan off a card, only to replace it.
 it("takes the attached photo off a card", async () => {
   const save = vi.spyOn(state, "save").mockResolvedValue(passport);
@@ -1037,8 +1073,22 @@ it("takes the attached photo off a card", async () => {
   await act(async () => root.render(<ItemForm key="again" item={scanned} close={vi.fn()} />));
   await press("Remove");
   expect(leavingNeedsWarning()).toBe(true);
+  expect(document.body.textContent).toContain("The old one is deleted when you save.");
   await press("Save changes");
   expect(savedCard(save).file).toBeUndefined();
+});
+it("says what a delete takes with it", async () => {
+  state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
+  await holding(
+    cardOf("a", { name: "Scanned", file: "https://pod.example/wallet/files/scan" }),
+    passport,
+  );
+  const dialog = () => document.querySelector('[role="dialog"]')?.textContent;
+  await press("Scanned");
+  expect(dialog()).toContain("Deleting removes the card and its attached file.");
+  await press("Close");
+  await press(passport.name);
+  expect(dialog()).not.toContain("Deleting removes");
 });
 it("has the code on the open card, so one press anywhere on a card is enough at a till", async () => {
   await holding(cardOf("gym", { name: "Gym", kind: "membership", identifier: "GYM108" }), passport);
@@ -1130,4 +1180,54 @@ it("carries the keyboard into the reminder and back", async () => {
   expect(document.activeElement?.getAttribute("type")).toBe("date");
   await press("Cancel");
   expect(focused()?.trim()).toBe("Remind me to renew");
+});
+it("says what became of the reminder, and that a card shares its name", async () => {
+  await holding(passport, cardOf("theirs", { name: ` ${passport.name.toUpperCase()}` }));
+  await press(passport.name);
+  const remind = async (outcome: Awaited<ReturnType<typeof addReminder>>) => {
+    vi.mocked(addReminder).mockResolvedValueOnce(outcome);
+    await press("Remind me to renew");
+    await fill(`Add “Renew ${passport.name}” to Tasks for`, "2098-05-01");
+    await press("Add");
+  };
+  await remind("moved");
+  await says(
+    `“Renew ${passport.name}” was already in your Tasks. It is now for ${longDate(new Date("2098-05-01"))}`,
+  );
+  expect(vi.mocked(addReminder).mock.lastCall?.slice(1)).toEqual([
+    `Renew ${passport.name}`,
+    "2098-05-01",
+    session.webId,
+    true,
+  ]);
+  await holding(passport);
+  await remind("existing");
+  await says(`“Renew ${passport.name}” is already in your Tasks for that day`);
+  expect(vi.mocked(addReminder).mock.lastCall?.at(-1)).toBe(false);
+});
+// Each press used to add a step, so Back seemed to do nothing.
+it("adds no step for Back when the kind shown is pressed again", async () => {
+  await holding(passport, cardOf("gym", { name: "Gym", kind: "membership" }));
+  const steps = window.history.length;
+  await press("All 2");
+  await press("All 2");
+  expect(window.history.length).toBe(steps);
+  await press("Memberships 1");
+  await press("Memberships 1");
+  expect(window.history.length).toBe(steps + 1);
+  // A link to a card that has gone is another address, which All leaves.
+  await act(async () => window.history.replaceState(null, "", "/wallet?card=gone.ttl"));
+  await press("All 2");
+  expect(window.location.search).toBe("");
+});
+// At 375 px an EAN in groups broke over two lines; `.wallet-show-number` in wallet.css.
+it("shows a number of thirteen digits or more small enough for one line", async () => {
+  const props = { close: vi.fn(), focusCard: vi.fn() };
+  const long = async (identifier: string) => {
+    await act(async () => root.render(<ShowMode item={{ ...passport, identifier }} {...props} />));
+    return document.querySelector<HTMLElement>(".wallet-show-number")?.dataset.long;
+  };
+  expect(await long("2633 0055 5019 5")).toBe("true");
+  expect(await long("2633005550195")).toBe("true");
+  expect(await long("DEMO-GYM-108")).toBe("false");
 });
