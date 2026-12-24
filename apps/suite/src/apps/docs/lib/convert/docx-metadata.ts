@@ -79,7 +79,9 @@ export function identifyDocxBlocks(
     const original = styleId
       ? originalStyles[paragraph ? "paragraph" : "table"].get(styleId)
       : undefined;
-    const name = original?.getElementsByTagNameNS(WORD, "name")[0];
+    const name = paragraph
+      ? formatting.styleName(styleId)
+      : original?.getElementsByTagNameNS(WORD, "name")[0];
     if (name) alias.append(name.cloneNode(true));
     definitions.documentElement.append(alias);
   }

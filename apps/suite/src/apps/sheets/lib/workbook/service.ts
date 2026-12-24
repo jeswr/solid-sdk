@@ -702,9 +702,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       });
       return create({ title, snapshot: workbook as unknown as Snapshot });
     },
-    async createFromXlsx({ title, data }) {
+    async createFromXlsx({ title, data, leftOut = [] }) {
       const { readXlsx } = await import("../xlsx");
-      return create({ title, snapshot: readXlsx(data, { title }) });
+      return create({ title, snapshot: readXlsx(data, { title, leftOut }) });
     },
     open,
     openShared,
