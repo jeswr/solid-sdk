@@ -95,7 +95,7 @@ export function Overview() {
     [series, timeZone],
   );
   const asked = useSearchParams();
-  const keep = useAddress();
+  const keep = useAddress(asked);
   const furthest = useMemo(() => weeksBack(series, now, timeZone), [series, now, timeZone]);
   const back = Math.min(furthest, Math.max(0, Math.trunc(Number(asked?.get("week"))) || 0));
   const week = weekDays(now, timeZone, back);
@@ -323,29 +323,36 @@ function Choice({
  * held arrow key passes dozens of days a second, more than browsers let an address change, so a
  * run of days is written `soon`, once it rests on one.
  */
-function useAddress() {
-  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const write = useRef<() => void>(undefined);
+function useAddress(asked: { toString(): string } | null) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** The address as it should be, until Next has it too. */
+  const wanted = useRef<string>(undefined);
+  const write = useRef(() => {
+    clearTimeout(timer.current);
+    const search = wanted.current;
+    if (search === undefined) return;
+    const address = search ? `?${search}` : "";
+    if (window.location.search !== address)
+      window.history.replaceState(null, "", address || window.location.pathname);
+  });
   useEffect(() => {
-    // A link pressed straight after an arrow key leaves before the day is written, and Back would
-    // return to the day before it.
-    const now = () => write.current?.();
+    if (asked?.toString() === wanted.current) wanted.current = undefined;
+  }, [asked]);
+  useEffect(() => {
+    // A link can be pressed before the day is written, or while Next, still busy with the one
+    // before, puts that back. Back would then return to the wrong day.
+    const now = () => write.current();
     document.addEventListener("click", now, true);
     return () => {
       document.removeEventListener("click", now, true);
       // Left waiting, it would change the address of the next page.
-      clearTimeout(waiting.current);
+      clearTimeout(timer.current);
     };
   }, []);
-  return (asked: Record<string, string>, soon = false) => {
-    clearTimeout(waiting.current);
-    write.current = () => {
-      clearTimeout(waiting.current);
-      write.current = undefined;
-      const search = new URLSearchParams(asked).toString();
-      window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
-    };
-    if (soon) waiting.current = setTimeout(write.current, 150);
+  return (next: Record<string, string>, soon = false) => {
+    wanted.current = new URLSearchParams(next).toString();
+    clearTimeout(timer.current);
+    if (soon) timer.current = setTimeout(write.current, 150);
     else write.current();
   };
 }
@@ -406,7 +413,7 @@ export function Explore() {
   const linked = Boolean(told?.linked);
   const [chosen, setChosen] = useState(asked?.get("day"));
   const pair = result?.pairs.find((p) => p.day === chosen);
-  const keep = useAddress();
+  const keep = useAddress(asked);
   const ask = (next: { x?: string; y?: string; lag?: string }) => {
     const to = { x: x?.id ?? xId, y: y?.id ?? yId, lag, ...next };
     // Choosing what is already on the other side trades places.
@@ -572,7 +579,7 @@ export function Trends() {
     const { period: _, ...days } = Object.fromEntries(asked ?? []);
     return days;
   });
-  const keep = useAddress();
+  const keep = useAddress(asked);
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const trends = useMemo(() => {
     const start = shiftDay(calendarDay(now, timeZone), -period);

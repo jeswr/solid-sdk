@@ -121,7 +121,9 @@ test("a day is read off a trend by touch, mouse and keyboard, and opens in its a
   await expect(spending.getByText(/^On average .* a day over \d+ days/)).toBeVisible();
   await noOverflow(page);
   // Leaving by the link and coming Back returns to the day as well as the period.
-  await expect(page).toHaveURL(/period=150&money\.spending\.GBP=2026-\d\d-\d\d$/);
+  // The day before it, which the click chose, may still be in the address for a moment.
+  const at = new URL((await day.getAttribute("href")) as string, page.url()).searchParams;
+  await expect(page).toHaveURL(new RegExp(`period=150&money\\.spending\\.GBP=${at.get("to")}$`));
   const link = await day.innerText();
   await day.click();
   await expect(page.getByRole("heading", { name: "Transactions", level: 1 })).toBeVisible();
