@@ -833,16 +833,13 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(outside.filter((a) => a.getAttribute("data-prefetch") !== "off")).toEqual([]);
     await menu(detail.querySelector('[aria-label="More for Ada Fern"]'));
     await click(menuItem("Delete"));
-    await click(
-      button(document.querySelector('[role="alertdialog"]') as Element, "Delete contact"),
-    );
+    // It goes to Trash and can be undone, so nothing is asked.
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     await settle(() =>
       expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("39 contacts"),
     );
-    await settle(() =>
-      expect(toast).toHaveBeenCalledWith("Contact moved to Trash", expect.anything()),
-    );
-    await shownToast("Contact moved to Trash").undo();
+    await settle(() => expect(toast).toHaveBeenCalledWith("Deleted 'Ada Fern'", expect.anything()));
+    await shownToast("Deleted 'Ada Fern'").undo();
     await settle(() => expect(findRow(view.host, "Ada Fern").textContent).toContain("Family"));
     await view.unmount();
   });
@@ -1155,7 +1152,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(shownToast("2 contacts moved to Trash").shown).toBe(true));
     expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("38 contacts");
     // One toast for both, not one each.
-    expect(shownToast("Contact moved to Trash").shown).toBe(false);
+    expect(shownToast("Deleted 'Ada Fern'").shown).toBe(false);
     await shownToast("2 contacts moved to Trash").undo();
     await settle(() =>
       expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("40 contacts"),

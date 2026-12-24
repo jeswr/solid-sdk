@@ -15,6 +15,7 @@ import {
 } from "react";
 import { appFolder, appFolderFetch } from "@/lib/app-folder";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
 import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -98,21 +99,25 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
       session.session.webId,
       (message) => toast.error(message, { duration: Infinity }),
       browserIntentStorage,
-      (token) =>
-        toast(
-          "queued" in token
-            ? "Contact will move to Trash once your changes are saved"
-            : "Contact moved to Trash",
-          {
-            duration: 8000,
-            action: {
-              label: "Undo",
-              onClick: () => {
-                void controller.undo(token).catch(() => {});
-              },
+      (token) => {
+        const url = "queued" in token ? token.url : token.person.url;
+        const { people, trash } = controller.getSnapshot().data;
+        const name =
+          trash.find(({ data }) => data.original === url)?.data.contact.name ??
+          people.find((person) => person.url === url)?.data.name;
+        toast(name ? `Deleted '${name}'` : "Contact deleted", {
+          duration: 10_000,
+          ...("queued" in token
+            ? { description: "It moves to Trash once your changes are saved." }
+            : {}),
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void controller.undo(token).catch(() => {});
             },
           },
-        ),
+        });
+      },
       cache,
       new ContactsOutbox(
         browserStorage(),
@@ -255,6 +260,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   );
 }
 function useController() {
+  useDateRefresh();
   const controller = useContext(Context);
   if (!controller) throw new Error("ContactsProvider required");
   return controller;

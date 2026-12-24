@@ -25,9 +25,6 @@ async function deleteContact(page: Page, name: string, remaining: number) {
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name })).toBeVisible();
   await cardAction(page, "Delete");
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("It moves to Trash, where you can restore it for 30 days.");
-  await dialog.getByRole("button", { name: "Delete contact", exact: true }).click();
   await expect(count(page)).toHaveText(remaining === 1 ? "1 contact" : `${remaining} contacts`);
   await expect(page.locator(".con-save")).toHaveText("");
 }
@@ -40,7 +37,7 @@ async function openTrash(page: Page) {
 test("a deleted contact moves to Trash and is restored with its labels", async ({ page }) => {
   await open(page);
   await deleteContact(page, "Ada Fern", 39);
-  await expect(page.getByText("Contact moved to Trash", { exact: true })).toBeVisible();
+  await expect(page.getByText("Deleted 'Ada Fern'", { exact: true })).toBeVisible();
   await openTrash(page);
   const item = trashItem(page, "Ada Fern");
   await expect(item).toContainText(/Deleted \w{3} \d{1,2}, \d{4} · Family/);

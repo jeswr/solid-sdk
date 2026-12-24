@@ -68,9 +68,6 @@ test("creates, searches, edits, trashes and restores a contact across reloads", 
   await expect(contactCount(page)).toHaveText("1 contact matching “robin@example.org”");
   await contactRow(page, "Robin Example Edited").press("Enter");
   await cardAction(page, "Delete");
-  const confirmation = page.getByRole("alertdialog", { name: "Delete Robin Example Edited?" });
-  await accessible(page);
-  await confirmation.getByRole("button", { name: "Delete contact", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No matches", exact: true })).toBeVisible();
   await expect(page.locator(".con-save")).toHaveText("");
   await navigateContacts(page, /^Trash/);
