@@ -32,6 +32,46 @@ test("Tasks keeps a task in the Inbox", async ({ page }) => {
   await expect(main(page).getByText("Water the tomatoes").first()).toBeVisible();
 });
 
+// The project's page has a temporary address until the pod has the project. The move to its lasting
+// one used to close the box a task was being typed in, before the task was saved.
+test("Tasks keeps a task typed into a project that is still being created", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+  let create = () => {};
+  const held = new Promise<void>((resolve) => {
+    create = resolve;
+  });
+  await page.route(/\/greenhouse\.ttl$/, async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
+  const drawer = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+  if (PHONE) await drawer.click();
+  await button(page, "New project").click();
+  await page.getByLabel("New project name", { exact: true }).fill("Greenhouse");
+  await page.getByLabel("New project name", { exact: true }).press("Enter");
+  await page
+    .getByRole("link", { name: /Greenhouse/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Greenhouse" })).toBeVisible();
+  const temporary = page.url();
+  if (PHONE) await button(page, "New task").click();
+  else await page.keyboard.press("q");
+  const input = page.getByPlaceholder(/^Add a task…/);
+  await input.fill("Clean the glass");
+  create();
+  await expect(page).not.toHaveURL(temporary);
+  await expect(input).toHaveValue("Clean the glass");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(main(page).getByText("Clean the glass").first()).toBeVisible();
+  await reload(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Greenhouse" })).toBeVisible();
+  await expect(main(page).getByText("Clean the glass").first()).toBeVisible();
+});
+
 test("Notes keeps a note", async ({ page }) => {
   await page.goto("/notes");
   await button(page, "Create a note").click();

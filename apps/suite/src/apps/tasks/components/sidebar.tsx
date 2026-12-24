@@ -765,8 +765,11 @@ export function TasksSidebar() {
               const title = name.trim();
               setCreating(false);
               setName("");
+              const from = location.href;
               void tasks.createProject(title).then((project) => {
-                if (project) router.push(`/tasks/p/${encodeRef(project.url)}`);
+                // Whoever has gone on to something else meanwhile stays there.
+                if (project && location.href === from)
+                  router.push(`/tasks/p/${encodeRef(project.url)}`);
               });
             }}
           >

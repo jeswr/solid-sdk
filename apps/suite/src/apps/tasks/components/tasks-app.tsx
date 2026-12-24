@@ -40,6 +40,7 @@ import { TasksDnd } from "./dnd/tasks-dnd";
 import "./detail/detail.css";
 import { TasksShortcutHelp } from "./shortcut-help";
 import { TasksSidebar } from "./sidebar";
+import { projectHref } from "./view-toggle";
 import { ViewTools, ViewToolsContext } from "./view-tools";
 
 function TasksChrome({ children }: { children: ReactNode }) {
@@ -59,18 +60,31 @@ function TasksChrome({ children }: { children: ReactNode }) {
   } catch {
     /* The project route renders its own not-found state. */
   }
-  const activeProject = tasks.projects.find((project) => project.url === projectUrl);
+  // A new project can be opened before the pod has it, at a temporary address.
+  const lastingUrl = projectUrl && tasks.cache.projectUrl(projectUrl);
+  const activeProject = tasks.projects.find((project) => project.url === lastingUrl);
   useLiveUpdates(projectUrl);
   const projectLoad = projectUrl ? tasks.tasks[projectUrl] : undefined;
+  const onBoard = pathname.endsWith("/board");
+  useEffect(() => {
+    if (lastingUrl && lastingUrl !== projectUrl)
+      router.replace(projectHref(lastingUrl, onBoard ? "board" : "list"));
+  }, [lastingUrl, projectUrl, onBoard, router]);
   // Navigating to a project may reopen one removed from Shared with me; a re-render on the
   // same route may not, so a project removed while it is showing stays removed.
   useEffect(() => {
     if (projectUrl) tasks.cache.allowSharedProject(projectUrl);
   }, [projectUrl, tasks.cache]);
   useEffect(() => {
-    if (projectUrl && tasks.status === "ready" && !activeProject && !projectLoad)
+    if (
+      projectUrl &&
+      projectUrl === lastingUrl &&
+      tasks.status === "ready" &&
+      !activeProject &&
+      !projectLoad
+    )
       void tasks.cache.openProject(projectUrl);
-  }, [projectUrl, activeProject, projectLoad, tasks.status, tasks.cache]);
+  }, [projectUrl, lastingUrl, activeProject, projectLoad, tasks.status, tasks.cache]);
   useEffect(() => {
     if (
       projectUrl &&
@@ -235,10 +249,18 @@ function TasksChrome({ children }: { children: ReactNode }) {
       return true;
     },
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: navigation closes the overlay.
+  // Navigation closes the overlay, but not a new project's page moving to its lasting address.
+  const shown = useRef({ pathname, projectUrl });
   useEffect(() => {
-    setQuickAdd(false);
-  }, [pathname]);
+    const before = shown.current;
+    shown.current = { pathname, projectUrl };
+    if (before.pathname === pathname) return;
+    const moved =
+      before.projectUrl !== undefined &&
+      before.projectUrl !== projectUrl &&
+      tasks.cache.projectUrl(before.projectUrl) === projectUrl;
+    if (!moved) setQuickAdd(false);
+  }, [pathname, projectUrl, tasks.cache]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (

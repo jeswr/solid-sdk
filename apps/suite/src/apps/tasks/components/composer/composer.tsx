@@ -275,8 +275,10 @@ export function Composer({
             target = await createProject();
           }
         } else if (!target) {
-          const targetUrl =
-            draft.project?.kind === "existing" ? draft.project.url : defaults?.projectUrl;
+          // A project just created may have got its lasting address since this form opened.
+          const targetUrl = cache.projectUrl(
+            draft.project?.kind === "existing" ? draft.project.url : (defaults?.projectUrl ?? ""),
+          );
           target =
             snapshot.projects.find((item) => item.url === targetUrl) ??
             (targetUrl === project.url ? project : undefined);
