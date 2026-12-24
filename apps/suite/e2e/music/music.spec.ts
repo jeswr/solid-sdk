@@ -385,7 +385,11 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
   page,
 }, info) => {
   await ready(page, "/music/tracks", "Songs");
-  const phone = (page.viewportSize()?.width ?? 0) < 768;
+  const width = page.viewportSize()?.width ?? 0;
+  const phone = width < 768;
+  // On a tablet Add music is in the sidebar, a drawer behind the header's button.
+  if (!phone && width < 1024)
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page.getByRole("button", { name: "Add music", exact: true }).click();
   await page.getByRole("menuitem", { name: "Music files…", exact: true }).click();
   const upload = page.getByRole("dialog", { name: "Add music files", exact: true });

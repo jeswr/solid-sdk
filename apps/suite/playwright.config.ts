@@ -18,10 +18,12 @@ export default defineConfig({
   testIgnore: ["**/visual/**", "**/shell-css/**", "**/live/**", "**/phone/**"],
   outputDir: "../../artifacts/playwright/DS-01",
   fullyParallel: true,
-  workers: 2,
+  workers: Number(process.env.SUITE_E2E_WORKERS ?? 2),
   forbidOnly: Boolean(process.env.CI),
   reporter: "list",
   timeout: 60000,
+  // A page of a busy machine can take longer than Playwright's five seconds.
+  expect: { timeout: 10_000 },
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     // Specs of single apps count what a list holds, so they open the demo without its story.

@@ -80,6 +80,42 @@ describe("delivery plan", () => {
     expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
   });
 
+  it("runs the specs of the apps a pull request touches, on a desktop and on a phone", () => {
+    const smoke = plan({ suite: true })[0];
+    const browser = { all: false, specs: ["e2e/trips.spec.ts", "e2e/groups.spec.ts"] };
+    const [demo, phone] = plan({ suite: true, browser });
+    expect(demo).toEqual({ ...smoke, specs: `${smoke.specs} e2e/trips.spec.ts` });
+    expect(phone).toEqual({
+      name: "suite-phone",
+      config: "playwright.config.ts",
+      project: "375-light",
+      specs: "e2e/trips.spec.ts e2e/groups.spec.ts",
+    });
+    // Nothing of the Suite's own changed: the smoke files alone.
+    expect(plan({ suite: true, browser: { all: false, specs: [] } })).toEqual(
+      plan({ suite: true }),
+    );
+  });
+
+  it("splits every spec between runners when a pull request changes shared code", () => {
+    const shards = (rows) => rows.filter(({ shard }) => shard);
+    const wide = plan({ suite: true, browser: { all: true, specs: ["e2e/trips.spec.ts"] } });
+    expect(shards(wide).map(({ shard }) => shard)).toEqual(["1/3", "2/3", "3/3"]);
+    for (const row of shards(wide)) {
+      expect(row.specs).toBeUndefined();
+      expect(row.project).toBe("1280-light");
+    }
+    expect(wide.some(({ name }) => name === "suite-smoke")).toBe(false);
+    expect(wide.some(({ name }) => name === "suite-phone")).toBe(true);
+    const specs = Array.from({ length: 46 }, (_, index) => `e2e/${index}.spec.ts`);
+    const many = plan({ suite: true, browser: { all: false, specs } });
+    expect(shards(many)).toEqual(shards(wide));
+    expect(many.some(({ name }) => name === "suite-phone")).toBe(false);
+    const step = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
+    expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
+    expect(step.run).toContain('args+=("--shard=$SHARD")');
+  });
+
   it("runs every live journey nightly on each kind of server", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(

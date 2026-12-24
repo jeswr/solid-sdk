@@ -15,6 +15,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { browserSpecs } from "./browser-specs.mjs";
 
 /** The gate's shards. `root` runs the root checks, so it always runs. Keep `rest`'s
  * exclusions in step with the heavy shards' filters. */
@@ -81,9 +82,15 @@ const TASKS_CSS_INPUTS = [
 
 // The browser and live jobs use the same affected graph as the shards, plus a few
 // inputs outside that graph (including the two CSS harnesses' pinned servers).
-export function deliveryJobs({ full, suite, relay, changed }) {
+export function deliveryJobs({ full, suite, relay, changed, browser }) {
   const common =
-    full || changed([...NATIVE_ROOT_FILES, "scripts/gate-plan.mjs", "scripts/delivery-report.mjs"]);
+    full ||
+    changed([
+      ...NATIVE_ROOT_FILES,
+      "scripts/gate-plan.mjs",
+      "scripts/browser-specs.mjs",
+      "scripts/delivery-report.mjs",
+    ]);
   const rows = [];
   if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
   if (!common) {
@@ -133,26 +140,8 @@ export function deliveryJobs({ full, suite, relay, changed }) {
       });
     }
   } else {
-    // Keep the entire sst-2tz4 regression files in smoke, including intermittent cases.
     rows.push(
-      {
-        name: "suite-smoke",
-        config,
-        project: "1280-light",
-        specs: [
-          "e2e/tasks/tasks-complete.spec.ts",
-          "e2e/tasks/tasks-frame.spec.ts",
-          "e2e/tasks/tasks-reminders.spec.ts",
-          "e2e/calendar/views.spec.ts",
-          "e2e/health/knowledge.spec.ts",
-          "e2e/shell/page-policy.spec.ts",
-          "e2e/shell/sign-in.spec.ts",
-          "e2e/welcome/welcome.spec.ts",
-          "e2e/groups.spec.ts",
-          // Every app must stay quick to open: a budget on the pod requests it waits for.
-          "e2e/open-speed.spec.ts",
-        ].join(" "),
-      },
+      ...browserRows(config, browser),
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
       liveJourneys,
@@ -167,6 +156,66 @@ export function deliveryJobs({ full, suite, relay, changed }) {
   }
   rows.push({ name: "tasks-css" });
   return rows;
+}
+
+// Keep the entire sst-2tz4 regression files in smoke, including intermittent cases.
+const SMOKE = [
+  "e2e/tasks/tasks-complete.spec.ts",
+  "e2e/tasks/tasks-frame.spec.ts",
+  "e2e/tasks/tasks-reminders.spec.ts",
+  "e2e/calendar/views.spec.ts",
+  "e2e/health/knowledge.spec.ts",
+  "e2e/shell/page-policy.spec.ts",
+  "e2e/shell/sign-in.spec.ts",
+  "e2e/welcome/welcome.spec.ts",
+  "e2e/groups.spec.ts",
+  // Every app must stay quick to open: a budget on the pod requests it waits for.
+  "e2e/open-speed.spec.ts",
+];
+/** More files than this take one runner longer than the gate's other jobs. */
+const ONE_RUNNER_SPECS = 45;
+const BROWSER_SHARDS = 3;
+
+// AUTHORED-BY Claude Opus 5.6
+// A pull request runs the specs of the apps it touches on a desktop and on a phone, and the
+// smoke files whatever it touches. One that changes code every app uses runs every spec on a
+// desktop, split between runners. A push to main runs the smoke files: its pull request ran
+// the rest, and the nightly run covers every spec at every size and theme.
+function browserRows(config, browser = { all: false, specs: [] }) {
+  const many = browser.specs.length > ONE_RUNNER_SPECS;
+  const rows =
+    browser.all || many
+      ? Array.from({ length: BROWSER_SHARDS }, (_, index) => ({
+          name: `suite-browser-${index + 1}`,
+          config,
+          project: "1280-light",
+          shard: `${index + 1}/${BROWSER_SHARDS}`,
+        }))
+      : [
+          {
+            name: "suite-smoke",
+            config,
+            project: "1280-light",
+            specs: [...new Set([...SMOKE, ...browser.specs])].join(" "),
+          },
+        ];
+  if (browser.specs.length > 0 && !many)
+    rows.push({
+      name: "suite-phone",
+      config,
+      project: "375-light",
+      specs: browser.specs.join(" "),
+    });
+  return rows;
+}
+
+function changedFiles(base) {
+  return execFileSync("git", ["diff", "--name-only", "--no-renames", base, "HEAD"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .split("\n")
+    .filter(Boolean);
 }
 
 function changed(paths) {
@@ -238,6 +287,10 @@ function main() {
     relay:
       full || taskCount(dry(["test", ...affected, "--filter=@jeswr/app-notification-relay"])) > 0,
     changed,
+    // Set for pull requests only (see gate.yml).
+    ...(process.env.TURBO_SCM_BASE && !full
+      ? { browser: browserSpecs(changedFiles(process.env.TURBO_SCM_BASE)) }
+      : {}),
   });
   const matrix = JSON.stringify({ include: plannedShards(SHARDS, counts) });
   // The merged Suite coverage check runs when the Suite shards do.

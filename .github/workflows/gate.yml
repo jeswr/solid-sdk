@@ -50,6 +50,9 @@ jobs:
             /*
             !/*/
             /scripts/gate-plan.mjs
+            /scripts/browser-specs.mjs
+            /apps/suite/src/
+            /apps/suite/e2e/**/*.ts
             /packages/*/package.json
             /packages/*/turbo.json
             /apps/*/package.json
@@ -303,6 +306,7 @@ jobs:
           CONFIG: ${{ matrix.config }}
           PROJECT: ${{ matrix.project }}
           SPECS: ${{ matrix.specs }}
+          SHARD: ${{ matrix.shard }}
           MATRIX: "1"
           # Allow time after a Playwright timeout for JSON finalization and upload.
           LIMIT_MS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8700000 || 1800000 }}
@@ -320,6 +324,7 @@ jobs:
             for file in "${files[@]}"; do test -f "$file"; done
             args+=("${files[@]}")
           fi
+          if [[ -n "$SHARD" ]]; then args+=("--shard=$SHARD"); fi
           if [[ "$CONFIG" == playwright.css.config.ts ]]; then
             # CSS owns its Next dev server and issuer. Never retain login traces.
             args+=(--trace=off)
@@ -345,6 +350,9 @@ jobs:
               sleep 1
             done
             export SUITE_E2E_REUSE_SERVER=1
+            # The runner has four cores and nothing else to do; each scenario takes as long
+            # as it does with two workers.
+            export SUITE_E2E_WORKERS=4
           fi
           pnpm exec playwright test --config="$CONFIG" --reporter=list,json \
             --retries=0 --forbid-only --fail-on-flaky-tests --update-snapshots=none \
