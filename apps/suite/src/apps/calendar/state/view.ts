@@ -11,7 +11,7 @@ import type {
   Reminder,
   StoredItem,
 } from "../lib/model";
-import type { DueTask } from "./task-due";
+import type { DueTask } from "./due-task";
 
 export const VIEWS = ["month", "week", "day", "agenda"] as const;
 export type CalendarView = (typeof VIEWS)[number];
@@ -259,6 +259,7 @@ export function preferencesKey(webId: string): string {
   return `suite:calendar:${webId}`;
 }
 export function defaultWeekStart(locale?: {
+  region?: string;
   weekInfo?: { firstDay: number };
   getWeekInfo?: () => { firstDay: number };
 }): number {

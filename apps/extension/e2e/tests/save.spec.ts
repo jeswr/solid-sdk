@@ -28,7 +28,8 @@ const SLOW = { timeout: 20_000 };
 const RECIPE = {
   '@context': 'https://schema.org',
   '@type': 'Recipe',
-  name: 'Smoky <img src=x onerror=alert(1)> beans',
+  // Recipes drops real tags from a name; encoded ones come out as text that looks like a tag.
+  name: 'Smoky &lt;img src=x onerror=alert(1)&gt; beans',
   recipeIngredient: ['2 tins of beans', '1 onion'],
   recipeInstructions: [
     { '@type': 'HowToStep', text: 'Chop the onion.' },
