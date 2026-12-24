@@ -96,6 +96,20 @@ it.each([
   expect(ensure).toHaveBeenCalledOnce();
 });
 
+it("registers again after a competing set-up without making its folder again", async () => {
+  discovery.mockResolvedValue([]);
+  ensure.mockRejectedValueOnce(new DriveError("conflict", 412, "https://pod.example/profile"));
+  let drive!: ReturnType<typeof useDrive>;
+  function Probe() {
+    drive = useDrive();
+    return null;
+  }
+  await mount(h(DriveProvider, { session, children: h(Probe) }));
+  expect(drive.driveRoot).toBe("https://pod.example/drive/");
+  expect(ensure).toHaveBeenCalledTimes(2);
+  expect(createFolder).toHaveBeenCalledOnce();
+});
+
 it("bounds bootstrap restarts and uses fresh conditional-write captures each time", async () => {
   discovery.mockResolvedValue([]);
   const error = new BootstrapIdentityError("https://pod.example/settings/privateTypeIndex.ttl");

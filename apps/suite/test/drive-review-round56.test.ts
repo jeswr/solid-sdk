@@ -112,8 +112,8 @@ it.each([
   let checks = 0;
   f.after(async (url, method, response) => {
     if (url === to && method === "PUT" && response.ok) created = true;
-    // Install discovers the resource after the three binding HEADs.
-    if (!installed && created && url === to && method === "HEAD" && ++checks === 4) {
+    // Install discovers the resource after the caller's HEAD and the binding's.
+    if (!installed && created && url === to && method === "HEAD" && ++checks === 3) {
       installed = true;
       f.policies.set(`${to}.policy`, revoked);
     }

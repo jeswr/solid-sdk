@@ -96,8 +96,9 @@ it.each([
       method === "GET" &&
       response.ok &&
       (timing === "before" ? previousRead && !uploaded : uploaded) &&
-      ++bindingReads === 2
+      ++bindingReads === 1
     ) {
+      // The binding has just read the old policy, so only the separate check can see this one.
       widened = true;
       f.policies.set(`${url}.policy`, await aclBody(url, true));
     }
