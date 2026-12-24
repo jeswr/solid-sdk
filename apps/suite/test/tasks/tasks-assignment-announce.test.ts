@@ -6,6 +6,7 @@ import { announceAssignment, canAnnounce } from "../../src/apps/tasks/state/assi
 const session = {
   webId: "https://alice.example/profile#me",
   displayName: "Alice",
+  storageUrl: "https://alice.example/",
   publicFetch: vi.fn() as unknown as typeof fetch,
   mode: "solid" as const,
 };
@@ -21,7 +22,11 @@ describe("assignment announce", () => {
     const notify = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
     const factory = vi.fn(() => notify);
     expect(await announceAssignment(session, assignment, factory)).toBe(true);
-    expect(factory).toHaveBeenCalledWith({ webId: session.webId, fetch: session.publicFetch });
+    expect(factory).toHaveBeenCalledWith({
+      webId: session.webId,
+      fetch: session.publicFetch,
+      ownStorageRoots: [session.storageUrl],
+    });
     expect(notify).toHaveBeenCalledWith(assignment.assignee, {
       type: "Announce",
       actor: session.webId,
@@ -60,7 +65,12 @@ describe("assignment announce", () => {
     expect(factory).not.toHaveBeenCalled();
     expect(
       await announceAssignment(
-        { webId: session.webId, displayName: "Alice", mode: "solid" },
+        {
+          webId: session.webId,
+          storageUrl: session.storageUrl,
+          displayName: "Alice",
+          mode: "solid",
+        },
         assignment,
         factory,
       ),

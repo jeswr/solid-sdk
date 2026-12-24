@@ -87,7 +87,10 @@ it.each([
   const saving = saveBlob(blob, "export.csv", "text/csv");
   if (fails) await expect(saving).rejects.toThrow("download failed");
   else await expect(saving).resolves.toBe(true);
-  expect(url).toHaveBeenCalledWith(blob);
+  // Bytes without a type are published as a file to save, never left for the browser to guess.
+  expect(url.mock.calls.map(([file]) => [(file as Blob).type, (file as Blob).size])).toEqual([
+    ["application/octet-stream", blob.size],
+  ]);
   expect(anchor).toMatchObject({ href: "blob:export", download: "export.csv" });
   expect(click).toHaveBeenCalledOnce();
   expect(mocks.shareFiles).not.toHaveBeenCalled();

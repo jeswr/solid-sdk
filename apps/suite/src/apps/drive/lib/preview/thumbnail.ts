@@ -3,6 +3,7 @@
  * Small pictures of files for Drive's listings: what can have one, how much of a file may be read
  * for it, and how it is drawn. Nothing here fetches; the caller supplies the bytes.
  */
+import { imageBlobUrl, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { DriveItem } from "../client/client";
 import { decodePreviewText } from "../files/text";
 import { parseCsvPreview, previewKind } from "../view/view";
@@ -100,7 +101,7 @@ async function shrink(blob: Blob): Promise<Blob | undefined> {
  * on this site. An image element runs no scripts and loads nothing that the drawing links to.
  */
 async function drawSvg(blob: Blob): Promise<Blob | undefined> {
-  const url = URL.createObjectURL(new Blob([blob], { type: "image/svg+xml" }));
+  const url = await imageBlobUrl(new Blob([blob], { type: "image/svg+xml" }));
   try {
     const image = new Image();
     image.src = url;
@@ -113,7 +114,7 @@ async function drawSvg(blob: Blob): Promise<Blob | undefined> {
 
 /** A frame from near the start of a film, which is rarely black. */
 async function frame(blob: Blob, signal: AbortSignal): Promise<Blob | undefined> {
-  const url = URL.createObjectURL(blob);
+  const url = mediaBlobUrl(blob);
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;

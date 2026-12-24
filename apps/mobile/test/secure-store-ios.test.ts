@@ -140,7 +140,10 @@ describe("iOS secure store guardrails", () => {
     expect(plugin).toContain("UIScene.didEnterBackgroundNotification");
     expect(plugin).toContain("UIApplication.didEnterBackgroundNotification");
     expect(plugin).toContain("UIScene.didDisconnectNotification");
-    expect(plugin).toContain("@objc private func backgrounded() { cancelReads() }");
+    // Backgrounding ends prompts only; a read without one goes on (sst-5rq8).
+    expect(plugin).toMatch(
+      /@objc private func backgrounded\(\) \{\s+cancellation\.paused\(\)\s+queue\.async \{ \(try\? self\.loaded\?\.get\(\)\)\?\.cancelInvalidated\(\) \}/,
+    );
     expect(plugin).toMatch(
       /func navigationChanged\(\) \{\s+cancellation\.documentChanged\(\)\s+queue\.async/,
     );
@@ -191,7 +194,7 @@ describe("iOS secure store guardrails", () => {
     const store = read("App/SecureStore.swift");
     expect(store).toContain("let documentGeneration: UInt64");
     expect(store).toContain("private var documentGeneration: UInt64 = 0");
-    expect(store).toContain("documentGeneration: documentGeneration)");
+    expect(store).toContain("documentGeneration: documentGeneration, pauses: pauses)");
     expect(store).toMatch(
       /func documentChanged\(\) \{\s+lock\.lock\(\)\s+defer \{ lock\.unlock\(\) \}[\s\S]*?documentGeneration &\+= 1/,
     );

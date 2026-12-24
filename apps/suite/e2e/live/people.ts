@@ -195,3 +195,93 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
   },
 });
 export { expect };
+
+/**
+ * Let anyone read `folder` and whatever is made in it later, as another app or a server's own
+ * defaults might. Written with the person's own credentials, by nothing of the suite's.
+ */
+export async function openToEveryone(browser: Browser, person: Person, folder: string) {
+  const context = await newContext(browser);
+  try {
+    const page = await context.newPage();
+    await page.goto(`${POD_ORIGIN}/.account/login/password/`);
+    const status = await page.evaluate(
+      async ({ person, folder }) => {
+        const post = async (url: string, body: unknown) => {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { accept: "application/json", "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) throw new Error(`Account API ${response.status}`);
+          return response.json();
+        };
+        await post("/.account/login/password/", { email: person.email, password: person.password });
+        const { controls } = await (
+          await fetch("/.account/", { headers: { accept: "application/json" } })
+        ).json();
+        const client = await post(controls.account.clientCredentials, {
+          name: "outside",
+          webId: person.webId,
+        });
+        const encode = (bytes: Uint8Array) =>
+          btoa(String.fromCharCode(...bytes))
+            .replaceAll("+", "-")
+            .replaceAll("/", "_")
+            .replaceAll("=", "");
+        const text = (value: unknown) =>
+          encode(
+            new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value)),
+          );
+        const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
+        const keys = await crypto.subtle.generateKey(algorithm, true, ["sign"]);
+        const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", keys.publicKey);
+        const proof = async (method: string, url: string) => {
+          const signed = `${text({ alg: "ES256", typ: "dpop+jwt", jwk: { kty, crv, x, y } })}.${text(
+            {
+              htm: method,
+              htu: url,
+              jti: crypto.randomUUID(),
+              iat: Math.floor(Date.now() / 1000),
+            },
+          )}`;
+          const signature = await crypto.subtle.sign(
+            algorithm,
+            keys.privateKey,
+            new TextEncoder().encode(signed),
+          );
+          return `${signed}.${encode(new Uint8Array(signature))}`;
+        };
+        const tokens = `${location.origin}/.oidc/token`;
+        const { access_token } = await (
+          await fetch(tokens, {
+            method: "POST",
+            headers: {
+              authorization: `Basic ${btoa(`${encodeURIComponent(client.id)}:${encodeURIComponent(client.secret)}`)}`,
+              dpop: await proof("POST", tokens),
+              "content-type": "application/x-www-form-urlencoded",
+            },
+            body: "grant_type=client_credentials&scope=webid",
+          })
+        ).json();
+        const rule = `acl:accessTo <${folder}>; acl:default <${folder}>`;
+        const response = await fetch(`${folder}.acl`, {
+          method: "PUT",
+          headers: {
+            authorization: `DPoP ${access_token}`,
+            dpop: await proof("PUT", `${folder}.acl`),
+            "content-type": "text/turtle",
+          },
+          body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+[] a acl:Authorization; acl:agent <${person.webId}>; ${rule}; acl:mode acl:Read, acl:Write, acl:Control.
+[] a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>; ${rule}; acl:mode acl:Read.`,
+        });
+        return response.status;
+      },
+      { person, folder },
+    );
+    expect([200, 201, 205]).toContain(status);
+  } finally {
+    await context.close();
+  }
+}

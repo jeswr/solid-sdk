@@ -29,14 +29,15 @@ the key that signed an in-force Halt would let the agent resume. So `revokeAppro
    any control can't be read, or if a control signed by the key couldn't be checked (its key
    lookup failed). A control that was never valid, such as a bad signature, doesn't block
    revocation.
-3. Refuses while the key has an in-force binding change that both allows and limits the agent
-   (for example connecting an account while turning sending off). Re-signing it would carry the
-   permissive part forward, and letting it lapse would drop the restrictive part. Binding changes
-   expire within a day.
+3. Splits a binding change that both allows and limits the agent (for example connecting an
+   account while turning sending off): only the limiting part is signed again, because re-signing
+   the rest would carry the permission forward. A change that disconnects an account or turns an
+   action off never expires on its own, so ones past their expiry are signed again too.
 4. Re-signs, with this device's key, every verified, owner-attributed, in-force control that
    the revoked key signed and that can only restrict the agent: Halt, RevokeMandate, Archive,
    and a SetBindingState that disables or disconnects an account or turns actions off. Each
-   copy keeps the original claims, including the creation time, so ordering is unchanged. Its
+   copy keeps the original claims, including the creation time, so ordering is unchanged (a copy of
+   an account limit gets a standing expiry). Its
    id is `<original>.resigned-<uuid>.trig`, which names the original.
 5. Verifies each copy against the current profile before storing it, and stops at the first
    failure.
@@ -61,6 +62,20 @@ permissions are granted again).
 
 A signed removal record, which would let verifiers keep honouring statements made before the
 removal, is tracked as a follow-up bead rather than built here.
+
+## Account settings (`lib/accounts.ts`)
+
+Disconnect, Reconnect and the Read, Triage, Draft and Send switches each sign a SetBindingState
+control. The screen and the agent apply the same rules (`foldBindingControls` with a time, in
+agent-model): a limit stands until a later change permits it, and a permission counts for a year.
+Changes apply in signing order, so a new one is dated after every change already stored. If the last
+one is dated in the future, a limit still saves and a permission asks the owner to check the clocks.
+There they can replace that change: what is off now is signed again with today's date, the
+future-dated controls for that account are deleted, and then the permission is signed.
+The card gives the date when a permission runs out and an earlier limit would apply again. In the
+last 60 days it offers to renew, which signs the same permission for another year.
+The card says the agent's computer has received the latest change only when its heartbeat names that
+control. Until then it says the agent may still use the account as before.
 
 ## Sharing with an auditor (`lib/share-audit.ts`)
 

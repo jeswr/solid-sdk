@@ -428,5 +428,6 @@ database left under the earlier `suite.sheets.offline:` name. When an own workbo
 editor opens that copy view only, labelled "Offline copy" with the time it was stored, without
 opening the collaboration log or comments, and shows edits still queued from an earlier visit.
 It reloads from the pod when the connection returns, including when the connection returned
-while the copy was being read. Shared workbooks are not stored. As with the collaborative
-mirror, copies are not cleared on sign-out.
+while the copy was being read. Shared workbooks are not stored. Signing out deletes these
+copies, and the collaborative mirror (`suite.sheets.workbook:`) unless it holds edits that may
+not have reached the pod: that one stays for the account and the sign-out notice counts it.

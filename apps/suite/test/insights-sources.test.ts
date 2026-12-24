@@ -47,7 +47,7 @@ import {
   musicSource,
   tasksSource,
 } from "../src/apps/insights/lib/sources";
-import { ModelError } from "../src/apps/tasks/lib/model/errors";
+import { ModelError, ProjectFolderError } from "../src/apps/tasks/lib/model/errors";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const now = new Date("2026-11-11T15:00:00Z");
@@ -117,6 +117,23 @@ describe("source adapters", () => {
     const result = await musicSource.read(context);
     expect(result[0]?.points.map((p) => p.value)).toEqual([1, 1]);
     expect(mock.music).toHaveBeenCalledWith(session.fetch, session.storageUrl, now, 6);
+  });
+  it("counts other projects while one needs its task folder repaired", async () => {
+    const url = "https://insights.test/tasks/a/closed.ttl";
+    const dataset = buildTask(url, { title: "Done", state: "closed", endedAt: now });
+    let problem: Error = new ProjectFolderError(
+      { url: "https://insights.test/tasks/b.ttl", etag: null } as never,
+      undefined,
+    );
+    mock.projects.mockImplementation(async (onError?: (url: string, error: unknown) => void) => {
+      if (!onError) throw problem;
+      onError("https://insights.test/tasks/b.ttl", problem);
+      return [{ tracker: { stateStore: "https://insights.test/tasks/a/" } }];
+    });
+    mock.tasks.mockResolvedValue([{ url, dataset }]);
+    expect((await tasksSource.read(context))[0]?.points).toHaveLength(1);
+    problem = new ModelError(500, "https://insights.test/tasks/b.ttl");
+    await expect(tasksSource.read(context)).rejects.toBe(problem);
   });
   it("counts only completed tasks with a completion date, once per document", async () => {
     mock.projects.mockResolvedValue([

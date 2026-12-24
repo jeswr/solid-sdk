@@ -14,10 +14,14 @@
  * No `chrome.*` / `fetch` / storage here — this is exhaustively unit-testable.
  */
 
+import { plainText } from '../../shared/plain-text';
 import { type GrantMode, normaliseModes } from './class-grant';
 
 /** The hard ceiling on a grant's lifetime: 365 days. A longer request is clamped to this. */
 export const MAX_GRANT_MS = 365 * 24 * 60 * 60 * 1000;
+
+/** The longest purpose kept and shown; a longer one is cut short. */
+export const MAX_PURPOSE_LENGTH = 200;
 
 /** The raw, untrusted request payload as it arrives from the page bridge. */
 export interface RawAccessRequest {
@@ -33,7 +37,7 @@ export interface AccessRequestSpec {
   readonly classes: readonly string[];
   /** The recognised, deduped modes requested. */
   readonly modes: readonly GrantMode[];
-  /** The declared purpose (kept verbatim as an audit anchor), or `null`. */
+  /** The site's stated purpose as one short line of plain text, or `null`. */
   readonly purpose: string | null;
   /** Absolute expiry for a grant minted now, epoch ms (`now + clamped(duration)`). */
   readonly expiresAt: number;
@@ -112,7 +116,7 @@ export function normaliseAccessRequest(
   const clamped = Math.min(durationMs, MAX_GRANT_MS);
 
   const purpose =
-    typeof raw.purpose === 'string' && raw.purpose.trim().length > 0 ? raw.purpose.trim() : null;
+    typeof raw.purpose === 'string' ? plainText(raw.purpose, MAX_PURPOSE_LENGTH) || null : null;
 
   return { classes, modes, purpose, expiresAt: now + clamped, durationMs: clamped };
 }

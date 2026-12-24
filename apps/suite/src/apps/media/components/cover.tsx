@@ -3,6 +3,7 @@
 "use client";
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import type { MediaEntry } from "@jeswr/solid-media-log";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useEffect, useRef, useState } from "react";
 import type { MediaFiles } from "../lib/pod-files";
 import { useMediaApp } from "../state/media-context";
@@ -65,7 +66,7 @@ export function useLocalImage(
       try {
         const blob = await reader.current(url, controller.signal);
         if (controller.signal.aborted || !blob.size) return;
-        src = URL.createObjectURL(blob);
+        src = rasterBlobUrl(blob);
         setShown({ url, src });
       } catch {
         // The drawn cover stays when a picture can't be loaded safely.

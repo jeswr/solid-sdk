@@ -80,6 +80,10 @@ it("keeps another storage's services away from the reader's own pod", async () =
   asked.length = 0;
   await expect(foreign.fetch?.(inbox, { method: "POST" })).rejects.toThrow("your own storage");
   await expect(foreign.fetch?.(new Request(inbox))).rejects.toThrow("your own storage");
+  // Nor may it name any other site: only the document's own server is asked.
+  await expect(foreign.fetch?.("https://elsewhere.example/subscribe")).rejects.toThrow(
+    "only use the server that holds the document",
+  );
   expect(asked).toEqual([]);
   await foreign.fetch?.(`${DEMO_ROOT}docs/rota/`);
   expect(asked).toEqual([`${DEMO_ROOT}docs/rota/`]);

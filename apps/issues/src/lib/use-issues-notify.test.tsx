@@ -40,6 +40,9 @@ test.each([
   );
   await act(async () => {});
   expect(announcerOptions).toHaveBeenCalledWith(
-    expect.objectContaining({ devLoopback: mode !== "production" }),
+    expect.objectContaining({
+      devLoopback: mode !== "production",
+      ownStorageRoots: ["https://pod.example/"],
+    }),
   );
 });

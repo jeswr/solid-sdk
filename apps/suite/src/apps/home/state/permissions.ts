@@ -31,9 +31,11 @@ import {
 } from "../lib/permissions";
 import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
 import {
+  accessLeft,
   agentName,
   consequenceText,
   type LabelCaps,
+  leftText,
   type PermissionsView,
   relativePath,
 } from "../lib/permissions/view";
@@ -655,14 +657,22 @@ export function usePermissions() {
           if (line) dispatch({ type: "line-done", key: line.key, token });
           else dispatch({ type: "row-done", keys: rows.map((r) => r.key) });
         }
+        // What this did not cover: a toast must not say access ended when it has not.
+        const left = accessLeft(row, current, line);
+        const rest = leftText(name, left);
         toast.success(
           line
             ? consequenceText(line, name, session.storageUrl, capsRef.current)
             : target === "makePrivate"
-              ? "Public and signed-in access removed"
-              : `${name} no longer has access`,
+              ? left.incomplete
+                ? "The public and signed-in access found was removed"
+                : "Public and signed-in access removed"
+              : rest
+                ? `The access given to ${name} was removed`
+                : `${name} no longer has access`,
           {
-            duration: 8000,
+            duration: rest ? 20000 : 8000,
+            ...(rest ? { description: rest } : {}),
             action: { label: "Undo", onClick: (click) => void undo(token, click) },
           },
         );

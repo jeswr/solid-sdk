@@ -25,7 +25,12 @@ import {
 } from "@jeswr/agent-executor";
 import { createMemoryStores } from "@jeswr/agent-executor/testing";
 import { AGENT, issueApproval, solidOdrlEngine, verifyApproval } from "@jeswr/agent-mandate";
-import { type ActionProposal, canonicalJson, digestBytes } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  canonicalJson,
+  digestBytes,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import { createGateway, type Gateway } from "@jeswr/agent-model-gateway";
 import { generateKeyPairForSuite } from "@jeswr/solid-vc";
 import {
@@ -413,6 +418,7 @@ export async function runA(options: { ledgerPath: string }): Promise<RunAResult>
           id: `${proposal.id}#approval`,
           approves: proposal.id,
           termsDigest: entry.proposal.intent.termsDigest,
+          shownDigest: shownProposalDigest(entry.proposal),
           expires: UNTIL,
           decision: "approve",
         },

@@ -9,6 +9,13 @@ const CHANNEL_BINDINGS: Readonly<Record<string, string>> = {
   whatsapp: "matrix",
   github_notifications: "github",
 };
+/** Provider names whose binding has another identifier, on any channel. */
+const PROVIDER_BINDINGS: Readonly<Record<string, string>> = {
+  telegram_bot: "telegram",
+  atproto: "bluesky",
+  matrix_bot: "matrix",
+  matrix_bridge: "matrix",
+};
 
 /** The inventory stores provider names; descriptors and mandates use binding identifiers. */
 export function accountBinding(account: Pick<Account, "channel" | "provider">): string {
@@ -16,8 +23,10 @@ export function accountBinding(account: Pick<Account, "channel" | "provider">): 
     if (["google", "google_workspace"].includes(account.provider)) return "gmail";
     if (account.provider === "microsoft") return "graph-mail";
   }
-  return Object.hasOwn(CHANNEL_BINDINGS, account.channel)
-    ? (CHANNEL_BINDINGS[account.channel] as string)
+  if (Object.hasOwn(CHANNEL_BINDINGS, account.channel))
+    return CHANNEL_BINDINGS[account.channel] as string;
+  return Object.hasOwn(PROVIDER_BINDINGS, account.provider)
+    ? (PROVIDER_BINDINGS[account.provider] as string)
     : account.provider;
 }
 

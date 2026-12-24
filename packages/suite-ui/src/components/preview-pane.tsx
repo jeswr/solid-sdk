@@ -2,6 +2,7 @@
 "use client";
 import { Download, Move, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { downloadBlobUrl, imageBlobUrl, mediaBlobUrl, pdfBlobUrl } from "../blob-url.js";
 import { SafeMarkdown } from "./safe-markdown.js";
 import { SurfaceFeedback, type SurfaceState } from "./surface-state.js";
 
@@ -42,14 +43,54 @@ export function previewKind(
   if (type.startsWith("text/")) return "text";
   return "unknown";
 }
-function useBlobUrl(blob: Blob, forcePdf = false) {
-  const [value, setValue] = useState<{ blob: Blob; url: string; forcePdf: boolean }>();
+/** A `download` link's URL; it never carries the file's own type. */
+function useDownloadUrl(blob: Blob) {
+  const [value, setValue] = useState<{ blob: Blob; url: string }>();
   useEffect(() => {
-    const url = URL.createObjectURL(forcePdf ? blob.slice(0, blob.size, "application/pdf") : blob);
-    setValue({ blob, url, forcePdf });
+    const url = downloadBlobUrl(blob);
+    setValue({ blob, url });
     return () => URL.revokeObjectURL(url);
-  }, [blob, forcePdf]);
-  return value?.blob === blob && value.forcePdf === forcePdf ? value.url : undefined;
+  }, [blob]);
+  return value?.blob === blob ? value.url : undefined;
+}
+/** The URL the preview element shows. `url` is absent for kinds that render no element. */
+type Shown = { source: PreviewSource; url?: string; failed?: boolean };
+async function previewUrl({ blob, contentType }: PreviewSource): Promise<string | undefined> {
+  const type = contentType || blob.type;
+  const kind = previewKind(type);
+  if (kind === "pdf") return pdfBlobUrl(blob);
+  // The declared type chose the preview, so the bytes are published as that type or not at all.
+  const typed = blob.type === type ? blob : blob.slice(0, blob.size, type);
+  if (kind === "image") return imageBlobUrl(typed);
+  if (kind === "video" || kind === "audio") return mediaBlobUrl(typed);
+  return undefined;
+}
+function usePreviewUrl(source: PreviewSource): Shown | undefined {
+  const { blob, contentType } = source;
+  const [shown, setShown] = useState<Shown>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the bytes and their type matter
+  useEffect(() => {
+    let live = true;
+    let url: string | undefined;
+    previewUrl(source).then(
+      (next) => {
+        if (live) {
+          url = next;
+          setShown(next ? { source, url: next } : { source });
+        } else if (next) URL.revokeObjectURL(next);
+      },
+      () => {
+        if (live) setShown({ source, failed: true });
+      },
+    );
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [blob, contentType]);
+  return shown?.source.blob === blob && shown.source.contentType === contentType
+    ? shown
+    : undefined;
 }
 function ImagePreview({ url, name, onError }: { url: string; name: string; onError: () => void }) {
   const [zoom, setZoom] = useState(1);
@@ -213,8 +254,17 @@ function TextPreview({
     </>
   );
 }
-function ReadyPreview({ source, url }: { source: PreviewSource; url: string }) {
-  const [failed, setFailed] = useState(false);
+function ReadyPreview({
+  source,
+  shown,
+  download,
+}: {
+  source: PreviewSource;
+  shown: Shown;
+  download: string;
+}) {
+  const [failed, setFailed] = useState(shown.failed ?? false);
+  const url = shown.url ?? "";
   const kind = previewKind(source.contentType || source.blob.type);
   // Stable callback keeps text reads independent of parent rerenders.
   const onError = useRef(() => setFailed(true)).current;
@@ -292,7 +342,7 @@ function ReadyPreview({ source, url }: { source: PreviewSource; url: string }) {
         )}
         <a
           className="su-button"
-          href={url}
+          href={download}
           download={source.name}
           aria-label={`Download ${source.name}`}
         >
@@ -304,18 +354,21 @@ function ReadyPreview({ source, url }: { source: PreviewSource; url: string }) {
   );
 }
 function BlobPreview({ source }: { source: PreviewSource }) {
-  const url = useBlobUrl(
-    source.blob,
-    previewKind(source.contentType || source.blob.type) === "pdf",
-  );
-  return url ? (
-    <ReadyPreview key={url} source={source} url={url} />
+  const shown = usePreviewUrl(source);
+  const download = useDownloadUrl(source.blob);
+  return shown && download ? (
+    <ReadyPreview
+      key={`${download} ${source.contentType}`}
+      source={source}
+      shown={shown}
+      download={download}
+    />
   ) : (
     <SurfaceFeedback state={{ status: "loading" }} />
   );
 }
 function FailureDownload({ source }: { source: PreviewSource }) {
-  const url = useBlobUrl(source.blob);
+  const url = useDownloadUrl(source.blob);
   return url ? (
     <div className="su-preview-footer">
       <a

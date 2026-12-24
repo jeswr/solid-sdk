@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import type { RecipeStore } from "@jeswr/solid-recipe";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 
 export interface RecipePictures {
   /** Whether a picture is in the person's own pod, so that showing it contacts nobody else. */
@@ -49,7 +50,7 @@ export function createPictures(
       const loading = (store.ownsPicture(url) ? store.readPicture(url) : fetchWeb(url)).then(
         (blob) => {
           if (!live) throw new Error("Recipes was closed");
-          const address = URL.createObjectURL(blob);
+          const address = rasterBlobUrl(blob);
           created.push(address);
           return address;
         },

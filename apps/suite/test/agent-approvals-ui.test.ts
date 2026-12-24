@@ -102,7 +102,9 @@ it("renders the agent-prepared plain email preview, styles only the footer and c
   await until(() => Boolean(view.host.querySelector("pre")));
   expect(view.host.querySelector("pre")?.textContent).toBe(preview);
   expect(view.host.textContent).toContain("Preview prepared by the agent");
-  expect(view.host.textContent).toContain("Your approval is tied to this terms digest.");
+  expect(view.host.textContent).toContain(
+    "Your approval is tied to these terms and to the text shown above.",
+  );
   const rule = view.host.querySelector('[aria-label="Permission rule"] pre');
   expect(rule?.querySelector("code")?.textContent).toContain('\n  "policy":');
   expect(view.host.textContent).toContain("Asks you first: send messages");

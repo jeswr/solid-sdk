@@ -84,7 +84,7 @@ test("searches messages and follows a highlighted result to the focused room mes
     // autofocus; settle focus on the page field so the toggle's tooltip can't linger.
     await pageSearch.focus();
   }
-  await expect(page.getByRole("heading", { name: "Search", level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Search", level: 1, exact: true })).toBeVisible();
   const results = page.getByRole("list", { name: "Search results", exact: true });
   await expect(results.getByRole("link")).toHaveCount(1);
   await expect(results.locator("mark")).toHaveText("Garden");
@@ -103,7 +103,7 @@ test("searches messages and follows a highlighted result to the focused room mes
   badHint.searchParams.set("message", "bad%message");
   await page.goto(badHint.href);
   await expect(
-    page.getByRole("heading", { name: "Search room", level: 2, exact: true }),
+    page.getByRole("heading", { name: "Search room", level: 1, exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 });
@@ -226,7 +226,7 @@ test("creates and reopens a DM and copies an invitation", async ({ page }) => {
   await page.getByRole("button", { name: "Open conversation", exact: true }).click();
   await expect(page).toHaveURL(link as string);
   const dmUrl = page.url();
-  await expect(page.locator(".chat-room-heading").getByRole("heading", { level: 2 })).toHaveText(
+  await expect(page.locator(".chat-room-heading").getByRole("heading", { level: 1 })).toHaveText(
     "bob.example.org",
   );
   await newConversation(page);
@@ -278,7 +278,7 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await page.getByRole("button", { name: "Open conversation", exact: true }).click();
   await expect(page).toHaveURL(/\/chat\/r\//);
   await expect(
-    page.getByRole("heading", { name: "Invited book club", level: 2, exact: true }),
+    page.getByRole("heading", { name: "Invited book club", level: 1, exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
   const roomUrl = page.url();

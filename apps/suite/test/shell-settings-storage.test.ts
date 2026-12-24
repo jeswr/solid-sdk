@@ -18,6 +18,7 @@ import {
   clearSavedCopies,
   countKeptChanges,
   keptChangesMessage,
+  keptCopies,
 } from "../src/shell/lib/settings-offline";
 import { defaultPreferences } from "../src/shell/lib/settings-preferences";
 
@@ -201,6 +202,29 @@ describe("clearing saved copies", () => {
     await expect(
       clearSavedCopies({ databaseFactory, blockedTimeoutMs: 1000 }),
     ).resolves.toBeUndefined();
+  });
+  it("reports a saved workbook that could not be deleted", async () => {
+    const databaseFactory = {
+      databases: async () => [
+        {
+          name: `suite.sheets.offline:${JSON.stringify(["https://alice.example/#me", "https://alice.example/sheets/a/"])}`,
+        },
+      ],
+      deleteDatabase() {
+        const request = {} as IDBOpenDBRequest;
+        queueMicrotask(() => request.onerror?.call(request, new Event("error")));
+        return request;
+      },
+    };
+    await expect(clearSavedCopies({ databaseFactory })).rejects.toThrow("Close other");
+  });
+  it("names only the kinds of database that hold unsaved work", () => {
+    expect(keptCopies({ documents: 0, spreadsheets: 0, queued: 0 })).toEqual({});
+    expect(keptCopies({ documents: 1, spreadsheets: 2, queued: 3 })).toEqual({
+      documents: 1,
+      spreadsheets: 2,
+      queued: 3,
+    });
   });
   it("reports unavailable enumeration and browser storage failures", async () => {
     await expect(

@@ -109,7 +109,7 @@ it.each([
           if (stage === 'settlement') { process.stdout.write('durable\\n'); await new Promise(() => {}); }
           await memory.proposals.emitTransmission(event);
         },
-      }, approvals: memory.approvalStore, controls: memory.controls, clock: memory.clock,
+      }, approvals: memory.approvalStore, controls: memory.controls, accountRecord: memory.accountRecord, clock: memory.clock,
       mandates: { load: async () => mandate }, transmissions: store,
       policy: { id: 'synthetic', evaluate: (policy) => ({ effect: policy.id === mandate.autonomous.id ? 'permit' : 'not-applicable' }) },
       audit: { listCommitted: async () => [], append: async (record) => {

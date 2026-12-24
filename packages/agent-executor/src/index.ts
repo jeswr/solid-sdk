@@ -2,7 +2,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
+// AUTHORED-BY Claude Opus 5.6
 export {
+  AccountRecordError,
   approvalPreview,
   assertPreviewableText,
   composeApprovalPreview,

@@ -32,6 +32,8 @@ unverified() previews contents with the readers' parsers and no side effects; of
 keepable, after a confirmation showing the contents, and move focus with each step.
 Collections share references only; use extend(source, resources, { within }) for contents the
 owner adds later, passing only that action's own additions, never members others could write.
+When contents leave, the collection is deleted or a group is taken off it, call retract(source, …): it
+removes only access extend recorded, keeps what another shared collection holds, and reports failures.
 Share multi-resource items in one call so each member receives at most one notification attempt.
 Keep conditional writes, deletion reviews, complete scans and notification claims before delivery.
 Run lint, dependency-first build, typecheck, exhaustive tests, root lint and suite demo e2e.

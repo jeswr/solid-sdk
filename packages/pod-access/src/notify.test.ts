@@ -59,6 +59,7 @@ test("wraps the real sender and delivers the byte-stable assignment with the cal
   const notify = createNotify({
     fetch,
     webId: "https://alice.example/profile#me",
+    ownStorageRoots: ["https://alice.example/"],
     clock: () => Date.parse("2026-11-11T12:00:00.000Z"),
   });
   await expect(
@@ -135,7 +136,7 @@ test("wraps inbox discovery and reading, and classifies each real builder round-
   // A strictly increasing clock makes the reader's newest-first order deterministic. The
   // reader shares it and the session WebID, so inbox discovery is shared with the notifier.
   const clock = () => Date.UTC(2026, 10, 11) + 1_000 * tick++;
-  const notify = createNotify({ fetch, clock, webId });
+  const notify = createNotify({ fetch, clock, webId, ownStorageRoots: [] });
   for (const draft of drafts) await notify(webId, { ...draft, actor: webId });
   const reader = createInboxReader({ fetch, clock, webId });
   expect(await reader.inbox(webId)).toBe(inbox);
