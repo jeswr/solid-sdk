@@ -4,12 +4,12 @@ import { type MediaRecord, mediaStats } from "@jeswr/solid-media-log";
 import { dateLocale } from "@/lib/dates";
 import { localMediaDate, SHELF_KINDS, type ShelfKind, shelfKind, sortMedia } from "./view";
 
-export const MONTHS = Array.from({ length: 12 }, (_, month) =>
+/** "Jan", from a month's index. */
+export const monthName = (month: number) =>
   new Date(Date.UTC(2026, month, 1)).toLocaleDateString(dateLocale(), {
     month: "short",
     timeZone: "UTC",
-  }),
-);
+  });
 const yearOf = ({ data }: MediaRecord) =>
   data.status === "finished" && data.finished ? Number(data.finished.slice(0, 4)) : undefined;
 
@@ -39,7 +39,7 @@ export function yearReview(records: readonly MediaRecord[], year: number): YearR
     finished.map(({ data }) => data),
     year,
   );
-  const months: MediaRecord[][] = MONTHS.map(() => []);
+  const months: MediaRecord[][] = Array.from({ length: 12 }, () => []);
   for (const record of finished)
     months[Number(record.data.finished?.slice(5, 7)) - 1]?.push(record);
   return {

@@ -12,6 +12,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { providerTabLabels } from "../lib/accounts";
 import { readArchive } from "../lib/archive";
 import { collection, metadataOf } from "../lib/collections";
@@ -41,8 +42,8 @@ function MessageDetail({ message }: { message: InboxMessage }) {
             <dl>
               <dt>Time</dt>
               <dd>
-                {part.start ? new Date(part.start).toLocaleString() : "Not recorded"}
-                {part.end ? ` – ${new Date(part.end).toLocaleString()}` : ""}
+                {part.start ? new Date(part.start).toLocaleString(dateLocale()) : "Not recorded"}
+                {part.end ? ` – ${new Date(part.end).toLocaleString(dateLocale())}` : ""}
               </dd>
               <dt>Location</dt>
               <dd>{part.location ?? "Not recorded"}</dd>

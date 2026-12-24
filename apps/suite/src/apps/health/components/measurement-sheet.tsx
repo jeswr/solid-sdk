@@ -224,7 +224,6 @@ export function MeasurementSheet({
             render={({ field }) => (
               <DateTimeField
                 label={selected === "sleep" ? "When you woke up" : "Date and time"}
-                locale={navigator.language}
                 value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
                 onChange={(value) => field.onChange(measurementTime(value))}
               />

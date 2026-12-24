@@ -102,6 +102,13 @@ const wallFormat = () =>
     hour: "2-digit",
     minute: "2-digit",
   });
+/** A time on the grid, "17:00", on the reader's clock: "17:00", "5 PM" or "5:30 PM". */
+export function clockLabel(time: string): string {
+  const format = new Intl.DateTimeFormat(dateLocale(), { timeZone: "UTC", hour: "numeric" });
+  if (!time || !format.resolvedOptions().hour12) return time;
+  const at = new Date(`2026-01-01T${time}:00Z`);
+  return time.endsWith(":00") ? format.format(at) : timeFormat().format(at);
+}
 const timeFormat = () =>
   new Intl.DateTimeFormat(dateLocale(), {
     timeZone: "UTC",

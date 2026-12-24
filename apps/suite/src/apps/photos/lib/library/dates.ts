@@ -28,7 +28,7 @@ export function dayOf(photo: Pick<Photo, "exif" | "created">): string {
 }
 
 /**
- * Date headings in the browser's language. The formatters are made once for each set, because
+ * Date headings in the language chosen in Settings. The formatters are made once for each set, because
  * making one costs far more than using it.
  */
 export function dateLabels(now = new Date()) {

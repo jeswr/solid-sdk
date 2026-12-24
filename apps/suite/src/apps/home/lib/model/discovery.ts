@@ -9,9 +9,20 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { formatDay } from "@/lib/dates";
-import { classificationForType, classifySubject, hasProfileContactDetails } from "./classify";
+import {
+  classificationForType,
+  classifySubject,
+  hasProfileContactDetails,
+  isVisit,
+} from "./classify";
 import { DiscoveryBudget, type DiscoveryBudgetOptions } from "./discovery-budget";
-import { type Classification, type DataCategory, DOMAINS, UNCATEGORISED } from "./domains";
+import {
+  type Classification,
+  classAliases,
+  type DataCategory,
+  DOMAINS,
+  UNCATEGORISED,
+} from "./domains";
 import { type HomeSubject, httpUrl, inStorage, isHidden, primarySubject, subjectOf } from "./rdf";
 import type { DiscoveryFailure, RegisteredLocation } from "./type-index";
 
@@ -26,8 +37,15 @@ export interface DomainItem extends Classification {
   etag: string | null;
 }
 
-/** The name lists and account settings that Contacts, Mail and Chat keep beside their records. */
-const isBookkeeping = (path: string) => /^(?:contacts|mail|chat)\//.test(path);
+/**
+ * The name lists that Contacts, Mail and Chat keep beside their records, which have no type or
+ * name. Anything that says what it is may be another app's record, so Home shows it.
+ */
+const isBookkeeping = (path: string, node: HomeSubject) =>
+  /^(?:contacts|mail|chat)\//.test(path) && !node.types.length && !node.name;
+
+/** Sheets registers one folder; each workbook is a folder in it, described by its index.ttl. */
+const FOLDER_PER_RECORD = new Set(classAliases(`${NS.SCHEMA}SpreadsheetDigitalDocument`));
 
 /** Multiple records can share a document; profile views can also share a subject. */
 export function domainItemKey(item: DomainItem): string {
@@ -92,16 +110,29 @@ export function nameFromUrl(value: string): string {
   }
 }
 
+const CIVIL_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const MEAL_PLAN = "https://jeswr.org/ns/recipe#MealPlan";
+
 /** A record's own name, or what it is and its day, so a card never shows a generated file name. */
 export function recordTitle(
   node: HomeSubject,
   classification: Classification,
   url: string,
 ): string {
-  if (node.name) return node.name;
+  const day = (value: string) => formatDay(CIVIL_DAY.test(value) ? value : new Date(value));
+  const { name } = node;
+  // Recipes names a week's plan by its first day.
+  if (name && CIVIL_DAY.test(name) && node.types.includes(MEAL_PLAN))
+    return `Meal plan, week of ${day(name)}`;
+  if (name) return name;
+  if (isVisit(node)) {
+    const [address] = node.texts(`${NS.SCHEMA}address`);
+    const [start] = node.texts(`${NS.SCHEMA}startTime`);
+    return address?.trim() || `Visit, ${day(start as string)}`;
+  }
   const what = classification.dataType?.unnamed;
   if (!what) return nameFromUrl(url);
-  return node.created ? `${what}, ${formatDay(new Date(node.created))}` : what;
+  return node.created ? `${what}, ${day(node.created)}` : what;
 }
 
 /** Date (newest first) then card identity: independent of dataset or response order. */
@@ -183,6 +214,8 @@ interface Visit {
   parent: string;
   /** Found in a container listing, rather than registered or expected at a known address. */
   listed?: boolean;
+  /** Each record here is a folder of its own, described by its index.ttl. */
+  nested?: boolean;
 }
 
 /** A readable file that isn't linked data, such as an app's JSON settings beside its records. */
@@ -317,7 +350,7 @@ export async function discoverDomainItems(
           });
       };
       for (const { node, classification } of documentRecords(dataset, url, webId)) {
-        if (classification.dataType || !isBookkeeping(url.slice(storage.length)))
+        if (classification.dataType || !isBookkeeping(url.slice(storage.length), node))
           add(node, classification);
       }
       document = { dataset, etag, items };
@@ -340,7 +373,13 @@ export async function discoverDomainItems(
     const files =
       classificationForType("files").dataType?.classes.includes(location.forClass) === true;
     if (location.container)
-      queue.push({ url: location.container, container: true, files, parent: location.container });
+      queue.push({
+        url: location.container,
+        container: true,
+        files,
+        parent: location.container,
+        nested: FOLDER_PER_RECORD.has(location.forClass),
+      });
     if (location.instance)
       queue.push({
         url: location.instance,
@@ -436,6 +475,13 @@ export async function discoverDomainItems(
           if (childContainer) {
             if (recursive)
               queue.push({ url: childUrl, container: true, files: false, parent: url });
+            else if (visit.nested)
+              queue.push({
+                url: new URL("index.ttl", childUrl).href,
+                container: false,
+                files: false,
+                parent: childUrl,
+              });
             continue;
           }
           if (files) {

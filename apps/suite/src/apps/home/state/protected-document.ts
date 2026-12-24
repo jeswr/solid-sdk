@@ -52,6 +52,8 @@ export function protectedDocument(item: DomainItem, storage: string, webId?: str
   if (webId !== undefined && url === resourceUrl(webId)) return true;
   // Contact details are always an aggregate of the profile's own linked nodes.
   if (item.dataType?.id === "contact-details") return true;
+  // A workbook is a whole folder: without this one document Sheets could no longer open the rest.
+  if (item.dataType?.id === "spreadsheets") return true;
   if (WELL_KNOWN.some((path) => url === resourceUrl(new URL(path, storage).href))) return true;
   // Any other card discovery shows for this document (blank-node records included).
   if (

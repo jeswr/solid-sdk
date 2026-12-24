@@ -4,6 +4,7 @@
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { StickyNote } from "lucide-react";
 import Link from "next/link";
+import { dateLocale } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
 
 export type NotesView = "active" | "archived" | "trashed" | "label" | "search" | "reminders";
@@ -134,7 +135,7 @@ export function NotesDeviceStatus({
       {savedAt && (
         <p>
           Your notes can't be reached right now. Showing the copy saved on this device on{" "}
-          {new Date(savedAt).toLocaleString()}.
+          {new Date(savedAt).toLocaleString(dateLocale())}.
         </p>
       )}
       {waiting > 0 && (

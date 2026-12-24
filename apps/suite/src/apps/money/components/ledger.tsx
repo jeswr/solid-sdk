@@ -460,7 +460,6 @@ function LedgerView({
           <div className="mon-two-fields">
             <DateTimeField
               label="From date"
-              locale={navigator.language}
               value={{ kind: "date", date: custom.start }}
               onChange={(value) => {
                 if (value?.kind === "date") setCustom({ ...custom, start: value.date });
@@ -468,7 +467,6 @@ function LedgerView({
             />
             <DateTimeField
               label="To date"
-              locale={navigator.language}
               value={{ kind: "date", date: custom.end }}
               onChange={(value) => {
                 if (value?.kind === "date") setCustom({ ...custom, end: value.date });

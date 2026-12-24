@@ -34,7 +34,7 @@ import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-
 import { validateImage, validLink } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
-import { formatDay } from "@/lib/dates";
+import { dateLocale, formatDay } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
@@ -60,7 +60,6 @@ import { hasOpenItems, SendToTasksDialog } from "./send-to-tasks";
 import { ShareNote } from "./share-note";
 import { NoteVersionHistory, restoredTitle } from "./version-history";
 
-const ago = new Intl.RelativeTimeFormat();
 const WEEK = 7 * 24 * 60;
 
 export function NoteDialog({ note }: { note: StoredNote }) {
@@ -325,6 +324,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     </Button>
   );
   const age = Math.max(0, Math.floor((now - Date.parse(modified ?? "")) / 60_000));
+  const ago = new Intl.RelativeTimeFormat(dateLocale());
   const relative =
     !Number.isFinite(age) || age < 1
       ? "just now"

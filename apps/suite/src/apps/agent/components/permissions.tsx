@@ -8,6 +8,7 @@ import { Badge, Button, Input, Label, LoadingSkeleton, toast } from "@jeswr/suit
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
+import { dateLocale } from "@/lib/dates";
 import { accountBinding } from "../lib/accounts";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import { MEMORY_CATEGORIES, mandateBoundaries } from "../lib/mandate-rules";
@@ -228,8 +229,8 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
               </Badge>
               {row.validFrom && row.validUntil && (
                 <p>
-                  Valid from {new Date(row.validFrom).toLocaleDateString()} until{" "}
-                  {new Date(row.validUntil).toLocaleDateString()}
+                  Valid from {new Date(row.validFrom).toLocaleDateString(dateLocale())} until{" "}
+                  {new Date(row.validUntil).toLocaleDateString(dateLocale())}
                 </p>
               )}
               <p>Signed by approval key: {row.key}</p>
@@ -241,7 +242,9 @@ export function PermissionsScreen({ history = false }: { history?: boolean }) {
               {row.signedAt && (
                 <p>
                   Signed{" "}
-                  <time dateTime={row.signedAt}>{new Date(row.signedAt).toLocaleString()}</time>
+                  <time dateTime={row.signedAt}>
+                    {new Date(row.signedAt).toLocaleString(dateLocale())}
+                  </time>
                 </p>
               )}
             </article>

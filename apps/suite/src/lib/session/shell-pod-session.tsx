@@ -14,8 +14,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
+import { dateLocale, subscribeDateLocale } from "../dates";
 import { getDemoPod, resetDemoPod } from "../demo-pod/browser";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
@@ -268,5 +270,8 @@ export function ShellPodSessionProvider({
 }
 
 export function usePodSessionState(): SessionState {
+  // Every app's root reads its session here, so the whole app draws its dates again when the
+  // language or clock in Settings changes, or arrives from the pod after the app has opened.
+  useSyncExternalStore(subscribeDateLocale, dateLocale, () => undefined);
   return useContext(SessionContext);
 }

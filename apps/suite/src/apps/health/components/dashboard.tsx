@@ -5,6 +5,7 @@ import { Button, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Activity, ChevronRight, Scale, Target, Thermometer, Utensils } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { buildDashboard, type DashboardCard, dashboardRange } from "../lib/data/dashboard";
 import type { DiaryDraft } from "../lib/data/diary";
 import type { Goals, StoredGoals } from "../lib/data/goals";
@@ -276,7 +277,7 @@ export function Dashboard() {
     <div className="hlt-page hlt-summary">
       <header>
         <p className="hlt-muted">
-          {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+          {now.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })}
         </p>
         <h1>Summary</h1>
       </header>

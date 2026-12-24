@@ -12,7 +12,7 @@ import {
 import { DatePickerPopover, type DateTimeValue } from "@jeswr/suite-ui/date-time";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { type ComposeDue, parseQuickAdd } from "../../lib/compose/quick-add";
-import { inputLocale } from "../../lib/format/locale";
+import { fieldLocale, inputLocale } from "../../lib/format/locale";
 import type { RecurrenceRule } from "../../lib/model/recurrence";
 import { localDayKey } from "../../lib/views/days";
 import { useNow } from "../../state/clock";
@@ -144,7 +144,7 @@ export function ReschedulePopover({
         />
         <DatePickerPopover
           label="Pick date"
-          locale={inputLocale()}
+          locale={fieldLocale()}
           today={now}
           value={picked}
           onChange={setPicked}

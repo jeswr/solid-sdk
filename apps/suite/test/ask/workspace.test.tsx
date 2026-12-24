@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 const connection = vi.hoisted(() => ({ state: "online" }));
 vi.mock("@/shell/app-frame", () => ({
@@ -28,6 +28,7 @@ import { AskModelError } from "../../src/apps/ask/lib/model";
 import type { AskPassage } from "../../src/apps/ask/lib/retrieval";
 import { AskContext } from "../../src/apps/ask/state/ask-context";
 import { AskController } from "../../src/apps/ask/state/controller";
+import { setDateLocale } from "../../src/lib/dates";
 
 const passage: AskPassage = {
   url: "https://pod.example/passport#it",
@@ -89,6 +90,8 @@ it("says when inbox discovery is incomplete, and only then", async () => {
   expect(render(identified)).toContain("Inbox items are left out, because anyone can send them.");
 });
 it("renders inline citation links and visibly flags unsupported sentences, escaping hostile output", async () => {
+  setDateLocale("en-GB");
+  onTestFinished(() => setDateLocale(undefined));
   const controller = fixture();
   await controller.ask("passport", undefined, false, true);
   await controller.consent();

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import { dateLabels, localClock } from "../lib/library/dates";
 
 const today = () => localClock(new Date()).slice(0, 10);
@@ -18,6 +19,7 @@ export function useDateLabels() {
       document.removeEventListener("visibilitychange", check);
     };
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another day makes new labels
-  return useMemo(() => dateLabels(), [day]);
+  const { locale } = useDateFormat();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another day or language makes new labels
+  return useMemo(() => dateLabels(), [day, locale]);
 }

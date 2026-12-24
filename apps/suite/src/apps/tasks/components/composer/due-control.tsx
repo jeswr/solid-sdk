@@ -5,6 +5,7 @@ import { DatePickerPopover, type DateTimeValue } from "@jeswr/suite-ui/date-time
 import { CalendarDays } from "lucide-react";
 import { useState } from "react";
 import type { ComposeContext, ComposeDue } from "../../lib/compose/quick-add";
+import { fieldLocale } from "../../lib/format/locale";
 import { dateFromDayKey } from "../../lib/views/days";
 import { DuePresets } from "../due-presets";
 
@@ -57,7 +58,7 @@ export function DueControl({
         />
         <DatePickerPopover
           label="Pick date"
-          locale={context.locale ?? "en-GB"}
+          locale={fieldLocale(context.locale ?? "en-GB")}
           today={now}
           value={dateValue}
           onChange={(next) => {

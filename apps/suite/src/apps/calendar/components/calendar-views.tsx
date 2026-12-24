@@ -37,7 +37,7 @@ import {
 import { type SearchDay, searchEvents } from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { type DueTask, useDueTasks } from "../state/task-due";
-import { localZone } from "../state/time-zone";
+import { clockLabel, localZone } from "../state/time-zone";
 import {
   addDays,
   addMonths,
@@ -593,6 +593,8 @@ const longDay = (day: string) =>
   new Intl.DateTimeFormat(dateLocale(), { weekday: "long", day: "numeric", month: "long" }).format(
     localDate(day),
   );
+const slotTime = (slot: number) =>
+  `${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
 /**
  * Drag over empty half-hours to choose a new event's length. Mouse and pen only: on touch the
  * same movement scrolls. A press without a drag stays a click, which opens an hour.
@@ -929,13 +931,13 @@ function TimeView({
               <span key={String(hour)} style={{ top: hour * 48 }}>
                 {secondHours && (
                   <span className="cal-second-hour">
-                    {secondHours[hour]?.time}
+                    {clockLabel(secondHours[hour]?.time ?? "")}
                     {secondHours[hour]?.dayOffset ? (
                       <sup>{secondHours[hour].dayOffset > 0 ? "+1" : "−1"}</sup>
                     ) : null}
                   </span>
                 )}
-                <span>{String(hour).padStart(2, "0")}:00</span>
+                <span>{clockLabel(slotTime(hour * 2))}</span>
               </span>
             ))}
           </div>
@@ -957,7 +959,7 @@ function TimeView({
                       className="cal-slot"
                       data-slot={`${day}:${slot}`}
                       tabIndex={!eventMode && focus.day === day && focus.slot === slot ? 0 : -1}
-                      aria-label={`${longDay(day)}, ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`}
+                      aria-label={`${longDay(day)}, ${clockLabel(slotTime(slot))}`}
                       onFocus={() => {
                         setFocus({ day, slot });
                         setEventMode(false);

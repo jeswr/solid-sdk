@@ -24,6 +24,7 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import {
   type AccountPatch,
   AccountSettingsQueue,
@@ -255,7 +256,9 @@ function AccountCard({
       </div>
       <p>
         Last ingest:{" "}
-        {descriptor?.lastIngest ? new Date(descriptor.lastIngest).toLocaleString() : "Not recorded"}
+        {descriptor?.lastIngest
+          ? new Date(descriptor.lastIngest).toLocaleString(dateLocale())
+          : "Not recorded"}
       </p>
       <div role="status" aria-live="polite">
         {queue.busy ? "Saving…" : save}

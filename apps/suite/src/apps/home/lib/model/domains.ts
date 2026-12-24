@@ -195,7 +195,7 @@ export const DOMAINS: readonly DataCategory[] = [
     dataType(
       "agenda",
       "Agenda",
-      "Your events and appointments.",
+      "Your events, appointments and calendars.",
       [
         ...schema("Event"),
         `${NS.CAL}Vevent`,
@@ -207,7 +207,7 @@ export const DOMAINS: readonly DataCategory[] = [
     dataType(
       "tasks",
       "Tasks",
-      "Things you plan to do.",
+      "Things you plan to do, and the lists they are in.",
       [`${NS.WF}Task`, `${NS.WF}Tracker`, `${NS.CAL}Vtodo`, `${NS.SCHEDULING}Task`],
       { app: "tasks", container: "tasks/" },
     ),
@@ -338,9 +338,13 @@ export const DOMAINS: readonly DataCategory[] = [
     dataType(
       "journeys",
       "Journeys",
-      "Travel and vehicles.",
-      schema("TravelAction", "Trip", "Vehicle"),
+      "Travel, places you visited and vehicles.",
+      schema("TravelAction", "Vehicle"),
     ),
+    dataType("trips", "Trips", "Trips you plan in Trips.", schema("Trip"), {
+      app: "trips",
+      unnamed: "Trip",
+    }),
     dataType("places", "Places", "Places you saved in Places.", schema("Place"), {
       app: "places",
       unnamed: "Place",
@@ -354,6 +358,11 @@ export const DOMAINS: readonly DataCategory[] = [
       [`${NS.VCARD}AddressBook`, `${NS.VCARD}Individual`, `${NS.VCARD}Group`],
       { manualForm: `${NS.VCARD}Individual`, container: "contacts/" },
     ),
+    dataType("conversations", "Conversations", "Emails and chats.", [
+      ...schema("EmailMessage"),
+      `${NS.MEETING}LongChat`,
+      `${NS.POD_CHAT}ChatRoom`,
+    ]),
     dataType("following", "Following", "Posts, messages and social accounts.", [
       ...schema("SocialMediaPosting", "Message"),
       `${NS.FOAF}Group`,

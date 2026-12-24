@@ -2,6 +2,7 @@
 "use client";
 import { Badge, Button } from "@jeswr/suite-ui";
 import { useMemo } from "react";
+import { dateLocale } from "@/lib/dates";
 import { expiredApprovals, readApprovalHistory } from "../lib/approval-details";
 import { useAgentQuery, useAgentWorkspace } from "../lib/hooks";
 import { loadedRecords, readOutbox, readProposals } from "../lib/readers";
@@ -91,7 +92,7 @@ export function ExpiredApprovalRequests() {
                 <Badge variant="secondary">Expired</Badge>
                 <p>Reason: expired</p>
                 <time dateTime={proposal.validUntil}>
-                  {new Date(proposal.validUntil).toLocaleString()}
+                  {new Date(proposal.validUntil).toLocaleString(dateLocale())}
                 </time>
               </li>
             ))}

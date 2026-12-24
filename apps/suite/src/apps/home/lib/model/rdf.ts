@@ -33,7 +33,15 @@ export class HomeSubject extends TermWrapper {
   get types(): string[] {
     return this.iris(`${NS.RDF}type`);
   }
+  /** Its own name, or for a log entry the name of the film, series or book it is about. */
   get name(): string | undefined {
+    if (this.ownName || !this.types.includes("https://jeswr.org/ns/media-log#LogEntry"))
+      return this.ownName;
+    return this.objects("https://jeswr.org/ns/core#about")
+      .map((work) => subjectOf(this.dataset as DatasetCore, work).ownName)
+      .find(Boolean);
+  }
+  private get ownName(): string | undefined {
     return [
       `${NS.SCHEMA}name`,
       `${NS.DCT}title`,

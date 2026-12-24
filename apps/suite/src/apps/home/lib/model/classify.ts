@@ -36,6 +36,14 @@ export function isProfileSubject(subject: HomeSubject, webId?: string): boolean 
   );
 }
 
+/** A place with a day is where someone went (such as an imported visit), not a place they saved. */
+export function isVisit(subject: HomeSubject): boolean {
+  return (
+    subject.types.map(canonicalize).includes(`${NS.SCHEMA}Place`) &&
+    subject.texts(`${NS.SCHEMA}startTime`).some((date) => Number.isFinite(Date.parse(date)))
+  );
+}
+
 /** Subject-level rules precede the first-claim class table, independent of triple order. */
 export function classifySubject(subject: HomeSubject, webId?: string): Classification {
   const types = subject.types.map(canonicalize);
@@ -65,6 +73,9 @@ export function classifySubject(subject: HomeSubject, webId?: string): Classific
   ) {
     return classificationForType("personality-test");
   }
+  if (isVisit(subject)) return classificationForType("journeys");
+  // Notes are also marked as documents that Docs can open.
+  if (types.includes(`${NS.SCHEMA}TextDigitalDocument`)) return classificationForType("notes");
   const inWallet = subject.objects("https://jeswr.org/ns/wallet#itemKind").length > 0;
   for (const type of types) {
     if (type === `${NS.SCHEMA}CreativeWork`) continue;

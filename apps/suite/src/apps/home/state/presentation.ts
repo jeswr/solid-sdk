@@ -164,6 +164,9 @@ const CARD_FIELDS = new Map<string, readonly string[]>([
   [`${NS.SCHEMA}ImageObject`, ["description", "created", "location"]],
 ]);
 
+/** Properties that name a record, so a card's heading already shows them. */
+const NAMES = /(?:name|title|label|summary|headline|fn)$/i;
+
 /** Raw identifiers never become visible card fields, including user-supplied literals. */
 export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
   const rendererType = view.types.find((type) => typedViewRegistry.has(type));
@@ -189,7 +192,9 @@ export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
       // The heading already says it.
       .map((property) => ({
         ...property,
-        values: property.values.filter((value) => value.trim() !== itemTitle(item).trim()),
+        values: NAMES.test(property.key)
+          ? property.values.filter((value) => value.trim() !== itemTitle(item).trim())
+          : property.values,
       }))
       .filter((property) => property.values.length)
       .slice(0, 3),

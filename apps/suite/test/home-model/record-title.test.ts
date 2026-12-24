@@ -17,7 +17,7 @@ it.each([
   ],
   ['<#it> a <https://jeswr.org/ns/journal#Entry>; old:headline "First snow" .', "First snow"],
   ['<#it> a <https://jeswr.org/ns/journal#Entry>; old:dateCreated "soon" .', "Journal entry"],
-  ["<#it> a schema:Trip .", "03248b3d.ttl"],
+  ["<#it> a schema:Vehicle .", "03248b3d.ttl"],
   ["<#it> a <https://unknown.example/Thing> .", "03248b3d.ttl"],
 ])("names a record without a name of its own: %s", async (body, title) => {
   const node = subjectOf(await rdf(body, URL_), `${URL_}#it`);

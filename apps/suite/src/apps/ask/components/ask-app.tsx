@@ -26,6 +26,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowUp, BookOpen, LockKeyhole, MessageCircleQuestionMark } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { type PodSession, PodSessionProvider } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard, PodSessionGate } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -349,7 +350,7 @@ export function AskWorkspace({ retry }: { retry?: (() => void) | undefined }) {
                     <span>{appName(source.app)}</span>
                     {source.modified && (
                       <time dateTime={source.modified}>
-                        {new Date(source.modified).toLocaleDateString("en-GB", {
+                        {new Date(source.modified).toLocaleDateString(dateLocale(), {
                           day: "numeric",
                           month: "short",
                           year: "numeric",

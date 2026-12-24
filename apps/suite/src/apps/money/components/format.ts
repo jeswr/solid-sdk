@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+import { dateLocale } from "@/lib/dates";
 import { daysBetween } from "../lib/data/figures";
 
 /** Civil dates are read at midday UTC, so no time zone moves them to another day. */
 const at = (date: string) => new Date(`${date}T12:00:00Z`);
 const format = (date: string, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" }).format(at(date));
+  new Intl.DateTimeFormat(dateLocale(), { ...options, timeZone: "UTC" }).format(at(date));
 
 /** "Sat 19 Dec", with the year when that alone could mean another one. */
 export function dayText(date: string, today: string) {

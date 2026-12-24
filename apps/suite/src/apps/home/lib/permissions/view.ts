@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
 import type { AgentRow, PermissionLine } from "./types";
@@ -19,7 +20,7 @@ export function agentName(row: AgentRow): string {
 
 export function permissionDate(value?: string): string {
   return value && Number.isFinite(Date.parse(value))
-    ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(
+    ? new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium", timeZone: "UTC" }).format(
         new Date(value),
       )
     : "Date unknown";

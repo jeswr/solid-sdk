@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+import { dateLocale } from "@/lib/dates";
 import type { Reminder } from "../model/reminders";
 import {
   type Chip,
@@ -97,7 +98,7 @@ export function applyControls(
       "reminder",
       controls.reminders.map(
         (reminder) =>
-          `Remind ${reminder.time !== undefined ? reminder.time.toLocaleString() : reminder.offset === "PT0S" ? "at due time" : reminder.offset === "-PT1H" ? "1 hour before" : "1 day before"}`,
+          `Remind ${reminder.time !== undefined ? reminder.time.toLocaleString(dateLocale()) : reminder.offset === "PT0S" ? "at due time" : reminder.offset === "-PT1H" ? "1 hour before" : "1 day before"}`,
       ),
     );
   }

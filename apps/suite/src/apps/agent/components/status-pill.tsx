@@ -10,6 +10,7 @@ import {
   StatusDot,
 } from "@jeswr/suite-ui";
 import { useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { isDemoAgentSession } from "../lib/demo-agent";
 import { formatRelativeTime } from "../lib/format";
 import { useAgentClock, useAgentQuery, useAgentWorkspace } from "../lib/hooks";
@@ -85,7 +86,7 @@ export function OfflineBanner({ status }: { status: AgentStatus }) {
       <p>
         Your agent hasn't checked in since{" "}
         {status.lastSeen
-          ? new Date(status.lastSeen).toLocaleString()
+          ? new Date(status.lastSeen).toLocaleString(dateLocale())
           : "its last recorded check-in"}
       </p>
       <Button variant="outline" onClick={() => setOpen(true)}>

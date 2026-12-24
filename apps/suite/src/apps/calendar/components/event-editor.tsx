@@ -30,6 +30,7 @@ import {
 } from "@jeswr/suite-ui/date-time";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
   asDate,
@@ -750,7 +751,7 @@ function EventEditor({
               />
             )}
             <RecurrenceEditor
-              locale={navigator.language}
+              locale={dateLocale() ?? navigator.language}
               value={rule}
               startDate={fieldDay(start ?? zoneFieldDate(initial.start, data.timeZone))}
               onChange={(value) => {

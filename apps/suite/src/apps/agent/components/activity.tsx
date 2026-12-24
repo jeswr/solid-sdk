@@ -27,6 +27,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { ShareDialog } from "../../../shell/share";
 import {
   AUDIT_KINDS,
@@ -203,7 +204,7 @@ export const ActivityTimeline = memo(function ActivityTimeline({
         kind: entry.record.type,
         line: activityLine(entry),
         time: formatRelativeTime(entry.at),
-        title: new Date(entry.at).toLocaleString(),
+        title: new Date(entry.at).toLocaleString(dateLocale()),
       })),
     [entries],
   );
@@ -410,7 +411,7 @@ function RecordDetail({ entry, entries }: { entry: AuditEntry; entries: AuditEnt
         <dt>Record</dt>
         <dd>{entry.seq}</dd>
         <dt>Time</dt>
-        <dd>{new Date(entry.at).toLocaleString()}</dd>
+        <dd>{new Date(entry.at).toLocaleString(dateLocale())}</dd>
         {!gateRecord && (
           <>
             <dt>Approval key</dt>
