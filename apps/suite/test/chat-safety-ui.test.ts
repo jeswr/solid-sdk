@@ -403,6 +403,56 @@ it("keeps a block whose page closes before the pod has it", async () => {
   expect([...(blocked?.here ?? [])]).toEqual([BOB]);
 });
 
+it("adds to what another tab keeps on this device, and drops what the pod has after all", async () => {
+  let blocked: ReturnType<typeof useBlockedPeople> | undefined;
+  const local = new ChatLocalState(ME);
+  const Probe = () => {
+    blocked = useBlockedPeople(me, local);
+    return null;
+  };
+  await mount(h(Probe));
+  await act(async () => {});
+  // Another tab blocked Bob, on this device only.
+  new ChatLocalState(ME).setBlockedHere(ROOT, [BOB]);
+  const save = vi
+    .spyOn(me, "saveBlocked")
+    .mockRejectedValueOnce(new PrivateContainerError("blocked people"));
+  await act(async () => void (await blocked?.set(CAROL, true)));
+  expect(local.blockedHere(ROOT)).toEqual([BOB, CAROL]);
+  save.mockRestore();
+  // The page closed before the pod's answer to Bob's block came.
+  await me.saveBlocked(BOB, true);
+  const read = vi.spyOn(me, "blockedPeople");
+  await act(async () => {
+    blocked?.reread.current();
+    await read.mock.results[0]?.value;
+  });
+  expect(local.blockedHere(ROOT)).toEqual([CAROL]);
+  expect([...(blocked?.ids ?? [])].sort()).toEqual([BOB, CAROL].sort());
+});
+
+it("keeps somebody blocked who is unblocked and blocked again at once", async () => {
+  let blocked: ReturnType<typeof useBlockedPeople> | undefined;
+  const local = new ChatLocalState(ME);
+  const Probe = () => {
+    blocked = useBlockedPeople(me, local);
+    return null;
+  };
+  await me.saveBlocked(BOB, true);
+  await mount(h(Probe));
+  const empty = { people: [], former: false };
+  vi.spyOn(me, "saveBlocked")
+    .mockResolvedValueOnce(empty as unknown as Awaited<ReturnType<ChatClient["saveBlocked"]>>)
+    .mockReturnValueOnce(new Promise(() => {}));
+  await act(async () => {
+    const first = blocked?.set(BOB, false);
+    void blocked?.set(BOB, true);
+    await first;
+  });
+  // The page may close here, with the second change still on its way.
+  expect(local.blockedHere(ROOT)).toEqual([BOB]);
+});
+
 it("moves people blocked on this device to the pod with the next block it can keep", async () => {
   let blocked: ReturnType<typeof useBlockedPeople> | undefined;
   const local = new ChatLocalState(ME);

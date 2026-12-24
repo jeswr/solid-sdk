@@ -555,7 +555,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   };
   const askDiscard = () => {
     if (busy || sending.current) return;
-    if (saved || dirty) setConfirming(true);
+    if (saved || dirty || creation.current) setConfirming(true);
     else router.push("/mail/inbox");
   };
   const discard = async () => {

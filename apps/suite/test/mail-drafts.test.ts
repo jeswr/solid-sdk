@@ -242,6 +242,70 @@ describe("mail drafts", () => {
     failures = 0;
     expect(saved.etag).toBe((await client.draft(saved.iri)).etag);
   });
+  it("leaves the conversation alone when a reply to one's own sent mail is saved or discarded", async () => {
+    // Any conversation begun as a draft was taken for the reply's own: renamed, then deleted.
+    const { pod, mailRoot } = setup();
+    const client = new MailClient(pod.fetch, root, me, "demo");
+    const sent = await client.saveDraft(account, input);
+    const { thread } = await client.sendDemo(sent.iri, sent.etag);
+    const answer = { ...input, subject: "Re: Plans", inReplyTo: sent.iri };
+    let reply = await client.saveDraft(account, answer);
+    expect((await client.draft(reply.iri)).thread).toBe(thread);
+    reply = await client.saveDraft(account, { ...answer, subject: "Another subject" }, reply);
+    const conversation = async () => {
+      const { mailbox } = await client.store.load(thread.split("#")[0] as string);
+      const found = mailbox.thread(thread);
+      return [found.title, [...found.messageIris]];
+    };
+    expect(await conversation()).toEqual(["Plans", [sent.iri, reply.iri]]);
+    await client.discardDraft(reply);
+    expect(await conversation()).toEqual(["Plans", [sent.iri]]);
+    expect(thread.startsWith(`${mailRoot}threads/draft-`)).toBe(true);
+    // Sending one keeps the conversation's own title too.
+    const second = await client.saveDraft(account, { ...answer, subject: "Third subject" });
+    await client.sendDemo(second.iri, second.etag);
+    expect(await conversation()).toEqual(["Plans", [sent.iri, second.iri]]);
+  });
+  it("keeps saving when a draft's new version can't be learnt, unless someone else changed it", async () => {
+    let down = false;
+    const { client, pod } = setup((fetch) => async (url, init) => {
+      if (!String(url).includes("/messages/")) return fetch(url, init);
+      if (init?.method !== "PUT")
+        return down ? new Response(null, { status: 503 }) : fetch(url, init);
+      const response = await fetch(url, init);
+      down = true;
+      return new Response(null, { status: response.status });
+    });
+    const creation = { id: ID };
+    let saved = await client.saveDraft(account, input, undefined, creation);
+    expect([saved.etag, creation]).toEqual([null, { id: ID, etag: null, unsure: true }]);
+    down = false;
+    saved = await client.saveDraft(account, { ...input, subject: "Second" }, saved);
+    down = false;
+    const url = saved.iri.split("#")[0] as string;
+    const body = (await (await pod.fetch(url)).text()).replace("Second", "Theirs");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    await expect(client.saveDraft(account, input, saved)).rejects.toMatchObject({
+      code: "conflict",
+    });
+  });
+  it("doesn't discard an unfinished draft that was changed elsewhere", async () => {
+    const { client, mailRoot, pod } = setup(
+      (fetch) => async (url, init) =>
+        init?.method === "PUT" && String(url).includes("/threads/")
+          ? new Response(null, { status: 500 })
+          : fetch(url, init),
+    );
+    const creation = { id: ID };
+    await expect(client.saveDraft(account, input, undefined, creation)).rejects.toThrow();
+    const url = `${mailRoot}messages/draft-${ID}.ttl`;
+    const body = (await (await pod.fetch(url)).text()).replace("Plans", "Theirs");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    await expect(client.discardCreation(account, creation)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect((await pod.fetch(url)).status).toBe(200);
+  });
   it("finishes a first save whose lost request arrives after the retry has looked", async () => {
     // Forgetting that the first answer was lost made every later save report a conflict.
     let late: (() => Promise<unknown>) | undefined;

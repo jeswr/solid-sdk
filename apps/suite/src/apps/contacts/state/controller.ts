@@ -1150,6 +1150,12 @@ export class ContactsController {
         }
     return partly;
   }
+  /** Whether adding this contact is still recorded, to be finished by a later load. */
+  private journaled(url: string): boolean {
+    return [...this.journals.values()].some((journal) =>
+      journal.list().some((intent) => intent.kind === "create" && intent.destination === url),
+    );
+  }
   private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
     const patch = patchOf(entry.patch);
     const id = `${entry.url}#this`;
@@ -1341,7 +1347,14 @@ export class ContactsController {
     for (const { url, id, index } of items) {
       const reason = reasons.get(url);
       if (reason === undefined || saved.has(url)) created.push(id);
-      else failed.push({ index, reason });
+      else
+        failed.push({
+          index,
+          // What was begun is finished the next time contacts load.
+          reason: this.journaled(url)
+            ? "It may still be added. Look for it in a while before importing it again."
+            : reason,
+        });
     }
     return { created, failed: failed.sort((a, b) => a.index - b.index) };
   }

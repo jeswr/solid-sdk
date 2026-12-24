@@ -64,6 +64,9 @@ const EMAIL = /^[^\s@<>()",;:\\[\]]+@[^\s@<>()",;:\\[\]]+\.[^\s@<>()",;:\\[\]]+$
 export function isDraftAddress(value: string): boolean {
   return value.length <= 254 && EMAIL.test(value);
 }
+/** The conversation a draft starts. A reply is in another one, which may also have begun as a draft. */
+const ownThread = (root: string, iri: string) =>
+  `${root}threads/${iri.slice(`${root}messages/`.length)}`;
 /** Validates and normalises draft fields; a draft may be incomplete but never malformed. */
 export function draftFields(input: DraftInput): DraftInput {
   const list = (values: readonly string[]) => {
@@ -201,7 +204,8 @@ export async function createDraft(
     throw error;
   }
   creation.etag = loaded.etag;
-  creation.unsure = false;
+  // A version that could not be read back is not known either.
+  creation.unsure = loaded.etag === null;
   if (joined) await joinThread(store, joined, iri, true);
   else {
     const threadDoc = await store.load(threadUrl, true);
@@ -237,7 +241,8 @@ async function loadDraft(store: MailStore, root: string, iri: string, etag?: str
   // Only messages still filed under Drafts are editable; a sent or imported mail never is.
   if (!message.folderIris.has(draftsFolder(root))) throw new MailError("not-found", 404);
   // The caller's validator covers the version the person was editing, not just this read.
-  if (etag !== undefined && etag !== loaded.etag) throw new MailError("conflict", 412);
+  const theirs = etag === null ? !store.isLastWritten(loaded) : etag !== loaded.etag;
+  if (etag !== undefined && theirs) throw new MailError("conflict", 412);
   return { loaded, message };
 }
 export async function readDraft(store: MailStore, root: string, iri: string): Promise<Draft> {
@@ -274,7 +279,7 @@ export async function updateDraft(
   // Repairs a Drafts entry lost to an earlier partial create.
   await fileUnderFolder(store, root, "drafts", draft.iri, true).catch(() => undefined);
   const thread = message.partOfThread;
-  if (thread && isAppDraft(root, thread, "threads"))
+  if (thread === ownThread(root, draft.iri))
     await store
       .mutate(documentOf(thread), (mailbox) => {
         const found = mailbox.findThread(thread);
@@ -311,9 +316,8 @@ export async function sendDemoDraft(
     text: message.body ?? "",
   });
   if (fields.to.length + fields.cc.length === 0) throw new TypeError("Add at least one recipient");
-  const threadIri =
-    message.partOfThread ?? `${root}threads/${draft.iri.slice(`${root}messages/`.length)}`;
-  const own = isAppDraft(root, threadIri, "threads");
+  const threadIri = message.partOfThread ?? ownThread(root, draft.iri);
+  const own = threadIri === ownThread(root, draft.iri);
   // A reply joined the answered conversation, which keeps its own title.
   if (!own && !(message.inReplyTo !== undefined && inThreads(root, threadIri)))
     throw new TypeError("Invalid draft thread");
@@ -353,7 +357,8 @@ export async function discardDraft(
   await fileUnderFolder(store, root, "drafts", draft.iri, false);
   const thread = message.partOfThread;
   // A reply leaves the shared conversation before its document goes.
-  if (thread && !isAppDraft(root, thread, "threads") && inThreads(root, thread))
+  const own = ownThread(root, draft.iri);
+  if (thread && thread !== own && inThreads(root, thread))
     await joinThread(store, thread, draft.iri, false);
   // Only files stored for this draft are deleted; any other listed URL is left alone.
   const prefix = draftAttachmentPrefix(root, draft.iri);
@@ -371,9 +376,9 @@ export async function discardDraft(
   for (let index = 0; index <= highest + LEFTOVER_PROBE; index++)
     if (!listed.has(`${prefix}${index}`))
       await remove(`${prefix}${index}`, null).catch(() => undefined);
-  if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
+  if (thread === own) await remove(documentOf(own), null);
 }
-/** Removes what a first save that never finished may have left; no folder lists it. */
+/** Removes what a first save that never finished may have left, unless it changed since. */
 export async function discardCreation(
   store: MailStore,
   root: string,
@@ -383,7 +388,9 @@ export async function discardCreation(
   if (creation.etag === undefined && !creation.unsure) return;
   const url = mailDocument(root, "messages", `draft-${creation.id}`);
   const { exists, etag } = await store.load(url, true);
-  if (exists) await discardDraft(store, root, { iri: `${url}#it`, etag }, remove);
+  if (!exists) return;
+  if (!creation.unsure && creation.etag !== etag) throw new MailError("conflict", 412);
+  await discardDraft(store, root, { iri: `${url}#it`, etag }, remove);
 }
 /** Names past the highest listed file that discarding a draft also clears. */
 const LEFTOVER_PROBE = 2;

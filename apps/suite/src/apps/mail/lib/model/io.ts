@@ -76,6 +76,8 @@ export class MailStore {
   private readonly writeFetch: typeof globalThis.fetch;
   /** System folders stored under the older spelling, alone or beside the current one. */
   private readonly olderFolders = new Map<string, Map<string, { url: string; both: boolean }>>();
+  /** What was last written to a document whose new version could not be learnt. */
+  private readonly unconfirmed = new Map<string, DatasetCore>();
   constructor(
     fetch: typeof globalThis.fetch,
     private readonly storage: string,
@@ -226,12 +228,19 @@ export class MailStore {
    */
   async saveVersion(loaded: LoadedMail): Promise<void> {
     await this.save(loaded);
+    this.unconfirmed.delete(loaded.url);
     for (let attempt = 1; loaded.etag === null && attempt <= 2; attempt++) {
       const stored = await this.read(loaded.url).catch(() => undefined);
       if (!stored) continue;
       if (sameTriples(stored.mailbox, loaded.mailbox)) loaded.etag = stored.etag;
       return;
     }
+    if (loaded.etag === null) this.unconfirmed.set(loaded.url, loaded.mailbox);
+  }
+  /** Whether a document still holds what `saveVersion` wrote but could not read back. */
+  isLastWritten({ url, mailbox }: LoadedMail): boolean {
+    const written = this.unconfirmed.get(url);
+    return written !== undefined && sameTriples(mailbox, written);
   }
   async list(url: string): Promise<string[]> {
     const { dataset } = await fetchRdf(url, { fetch: this.fetch });

@@ -186,6 +186,18 @@ describe("adding several contacts at once", () => {
     expect(result.failed.map(({ index }) => index)).toEqual([1, 2]);
     expect(names()).toEqual(["Alice", "Bob", "Cleo"]);
   });
+  it("says when a contact that was begun may still be added", async () => {
+    const { controller, pod } = await harness();
+    let begun = false;
+    pod.fail = (url, method) => {
+      if (begun) return new Response(null, { status: 503 });
+      if (method === "PUT" && url.includes("/people/")) begun = true;
+      return undefined;
+    };
+    const { created, failed } = await controller.createMany([{ name: "Cleo" }]);
+    expect(created).toEqual([]);
+    expect(failed).toEqual([{ index: 0, reason: expect.stringContaining("may still be added") }]);
+  });
   it("gives the same reason for every contact refused alike", async () => {
     const { controller, pod } = await harness();
     pod.fail = (url, method) =>

@@ -174,7 +174,7 @@ export async function recentChat(
 interface Sources {
   at: number;
   mail?: Promise<MailSample>;
-  chat?: { client: ChatClient; rooms: Promise<Room[]>; blocked: Promise<ReadonlySet<string>> };
+  chat?: { client: ChatClient; rooms: Promise<Room[]> };
 }
 // A new account session gets a fresh cache; old sessions can be garbage collected.
 const sessions = new WeakMap<PodSession, Sources>();
@@ -215,13 +215,17 @@ export async function recentActivity(
       const rooms = loadRooms(fetch, storageUrl).then((joined) =>
         directRooms(client, joined.rooms),
       );
-      cache.chat = { client, rooms, blocked: loadBlockedWebIds(session) };
+      cache.chat = { client, rooms };
     }
-    const { client, rooms, blocked } = cache.chat;
-    // Someone blocked in Chat isn't quoted here either.
-    if ((await blocked).has(person.webId)) return undefined;
+    const { client, rooms } = cache.chat;
     return rooms.then(
-      (found) => recentChat(client, found, person.webId as string),
+      async (found) => {
+        // Someone blocked in Chat isn't quoted here either, from the moment they are.
+        const chat = await recentChat(client, found, person.webId as string);
+        return chat && !(await loadBlockedWebIds(session)).has(person.webId as string)
+          ? chat
+          : undefined;
+      },
       () => {
         delete cache.chat;
         return undefined;

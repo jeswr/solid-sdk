@@ -93,8 +93,13 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
       readAt = Date.now();
       const started = writes.current;
       void client.blockedPeople().then(
-        ({ people, former }) =>
-          live && writes.current === started && update({ saved: people, former, unknown: false }),
+        ({ people, former }) => {
+          if (!live || writes.current !== started) return;
+          // One the pod has after all, such as when the page closed before its answer came.
+          const known = new Set(people.map((person) => person.webId));
+          const here = local.blockedHere(storageUrl).filter((id) => !known.has(id));
+          update({ saved: people, here, former, unknown: false });
+        },
         // Unreadable for now: this device's copy still holds, where it has one.
         () => live && !local.hasBlocked(storageUrl) && update({ unknown: true }),
       );
@@ -116,7 +121,7 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
       const change = { webId, blocked, at: new Date().toISOString() };
       const settled = () => latest.current.changes.filter((other) => other !== change);
       // Kept on this device until the pod has it, so closing the page at once doesn't undo it.
-      const kept = latest.current.here;
+      const kept = local.blockedHere(storageUrl);
       update({
         changes: [...latest.current.changes, change],
         ...(blocked && !kept.includes(webId) && { here: [...kept, webId] }),
@@ -125,6 +130,11 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
         // From this account's own record: another account may be on screen by now.
         const except = (...gone: string[]) =>
           local.blockedHere(storageUrl).filter((id) => !gone.includes(id));
+        /** Without this person, unless a later change blocks them again. */
+        const without = (...gone: string[]) => {
+          const again = settled().some((other) => other.webId === webId && other.blocked);
+          return again ? [...except(webId, ...gone), webId] : except(webId, ...gone);
+        };
         // Changes still waiting are written, or taken back, by themselves.
         const others = except(webId, ...latest.current.changes.map((other) => other.webId));
         try {
@@ -136,7 +146,7 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
           writes.current++;
           update({
             saved: people,
-            here: blocked ? except(webId, ...others) : except(webId),
+            here: without(...(blocked ? others : [])),
             changes: settled(),
             former,
             unknown: false,
@@ -147,7 +157,7 @@ export function useBlockedPeople(client: ChatClient, local: ChatLocalState): Blo
           const keptHere = blocked && error instanceof PrivateContainerError;
           update({
             changes: settled(),
-            ...(blocked && { here: keptHere ? [...except(webId), webId] : except(webId) }),
+            ...(blocked && { here: keptHere ? [...except(webId), webId] : without() }),
           });
           if (keptHere) return "device";
           throw error;
