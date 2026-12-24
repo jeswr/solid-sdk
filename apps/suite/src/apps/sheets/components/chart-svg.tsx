@@ -4,16 +4,16 @@
 /** @jsxImportSource react */
 // Named because a browser spec renders ChartSvg itself, and Playwright has a JSX of its own.
 "use client";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { chartModel } from "../lib/charts/model";
-import { chartValues } from "../lib/charts/range";
+import { specValues } from "../lib/charts/range";
 import type { ChartSpec } from "../lib/charts/spec";
 import type { Snapshot } from "../lib/contract";
 
 /** What a chart draws, or why it can't. */
 export function chartSourceValues(snapshot: Snapshot, spec: ChartSpec) {
   try {
-    return { values: chartValues(snapshot, spec.sheetId, spec.range), error: "" };
+    return { values: specValues(snapshot, spec), error: "" };
   } catch (failure) {
     const { message } = failure as Error;
     return {
@@ -28,6 +28,10 @@ export function chartSourceValues(snapshot: Snapshot, spec: ChartSpec) {
 export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][] }) {
   const id = useId();
   const model = chartModel(spec, values);
+  /** The part being pointed at, and where in the drawing. */
+  const [tip, setTip] = useState<{ index: number; x: number; y: number }>();
+  const says = tip && model.marks[tip.index]?.says;
+  const wide = says ? says.length * 8 + 16 : 0;
   return (
     <>
       <svg
@@ -35,9 +39,31 @@ export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][
         aria-labelledby={`${id}-title ${id}-desc`}
         viewBox="0 0 480 280"
         className="sht-chart-svg"
+        onPointerMove={(event) => {
+          const mark = (event.target as Element).getAttribute("data-mark");
+          const at = event.currentTarget.getScreenCTM?.()?.inverse();
+          if (mark === null || !at) {
+            setTip(undefined);
+            return;
+          }
+          setTip({
+            index: Number(mark),
+            x: at.a * event.clientX + at.e,
+            y: at.d * event.clientY + at.f,
+          });
+        }}
+        onPointerLeave={() => setTip(undefined)}
       >
         <title id={`${id}-title`}>{model.title}</title>
         <desc id={`${id}-desc`}>{model.description}</desc>
+        {model.grid.map(({ x1, y1, x2, y2 }) => (
+          <path
+            key={`${x1}-${y1}`}
+            d={`M${x1} ${y1} L${x2} ${y2}`}
+            fill="none"
+            stroke="var(--border)"
+          />
+        ))}
         {model.marks.map((mark, i) => {
           // Marks have stable data order and are wholly recomputed after each edit.
           const key = i;
@@ -45,6 +71,7 @@ export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][
             return (
               <rect
                 key={key}
+                data-mark={i}
                 x={mark.x}
                 y={mark.y}
                 width={mark.width}
@@ -53,10 +80,20 @@ export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][
               />
             );
           if (mark.kind === "circle")
-            return <circle key={key} cx={mark.x} cy={mark.y} r={mark.radius} fill={mark.colour} />;
+            return (
+              <circle
+                key={key}
+                data-mark={i}
+                cx={mark.x}
+                cy={mark.y}
+                r={mark.radius}
+                fill={mark.colour}
+              />
+            );
           return (
             <path
               key={key}
+              data-mark={i}
               d={mark.d}
               fill={mark.fill ? mark.colour : "none"}
               stroke={mark.colour}
@@ -69,6 +106,17 @@ export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][
             {label.text}
           </text>
         ))}
+        {tip && says && (
+          <g
+            className="sht-chart-tip"
+            transform={`translate(${Math.max(4, Math.min(476 - wide, tip.x - wide / 2))} ${Math.max(4, tip.y - 42)})`}
+          >
+            <rect width={wide} height={28} rx={4} />
+            <text x={wide / 2} y={19} textAnchor="middle">
+              {says}
+            </text>
+          </g>
+        )}
         {model.empty && (
           <text x={240} y={140} textAnchor="middle">
             No numeric data to display

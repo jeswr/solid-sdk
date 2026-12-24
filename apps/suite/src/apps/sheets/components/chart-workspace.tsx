@@ -16,9 +16,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { chartModel } from "../lib/charts/model";
+import { chartModel, suggestTitle } from "../lib/charts/model";
 import { freePlace, rectOf } from "../lib/charts/place";
-import { chartSheet, chartSource, chartValues } from "../lib/charts/range";
+import { chartSheet, chartSource, shiftChartRanges, specValues } from "../lib/charts/range";
 import {
   type ChartSpec,
   chartSpecSchema,
@@ -146,7 +146,10 @@ export function ChartWorkspace({
   }, [engine, snapshot]);
   const draftId = draft?.id;
   useEffect(() => {
-    if (draftId && open) title.current?.focus();
+    if (!draftId || !open) return;
+    title.current?.focus();
+    // The suggested name goes with the first letter typed.
+    title.current?.select();
   }, [draftId, open]);
   const { charts } = useMemo(() => readCharts(current), [current]);
   const count = charts.length;
@@ -178,14 +181,22 @@ export function ChartWorkspace({
     const kept = all.filter((chart) => chart.id !== spec.id);
     if (kept.length === all.length || !persist(kept)) return;
     if (!open) engine?.focus?.();
+    // Undo puts it back beside its cells, wherever rows and columns have taken them.
+    let chart = all.find(({ id: old }) => old === spec.id) as ChartSpec;
+    const unsubscribe = engine?.onStructure?.((edit) => {
+      chart = shiftChartRanges([chart], edit.sheet, edit)[0] as ChartSpec;
+    });
+    const stop = () => unsubscribe?.();
     toast(`Deleted ${spec.title ? `“${spec.title}”` : "the chart"}`, {
       duration: 8000,
+      onAutoClose: stop,
+      onDismiss: stop,
       action: {
         label: "Undo",
         onClick: () => {
           const now = live();
-          const chart = all.find(({ id: old }) => old === spec.id) as ChartSpec;
           if (!now.some(({ id: other }) => other === spec.id)) store([...now, chart]);
+          stop();
         },
       },
     });
@@ -214,19 +225,28 @@ export function ChartWorkspace({
     }
     setError("");
     setInserting(true);
-    setDraft({
+    const spec: ChartSpec = {
       id: crypto.randomUUID(),
       sheetId: selected.sheetId,
-      range: selected.range,
+      // One cell of a table stands for the whole table, as it does for sorting.
+      range: selected.range.includes(":")
+        ? selected.range
+        : (engine?.table?.()?.range ?? selected.range),
       type: "column",
       title: "",
       legend: true,
       series: "columns",
-    });
+    };
+    const latest = engine?.peek?.() ?? current;
+    setDraft({ ...spec, title: suggestTitle(spec, chartSourceValues(latest, spec).values) });
   };
   const startLatest = useRef(start);
   startLatest.current = start;
   useImperativeHandle(actions, () => ({ start: () => startLatest.current() }), []);
+  const sketch = useMemo(
+    () => (draft ? chartSourceValues(current, draft) : { values: [], error: "none" }),
+    [current, draft],
+  );
   const layer = engine && view && (
     <ChartLayer
       engine={engine}
@@ -313,13 +333,7 @@ export function ChartWorkspace({
                       parsed.data.sheetId,
                       parsed.data.range,
                     ).range.a1;
-                  if (
-                    inserting &&
-                    chartModel(
-                      parsed.data,
-                      chartValues(latest, parsed.data.sheetId, parsed.data.range),
-                    ).empty
-                  )
+                  if (inserting && chartModel(parsed.data, specValues(latest, parsed.data)).empty)
                     throw new Error("Those cells have no numbers. Choose a range with numbers.");
                 } catch (failure) {
                   setError((failure as Error).message);
@@ -389,6 +403,24 @@ export function ChartWorkspace({
                 />
                 Show legend
               </label>
+              {(draft.type === "column" || draft.type === "bar") && (
+                <label className="sht-chart-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draft.stacked === true}
+                    onChange={(event) => {
+                      const { stacked: _, ...rest } = draft;
+                      setDraft(event.target.checked ? { ...rest, stacked: true } : rest);
+                    }}
+                  />
+                  Stack the {draft.type === "bar" ? "bars" : "columns"}
+                </label>
+              )}
+              {!sketch.error && (
+                <div className="sht-chart-sketch" aria-hidden="true">
+                  <ChartSvg spec={draft} values={sketch.values} />
+                </div>
+              )}
               <div className="sht-chart-buttons">
                 <Button type="submit">{inserting ? "Insert" : "Apply"}</Button>
                 <Button type="button" variant="ghost" onClick={close}>

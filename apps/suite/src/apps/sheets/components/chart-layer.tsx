@@ -24,6 +24,7 @@ import { saveBlob } from "@/lib/native/save-file";
 import { chartModel } from "../lib/charts/model";
 import { chartPicture } from "../lib/charts/picture";
 import { freePlace, onScreen, placeAt, type Rect, rectOf } from "../lib/charts/place";
+import { shiftPlace } from "../lib/charts/range";
 import type { ChartPlace, ChartSpec } from "../lib/charts/spec";
 import type { GridLayout, GridView, SheetEngine, Snapshot } from "../lib/contract";
 import { ChartSvg, chartSourceValues } from "./chart-svg";
@@ -99,7 +100,17 @@ export function ChartLayer({
   /** Where charts that nobody placed went, so that typing beside them doesn't move them. */
   const given = useRef(new Map<string, ChartPlace>());
   /** Earlier places, for Ctrl+Z on a chart. */
-  const before = useRef<{ id: string; place: ChartPlace }[]>([]);
+  const before = useRef<{ id: string; sheetId: string; place: ChartPlace }[]>([]);
+  // An earlier place stays beside its cells when rows or columns come and go.
+  useEffect(
+    () =>
+      engine.onStructure?.((edit) => {
+        before.current = before.current.map((step) =>
+          step.sheetId === edit.sheet ? { ...step, place: shiftPlace(step.place, edit) } : step,
+        );
+      }),
+    [engine],
+  );
   useEffect(() => {
     const read = () => setLayout(view.layout());
     read();
@@ -145,10 +156,10 @@ export function ChartLayer({
   if (!layout) return null;
   const { scale } = layout;
 
-  const put = (id: string, from: ChartPlace, rect: Rect) => {
+  const put = ({ id, sheetId }: ChartSpec, from: ChartPlace, rect: Rect) => {
     const place = placeAt(rect, layout);
     if (JSON.stringify(place) === JSON.stringify(from)) return;
-    before.current.push({ id, place: from });
+    before.current.push({ id, sheetId, place: from });
     onPlace(id, place);
   };
   const picture = async (spec: ChartSpec, box: HTMLElement) => {
@@ -220,14 +231,14 @@ export function ChartLayer({
     }
     now.last = { x: event.clientX, y: event.clientY };
   };
-  const drop = (event: PointerEvent<HTMLElement>, place: ChartPlace) => {
+  const drop = (event: PointerEvent<HTMLElement>, spec: ChartSpec, place: ChartPlace) => {
     const now = drag.current;
     if (now?.pointer !== event.pointerId) return;
     drag.current = undefined;
     if (event.type === "pointerup") {
       if (now.kind === "scroll") {
         if (!now.moved) event.currentTarget.focus({ preventScroll: true });
-      } else if (moving) put(now.id, place, moving.rect);
+      } else if (moving) put(spec, place, moving.rect);
     }
     setMoving(undefined);
   };
@@ -245,7 +256,7 @@ export function ChartLayer({
       const [x, y] = [arrow[0] * STEP, arrow[1] * STEP];
       const rect = rectOf(place, layout);
       put(
-        spec.id,
+        spec,
         place,
         event.shiftKey
           ? { ...rect, width: rect.width + x, height: rect.height + y }
@@ -304,8 +315,8 @@ export function ChartLayer({
             }}
             onPointerDown={(event) => press(event, "move", spec.id, rect)}
             onPointerMove={follow}
-            onPointerUp={(event) => drop(event, place)}
-            onPointerCancel={(event) => drop(event, place)}
+            onPointerUp={(event) => drop(event, spec, place)}
+            onPointerCancel={(event) => drop(event, spec, place)}
             onDoubleClick={({ target }) => {
               if (!readOnly && !(target as Element).closest("button, [role=menu]")) onEdit(spec);
             }}

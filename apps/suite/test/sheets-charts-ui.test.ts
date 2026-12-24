@@ -444,3 +444,65 @@ it("opens as a side panel on request, and starts a chart from the menu", async (
   expect(document.body.textContent).toContain("This spreadsheet has no charts.");
   await reader.unmount();
 });
+
+it("starts from the whole table around one cell, with its name and a look at the chart", async () => {
+  const f = fixture();
+  f.engine.selection = () => ({ sheetId: "data", range: "B2" });
+  f.engine.table = () => ({ range: "A1:B3" }) as ReturnType<NonNullable<SheetEngine["table"]>>;
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  expect(field("Data range (A1)").value).toBe("A1:B3");
+  const title = field("Chart title") as HTMLInputElement;
+  expect(title.value).toBe("Value by Month");
+  expect(document.activeElement).toBe(title);
+  // The first letter typed takes the place of the suggestion.
+  expect([title.selectionStart, title.selectionEnd]).toEqual([0, title.value.length]);
+  const sketch = () => document.querySelectorAll(".sht-chart-sketch rect").length;
+  expect(sketch()).toBe(2);
+  const stack = () =>
+    [...document.querySelectorAll("label")]
+      .find((label) => label.textContent?.startsWith("Stack"))
+      ?.querySelector("input") as HTMLInputElement;
+  await click(stack());
+  expect(stack().checked).toBe(true);
+  await click(stack());
+  await click(stack());
+  await fill("Data range (A1)", "nonsense");
+  expect(sketch()).toBe(0);
+  await fill("Data range (A1)", "A1:B3");
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toMatchObject([
+    { title: "Value by Month", stacked: true, range: "A1:B3" },
+  ]);
+  delete f.engine.table;
+  await click(button("Insert chart"));
+  expect(field("Data range (A1)").value).toBe("B2");
+  await ui.unmount();
+});
+
+it("says what is under the pointer", async () => {
+  const ui = await mount(h(ChartSvg, { spec, values: chartValues(source(), "data", "A1:B3") }));
+  const svg = document.querySelector("svg") as SVGSVGElement;
+  const point = (target: Element) =>
+    act(() => {
+      target.dispatchEvent(
+        new window.PointerEvent("pointermove", { bubbles: true, clientX: 10, clientY: 90 }),
+      );
+    });
+  const bar = document.querySelector("[data-mark]") as Element;
+  // Nothing is measured before it is on screen.
+  svg.getScreenCTM = () => null;
+  await point(bar);
+  expect(document.querySelector(".sht-chart-tip")).toBeNull();
+  svg.getScreenCTM = () => ({ inverse: () => ({ a: 1, d: 1, e: 0, f: 0 }) }) as DOMMatrix;
+  await point(bar);
+  expect(document.querySelector(".sht-chart-tip")?.textContent).toBe("Jan, Value: 10");
+  await point(svg);
+  expect(document.querySelector(".sht-chart-tip")).toBeNull();
+  await point(bar);
+  await act(() => {
+    svg.dispatchEvent(new window.PointerEvent("pointerout", { bubbles: true }));
+  });
+  expect(document.querySelector(".sht-chart-tip")).toBeNull();
+  await ui.unmount();
+});
