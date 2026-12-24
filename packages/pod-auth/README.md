@@ -713,8 +713,10 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   re-check `manager.authFor(webId).isWithinGrantedScope(url)` and send with
   `manager.fetchFor(webId)`. A reload ends every grant.
 - Granting a URL inside an existing grant returns that covering grant, so revoking it ends access
-  to everything beneath it.
-- Grants are not reference-counted. Every caller (view, tab of the app, queued job) that grants the
+  to everything beneath it. With `{ exact: true }`, and always with `agreedBefore`, only a grant for
+  that same URL is reused: any other is recorded beside the container's, and revoking one leaves the
+  other. Use it for a resource whose agreement can be withdrawn separately.
+- Grants are not reference-counted. Without `exact`, every caller (view, tab of the app, queued job) that grants the
   same URL, or a URL inside an existing grant, receives the same frozen grant object, and one
   `revokeResource` ends it for all of them: their next credentialed send fails closed and their
   reads go out without credentials. Revoke only when the user stops sharing that resource

@@ -598,6 +598,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           !expired &&
           loggingOut === undefined &&
           !retiring,
+        agreed || grantOptions?.exact === true,
       );
     },
     revokeResource: (grant) =>

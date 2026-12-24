@@ -1178,6 +1178,7 @@ export function createProviders(
       signal: AbortSignal,
       created: () => number,
       current: () => boolean,
+      exact: boolean,
     ) => {
       const started = boundary.generation();
       const generation = fence.signal;
@@ -1198,6 +1199,7 @@ export function createProviders(
         { issuer, endpoints: [as.issuer, ...discoveryUrls(issuer), ...endpoints] },
         started,
         generation,
+        exact,
       );
     },
     restore: async (account: import("./sessions.js").ActiveAccount, signal: AbortSignal) => {

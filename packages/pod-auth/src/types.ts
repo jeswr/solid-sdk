@@ -262,9 +262,15 @@ export interface GrantResourceOptions {
   /**
    * The user agreed to this exact resource on the consent screen before, for this same account,
    * and the app kept that agreement and still holds it: no user gesture is needed now. It never
-   * applies to a container, which always needs the gesture. Every other check stays.
+   * applies to a container, which always needs the gesture. Every other check stays. The grant
+   * is for this resource alone, as with `exact`.
    */
   agreedBefore?: boolean;
+  /**
+   * Return a grant whose root is exactly this URL, also where a container grant covers it, so that
+   * each can be revoked without the other.
+   */
+  exact?: boolean;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -378,7 +384,7 @@ export interface PodAuth {
    * get no credentials. Grants stay in memory for this account and end at logout, expiry or
    * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
    * returns the covering grant (the same object), so callers granting the same or nested URLs
-   * share one grant. Interactive cores only; agents and test doubles may omit it.
+   * share one grant, unless `exact` or `agreedBefore` asks for a grant of that URL alone. Interactive cores only; agents and test doubles may omit it.
    */
   grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
   /**
