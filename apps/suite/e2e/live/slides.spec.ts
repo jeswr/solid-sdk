@@ -43,7 +43,7 @@ async function openShare(page: Page) {
   await page.getByRole("button", { name: "Share", exact: true }).click();
   return page.getByRole("dialog");
 }
-async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor") {
+async function shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Commenter" | "Editor") {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
@@ -124,6 +124,81 @@ test("a presentation shared to edit carries the other person's change back", asy
   await page.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
   await expect(slideText(page)).toHaveText("By the gate, from ten");
   await theirs.close();
+  await page.close();
+});
+
+const comments = (page: Page) => page.getByRole("complementary", { name: "Comments" });
+async function comment(page: Page, words: string) {
+  await comments(page).getByRole("textbox", { name: "Add comment" }).fill(words);
+  await comments(page).getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(comments(page).getByText(words, { exact: true })).toBeVisible();
+  await settled(page);
+}
+test("someone who may comment can talk about a slide, and change nothing", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Tool library");
+  await settled(page);
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  await comment(page, "Is this the right place?");
+  await comments(page).getByRole("button", { name: "Close comments" }).click();
+  const dialog = await openShare(page);
+  await shareWithBob(page, dialog, "Commenter");
+  const theirs = await openShared(await copiedLink(page, dialog));
+  await expect(theirs.getByRole("navigation", { name: "Slides" })).toBeVisible();
+  await expect(slideTitle(theirs)).toHaveCount(0);
+  await theirs.getByRole("navigation", { name: "Slides" }).getByRole("button").nth(1).click();
+  await theirs.keyboard.press("ControlOrMeta+Alt+m");
+  await expect(comments(theirs).getByText("Is this the right place?")).toBeVisible();
+  await comment(theirs, "The other gate has a ramp");
+  // Alice sees who said it, on the slide it is about.
+  await page.reload();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Slides" })
+      .getByRole("button", { name: /^Slide 2:.*, 2 comments$/ }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  const said = comments(page).getByRole("article").filter({ hasText: "The other gate has a ramp" });
+  await expect(said).toContainText(bob.person.name);
+  // Once access is taken away the conversation closes to Bob too.
+  await comments(page).getByRole("button", { name: "Close comments" }).click();
+  const again = await openShare(page);
+  const row = again.getByRole("listitem").filter({ hasText: bob.person.name });
+  await row.getByRole("button", { name: /Remove/ }).click();
+  await expect(row).toHaveCount(0);
+  await settled(page);
+  await theirs.reload();
+  await expect(theirs.getByText("The other gate has a ramp")).toHaveCount(0);
+  await expect(theirs.getByRole("heading", { name: "Where" })).toHaveCount(0);
+  await theirs.close();
+  await page.close();
+});
+
+test("an earlier version comes back from the pod", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Barn dance");
+  await settled(page);
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Barn dance", exact: true }).click();
+  await slideTitle(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Not this");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await settled(page);
+  await page.reload();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Version history" }).click();
+  const dialog = page.getByRole("dialog", { name: "Version history" });
+  await dialog
+    .getByRole("list", { name: /^Versions of/ })
+    .getByRole("button")
+    .nth(1)
+    .click();
+  await dialog.getByRole("button", { name: "Restore this version" }).click();
+  await expect(slideTitle(page)).toHaveText("Barn dance");
+  await settled(page);
+  await page.reload();
+  await expect(slideTitle(page)).toHaveText("Barn dance");
   await page.close();
 });
 
