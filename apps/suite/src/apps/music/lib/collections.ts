@@ -51,6 +51,21 @@ export function smartLists(snapshot: MusicSnapshot, storage: string): SmartList[
     })),
   ];
 }
+/** The key of the page with every song that has a heart. */
+export const LIKED = "liked";
+/** The songs of any list that can be downloaded, and none for a list that is gone. */
+export function listSongs(
+  snapshot: MusicSnapshot,
+  storage: string,
+  id: string,
+): readonly MusicTrack[] {
+  if (id === LIKED) return snapshot.library.tracks.filter((track) => track.loved);
+  const playlist = snapshot.playlists.find((playlist) => playlist.id === id);
+  if (playlist) return playlistSongs(snapshot, playlist.tracks);
+  const album = snapshot.library.albums.find((album) => album.id === id);
+  if (album) return album.tracks as MusicTrack[];
+  return smartLists(snapshot, storage).find((list) => list.id === id)?.tracks ?? [];
+}
 /** The songs of an ordinary playlist that the library still holds, in order. */
 export function playlistSongs(snapshot: MusicSnapshot, ids: readonly string[]): MusicTrack[] {
   const byId = new Map(snapshot.library.tracks.map((track) => [track.id, track]));

@@ -42,6 +42,7 @@ import { PlayerProvider } from "../state/player-context";
 import { SharingProvider } from "../state/sharing-context";
 import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
+import { useDownloadsKeepUp } from "./downloads";
 import { MusicPlayer } from "./player";
 import { CreatePlaylist } from "./playlist-dialogs";
 import { CopyingStatus } from "./sharing-status";
@@ -165,6 +166,7 @@ function Chrome({ session, children }: { session: PodSession; children: ReactNod
   const pathname = useRoutePathname();
   const music = useMusic();
   useMusicSearchItems();
+  useDownloadsKeepUp();
   return (
     <AppFrame
       app="music"

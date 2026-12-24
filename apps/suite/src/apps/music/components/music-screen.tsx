@@ -17,7 +17,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { playlistSongs, type SmartList, smartLists } from "../lib/collections";
+import { LIKED, playlistSongs, type SmartList, smartLists } from "../lib/collections";
 import { computeTopArtists, mostPlayedTracks, recentlyPlayed } from "../lib/data/history";
 import { type Library, type MusicTrack, matcher, search } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
@@ -527,7 +527,7 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
     line: facts("Album", album.year, songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
-        <DownloadButton name={album.title} tracks={tracks} />
+        <DownloadButton id={album.id} name={album.title} tracks={tracks} />
         <CollectionMenu
           name={album.title}
           tracks={tracks}
@@ -699,7 +699,7 @@ function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detai
     line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks} total={playlist.tracks.length}>
-        <DownloadButton name={playlist.name} tracks={tracks} />
+        <DownloadButton id={playlist.id} name={playlist.name} tracks={tracks} />
         <PlaylistMenu playlist={playlist} tracks={tracks} />
       </PlayCollection>
     ),
@@ -727,7 +727,7 @@ function smartDetail(list: SmartList): Detail {
     line: facts("Smart playlist", songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
-        <DownloadButton name={list.name} tracks={tracks} />
+        <DownloadButton id={list.id} name={list.name} tracks={tracks} />
         <SmartMenu list={list} />
       </PlayCollection>
     ),
@@ -807,7 +807,7 @@ function Content({ view, query }: { view: MusicView; query: string }) {
       return liked.length ? (
         <TrackList tracks={liked} label="Liked songs">
           <PlayCollection tracks={liked}>
-            <DownloadButton name="Liked songs" tracks={liked} />
+            <DownloadButton id={LIKED} name="Liked songs" tracks={liked} />
           </PlayCollection>
         </TrackList>
       ) : (

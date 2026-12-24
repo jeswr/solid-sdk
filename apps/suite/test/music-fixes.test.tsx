@@ -12,8 +12,15 @@ import {
   musicRoot,
   provision,
 } from "../src/apps/music/lib/data/library";
-import { createPlaylist, listPlaylists } from "../src/apps/music/lib/data/playlists";
+import {
+  createPlaylist,
+  listPlaylists,
+  type MusicPlaylist,
+} from "../src/apps/music/lib/data/playlists";
 import { historyShard, Store, Track } from "../src/apps/music/lib/model";
+import { DownloadButton, useDownloadsKeepUp } from "../src/apps/music/components/downloads";
+import { LIKED, listSongs } from "../src/apps/music/lib/collections";
+import { smartId } from "../src/apps/music/lib/smart/saved";
 import { MusicPlayer, usePlayingHere } from "../src/apps/music/components/player";
 import { AddSongs, AddToPlaylist } from "../src/apps/music/components/playlist-dialogs";
 import { MusicScreen } from "../src/apps/music/components/music-screen";
@@ -25,7 +32,7 @@ import {
   type PlaybackStore,
 } from "../src/apps/music/playback/store";
 import { DownloadsProvider, useDownloads } from "../src/apps/music/state/downloads-context";
-import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
+import { MusicProvider, type MusicSnapshot, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider, usePlayer } from "../src/apps/music/state/player-context";
 import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -416,6 +423,68 @@ it.each([true, false])("says that songs were added only once they are (saved: %s
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
   }
+});
+
+function KeepUp() {
+  useDownloadsKeepUp();
+  return null;
+}
+it("downloads what joins a downloaded playlist, but nothing that was taken off this device", async () => {
+  const mix = () => music.snapshot?.playlists.find(({ name }) => name === "Mix") as MusicPlaylist;
+  const add = (...songs: string[]) =>
+    act(async () => void (await music.edit(mix(), { kind: "add", tracks: songs })));
+  const page = h(
+    "div",
+    null,
+    h(DeviceProbe),
+    h(KeepUp),
+    h(function Page() {
+      const snapshot = useMusic().snapshot as MusicSnapshot;
+      const { id } = snapshot.playlists[0] as MusicPlaylist;
+      return h(DownloadButton, { id, name: "Mix", tracks: listSongs(snapshot, root, id) });
+    }),
+  );
+  await open(
+    h(function WhenReady() {
+      return useMusic().snapshot ? page : null;
+    }),
+    withDevice(() => true, sound),
+  );
+  const ids = tracks().map(({ id }) => id);
+  const urls = tracks().map(({ contentUrl }) => contentUrl as string);
+  await add(ids[0] as string);
+  await settled();
+  expect(device.kept.size).toBe(0);
+  await click(named("Download Mix"));
+  await until(() => expect([...device.kept.keys()]).toEqual([urls[0]]));
+  await add(ids[1] as string);
+  await until(() => expect([...device.kept.keys()]).toEqual([urls[0], urls[1]]));
+  // One song's own "Remove download" stands, whatever else is added.
+  await act(async () => device.remove([urls[0] as string]));
+  await until(() => expect(device.kept.size).toBe(1));
+  await add(ids[2] as string);
+  await until(() => expect([...device.kept.keys()]).toEqual([urls[1], urls[2]]));
+
+  // Taking the whole download away ends it.
+  await click(named("Download Mix"));
+  await until(() => expect(device.kept.size).toBe(3));
+  await click(named("Remove the download of Mix"));
+  await until(() => expect(device.kept.size).toBe(0));
+  await act(async () => music.refresh());
+  expect(device.waiting.size).toBe(0);
+  expect(device.kept.size).toBe(0);
+});
+it("says whose songs any list that can be downloaded has now", async () => {
+  await open();
+  const snapshot = music.snapshot as MusicSnapshot;
+  const count = (id: string) => listSongs(snapshot, root, id).length;
+  await act(async () => music.like(tracks()[0]?.id as string, true));
+  expect(count(LIKED)).toBe(0);
+  expect(listSongs(music.snapshot as MusicSnapshot, root, LIKED)).toHaveLength(1);
+  expect(count(tracks()[0]?.albumId as string)).toBeGreaterThan(0);
+  expect(count(smartId(root, "recently-added"))).toBe(3);
+  expect(count("https://elsewhere.test/#gone")).toBe(0);
+  await settled();
 });
 
 it("deletes a playlist at once and brings it back with Undo", async () => {

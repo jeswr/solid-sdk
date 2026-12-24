@@ -53,6 +53,11 @@ it("keeps songs with their sizes, plays them from here, and removes them", async
   expect(await again.wanted()).toEqual([]);
   await again.want([B]);
   expect(await again.wanted()).toEqual([B]);
+  expect((await again.followed()).size).toBe(0);
+  await again.follow(new Map([["list", new Set([A])]]));
+  expect(await again.followed()).toEqual(new Map([["list", new Set([A])]]));
+  await again.follow(new Map());
+  expect((await again.followed()).size).toBe(0);
 });
 
 it("belongs to one account, and goes with it at sign-out without waiting for an open page", async () => {
