@@ -275,14 +275,16 @@
   margin-inline-start: auto;
 }
 /* Only the box itself could be pressed in a filter's list of values, not the words beside it. */
+[data-u-comp="sheets-filter-panel-values-item-inner"] {
+  position: relative;
+}
 [data-u-comp="sheets-filter-panel"]
-  .univer-relative
-  > label[data-u-comp="checkbox"]:first-child::after {
+  label[data-u-comp="checkbox"]:first-child:not(:only-child)::after {
   position: absolute;
   inset: 0;
   content: "";
 }
-[data-u-comp="sheets-filter-panel"] .univer-relative > label[data-u-comp="checkbox"] ~ div a {
+[data-u-comp="sheets-filter-panel"] label[data-u-comp="checkbox"] ~ div a {
   position: relative;
   z-index: 1;
 }

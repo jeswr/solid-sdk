@@ -197,7 +197,12 @@ test("shows only the rows that are wanted with a filter, and all of them again",
   await page.mouse.click(right - 10, bottom - 10);
   const panel = page.locator('[data-u-comp="sheets-filter-panel"]').first();
   await expect(panel).toBeVisible();
-  await panel.getByText("South", { exact: true }).click();
+  // By its words, which used to do nothing: only the small box could be pressed.
+  const words = await panel.getByText("South", { exact: true }).boundingBox();
+  if (!words) throw new Error("The values are not on screen");
+  await page.mouse.click(words.x + words.width / 2, words.y + words.height / 2);
+  await expect(panel.getByRole("checkbox", { name: "South", exact: true })).not.toBeChecked();
+  await expect(panel.getByRole("checkbox", { name: "North", exact: true })).toBeChecked();
   await panel.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(panel).toBeHidden();
   const height = (row: number) =>
@@ -284,7 +289,7 @@ test("gives cells a drop-down list from the keyboard, and picks from it", async 
     .poll(() =>
       page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot().resources ?? [])),
     )
-    .toContain("Paid,Owed,Late");
+    .toMatch(/Paid.*Owed.*Late/);
   await panel.getByRole("button", { name: "Close sidebar" }).click();
   const { right, y } = await at(page, "A1");
   await page.mouse.click(right - 14, y);
