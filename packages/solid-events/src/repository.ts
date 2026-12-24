@@ -30,6 +30,7 @@ import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
   checkEventRoot,
   closeReplies,
+  coversIn,
   eventStorage,
   isGone,
   othersWithAccess,
@@ -39,9 +40,11 @@ import {
   revokeGuests,
   revokeUnlisted,
   sealNewResource,
+  shareCover,
   sharing,
   withdrawReplyRead,
 } from "./access.js";
+import { describeCover, isCoverOf, ownCover } from "./cover.js";
 import {
   EVENT_STATUS,
   type EventData,
@@ -112,6 +115,11 @@ export interface CreatedInvitation extends Invitation {
   /** Set when the invitation could not be added to the private Type Index. The invitation is
    * saved and fully usable; `registerInTypeIndex` retries the discovery hint. */
   registrationWarning?: string;
+}
+/** Returned by `update`: the invitation plus what didn't quite work. */
+export interface UpdatedInvitation extends Invitation {
+  /** Set when a new cover photo is saved, but the guests can't see it. `reshare` retries. */
+  coverWarning?: string;
 }
 /** A failed publication. Access was widened only after the state was committed, and has been
  * revoked and re-read; `sharingWithdrawn` is false only when that confirmation itself failed.
@@ -209,6 +217,15 @@ export class AddressTakenError extends Error {
       "There is already an event at this address that was saved or changed somewhere else, so this wasn't saved. Open it from your list of events to see it.",
     );
     this.name = "AddressTakenError";
+  }
+}
+/** Guests may only see each other's replies if everyone who replied knew that they would. */
+export class EarlierRepliesError extends Error {
+  constructor() {
+    super(
+      "Some people replied when only you could see their replies, so guests can't be shown who is coming. Untick that, or duplicate the event to start with no replies.",
+    );
+    this.name = "EarlierRepliesError";
   }
 }
 /** Changing who is invited failed. `accessWithdrawn` is false when a guest who should have no
@@ -766,10 +783,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   /** Servers may choose a different name than index.ttl. An invitation folder has one document. */
   async function documentIn(folder: string, transport: typeof globalThis.fetch) {
     const children = (await readContainerMembers(transport, folder, { scope: folder })) ?? [];
+    const usual = new URL("index.ttl", folder).href;
     const files = children
       .map(({ url }) => url)
+      .filter((url) => !isCoverOf(usual, url))
       .filter((url) => !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr"));
-    const usual = new URL("index.ttl", folder).href;
     if (files.includes(usual)) return usual;
     if (files.length > 1) throw new Error("Ambiguous invitation folder");
     return files[0];
@@ -810,9 +828,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     earlier: readonly { invitees: readonly InviteeData[] }[],
     data: EventData,
     invitees: readonly InviteeData[],
+    cover: Blob | undefined,
   ): Promise<CreatedInvitation> {
     const { url } = found;
     await mend(storage, url);
+    if (cover) await putCover(storage, url, cover, found.image);
     const registrationWarning = await register(storage, features, url);
     const resettled =
       data.visibility !== found.visibility || data.guestListVisible !== found.guestListVisible;
@@ -833,7 +853,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     const missing = invitees.filter((guest) => !listed.has(guestKey(guest)));
     if (missing.length) await repository.addInvitees(found, missing);
     let saved = found;
-    if (!sameEvent(found, data)) saved = await change(found, data, true);
+    if (!sameEvent(found, data)) saved = await change(found, data);
     else if (found.publication === "draft") await clearDraft(storage, url, found.etag as string);
     // It says published, but nobody knows how far letting the guests in got.
     if (found.publication === "published") saved = await repository.reshare(saved);
@@ -893,31 +913,41 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       throw new TypeError(`Only the organiser can ${action} this invitation`);
     return { ...client, stored };
   }
-  /** `resettle`: a draft that nobody else has seen may still change who can open it. */
+  /** A draft, which only the organiser can open, may still change who it is for. */
   async function change(
     existing: Invitation,
     data: EventData,
-    resettle = false,
-  ): Promise<Invitation> {
+    cover?: Blob,
+  ): Promise<UpdatedInvitation> {
     data = { ...data };
     existing = { ...existing };
+    if (cover) data.image = new URL((await describeCover(cover)).name, existing.url).href;
+    if (existing.publication === "draft" && !guestListAvailable(data))
+      data.guestListVisible = false;
     validateEvent(data);
     assertWithinPodScope(base, existing.url);
     if (data.organizer !== owner || existing.organizer !== owner)
       throw new TypeError("Only the organiser can edit this invitation");
     if (
-      (!(resettle && existing.publication === "draft") &&
+      (existing.publication !== "draft" &&
         (data.visibility !== existing.visibility ||
           data.guestListVisible !== existing.guestListVisible)) ||
       (existing.publication === "published" && data.publication !== "published")
     )
-      throw new Error("Sharing settings are fixed after creation in this first cut");
+      throw new Error("Sharing settings are fixed while an invitation is published");
     if (!existing.etag) throw new Error("A version is required to edit");
     const { storage } = await getClient();
     // Reject a stale edit before applying any access side effects.
     const current = await storage.head(existing.url);
     if (current.etag !== existing.etag) throw changed(existing.url);
     const { body, graph } = await prepareInvitation(existing.url, data);
+    if (guestListAvailable(data) && !guestListAvailable(existing)) {
+      const replies = new URL("rsvps/", existing.url).href;
+      const sent = (await readContainerMembers(fresh, replies, { scope: base })) ?? [];
+      if (sent.some(({ url }) => !isAuxiliaryResource(url))) throw new EarlierRepliesError();
+    }
+    const shown = ownCover({ ...data, url: existing.url });
+    const newCover = shown !== ownCover(existing);
     const publishing = existing.publication === "draft" && data.publication === "published";
     const invitees = publishing ? await readInvitees(existing.url, storage) : [];
     // Nobody keeps access to a draft, whether a failed publication gave it to them or somebody
@@ -942,6 +972,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     if (narrowing) await closeReplies(storage, existing.url, owner, acpDialect);
     if (existing.publication === "published" && existing.visibility === "link")
       await withdrawReplyRead(storage, existing.url, data, acpDialect);
+    // Seen before the write: a photo that another tab stores after it is that tab's to show.
+    const covers = newCover || cover ? await coversIn(storage, existing.url) : [];
+    if (cover) await putCover(storage, existing.url, cover, existing.image);
     let published: Awaited<ReturnType<StorageClient["write"]>>;
     try {
       published = await storage.write(existing.url, body, {
@@ -958,7 +991,21 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     // Append after the first close and finished before the write. Close again now that the
     // new status is committed (a reshare that reads after the write revokes by itself).
     if (narrowing) await closeReplies(storage, existing.url, owner, acpDialect);
-    if (!publishing) return readInvitation(fetch, existing.url);
+    if (!publishing) {
+      let coverWarning: string | undefined;
+      if ((newCover || cover) && shown && existing.publication === "published")
+        try {
+          const guests =
+            data.visibility === "invitees" ? await readInvitees(existing.url, storage) : [];
+          await shareCover(storage, existing.url, data, guests, acpDialect);
+        } catch {
+          coverWarning =
+            "Your changes are saved, but the new photo couldn't be shared with your guests. Repair guest access to try again.";
+        }
+      await tidyCovers(storage, covers, shown);
+      const saved = await readInvitation(fetch, existing.url);
+      return coverWarning ? { ...saved, coverWarning } : saved;
+    }
     // The published state is committed; widen access only now and revoke on any failure.
     let result: Invitation | undefined;
     await widen(
@@ -971,7 +1018,40 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       },
       { ...published, graph },
     );
+    await tidyCovers(storage, covers, shown);
     return result as Invitation;
+  }
+  /** Store a photo in the event's folder for the organiser alone. The empty file is proved private
+   * before the photo itself is sent. `current`: the event's cover, kept as it is if it's this one. */
+  async function putCover(
+    storage: StorageClient,
+    eventUrl: string,
+    cover: Blob,
+    current?: string,
+  ): Promise<void> {
+    const { name, type } = await describeCover(cover);
+    const url = new URL(name, eventUrl).href;
+    if (url === current && !(await isGone(storage, url))) return;
+    // What a failed attempt left may be empty, or have access rules that nobody checked.
+    await discard(storage, url);
+    const made = await storage.create(new URL(".", eventUrl).href, null, {
+      name,
+      contentType: type,
+    });
+    if (made.url !== url) {
+      await discard(storage, made.url).catch(() => undefined);
+      throw new Error("The pod changed the photo's name");
+    }
+    await sealNewResource(storage, session, url, { created: true, acpDialect });
+    const { etag } = await storage.head(url, { revalidate: true });
+    if (!etag) throw new Error("A version is required to finish saving");
+    await storage.write(url, cover, { contentType: type, ifMatch: etag });
+  }
+  /** Delete the photos in `covers` that the event no longer shows. One that can't be deleted now
+   * goes with the next change of photo, or with the event; until then it's shared as the event is. */
+  async function tidyCovers(storage: StorageClient, covers: readonly string[], shown?: string) {
+    for (const cover of covers)
+      if (cover !== shown) await discard(storage, cover).catch(() => undefined);
   }
   async function discard(storage: StorageClient, url: string, recursive = false) {
     try {
@@ -1012,11 +1092,12 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
      * there is no event, so one that failed part way never shows up without some of its guests.
      * After a failure, repeat it with the same `id`: it finishes what the earlier attempts left,
      * with whatever was changed since, and never makes a second event. An invitation deleted only
-     * in part is put back in the same way. */
+     * in part is put back in the same way. `cover`: a photo to store with the event and show on it. */
     async create(
       data: EventData,
       invitees: readonly InviteeData[] = [],
       id: string = crypto.randomUUID(),
+      cover?: Blob,
     ): Promise<CreatedInvitation> {
       // Keep publication and the subsequent widening on one audience even
       // if the caller continues editing the form while requests are pending.
@@ -1031,13 +1112,14 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       const client = await getClient();
       const { storage, features } = client;
       await checkEventRoot(storage, session, acpDialect);
-      const earlier = attempts.get(id) ?? [];
-      const tries = [...earlier, { data, invitees }];
-      attempts.set(id, tries);
       // Each container is sealed when created here and otherwise only verified owner-only, so
       // invitation content is never written under public inheritance.
       await container(storage, storageRoot, "events");
       const { url: folder, isNew } = await container(storage, base, id);
+      if (cover) data.image = new URL((await describeCover(cover)).name, folder).href;
+      const earlier = attempts.get(id) ?? [];
+      const tries = [...earlier, { data, invitees }];
+      attempts.set(id, tries);
       const draft = { ...data, publication: "draft" as const };
       const expected = new URL("index.ttl", folder).href;
       if (!isNew) {
@@ -1049,11 +1131,12 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
               sameEvent(found, { ...attempt.data, publication: "draft" }),
           );
           if (!ours) throw new AddressTakenError();
-          const saved = await carryOn(client, found, earlier, data, invitees);
+          const saved = await carryOn(client, found, earlier, data, invitees, cover);
           attempts.delete(id);
           return saved;
         }
         await discard(storage, new URL("invitees/", folder).href, true);
+        await tidyCovers(storage, await coversIn(storage, expected));
       }
       await container(storage, folder, "rsvps");
       const { url: guests } = await container(storage, folder, "invitees");
@@ -1069,6 +1152,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
             entities.Invitee.serialize(url, invitee),
           ),
         );
+      if (cover) await putCover(storage, expected, cover);
       const created = await createDocument(
         storage,
         folder,
@@ -1135,7 +1219,38 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     read(url: string): Promise<Invitation> {
       return readInvitation(fresh, assertWithinPodScope(base, url));
     },
-    update: (existing: Invitation, data: EventData): Promise<Invitation> => change(existing, data),
+    /** Save an edit. `cover`: a new photo to store and show; without one, `image` says whether the
+     * event keeps the photo it has. A new photo of a published event opens to its guests once the
+     * edit is saved, and the photo it replaces is deleted. */
+    update: (existing: Invitation, data: EventData, cover?: Blob): Promise<UpdatedInvitation> =>
+      change(existing, data, cover),
+    /** Let anyone with the link open an invitation that was for named guests. It is withdrawn from
+     * everyone and made a private draft first, then published to the public: a failure part way
+     * leaves it more private, never less. The guests keep their places on the list, but no longer
+     * read each other's replies, which link holders never do. */
+    async openToLink(existing: Invitation): Promise<Invitation> {
+      const { stored } = await judged(existing, "share");
+      if (
+        stored.publication !== "published" ||
+        stored.visibility === "link" ||
+        stored.eventStatus !== EVENT_STATUS.scheduled
+      )
+        throw new Error("Only a published invitation for named guests can be opened to its link");
+      const draft = await repository.unshare(stored);
+      const { url: _url, etag: _etag, ...data } = draft;
+      try {
+        return await change(draft, {
+          ...data,
+          visibility: "link",
+          guestListVisible: false,
+          publication: "published",
+          modified: new Date(),
+        });
+      } catch (cause) {
+        if (cause instanceof PublicationError || cause instanceof UnshareError) throw cause;
+        throw new PublicationError(true, cause);
+      }
+    },
     /** Share a published invitation again, e.g. after a failed publication could not restore its
      * private draft state. Explicit and organiser-only: an edit never widens a published invitation. */
     async reshare(existing: Invitation): Promise<Invitation> {
@@ -1322,7 +1437,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (
         members.some(
           (member) =>
-            member.url !== url && !parts.includes(member.url) && !/\.ac[lr]$/.test(member.url),
+            member.url !== url &&
+            !parts.includes(member.url) &&
+            !isCoverOf(url, member.url) &&
+            !/\.ac[lr]$/.test(member.url),
         )
       )
         throw new Error("This event's folder holds other files, so it wasn't deleted");
@@ -1335,6 +1453,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
           throw new UnshareError(false, cause);
         }
       for (const part of parts) await discard(storage, part, true);
+      for (const { url: member } of members)
+        if (isCoverOf(url, member)) await discard(storage, member);
       await storage.delete(url, { ifMatch: etag as string });
       // Nothing is left to show or to find: tidying up is best effort.
       await discard(storage, folder).catch(() => undefined);

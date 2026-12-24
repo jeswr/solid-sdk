@@ -13,6 +13,7 @@ import {
 } from "@jeswr/pod-access";
 import { type PrivateAccessSession, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import { isCoverOf, ownCover } from "./cover.js";
 import { EVENT_STATUS, type EventData, guestListAvailable, type InviteeData } from "./model.js";
 
 /** The HTTP client lowercases Link relations. Preserve conflicting targets
@@ -162,7 +163,8 @@ export async function preflightAccess(
     if (!owner?.modes.includes("control"))
       throw new Error("Cannot confirm inherited organiser control");
   }
-  for (const target of [url, replies]) {
+  const cover = await storedCover(storage, url, event);
+  for (const target of cover ? [url, replies, cover] : [url, replies]) {
     const detected = await detectAccessControl({ storage, url: target });
     // A public WAC link may answer HEAD anonymously. Allow that fallback only
     // without an ACP dialect, since WAC-shaped RDF alone cannot prove enforcement.
@@ -278,7 +280,7 @@ async function assertReplyAccess(
   }
 }
 
-/** Grant Read on the invitation and Append on the reply container only.
+/** Grant Read on the invitation and its own cover photo, and Append on the reply container only.
  * The public (a link invitation) never gets Read on the reply container or its replies, and a
  * guest list is never served from raw replies to link holders. Named invitees get inherited
  * Read for a visible guest list; Append is never inherited by replies.
@@ -297,6 +299,7 @@ export async function publishAccess(
   const audience = audienceOf(event, invitees);
   const granted = audienceOf(event, added);
   const replies = new URL("rsvps/", eventUrl).href;
+  const cover = await storedCover(storage, eventUrl, event);
   for (const agent of granted) {
     // Configure reply access before exposing the invitation.
     if (event.eventStatus === EVENT_STATUS.scheduled)
@@ -304,8 +307,22 @@ export async function publishAccess(
     if (guestListAvailable(event) && !isPublic(agent))
       await access.share(replies, { agent, modes: ["read"] }, { inherit: true });
     await access.share(eventUrl, { agent, modes: ["read"] }, {});
+    // The photo opens last, so that it is never open to somebody whom the invitation isn't.
+    if (cover) await access.share(cover, { agent, modes: ["read"] }, {});
   }
   await assertReplyAccess(access, replies, event, audience, granted);
+  if (cover) {
+    const grants = await access.grants(cover);
+    requireOrganizer(grants, event.organizer);
+    checkAudience(
+      grants.filter((g) => g.agent !== event.organizer),
+      event,
+      audience,
+      false,
+      "after",
+      granted,
+    );
+  }
   if (access.model() === "acp") {
     const grants = await access.grants(eventUrl);
     requireOrganizer(grants, event.organizer);
@@ -333,7 +350,35 @@ export const isGone = (storage: StorageClient, url: string): Promise<boolean> =>
   );
 const agentKey = (agent: AccessGrant["agent"]) => JSON.stringify(agent);
 
-/** Everyone but the organiser who has access of their own to the invitation or its replies. A
+/** The event's own cover photo, if it names one and the file is there. */
+async function storedCover(storage: StorageClient, url: string, { image }: EventData) {
+  const cover = ownCover({ url, image });
+  return cover && !(await isGone(storage, cover)) ? cover : undefined;
+}
+/** Every cover photo in an event's folder: also one that a failed edit left, or didn't tidy up. */
+export async function coversIn(storage: StorageClient, eventUrl: string): Promise<string[]> {
+  const covers: string[] = [];
+  try {
+    for await (const { url } of storage.listAll(new URL(".", eventUrl).href, { revalidate: true }))
+      if (isCoverOf(eventUrl, url)) covers.push(url);
+  } catch (error) {
+    if (!(error instanceof StorageError) || error.code !== "not-found") throw error;
+  }
+  return covers;
+}
+/** Who has access of their own to a cover photo. One that is gone, or that has no rules of its
+ * own yet, is covered by the event's private folder. */
+async function coverGrants(access: AccessClient, cover: string): Promise<readonly AccessGrant[]> {
+  try {
+    return await access.grants(cover);
+  } catch (error) {
+    if (error instanceof StorageError && error.code === "not-found") return [];
+    throw error;
+  }
+}
+
+/** Everyone but the organiser who has access of their own to the invitation, its replies or its
+ * cover photo. A
  * draft should have none, but a publication that failed part way can leave some behind. */
 export async function othersWithAccess(
   storage: StorageClient,
@@ -351,14 +396,18 @@ export async function othersWithAccess(
       throw error;
     }
   };
-  const grants = await Promise.all(documentsOf(eventUrl).map(read));
+  const covers = await coversIn(storage, eventUrl);
+  const grants = await Promise.all([
+    ...documentsOf(eventUrl).map(read),
+    ...covers.map((cover) => coverGrants(access, cover)),
+  ]);
   return grants.flat().flatMap(({ agent }) => (agent === owner ? [] : [agent]));
 }
 
 /** Another tab changing the same access document makes a revocation fail; look again and retry. */
 const WITHDRAWAL_PASSES = 3;
 
-/** Take away every grant that `leaving` picks on both documents, then re-read them to confirm
+/** Take away every grant that `leaving` picks on the event's documents, then re-read them to confirm
  * that none is left. The organiser's own access is never picked or touched: a rule that also
  * holds anyone who stays is left alone, so the confirmation fails instead. */
 async function withdraw(
@@ -367,15 +416,22 @@ async function withdraw(
   owner: string,
   leaving: (agent: AccessGrant["agent"]) => boolean,
   acpDialect?: AcpDialect,
+  /** Withdraw from this cover photo alone. */
+  only?: string,
 ): Promise<void> {
   const access = sharing(storage, acpDialect);
   const acp = access.model() === "acp";
+  // If the folder can't be listed, access to the invitation and replies is still withdrawn.
+  const covers = only ? [only] : await coversIn(storage, eventUrl).catch(() => undefined);
+  const photos = new Set(covers);
+  const grantsOn = (url: string) =>
+    photos.has(url) ? coverGrants(access, url) : access.grants(url);
   const left = ({ agent }: AccessGrant) => agent !== owner && leaving(agent);
-  const targets = documentsOf(eventUrl);
+  const targets = [...photos, ...(only ? [] : documentsOf(eventUrl))];
   for (let pass = 0; pass < WITHDRAWAL_PASSES; pass++) {
     for (const url of targets) {
       // If one document is unavailable, still withdraw access on the other.
-      const grants = await access.grants(url).catch(() => []);
+      const grants = await grantsOn(url).catch(() => []);
       const going = grants.filter(left);
       const ids = new Set(grants.map(({ id }) => id));
       const kept = new Set(grants.filter((grant) => !left(grant)).map(({ id }) => id));
@@ -393,16 +449,64 @@ async function withdraw(
     }
     let remaining = false;
     for (const url of targets) {
-      const grants = await access.grants(url);
-      if (acp) requireOrganizer(grants, owner);
+      const grants = await grantsOn(url);
+      if (acp && !(photos.has(url) && !grants.length)) requireOrganizer(grants, owner);
       if (grants.some(left)) remaining = true;
     }
-    if (!remaining) return;
+    if (!remaining && covers) return;
   }
   throw new Error("Couldn't confirm that access was withdrawn");
 }
 
-/** Leave both documents to the organiser alone: whoever an invitation was shared with, on the
+/** Give a new cover photo of a published event exactly the readers that its invitation has now,
+ * among those it is meant for. The invitation is read again until both agree, because another tab
+ * may stop sharing it, or take somebody off, meanwhile. If that fails, nobody else has the photo. */
+export async function shareCover(
+  storage: StorageClient,
+  eventUrl: string,
+  event: EventData,
+  invitees: readonly InviteeData[],
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  const cover = await storedCover(storage, eventUrl, event);
+  if (!cover) return;
+  const access = sharing(storage, acpDialect);
+  const owner = event.organizer;
+  const readers = async (url: string) =>
+    new Set(
+      (await access.grants(url))
+        .filter(({ agent, modes }) => agent !== owner && modes.includes("read"))
+        .map(({ agent }) => agentKey(agent)),
+    );
+  const audience = audienceOf(event, invitees);
+  try {
+    for (let pass = 0; pass < WITHDRAWAL_PASSES; pass++) {
+      const invited = await readers(eventUrl);
+      const wanted = audience.filter((agent) => invited.has(agentKey(agent)));
+      const keys = new Set(wanted.map(agentKey));
+      const now = await readers(cover);
+      const missing = wanted.filter((agent) => !now.has(agentKey(agent)));
+      const extra = [...now].filter((key) => !keys.has(key));
+      if (!missing.length && !extra.length) return;
+      if (extra.length)
+        await withdraw(
+          storage,
+          eventUrl,
+          owner,
+          (agent) => !keys.has(agentKey(agent)),
+          acpDialect,
+          cover,
+        );
+      for (const agent of missing) await access.share(cover, { agent, modes: ["read"] }, {});
+    }
+    throw new Error("Couldn't confirm who can see the photo");
+  } catch (cause) {
+    await withdraw(storage, eventUrl, owner, () => true, acpDialect, cover);
+    throw cause;
+  }
+}
+
+/** Leave an event's documents to the organiser alone: whoever an invitation was shared with, on the
  * guest list or not, in public, or as a group. Throws when it cannot confirm that; the caller
  * then reports that sharing must be checked. */
 export async function revokeAccess(

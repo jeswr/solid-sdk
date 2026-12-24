@@ -130,7 +130,7 @@ The explicit `demo: true` adapter ignores any supplied client and requires the i
 non-enforcement header. It is never selected automatically for real storage and does not establish
 actual access enforcement.
 
-Visibility and the guest-list setting are fixed after creation. Saved drafts can be published after
+Visibility and the guest-list setting are fixed while an invitation is published. Saved drafts can be published after
 confirmation. `unshare(invitation)` stops sharing a published invitation: judged from the stored
 invitation (`cache: "no-store"`, organiser-only, ETag must match), it revokes every grant on the invitation
 and its replies except the organiser's and confirms that none is left, then writes the invitation back as a private draft, which can be published
@@ -190,6 +190,34 @@ invitation is saved and fully usable, and `registerInTypeIndex(invitation)` retr
 Foreign URLs are read only in the browser. Node consumers must inject a DNS-pinned transport according to
 guarded-fetch's contract. Remote descriptions are plain text. Validated HTTP(S) cover images load only on the organiser
 detail and invite page, with lazy loading and no referrer.
+
+### Cover photo
+
+`create(data, guests, id, cover)` and `update(event, data, cover)` take a photo as a `Blob` (JPEG, PNG, WebP,
+GIF or AVIF by its bytes, at most 2 MB). It is stored in the event's own folder as `cover-<hash>.<type>`, and
+`image` names it; `ownCover(event)` returns it only when it is there and named so. The hash is of the photo, so
+a repeated attempt finds the same file. An `image` on any other site stays possible and is never fetched here.
+
+- The empty file is proved owner-only before the photo is sent, so a draft's photo is private.
+- Publishing gives the photo exactly the event's audience (Read, nothing else), after the invitation itself, and
+  reads it back on WAC and ACP. Adding a guest adds them; removing one, stopping sharing and a failed
+  publication withdraw the photo first. Withdrawal covers every cover file in the folder, including one that an
+  earlier edit left, and isn't confirmed unless the folder could be listed.
+- A new photo on a published event is stored privately, saved in the invitation, and only then opened to the
+  people who can open the invitation at that moment. If that fails it stays private and `update` returns a
+  `coverWarning`; `reshare` repairs it. The photo it replaces is deleted last.
+- `remove` deletes it with the event. To put an event back or copy one, read the photo first with
+  `readCover(fetch, event)` and pass it to `create`.
+- `readCover` uses the transport that read the event, sends no referrer, follows no redirect, reads at most 2 MB
+  and takes the type from the bytes.
+
+### Who can open it, afterwards
+
+A draft's `visibility` and `guestListVisible` can be changed by `update`. Showing guests each other's replies is
+refused (`EarlierRepliesError`) once anybody has replied without knowing that. `openToLink(event)` opens a
+published invitation for named guests to anyone with the link: it is withdrawn and made a private draft first,
+then published to the public, so a failure leaves it private. The way back is `unshare`, an edit, and
+publishing again.
 
 ## Reply trust model
 
@@ -254,7 +282,7 @@ The first cut has no durable outbox and cannot guarantee writes after browser te
 ## Deferred
 
 - All-day date/dateTime choice: generator closed admission rejects sh:or.
-- Audience changes and reopening cancelled/postponed replies.
+- Reopening cancelled/postponed replies.
 - ESS ACP and LWS sharing, own-pod authorship verification and cross-device anonymous receipts.
 - Durable offline writes and transactional capacity reservations.
 - Email invitations.
