@@ -130,7 +130,8 @@ declared inlined; the generator is a devDependency and is stripped from mirrors.
 
 `@jeswr/solid-bookmark/netscape` exports pure `parseNetscapeBookmarks(html)` and
 `serializeNetscapeBookmarks(bookmarks)`. The parser returns `{ bookmarks, skipped }`;
-folders become tags, `TAGS` is merged and deduplicated, and `ADD_DATE` is read as epoch
+folders become tags (except those every browser has, such as "Bookmarks bar"), Pocket's
+`time_added` and "Read Archive" heading are understood, `TAGS` is merged and deduplicated, and `ADD_DATE` is read as epoch
 seconds. Only HTTP(S) targets survive. Markup is never executed or rendered: a tolerant
 tokenizer retains an inert subset before the platform DOMParser handles it. Without a DOM,
 the tokenizer decodes numeric, core, Latin-1 and common punctuation entities; unknown names
@@ -172,6 +173,10 @@ Edits use generated accessors on the original dataset, preserve unrelated RDF an
 observed ETag. Missing or follow-up-only write validators
 require refreshing before another edit or delete. Listing follows the storage client's pages.
 `list()` returns a `BookmarkListing`: `{ items: StoredBookmark[], skipped: { url, reason }[] }`.
+`list({ onProgress, onlyChanged })` reads the bookmarks saved last first and reports the
+collection so far after each group of sixteen. `onlyChanged` lists the folder again but reads
+only bookmarks whose modified time differs from the last listing's: use it to catch up after a
+notification, and a plain `list()` when opening.
 Child `unauthenticated` errors fail the whole listing so callers can show their session-expiry
 path. The first `rate-limited` child stops further reads and returns the bookmarks already read,
 with a `skipped` entry whose `reason: "rate-limited"` marks the collection incomplete (remaining
