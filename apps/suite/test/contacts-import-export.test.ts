@@ -23,6 +23,34 @@ const card = (name: string, fields = "") =>
 const previewVcards = (...args: Parameters<typeof previewFile>) => previewFile(...args).rows;
 
 describe("vCard preview and export", () => {
+  it("exports the kinds an address book knows, and leaves out another vocabulary's", () => {
+    const tel = "tel:+12025550123";
+    const phoneTypes = { [tel]: ["work", "https://example.org/kinds#Boat"] };
+    const text = exportContacts([{ name: "Mira", phones: [tel], phoneTypes }]);
+    expect(text).toContain("TYPE=work:");
+    expect(text).not.toContain("Boat");
+  });
+  it("keeps the name someone gave a phone or email in the note, and what it is for as its label", () => {
+    const [row] = previewVcards(
+      card(
+        "Mira",
+        "a.EMAIL;TYPE=home:mira@example.org\r\na.X-ABLABEL:Boat club\r\n" +
+          "b.TEL;TYPE=home:+442079460018\r\nb.X-ABLABEL:Summer house\r\n" +
+          "c.TEL:+99912345678\r\nc.X-ABLABEL:Satellite\r\n",
+      ),
+      [],
+    );
+    expect(row?.data.emailTypes).toEqual({ "mailto:mira@example.org": ["home"] });
+    expect(row?.data.phoneTypes).toMatchObject({ "tel:+442079460018": ["home"] });
+    for (const text of [
+      "Boat club",
+      "mira@example.org",
+      "Summer house",
+      "+44 20 7946 0018",
+      "Satellite",
+    ])
+      expect(row?.data.note).toContain(text);
+  });
   it("finds exact email and phone duplicates without treating malformed or empty values as keys", () => {
     const book = [
       { name: "Mira", emails: ["mailto:MIRA@example.org"], phones: ["tel:+12025550123"] },

@@ -10,6 +10,7 @@ import {
   pointTypes,
   withPointKind,
 } from "../src/apps/contacts/lib/points";
+import { channelTypes } from "../src/apps/contacts/lib/vcard/describe";
 
 const TEL = "tel:+12025550123";
 const MAIL = "mailto:mira@example.org";
@@ -44,6 +45,32 @@ describe("what a phone or email is for", () => {
   });
 });
 
+describe("what an address book calls a phone or email", () => {
+  it.each([
+    [["WORK", "FAX"], "", ["work", "fax"]],
+    [["cell", "home"], "", ["home", "mobile"]],
+    [["pager"], "", ["pager"]],
+    [["text", "video", "textphone"], "", ["text", "video", "textphone"]],
+    // Outlook's one word for two things.
+    [["Home_Fax"], "", ["home", "fax"]],
+    [[], "iPhone", ["mobile"]],
+    [["other"], "Other", []],
+  ])("reads %s called %j", (types, label, found) =>
+    expect(
+      channelTypes(
+        types.map((type) => type.toLowerCase()),
+        label,
+      ),
+    ).toEqual({ types: found }));
+  it("sets a name of its own apart, with the types beside it", () => {
+    expect(channelTypes(["home"], "summer house")).toEqual({
+      types: ["home"],
+      own: "Summer house",
+    });
+    expect(channelTypes(["boat"], "Boat")).toEqual({ types: [], own: "Boat" });
+  });
+});
+
 describe("contacts from before there were labels", () => {
   it("shows none that nobody chose", () => {
     expect(pointTypes({ ...old, phones: [TEL] }, "phones", TEL)).toEqual([]);
@@ -57,6 +84,9 @@ describe("contacts from before there were labels", () => {
     expect(firstTypes(before, { phoneTypes: { [TEL]: ["work"] } })).toEqual({
       phoneTypes: { [TEL]: ["work"] },
       emailTypes: { [MAIL]: [] },
+    });
+    expect(firstTypes({ ...old, emails: [MAIL] }, { emailTypes: { [MAIL]: ["work"] } })).toEqual({
+      emailTypes: { [MAIL]: ["work"] },
     });
     expect(firstTypes(before, { note: "x" } as never)).toEqual({});
     expect(firstTypes({ name: "New" }, { phoneTypes: { [TEL]: ["work"] } })).toEqual({});

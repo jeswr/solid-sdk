@@ -135,6 +135,9 @@ describe("contacts pure data", () => {
       { name: "A", webId: "javascript:bad" },
       { name: "A", created: new Date("bad") },
       { name: "A", birthday: "1990-02-30" },
+      { name: "A", birthdayMonthDay: "--02-30" },
+      { name: "A", birthday: "1990-04-21", birthdayMonthDay: "--04-21" },
+      { name: "A", websites: ["https://a.example/", "javascript:alert(1)"] },
       { name: "A", photo: "javascript:alert(1)" },
     ]) {
       expect(() => validateContact(data)).toThrow(TypeError);

@@ -32,10 +32,12 @@ export function firstTypes(before: ContactData, change: Partial<ContactData>) {
   const after = { ...before, ...change };
   const types: { phoneTypes?: ContactPointTypes; emailTypes?: ContactPointTypes } = {};
   if (!nobodyChose(before) || (!change.phoneTypes && !change.emailTypes)) return types;
-  for (const field of ["phones", "emails"] as const)
-    if (after[field]?.length)
+  for (const field of ["phones", "emails"] as const) {
+    const values = after[field] ?? [];
+    if (values.length)
       types[TYPES_OF[field]] =
-        change[TYPES_OF[field]] ?? Object.fromEntries(after[field].map((value) => [value, []]));
+        change[TYPES_OF[field]] ?? Object.fromEntries(values.map((value) => [value, []]));
+  }
   if (!types.phoneTypes && !types.emailTypes) return types;
   if (
     chosenTypes("phones", types.phoneTypes ?? {}) ||

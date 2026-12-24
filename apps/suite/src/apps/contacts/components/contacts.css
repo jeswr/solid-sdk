@@ -1452,7 +1452,7 @@
   }
   .con-print :is(th, td) {
     padding: 2mm 4mm 2mm 0;
-    border-bottom: 1px solid #ccc;
+    border-bottom: 1px solid silver;
     text-align: start;
     vertical-align: top;
     white-space: pre-line;
