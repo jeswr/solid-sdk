@@ -88,8 +88,7 @@ interface CalendarContextValue {
   session: PodSession;
   calendars: CalendarsState;
   /** Other people's calendars on this person's list, opened or not. */
-  shared: ReturnType<typeof useSharedCalendars> & {
-    cache: Map<string, Promise<RangeResult>>;
+  shared: ReturnType<typeof useSharedCalendars<RangeResult>> & {
     add: (calendar: Pick<AddedCalendar, "url" | "title" | "owner" | "colour">) => Promise<void>;
     recolour: (row: AddedCalendar, colour: string) => Promise<void>;
     remove: (row: AddedCalendar) => Promise<void>;
@@ -185,19 +184,14 @@ function SessionCalendarProvider({
   );
   const [calendars, setCalendars] = useState<CalendarsState>({ status: "loading" });
   const [offline] = useState(() => () => deviceOffline(latestConnection.current));
-  const shared = useSharedCalendars(
+  const shared = useSharedCalendars<RangeResult>(
     session,
     calendars.status === "ready" ? calendars.added : NO_ADDED,
     { offline, keepOffline },
   );
   const sharedCalendars = useRef<readonly CalendarInfo[]>([]);
   sharedCalendars.current = shared.calendars;
-  const sharedCache = useMemo(() => new Map<string, Promise<RangeResult>>(), []);
-  const { reload: lookAgain } = shared;
-  const reloadShared = useCallback(() => {
-    sharedCache.clear();
-    lookAgain();
-  }, [sharedCache, lookAgain]);
+  const { reload: reloadShared } = shared;
   const [prefs, updatePrefs] = useState<Preferences>({ hidden: [], view: "week", weekStart: 1 });
   const [revision, setRevision] = useState(0);
   const cache = useMemo(() => new Map<string, Promise<RangeResult>>(), []);
@@ -528,7 +522,7 @@ function SessionCalendarProvider({
       value={{
         session,
         calendars,
-        shared: { ...shared, ...sharedActions, reload: reloadShared, cache: sharedCache },
+        shared: { ...shared, ...sharedActions },
         known,
         writable,
         audiences,

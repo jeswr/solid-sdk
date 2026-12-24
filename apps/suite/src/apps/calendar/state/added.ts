@@ -67,7 +67,7 @@ export function readAdded(
     return [
       {
         url,
-        title: cleanName(node.text(NAME) ?? "") ?? "Calendar",
+        title: cleanName(node.text(NAME) as string) ?? "Calendar",
         ...(owner ? { owner } : {}),
         colour: calendarColour(url, node.text(COLOUR)),
         indexes: [index],

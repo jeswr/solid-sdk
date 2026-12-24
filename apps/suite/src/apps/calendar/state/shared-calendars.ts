@@ -36,7 +36,7 @@ type Result = { opened: OpenedCalendar } | { error: unknown };
  * Other people's calendars, opened beside the person's own: each on its own, so one that is slow
  * or gone holds up neither the others nor anything of theirs.
  */
-export function useSharedCalendars(
+export function useSharedCalendars<Loaded>(
   session: PodSession,
   added: readonly AddedCalendar[],
   { offline, keepOffline }: { offline: () => boolean; keepOffline: boolean | null },
@@ -58,10 +58,13 @@ export function useSharedCalendars(
   const [events, setEvents] = useState<ReadonlyMap<string, SharedRow["events"]>>(new Map());
   const [revision, setRevision] = useState(0);
   const refreshed = useRef(0);
+  /** Their events by range, for as long as nobody asks for them again. */
+  const cache = useMemo(() => new Map<string, Promise<Loaded>>(), []);
   const reload = useCallback(() => {
+    cache.clear();
     refreshed.current = Date.now();
     setRevision((n) => n + 1);
-  }, []);
+  }, [cache]);
   const addresses = JSON.stringify(added.map(({ url }) => url));
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new name or colour opens nothing again
   useEffect(() => {
@@ -139,5 +142,5 @@ export function useSharedCalendars(
     },
     [session, reload],
   );
-  return { rows, calendars, revision, reader, reload, noteEvents, agreed };
+  return { rows, calendars, revision, reader, cache, reload, noteEvents, agreed };
 }
