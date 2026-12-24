@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /** Page driver for the same policy, IndexedDB and invalidation used by the worker. */
 import {
   createNotifications,
@@ -39,6 +40,11 @@ export interface PageCache {
   /** Fence immediately, close handles, then run the shared per-WebID purge. */
   logout(): Promise<PurgeResult>;
 }
+
+/** A change notice arrived while this resource was being read, so what was read may be older. */
+class ChangedDuringRead extends Error {}
+/** Reads through the cache before a resource that keeps changing is read past it. */
+const READ_ATTEMPTS = 3;
 
 export function createPageCache(options: PageCacheOptions): PageCache {
   if (!options.webId) throw new Error('Offline cache requires an account');
@@ -134,76 +140,90 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     check();
     return { cache: store.bytes, meta: store, storage: client, broadcast, now, beforeChange };
   };
+  const readThrough = async (request: Request): Promise<Response> => {
+    const revision = revisions.get(request.url) ?? { value: 0, readers: 0 };
+    revisions.set(request.url, revision);
+    revision.readers++;
+    const captured = revision.value;
+    const current = () => {
+      check();
+      request.signal.throwIfAborted();
+      if (captured !== revision.value) throw new ChangedDuringRead();
+    };
+    try {
+      let store: MetadataStore;
+      try {
+        store = await meta();
+      } catch {
+        current();
+        const response = await transport(request);
+        return request.method === 'GET' ? withCacheProvenance(response, 'miss') : response;
+      }
+      // Every operation checks after awaiting: disk and network replies are as
+      // untrusted as a late authenticated response after a live account switch.
+      const guardedMeta = new Proxy(store.withFence(current), {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (typeof value !== 'function') return value;
+          return async (...args: unknown[]) => {
+            current();
+            const result = await value.apply(target, args);
+            current();
+            return result;
+          };
+        },
+      });
+      let network: Response | undefined;
+      let response: Response;
+      try {
+        const result = await handleFetch(request, {
+          cache: guardedMeta.bytes,
+          meta: guardedMeta,
+          fetch: async (input, init) => {
+            current();
+            const response = await transport(input, init);
+            current();
+            network = response;
+            return response;
+          },
+          broadcast,
+          now,
+          isOnline,
+          strategy: 'network-first',
+        });
+        response = result.response;
+      } catch (error) {
+        current();
+        // Cache failures cannot discard a complete authoritative network answer.
+        // A 304 requires intact bytes and cannot use this escape path.
+        if (!network || network.status === 304) throw error;
+        response = withCacheProvenance(network, 'miss');
+      }
+      current();
+      return response;
+    } finally {
+      if (--revision.readers === 0) revisions.delete(request.url);
+    }
+  };
   const adapter: PageCache = {
     fetch: async (input, init) => {
       check();
       const request = new Request(input, init);
       request.signal.throwIfAborted();
       if (!isPodCacheRequest(request, boundary.isWithinStorage)) return transport(request);
-      const revision = revisions.get(request.url) ?? { value: 0, readers: 0 };
-      revisions.set(request.url, revision);
-      revision.readers++;
-      const captured = revision.value;
-      const current = () => {
-        check();
-        request.signal.throwIfAborted();
-        if (captured !== revision.value) throw new Error('Offline cache changed during read');
-      };
-      try {
-        let store: MetadataStore;
+      // A change notice for a resource being read is ordinary: the server announces this account's
+      // own writes too. The caller must not see it as a failure, so the resource is read again.
+      for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
         try {
-          store = await meta();
-        } catch {
-          current();
-          const response = await transport(request);
-          return request.method === 'GET' ? withCacheProvenance(response, 'miss') : response;
-        }
-        // Every operation checks after awaiting: disk and network replies are as
-        // untrusted as a late authenticated response after a live account switch.
-        const guardedMeta = new Proxy(store.withFence(current), {
-          get(target, key) {
-            const value = Reflect.get(target, key);
-            if (typeof value !== 'function') return value;
-            return async (...args: unknown[]) => {
-              current();
-              const result = await value.apply(target, args);
-              current();
-              return result;
-            };
-          },
-        });
-        let network: Response | undefined;
-        let response: Response;
-        try {
-          const result = await handleFetch(request, {
-            cache: guardedMeta.bytes,
-            meta: guardedMeta,
-            fetch: async (input, init) => {
-              current();
-              const response = await transport(input, init);
-              current();
-              network = response;
-              return response;
-            },
-            broadcast,
-            now,
-            isOnline,
-            strategy: 'network-first',
-          });
-          response = result.response;
+          const response = await readThrough(request);
+          void watch(request.url);
+          return response;
         } catch (error) {
-          current();
-          // Cache failures cannot discard a complete authoritative network answer.
-          // A 304 requires intact bytes and cannot use this escape path.
-          if (!network || network.status === 304) throw error;
-          response = withCacheProvenance(network, 'miss');
+          if (!(error instanceof ChangedDuringRead)) throw error;
         }
-        current();
-        void watch(request.url);
-        return response;
-      } finally {
-        if (--revision.readers === 0) revisions.delete(request.url);
       }
+      const response = await transport(request);
+      return request.method === 'GET' ? withCacheProvenance(response, 'miss') : response;
     },
     notify: async (frame) => {
       check();
