@@ -4,6 +4,7 @@
 
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { BlobTypeError, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { alive, readBlob } from "../whole-file";
 
 export interface AudioStatus {
   elapsed: number;
@@ -26,8 +27,6 @@ export interface LoadOptions {
   paused?: boolean;
 }
 export type AudioEngine = ReturnType<typeof createAudioEngine>;
-/** No bytes for this long means that the connection is gone, whatever the browser thinks. */
-const STALLED_MS = 30_000;
 /** Pauses between tries after a dropped connection; while the device is offline it just waits. */
 const RETRY_MS = [1_000, 3_000, 8_000, 20_000];
 const BUSY = new Set([408, 425, 429, 502, 503, 504]);
@@ -385,51 +384,6 @@ function reconnection(wait: number | undefined, signal: AbortSignal): Promise<vo
     signal.addEventListener("abort", done);
   });
 }
-/** Gives up on an answer that does not come. */
-function alive<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new TypeError("The pod stopped answering")), STALLED_MS);
-    const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
-    work.then(resolve, reject).finally(() => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
-    });
-  });
-}
-
-/** The whole body; giving up on it also stops whatever is producing it. */
-async function readBlob(
-  response: Response,
-  signal: AbortSignal,
-  progress?: (part: number) => void,
-): Promise<Blob> {
-  if (!response.body) return response.blob();
-  const size = Number(response.headers.get("content-length"));
-  const reader = response.body.getReader();
-  try {
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let bytes = 0;
-    let told = 0;
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await alive(reader.read(), signal);
-      if (done) break;
-      chunks.push(value);
-      bytes += value.byteLength;
-      const part = size > 0 ? Math.min(1, bytes / size) : 0;
-      if (part - told < 0.05) continue;
-      told = part;
-      progress?.(part);
-    }
-    signal.throwIfAborted();
-    return new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
-  } catch (error) {
-    void reader.cancel(error).catch(() => {});
-    throw error;
-  }
-}
-
 /** A fiftieth of a second of silence as an 8-bit WAV. */
 function silentClip(): Blob {
   const samples = 160;
