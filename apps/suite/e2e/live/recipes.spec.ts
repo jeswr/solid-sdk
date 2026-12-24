@@ -3,7 +3,7 @@
 
 import { type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { expect, newContext, pageErrors, type SignedIn, settled, signedIn, signIn } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
@@ -21,7 +21,9 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 async function saved(page: Page) {
   await expect(page.getByText("Saving", { exact: true })).toHaveCount(0);
   await settled(page);
-  await expect(page.getByText(/^(Couldn't save|This changed somewhere else)/)).toHaveCount(0);
+  await expect(
+    page.getByText(/^(Couldn't save|This (recipe )?changed somewhere else)/),
+  ).toHaveCount(0);
 }
 async function edit(page: Page, field: string, value: string) {
   await button(page, "Edit").click();
@@ -79,4 +81,43 @@ test("a recipe is written, edited twice, liked, noted, planned, deleted and put 
   await expect(page.getByText(/^In your meal plan:/)).toBeVisible();
   await edit(page, "Ingredients", "5 leeks");
   await expect(page.getByText("5 leeks", { exact: true })).toBeVisible();
+});
+
+test("notes that two devices write at once are never replaced unseen", async ({ browser }) => {
+  // Two sign-ins.
+  test.setTimeout(180_000);
+  const phone = await newContext(browser, { width: 375 });
+  try {
+    const [one, two] = [await alice.context.newPage(), await phone.newPage()];
+    await signIn(two, alice.person);
+    await one.goto("/recipes");
+    await button(one, "New recipe").first().click();
+    const form = one.getByRole("dialog", { name: "New recipe", exact: true });
+    await form.getByLabel("Name", { exact: true }).fill("Rice pudding");
+    await form.getByLabel("Ingredients", { exact: true }).fill("100 g rice");
+    await form.getByRole("button", { name: "Save recipe" }).click();
+    await expect(one.getByRole("heading", { level: 1, name: "Rice pudding" })).toBeVisible();
+    await saved(one);
+    await two.goto(one.url());
+    const notes = (page: Page) => page.getByRole("textbox", { name: "Notes" });
+    for (const page of [one, two]) await button(page, "Add a note").click();
+    await notes(two).fill("Less sugar");
+    await notes(one).fill("Use the big pan");
+    await button(one, "Save").click();
+    await saved(one);
+    // The phone hasn't heard of it, so the pod refuses, and both are shown.
+    await button(two, "Save").click();
+    await expect(two.getByText(/changed somewhere else while you were writing/)).toBeVisible();
+    await expect(two.getByText("Use the big pan", { exact: true })).toBeVisible();
+    await expect(notes(two)).toHaveValue("Less sugar");
+    await button(two, "Keep both").click();
+    await button(two, "Save").click();
+    await expect(notes(two)).toHaveCount(0);
+    await settled(two);
+    await one.reload();
+    await expect(one.locator(".recipes-note")).toHaveText(/Use the big pan\s+Less sugar/);
+    await one.close();
+  } finally {
+    await phone.close();
+  }
 });

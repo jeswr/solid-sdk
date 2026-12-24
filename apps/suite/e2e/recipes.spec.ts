@@ -476,6 +476,18 @@ test("adds a recipe that isn't planned to the shopping list, for as many as want
   const meals = page.getByRole("button", { name: /^Meals: / });
   if (await meals.isVisible()) await meals.click();
   await expect(page.getByText("Not in the meal plan")).toBeVisible();
+  // A planned meal that is switched off and on again is still for as many.
+  const amount = page.locator("#shopping-meals li", { hasText: STEW }).first();
+  const tick = amount.getByRole("checkbox");
+  if (!(await tick.isChecked())) await tick.click();
+  const makes = await amount.getByRole("status").textContent();
+  await amount.getByRole("button", { name: "Make more", exact: true }).click();
+  await expect(amount.getByRole("status")).not.toHaveText(makes as string);
+  const more = (await amount.getByRole("status").textContent()) as string;
+  await tick.click();
+  await expect(amount.getByRole("status")).toHaveCount(0);
+  await tick.click();
+  await expect(amount.getByRole("status")).toHaveText(more);
   await page.getByRole("button", { name: "Take Carrot soup off the shopping list" }).click();
   await expect(item(page, "300 g carrots")).toHaveCount(0);
   await undo(page);
@@ -538,6 +550,61 @@ test("keeps notes with a recipe: on its page, in the form, at the end of cooking
   await expect(page.getByRole("heading", { level: 1, name: "Recipes" })).toBeVisible();
   await page.goBack();
   await expect(region.getByText("Halve it")).toBeVisible();
+});
+
+test("keeps a note without a connection, and asks when the notes changed meanwhile", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await addRecipe(page, "Fish pie", "500 g fish", "Mix.\nBake.");
+  const address = page.url();
+  await page.getByRole("button", { name: "Add a note" }).click();
+  const notes = page.getByRole("textbox", { name: "Notes" });
+  const region = page.getByRole("region", { name: "Notes" });
+  await notes.fill("Less");
+  await context.setOffline(true);
+  await notes.fill("Less salt");
+  await expect(region.getByText(/^You're offline\. This stays on this device/)).toBeVisible();
+  await page.getByRole("link", { name: "All recipes" }).click();
+  await expect(page.getByText(/^Your note is kept on this device/)).toBeVisible();
+  await context.setOffline(false);
+  await page.goto(address);
+  await expect(notes).toHaveValue("Less salt");
+  await expect(region.getByText(/^You haven't saved this yet/)).toBeVisible();
+  await checkPage(page);
+  await region.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(region.locator(".recipes-note")).toHaveText("Less salt");
+  await saved(page);
+  // As it is when another device saved "Less salt" while this was being written here.
+  const recipe = new URL(address).searchParams.get("recipe") as string;
+  await page.evaluate(
+    ([recipe]) => {
+      const [box] = Object.keys(localStorage).filter((key) => key.startsWith("recipes:copy:"));
+      const owner = box?.slice("recipes:copy:".length).replace(/:(?:box|list):.*$/, "");
+      localStorage.setItem(
+        `recipes:note-drafts:${owner}:${recipe}`,
+        JSON.stringify({ from: "Older", text: "More dill" }),
+      );
+    },
+    [recipe],
+  );
+  await page.reload();
+  await expect(region.getByText(/changed somewhere else while you were writing/)).toBeVisible();
+  await expect(region.getByText("Less salt", { exact: true })).toBeVisible();
+  await expect(notes).toHaveValue("More dill");
+  await checkPage(page);
+  // Leaving decides nothing.
+  await page.getByRole("link", { name: "All recipes" }).click();
+  await expect(page.getByText(/^Your note isn't saved, because/)).toBeVisible();
+  await page.goBack();
+  await region.getByRole("button", { name: "Keep both" }).click();
+  await expect(notes).toHaveValue("Less salt\n\nMore dill");
+  await region.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(region.locator(".recipes-note")).toHaveText(/Less salt\s+More dill/);
+  await saved(page);
+  await page.reload();
+  await expect(region.locator(".recipes-note")).toHaveText(/Less salt\s+More dill/);
 });
 
 test("writes a recipe with a photo, warns before losing changes, copies and deletes it", async ({

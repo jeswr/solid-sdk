@@ -15,6 +15,7 @@ import { StorageError, type StorageErrorCode } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample, SAMPLE_RECIPES } from "../src/apps/recipes/demo/sample";
+import { parseNoteDraft } from "../src/apps/recipes/lib/note-draft";
 import {
   copyName,
   dayAndMonth,
@@ -768,6 +769,17 @@ describe("recipe pictures and deletion", () => {
     });
     expect(state.getSnapshot().recipes).toEqual([pictured]);
     expect(plans()[0]).toEqual({ name: "2026-12-21", sunday: "https://pod.example/recipes/b#it" });
+    // A week whose plan has gone meanwhile gets a new one.
+    state.remove(pictured.url, (value) => {
+      removed = value;
+    });
+    await settled(state);
+    vi.mocked(store.list).mockResolvedValueOnce({ recipes: [], plans: [], skipped: [] });
+    await state.refresh();
+    vi.mocked(store.create).mockResolvedValueOnce(pictured);
+    removed?.restore(back);
+    await settled(state);
+    expect(plans()).toMatchObject([{ name: "2026-12-28", monday: subject }]);
   });
   it("deletes the picture once there is no way back, or when Recipes closes", async () => {
     const { state, store } = setup();
@@ -916,6 +928,11 @@ describe("recipe demo seed", () => {
   });
   const settled = (state: RecipeState) =>
     vi.waitFor(() => expect(state.getSnapshot().pending).toBe(0));
+  it("reads only drafts that make sense", () => {
+    for (const stored of [undefined, null, "x", {}, { text: 4 }])
+      expect(parseNoteDraft(stored)).toBeUndefined();
+    expect(parseNoteDraft({ text: "a", from: 4 })).toEqual({ text: "a" });
+  });
   it("moves a dish to another week only once it is planned there", async () => {
     // It was taken off this week although the other one couldn't be saved.
     const { store, state, errors } = setup();

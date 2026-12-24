@@ -617,7 +617,7 @@ it("offers a backup only of the whole box, and names what isn't in it", async ()
   await act(async () => currentState.refresh());
   expect(save().getAttribute("aria-disabled")).toBeNull();
   const said = vi.spyOn(toast, "warning");
-  const link = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const link = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   await click(save());
   await act(async () => {
     await vi.waitFor(() =>
