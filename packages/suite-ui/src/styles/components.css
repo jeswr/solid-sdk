@@ -1808,6 +1808,10 @@ a.suite-chip[data-unreadable="true"] {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
 }
+.su-template-form {
+  display: grid;
+  gap: var(--space-4);
+}
 .su-template-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
@@ -1847,6 +1851,8 @@ a.suite-chip[data-unreadable="true"] {
   cursor: wait;
 }
 .su-template-card small {
+  display: block;
+  margin-top: var(--space-1);
   color: var(--foreground-muted);
 }
 .su-template-preview,

@@ -66,6 +66,14 @@ describe("template gallery", () => {
     expect(choose).toHaveBeenCalledWith(items[1]);
     expect(screen.getByAltText("").getAttribute("referrerpolicy")).toBe("no-referrer");
   });
+  it("says where a template is from apart from what it is for, without the app's own name", () => {
+    setup();
+    const meeting = screen.getByRole("button", { name: "Use Meeting notes" });
+    expect(meeting.querySelector("small")?.textContent).toBe("Work · Built-in");
+    expect(
+      screen.getByRole("button", { name: "Use My checklist" }).querySelector("small")?.textContent,
+    ).toBe("Personal · My template");
+  });
   it("filters by category and source and displays a useful empty state", async () => {
     const user = userEvent.setup();
     setup();
