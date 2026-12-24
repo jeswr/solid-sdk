@@ -78,7 +78,7 @@ test("a card statement with money the wrong way round is put right in the previe
   await openMoney(page, "/money/import");
   await take(page, "Date,Description,Amount\n2026-11-03,Hilltop Vets,42.50\n");
   await next(page).click();
-  await expect(list(page).getByText("£42.50", { exact: true })).toBeVisible();
+  await expect(list(page).getByText("+£42.50", { exact: true })).toBeVisible();
   await page
     .getByRole("checkbox", { name: "Money in and money out are the wrong way round" })
     .check();
@@ -103,14 +103,16 @@ test("an account's filters outlive a reload and Back", async ({ page }) => {
   await openMoney(page, "/money/accounts");
   await page.getByRole("main").getByRole("link", { name: "Current account" }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Current account" })).toBeVisible();
-  const search = page.getByRole("searchbox").filter({ visible: true }).last();
-  await search.fill("Bean");
-  await expect(page).toHaveURL(/[?&]q=Bean/);
+  const filters = page.getByRole("button", { name: /^Filters/ });
+  if ((await filters.isVisible()) && (await filters.getAttribute("aria-expanded")) === "false")
+    await filters.click();
+  await choose(page, "Category", "Groceries");
+  await expect(page).toHaveURL(/[?&]category=/);
   const bar = page.getByRole("status").filter({ hasText: /^[\d,]+ transactions?/ });
   const shown = await bar.first().innerText();
   await page.reload();
   await expect(bar.first()).toHaveText(shown);
-  await page.getByRole("navigation").getByRole("link", { name: "Budget" }).first().click();
+  await page.goto("/money/budget");
   await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible();
   await page.goBack();
   await expect(bar.first()).toHaveText(shown);

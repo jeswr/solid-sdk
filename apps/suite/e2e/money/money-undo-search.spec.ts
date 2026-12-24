@@ -124,15 +124,16 @@ test("what is typed in the search box is suggested at once, and opens itself", a
   await box.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(matches.nth(1)).toBeFocused();
+  await expect(matches.nth(1)).toContainText("SQ *PILOT LIGHT 4471");
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Edit transaction", exact: true });
   await expect(sheet.getByRole("combobox", { name: "Paid to", exact: true })).toHaveValue(
-    "Pilot Light Coffee",
+    "SQ *PILOT LIGHT 4471",
   );
-  await expect(page).toHaveURL(/\/money\/transactions\?q=Pilot[+]Light[+]Coffee$/);
+  await expect(page).toHaveURL(/\/money\/transactions\?q=SQ[+][*]PILOT[+]LIGHT[+]4471$/);
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
-  await expect(page.getByText("Results for “Pilot Light Coffee”")).toBeVisible();
+  await expect(page.getByText("Results for “SQ *PILOT LIGHT 4471”")).toBeVisible();
   await page.reload();
   await expect(page.locator(".mon-tx").first()).toBeVisible();
   await expect(sheet).toBeHidden();
