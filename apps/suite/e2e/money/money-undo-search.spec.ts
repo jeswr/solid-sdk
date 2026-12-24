@@ -84,3 +84,61 @@ test("Overview compares with last month only when Money has records of all of it
     "this point in October",
   );
 });
+
+test("what is typed in the search box is suggested at once, and opens itself", async ({ page }) => {
+  await openMoney(page, "/money/budget");
+  const heading = (name: string) =>
+    expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+  const box = page.getByRole("searchbox", { name: "Search in Money", exact: true });
+  const matches = page
+    .getByRole("list", { name: "Matches in Money", exact: true })
+    .getByRole("link");
+  const type = async (text: string) => {
+    if (!(await box.isVisible()))
+      await page.getByRole("button", { name: "Search in Money", exact: true }).click();
+    await box.fill(text);
+  };
+  await heading("Budget");
+  await type("savings");
+  await matches.filter({ hasText: "Account" }).first().click();
+  await heading("Savings");
+
+  await type("coffee");
+  // The category has the name itself, so it goes before who it was paid to and each payment.
+  await expect(matches.first()).toContainText("Category in Food");
+  await matches.first().click();
+  await heading("Transactions");
+  await expect(page.locator(".mon-tx").first()).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("category")).toContain("categories.ttl#");
+
+  await type("pilot");
+  await matches
+    .filter({ hasText: /\d+ transactions/ })
+    .first()
+    .click();
+  await expect(page.getByText("Results for “Pilot Light Coffee”")).toBeVisible();
+
+  // One payment opens over that list, by the keyboard too, and a reload doesn't open it again.
+  await type("pilot");
+  await expect(matches.nth(1)).toBeVisible();
+  await box.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(matches.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  const sheet = page.getByRole("dialog", { name: "Edit transaction", exact: true });
+  await expect(sheet.getByRole("combobox", { name: "Paid to", exact: true })).toHaveValue(
+    "Pilot Light Coffee",
+  );
+  await expect(page).toHaveURL(/\/money\/transactions\?q=Pilot[+]Light[+]Coffee$/);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText("Results for “Pilot Light Coffee”")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".mon-tx").first()).toBeVisible();
+  await expect(sheet).toBeHidden();
+
+  // Enter in the box still lists everything that matches.
+  await type("coffee");
+  await box.press("Enter");
+  await expect(page.getByText("Results for “coffee”")).toBeVisible();
+});

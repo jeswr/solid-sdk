@@ -14,7 +14,8 @@ matches come first and the others follow in an "In other apps" group; the chip r
 limit. `SuiteShell` passes no scope for Home and the other apps without items of their own.
 `AppSearch` wraps an app's own search box: it adds the same scope chip, "Search all of Solid
 Suite for …" once something is typed, and the app's own matches when its `search` sets `suggest`
-(Notes and Bookmarks). Apps with a results page of their own keep the search there
+(Notes and Bookmarks); where that is a function, it finds them itself in what the app has loaded
+(Money). Apps with a results page of their own keep the search there
 (`searchPageHref`); Tasks' is `/tasks/search`. Every results page takes its results from
 `useSearch`. Exported source/result types live in `../lib/search-results.ts` (also
 re-exported by `global-search.tsx`).

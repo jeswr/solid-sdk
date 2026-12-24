@@ -671,6 +671,38 @@ it("shows matching items in the palette, after its actions and with Recent and C
   expect(push).toHaveBeenCalledWith("/drive/x");
 });
 
+it("lists what an app finds itself at once, without asking the shared search", async () => {
+  const search = vi.fn(source.search);
+  shell.source = { search };
+  const suggest = vi.fn((query: string) =>
+    items.filter(({ title }) => title.toLowerCase().includes(query)),
+  );
+  render(
+    h(AppSearch, {
+      app: "money",
+      search: { placeholder: "Search in Money", action: "/money", scopeLabel: "in Money", suggest },
+    }),
+  );
+  const input = screen.getByRole("searchbox", { name: "Search in Money" });
+  await act(() => input.focus());
+  expect(suggest).not.toHaveBeenCalled();
+  fireEvent.input(input, { target: { value: "project " } });
+  // No wait: it is there with the key that was pressed.
+  const own = within(screen.getByRole("list", { name: "Matches in Money" })).getAllByRole("link");
+  expect(own).toHaveLength(6);
+  expect(suggest).toHaveBeenLastCalledWith("project");
+  key("ArrowDown");
+  expect(document.activeElement).toBe(own[0]);
+  fireEvent.input(input, { target: { value: "nothing like it" } });
+  expect(screen.queryByRole("list", { name: "Matches in Money" })).toBeNull();
+  expect(screen.getByRole("link", { name: /^Search all of Solid Suite/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "in Money, remove scope" }));
+  fireEvent.input(screen.getByRole("searchbox"), { target: { value: "project" } });
+  expect(screen.queryByRole("list", { name: "Matches in Money" })).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(search).not.toHaveBeenCalled();
+});
+
 it("lists the app's own matches while typing, and its chip widens the search", async () => {
   const search = vi.fn(source.search);
   const onSubmit = vi.fn();

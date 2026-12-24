@@ -29,6 +29,7 @@ import { MoneyProvider, useIncompleteFigures, useMoney } from "../state/money-co
 import { AddTransactionProvider, useAddTransaction } from "./add-transaction";
 import { Amount } from "./money-forms";
 import { MoneyContent, MoneyLoading } from "./money-states";
+import { AskedTransaction, useMoneySuggestions } from "./search-suggestions";
 
 const LINKS = [
   { href: "/money", label: "Overview", Icon: LayoutDashboard },
@@ -120,6 +121,7 @@ function AddAnywhere() {
 function Chrome({ children }: { children: ReactNode }) {
   const money = useMoney();
   const path = useRoutePathname();
+  const suggest = useMoneySuggestions();
   return (
     <AddTransactionProvider>
       <AppFrame
@@ -129,6 +131,7 @@ function Chrome({ children }: { children: ReactNode }) {
           placeholder: "Search in Money",
           action: "/money/transactions",
           scopeLabel: "in Money",
+          suggest,
         }}
         actions={
           <span className="mon-save" role="status">
@@ -141,6 +144,7 @@ function Chrome({ children }: { children: ReactNode }) {
           <MoneyContent>{children}</MoneyContent>
         </div>
         <AddAnywhere />
+        <AskedTransaction />
       </AppFrame>
     </AddTransactionProvider>
   );

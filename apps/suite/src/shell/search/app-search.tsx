@@ -66,7 +66,10 @@ function SearchBoxWithSuite({ app, search, onLeave }: AppSearchProps & { onLeave
   const root = useRef<HTMLDivElement>(null);
   const navigate = useShellNavigate();
   const query = typed.trim();
-  const suggestions = useSuggestions(app, search.suggest && !everywhere ? query : "");
+  const suggest = !everywhere && search.suggest;
+  const found = useSuggestions(app, suggest === true ? query : "");
+  const suggestions =
+    typeof suggest === "function" && query ? suggest(query).slice(0, SUGGESTIONS) : found;
   const label = search.scopeLabel.replace(/^in /, "");
   const input = () => root.current?.querySelector("input");
   const leave = (event: MouseEvent) => {
