@@ -1,13 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
-import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "fs/promises";
+import { chmod, link, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "fs/promises";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { join } from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownerIdentityKey } from "./identity-key.js";
 import { sequenceConversation } from "./queue.js";
+
+vi.mock("fs/promises", async (original) => {
+  const fs = await original<typeof import("fs/promises")>();
+  return { ...fs, link: vi.fn(fs.link) };
+});
 
 const owner = "https://owner.example/profile#me";
 const { signal } = new AbortController();
@@ -55,6 +60,26 @@ describe("the owner's identity key", () => {
   it("fails when the key cannot be stored", async () => {
     await rm(directory, { recursive: true });
     await expect(ownerIdentityKey(directory, owner, signal)).rejects.toThrow();
+  });
+
+  it("fails, and leaves no copy of the key, where files cannot be linked", async () => {
+    const refusal = Object.assign(new Error("no hard links here"), { code: "EPERM" });
+    vi.mocked(link).mockRejectedValueOnce(refusal);
+    await expect(ownerIdentityKey(directory, owner, signal)).rejects.toBe(refusal);
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it("still gives this run a key when the stored one is deleted at once", async () => {
+    vi.mocked(link).mockImplementationOnce(async (temp) => {
+      expect(await readFile(temp, "utf8")).toMatch(/^[a-f0-9]{64}$/);
+    });
+    const key = await ownerIdentityKey(directory, owner, signal);
+    expect(key).toHaveLength(32);
+    expect(await readdir(directory)).toEqual([]);
+    // The next run makes and keeps another.
+    const next = await ownerIdentityKey(directory, owner, signal);
+    expect(next).not.toEqual(key);
+    expect(await ownerIdentityKey(directory, owner, signal)).toEqual(next);
   });
 });
 
