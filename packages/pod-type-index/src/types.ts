@@ -42,7 +42,9 @@ export interface TypeIndexOptions {
   fetch?: typeof fetch;
   /**
    * A transport that never signs in. Solid only: a new private document is asked for through it
-   * while it holds nothing yet, which settles on every server whether everyone can read it.
+   * while it holds nothing yet, which settles on every server whether everyone can read it. A list
+   * and preferences that are there already are asked for before anything private is added. Nothing
+   * is added when one of them is open to everyone, or when the answer does not settle it.
    */
   publicFetch?: typeof fetch;
   /**

@@ -148,6 +148,42 @@ describe("links into the old pod", () => {
       ).toMatchObject({ kept: true, oldLinks: true });
   });
 
+  it.each([
+    ["a key that means nothing", { "@id": "#it", note: `${old}a` }],
+    [
+      "such a key, though a prefix has the same address",
+      { "@context": { old }, "@id": "#it", "urn:p": { "@id": "old:a" }, note: old },
+    ],
+    [
+      "a list of them",
+      { "@id": "#it", "urn:p": { "@id": `${old}a` }, notes: [1, null, `${old}b`] },
+    ],
+    ["the name of a key", { "@id": "#it", "urn:p": { "@id": `${old}a` }, x: { [`${old}b`]: 1 } }],
+    ...["proof", "jws", "proofValue", "signature", "signatureValue"].map((key) => [
+      `a signature under ${key}, which it does not explain`,
+      { "@graph": [{ "@id": "#it", "urn:p": { "@id": `${old}a` }, [key]: "z" }] },
+    ]),
+  ] as [
+    string,
+    object,
+  ][])("leaves JSON-LD as it is, and lists it, with %s", async (_name, json) => {
+    expect(await rewrite(JSON.stringify(json), "application/ld+json")).toMatchObject({
+      kept: true,
+      oldLinks: true,
+    });
+  });
+
+  it("changes a key of JSON-LD that is part of the data", async () => {
+    // A context may explain what a proof is, and a text may be called one.
+    const context = { proof: "https://w3id.org/security#proof" };
+    const rest = { "@context": context, "@id": "#it", "urn:p": "signature" };
+    const json = { ...rest, [`${old}terms#p`]: { "@id": `${old}a` } };
+    expect(JSON.parse((await rewrite(JSON.stringify(json), "application/ld+json")).text)).toEqual({
+      ...rest,
+      [`${fresh}terms#p`]: { "@id": `${fresh}a` },
+    });
+  });
+
   it("keeps the prefixes of Turtle", async () => {
     const result = await rewrite(
       `# A comment

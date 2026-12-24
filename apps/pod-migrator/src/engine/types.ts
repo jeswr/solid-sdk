@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { AccessSystem, ReportItem, Resolutions } from "@jeswr/pod-access";
+import type {
+  AccessSystem,
+  ReportItem as PolicyReportItem,
+  ReportKind as PolicyReportKind,
+  Resolutions,
+} from "@jeswr/pod-access";
 
 export type {
   AccessDocument,
@@ -10,12 +15,13 @@ export type {
   Grant,
   Mode,
   OptionId,
-  ReportItem,
-  ReportKind,
   ReportOption,
   Resolutions,
   Subject,
 } from "@jeswr/pod-access";
+/** `not-shared`: files that arrived before, and that only their new owner can open. */
+export type ReportKind = PolicyReportKind | "not-shared";
+export type ReportItem = Omit<PolicyReportItem, "kind"> & { kind: ReportKind };
 export interface PodHttp {
   readonly root: string;
   get(url: string, init?: { accept?: string; signal?: AbortSignal }): Promise<Response>;
@@ -77,6 +83,8 @@ export interface MigrationResult {
   sharingLeft?: string[];
   /** What the new pod had already and only its owner can open, although the old pod shared it. */
   stillPrivate?: string[];
+  /** Copies whose planned sharing is not set yet. The next run in this browser may finish it. */
+  unshared?: string[] | undefined;
   /** Copied files that still mention the old pod's addresses, when links were to be updated. */
   oldLinks?: string[];
   aclWritten: string[];

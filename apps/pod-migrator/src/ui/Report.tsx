@@ -5,6 +5,7 @@ import { files, staysBehind } from "./leaving.js";
 import {
   copyName,
   emptyFile,
+  fillEmpty,
   kindWords,
   noteWords,
   optionWords,
@@ -29,7 +30,8 @@ const questionKey = (item: Item) =>
   ]);
 
 function places(items: readonly Item[], root: string): string {
-  const paths = [...new Set(items.map((item) => podPath(item.resourceUrl, root)))];
+  const urls = items.flatMap((item) => item.affected ?? [item.resourceUrl]);
+  const paths = [...new Set(urls.map((url) => podPath(url, root)))];
   const shown = paths.slice(0, 3).join(", ");
   return paths.length > 3 ? `${shown} and ${(paths.length - 3).toLocaleString()} more` : shown;
 }
@@ -85,7 +87,7 @@ function ItemList({
               : undefined;
             return (
               <li key={item.id}>
-                <span className="report-path">{path}</span>
+                {!item.affected && <span className="report-path">{path}</span>}
                 {renamed && <p className="muted">Name of the copy: {renamed}</p>}
                 {item.affected && <Affected urls={item.affected} root={root} />}
                 <details className="source-rule">
@@ -173,6 +175,7 @@ function Question({
         </legend>
         {first.options.map((option) => {
           const { label, effect } = optionWords(first.kind, option.id, isFolder(first));
+          const fills = option.id === "overwrite" && option.id === first.recommended;
           return (
             <label className="radio-option" key={option.id}>
               <input
@@ -192,7 +195,7 @@ function Question({
                 {option.id === first.recommended && option.id !== "abort" && (
                   <span className="recommended">Suggested</span>
                 )}
-                <small>{effect}</small>
+                <small>{fills ? fillEmpty : effect}</small>
               </span>
             </label>
           );

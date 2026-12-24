@@ -11,7 +11,15 @@ import {
   finalizePlan,
   planMigration,
 } from "../../src/engine/index.js";
-import { fakeConnections, profileTurtle, samplePlan, sourceRoot, targetRoot } from "./fixtures.js";
+import {
+  fakeConnections,
+  profileTurtle,
+  samplePlan,
+  sourceRoot,
+  sourceWebId,
+  targetRoot,
+  targetWebId,
+} from "./fixtures.js";
 
 vi.mock("../../src/engine/index.js", () => ({
   createPodHttp: vi.fn(({ root }) => ({ root })),
@@ -468,6 +476,29 @@ describe("running and results", () => {
     fireEvent.click(screen.getByText(/Report of your last move/));
     expect(screen.getByRole("heading", { name: "The move was interrupted" })).toBeVisible();
     expect(executeMigration).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the same two pods", sourceRoot, true],
+    ["another old pod", "https://storage.example/carol/", false],
+  ])("tells the plan what a stopped move of %s did not share yet", async (_name, root, same) => {
+    sessionStorage.setItem(
+      "pod-migrator:run-report:v1",
+      JSON.stringify({
+        version: 1,
+        status: "running",
+        source: { root, webId: sourceWebId },
+        target: { root: targetRoot, webId: targetWebId },
+        result: null,
+        log: [],
+      }),
+    );
+    const unshared = [`${targetRoot}notes.txt`];
+    sessionStorage.setItem("pod-migrator:last-run", JSON.stringify({ ...result, unshared }));
+    await review();
+    expect(planMigration).toHaveBeenCalledWith(
+      expect.objectContaining({ unshared: same ? unshared : [] }),
+    );
   });
 
   it("ignores malformed saved reports without breaking the sign-in screen", () => {

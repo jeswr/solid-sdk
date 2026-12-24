@@ -58,7 +58,12 @@ export function GetStarted({ account }: { account: { webId: string; storageUrl: 
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Dismiss Get started" onClick={dismiss}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Dismiss Get started"
+                onClick={dismiss}
+              >
                 <X aria-hidden="true" size={18} />
               </Button>
             </TooltipTrigger>

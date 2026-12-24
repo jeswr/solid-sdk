@@ -392,7 +392,10 @@ describe("going on after a move that was stopped", () => {
     expect(first).toMatchObject({ cancelled: true });
     expect(first.copied).toHaveLength(3);
     expect(await may(target, "1.txt", FRIEND)).toEqual([]);
-    return { target, sides };
+    expect(first.unshared?.toSorted()).toEqual(
+      ["1.txt", "2.txt", "3.txt"].map((path) => target.root + path),
+    );
+    return { target, sides: { ...sides, unshared: first.unshared as string[] } };
   }
 
   it("gives the copies that are there the sharing they had", async () => {

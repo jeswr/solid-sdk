@@ -12,10 +12,9 @@ import { targetUrlFor } from "./target-url.js";
 const SEC = "https://w3id.org/security#";
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const ANY_URI = "http://www.w3.org/2001/XMLSchema#anyURI";
+const SIGNATURES = ["proof", "jws", "proofValue", "signature", "signatureValue"];
 /** A changed statement would break the signature over it. */
-const SIGNED = new Set(
-  ["proof", "jws", "proofValue", "signature", "signatureValue"].map((name) => SEC + name),
-);
+const SIGNED = new Set(SIGNATURES.map((name) => SEC + name));
 /** Who someone is, or who a group lets in: never moved to another WebID. */
 const IDENTITY = new Set([
   `${SOLID}oidcIssuer`,
@@ -54,17 +53,67 @@ function prefixesOf(text: string, type: string, place: (url: string) => string) 
   return prefixes;
 }
 
+/** The documents that a linked data file names, itself included. Rejects for anything else. */
+export async function linkedDocuments(response: Response, url: string): Promise<Set<string>> {
+  const quads = await parseRdf(await response.text(), response.headers.get("content-type"), {
+    baseIRI: url,
+  });
+  return new Set(
+    [...quads].flatMap(({ subject, predicate, object, graph }) =>
+      [subject, predicate, object, graph].map(({ value }) => value.split(/[?#]/, 1)[0] as string),
+    ),
+  );
+}
+
 const JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
+/** Every string and key of a JSON-LD document, those in its contexts apart. */
+function stringsOf(json: string) {
+  const data = new Set<string>();
+  const context = new Set<string>();
+  let signed = false;
+  const visit = (value: unknown, into: Set<string>): void => {
+    if (typeof value === "string") into.add(value);
+    else if (Array.isArray(value)) for (const item of value) visit(item, into);
+    else if (value)
+      for (const [key, item] of Object.entries(value)) {
+        into.add(key);
+        signed ||= into === data && SIGNATURES.includes(key);
+        visit(item, key === "@context" ? context : into);
+      }
+  };
+  visit(JSON.parse(json), data);
+  return { data, context, signed };
+}
 /**
- * Changes only whole strings that are addresses, and nothing around them. `texts` are strings the
- * data uses as text. The caller checks that the result says what it should.
+ * Changes only whole strings that are addresses, and nothing around them. Undefined when the file
+ * has a signature, or an address that is not part of what the file says as linked data: nobody can
+ * tell what that is for. The caller checks that the result says what it should.
  */
-const replaceInJson = (json: string, texts: ReadonlySet<string>, map: (url: string) => string) =>
-  json.replace(JSON_STRING, (string) => {
+function replaceInJson(json: string, quads: readonly Quad[], map: (url: string) => string) {
+  const texts = new Set<string>();
+  const addresses = new Set<string>();
+  for (const term of quads.flatMap((quad) => [
+    quad.subject,
+    quad.predicate,
+    quad.object,
+    quad.graph,
+  ]))
+    (term.termType === "Literal" && term.datatype.value !== ANY_URI ? texts : addresses).add(
+      term.value,
+    );
+  const { data, context, signed } = stringsOf(json);
+  if (signed) return undefined;
+  let explained = true;
+  const output = json.replace(JSON_STRING, (string) => {
     const value = JSON.parse(string) as string;
     const next = texts.has(value) ? value : map(value);
-    return next === value ? string : JSON.stringify(next);
+    if (next === value) return string;
+    // The start of addresses that a context gives a name is no address of its own.
+    explained &&= addresses.has(value) || (context.has(value) && !data.has(value));
+    return JSON.stringify(next);
   });
+  return explained ? output : undefined;
+}
 
 export async function rewriteLinks(
   bytes: Uint8Array,
@@ -126,12 +175,13 @@ export async function rewriteLinks(
     if (says(atTarget)) return unchanged;
     let output: string;
     if (type === "application/ld+json") {
-      const texts = read.flatMap(({ object }) =>
-        object.termType === "Literal" && object.datatype.value !== ANY_URI ? [object.value] : [],
-      );
-      output = replaceInJson(text, new Set(texts), address);
-      if (!says([...(await parseRdf(output, contentType, { baseIRI: targetUrl }))]))
+      const replaced = replaceInJson(text, read, address);
+      if (
+        replaced === undefined ||
+        !says([...(await parseRdf(replaced, contentType, { baseIRI: targetUrl }))])
+      )
         return unchanged;
+      output = replaced;
     } else
       output = await serialize(wanted as Quad[], {
         format: type,

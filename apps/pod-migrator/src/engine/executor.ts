@@ -4,8 +4,8 @@ import { Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
 import { movedContent } from "./content.js";
-import { reasons } from "./places.js";
-import { executions, proveExecutionPhases } from "./planner.js";
+import { RUN_RECORD, reasons } from "./places.js";
+import { executions, getsSharing, proveExecutionPhases } from "./planner.js";
 import {
   assertNotWider,
   effectivePolicy,
@@ -72,9 +72,15 @@ export async function executeMigration(
     log: [],
   };
   let current = state.target.root;
+  const active = resources.filter((entry) => !entry.skipped);
+  /** Copies that wait for their sharing, kept in the record so that another run can finish it. */
+  const waiting = new Set(
+    active.filter((entry) => entry.shareOnly).map((entry) => entry.state.resource.targetUrl),
+  );
   function persist(): void {
+    result.unshared = waiting.size ? [...waiting] : undefined;
     try {
-      globalThis.sessionStorage?.setItem("pod-migrator:last-run", JSON.stringify(result));
+      globalThis.sessionStorage?.setItem(RUN_RECORD, JSON.stringify(result));
     } catch {
       /* Storage quota/privacy settings must not interrupt safe locking. */
     }
@@ -86,7 +92,7 @@ export async function executeMigration(
   function progress(phase: Progress["phase"], done: number, total: number, url: string): void {
     opts.onProgress?.({ phase, done, total, current: url });
   }
-  const active = resources.filter((entry) => !entry.skipped);
+  persist();
   const stillPrivate = resources.filter((entry) => entry.staysPrivate);
   if (stillPrivate.length)
     result.stillPrivate = stillPrivate.map((entry) => entry.state.resource.targetUrl);
@@ -447,6 +453,7 @@ export async function executeMigration(
       created = undefined;
       bytesCopied.set(current, { bytes, contentType });
       result.copied.push(current);
+      if (entry.opens && getsSharing(entry)) waiting.add(current);
       log("info", `Copied ${current}`);
       progress("copy", index + 1, files.length, current);
     };
@@ -486,7 +493,7 @@ export async function executeMigration(
         : shareOnly || bytesCopied.has(resource.targetUrl),
     );
     const grants = arrived
-      .filter((e) => e.decision !== "overwrite")
+      .filter(getsSharing)
       .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
     const finalPolicy = (entry: (typeof active)[number]) =>
       entry.decision === "merge"
@@ -527,6 +534,7 @@ export async function executeMigration(
         policy,
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
       );
+      waiting.delete(current);
       progress("grant", index + 1, grants.length, current);
     };
     for (const [index, entry] of grants.entries())
