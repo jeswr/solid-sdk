@@ -45,7 +45,7 @@ const open = () => {
 it("has Settings, which opens without loading the page again and closes the menu", () => {
   open();
   const settings = screen.getByRole("link", { name: "Settings" });
-  expect(settings.getAttribute("href")).toBe("/settings/account");
+  expect(settings.getAttribute("href")).toBe("/settings");
   expect(settings.hasAttribute("data-client-link")).toBe(true);
   fireEvent.click(settings);
   expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();

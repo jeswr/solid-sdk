@@ -27,6 +27,7 @@ import {
   RestoreConflictError,
   type RevokePlan,
   resolveClientName,
+  splitGroupsFolder,
   UnsupportedAccessError,
 } from "../lib/permissions";
 import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
@@ -34,6 +35,7 @@ import {
   accessLeft,
   agentName,
   consequenceText,
+  GROUPS_STAY_PUBLIC,
   type LabelCaps,
   leftText,
   type PermissionsView,
@@ -55,6 +57,8 @@ export interface PermissionsState {
   rows: AgentRow[];
   failures: PermissionsSnapshot["failures"];
   truncated: boolean;
+  /** Where the check stopped before the end, when `truncated`. */
+  unchecked?: string[] | undefined;
   /** The access records folder isn't proven owner-only, so purposes and expiry aren't shown. */
   recordsUntrusted?: boolean;
   removed: Record<string, RemovedLine>;
@@ -76,7 +80,7 @@ export type PermissionsAction =
   | { type: "error" }
   | { type: "start"; row: AgentRow; line?: PermissionLine }
   | { type: "line-done"; key: string; token: string }
-  | { type: "row-done"; keys: string[] }
+  | { type: "row-done"; keys: string[]; kept?: AgentRow[] }
   | { type: "write-error"; key?: string }
   | { type: "undo-done"; token: string }
   | { type: "undo-unavailable"; token: string }
@@ -114,6 +118,7 @@ export function permissionsReducer(
       return {
         ...state,
         ...action.snapshot,
+        unchecked: action.snapshot.unchecked,
         recordsUntrusted: action.snapshot.recordsUntrusted === true,
         rows,
         removed,
@@ -144,7 +149,11 @@ export function permissionsReducer(
       return {
         ...state,
         busy: false,
-        rows: state.rows.filter((r) => !action.keys.includes(r.key)),
+        rows: state.rows.flatMap((r) =>
+          action.keys.includes(r.key)
+            ? (action.kept ?? []).filter((kept) => kept.key === r.key)
+            : [r],
+        ),
         removed: Object.fromEntries(
           Object.entries(state.removed).filter(([, e]) => !action.keys.includes(e.row.key)),
         ),
@@ -248,6 +257,8 @@ interface SessionCache {
   identity: string;
   people: ReturnType<typeof createPeopleNameResolver>;
   snapshot?: PermissionsSnapshot;
+  /** The person asked for the whole pod: later checks go as far, so nothing found drops out. */
+  thorough?: boolean;
   clients: Record<string, ClientMetadata>;
   /** Resolved display names by agent key, applied to every later snapshot. */
   names: Record<string, string>;
@@ -282,6 +293,10 @@ function itemNames(entry: UndoEntry, sources: string[]): string {
     ? names.join(", ")
     : `${sources.length} ${sources.length === 1 ? "item" : "items"}`;
 }
+/** Docs keeps its updates below the fourth folder level; Home's own check goes as deep. */
+const CHECK = { maxDepth: 8 };
+/** What "Check the rest" may use on a large pod (LWS counts resources, not requests). */
+const THOROUGH = { maxDepth: 24, maxRequests: 20_000, maxResources: 5_000 };
 const caches = new WeakMap<typeof globalThis.fetch, SessionCache>();
 export function readPermissionsView(): PermissionsView {
   try {
@@ -340,6 +355,7 @@ export function usePermissions() {
       : initialPermissionsState,
   );
   const [online, setOnline] = useState(true);
+  const [checking, setChecking] = useState(false);
   const { grantExpiry, grantPurpose, storage: discovered, storageId } = useHomeCaps(session);
   // On LWS, grants are records the storage enforces, expiry included (sst-65b3).
   const lws =
@@ -368,6 +384,8 @@ export function usePermissions() {
     walk.current?.abort();
     walk.current = new AbortController();
     const { signal } = walk.current;
+    const limits = sessionCache.thorough ? THOROUGH : CHECK;
+    setChecking(true);
     try {
       // Existing discovery supplies registrations; the permissions model owns all aggregation.
       let locations: Awaited<ReturnType<typeof readTypeIndexes>>["locations"] = [];
@@ -397,12 +415,14 @@ export function usePermissions() {
               storageId: found.storageId,
               webId: session.webId,
               typeIndex: locations,
+              ...limits,
             })
           : await loadPermissions({
               fetch: session.fetch,
               storage: session.storageUrl,
               webId: session.webId,
               typeIndex: locations,
+              ...limits,
               signal,
               // Purpose and expiry labels come from the records only when, as in History, the
               // records folder is proven to be the owner's alone (sst-6c73).
@@ -455,8 +475,14 @@ export function usePermissions() {
       }
     } catch {
       if (mounted.current && seq === generation.current) dispatch({ type: "error" });
+    } finally {
+      if (mounted.current && walk.current?.signal === signal) setChecking(false);
     }
   }, [session, sessionCache]);
+  const checkRest = useCallback(() => {
+    sessionCache.thorough = true;
+    return refresh();
+  }, [refresh, sessionCache]);
 
   useEffect(() => {
     mounted.current = true;
@@ -628,6 +654,13 @@ export function usePermissions() {
         lines: r.lines.filter((l) => !current.removed[l.key]),
       }));
       if (line && current.removed[line.key]) return;
+      // Group sharing needs these, so no single switch or "Make private" takes them away.
+      const splits = rows.map((r) => splitGroupsFolder(r, session.storageUrl));
+      if (line && splits.some(({ groups }) => groups.some((held) => held.key === line.key))) return;
+      const kept =
+        target === "makePrivate"
+          ? splits.flatMap(({ row, groups }) => (groups.length ? [{ ...row, lines: groups }] : []))
+          : [];
       const lock = acquire();
       const seq = ++generation.current;
       // The plan and its toast outlive the page; only this page's state needs it live.
@@ -637,15 +670,18 @@ export function usePermissions() {
       try {
         plan = line
           ? planRevoke(line, "line")
-          : planRevoke(
-              {
-                rows: activeRows,
-                failures: current.failures,
-                truncated: current.truncated,
-                summary: { people: 0, apps: 0, publicItems: 0 },
-              },
-              target === "makePrivate" ? "make-private" : "all",
-            );
+          : target === "makePrivate"
+            ? planRevoke(
+                {
+                  rows: activeRows,
+                  failures: current.failures,
+                  truncated: current.truncated,
+                  summary: { people: 0, apps: 0, publicItems: 0 },
+                },
+                "make-private",
+                session.storageUrl,
+              )
+            : planRevoke(activeRows[0] as AgentRow, "all");
         const result = await applyRevoke(plan, {
           fetch: session.fetch,
           storage: session.storageUrl,
@@ -655,18 +691,22 @@ export function usePermissions() {
         sessionCache.undos.set(token, undoEntry(result.undo, plan, session.storageUrl));
         if (live()) {
           if (line) dispatch({ type: "line-done", key: line.key, token });
-          else dispatch({ type: "row-done", keys: rows.map((r) => r.key) });
+          else dispatch({ type: "row-done", keys: rows.map((r) => r.key), kept });
         }
         // What this did not cover: a toast must not say access ended when it has not.
         const left = accessLeft(row, current, line);
-        const rest = leftText(name, left);
+        const rest = [kept.length ? GROUPS_STAY_PUBLIC : "", leftText(name, left)]
+          .filter(Boolean)
+          .join(" ");
         toast.success(
           line
             ? consequenceText(line, name, session.storageUrl, capsRef.current)
             : target === "makePrivate"
               ? left.incomplete
                 ? "The public and signed-in access found was removed"
-                : "Public and signed-in access removed"
+                : kept.length
+                  ? "Other public and signed-in access removed"
+                  : "Public and signed-in access removed"
               : rest
                 ? `The access given to ${name} was removed`
                 : `${name} no longer has access`,
@@ -722,6 +762,8 @@ export function usePermissions() {
     online,
     clients: stateOwner.current === sessionCache ? clients : {},
     refresh,
+    checking,
+    checkRest,
     revoke,
     undo,
     collapse: (key: string) => dispatch({ type: "collapse", key }),

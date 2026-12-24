@@ -95,7 +95,9 @@ export interface LoadPermissionsOptions {
   implementation?: PodImplementation;
   typeIndex?: readonly RegisteredLocation[];
   signal?: AbortSignal;
+  /** Folder levels to open. */
   maxDepth?: number;
+  /** Requests to send at most; what is left is listed in `unchecked`. */
   maxRequests?: number;
   /** Resolve only this resource's governing policy, without a storage-wide walk. */
   resource?: string;
@@ -135,6 +137,7 @@ export async function loadPermissions(
   )
     throw new TypeError("Expected non-negative integer walk limits");
   let requests = 0;
+  const unchecked: string[] = [];
   let truncated = false;
   let exhausted = false;
   const failures: PermissionsSnapshot["failures"] = [];
@@ -186,6 +189,7 @@ export async function loadPermissions(
     const url = location.container ?? location.instance;
     if (url) classes.set(url, classificationForClass(location.forClass));
   }
+  const names = new Map<string, string>();
   const nodes: WalkedAccess[] = [];
   const aclDatasets = new Map<WalkedAccess, DatasetCore>();
   // Reuse parsed documents as well as responses: reparsing changes blank-node
@@ -241,6 +245,7 @@ export async function loadPermissions(
         const resource = await once(contents, visit.url);
         contents.delete(visit.url);
         const primary = primarySubject(resource.dataset, visit.url);
+        if (primary?.name && !visit.isContainer) names.set(visit.url, primary.name);
         if (!classes.get(visit.url)?.dataType && primary)
           classes.set(visit.url, classifySubject(primary, options.webId));
         if (visit.isContainer && !options.resource) {
@@ -254,8 +259,10 @@ export async function loadPermissions(
               const primary = subjectOf(resource.dataset, url);
               if (!classes.has(url) && primary.types.length)
                 classes.set(url, classifySubject(primary, options.webId));
-              if (visit.depth >= maxDepth) truncated = true;
-              else queue.push({ url, depth: visit.depth + 1, isContainer });
+              if (visit.depth >= maxDepth) {
+                truncated = true;
+                unchecked.push(url);
+              } else queue.push({ url, depth: visit.depth + 1, isContainer });
             } catch (error) {
               fail(member.value, error);
             }
@@ -370,6 +377,10 @@ export async function loadPermissions(
       fail(endpoint, error);
     }
   }
+  if (exhausted) {
+    const reached = new Set(nodes.map((node) => node.url));
+    for (const { url } of queue) if (!reached.has(url)) unchecked.push(url);
+  }
   // First already-known child class supplies an otherwise unclassified folder's data type.
   for (const node of [...nodes].reverse()) {
     if (node.isContainer && !classes.get(node.url)?.dataType) {
@@ -407,6 +418,12 @@ export async function loadPermissions(
     ...aggregateHoldings(nodes, {
       webId: options.webId,
       classify: (url) => classes.get(url),
+      // A document's parts are kept beside it, and a workbook is the folder around its index.
+      nameOf: (url) =>
+        names.get(url) ??
+        (url.endsWith("/")
+          ? (names.get(`${url}index.ttl`) ?? names.get(`${url.slice(0, -1)}.ttl`))
+          : undefined),
       ...(records ? { records } : {}),
     }),
     // One entry per item: several children can reach the same failing document.
@@ -415,6 +432,7 @@ export async function loadPermissions(
     ),
     warnings,
     truncated,
+    ...(unchecked.length ? { unchecked: [...new Set(unchecked)] } : {}),
     ...(recordsUntrusted ? { recordsUntrusted } : {}),
   };
 }

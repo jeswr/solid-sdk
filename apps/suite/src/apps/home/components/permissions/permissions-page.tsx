@@ -3,6 +3,7 @@
 "use client";
 
 import {
+  Button,
   EmptyState,
   ErrorState,
   Input,
@@ -17,7 +18,12 @@ import {
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
-import { failureNotice, type PermissionsView, visibleRows } from "../../lib/permissions/view";
+import {
+  failureNotice,
+  type PermissionsView,
+  uncheckedNotice,
+  visibleRows,
+} from "../../lib/permissions/view";
 import {
   type PermissionsBinding,
   readPermissionsView,
@@ -77,6 +83,8 @@ export function PermissionViewToggle({
 }
 
 export function PermissionNotices({ binding }: { binding: PermissionsBinding }) {
+  const { storageUrl } = useHomeSession();
+  const waiting = binding.checking || !binding.online;
   return (
     <>
       {!binding.online && (
@@ -85,14 +93,24 @@ export function PermissionNotices({ binding }: { binding: PermissionsBinding }) 
         </p>
       )}
       {binding.failures.length > 0 && (
-        <p role="status" className="hm-permission-muted">
-          {failureNotice(binding.failures)}
-        </p>
+        <div className="hm-permission-notice">
+          <p role="status">{failureNotice(binding.failures, storageUrl)}</p>
+          <Button variant="outline" disabled={waiting} onClick={() => void binding.refresh()}>
+            Retry
+          </Button>
+        </div>
       )}
       {binding.truncated && (
-        <p role="status" className="hm-permission-muted">
-          Some access hasn't been checked yet. This list may be incomplete.
-        </p>
+        <div className="hm-permission-notice">
+          <p role="status">
+            {binding.checking
+              ? "Checking the rest of your pod…"
+              : uncheckedNotice(binding.unchecked, storageUrl)}
+          </p>
+          <Button variant="outline" disabled={waiting} onClick={() => void binding.checkRest()}>
+            Check the rest
+          </Button>
+        </div>
       )}
       {binding.recordsUntrusted && (
         <p role="status" className="hm-permission-muted">
@@ -163,7 +181,7 @@ export function PermissionsPage() {
           <Input
             className="hm-permission-search"
             aria-label="Search permissions"
-            placeholder="Search by name or data type"
+            placeholder="Search people, items or data types"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />

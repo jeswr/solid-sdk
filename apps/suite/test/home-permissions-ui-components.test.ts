@@ -40,6 +40,9 @@ import {
   seedPermissionApp,
 } from "../src/lib/demo-pod/seed-permission-app";
 
+vi.mock("../src/apps/home/components/home-app", () => ({
+  useHomeSession: () => ({ storageUrl: "https://pod.test/" }),
+}));
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 
 const row: AgentRow = {
@@ -80,6 +83,8 @@ function binding(): PermissionsBinding {
     online: true,
     clients: {},
     refresh: vi.fn(async () => {}),
+    checking: false,
+    checkRest: vi.fn(async () => {}),
     revoke: vi.fn(async () => {}),
     undo: vi.fn(async () => {}),
     collapse: vi.fn(),
@@ -579,7 +584,68 @@ it("puts Requests beside the tabs as a link and counts unchecked items once", as
     { url: "https://pod.test/a", reason: "forbidden" },
   ];
   const notices = await mount(h(PermissionNotices, { binding: state }));
-  expect(notices.host.textContent).toBe("1 item couldn't be checked");
+  expect(notices.host.querySelector("[role=status]")?.textContent).toBe(
+    "1 item couldn't be checked: a",
+  );
+  await click(notices.host.querySelector("button") as HTMLButtonElement);
+  expect(state.refresh).toHaveBeenCalledOnce();
+});
+
+it("names what a large pod's check left out and offers to check it", async () => {
+  const state = { ...binding(), truncated: true, unchecked: ["https://pod.test/docs/a/b"] };
+  const notices = await mount(h(PermissionNotices, { binding: state }));
+  expect(notices.host.querySelector("[role=status]")?.textContent).toContain(
+    "Not everything in docs was checked",
+  );
+  const button = notices.host.querySelector("button") as HTMLButtonElement;
+  expect(button.textContent).toBe("Check the rest");
+  await click(button);
+  expect(state.checkRest).toHaveBeenCalledOnce();
+  const busy = await mount(h(PermissionNotices, { binding: { ...state, checking: true } }));
+  expect(busy.host.textContent).toContain("Checking the rest of your pod");
+  expect(busy.host.querySelector("button")?.disabled).toBe(true);
+});
+
+it("shows the groups folder's public access as a note, with no switch and nothing to make private", async () => {
+  const state = binding();
+  const [files] = row.lines;
+  if (!files) throw new Error("Missing line");
+  const groups = {
+    ...files,
+    key: "groups",
+    dataType: { id: "contacts", label: "Contacts" },
+    resources: files.resources.map((r) => ({ ...r, url: "https://pod.test/groups/" })),
+  };
+  const show = (lines: typeof row.lines) =>
+    mount(
+      h(PermissionAccessRow, {
+        row: { key: "public", id: "public", kind: "public", lines },
+        binding: state,
+        storage: "https://pod.test/",
+        view: "overview",
+        technical: false,
+        alwaysExpanded: true,
+      }),
+    );
+  const makePrivate = (host: HTMLElement) =>
+    [...host.querySelectorAll("button")].find((button) => button.textContent === "Make private");
+  const both = await show([files, groups]);
+  const note = both.host.querySelector(".hm-permission-groups");
+  expect(note?.textContent).toBe(
+    "Names and members of your groups: public, needed for group sharing. Manage groups",
+  );
+  expect(note?.querySelector("a")?.getAttribute("href")).toBe("/settings/groups");
+  expect(both.host.querySelectorAll(".hm-permission-line")).toHaveLength(1);
+  await click(makePrivate(both.host) as HTMLButtonElement);
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Your groups folder stays public",
+  );
+  await key(document.activeElement as HTMLElement, "Escape");
+  const only = await show([{ ...groups, modes: ["read", "write"] }]);
+  expect(makePrivate(only.host)?.disabled).toBe(true);
+  expect(only.host.querySelector(".hm-permission-groups")?.textContent).toContain(
+    "Others can also change this folder",
+  );
 });
 
 it("says when purposes and end dates were withheld from an unproven records folder", async () => {

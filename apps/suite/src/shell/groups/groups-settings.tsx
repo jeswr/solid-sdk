@@ -1,15 +1,36 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   type DeletionReview,
   GROUP_PRIVACY,
+  GROUP_UNSAFE,
   type GroupDirectory,
   type SharedGroup,
   type UnverifiedFolder,
 } from "@jeswr/suite-groups";
-import { Button, Input, Label, PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+  Input,
+  Label,
+  PeoplePicker,
+  type SharingPerson,
+} from "@jeswr/suite-ui";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAccounts } from "../session/accounts-provider";
 import { loadSharingContacts } from "../share/contacts";
 import { useNeedsConnection } from "../sync/requires-online";
@@ -31,6 +52,12 @@ async function refreshForeign(
     /* Listing is advisory: the folder's own checks are unaffected. */
   }
 }
+/** Whether `error` says that the groups folder is not safe and all it lacks is public access. */
+async function canRepair(directory: GroupDirectory | undefined, error: unknown) {
+  if (!directory || !(error instanceof Error) || error.message !== GROUP_UNSAFE) return false;
+  return directory.repairable().catch(() => false);
+}
+const people = (count: number) => `${count} ${count === 1 ? "member" : "members"}`;
 export function GroupsSettings() {
   const { active, fetch, isActiveAccount } = useAccounts();
   const session = useMemo(
@@ -68,7 +95,10 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
-  const [review, setReview] = useState<DeletionReview>();
+  /** The group whose deletion is asked about; what it can open is read while the question shows. */
+  const [deleting, setDeleting] = useState<{ group: SharedGroup; review?: DeletionReview }>();
+  // The groups folder only lost its public access, which one button gives back.
+  const [repair, setRepair] = useState(false);
   const [family, setFamily] = useState(false);
   const [spaces, setSpaces] = useState<string[]>([]);
   const [role, setRole] = useState<"viewer" | "editor">("editor");
@@ -77,8 +107,10 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
   const [foreign, setForeign] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
+    let found: GroupDirectory | undefined;
     void groupDirectory(session)
       .then(async (directory) => {
+        found = directory;
         // The directory is kept even when listing is refused, so the owner can resolve a
         // folder changed outside the suite.
         if (live) setDirectory(directory);
@@ -91,8 +123,11 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
           setReady(true);
         }
       })
-      .catch((error) => {
-        if (live) setMessage(error.message);
+      .catch(async (error) => {
+        const repairable = await canRepair(found, error);
+        if (!live) return;
+        setRepair(repairable);
+        if (!repairable) setMessage(error.message);
       });
     void loadSharingContacts(session).then(
       ({ people }) => {
@@ -100,7 +135,9 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       },
       () => {
         if (live)
-          setContactError("Contacts could not be loaded. You can still add members by WebID.");
+          setContactError(
+            "Your contacts could not be loaded. You can still add people by account ID.",
+          );
       },
     );
     return () => {
@@ -143,6 +180,7 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       setUnverified(await directory.unverified());
       setGroups(await directory.list());
       setReady(true);
+      setRepair(false);
       await refreshForeign(session, directory, setForeign);
     };
     try {
@@ -150,7 +188,10 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       await refresh();
       return true;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "The group change could not be saved");
+      const repairable = await canRepair(directory, error);
+      setRepair(repairable);
+      if (!repairable)
+        setMessage(error instanceof Error ? error.message : "The group change could not be saved");
       try {
         await refresh();
       } catch {
@@ -162,6 +203,30 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       setBusy(false);
     }
   }
+  /** Runs `action` and announces `done`, or the error, where focus then goes. */
+  async function announce(action: (directory: GroupDirectory) => Promise<unknown>, done: string) {
+    setResolved("");
+    if (await act(action)) setResolved(done);
+    setOutcome((count) => count + 1);
+  }
+  /** Asks at once, then reads what the group can open: on a large pod that takes a while. */
+  async function askDelete(group: SharedGroup) {
+    if (!directory || writing.current || connection.disabled) return;
+    setDeleting({ group });
+    setMessage("");
+    try {
+      const review = await directory.grants(group.id);
+      // Dropped when the question was cancelled, or asked about another group, meanwhile.
+      setDeleting((now) => (now?.group === group ? { group, review } : now));
+    } catch (error) {
+      setDeleting((now) => (now?.group === group ? undefined : now));
+      setMessage(error instanceof Error ? error.message : "The group could not be checked");
+      setOutcome((count) => count + 1);
+    }
+  }
+  const familyOptions = (id: string) => (
+    <FamilyOptions id={id} spaces={spaces} setSpaces={setSpaces} role={role} setRole={setRole} />
+  );
   return (
     <>
       <header>
@@ -170,9 +235,32 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
       </header>
       <p>{GROUP_PRIVACY}</p>
       <p>
-        Removing a member ends access through that group when the server next checks it. Other
-        grants and downloaded copies remain.
+        Someone you remove from a group loses what you shared with it. They keep what you shared
+        with them directly, and any copies they made.
       </p>
+      {repair && (
+        <section aria-label="Repair group sharing">
+          <h2>Group sharing has stopped working</h2>
+          <p>
+            Your groups folder isn't public any more, so nobody's server can check who is in your
+            groups. Your groups are still stored.
+          </p>
+          <p>
+            Repairing lets anyone read the names and members of your groups again, and any other
+            file in that folder. Only you can change them.
+          </p>
+          <div className="settings-choice-row">
+            <Button
+              disabled={busy || connection.disabled}
+              onClick={() =>
+                void announce((directory) => directory.repairAccess(), "Group sharing repaired.")
+              }
+            >
+              Repair group access
+            </Button>
+          </div>
+        </section>
+      )}
       {message && (
         <p ref={alertRef} role="alert" tabIndex={-1}>
           {message}
@@ -220,11 +308,41 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
           </ul>
         </section>
       )}
+      <section aria-label="Your groups">
+        <h2>Your groups</h2>
+        {ready && !groups.length && <p>No groups yet.</p>}
+        {groups.length > 0 && (
+          <ul className="settings-groups">
+            {groups.map((group) => (
+              <GroupRow
+                key={group.id}
+                group={group}
+                own={session.webId}
+                contacts={contacts}
+                busy={busy || connection.disabled}
+                act={act}
+                onDelete={() => void askDelete(group)}
+                familyOptions={familyOptions(`family-${group.id}`)}
+                setup={async (directory) => {
+                  const results = await directory.setupFamily(
+                    group.id,
+                    familySpaces(session, spaces, role),
+                  );
+                  if (results.some((result) => !result.delivered))
+                    setMessage("Family saved. Some invitations could not be delivered.");
+                }}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
       <section aria-label="Create group">
-        <h2>{family ? "Set up Family" : "Create a group"}</h2>
-        <fieldset disabled={!ready || busy || connection.disabled}>
-          <Label htmlFor="group-name">Group name</Label>
-          <Input id="group-name" value={name} onChange={(event) => setName(event.target.value)} />
+        <h2>{family ? "Set up Family" : "New group"}</h2>
+        <fieldset className="settings-group-form" disabled={!ready || busy || connection.disabled}>
+          <div>
+            <Label htmlFor="group-name">Group name</Label>
+            <Input id="group-name" value={name} onChange={(event) => setName(event.target.value)} />
+          </div>
           <PeoplePicker
             contacts={{ people: contacts, state: { kind: "ready" } }}
             value={members}
@@ -234,41 +352,7 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
             useProfile={profile}
           />
           {contactError && <p role="status">{contactError}</p>}
-          <p>Family setup options</p>
-          <p>Choose optional spaces for Create Family or Finish Family setup below.</p>
-          {[
-            ["calendar", "Family calendar"],
-            ["photos", "Family photo album"],
-            ["tasks", "Family task list"],
-          ].map(([key, label]) => (
-            <label key={key} className="settings-toggle">
-              <input
-                type="checkbox"
-                checked={spaces.includes(key as string)}
-                onChange={(event) =>
-                  setSpaces((before) =>
-                    event.target.checked
-                      ? [...before, key as string]
-                      : before.filter((value) => value !== key),
-                  )
-                }
-              />
-              {label}
-            </label>
-          ))}
-          <label htmlFor="family-role">Members can</label>
-          <select
-            id="family-role"
-            value={role}
-            onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
-          >
-            <option value="viewer">Read shared spaces</option>
-            <option value="editor">Read and write shared spaces</option>
-          </select>
-          <p>
-            Each member receives one inbox invitation attempt after setup. Failed delivery does not
-            undo access.
-          </p>
+          {family && familyOptions("family")}
           <div className="settings-choice-row">
             <Button
               disabled={!name.trim()}
@@ -295,178 +379,304 @@ function GroupsPanel({ session }: { session: GroupsSession }) {
             >
               {family ? "Create Family" : "Create group"}
             </Button>
-            {!groups.some((group) => group.family) && (
+            {family ? (
               <Button
                 variant="outline"
                 onClick={() => {
-                  setFamily(true);
-                  setName("Family");
+                  setFamily(false);
+                  setName("");
                 }}
               >
-                Set up Family
+                Cancel
               </Button>
+            ) : (
+              !groups.some((group) => group.family) && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setFamily(true);
+                    setName("Family");
+                  }}
+                >
+                  Set up Family
+                </Button>
+              )
             )}
           </div>
         </fieldset>
       </section>
-      <section aria-label="Your groups">
-        <h2>Your groups</h2>
-        {!groups.length && <p>No shareable groups yet.</p>}
-        {groups.map((group) => (
-          <GroupCard
-            key={group.id}
-            group={group}
-            contacts={contacts}
-            busy={busy || connection.disabled}
-            act={act}
-            onDelete={() =>
-              void act(async (directory) => {
-                setReview(await directory.grants(group.id));
-              })
-            }
-            setup={async (directory) => {
-              const results = await directory.setupFamily(
-                group.id,
-                familySpaces(session, spaces, role),
-              );
-              if (results.some((result) => !result.delivered))
-                setMessage("Family saved. Some invitations could not be delivered.");
-            }}
-          />
-        ))}
-      </section>
-      {review && (
-        <section aria-label="Delete group review">
-          <h2>Delete group?</h2>
-          <p>
-            These group grants will be removed before the group is deleted. Shared files and spaces
-            stay in your pod.
-          </p>
-          <ul>
-            {review.resources.map((url) => (
-              <li className="su-account-id" key={url}>
-                {url}
-              </li>
-            ))}
-          </ul>
-          {!review.resources.length && <p>No group grants were found in your pod.</p>}
-          <p>
-            Grants on other people's pods cannot be discovered here. Deleting this group also
-            prevents those servers from resolving its membership.
-          </p>
-          <div className="settings-choice-row">
-            <Button
-              disabled={busy || connection.disabled}
-              variant="destructive"
-              onClick={() =>
-                void act(async (directory) => {
-                  await directory.delete(review);
-                  setReview(undefined);
-                })
-              }
-            >
-              Remove grants and delete group
-            </Button>
-            <Button
-              disabled={busy || connection.disabled}
-              variant="outline"
-              onClick={() => setReview(undefined)}
-            >
-              Cancel
-            </Button>
-          </div>
-        </section>
+      {deleting && (
+        <DeleteQuestion
+          {...deleting}
+          storage={session.storageUrl}
+          busy={busy || connection.disabled}
+          onCancel={() => setDeleting(undefined)}
+          onDelete={(review) => {
+            setDeleting(undefined);
+            void announce(
+              (directory) => directory.delete(review),
+              `Deleted "${deleting.group.name}".`,
+            );
+          }}
+        />
       )}
     </>
   );
 }
-function GroupCard({
+/** What a Family group shares as it is set up; the group's own page and the new group share it. */
+function FamilyOptions({
+  id,
+  spaces,
+  setSpaces,
+  role,
+  setRole,
+}: {
+  id: string;
+  spaces: readonly string[];
+  setSpaces(change: (before: string[]) => string[]): void;
+  role: "viewer" | "editor";
+  setRole(role: "viewer" | "editor"): void;
+}) {
+  return (
+    <>
+      <fieldset>
+        <legend>Share with the whole family</legend>
+        {[
+          ["calendar", "Family calendar"],
+          ["photos", "Family photo album"],
+          ["tasks", "Family task list"],
+        ].map(([key, label]) => (
+          <label key={key} className="settings-toggle">
+            <input
+              type="checkbox"
+              checked={spaces.includes(key as string)}
+              onChange={(event) =>
+                setSpaces((before) =>
+                  event.target.checked
+                    ? [...before, key as string]
+                    : before.filter((value) => value !== key),
+                )
+              }
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      <label htmlFor={`${id}-role`}>
+        Members can
+        <select
+          id={`${id}-role`}
+          value={role}
+          onChange={(event) => setRole(event.target.value as "viewer" | "editor")}
+        >
+          <option value="viewer">See what is shared</option>
+          <option value="editor">See and change what is shared</option>
+        </select>
+      </label>
+      <p>Each member is sent one invitation. If it can't be delivered, they still have access.</p>
+    </>
+  );
+}
+/** A place in the pod as a path; other addresses in full. */
+const pathIn = (url: string, storage: string) => {
+  if (!url.startsWith(storage)) return url;
+  try {
+    return decodeURIComponent(url.slice(storage.length)) || "Your whole pod";
+  } catch {
+    return url.slice(storage.length);
+  }
+};
+function DeleteQuestion({
   group,
+  review,
+  storage,
+  busy,
+  onCancel,
+  onDelete,
+}: {
+  group: SharedGroup;
+  review?: DeletionReview;
+  storage: string;
+  busy: boolean;
+  onCancel(): void;
+  onDelete(review: DeletionReview): void;
+}) {
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && onCancel()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete "{group.name}"?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Its members lose everything shared with this group, also what other people shared with
+            it. The shared files themselves stay. This can't be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {!review ? (
+          <p role="status">Checking what you shared with this group…</p>
+        ) : review.resources.length ? (
+          <div>
+            <p>You shared this with the group:</p>
+            <ul className="settings-group-shared">
+              {review.resources.map((url) => (
+                <li key={url} title={url}>
+                  {pathIn(url, storage)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p>You haven't shared anything with this group.</p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <Button
+            variant="destructive"
+            disabled={busy || !review}
+            onClick={() => review && onDelete(review)}
+          >
+            Delete group
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+/** One group: its name and size, opening to edit it, and a menu. */
+function GroupRow({
+  group,
+  own,
   contacts,
   busy,
   act,
   onDelete,
+  familyOptions,
   setup,
 }: {
   group: SharedGroup;
+  /** The owner's own account ID, shown as "You". */
+  own: string;
   contacts: SharingPerson[];
   busy: boolean;
   act(action: (directory: GroupDirectory) => Promise<unknown>): Promise<unknown>;
   onDelete(): void;
+  familyOptions: ReactNode;
   setup(directory: GroupDirectory): Promise<unknown>;
 }) {
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState(group.name);
   const [members, setMembers] = useState<SharingPerson[]>([]);
   const [query, setQuery] = useState("");
+  const id = useId();
+  const nameOf = (member: string) =>
+    member === own
+      ? "You"
+      : (contacts.find((person) => person.webId === member)?.displayName ?? member);
   return (
-    <section aria-label={group.name}>
-      <h3>
-        {group.name}
-        {group.family ? " · Family group" : ""}
-      </h3>
-      <fieldset disabled={busy}>
-        <Label htmlFor={`rename-${group.id}`}>Group name for {group.name}</Label>
-        <Input
-          id={`rename-${group.id}`}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <Button
-          variant="outline"
-          disabled={!name.trim() || name === group.name}
-          onClick={() => void act((directory) => directory.rename(group.id, name))}
-        >
-          Rename
-        </Button>
-        <details>
-          <summary>{group.members.length} members</summary>
-          <ul>
+    <li>
+      <section aria-label={group.name}>
+        <div className="settings-group-row">
+          <h3>
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={id}
+              onClick={() => setOpen(!open)}
+            >
+              <span>
+                {group.name}
+                <span className="settings-group-about">
+                  {people(group.members.length)}
+                  {group.family ? " · Family group" : ""}
+                </span>
+              </span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+          </h3>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton variant="ghost" label={`Options for ${group.name}`}>
+                <MoreHorizontal size={20} aria-hidden="true" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setOpen(true)}>Edit</DropdownMenuItem>
+              <DropdownMenuItem disabled={busy} variant="destructive" onSelect={onDelete}>
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <fieldset id={id} className="settings-group-form" hidden={!open} disabled={busy}>
+          <div>
+            <Label htmlFor={`${id}-name`}>Group name</Label>
+            <div className="settings-group-line">
+              <Input
+                id={`${id}-name`}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+              <Button
+                variant="outline"
+                disabled={!name.trim() || name === group.name}
+                onClick={() => void act((directory) => directory.rename(group.id, name))}
+              >
+                Rename
+              </Button>
+            </div>
+          </div>
+          <ul className="settings-group-members" aria-label={`Members of ${group.name}`}>
             {group.members.map((member) => (
-              <li key={member} className="su-account-id">
-                {contacts.find((person) => person.webId === member)?.displayName ?? member}{" "}
+              <li key={member} title={member}>
+                <span>{nameOf(member)}</span>
                 <Button
                   variant="ghost"
-                  aria-label={`Remove ${member} from ${group.name}`}
+                  aria-label={`Remove ${nameOf(member)} from ${group.name}`}
                   onClick={() => void act((directory) => directory.removeMember(group.id, member))}
                 >
-                  Remove member
+                  Remove
                 </Button>
               </li>
             ))}
           </ul>
-        </details>
-        <PeoplePicker
-          contacts={{
-            people: contacts.filter((person) => !group.members.includes(person.webId)),
-            state: { kind: "ready" },
-          }}
-          value={members}
-          onChange={setMembers}
-          query={query}
-          onQueryChange={setQuery}
-          useProfile={profile}
-        />
-        <Button
-          disabled={!members.length}
-          onClick={() =>
-            void act(async (directory) => {
-              for (const member of members) await directory.addMember(group.id, member.webId);
-              setMembers([]);
-              setQuery("");
-            })
-          }
-        >
-          Add members to {group.name}
-        </Button>
-        <div className="settings-choice-row">
-          <Button variant="outline" onClick={() => void act(setup)}>
-            {group.family ? "Finish Family setup / invite new members" : "Make Family group"}
-          </Button>
-          <Button variant="destructive" onClick={onDelete}>
-            Delete {group.name}
-          </Button>
-        </div>
-      </fieldset>
-    </section>
+          <PeoplePicker
+            contacts={{
+              people: contacts.filter((person) => !group.members.includes(person.webId)),
+              state: { kind: "ready" },
+            }}
+            value={members}
+            onChange={setMembers}
+            query={query}
+            onQueryChange={setQuery}
+            useProfile={profile}
+          />
+          {members.length > 0 && (
+            <div className="settings-choice-row">
+              <Button
+                onClick={() =>
+                  void act(async (directory) => {
+                    for (const member of members) await directory.addMember(group.id, member.webId);
+                    setMembers([]);
+                    setQuery("");
+                  })
+                }
+              >
+                Add to {group.name}
+              </Button>
+            </div>
+          )}
+          <details>
+            <summary>{group.family ? "Family setup" : "Make this your Family group"}</summary>
+            <div className="settings-group-form">
+              {familyOptions}
+              <div className="settings-choice-row">
+                <Button variant="outline" onClick={() => void act(setup)}>
+                  {group.family ? "Save and invite new members" : "Make Family group"}
+                </Button>
+              </div>
+            </div>
+          </details>
+        </fieldset>
+      </section>
+    </li>
   );
 }

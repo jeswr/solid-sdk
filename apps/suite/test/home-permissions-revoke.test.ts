@@ -236,13 +236,13 @@ describe("pure revoke planning", () => {
     expect(plan.changes).toEqual([expect.objectContaining(change())]);
     expect(planRevoke(row, "all")).toEqual(plan);
     expect(planRevoke({ ...row, lines: [line, line] }, "all")).toEqual(plan);
-    expect(planRevoke(state, "make-private").changes.map((c) => c.subject.kind)).toEqual([
+    expect(planRevoke(state, "make-private", ROOT).changes.map((c) => c.subject.kind)).toEqual([
       "public",
       "authenticated",
     ]);
-    expect(planRevoke(row, "make-private").changes).toEqual([]);
+    expect(planRevoke(row, "make-private", ROOT).changes).toEqual([]);
     const pod = fixture(data);
-    const { undo } = await pod.apply(planRevoke(state, "make-private"));
+    const { undo } = await pod.apply(planRevoke(state, "make-private", ROOT));
     await same(await pod.graph(), body());
     await pod.apply(undo);
     await same(await pod.graph(), data);
@@ -1146,10 +1146,10 @@ describe("WAC revocation and inverse plans", () => {
     });
     expect(() => planRevoke(row.lines[0]!, "line")).toThrow(UnsupportedAccessError);
     row.kind = "public";
-    expect(planRevoke(row, "make-private").changes[0]!.subject).toEqual({ kind: "public" });
+    expect(planRevoke(row, "make-private", ROOT).changes[0]!.subject).toEqual({ kind: "public" });
     row.kind = "authenticated";
     row.lines[0]!.resources[0]!.inherited = true;
-    expect(planRevoke(row, "make-private").changes[0]).toMatchObject({
+    expect(planRevoke(row, "make-private", ROOT).changes[0]).toMatchObject({
       subject: { kind: "authenticated" },
       scope: "members",
     });
@@ -1180,7 +1180,7 @@ describe("WAC revocation and inverse plans", () => {
     for (const data of FIXTURES) {
       const original = access(await parseRdf(data, "text/turtle", { baseIRI: DOC }));
       const state = await snapshot(data);
-      const plans: RevokePlan[] = [planRevoke(state, "make-private")];
+      const plans: RevokePlan[] = [planRevoke(state, "make-private", ROOT)];
       for (const row of state.rows) {
         plans.push(planRevoke(row, "all"));
         for (const line of row.lines)

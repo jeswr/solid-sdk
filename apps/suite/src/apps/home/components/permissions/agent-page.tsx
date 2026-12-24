@@ -161,8 +161,14 @@ export function PermissionAgentPage({ agentRef }: { agentRef: string }) {
                   </Button>
                 </div>
               )}
-              <p className="hm-permission-muted">First shared {permissionDate(row.since)}</p>
-              <p className="hm-permission-muted">Last changed {permissionDate(row.lastChanged)}</p>
+              {row.since && (
+                <p className="hm-permission-muted">First shared {permissionDate(row.since)}</p>
+              )}
+              {row.lastChanged && (
+                <p className="hm-permission-muted">
+                  Last changed {permissionDate(row.lastChanged)}
+                </p>
+              )}
             </div>
           </header>
           <PermissionNotices binding={binding} />

@@ -164,7 +164,7 @@ export function AccountMenu() {
               </a>
             </Button>
             <Button asChild variant="ghost" className="justify-start">
-              <ShellLink href="/settings/account" onClick={() => setOpen(false)}>
+              <ShellLink href="/settings" onClick={() => setOpen(false)}>
                 {t("settings.title")}
               </ShellLink>
             </Button>

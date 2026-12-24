@@ -215,12 +215,13 @@ it("keeps the narrow drawer open for clicks that open another tab, window or dow
 });
 
 it.each([
-  ["/settings/appearance", "Appearance", "Appearance · Settings · Solid Suite"],
-  ["/notifications", "Notifications", "Notifications · Solid Suite"],
-  ["/search", "Search", "Search · Solid Suite"],
-  ["/home", "Home", "Home · Solid Suite"],
-  ["/home/pod", "Your pod", "Your pod · Home · Solid Suite"],
-])("names the tab at %s without calling the shell's own pages Home", async (pathname, pageTitle, title) => {
+  ["/settings", "Settings", "Settings · Solid Suite", "Settings"],
+  ["/settings/appearance", "Appearance", "Appearance · Settings · Solid Suite", "Settings"],
+  ["/notifications", "Notifications", "Notifications · Solid Suite", "Home"],
+  ["/search", "Search", "Search · Solid Suite", "Home"],
+  ["/home", "Home", "Home · Solid Suite", "Home"],
+  ["/home/pod", "Your pod", "Your pod · Home · Solid Suite", "Home"],
+])("names the tab at %s without calling the shell's own pages Home", async (pathname, pageTitle, title, header) => {
   route.pathname = pathname;
   await mount(
     h(
@@ -230,4 +231,5 @@ it.each([
     ),
   );
   expect(document.title).toBe(title);
+  expect(document.querySelector(".suite-topbar-app")?.textContent).toBe(header);
 });
