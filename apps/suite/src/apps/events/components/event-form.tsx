@@ -322,7 +322,7 @@ export function EventForm({
       <DialogContent className="ev-dialog ev-form-dialog">
         <DialogHeader>
           <DialogTitle>
-            {existing ? "Edit event" : template ? "Duplicate event" : "New event"}
+            {existing ? "Edit event" : template && !kept ? "Duplicate event" : "New event"}
           </DialogTitle>
           <DialogDescription>
             {existing

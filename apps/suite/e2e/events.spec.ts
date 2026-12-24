@@ -681,9 +681,10 @@ test.describe("a guest with only the link", () => {
     await page.getByRole("button", { name: "Maybe", exact: true }).click();
     await page.getByRole("button", { name: "Send reply", exact: true }).click();
     await expect(page.getByRole("heading", { name: "You replied: Maybe" })).toBeVisible();
-    const reply = sent.find(({ method }) => method === "POST");
-    expect(reply?.url).toBe(`${Pod}events/picnic/rsvps/`);
-    expect(reply?.body).toContain("Tavi Moss");
+    // The answer shows at once, while it is on its way.
+    const reply = () => sent.find(({ method }) => method === "POST");
+    await expect.poll(() => reply()?.url).toBe(`${Pod}events/picnic/rsvps/`);
+    expect(reply()?.body).toContain("Tavi Moss");
     await accessible(page);
     // Neither the cover image's host nor anyone else learns that the invitation was opened.
     expect(elsewhere).toEqual([]);

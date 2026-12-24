@@ -87,6 +87,7 @@ it("tells of all that a form holds as it is written, and opens with it again", a
   expect(input("[name=name]").value).toBe("Supper");
   expect(input("[name=capacity]").value).toBe("12");
   expect(input('[aria-label="End date"]').value).toBe("");
+  expect(document.querySelector("h2")?.textContent).toBe("New event");
   expect(document.body.textContent).toContain("This is what you had written before.");
   const again = [...document.querySelectorAll("button")].find(
     (button) => button.textContent === "Start again",
