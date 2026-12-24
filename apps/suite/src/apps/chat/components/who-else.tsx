@@ -100,7 +100,11 @@ export function AccessCheck({ url }: { url: string }) {
     setChecking(true);
     void work()
       .then(
-        () => toast.success("Access now matches the member list"),
+        () => {
+          setStrangers([]);
+          setFound("");
+          toast.success("Access now matches the member list");
+        },
         (failure: unknown) => {
           setStrangers(listedByOthers(failure));
           setFound(checkFailure(failure, whoElse));
@@ -116,7 +120,13 @@ export function AccessCheck({ url }: { url: string }) {
           variant="outline"
           size="sm"
           disabled={checking}
-          onClick={() => run(() => actions.removeMembers(url, strangers))}
+          onClick={() =>
+            run(async () => {
+              await actions.removeMembers(url, strangers);
+              // That settles only who was taken off: the rest is checked before saying so.
+              await actions.repairAccess(url);
+            })
+          }
         >
           Take off the list
         </Button>

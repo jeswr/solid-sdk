@@ -11,7 +11,7 @@ import { expect, type Page, type TestInfo, test } from "@playwright/test";
 // solid-agent-notify is pod-access's transport (a declared dev dependency, so Turbo reruns
 // this suite when it changes).
 import { buildActivity, serializeTurtle } from "solid-agent-notify";
-import { createRoom, resetChatDemo, send } from "./helpers";
+import { backToList, createRoom, detailsToggle, onPhone, resetChatDemo, send } from "./helpers";
 
 const BOB = "https://bob.example.org/profile/card#me";
 test.use({ locale: "en" });
@@ -36,6 +36,12 @@ async function capture(page: Page, info: TestInfo, view: string) {
   await page.screenshot({ path: `${directory}/${info.project.name}-${view}.png`, fullPage: true });
 }
 async function newConversation(page: Page) {
+  if (onPhone(page)) {
+    await backToList(page);
+    await page.getByRole("link", { name: "New conversation", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
+    return;
+  }
   if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const navigation =
@@ -75,7 +81,8 @@ test("searches messages and follows a highlighted result to the focused room mes
   await send(page, "Garden plans for Saturday");
   await send(page, "Bring a picnic blanket");
   // On phones the header has a button that opens the box.
-  if ((page.viewportSize()?.width ?? 1280) < 768)
+  if (onPhone(page)) await backToList(page);
+  if (onPhone(page))
     await page.getByRole("button", { name: "Search messages", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "Search messages", exact: true });
   await search.fill("garden");
@@ -116,14 +123,7 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
   const second = await send(page, "Second message");
   await expect(page.getByRole("article")).toHaveCount(2);
   await first.hover();
-  // On a phone the reactions are at the top of the message's menu, so its words keep their room.
-  const phone = (page.viewportSize()?.width ?? 1280) < 768;
-  await expect(first.getByRole("button", { name: "Add reaction", exact: true })).toBeVisible({
-    visible: !phone,
-  });
-  await first
-    .getByRole("button", { name: phone ? "Message actions" : "Add reaction", exact: true })
-    .click();
+  await first.getByRole("button", { name: "Add reaction", exact: true }).click();
   await page.getByRole("menuitem", { name: "React with 👍", exact: true }).click();
   const reaction = first.getByRole("button", { name: "👍 1 reaction, including you", exact: true });
   await expect(reaction).toHaveAttribute("aria-pressed", "true");
@@ -133,16 +133,14 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
   await expect(reaction).toHaveAttribute("aria-pressed", "true");
   await reaction.click();
   await expect(reaction).toBeHidden();
-  // The actions menu starts with the reactions; the arrows go along them and on to the rest.
+  // The actions menu also exposes the picker to keyboard users and restores focus on Escape.
   const actions = first.getByRole("button", { name: "Message actions", exact: true });
   await actions.focus();
   await actions.press("ArrowDown");
-  await expect(page.getByRole("menuitem", { name: "React with 👍", exact: true })).toBeFocused();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("menuitem", { name: "React with ❤️", exact: true })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toBeFocused();
+  const addReaction = page.getByRole("menuitem", { name: "Add reaction", exact: true });
+  await addReaction.focus();
+  await addReaction.press("ArrowRight");
+  await expect(page.getByRole("menuitem", { name: "React with 👍", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
   await first.hover();
@@ -327,7 +325,16 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await invitations.getByRole("link").click();
   await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
-  // On a phone the region lives in the drawer: see the drawer open before reading its absence.
+  if (onPhone(page)) {
+    // The list is a page of its own there, with the invitations above it.
+    await backToList(page);
+    await expect(invitations).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole("link", { name: /^Invited book club/ })).toBeVisible();
+    await expect(invitations).toBeHidden();
+    return;
+  }
+  // On a tablet the region lives in the drawer: see the drawer open before reading its absence.
   const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
@@ -363,7 +370,7 @@ test("closes the narrow drawer after selecting a room and returns details focus 
     await expect(page.locator(".chat-room-heading")).toContainText("Drawer room");
   }
   await expect(page.getByRole("button", { name: "Show details", exact: true })).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Toggle details pane", exact: true });
+  const toggle = detailsToggle(page);
   await expect(toggle).toHaveCount(1);
   await toggle.click();
   await expect(

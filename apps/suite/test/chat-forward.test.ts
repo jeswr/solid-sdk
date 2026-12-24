@@ -92,7 +92,12 @@ async function open(content: string, onClose = vi.fn()) {
   const view = await mount(
     h(ChatProvider, {
       session,
-      children: h(ForwardDialog, { message: message(content), room: garden, onClose }),
+      children: h(ForwardDialog, {
+        message: message(content),
+        room: garden,
+        back: () => undefined,
+        onClose,
+      }),
     }),
   );
   await vi.waitFor(() => expect(rows()).toHaveLength(2));
@@ -285,7 +290,12 @@ it("leaves out conversations nobody can write in, and with people one has blocke
   await mount(
     h(ChatProvider, {
       session,
-      children: h(ForwardDialog, { message: message("Hi"), room: garden, onClose: vi.fn() }),
+      children: h(ForwardDialog, {
+        message: message("Hi"),
+        room: garden,
+        back: () => undefined,
+        onClose: vi.fn(),
+      }),
     }),
   );
   await vi.waitFor(() => expect(rows().sort()).toEqual(["Kitchen", "bob.example"]));
@@ -303,7 +313,12 @@ it("goes to so many conversations at once and no more", async () => {
   await mount(
     h(ChatProvider, {
       session,
-      children: h(ForwardDialog, { message: message("Hi"), room: garden, onClose: vi.fn() }),
+      children: h(ForwardDialog, {
+        message: message("Hi"),
+        room: garden,
+        back: () => undefined,
+        onClose: vi.fn(),
+      }),
     }),
   );
   await vi.waitFor(() => expect(rows()).toHaveLength(MAX_FORWARD_TARGETS + 1));
@@ -317,7 +332,12 @@ it("says when the conversations could not be loaded", async () => {
   await mount(
     h(ChatProvider, {
       session,
-      children: h(ForwardDialog, { message: message("Hi"), room: garden, onClose: vi.fn() }),
+      children: h(ForwardDialog, {
+        message: message("Hi"),
+        room: garden,
+        back: () => undefined,
+        onClose: vi.fn(),
+      }),
     }),
   );
   await vi.waitFor(() => expect(dialog().textContent).toContain("Couldn't load"));

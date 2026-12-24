@@ -107,11 +107,14 @@ function useTargets() {
 export function ForwardDialog({
   message,
   room,
+  back,
   onClose,
 }: {
   message: Message;
   /** The address of the conversation the message is in. */
   room: string;
+  /** The message to go back to, in the room or the thread it was forwarded from. */
+  back: () => HTMLElement | undefined;
   onClose: () => void;
 }) {
   const { client, send } = useChat();
@@ -201,9 +204,7 @@ export function ForwardDialog({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          const article = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(
-            (node) => node.dataset.messageId === message.id,
-          );
+          const article = back();
           (
             article?.querySelector<HTMLButtonElement>('[aria-label="Message actions"]') ?? article
           )?.focus();

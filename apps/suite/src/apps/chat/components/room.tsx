@@ -33,7 +33,16 @@ import {
 import { ArrowLeft, CloudOff, MoreHorizontal, Star, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { notFound, usePathname, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import { matchRouteParams } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
@@ -58,6 +67,7 @@ import { unreachable } from "../state/remembered";
 import { useSeen } from "../state/seen";
 import { useConversationTitle } from "../state/unread-title";
 import { AddPeopleDialog } from "./add-people";
+import { useArrival } from "./arrival";
 import { ChatAvatar, directPartner, RoomAvatar } from "./avatar";
 import { ChatFailure, PersonName, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
@@ -454,6 +464,14 @@ export function RoomView({
     })();
     return () => controller.abort();
   }, [client, needsHistory, refreshed, thread, url, anchor, threadReload]);
+  useArrival(url, !!room.data, () => document.querySelector<HTMLElement>(".chat-room-name"));
+  const onScreen = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    onScreen.current = url;
+    return () => {
+      onScreen.current = undefined;
+    };
+  }, [url]);
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
@@ -590,7 +608,8 @@ export function RoomView({
     send.send(text);
     // Whoever answers has read what was new.
     setOpened({ lastRead: undefined });
-    if (past) openRoom(roomHref(url), { replace: true });
+    // A voice message can take a while to upload: someone may be elsewhere by then.
+    if (past && onScreen.current === url) openRoom(roomHref(url), { replace: true });
   };
   const attach = (file: File) => client.attach(url, file);
   const detach = (address: string) => client.deleteAttachment(url, address);

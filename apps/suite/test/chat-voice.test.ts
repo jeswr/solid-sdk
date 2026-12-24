@@ -12,11 +12,13 @@ import { MAX_ATTACHMENT_BYTES, uploadAttachment } from "../src/apps/chat/lib/mod
 import { attachmentKind, attachmentLabel } from "../src/apps/chat/lib/text";
 import {
   canRecordVoice,
+  dropRecording,
   MAX_VOICE_BYTES,
   MAX_VOICE_MS,
   VoiceRecorder,
   voiceFileName,
 } from "../src/apps/chat/state/recorder";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const ROOT = "https://alice.example/";
 const ROOM = `${ROOT}chat/rooms/garden/`;
@@ -193,19 +195,58 @@ it("cancels without sending, and lets go of a microphone allowed too late", asyn
   expect(onRecorded).not.toHaveBeenCalled();
 });
 
-it("gives up the recording when the person goes to another room or leaves", async () => {
+// It used to be thrown away without a word.
+it("keeps the recording while another room is open, with the microphone off", async () => {
+  const here = vi.fn();
+  const there = vi.fn();
+  const other = `${ROOT}chat/rooms/other/`;
+  const view = await mount(chat({ onRecorded: here })());
+  await record();
+  await vi.waitFor(() => expect(button("Send voice message")).not.toBeNull());
+  await view.render(chat({ onRecorded: there })({ room: other }));
+  expect(track.stop).toHaveBeenCalled();
+  expect(leavingNeedsWarning()).toBe(true);
+  // One at a time: the other one is named rather than lost.
+  const error = vi.spyOn(toast, "error");
+  await record();
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("your other voice message"));
+  const back = vi.fn();
+  await view.render(chat({ onRecorded: back })());
+  expect(document.querySelector('.chat-voice [role="status"]')?.textContent).toContain(
+    "What you said is kept",
+  );
+  expect(button("Continue recording")).toBeNull();
+  await new Promise((done) => setTimeout(done, 5));
+  await click(button("Send voice message"));
+  await vi.waitFor(() => expect(back).toHaveBeenCalledOnce());
+  const [file] = back.mock.calls[0] as [File];
+  expect(file.size).toBeGreaterThan(0);
+  expect(here).not.toHaveBeenCalled();
+  expect(there).not.toHaveBeenCalled();
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("still sends one that was sent just before the room was left", async () => {
   const onRecorded = vi.fn();
-  const node = chat({ onRecorded });
-  const view = await mount(node());
+  const view = await mount(chat({ onRecorded })());
   await record();
   await vi.waitFor(() => expect(button("Send voice message")).not.toBeNull());
-  await view.render(node({ room: `${ROOT}chat/rooms/other/` }));
-  expect(track.stop).toHaveBeenCalledOnce();
-  expect(button("Record a voice message")).not.toBeNull();
-  await record();
-  await vi.waitFor(() => expect(button("Send voice message")).not.toBeNull());
+  await click(button("Send voice message"));
   await view.unmount();
-  expect(track.stop).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(onRecorded).toHaveBeenCalledOnce());
+});
+
+it("gives up the recording, and one still waiting for the microphone, with the account", async () => {
+  const onRecorded = vi.fn();
+  const view = await mount(chat({ onRecorded })());
+  await record();
+  await vi.waitFor(() => expect(button("Send voice message")).not.toBeNull());
+  await act(async () => dropRecording());
+  expect(button("Record a voice message")).not.toBeNull();
+  getUserMedia.mockReturnValueOnce(new Promise(() => {}));
+  await record();
+  await view.unmount();
+  expect(leavingNeedsWarning()).toBe(false);
   await new Promise((done) => setTimeout(done, 5));
   expect(onRecorded).not.toHaveBeenCalled();
 });

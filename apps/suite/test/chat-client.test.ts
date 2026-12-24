@@ -342,6 +342,29 @@ it("reads a SolidOS LongChat day via interop and supports authorless, timeless a
   expect(page.messages.find((m) => m.id.endsWith("#deleted"))?.content).toBe("Message deleted");
   expect(await client.unreadCounts([{ url: room }])).toEqual({ [room]: 2 });
 });
+// One message dated years ahead used to be taken as read up to then: nothing after it was new.
+it("takes no message to be from later than now, whatever its writer's clock says", async () => {
+  const room = `${ROOT}clocks/`;
+  const day = `${room}2026/11/01.ttl`;
+  await pod.fetch(`${room}index.ttl#it`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "@prefix meeting: <http://www.w3.org/ns/pim/meeting#>. <#it> a meeting:LongChat.",
+  });
+  const note = (id: string, at: string) =>
+    `<#${id}> a sioc:Note; sioc:content "${id}"; dct:created "${at}"^^<http://www.w3.org/2001/XMLSchema#dateTime>; foaf:maker <${BOB}>.`;
+  await pod.fetch(day, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `@prefix sioc: <http://rdfs.org/sioc/ns#>. @prefix dct: <http://purl.org/dc/terms/>. @prefix foaf: <http://xmlns.com/foaf/0.1/>. @prefix meeting: <http://www.w3.org/ns/pim/meeting#>. <> a meeting:LongChat; meeting:message <#early>, <#ahead>. ${note("early", "2026-11-01T10:00:00Z")} ${note("ahead", "9999-01-01T00:00:00Z")}`,
+  });
+  await client.join(room);
+  const { messages } = await client.messages(room);
+  expect(messages.map(({ content, published }) => [content, published])).toEqual([
+    ["early", "2026-11-01T10:00:00.000Z"],
+    ["ahead", NOW.toISOString()],
+  ]);
+});
 it("encodes share links and caches parsed profile names, including vcard and the plain fallback", async () => {
   const room = await client.createRoom({ name: "Links", members: [] });
   expect(client.inviteLink(room.url, "https://suite.example.org/some/path")).toMatch(

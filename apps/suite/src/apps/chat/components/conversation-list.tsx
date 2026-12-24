@@ -23,6 +23,7 @@ import { useChat, useRoomSummaries, useRooms, useSolidOsChats } from "../state/c
 import { unreachable } from "../state/remembered";
 import { useChatPreferences } from "../state/settings";
 import { useUnreadTitle } from "../state/unread-title";
+import { useArrival } from "./arrival";
 import { ChatFailure } from "./chat-app";
 import { ChatSettingsEntry } from "./chat-settings";
 import {
@@ -390,8 +391,14 @@ export function ConversationsNav() {
 }
 /** The conversation list as the page itself, where there is no room for a sidebar. */
 export function ConversationsPage() {
+  const page = useRef<HTMLDivElement>(null);
+  // Back from a conversation: at its row.
+  useArrival("list", true, (from) => {
+    const rows = [...(page.current?.querySelectorAll<HTMLElement>(".chat-room-link") ?? [])];
+    return rows.find((row) => from.startsWith(row.getAttribute("href") ?? "none"));
+  });
   return (
-    <div className="chat-list-page">
+    <div ref={page} className="chat-list-page">
       <AppHeading className="sr-only">Chat</AppHeading>
       <nav className="chat-sidebar" aria-label="Conversations">
         <Conversations page />

@@ -63,6 +63,7 @@ import {
   type SendDetails,
 } from "./outbox";
 import { peoplePhotos } from "./people-photos";
+import { dropRecording } from "./recorder";
 import { unreachable, useRemembered } from "./remembered";
 import { RemoteRooms, roomGrantsFor } from "./remote-rooms";
 
@@ -199,6 +200,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
     session.mode,
     local,
   ]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a recording belongs to its account
+  useLayoutEffect(() => dropRecording, [session.webId, session.storageUrl]);
   const [revision, setRevision] = useState(0);
   const remote = useMemo(() => new RemoteRooms(client, local), [client, local]);
   const grantRevision = useSyncExternalStore(grants.subscribe, grants.snapshot, grants.snapshot);

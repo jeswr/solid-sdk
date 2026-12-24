@@ -147,3 +147,16 @@ async function seedDays(page: Page, days: number) {
     }
   }, days);
 }
+
+// The list and a conversation replace each other on a phone, and the focus was lost each time.
+test("the keyboard follows into a conversation and back to its row", async ({ page }) => {
+  test.skip(!narrow(page), "Beside each other on a wide screen, nothing is replaced");
+  await createRoom(page, "Garden club");
+  await page.getByRole("link", { name: "Back to conversations" }).click();
+  const row = page.getByRole("main").getByRole("link", { name: /^Garden club/ });
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.locator(".chat-room-header").getByRole("button", { name: "Garden club", exact: true }),
+  ).toBeFocused();
+});

@@ -80,7 +80,8 @@ describe("delivery plan", () => {
       access: "acp",
       specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
     });
-    expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
+    for (const spec of acp.specs.split(" "))
+      expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
   });
 
   it("runs every live journey nightly on each kind of server", () => {

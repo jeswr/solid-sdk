@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { createRoom, resetChatDemo, send } from "./helpers";
+import { createRoom, resetChatDemo, send, toggleDetails } from "./helpers";
 
 // Voice messages, pictures, sound and video in a conversation. Chromium's own test microphone
 // beeps once a second, so what is recorded here is a real file that a real player reads.
@@ -26,7 +26,7 @@ async function attachPictures(page: Page, names: string[]) {
         canvas.width = 300 + index * 60;
         canvas.height = 400 - index * 40;
         const context = canvas.getContext("2d") as CanvasRenderingContext2D;
-        context.fillStyle = `hsl(${index * 70} 60% 45%)`;
+        context.fillStyle = ["teal", "tomato", "olive", "navy"][index % 4] as string;
         context.fillRect(0, 0, canvas.width, canvas.height);
         return canvas.toDataURL("image/png").split(",")[1] as string;
       }),
@@ -140,7 +140,7 @@ test("the details show what was shared, and one's own picture can be deleted the
   await expect(
     page.getByRole("button", { name: "Open image shed.png", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Toggle details pane", exact: true }).click();
+  await toggleDetails(page);
   const details = page.locator(".chat-details");
   await expect(details.getByRole("heading", { name: "Photos and videos" })).toBeVisible();
   await expect(details.getByRole("link", { name: "example.org/seeds" })).toBeVisible();

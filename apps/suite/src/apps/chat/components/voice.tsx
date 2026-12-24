@@ -20,7 +20,7 @@ export function VoiceButton({
   onActive,
   disabled = false,
 }: {
-  /** The conversation it is for: moving to another gives up the recording. */
+  /** The conversation or thread it is for: the recording waits there while another is open. */
   room: string;
   /** Send was pressed: attach the file and send it. */
   onRecorded: (file: File) => void;
@@ -29,7 +29,12 @@ export function VoiceButton({
   disabled?: boolean | undefined;
 }) {
   const supported = useSyncExternalStore(never, canRecordVoice, () => false);
-  const { recorder, state } = useVoiceRecorder(room, onRecorded, (message) => toast.error(message));
+  const { recorder, state } = useVoiceRecorder(
+    room,
+    onRecorded,
+    (message) => toast.error(message),
+    () => toast("Your voice message is kept. Go back to its conversation to send it."),
+  );
   const { phase, note } = state;
   const active = phase !== "idle";
   const holder = useRef<HTMLSpanElement>(null);

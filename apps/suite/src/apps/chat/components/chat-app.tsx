@@ -42,6 +42,7 @@ import {
 import { unreachable } from "../state/remembered";
 import { searchItems } from "../state/search-items";
 import { useChatPreferences } from "../state/settings";
+import { useArrivals } from "./arrival";
 import { ChatAvatar } from "./avatar";
 import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversation-list";
 import { canRemoveMember, RemoveMember } from "./members";
@@ -149,8 +150,15 @@ export function ChatEmpty() {
     </div>
   );
 }
-const focusDetailsToggle = () =>
-  document.querySelector<HTMLElement>('button[aria-label="Toggle details pane"]')?.focus();
+/** On a phone the frame's button is hidden: there the conversation's name opens the details. */
+const focusDetailsToggle = () => {
+  for (const opener of document.querySelectorAll<HTMLElement>(
+    'button[aria-label="Toggle details pane"], .chat-room-name',
+  )) {
+    opener.focus();
+    if (document.activeElement === opener) return;
+  }
+};
 function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
   const narrow = useNarrow();
@@ -160,8 +168,10 @@ function Details({ url }: { url: string }) {
     const node = pane.current;
     return () => {
       if (node?.contains(document.activeElement)) focusDetailsToggle();
+      // On a phone the pane is a dialog, which keeps the focus until it is gone.
+      if (narrow) setTimeout(focusDetailsToggle);
     };
-  }, []);
+  }, [narrow]);
   const room = useRoom(url);
   const failure = (error: unknown, retry: () => void) =>
     client.canOpen(url) ? (
@@ -247,6 +257,7 @@ function Chrome({ children }: { children: ReactNode }) {
   // Below that width the list, which listens for new messages, is a page of its own.
   const narrow = useNarrow();
   const pathname = useRoutePathname();
+  useArrivals(pathname);
   useAccountToasts(session.webId, session.storageUrl);
   return (
     <AppFrame

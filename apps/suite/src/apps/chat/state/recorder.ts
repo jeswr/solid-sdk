@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { MAX_ATTACHMENT_BYTES } from "../lib/model";
 
@@ -77,7 +77,7 @@ interface Run {
   stream?: MediaStream;
   recorder?: MediaRecorder;
   sound?: AudioContext;
-  meter?: AnalyserNode;
+  meter?: AnalyserNode | undefined;
 }
 /** The one recording in this tab: two composers can't both listen. */
 let active: VoiceRecorder | undefined;
@@ -86,9 +86,12 @@ export class VoiceRecorder {
   private state: RecorderState = { phase: "idle" };
   private readonly listeners = new Set<() => void>();
   private run: Run | undefined;
+  private release: (() => void) | undefined;
   constructor(
-    private readonly recorded: (file: File) => void,
-    private readonly problem: (message: string) => void,
+    /** Set again by the composer that shows this: it may be another one by the time of sending. */
+    public recorded: (file: File) => void,
+    public problem: (message: string) => void,
+    readonly room = "",
   ) {}
   snapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -97,6 +100,11 @@ export class VoiceRecorder {
   };
   private set(state: RecorderState) {
     this.state = state;
+    if (state.phase === "idle") {
+      this.release?.();
+      this.release = undefined;
+      // It is kept while someone moves about in Chat, and nowhere else.
+    } else this.release ??= warnBeforeLeaving(undefined, { within: "/chat" });
     for (const listener of this.listeners) listener();
   }
   /** How much is recorded so far, in ms. */
@@ -224,6 +232,29 @@ export class VoiceRecorder {
     this.set({ phase: "sending" });
     run.recorder.stop();
   };
+  /**
+   * Its conversation is no longer on screen. What was said is kept for when the person is back, and
+   * the microphone is let go of. One being sent goes on.
+   */
+  away = (): boolean => {
+    const { run } = this;
+    const { phase } = this.state;
+    if (!run?.recorder) {
+      this.cancel();
+      return false;
+    }
+    if (phase === "sending") return false;
+    if (phase !== "ended") {
+      this.hold(run);
+      this.set({
+        phase: "ended",
+        note: "Recording stopped when you left this conversation. What you said is kept.",
+      });
+      if (run.recorder.state !== "inactive") run.recorder.stop();
+      this.silence(run);
+    }
+    return true;
+  };
   cancel = (): void => {
     if (this.run) this.leave();
   };
@@ -248,32 +279,40 @@ export class VoiceRecorder {
     document.removeEventListener("visibilitychange", this.hidden);
     clearTimeout(run.timer);
     if (run.recorder && run.recorder.state !== "inactive") run.recorder.stop();
+    this.silence(run);
+    this.set({ phase: "idle" });
+  }
+  private silence(run: Run) {
     for (const track of run.stream?.getTracks() ?? []) track.stop();
     void run.sound?.close().catch(() => {});
-    this.set({ phase: "idle" });
+    run.meter = undefined;
   }
 }
 
-/** A recorder for one room; leaving the room, or Chat, gives up what was not sent. */
+/** Leaving Chat or the account gives up a recording that was not sent. */
+export function dropRecording(): void {
+  active?.cancel();
+}
+
+/** A recorder for one room. A recording started there earlier and not sent yet is still in it. */
 export function useVoiceRecorder(
   room: string,
   recorded: (file: File) => void,
   problem: (message: string) => void,
+  /** The room was left with a recording in it. */
+  left: () => void = () => {},
 ) {
-  const latest = useRef({ recorded, problem });
-  latest.current = { recorded, problem };
   // biome-ignore lint/correctness/useExhaustiveDependencies: a recording belongs to its room
   const recorder = useMemo(
-    () =>
-      new VoiceRecorder(
-        (file) => latest.current.recorded(file),
-        (message) => latest.current.problem(message),
-      ),
+    () => (active?.room === room ? active : new VoiceRecorder(recorded, problem, room)),
     [room],
   );
-  useEffect(() => () => recorder.cancel(), [recorder]);
+  useLayoutEffect(() => {
+    recorder.recorded = recorded;
+    recorder.problem = problem;
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only leaving the room is the trigger
+  useEffect(() => () => void (recorder.away() && left()), [recorder]);
   const state = useSyncExternalStore(recorder.subscribe, recorder.snapshot, recorder.snapshot);
-  const busy = state.phase !== "idle";
-  useEffect(() => (busy ? warnBeforeLeaving() : undefined), [busy]);
   return { recorder, state };
 }

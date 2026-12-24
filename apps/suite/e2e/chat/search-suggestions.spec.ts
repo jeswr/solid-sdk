@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { createRoom, resetChatDemo, send } from "./helpers";
+import { backToList, createRoom, resetChatDemo, send } from "./helpers";
 
 // Matches while typing in Chat's search box, and the way to a new conversation on a phone.
 test.use({ locale: "en" });
@@ -17,6 +17,7 @@ async function accessible(page: Page) {
 test("lists conversations and messages while someone types", async ({ page }) => {
   await createRoom(page, "Allotment plans");
   await send(page, "The beans are ready to pick");
+  if (width(page) < 768) await backToList(page);
   if (width(page) < 768)
     await page.getByRole("button", { name: "Search messages", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "Search messages", exact: true });

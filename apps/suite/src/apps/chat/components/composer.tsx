@@ -353,7 +353,7 @@ export function Composer({
         />
         {attach && !editing && !content.trim() && (
           <VoiceButton
-            room={url}
+            room={draftKey}
             disabled={!canAttach}
             onRecorded={(file) => void sendRecording(file)}
           />

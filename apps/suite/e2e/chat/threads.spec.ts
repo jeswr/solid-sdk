@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
-import { createRoom, resetChatDemo, send } from "./helpers";
+import { createRoom, memberCount, resetChatDemo, send } from "./helpers";
 
 // Threads, attachments and adding people (sst-02tk). One viewport-independent flow per test.
 const BOB = "https://bob.example.org/profile/card#me";
@@ -135,7 +135,7 @@ test("an attached file waits under the draft and the sent message links to it in
 
 test("the room's creator adds a person, who is then counted as a member", async ({ page }) => {
   await createRoom(page, "People room");
-  await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
+  await expect(memberCount(page, "1 member")).toBeVisible();
   await page.getByRole("button", { name: "Add people", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add people", exact: true });
   const submit = dialog.getByRole("button", { name: "Add people", exact: true });
@@ -151,7 +151,7 @@ test("the room's creator adds a person, who is then counted as a member", async 
   await submit.click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Added 1 person", { exact: true })).toBeVisible();
-  await expect(page.getByRole("list", { name: "2 members", exact: true })).toBeVisible();
+  await expect(memberCount(page, "2 members")).toBeVisible();
 });
 
 test("a room whose access was never confirmed offers Check access before Add people", async ({

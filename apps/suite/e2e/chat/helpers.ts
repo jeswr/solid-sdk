@@ -63,3 +63,21 @@ export async function send(page: Page, text: string) {
   await expect(article.getByText("Sending…", { exact: true })).toBeHidden();
   return article;
 }
+
+/** Below this width a conversation takes the whole screen, with its own way back to the list. */
+export const onPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
+/** Opens the details: on a phone by the conversation's name, elsewhere by the frame's button. */
+export const detailsToggle = (page: Page) =>
+  onPhone(page)
+    ? page.locator(".chat-room-header").getByRole("heading", { level: 1 }).getByRole("button")
+    : page.getByRole("button", { name: "Toggle details pane", exact: true });
+export const toggleDetails = (page: Page) => detailsToggle(page).click();
+/** How many are in the room: pictures in a list, or on a phone a line under the name. */
+export const memberCount = (page: Page, count: string) =>
+  onPhone(page)
+    ? page.locator(".chat-room-heading").getByText(count, { exact: true })
+    : page.getByRole("list", { name: count, exact: true });
+export async function backToList(page: Page) {
+  await page.getByRole("link", { name: "Back to conversations", exact: true }).click();
+  await expect(page.getByRole("link", { name: "New conversation", exact: true })).toBeVisible();
+}

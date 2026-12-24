@@ -250,6 +250,31 @@ it("asks about people on the member list whom the owner didn't add, and does as 
   expect(mark(room.url)).toBeUndefined();
 });
 
+// Taking somebody off left the question about them on screen, with "Let in" still offered.
+it("checks the room once somebody is off the list, and then asks nothing more", async () => {
+  const room = await client.createRoom({ name: "Team", members: [] });
+  const repair = vi.spyOn(ChatClient.prototype, "repairAccess");
+  const remove = vi.spyOn(ChatClient.prototype, "removeMembers");
+  new ChatLocalState(ME).setAccessMark(room.url, "unchecked");
+  const { host } = await mount(h(ChatApp, { children: h(AccessCheck, { url: room.url }) }));
+  const shown = () => host.querySelector(".chat-access-check") as HTMLElement;
+  repair.mockRejectedValueOnce(
+    Object.assign(new ChatModelError("list-changed"), { people: [BOB] }),
+  );
+  await click(named(shown(), "Check access"));
+  await vi.waitFor(() => expect(shown().textContent).toContain("but you didn't add them"));
+  remove.mockResolvedValueOnce({ room, removed: [BOB] } as never);
+  repair.mockRejectedValueOnce(new TypeError("offline"));
+  await click(named(shown(), "Take off the list"));
+  await vi.waitFor(() => expect(named(shown(), "Check access")).toBeDefined());
+  expect(shown().textContent).not.toContain("didn't add them");
+  expect(mark(room.url)).toBe("unchecked");
+  repair.mockResolvedValueOnce(room);
+  await click(named(shown(), "Check access"));
+  await vi.waitFor(() => expect(shown()).toBeNull());
+  expect(mark(room.url)).toBeUndefined();
+});
+
 it("shows the check in the room itself, and not beside the form that adds people", async () => {
   const room = await client.createRoom({ name: "Team", members: [] });
   const other = await client.createRoom({ name: "Garden", members: [] });

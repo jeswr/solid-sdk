@@ -352,9 +352,21 @@ function remoteMessages(room: string, messages: readonly ChatMessage[]): ChatMes
         ...(at === undefined ? {} : { published: at }),
       };
     })
-    .sort(
-      (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
-    );
+    .sort(byTime);
+}
+const byTime = (a: ChatMessage, b: ChatMessage) =>
+  (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id);
+/** A member's clock may be wrong too: a message still to come would hide all after it as read. */
+function notAhead(messages: readonly ChatMessage[], now = Date.now()): ChatMessage[] {
+  const ahead = ({ published }: ChatMessage) => !!published && Date.parse(published) > now;
+  if (!messages.some(ahead)) return [...messages];
+  return messages
+    .map((message) =>
+      ahead(message)
+        ? { ...message, published: withinDay(message.id, message.published, now) as string }
+        : message,
+    )
+    .sort(byTime);
 }
 /** When a room was created, or undefined when its claim is not a usable day before `now`. */
 function roomStart(claim: string | undefined, now: Date): Date | undefined {
@@ -783,7 +795,7 @@ export class ChatClient {
       reader: this.webId,
       map: background ? at.map : at.urgent,
     });
-    const messages = at.remote ? remoteMessages(url, page.messages) : page.messages;
+    const messages = at.remote ? remoteMessages(url, page.messages) : notAhead(page.messages);
     const reactions = new Map<string, Reaction[]>();
     const known = new Set(messages.map((message) => message.id));
     const marks = background ? this.marks.list : this.marks.room;
@@ -1648,7 +1660,8 @@ export class ChatClient {
   private async newest(url: string): Promise<Message | undefined> {
     const at = this.at(url, { requests: 1 + 4 * MAX_LATEST_FOLDERS });
     const found = await loadLatestMessage(at.fetch, url, { reader: this.webId, map: at.map });
-    const message = found && at.remote ? remoteMessages(url, [found])[0] : found;
+    const message =
+      found && at.remote ? remoteMessages(url, [found])[0] : found && notAhead([found])[0];
     if (!message) return undefined;
     this.hear(url, [message]);
     return displayMessage(message);

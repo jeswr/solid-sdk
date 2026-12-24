@@ -418,7 +418,12 @@ export function MessageArticle({
         </span>
       )}
       {dialog === "forward" && (
-        <ForwardDialog message={message} room={url} onClose={() => setDialog(undefined)} />
+        <ForwardDialog
+          message={message}
+          room={url}
+          back={back}
+          onClose={() => setDialog(undefined)}
+        />
       )}
       {dialog === "info" && (
         <MessageInfoDialog
