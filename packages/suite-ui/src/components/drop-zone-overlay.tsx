@@ -95,10 +95,14 @@ export function DropZoneOverlay({
     window.addEventListener("keydown", onEscape);
     window.addEventListener("dragend", clear);
     window.addEventListener("blur", clear);
+    // No pointer moves are sent during a drag, so one means that it ended unseen: React repeats a
+    // "dragenter" from before hydration once it is ready, which can be after the drop.
+    window.addEventListener("pointermove", clear);
     return () => {
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("dragend", clear);
       window.removeEventListener("blur", clear);
+      window.removeEventListener("pointermove", clear);
     };
   }, [dragging, reading]);
   async function accept(read: (signal: AbortSignal) => Promise<DroppedFiles> | DroppedFiles) {
@@ -126,9 +130,10 @@ export function DropZoneOverlay({
     }
   }
   return (
-    <section
+    // No landmark: it holds everything the app shows, and the overlay says where a drop goes.
+    // biome-ignore lint/a11y/noStaticElementInteractions: files are dropped by pointer; the buttons inside do the same by keyboard
+    <div
       className="su-drop-zone"
-      aria-label={`Upload to ${folderName}`}
       aria-busy={reading}
       onDragEnter={(event) => {
         if (!disabled && event.dataTransfer.types.includes("Files")) {
@@ -258,6 +263,6 @@ export function DropZoneOverlay({
       <p className="su-sr-only" role="status">
         {dragging ? `Drop to upload to ${folderName}` : ""}
       </p>
-    </section>
+    </div>
   );
 }

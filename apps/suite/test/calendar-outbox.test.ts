@@ -2,6 +2,8 @@
 import { expect, it, vi } from "vitest";
 import {
   createEventOutbox,
+  isNetworkUnavailable,
+  networkUnavailable,
   type OutboxStorage,
   outboxKey,
 } from "../src/apps/calendar/state/outbox";
@@ -451,4 +453,37 @@ it("takes back a deletion that waits, and not one that is on its way", async () 
   finish();
   await sending;
   expect(box.withdrawal(write.url)).toBeUndefined();
+});
+it("knows nothing of an event's versions once it is deleted, so one put back can be changed", async () => {
+  // This pod names a version by what the event says: put back, it has its old version again.
+  const answers = ['"moved"', null, '"again"'];
+  const seen: EventWrite[] = [];
+  const box = createEventOutbox(
+    web,
+    store(),
+    async (sent) => {
+      seen.push({ ...sent });
+      return answers.shift();
+    },
+    () => {},
+    () => {},
+  );
+  const { data } = write;
+  await box.save({ kind: "update", url: write.url, etag: '"was"', data });
+  await box.save({ kind: "delete", url: write.url, etag: '"moved"' });
+  for (const etag of ['"was"', '"moved"'])
+    expect(await box.resolve(write.url, etag, false)).toBe(etag);
+  await box.save({
+    kind: "update",
+    url: write.url,
+    etag: await box.resolve(write.url, '"moved"', false),
+    data,
+  });
+  expect(seen.at(-1)).toMatchObject({ kind: "update", etag: '"moved"' });
+});
+it("knows a lost connection by the failure itself or by what it was caused by", () => {
+  expect(isNetworkUnavailable(networkUnavailable())).toBe(true);
+  expect(isNetworkUnavailable(new Error("Read", { cause: networkUnavailable() }))).toBe(true);
+  for (const other of [new TypeError("x"), new Error("Read", { cause: "x" }), undefined])
+    expect(isNetworkUnavailable(other)).toBe(false);
 });

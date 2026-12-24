@@ -112,11 +112,51 @@ describe("opening another person's calendar", () => {
     const silent = await loadSharedCalendar(session, team.url);
     expect(silent.calendar.shared.canEdit).toBe(false);
     expect(silent.mayAsk).toBe(true);
-    // Having agreed, the person may try: saving is what then finds out.
+    expect(pods.sent.every(({ method }) => method === "GET" || method === "HEAD")).toBe(true);
+    // Having agreed, and still told nothing, the person is not promised that they can change it.
     noteConsent(session, team.url);
     const asked = await loadSharedCalendar(session, team.url);
-    expect(asked.calendar.shared.canEdit).toBe(true);
+    expect(asked.calendar.shared.canEdit).toBe(false);
     expect(asked.mayAsk).toBe(false);
+  });
+  it.each([
+    ["says nothing about access", undefined, 409, true],
+    ["says nothing about access", undefined, 403, false],
+    ["says nothing about access", undefined, 405, false],
+    ["says only what everyone may do", 'user="read",public="read"', 409, true],
+    ["says only what everyone may do", 'user="read",public="read"', 403, false],
+  ])("asks the calendar itself where the folder %s (%#)", async (_, wacAllow, patch, canEdit) => {
+    const pods = await twoPeople();
+    const team = await pods.calendar("acp", "Team", { plan }, "viewer");
+    const session = pods.session();
+    const inner = session.fetch;
+    const asked: string[] = [];
+    const quiet: typeof fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (init?.method === "PATCH") {
+        asked.push(url);
+        return new Response(null, { status: patch });
+      }
+      const response = await inner(input, init);
+      const headers = new Headers(response.headers);
+      headers.delete("wac-allow");
+      if (wacAllow) headers.set("wac-allow", wacAllow);
+      headers.set("accept-patch", "text/n3");
+      return Object.defineProperty(
+        new Response(init?.method === "HEAD" ? null : response.body, {
+          status: response.status,
+          headers,
+        }),
+        "url",
+        { value: url },
+      );
+    };
+    await agree(session, team.url);
+    const { calendar, mayAsk } = await loadSharedCalendar(session, team.url, { transport: quiet });
+    expect(calendar.shared.canEdit).toBe(canEdit);
+    expect(isReadOnly(calendar)).toBe(!canEdit);
+    expect(mayAsk).toBe(false);
+    expect(asked).toEqual([team.url]);
   });
   it("refuses an address on the reader's own network, and a file that is no calendar", async () => {
     const pods = await twoPeople();

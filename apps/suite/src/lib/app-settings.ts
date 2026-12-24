@@ -50,17 +50,18 @@ const keysOf = (...settings: AppSettings[]) => new Set(settings.flatMap((s) => O
 export const sameSettings = (a: AppSettings, b: AppSettings) =>
   [...keysOf(a, b)].every((key) => same(a[key], b[key]));
 
-/** A plain object of settings; anything else holds none. */
-export function parseSettings(text: string | null): AppSettings {
-  if (!text) return {};
+function settingsIn(text: string): AppSettings | undefined {
   try {
     const value: unknown = JSON.parse(text);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
     return Object.fromEntries(Object.entries(value).slice(0, MAX_ENTRIES));
   } catch {
-    return {};
+    return undefined;
   }
 }
+/** A plain object of settings; anything else holds none. */
+export const parseSettings = (text: string | null): AppSettings =>
+  (text ? settingsIn(text) : undefined) ?? {};
 
 /**
  * `theirs` with the changes made between `base` and `mine`. Without a base the two have never met:
@@ -89,7 +90,11 @@ async function readDocument(send: typeof globalThis.fetch, url: string) {
   if (!response.ok) throw new Error(`Settings could not be read (${response.status})`);
   const text = await response.text();
   if (text.length > MAX_BYTES) throw new Error("The settings document is too large");
-  return { settings: parseSettings(text), etag: response.headers.get("etag") };
+  const settings = text.trim() ? settingsIn(text) : undefined;
+  // Not taken for "nothing is set", which would clear every device, nor written over: it may be
+  // from a newer version of the app, or an answer that didn't come from the pod at all.
+  if (!settings && text.trim()) throw new Error("The settings document could not be understood");
+  return { settings, etag: response.headers.get("etag") };
 }
 
 /** Proves that only the owner can read `url`, making the folder first when there is none. */
@@ -172,7 +177,10 @@ export async function syncAppSettings(
     const before = device.read();
     const stored = await readDocument(send, url);
     const theirs = stored?.settings ?? {};
-    const merged = mergeSettings(base === null ? undefined : parseSettings(base), before, theirs);
+    // A document that is gone or empty says nothing about what was chosen: as if never met, it
+    // gets this device's settings.
+    const met = base !== null && stored?.settings ? parseSettings(base) : undefined;
+    const merged = mergeSettings(met, before, theirs);
     if (!sameSettings(merged, theirs)) {
       await requirePrivate(owner, send, stored ? url : settingsFolder(owner.storageUrl));
       if (!(await writeDocument(send, url, merged, stored))) continue;

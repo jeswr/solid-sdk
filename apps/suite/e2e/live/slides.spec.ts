@@ -4,7 +4,8 @@
 import { type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { LIVE_BROWSER } from "./origins";
+import { expect, onWrite, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAFCAIAAADzBuo/AAAAFklEQVR4nGNk+M+ABzDhkxxWuqzhPwAyBgIJ8o0QmgAAAABJRU5ErkJggg==",
@@ -97,7 +98,12 @@ test("a presentation shared to view opens and presents for that person", async (
   await expect(presenting.getByRole("heading", { name: "Open day" })).toBeVisible();
   await theirs.keyboard.press("ArrowRight");
   await expect(presenting.getByRole("img", { name: "The plot" })).toBeVisible();
-  await theirs.keyboard.press("Escape");
+  // In full screen Safari itself takes Escape, which a test can't press for it.
+  if (LIVE_BROWSER === "webkit") {
+    await theirs.mouse.move(300, 300);
+    await presenting.getByRole("button", { name: "End presentation (Esc)", exact: true }).click();
+  } else await theirs.keyboard.press("Escape");
+  await expect(presenting).toBeHidden();
   // It can be found again without the link.
   await theirs.getByRole("button", { name: "All presentations", exact: true }).click();
   await theirs.getByRole("tab", { name: "Shared with you", exact: true }).click();
@@ -161,14 +167,8 @@ test("a private file in a slides folder that isn't a presentation still opens in
   await shareWithBob(page, dialog, "Viewer");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   // Something else is written there with Alice's next save.
-  await page.route(deck, (route) =>
-    route.request().method() === "PUT"
-      ? route.continue({
-          postData:
-            '<#it> a <https://schema.org/ItemList>; <https://schema.org/name> "Seeds to buy".',
-        })
-      : route.continue(),
-  );
+  const body = '<#it> a <https://schema.org/ItemList>; <https://schema.org/name> "Seeds to buy".';
+  await onWrite(page, ({ method, url }) => (method === "PUT" && url === deck ? { body } : "send"));
   const written = page.waitForResponse(
     (response) => response.url() === deck && response.request().method() === "PUT" && response.ok(),
   );

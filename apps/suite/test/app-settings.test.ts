@@ -149,6 +149,32 @@ describe("keeping an app's settings in the pod", () => {
     await laptop.sync();
     expect(laptop.settings).toEqual({ weekStart: 0, "hidden:a": true });
   });
+  it("gives a document that is gone this device's settings again, and forgets none", async () => {
+    const laptop = device({ view: "month", "hidden:a": true });
+    await laptop.sync();
+    for (const empty of [false, true]) {
+      if (empty) await owner.fetch(DOCUMENT, { method: "PUT", body: " " });
+      else await owner.fetch(DOCUMENT, { method: "DELETE" });
+      await laptop.sync();
+      expect(laptop.settings).toEqual({ view: "month", "hidden:a": true });
+      expect(await stored()).toEqual({ view: "month", "hidden:a": true });
+    }
+  });
+  it.each([
+    "{",
+    "[1]",
+    "null",
+    "<html>Sign in</html>",
+  ])("leaves the device and the document alone when it says %s", async (body) => {
+    const laptop = device({ view: "month" });
+    await laptop.sync();
+    await owner.fetch(DOCUMENT, { method: "PUT", body });
+    sent = [];
+    await expect(laptop.sync()).rejects.toThrow("could not be understood");
+    expect(laptop.settings).toEqual({ view: "month" });
+    expect(await (await owner.fetch(DOCUMENT)).text()).toBe(body);
+    expect(sent.filter((line) => line.startsWith("PUT"))).toEqual([]);
+  });
   it("writes nothing when nothing changed", async () => {
     const laptop = device({ view: "month" });
     await laptop.sync();

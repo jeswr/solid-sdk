@@ -22,6 +22,7 @@ import {
 } from "@jeswr/suite-ui";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { toastFailure } from "@/lib/load-failure";
 import { routeAfterSwitch } from "../lib/account-route";
 import { mayLeave } from "../lib/leave-warning";
 import { reportProblemUrl } from "../lib/report-problem";
@@ -55,9 +56,9 @@ export function AccountMenu() {
     try {
       // The open item may not exist in a fresh demo, so start from the app's first page.
       await resetDemo(appForPath(pathname)?.basePath ?? "/home");
-    } catch {
+    } catch (error) {
       setReset(undefined);
-      toast.error("Couldn't reset the demo. Please try again.");
+      toastFailure(error, "Couldn't reset the demo. Please try again.");
     }
   };
   const askToSignOut = (all: boolean) => {

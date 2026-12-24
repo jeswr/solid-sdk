@@ -81,6 +81,24 @@ describe("Money provision (sst-xthy)", () => {
     expect(writes).toEqual([`${root}money/`]);
   });
 
+  it("refuses when one folder is not owner-only, once the ones made beside it have settled", async () => {
+    const { fetch, writes } = pod();
+    const checked: string[] = [];
+    mocks.ensure.mockImplementation(async (_session, url: string) => {
+      if (url.endsWith("/statements/")) await new Promise((resolve) => setTimeout(resolve, 20));
+      checked.push(url);
+      return url.endsWith("/accounts/") ? { private: false, reasons: [] } : { private: true };
+    });
+    await expect(
+      provisionMoney({ fetch, storageUrl: root, webId, mode: "solid" }),
+    ).rejects.toMatchObject({ name: "PrivateContainerError" });
+    // Nothing is still being sealed after the refusal, and the parent came first.
+    expect(checked[0]).toBe(`${root}money/`);
+    expect(checked.at(-1)).toBe(`${root}money/statements/`);
+    expect(writes[0]).toBe(`${root}money/`);
+    expect(writes).toHaveLength(4);
+  });
+
   it("treats an unreadable policy or an unavailable storage client as a refusal", async () => {
     const { fetch } = pod();
     mocks.ensure.mockRejectedValue(new Error("policy unreadable"));

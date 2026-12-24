@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { PALETTE } from "../state/view";
+import { COLOUR_NAMES, PALETTE } from "../state/view";
 
 /** The colours a calendar can have, as one choice. */
 export function ColourField({
@@ -15,11 +15,11 @@ export function ColourField({
       <legend>Colour</legend>
       <div className="cal-colour-options">
         {PALETTE.map((colour, index) => (
-          <label key={colour} title={`Colour ${index + 1}`}>
+          <label key={colour} title={COLOUR_NAMES[index]}>
             <input
               type="radio"
               name="calendar-colour"
-              aria-label={`Colour ${index + 1}`}
+              aria-label={COLOUR_NAMES[index]}
               checked={colour === value}
               onChange={() => onChange(colour)}
             />

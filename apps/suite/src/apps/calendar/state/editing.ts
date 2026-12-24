@@ -13,8 +13,9 @@ import {
   type StoredItem,
   wallClock,
 } from "../lib/model";
-import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
+import { EventQuickAddError, namesClock, parseEventQuickAdd } from "../lib/quickadd";
 import { isEntryDocument } from "./add-to-calendar";
+import type { WrittenChange } from "./outbox";
 import type { CalendarAccount, EventWrite } from "./repository";
 import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
 
@@ -70,6 +71,7 @@ export function newEventHref(
     return: returnTo,
   })}`;
 }
+/** The event the words make, or an event called that at the time chosen (`timeUnread`). */
 export function quickDraft(
   title: string,
   slot: CalendarEvent,
@@ -107,6 +109,9 @@ export function quickDraft(
     throw error;
   }
 }
+/** The words name a time of day that `quickDraft` could not use, so it isn't when the event is. */
+export const timeUnread = (title: string, draft: Pick<CalendarEvent, "name">): boolean =>
+  draft.name === title.trim() && namesClock(title);
 export type SeriesMode = "this" | "following" | "all";
 export interface SeriesPlan {
   original: CalendarEvent | null;
@@ -235,8 +240,12 @@ export interface SeriesMutations {
     data: CalendarEvent,
     etag: string,
     requireConfirmation?: boolean,
+    /** Replaces the version named and no other, whatever this tab has saved since. */
+    exact?: boolean,
   ): Promise<void>;
-  delete(url: string, etag: string, requireConfirmation?: boolean): Promise<void>;
+  delete(url: string, etag: string, requireConfirmation?: boolean, exact?: boolean): Promise<void>;
+  /** The change that saved exactly this data at this address from here. */
+  written?(url: string, data: CalendarEvent): WrittenChange | undefined;
   /** What takes back a deletion that has not been sent; undefined when none is waiting. */
   withdrawal?(url: string): (() => boolean) | undefined;
   /** Display a write without sending it; returns the function that removes the preview. */
@@ -356,14 +365,17 @@ export async function applySeriesPlan({
   }
   replacement.current = undefined;
 }
-/** The latest local intent for an event: its item, null once deleted, undefined if none. */
+/**
+ * The latest local intent for an event: its item, null while its deletion is under way, undefined
+ * if there is none. Once deleted, only the pod knows: it may have been put back since.
+ */
 export function localEventItem(
   url: string,
   writes: readonly EventWrite[],
 ): StoredItem<CalendarEvent> | null | undefined {
   const local = [...writes].reverse().find((w) => w.url === url);
   if (!local) return undefined;
-  if (local.kind === "delete") return null;
+  if (local.kind === "delete") return local.confirmation ? undefined : null;
   return {
     url,
     etag: local.confirmation?.etag ?? (local.kind === "update" ? local.etag : null),

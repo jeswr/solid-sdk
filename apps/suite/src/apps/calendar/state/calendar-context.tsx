@@ -21,8 +21,8 @@ import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
-import { calendarHolding, eventDocument } from "./editing";
-import { FIRST_CALENDAR } from "./first-calendar";
+import { calendarHolding, eventDocument, type SeriesMutations } from "./editing";
+import { FIRST_CALENDAR, isGone, NOT_LOADED } from "./first-calendar";
 import { discoverImports } from "./imported";
 import { intentsKey } from "./intents";
 import { CalendarNotEmptyError, deleteCalendar, updateCalendar } from "./manage";
@@ -32,7 +32,7 @@ import {
   deviceOffline,
   unreachable,
 } from "./offline-cache";
-import { createEventOutbox } from "./outbox";
+import { createEventOutbox, isNetworkUnavailable, networkUnavailable } from "./outbox";
 import {
   isSettingsDocument,
   type SettingsPlace,
@@ -50,10 +50,12 @@ import {
   eventMutations,
   loadRange,
 } from "./repository";
+import { findReturnPlace, placeOf, type ReturnPlace } from "./return-focus";
 import { selectionHref } from "./selection";
 import { SharedSaveError } from "./shared";
 import { useSharedCalendars } from "./shared-calendars";
 import { type CalendarAudience, calendarAudience } from "./sharing";
+import { versionOf } from "./undo-change";
 import {
   browserWeekStart,
   type CalendarInfo,
@@ -81,6 +83,8 @@ async function loadCalendars(account: CalendarAccount) {
     calendars,
     imported: imports.imported,
     added,
+    /** One of the person's own calendars is there but couldn't be read. */
+    unread: warnings.some(({ error }) => !isGone(error)),
     warnings: [...warnings, ...imports.warnings],
   };
 }
@@ -124,9 +128,10 @@ interface CalendarContextValue {
   cache: Map<string, Promise<RangeResult>>;
   writes: EventWrite[];
   syncStatus: string;
-  mutate: (write: EventWrite, requireConfirmation?: boolean) => Promise<void>;
+  mutate: (write: EventWrite, requireConfirmation?: boolean, exact?: boolean) => Promise<void>;
   compound: ReturnType<typeof createEventOutbox>["compound"];
   withdrawal: ReturnType<typeof createEventOutbox>["withdrawal"];
+  written: NonNullable<SeriesMutations["written"]>;
   /** Show a write's result without sending it; the returned function removes the preview. */
   preview: (write: EventWrite) => () => void;
   resolveEventEtag: (
@@ -145,6 +150,8 @@ interface CalendarContextValue {
   settingsPlace: SettingsPlace | undefined;
   selected: Occurrence | undefined;
   focusRequest: { current: { view: CalendarView; date: string; slot: number } | undefined };
+  /** Where the calendar takes focus once the editor has closed. */
+  returnPlace: { current: ReturnPlace | undefined };
   openEvent: (event: Occurrence, trigger: HTMLElement, day?: HTMLElement) => void;
   /** Follow the address: open or close an event without changing the address or the focus. */
   showEvent: (event: Occurrence | undefined) => void;
@@ -243,6 +250,7 @@ function SessionCalendarProvider({
   }, []);
   const trigger = useRef<HTMLElement>(null);
   const returnDay = useRef<HTMLElement | null>(null);
+  const returnPlace = useRef<ReturnPlace | undefined>(undefined);
   const focusRequest = useRef<{ view: CalendarView; date: string; slot: number } | undefined>(
     undefined,
   );
@@ -334,7 +342,7 @@ function SessionCalendarProvider({
               if (!navigator.onLine) throw new TypeError("Offline");
               return await session.fetch(input, init);
             } catch (error) {
-              if (error instanceof TypeError) throw new TypeError("Calendar network unavailable");
+              if (error instanceof TypeError) throw networkUnavailable();
               throw error;
             }
           },
@@ -342,8 +350,7 @@ function SessionCalendarProvider({
         setWrites,
         reload,
         (error, conflict) => {
-          if (error instanceof TypeError && error.message === "Calendar network unavailable")
-            return;
+          if (isNetworkUnavailable(error)) return;
           toast.error(
             conflict
               ? "This event changed elsewhere. The latest version has been loaded."
@@ -363,7 +370,13 @@ function SessionCalendarProvider({
           getItem: (key) => localStorage.getItem(key),
           setItem: (key, value) => localStorage.setItem(key, value),
         },
-        mutate,
+        async (write, followed) => {
+          const etag = await mutate(write);
+          if (etag || !followed || write.kind === "delete") return etag;
+          // The pod didn't name the version it saved: the next change would be refused without it.
+          const { loadEvent } = calendarIO(session.fetch, session.storageUrl);
+          return versionOf(loadEvent, write.url, write.data).catch(() => null);
+        },
         (entries, offline) => {
           setQueuedWrites(entries);
           reportSaving(entries.length, offline);
@@ -426,8 +439,8 @@ function SessionCalendarProvider({
     const box = (url: string) => (isShared(url) ? sharedOutbox : outbox);
     const compound = outbox.compound as NonNullable<typeof outbox.compound>;
     return {
-      mutate: (write: EventWrite, requireConfirmation?: boolean) =>
-        box(write.url).save(write, requireConfirmation),
+      mutate: (write: EventWrite, requireConfirmation?: boolean, exact?: boolean) =>
+        box(write.url).save(write, requireConfirmation, exact),
       resolve: async (url: string, etag: string | null, requireConfirmation = true) => {
         try {
           return await box(url).resolve(url, etag, requireConfirmation);
@@ -444,6 +457,7 @@ function SessionCalendarProvider({
         }
       },
       withdrawal: (url: string) => box(url).withdrawal(url),
+      written: (url: string, data: CalendarEvent) => box(url).written(data),
       // The journal recovers a change after a crash, within the person's own storage only.
       compound: async (...args: Parameters<typeof compound>) =>
         isShared(args[0].url) || isShared(args[1].url) ? false : compound(...args),
@@ -526,6 +540,8 @@ function SessionCalendarProvider({
         throw new Error("Your calendars are still loading. Try again.");
       const [own] = current.calendars;
       if (own) return own;
+      // It may be the very calendar that couldn't be read: a second one would hide the first.
+      if (current.unread) throw new Error(`${NOT_LOADED} Try again before saving.`);
       if (!navigator.onLine) throw new Error("You're offline. Reconnect to save your first event.");
       let url: string;
       try {
@@ -614,13 +630,17 @@ function SessionCalendarProvider({
     writeSelection(undefined);
   }, [selected, prefs.hidden, select]);
   const closeEvent = useCallback(() => {
+    const closed = selectedRef.current;
     select(undefined);
     writeSelection(undefined);
+    // Closed already, as when its deletion took it away first: focus isn't pulled back again.
+    if (!closed) return;
     requestAnimationFrame(() => {
       const day = returnDay.current;
       const fallback = day?.isConnected
         ? (day.querySelector<HTMLElement>(".cal-more") ?? day)
-        : document.getElementById("main-content");
+        : (findReturnPlace(document, placeOf(closed.data)) ??
+          document.getElementById("main-content"));
       const target = trigger.current?.isConnected ? trigger.current : fallback;
       trigger.current = target;
       target?.focus();
@@ -664,6 +684,7 @@ function SessionCalendarProvider({
         mutate: writer.mutate,
         compound: writer.compound,
         withdrawal: writer.withdrawal,
+        written: writer.written,
         preview,
         resolveEventEtag: writer.resolve,
         create,
@@ -673,6 +694,7 @@ function SessionCalendarProvider({
         settingsPlace,
         selected,
         focusRequest,
+        returnPlace,
         openEvent,
         showEvent: select,
         closeEvent,
@@ -887,10 +909,14 @@ export function useEventsInRange(
       live = false;
     };
   }, [session, key, revision, calendars.status, cache, zone]);
+  // After a reload another window of the same calendars may be the one to load. What is on screen
+  // stays until it has: a moment of "loading" would take the grid away, and the focus in it.
+  const held = loadWindow(snapshot.key ? [snapshot.key] : [], session.webId, identities, from, to);
+  const holds = snapshot.key === rangeKey(session.webId, identities, held.from, held.to);
   // biome-ignore lint/correctness/useExhaustiveDependencies: key includes visible calendar metadata
   const state: EventsState = useMemo(() => {
     if (calendars.status === "error") return calendars;
-    if (calendars.status !== "ready" || snapshot.key !== key) return { status: "loading" };
+    if (calendars.status !== "ready" || !holds) return { status: "loading" };
     const state = snapshot.state;
     if (state.status !== "ready") return state;
     const shown = [
@@ -925,7 +951,7 @@ export function useEventsInRange(
     }
     events = [...events].sort((a, b) => +new Date(a.data.start) - +new Date(b.data.start));
     return { ...state, events, warnings: [...calendars.warnings, ...state.warnings] };
-  }, [snapshot, key, writes, calendars, beside, from, to, zone]);
+  }, [snapshot, key, holds, writes, calendars, beside, from, to, zone]);
   useEffect(() => {
     if (reconcileSelection && state.status === "ready")
       reconcile(state.events, from, to, [
@@ -936,21 +962,27 @@ export function useEventsInRange(
   return { ...state, reload };
 }
 export function useEventMutations() {
-  const { mutate, compound, withdrawal, preview, resolveEventEtag } = useCalendarState();
+  const { mutate, compound, withdrawal, written, preview, resolveEventEtag } = useCalendarState();
   return useMemo(
     () => ({
       resolve: resolveEventEtag,
       compound,
       withdrawal,
+      written,
       preview,
       create: (url: string, data: CalendarEvent, requireConfirmation?: boolean) =>
         mutate({ kind: "create", url, data }, requireConfirmation),
-      update: (url: string, data: CalendarEvent, etag: string, requireConfirmation?: boolean) =>
-        mutate({ kind: "update", url, data, etag }, requireConfirmation),
-      delete: (url: string, etag: string, requireConfirmation?: boolean) =>
-        mutate({ kind: "delete", url, etag }, requireConfirmation),
+      update: (
+        url: string,
+        data: CalendarEvent,
+        etag: string,
+        requireConfirmation?: boolean,
+        exact?: boolean,
+      ) => mutate({ kind: "update", url, data, etag }, requireConfirmation, exact),
+      delete: (url: string, etag: string, requireConfirmation?: boolean, exact?: boolean) =>
+        mutate({ kind: "delete", url, etag }, requireConfirmation, exact),
     }),
-    [mutate, compound, withdrawal, preview, resolveEventEtag],
+    [mutate, compound, withdrawal, written, preview, resolveEventEtag],
   );
 }
 export type { CalendarInfo, CalendarView };

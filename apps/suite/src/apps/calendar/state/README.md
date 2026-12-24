@@ -60,7 +60,9 @@ editor says who else sees it.
 ## Calendars that other people keep
 
 `/calendar/shared?calendar=<ref>` opens one. Nothing there tells the other pod who is reading
-until the person agrees, for that calendar's document and folder.
+until the person agrees, for that calendar's document and folder. Whether they may change it is what
+the folder's `WAC-Allow` says. Where that says nothing about them (as on servers with ACP), the calendar
+document is asked with `withWriteAccess`, once they agreed; still not known, it is shown as view only.
 
 "Add to my calendars" writes a registration into the person's private Type Index (`added.ts`).
 Calendar reads that index anyway when it opens, only its owner can read it, and it follows them to
@@ -82,9 +84,12 @@ the same document with the same rules, the rules before the contents. When the r
 or the calendar is someone else's, there is no Undo and the message says so. A deletion that is
 still waiting in the outbox is taken out of it instead.
 
-Moving or resizing an event also offers Undo (`undo-change.ts`). It writes the event as it was over
-the version the move wrote, so a later change by anybody else is left alone. A repeat that became
-an event of its own is deleted once the series is whole again.
+Moving or resizing an event, and deleting one date of a series, also offer Undo (`undo-change.ts`).
+It writes the event as it was over exactly the version that change wrote. A later change, by anybody
+or from this same tab, makes it refuse. A pod that names no version when it saves is asked for it
+right after the change, and what is there must be what the change wrote. A change still waiting in
+the outbox is taken out of it. A repeat that became an event of its own is deleted once the series
+is whole again, unless it was changed meanwhile: then both stay as they are.
 
 ## Settings
 
@@ -97,4 +102,5 @@ view last looked at, the calendar last used and reminders stay on the device.
 ## The first calendar
 
 An account with no calendar is offered "My calendar" (`first-calendar.ts`) as the one to save in.
-`createFirst` makes it when the first event is saved or a file is imported, not before.
+`createFirst` makes it when the first event is saved or a file is imported, not before. It makes none
+while one of the person's calendars is there but can't be read: the form says so, with Retry.

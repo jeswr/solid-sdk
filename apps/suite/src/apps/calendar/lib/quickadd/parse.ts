@@ -106,8 +106,14 @@ export function parseEventQuickAdd(input: string, context: EventQuickAddContext)
   let durationMinutes = duration?.minutes;
   if (start !== undefined) {
     let endInstant: number | undefined;
-    if (endTime) endInstant = instant(date, endTime, context.tz, input);
-    else if (duration) endInstant = start + duration.minutes * 60_000;
+    if (endTime) {
+      const from = time as string;
+      // "10pm-6am" and "8pm to midnight" end the next day.
+      const overnight =
+        endTime < from && (endTime === "00:00:00" || (from >= "12:00:00" && endTime < "12:00:00"));
+      const endDate = overnight ? addDays(date, 1, input) : date;
+      endInstant = instant(endDate, endTime, context.tz, input);
+    } else if (duration) endInstant = start + duration.minutes * 60_000;
     if (endInstant !== undefined) {
       if (endInstant <= start) reject("conflicting-fields", input);
       try {

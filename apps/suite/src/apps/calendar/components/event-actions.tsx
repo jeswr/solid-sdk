@@ -7,7 +7,13 @@ import type { CalendarDate, CalendarEvent, StoredItem } from "../lib/model";
 import { CalendarHttpError } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import { deletedText, deleteEvent, noUndo } from "../state/deletion";
-import { calendarHolding, newEventHref, occurrenceSource, type SeriesMode } from "../state/editing";
+import {
+  accountHolding,
+  calendarHolding,
+  newEventHref,
+  occurrenceSource,
+  type SeriesMode,
+} from "../state/editing";
 import { SharedSaveError } from "../state/shared";
 import { localZone } from "../state/time-zone";
 import type { Occurrence } from "../state/view";
@@ -20,7 +26,15 @@ export function useDeleteEvent() {
   return useCallback(
     async (source: StoredItem<CalendarEvent>, at: CalendarDate, mode: SeriesMode) => {
       const shared = Boolean(calendarHolding(known, source.url)?.shared);
-      const undo = await deleteEvent(session, mutations, source, at, mode, localZone(), { shared });
+      const undo = await deleteEvent(
+        accountHolding(session, known, source.url),
+        mutations,
+        source,
+        at,
+        mode,
+        localZone(),
+        { shared },
+      );
       if (!undo) {
         // In someone else's calendar the person was told before they agreed to it.
         toast(deletedText(source.data, mode), shared ? {} : { description: noUndo });

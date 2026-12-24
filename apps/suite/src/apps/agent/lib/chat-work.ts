@@ -32,6 +32,8 @@ export interface ChatWork {
   queue(job: () => Promise<void>): Promise<void>;
   /** The conversation in the pod, once a first message has made one. */
   slug: string | undefined;
+  /** The conversation was deleted: nothing more is saved in it. */
+  dropped: boolean;
   /** The link that started it, which fills the box once. */
   link: string | undefined;
 }
@@ -57,6 +59,7 @@ export function createChatWork(slug?: string): ChatWork {
       return tail;
     },
     slug,
+    dropped: false,
     link: undefined,
   };
 }
@@ -84,6 +87,34 @@ export function openChatWork(session: object, work: ChatWork, slug: string) {
   known.set(slug, work);
 }
 
+/** The conversation was deleted, and what was being written in it goes too. */
+export const dropChatWork = (session: object, slug: string) => {
+  chatWork(session, slug).dropped = true;
+  works(session).delete(slug);
+};
+
+/** What is searched for in the list of conversations, kept while a result is being read. */
+const searches = new WeakMap<object, string>();
+export const searchedFor = (session: object) => searches.get(session) ?? "";
+export const keepSearch = (session: object, words: string) => {
+  searches.set(session, words);
+};
+
+/** The list opens again without the conversation that had the focus: "New" takes it, once. */
+const refocus = new WeakSet<object>();
+export const focusNew = (session: object) => void refocus.add(session);
+export const takeFocusNew = (session: object) => refocus.delete(session);
+
+/** The box with an earlier message in it. What it was about comes along, unless other words wait. */
+export function takenBack(
+  { text, about }: ChatState,
+  words: string,
+  request: ActionProposal | undefined,
+): Pick<ChatState, "text" | "about"> {
+  if (!withoutChange(text).trim()) return { text: words, about: request };
+  return { text: backInBox(words, text), about: about ?? request };
+}
+
 /** The time to save a message under: later than any other from here, so each can be told apart. */
 export function turnTime({ pending, saved }: ChatState, now = Date.now()): string {
   const latest = Math.max(
@@ -98,6 +129,8 @@ const CHANGE = /^Change:\s*/;
 /** Ask for a change in front of whatever has been typed already. */
 export const asChange = (text: string) => `Change: ${text.replace(CHANGE, "")}`;
 export const withoutChange = (text: string) => text.replace(CHANGE, "");
-/** Put a message that wasn't sent back in the box, above anything written since. */
-export const backInBox = (words: string, text: string) =>
-  text.trim() ? `${words}\n\n${text}` : words;
+/** Put a message back in the box, once, above anything written since. */
+export const backInBox = (words: string, text: string) => {
+  if (!text.trim()) return words;
+  return text === words || text.startsWith(`${words}\n\n`) ? text : `${words}\n\n${text}`;
+};

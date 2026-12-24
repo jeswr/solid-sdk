@@ -138,9 +138,11 @@ describe("page source", () => {
       () => shoppingList([{ from: "x", line: "(".repeat(300_000) }]),
     ],
   ])("reads a hostile page in a moment: %s", (_, work) => {
-    const start = performance.now();
+    // This thread's own time: the other test files share the machine.
+    const start = process.threadCpuUsage();
     work();
-    expect(performance.now() - start).toBeLessThan(2000);
+    const { user, system } = process.threadCpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(2000);
   });
   it("falls back to the words on a page without structured data", () => {
     expect(
