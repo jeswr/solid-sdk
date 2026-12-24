@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { DataFactory as RdfDataFactory, Term } from "@rdfjs/types";
+import type { BlankNode, DataFactory as RdfDataFactory, Term } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { RdfFetchError } from "./errors.js";
 import { checkAbort } from "./operation.js";
@@ -9,6 +9,7 @@ import type { ParseRdfOptions } from "./types.js";
 export const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_QUADS = 1_000_000;
 export const DEFAULT_MAX_JSON_DEPTH = 128;
+export const DEFAULT_MAX_CONTEXT_TERMS = 2_000_000;
 
 export function parseLimit(name: string): RdfFetchError {
   return new RdfFetchError(`Parse budget exceeded: ${name}.`, { code: "PARSE_LIMIT" });
@@ -85,11 +86,15 @@ export function snapshotJson(document: unknown, maxDepth: number): unknown {
   return root.value;
 }
 
-/** Check expanded terms before a quad can enter any parser output buffer. */
+/**
+ * Check expanded terms before a quad can enter any parser output buffer.
+ * `ownBlankNodes` gives each label a fresh node, since a label only has meaning in its document.
+ */
 export function budgetFactory(
   options: ParseRdfOptions,
   signal: AbortSignal,
   check?: () => void,
+  ownBlankNodes = false,
 ): {
   factory: RdfDataFactory;
   start: () => void;
@@ -112,6 +117,7 @@ export function budgetFactory(
     if (allocatedCharacters > maxTotalTermLength) throw parseLimit("maxTotalTermLength");
   };
   let quads = 0;
+  const blankNodes = new Map<string, BlankNode>();
   const baseFactory = options.factory ?? DataFactory;
   let characters = 0;
   const term = (value: Term): void => {
@@ -151,7 +157,13 @@ export function budgetFactory(
     },
     blankNode(value) {
       if (value !== undefined) allocate(value);
-      return baseFactory.blankNode(value);
+      if (value === undefined || !ownBlankNodes) return baseFactory.blankNode(value);
+      let node = blankNodes.get(value);
+      if (node === undefined) {
+        node = baseFactory.blankNode();
+        blankNodes.set(value, node);
+      }
+      return node;
     },
     // jsonld-streaming-parser passes null for an absent language/datatype.
     literal(value, languageOrDatatype) {

@@ -123,6 +123,7 @@ larger trusted resources. Exceeding a budget rejects with `RdfFetchError`
 | `maxTermLength` | 1 MiB (1,048,576 characters) | Each expanded term value, including IRI, literal, graph and datatype values. |
 | `maxTotalTermLength` | 64 MiB (67,108,864 characters) | Aggregate constructed term characters and aggregate term values across quads (each bounded independently), including repeats, datatype IRIs and language tags. |
 | `maxContextRequests` | 32 | Context load attempts per parse after coalescing in-flight duplicates, including nested contexts. |
+| `maxContextTerms` | 2,000,000 | Terms copied while applying JSON-LD contexts. Each nested, listed or scoped context counts its own terms and the ones it inherits. |
 | `maxContextConcurrency` | 4 | Simultaneous context loads per parse; excess requests queue. |
 
 Character budgets count JavaScript UTF-16 code units, rather than UTF-8 bytes.
@@ -131,7 +132,13 @@ terms enter expansion buffers or quads enter the dataset. JSON depth is checked 
 raw text before each chunk reaches the JSON-LD parser, preserving string and escape
 state across chunks. The context helper checks raw text while reading, before
 `JSON.parse`; custom-loader results are copied into plain JSON data (own enumerable properties only) with the depth checked during the copy, and the parser receives only that copy.
-These limits do not provide a general CPU budget.
+Applying many JSON-LD contexts pauses regularly, so timers and an abort signal can run
+in between. Text that n3 rejects costs time in proportion to its length. These limits do
+not provide a general CPU budget.
+
+Blank node labels only have meaning within one document. Each parse gives them nodes of
+their own, in JSON-LD as in the N3 family, so datasets from separate documents can be
+combined. Do not rely on a parsed blank node keeping the label it had in the document.
 
 ### JSON-LD remote contexts
 
@@ -222,7 +229,8 @@ Fetch and parse failures throw `RdfFetchError`; cancellation throws the abort re
 fields so callers can branch without string-matching the message. Its optional
 `code` identifies `PARSE_LIMIT` or `REDIRECT` failures. Error messages, `.url` and
 nested causes redact URL userinfo, query and fragment; successful response
-metadata retains the actual final URL. Safe causes retain their identity:
+metadata retains the actual final URL. A message longer than 16 KiB, which may quote the
+body, is cut at the word before that length. Safe causes retain their identity:
 
 
 ```ts
