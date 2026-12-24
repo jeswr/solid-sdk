@@ -67,9 +67,12 @@ import { reminderChoices } from "../../lib/reminders/choices";
 import { useMemberNames, useMemberNamesRead } from "../../lib/views/use-member-names";
 import { offerNotificationPermission, reminderPromise } from "../../state/reminders";
 import {
+  addReturned,
   draftKey,
+  dropReturned,
   dropSentDraft,
   readDraft,
+  readReturned,
   useKeepDraft,
   useSentDraft,
   writeDraft,
@@ -113,6 +116,8 @@ interface DraftSave {
   typed: { title: string; description: string };
   controls: ComposeOverrides;
   draft: ComposeResult;
+  /** The form was closed during this save: its words are not a draft unless it fails. */
+  closed?: "sent" | "returned";
   save?: TaskSave | undefined;
 }
 const parseFailure = "Couldn't interpret this task. Edit the text and try again.";
@@ -162,11 +167,11 @@ export function Composer({
           : `${project.url} ${sectionId ?? ""} ${due?.allDay ?? ""}`.trim(),
     ),
   );
-  // Words from a save that failed after its form was closed wait here for the next form.
+  // Words from saves that failed after their form had moved on wait here for the next form.
   const unsavedKey = `${storageKey} unsaved`;
   const [restored] = useState(() => {
     const own = readDraft(storageKey);
-    return hasWords(own) ? own : readDraft(unsavedKey);
+    return hasWords(own) ? own : (readReturned(unsavedKey)[0] ?? {});
   });
   const [text, setText] = useState(restored.title ?? "");
   const [description, setDescription] = useState(restored.description ?? "");
@@ -203,8 +208,6 @@ export function Composer({
   const preparedSave = useRef<DraftSave | undefined>(undefined);
   /** The revision Enter was pressed on, while something it needs is still on its way. */
   const enteredAhead = useRef<number | undefined>(undefined);
-  /** Closed during a save: its words are not a draft unless that save fails. */
-  const closedDuringSave = useRef<"sent" | "returned" | undefined>(undefined);
   const requestCloseRef = useRef<() => void>(() => {});
   const id = useId();
   const [labelName, setLabelName] = useState("");
@@ -307,14 +310,22 @@ export function Composer({
   useEffect(() => setPeopleOf(projectValue), [projectValue]);
   const namesPending = naming && people.length > 0 && (peopleOf !== projectValue || !namesRead);
   const focus = () => requestAnimationFrame(() => input.current?.focus());
+  /** After a save: never away from where the next task is being written or its date chosen. */
+  const returnFocus = () =>
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.matches('[type="submit"]'))
+        input.current?.focus();
+    });
   const dictation = useDictation((transcript) => {
     editText([text.trimEnd(), transcript].filter(Boolean).join(" "));
     focus();
   });
   useEffect(() => {
-    if (!hasWords(readDraft(storageKey)) && hasWords(readDraft(unsavedKey))) {
-      writeDraft(storageKey, readDraft(unsavedKey));
-      writeDraft(unsavedKey, {});
+    const [returned] = readReturned(unsavedKey);
+    if (returned && !hasWords(readDraft(storageKey))) {
+      writeDraft(storageKey, returned);
+      dropReturned(unsavedKey, returned);
     }
   }, [storageKey, unsavedKey]);
   useEffect(() => {
@@ -334,7 +345,7 @@ export function Composer({
     }
     // What is on its way to the pod needs no question; if it fails, the words come back as a draft.
     if (busyRef.current && !batch && preparedSave.current?.revision === revision.current) {
-      closedDuringSave.current = "sent";
+      preparedSave.current.closed = "sent";
       writeDraft(storageKey, {});
       onClose();
     } else if (text.trim() || description.trim() || batch || heldPaste) setDiscard(true);
@@ -485,7 +496,7 @@ export function Composer({
   });
   useEffect(() => {
     // While the question about discarding is open, the lines wait for its answer.
-    if (!heldPaste || !namesRead || discard) return;
+    if (!heldPaste || !namesRead || discard || busy) return;
     setHeldPaste(undefined);
     takePaste(heldPaste.text);
   });
@@ -505,12 +516,11 @@ export function Composer({
    * starts with the words.
    */
   function returnWords(prepared: DraftSave) {
-    if (mounted.current && revision.current !== prepared.revision)
-      writeDraft(unsavedKey, prepared.kept);
     // After signing out nothing more is written for the account.
-    if (closedDuringSave.current !== "sent" || tasks.groupSession?.active?.() === false) return;
-    writeDraft(unsavedKey, prepared.kept);
-    closedDuringSave.current = "returned";
+    if (tasks.groupSession?.active?.() === false) return;
+    if (!prepared.closed && revision.current === prepared.revision) return;
+    addReturned(unsavedKey, prepared.kept);
+    if (prepared.closed) prepared.closed = "returned";
   }
   async function saveDraft(prepared: DraftSave) {
     if (busyRef.current) return;
@@ -529,18 +539,19 @@ export function Composer({
         reset();
         setAdded(prepared.draft.title);
       }
-      // Tried again from its message, after the form took the next task.
-      if (saved && mounted.current) dropSentDraft(unsavedKey, prepared.typed);
       if (!saved) returnWords(prepared);
-      else if (!mounted.current && closedDuringSave.current !== "sent")
-        for (const key of [storageKey, unsavedKey]) dropSentDraft(key, prepared.typed);
+      else if (prepared.closed !== "sent") {
+        // Tried again from its message, after the words were given back.
+        dropReturned(unsavedKey, prepared.typed);
+        if (!mounted.current) dropSentDraft(storageKey, prepared.typed);
+      }
     } catch (error) {
       returnWords(prepared);
       toast.error(error instanceof Error ? error.message : "Couldn't add task");
     } finally {
       busyRef.current = false;
       setBusy(false);
-      focus();
+      returnFocus();
     }
   }
   async function addPaste(pending: PasteBatch) {
@@ -576,7 +587,7 @@ export function Composer({
     } finally {
       busyRef.current = false;
       setBusy(false);
-      focus();
+      returnFocus();
     }
   }
   function plan(pasted: string) {

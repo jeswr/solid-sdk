@@ -24,7 +24,7 @@ export interface TypedDue extends ComposeDue {
 
 /** "6pm", "18:00" or "at 6": a time that says nothing about the day. */
 const TIME_ONLY =
-  /^\s*(?:(?:at\s+)?(?:\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?|\d{1,2}(?:\.\d{2})?\s*[ap]\.?m\.?|\d{1,2}\s*o['’]?clock|noon|midday|midnight)|at\s+\d{1,2}(?:\.\d{2})?)\s*$/i;
+  /^\s*(?:(?:(?:at|from)\s+)?(?:\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?|\d{1,2}(?:\.\d{2})?\s*[ap]\.?m\.?|\d{1,2}\s*o['’]?clock|noon|midday|midnight)|(?:at|from)\s+\d{1,2}(?:\.\d{2})?)\s*$/i;
 
 /**
  * "next Fri 9am" or "every other Monday": the same phrases as quick add. A time alone is on `day`,

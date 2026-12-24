@@ -42,10 +42,7 @@ const wac = (
     members ? ` acl:default <${target}>;` : ""
   } acl:mode ${modes}.\n`;
 const wacPublic = (target: string, extra = {}) =>
-  wac(target, bob, "acl:Read", extra).replace(
-    `acl:agent <${bob}>`,
-    "acl:agentClass foaf:Agent",
-  );
+  wac(target, bob, "acl:Read", extra).replace(`acl:agent <${bob}>`, "acl:agentClass foaf:Agent");
 const acp = (resource: string, matcher: string, scope = "acp:accessControl") =>
   `<> a acp:AccessControlResource; acp:resource <${resource}>; ${scope} <#c>.
 <#c> acp:apply <#p>. <#p> acp:allow acl:Read; acp:allOf <#m>. <#m> ${matcher}.\n`;

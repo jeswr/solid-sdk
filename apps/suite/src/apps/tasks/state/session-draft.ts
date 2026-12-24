@@ -49,6 +49,31 @@ export function writeFieldDraft(
   writeDraft(key, { ...typed, ...(offers.length ? { offers: JSON.stringify(offers) } : {}) });
 }
 
+/** Drafts whose save failed after their form had moved on, oldest first. */
+export function readReturned(key: string): Record<string, string>[] {
+  try {
+    const list: unknown = JSON.parse(readDraft(key).returned ?? "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+const sameFields = (draft: Record<string, string>, fields: Record<string, string>) =>
+  Object.entries(fields).every(([name, text]) => (draft[name] ?? "") === text);
+const writeReturned = (key: string, list: Record<string, string>[]) =>
+  writeDraft(key, list.length ? { returned: JSON.stringify(list) } : {});
+export function addReturned(key: string, draft: Record<string, string>): void {
+  const list = readReturned(key);
+  // Trying again and failing again gives back the same words.
+  if (!list.some((item) => sameFields(item, draft))) writeReturned(key, [...list, draft]);
+}
+/** Take the first draft with these words off the list, as it was saved or given back. */
+export function dropReturned(key: string, fields: Record<string, string>): void {
+  const list = readReturned(key);
+  const at = list.findIndex((item) => sameFields(item, fields));
+  if (at >= 0) writeReturned(key, list.toSpliced(at, 1));
+}
+
 const SENT = "tasks:draft-sent";
 /**
  * What a form sent is saved, though the form itself has gone. The draft it left is dropped, and
@@ -56,7 +81,7 @@ const SENT = "tasks:draft-sent";
  */
 export function dropSentDraft(key: string, fields: Record<string, string>): void {
   const draft = readDraft(key);
-  if (Object.entries(fields).some(([name, text]) => (draft[name] ?? "") !== text)) return;
+  if (!sameFields(draft, fields)) return;
   writeDraft(key, {});
   window.dispatchEvent(new CustomEvent(SENT, { detail: key }));
 }

@@ -502,13 +502,26 @@ describe("composer component with the real cache and model", () => {
     await type("Plum", describe());
     await enter();
     await act(() => vi.waitFor(() => expect(releases).toHaveLength(3)));
-    await type("B");
+    await type("Bread");
+    await enter();
     await act(async () => releases[2]?.(true));
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(4)));
+    await type("B");
+    // Writing goes on where it was: the cursor used to jump to the title.
+    describe().focus();
+    await act(async () => releases[3]?.(true));
     await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+    expect(document.activeElement).toBe(describe());
     expect([input().value, describe().value]).toEqual(["B", ""]);
     await type("");
+    // Both failed tasks come back, one for each form: the second used to replace the first.
     await open("second");
     expect([input().value, describe().value]).toEqual(["Jam", "Plum"]);
+    await type("");
+    await type("", describe());
+    await open("third");
+    expect(input().value).toBe("Bread");
   });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>

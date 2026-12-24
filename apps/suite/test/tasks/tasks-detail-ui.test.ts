@@ -290,7 +290,7 @@ describe("detail edits", () => {
     expect(read("6pm", "2026-12-20")).toBe("24 18");
     expect(read("tomorrow 6pm", "2026-12-30")).toBe("25 18");
     // What can't be read is refused rather than moved to another day.
-    for (const text of ["at 6", "6 p.m.", "18:00:00", "midday", "5 o'clock"])
+    for (const text of ["at 6", "from 6pm", "6 p.m.", "18:00:00", "midday", "5 o'clock"])
       expect([text, read(text, "2026-12-30") ?? "30"]).toEqual([
         text,
         expect.stringMatching(/^30/),
