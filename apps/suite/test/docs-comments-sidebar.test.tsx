@@ -228,6 +228,12 @@ it("activates from highlights, follows edits, labels orphan threads, and support
   fireEvent.click(button("Comments, 1 open"));
   expect(document.activeElement).toBe(button("Comments, 1 open"));
   fireEvent.click(button("Add comment"));
+  // Ctrl+Enter sends, as elsewhere, but not an empty comment.
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Add comment" }), {
+    key: "Enter",
+    ctrlKey: true,
+  });
+  expect(screen.getByRole("textbox", { name: "Add comment" })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Add comment" }), { key: "Escape" });
   expect(screen.queryByRole("textbox", { name: "Add comment" })).toBeNull();
   fireEvent.click(button("Add comment"));

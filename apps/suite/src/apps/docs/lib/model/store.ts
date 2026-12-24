@@ -31,7 +31,14 @@ import {
   TitleConflictError,
 } from "./errors.js";
 import { DocumentReplacedError, sameIncarnation } from "./incarnation.js";
-import { nameFromUrl, REVALIDATE_HEADERS, readRdf, serializeTurtle, writeRdf } from "./rdf-io.js";
+import {
+  DOCUMENT_BUDGET,
+  nameFromUrl,
+  REVALIDATE_HEADERS,
+  readRdf,
+  serializeTurtle,
+  writeRdf,
+} from "./rdf-io.js";
 import { discoverRegistrations, ensureTypeRegistrations } from "./type-index.js";
 import { DocumentUpdateStore } from "./update-store.js";
 
@@ -135,7 +142,7 @@ export class DocsStore {
 
   async read(url: string): Promise<StoredDocument | undefined> {
     this.assertScope(url);
-    const { dataset, etag, response } = await readRdf(url, this.fetchImpl);
+    const { dataset, etag, response } = await readRdf(url, this.fetchImpl, DOCUMENT_BUDGET);
     const data = parseDocument(url, dataset);
     return data === undefined
       ? undefined
@@ -164,7 +171,7 @@ export class DocsStore {
         throw new DocumentReplacedError();
       return remote;
     };
-    const { dataset, etag } = await readRdf(stored.url, this.fetchImpl);
+    const { dataset, etag } = await readRdf(stored.url, this.fetchImpl, DOCUMENT_BUDGET);
     if (etag !== stored.etag) {
       const data = parseDocument(stored.url, dataset);
       return joinClaim(data ? { url: stored.url, etag, data } : undefined);

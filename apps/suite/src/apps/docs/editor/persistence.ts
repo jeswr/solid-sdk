@@ -11,7 +11,8 @@ import {
   notifySavedChips,
 } from "@jeswr/suite-sdk/chips";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
-import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
@@ -19,6 +20,7 @@ import { appFolderFetch } from "@/lib/app-folder";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
+import { chipPeople } from "../lib/editor/chip-people";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
 import { parseDocumentHtml } from "../lib/editor/parse-html";
 import {
@@ -98,8 +100,39 @@ export class DocumentPersistence {
   private readonly addedMentions = new Map<string, ChipRef>();
   private titleState: TitleState | undefined;
   title = "";
-  body = "<p></p>";
-  json: JSONContent = { type: "doc", content: [{ type: "paragraph" }] };
+  /**
+   * What the editor shows, as HTML and as JSON. Each is worked out when it is first asked for:
+   * doing it for every letter made typing in a long document slow.
+   */
+  get body(): string {
+    this.html ??= this.drawn
+      ? getHTMLFromFragment(this.drawn.content, this.drawn.type.schema)
+      : "<p></p>";
+    return this.html;
+  }
+  set body(body: string) {
+    this.tree = this.json;
+    this.drawn = undefined;
+    this.html = body;
+  }
+  get json(): JSONContent {
+    this.tree ??= (this.drawn?.toJSON() as JSONContent | undefined) ?? {
+      type: "doc",
+      content: [{ type: "paragraph" }],
+    };
+    return this.tree;
+  }
+  set json(json: JSONContent) {
+    this.html = this.body;
+    this.drawn = undefined;
+    this.tree = json;
+  }
+  /** The editor's document; `html` and `tree` are what has been made of it, or stand alone. */
+  private drawn: ProseMirrorNode | undefined;
+  private html: string | undefined;
+  private tree: JSONContent | undefined;
+  /** The HTML this session saved last. */
+  private savedBody: string | undefined;
   state: SaveState = "saving";
   lastSaved = Date.now();
   conflict: TitleConflictError | undefined;
@@ -1314,18 +1347,31 @@ export class DocumentPersistence {
     this.json = json;
   }
   change(body: string, json: JSONContent, localMentions = true) {
+    this.changed(() => this.capture(body, json), localMentions);
+  }
+  /** The same with the editor's own document, which costs next to nothing for a key. */
+  draw(document: ProseMirrorNode, localMentions = true) {
+    this.changed(() => {
+      this.html = undefined;
+      this.tree = undefined;
+      this.drawn = document;
+    }, localMentions);
+  }
+  private people(): readonly ChipRef[] {
+    return this.drawn ? chipPeople(this.drawn) : htmlChipRefs(this.body);
+  }
+  private changed(take: () => void, localMentions: boolean) {
     if (this.readOnly) return;
-    const refs = htmlChipRefs(body);
-    if (localMentions) {
-      for (const ref of addedChipRefs(htmlChipRefs(this.body), refs))
-        this.addedMentions.set(ref.iri, ref);
-    }
+    const before = localMentions ? this.people() : [];
+    take();
+    const refs = this.people();
+    if (localMentions)
+      for (const ref of addedChipRefs(before, refs)) this.addedMentions.set(ref.iri, ref);
     for (const iri of this.addedMentions.keys())
       if (!refs.some((ref) => ref.iri === iri)) this.addedMentions.delete(iri);
-    this.capture(body, json);
     if (this.creation === "draft" && !this.title) {
       try {
-        this.title = deriveTitle(json);
+        this.title = deriveTitle(this.json);
       } catch {
         this.title = "Untitled document";
       }
@@ -1344,6 +1390,8 @@ export class DocumentPersistence {
     if (this.creation !== "created" || !this.stored) return false;
     if (this.version !== this.savedVersion || this.pendingEdit) return false;
     if (this.title !== this.stored.data.title) return false;
+    // The editor made this HTML, so the same HTML is the same document.
+    if (this.stored.data.body === this.savedBody) return this.body === this.savedBody;
     try {
       const extensions = baseExtensions(this.session.fetch);
       const schema = getSchema(extensions);
@@ -1584,6 +1632,7 @@ export class DocumentPersistence {
         for (const [iri, ref] of mentions)
           if (this.addedMentions.get(iri) === ref) this.addedMentions.delete(iri);
         this.savedVersion = version;
+        this.savedBody = snapshot.body;
         this.lastSaved = Date.now();
         if (this.version === version) {
           if (!confirmed) throw new Error("Document updates were not persisted");

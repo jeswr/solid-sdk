@@ -15,6 +15,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Placeholder } from "@tiptap/extensions";
+import { NodeSelection } from "@tiptap/pm/state";
 import {
   type Editor,
   EditorContent,
@@ -54,7 +55,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { insertPictures as insertInto } from "../lib/body/insert";
+import { insertPictures as insertInto, writeBelowPicture } from "../lib/body/insert";
 import { typedLink } from "../lib/body/links";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
 import { bodyExtensions, Picture } from "../lib/body/schema";
@@ -213,6 +214,12 @@ export function BodyEditor({
         setLinking(true);
         return true;
       },
+      handleTextInput: (view, _from, _to, text) => {
+        if (!(view.state.selection instanceof NodeSelection)) return false;
+        writeBelowPicture(view);
+        view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+        return true;
+      },
       transformPastedHTML: (html) => {
         const { html: kept, dropped } = ownPastedHtml(html, siteUrl);
         if (dropped)
@@ -221,13 +228,14 @@ export function BodyEditor({
           );
         return kept;
       },
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event) => {
         const files = picturesIn(event.clipboardData);
         const html = event.clipboardData?.getData("text/html");
         if (files.length && !html?.replace(/<[^>]*>/g, "").trim()) {
           void insertPictures(files);
           return true;
         }
+        writeBelowPicture(view);
         const text = event.clipboardData?.getData("text/plain") ?? "";
         if (html || !looksLikeMarkdown(text) || live.current?.isActive("codeBlock")) return false;
         live.current?.commands.insertContent(openBody(text).content);

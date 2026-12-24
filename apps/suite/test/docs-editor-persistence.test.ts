@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
 import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
@@ -122,6 +123,52 @@ async function fixture() {
   };
 }
 const runtimes: DocumentPersistence[] = [];
+// Every key wrote the whole document out as HTML twice over and read it back to look for people,
+// which was slow to type against in a long report.
+it("works out what to save when it saves, not at every key", async () => {
+  const { runtime, pod } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Report");
+  const schema = getSchema(baseExtensions(vi.fn()));
+  const bob = { iri: "https://bob.example/card#me", kind: "person", label: "Bob" };
+  const drawn = (text: string, people: object[] = []) =>
+    schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text }, ...people.map((attrs) => ({ type: "chip", attrs }))],
+        },
+      ],
+    });
+  await runtime.flush();
+  const keys = ["R", "Re", "Rep"].map((text) => drawn(text));
+  const spies = keys.map((key) => vi.spyOn(key, "toJSON"));
+  for (const key of keys) runtime.draw(key);
+  runtime.draw(drawn("Report for ", [bob]));
+  await runtime.flush();
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  expect(runtime.json).toMatchObject(drawn("Report for ", [bob]).toJSON());
+  expect(runtime.stored?.data.body).toBe(runtime.body);
+  expect(runtime.body).toMatch(/^<p>Report for <a .*>Bob<\/a><\/p>$/u);
+  expect(mentionSaved).toHaveBeenLastCalledWith(
+    expect.anything(),
+    runtime.stored?.url,
+    [],
+    [bob],
+    "Report",
+  );
+  // The same words drawn again are no edit; a letter less is one.
+  const version = runtime.stored?.etag;
+  runtime.draw(drawn("Report for ", [bob]));
+  await runtime.flush();
+  expect(runtime.stored?.etag).toBe(version);
+  runtime.draw(drawn("Report"));
+  await runtime.flush();
+  const kept = await (await pod.fetch(runtime.stored?.url as string)).text();
+  expect(kept).toContain("<p>Report</p>");
+});
 it.each([
   "snapshot",
   "companion",

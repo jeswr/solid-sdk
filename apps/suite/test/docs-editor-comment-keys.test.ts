@@ -78,6 +78,7 @@ async function mount(storedUrl?: string) {
     capture: vi.fn(),
     flush: vi.fn(),
     change: vi.fn(),
+    draw: vi.fn(),
     forceSave: vi.fn(),
     ...(storedUrl ? { stored: { url: storedUrl } } : {}),
   } as unknown as DocumentPersistence;

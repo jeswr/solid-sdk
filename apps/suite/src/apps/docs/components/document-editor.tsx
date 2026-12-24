@@ -351,9 +351,8 @@ function HydratedEditor({
       },
       onUpdate: ({ editor, transaction }) => {
         if (runtime.readOnly) return;
-        runtime.change(
-          editor.getHTML(),
-          editor.getJSON(),
+        runtime.draw(
+          editor.state.doc,
           !transaction.getMeta(ySyncPluginKey)?.isChangeOrigin &&
             !transaction.getMeta("suiteChipImport") &&
             transaction.getMeta("uiEvent") !== "paste",
