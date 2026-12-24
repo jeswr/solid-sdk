@@ -398,7 +398,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
                 new TableCell({
                   // The table carries its surrounding context; each cell starts its own.
                   children: (await blocks(children(cell))).filter(
-                    (block) => !(block instanceof TableOfContents),
+                    (block): block is Paragraph | Table => !(block instanceof TableOfContents),
                   ),
                   columnSpan: Number(cell.attrs?.colspan ?? 1),
                   rowSpan: Number(cell.attrs?.rowspan ?? 1),
