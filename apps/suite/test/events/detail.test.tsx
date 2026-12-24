@@ -89,10 +89,11 @@ vi.mock("@/shell/app-frame", () => ({
 vi.mock("@/apps/calendar/components/add-to-calendar", () => ({
   AddToCalendar: () => h("button", { type: "button" }, "Add to calendar"),
 }));
-const after = vi.hoisted(() => ({ cancelling: vi.fn() }));
+const after = vi.hoisted(() => ({ cancelling: vi.fn(), emailing: vi.fn() }));
 vi.mock("../../src/apps/events/components/send-invitations", async (original) => ({
   ...(await original<typeof import("../../src/apps/events/components/send-invitations")>()),
   afterCancelling: after.cancelling,
+  emailGuests: after.emailing,
 }));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
@@ -851,6 +852,17 @@ it("lets the host of a link invitation show the guest list, and hide it again", 
   // People on a guest list are asked in the event's own form.
   const named = await mount(detail(event));
   expect(buttonIn(named.host, "Hide from guests")).toBeUndefined();
+});
+it("starts a note to everyone on the guest list but the host", async () => {
+  const me = { ...guest("host"), webId: event.organizer };
+  organise({}, [me, guest("cleo", "Cleo")]);
+  const view = await mount(detail(event));
+  await press(view.host, "Write to guests");
+  expect(after.emailing).toHaveBeenCalledWith(
+    expect.objectContaining({ webId: event.organizer }),
+    event,
+    [expect.objectContaining({ displayName: "Cleo" })],
+  );
 });
 type Undo = { action: { label: string; onClick: () => void } };
 it("deletes a draft at once, and offers Undo until it has worked", async () => {
