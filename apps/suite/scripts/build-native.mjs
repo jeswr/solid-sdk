@@ -118,6 +118,8 @@ await new Promise((resolve, reject) => {
       stdio: "inherit",
       env: {
         ...process.env,
+        // Checking the types takes more than Node's default heap, as in the web build.
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=6144`.trim(),
         NEXT_PUBLIC_SUITE_TARGET: info.target,
         NEXT_PUBLIC_APP_BASE_URL: info.appBaseUrl,
         NEXT_PUBLIC_PUBLIC_SUITE_URL: info.publicSuiteUrl,

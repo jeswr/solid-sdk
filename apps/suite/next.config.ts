@@ -110,15 +110,15 @@ const config: NextConfig = {
         enforce: true,
         priority: 5,
       };
-      // Then the small modules no other group took, which would be copied into every chunk that
-      // uses them. The lowest priority leaves larger shared code in chunks of its own.
+      // The same for small modules that fewer chunks share. Larger ones keep chunks of their own:
+      // every screen loads this file, so it must not collect what only some apps need.
       config.optimization.splitChunks.cacheGroups.phoneSmall = {
         name: "phone-small",
         chunks: "all",
         minChunks: 12,
         enforce: true,
         priority: 4,
-        test: (module: { size(): number }) => module.size() <= 4000,
+        test: (module: { size(): number }) => module.size() <= 8000,
       };
       config.plugins.push(
         new webpack.IgnorePlugin({

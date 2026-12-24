@@ -345,6 +345,37 @@ describe("pending statement recovery", () => {
     expect((await commit(tracking, true)).count).toBe(2);
     expect(writes.some((url) => url.includes("transactions/"))).toBe(false);
   });
+  // Community Solid Server gives no version in its answer to a save. Every import stopped there,
+  // with the plan saved and no transactions.
+  it("imports from a server whose saves name no version", async () => {
+    const quiet = (client: MoneyClient) =>
+      intercept(client, async (url, init) => {
+        if (init?.method !== "PUT") return undefined;
+        const response = await client.fetch(url, init);
+        response.headers.delete("etag");
+        return response;
+      });
+    const { client, commit } = await importFixture();
+    expect((await commit(quiet(client))).count).toBe(2);
+    // The fixture starts with one transaction.
+    expect(await allTransactions(client)).toHaveLength(3);
+    expect(await importStatus(client, text)).toBe("completed");
+
+    // Another window that changes the plan between the save and the read back is never replaced.
+    const f = await importFixture();
+    const journal = `statements/${statementId(text)}.import.json`;
+    const raced = intercept(f.client, async (url, init) => {
+      if (init?.method !== "PUT" || !url.endsWith(".json")) return undefined;
+      const response = await f.client.fetch(url, init);
+      const etag = response.headers.get("etag") as string;
+      const other = { ...JSON.parse(String(init.body)), currency: "EUR" };
+      await f.store.put(journal, JSON.stringify(other), "application/json", { etag });
+      response.headers.delete("etag");
+      return response;
+    });
+    await expect(f.commit(raced)).rejects.toMatchObject({ status: 412 });
+    expect(await allTransactions(f.client)).toHaveLength(1);
+  });
   it("handles originals without journals, read failures, altered source content and absent validators", async () => {
     const { client, store, commit } = await importFixture();
     const source = `statements/${statementId(text)}.csv`;

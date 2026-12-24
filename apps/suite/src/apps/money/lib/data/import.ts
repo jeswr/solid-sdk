@@ -143,6 +143,15 @@ async function readPlan(client: MoneyClient, key: string) {
   const previous: ImportPlan | undefined = response.ok ? await response.json() : undefined;
   return { journal, response, previous };
 }
+/**
+ * The version of a plan this import has just saved. Community Solid Server's answer to a save
+ * names none, so the plan is read back, and counts only if it is still the one that was saved.
+ */
+async function savedPlanVersion(client: MoneyClient, key: string, saved: ImportPlan) {
+  const { response, previous } = await readPlan(client, key);
+  if (JSON.stringify(previous) !== JSON.stringify(saved)) throw new MoneyIoError(412);
+  return response.headers.get("etag") ?? "";
+}
 /** Recovery fills missing deterministic rows; keep pending rows until it has finished. */
 export async function assertImportDeletionAllowed(client: MoneyClient, derivedFrom?: string) {
   const prefix = storeOf(client).resolve("statements/");
@@ -239,7 +248,9 @@ export async function commitImport(
           "application/json",
           condition,
         );
-        condition = { etag: reserved.headers.get("etag") ?? "" };
+        condition = {
+          etag: reserved.headers.get("etag") ?? (await savedPlanVersion(client, key, plan)),
+        };
         conditionalHeaders(condition);
         return original.ok ? original : store.put(path, body, contentType, sourceCondition);
       },
