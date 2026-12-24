@@ -121,8 +121,27 @@ test("a visitor can read a post and its picture only while it is published", asy
 
   await button(page, "More").click();
   await page.getByRole("menuitem", { name: "Unpublish", exact: true }).click();
+  // While readers can still open the page, it isn't called a draft yet.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const changing = /^(?:PUT|POST|PATCH|DELETE)$/;
+  await page.route(`${POD_ORIGIN}/**`, async (route) => {
+    if (changing.test(route.request().method())) await held;
+    await route.continue();
+  });
   await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish" }).click();
-  await expect(button(page, "Publish")).toBeEnabled({ timeout: 30_000 });
+  await expect(page.locator(".pub-status")).toHaveText("Unpublishing…");
+  await expect(page.getByText(/^Unpublishing… Readers can still open it/)).toBeVisible();
+  expect(await status(visitor, address)).toBe(200);
+  release();
+  await expect(page.getByText(/^Unpublished\. It is a private draft again/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.unroute(`${POD_ORIGIN}/**`);
+  await expect(page.locator(".pub-status")).toHaveText("Draft");
+  await expect(button(page, "Publish")).toBeEnabled();
   await settled(page);
   for (const url of [address, copy, `${root}index.html`, `${root}feed.xml`, source, original])
     expect(GONE, url).toContain(await status(visitor, url));

@@ -61,6 +61,7 @@ import { preparePicture } from "./prepare-picture";
 import { rememberPicture } from "./private-pictures";
 import { copyLink, PublicLink } from "./public-link";
 import { PreviewDialog } from "./site-preview";
+import { tellUnpublished } from "./site-view";
 
 function deviceStorage(): Storage | undefined {
   try {
@@ -329,9 +330,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     setPreview(previewPages(pages, { url, data: savable(page, words, taken, new Date()) }));
   }
   const address = (data: PageData) => pageUrl({ ...site.data, publicUrl: root }, data);
+  /** Whether the page is being taken down: it is no draft until nobody can open it. */
+  const [leaving, setLeaving] = useState(false);
   async function unpublish() {
     if (!(await autosave.current?.flush())) return;
-    if (await act("unpublish", page)) toast.success("Unpublished. It is a private draft again.");
+    setLeaving(true);
+    await tellUnpublished(act("unpublish", page));
+    setLeaving(false);
   }
   async function discard() {
     if (!(await act("discard", page))) return;
@@ -387,8 +392,14 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
           >
             <ArrowLeft size={18} aria-hidden="true" />
           </IconButton>
-          <span className="pub-status" data-state={published ? "published" : "draft"}>
-            {published ? (upToDate ? "Published" : "Unpublished changes") : "Draft"}
+          <span className="pub-status" data-state={published || leaving ? "published" : "draft"}>
+            {leaving
+              ? "Unpublishing…"
+              : published
+                ? upToDate
+                  ? "Published"
+                  : "Unpublished changes"
+                : "Draft"}
           </span>
           <span
             className="pub-save-state"

@@ -43,6 +43,15 @@ export function startPage(siteUrl: string, kind: PageData["kind"]) {
   goTo({ site: siteKeyOf(siteUrl), page: crypto.randomUUID(), fresh: kind });
 }
 export const changed = (page: StoredPage) => working(page).modified;
+/**
+ * Taking a page down is several requests, and until the last one readers can still open it. So
+ * nothing says that it is private before it is.
+ */
+export async function tellUnpublished(work: Promise<boolean>): Promise<void> {
+  const notice = toast.loading("Unpublishing… Readers can still open it for a moment.");
+  if (await work) toast.success("Unpublished. It is a private draft again.", { id: notice });
+  else toast.dismiss(notice);
+}
 /** Whether readers can reach the site, or publishing it stopped part of the way. */
 export function siteStatus(site: StoredSite, pages: readonly StoredPage[]) {
   if (site.data.publicUrl) return "public";
@@ -122,8 +131,7 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
     void workspace.reorder(site.url, ordered);
   }
   async function unpublish(page: StoredPage) {
-    if (await workspace.savePage(site.url, page.url, page.data, "unpublish"))
-      toast.success("Unpublished. It is a private draft again.");
+    await tellUnpublished(workspace.savePage(site.url, page.url, page.data, "unpublish"));
   }
   async function remove(page: StoredPage) {
     if (await workspace.deletePage(site.url, page.url))
