@@ -21,11 +21,13 @@ import { Merge } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ContactData, Snapshot } from "../lib/model";
+import { TRASH_RETENTION_DAYS } from "../lib/model/trash";
 import {
   useAddressBook,
   useContactMutations,
   useDuplicates,
   useGroups,
+  useStarred,
 } from "../state/contacts-context";
 import { MergeFailure } from "../state/controller";
 import {
@@ -50,6 +52,7 @@ import {
   mergeFailureMessage,
   mergeLosses,
 } from "../state/merge";
+import { useUsage } from "../state/use-usage";
 import { ContactAvatar } from "./contacts-list";
 
 type Person = Snapshot<ContactData>;
@@ -227,7 +230,7 @@ function MergeReview({
           ))}
         </RadioGroup>
         <p id={`${uid}-primary-help`} className="con-field-help">
-          The other contacts are deleted after their details are added to this one.
+          The other contacts move to Trash after their details are added to this one.
         </p>
       </div>
       {MERGE_FIELDS.filter((field) => choices[field].length > 1).map(choose)}
@@ -263,11 +266,12 @@ function MergeReview({
       ) : losses.length ? (
         <div className="con-dup-warning" role="note" aria-labelledby={`${uid}-loss`}>
           <p id={`${uid}-loss`} className="con-dup-warning-title">
-            Some details will be removed
+            Some details won't be added
           </p>
           <p>
-            These details can't be carried into {name}. They are deleted with the other
-            {others.length === 1 ? " contact" : " contacts"}:
+            These details can't be carried into {name}. They stay with the other
+            {others.length === 1 ? " contact" : " contacts"} in Trash for {TRASH_RETENTION_DAYS}{" "}
+            days, then they are deleted for ever:
           </p>
           <ul>
             {losses.map((loss) => (
@@ -293,7 +297,7 @@ function MergeReview({
             Merge {people.length} contacts into {name}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {`Keeps ${primary.data.name}${name === primary.data.name ? "" : ` (renamed to ${name})`} and deletes ${otherNames}, after adding their details to it.${losses?.length ? " The details listed in the review are removed." : ""} You can undo this straight after.`}
+            {`Keeps ${primary.data.name}${name === primary.data.name ? "" : ` (renamed to ${name})`} and moves ${otherNames} to Trash, after adding their details to it.${losses?.length ? " The details listed in the review are not added." : ""} You can undo this straight after, or restore from Trash for ${TRASH_RETENTION_DAYS} days.`}
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
@@ -376,6 +380,8 @@ export function ContactDuplicates() {
   const state = useAddressBook();
   const { groups, dismiss } = useDuplicates();
   const mutations = useContactMutations();
+  const starred = useStarred();
+  const usage = useUsage();
   const [reviewing, setReviewing] = useState<string>();
   const [announcement, setAnnouncement] = useState("");
   const headings = useRef(new Map<string, HTMLHeadingElement>());
@@ -475,6 +481,9 @@ export function ContactDuplicates() {
                       void mutations
                         .merge(contactId(primary), others.map(contactId), selection)
                         .then((token) => {
+                          const ids = others.map(contactId);
+                          const undoStar = starred.merge(contactId(primary), ids);
+                          const undoUsage = usage.merge(contactId(primary), ids);
                           toast(`Merged ${people.length} contacts into ${name}`, {
                             // Longer than other undos: checking a merge means opening the contact.
                             duration: 20_000,
@@ -482,7 +491,14 @@ export function ContactDuplicates() {
                               ? {
                                   action: {
                                     label: "Undo",
-                                    onClick: () => void mutations.undoMerge(token).catch(() => {}),
+                                    onClick: () =>
+                                      void mutations
+                                        .undoMerge(token)
+                                        .then(() => {
+                                          undoStar();
+                                          undoUsage();
+                                        })
+                                        .catch(() => {}),
                                   },
                                 }
                               : {}),

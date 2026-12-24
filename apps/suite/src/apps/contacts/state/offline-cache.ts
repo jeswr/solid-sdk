@@ -5,7 +5,7 @@ import {
   type ReadCacheOptions,
   removeSavedEntries,
 } from "@/lib/offline/read-cache";
-import { MAX_RDF_BYTES } from "../lib/model/transport";
+import { INDEX_LIMITS } from "../lib/model/transport";
 
 /**
  * Contacts' saved copy for offline use (07-parity-backlog, "Offline: full address book warmed").
@@ -68,10 +68,10 @@ export {
 } from "@/lib/offline/read-cache";
 export type ContactsReadCacheOptions = Omit<ReadCacheOptions, "maxBodyBytes">;
 
-/** The shared read cache, bounded by the Contacts transport's own document limit. */
+/** The shared read cache, bounded by the Contacts transport's largest document limit. */
 export class ContactsReadCache extends OfflineReadCache {
   constructor(storage: CacheStorage | null, key: string, options: ContactsReadCacheOptions = {}) {
-    super(storage, key, { ...options, maxBodyBytes: MAX_RDF_BYTES });
+    super(storage, key, { ...options, maxBodyBytes: INDEX_LIMITS.bytes });
   }
 }
 

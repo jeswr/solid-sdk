@@ -38,6 +38,7 @@ import {
   FRIENDS,
   GROUPS,
   INDEX,
+  listContainers,
   MemoryIntentStorage,
   PEOPLE,
   ROOT,
@@ -289,8 +290,9 @@ describe("merge review choices", () => {
   });
 });
 
-async function harness() {
+async function harness({ listed = false } = {}) {
   const { pod } = await setup();
+  if (listed) listContainers(pod);
   pod.seed(
     PEOPLE,
     `${VCARD_PREFIX} <${ALICE}#this> vcard:fn "Alice"; vcard:inAddressBook <${BOOK}#this>.
@@ -429,6 +431,134 @@ it("fills a birthday and photo the kept contact lacks, and never replaces its ow
   );
 });
 
+it("lists a birthday and photo as lost only when the merged contact doesn't carry them", async () => {
+  const primary = await openDocument({
+    url: `${ROOT}contacts/people/pat.ttl`,
+    etag: '"1"',
+    turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Pat" .`,
+  });
+  const copy = await openDocument({
+    url: `${ROOT}contacts/people/pat-copy.ttl`,
+    etag: '"1"',
+    turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Pat"; vcard:bday "1990-04-21";
+      vcard:hasPhoto <https://a.example/p.jpg> .`,
+  });
+  const losses = (own: Partial<ContactData>) =>
+    mergeLosses(
+      mergedDocument(primary, mergeContactData({ ...primary.data, ...own }, [copy.data], {})),
+      id(primary),
+      copy,
+    );
+  expect(losses({})).toEqual([]);
+  expect(losses({ birthday: "1980-01-01" })).toEqual(["birthday"]);
+  expect(losses({ photo: "https://b.example/own.jpg" })).toEqual(["photo"]);
+});
+
+describe("merged-away contacts go to Trash", () => {
+  const trashed = (controller: ContactsController) =>
+    controller.getSnapshot().data.trash.map((item) => item.data);
+
+  it("keeps each whole contact and its labels there, and can restore it after a reload", async () => {
+    const { controller, make } = await harness({ listed: true });
+    await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    expect(trashed(controller)).toEqual([
+      expect.objectContaining({
+        original: COPY,
+        labels: [`${WORK}#this`],
+        contact: expect.objectContaining({ name: "Alice Smith", note: "Second copy" }),
+      }),
+    ]);
+    const reopened = make();
+    await reopened.refresh();
+    await reopened.restoreTrash(reopened.getSnapshot().data.trash[0]?.url as string);
+    expect((await reopened.model.loadContact(COPY)).data.note).toBe("Second copy");
+    expect(await members(reopened, WORK)).toContain(`${COPY}#this`);
+    expect(trashed(reopened)).toEqual([]);
+  });
+
+  it("takes the copies out of Trash when the merge is undone", async () => {
+    const { controller, pod } = await harness({ listed: true });
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {});
+    if (!token) throw new Error("No undo");
+    expect(trashed(controller)).toHaveLength(2);
+    await controller.undoMerge(token);
+    expect(trashed(controller)).toEqual([]);
+    expect([...pod.files.keys()].filter((url) => url.includes("/.trash/"))).toEqual([]);
+  });
+
+  it("undoes a merge that kept no copies in Trash", async () => {
+    const { controller, pod } = await harness({ listed: true });
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    if (!token) throw new Error("No undo");
+    // Recorded before merges used Trash.
+    const duplicates = token.duplicates.map(({ trash: _trash, ...duplicate }) => duplicate);
+    await controller.undoMerge({ ...token, duplicates });
+    expect(pod.files.has(COPY)).toBe(true);
+  });
+
+  it("changes no contact when a copy can't be put in Trash", async () => {
+    const { controller, pod } = await harness();
+    const before = [ALICE, COPY, WORK, PEOPLE].map((url) => pod.files.get(url)?.body);
+    pod.fail = (url, method) =>
+      url.includes("/.trash/") && method === "PUT"
+        ? new Response(null, { status: 507 })
+        : undefined;
+    await expect(controller.merge(`${ALICE}#this`, [`${COPY}#this`], {})).rejects.toThrow();
+    expect([ALICE, COPY, WORK, PEOPLE].map((url) => pod.files.get(url)?.body)).toEqual(before);
+  });
+
+  it("leaves no copy of a contact that a conflict kept", async () => {
+    const { controller, pod } = await harness();
+    pod.fail = (url, method) => {
+      if (url === COPY && method === "DELETE")
+        pod.seed(COPY, String(pod.files.get(COPY)?.body), '"edited"');
+      return undefined;
+    };
+    await expect(controller.merge(`${ALICE}#this`, [`${COPY}#this`], {})).rejects.toMatchObject(
+      conflict,
+    );
+    expect(pod.files.has(COPY)).toBe(true);
+    expect([...pod.files.keys()].filter((url) => url.includes("/.trash/"))).toEqual([]);
+  });
+
+  it("stops, changing nothing, when Trash answers that a copy is already there", async () => {
+    const { controller, pod } = await harness();
+    pod.fail = (url, method) =>
+      url.includes("/.trash/") && method === "PUT"
+        ? new Response(null, { status: 412 })
+        : undefined;
+    const alice = pod.files.get(ALICE)?.body;
+    await expect(
+      controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {}),
+    ).rejects.toMatchObject(conflict);
+    expect(pod.files.get(ALICE)?.body).toBe(alice);
+    expect([pod.files.has(COPY), pod.files.has(CAROL)]).toEqual([true, true]);
+  });
+
+  it("finishes a merge begun before merges used Trash, without repeating a delete", async () => {
+    const { controller, pod, intents, storage, make } = await harness({ listed: true });
+    pod.fail = (url, method) =>
+      url === CAROL && method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
+    await expect(
+      controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {}),
+    ).rejects.toMatchObject({ outcome: "pending" });
+    const [intent] = intents();
+    if (!intent?.duplicates) throw new Error("Not journaled");
+    expect(intent.completed).toContain(`delete:${COPY}`);
+    for (const duplicate of intent.duplicates) delete duplicate.trash;
+    intent.completed = intent.completed.filter((step) => !step.startsWith("trash:"));
+    storage.setItem([...storage.values.keys()][0] as string, JSON.stringify(intent));
+    for (const url of [...pod.files.keys()].filter((url) => url.includes("/.trash/")))
+      pod.files.delete(url);
+    pod.fail = undefined;
+    const reopened = make();
+    await reopened.refresh();
+    expect(reopened.getSnapshot().status).toBe("ready");
+    expect(pod.files.has(CAROL)).toBe(false);
+    expect(trashed(reopened).map((item) => item.original)).toEqual([CAROL]);
+  });
+});
+
 describe("journaled contact merge", () => {
   it("writes the merged primary, unions labels and contact points, then deletes the copy", async () => {
     const { controller, pod, storage, errors } = await harness();
@@ -437,7 +567,8 @@ describe("journaled contact merge", () => {
     ]);
     const order: string[] = [];
     pod.fail = (url, method) => {
-      if (method !== "GET") order.push(`${method} ${url.replace(ROOT, "")}`);
+      if (method !== "GET")
+        order.push(`${method} ${url.replace(ROOT, "").replace(/[0-9a-f-]{36}/, "copy")}`);
       return undefined;
     };
     const pending = controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${ALICE}#this`], {
@@ -454,6 +585,8 @@ describe("journaled contact merge", () => {
     });
     await pending;
     expect(order).toEqual([
+      // The copy is safe in Trash before anything changes.
+      "PUT contacts/.trash/copy.ttl",
       "PUT contacts/people/alice.ttl",
       "PUT contacts/people.ttl",
       "PUT contacts/groups/work.ttl",
@@ -645,14 +778,17 @@ describe("journaled contact merge", () => {
       kind: "merge",
       destination: ALICE,
       labels: [WORK],
-      completed: [],
+      completed: [`trash:${COPY}`],
       attempting: "person",
       duplicates: [{ person: { url: COPY }, labels: [WORK] }],
     });
     if (failure === "503") {
       expect(storage.length).toBe(1);
       expect(intents()[0]?.attempting).toBe(`delete:${COPY}`);
-      expect(controller.getSnapshot().status).toBe("error");
+      expect(controller.getSnapshot()).toMatchObject({
+        status: "ready",
+        unfinished: ["“Alice Smith”"],
+      });
     }
     pod.fail = undefined;
     const reopened = make();
@@ -752,7 +888,6 @@ describe("review follow-ups", () => {
     const document = mergedDocument(primary, merged);
     expect(mergeLosses(document, id(primary), copy)).toEqual([
       "Work label on email PAT@example.org",
-      "birthday",
       "email",
       "https://example.org/custom/",
       "other data in the contact's document",

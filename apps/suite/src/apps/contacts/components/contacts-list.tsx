@@ -18,7 +18,7 @@ import {
 import { Plus, Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   CONTACT_HUES,
   contactAvatar,
@@ -46,11 +46,13 @@ export function ContactAvatar({
   contact,
   large = false,
   photo,
+  onPhotoError,
 }: {
   contact: ListContact;
   large?: boolean;
   /** An http(s) image of the contact; the initials show until it loads, or if it fails. */
   photo?: string | undefined;
+  onPhotoError?(): void;
 }) {
   const avatar = contactAvatar(contact);
   const hue = CONTACT_HUES[avatar.colourIndex];
@@ -74,7 +76,16 @@ export function ContactAvatar({
   const app = hueApps[hue as number];
   return (
     <Avatar className={large ? "con-avatar con-avatar-large" : "con-avatar"} aria-hidden="true">
-      {photo && <AvatarImage src={photo} alt="" referrerPolicy="no-referrer" />}
+      {photo && (
+        <AvatarImage
+          src={photo}
+          alt=""
+          referrerPolicy="no-referrer"
+          onLoadingStatusChange={(status) => {
+            if (status === "error") onPhotoError?.();
+          }}
+        />
+      )}
       <AvatarFallback
         style={{
           background: `var(--app-${app}-soft)`,
@@ -144,32 +155,36 @@ export function ContactsList({
     /* Invalid references use the same not-found state as a removed label. */
   }
   const group = state.data.groups.find((g) => g.url === groupUrl);
-  const created = params.get("created")?.split(",");
-  const imported =
-    created && state.book
-      ? new Set(
-          state.data.people
-            .filter((person) =>
-              created.includes(encodeContactRef(state.book?.url as string, person.url)),
-            )
-            .map((person) => `${person.url}#this`),
-        )
-      : undefined;
-  const filtered = filterContacts(
-    state.contacts,
-    stars,
-    group,
-    path === "/contacts/starred",
-  ).filter((contact) => !imported || imported.has(contact.id));
-  const listed = frequent ? frequentContacts(filtered, usage) : filtered;
+  // Searching thousands of contacts is slow, so none of this is worked out again for a selection
+  // or a scroll.
+  const created = params.get("created");
+  const { people } = state.data;
+  const bookUrl = state.book?.url;
+  const imported = useMemo(() => {
+    if (created === null || bookUrl === undefined) return undefined;
+    const refs = new Set(created.split(","));
+    return new Set(
+      people
+        .filter((person) => refs.has(encodeContactRef(bookUrl, person.url)))
+        .map((person) => `${person.url}#this`),
+    );
+  }, [created, bookUrl, people]);
+  const onlyStarred = path === "/contacts/starred";
+  const { contacts } = state;
+  const listed = useMemo(() => {
+    const filtered = filterContacts(contacts, stars, group, onlyStarred).filter(
+      (contact) => !imported || imported.has(contact.id),
+    );
+    return frequent ? frequentContacts(filtered, usage) : filtered;
+  }, [contacts, stars, group, onlyStarred, imported, frequent, usage]);
   const missingLabel = path.startsWith("/contacts/label/") && !group;
-  let invalidQuery = false;
-  let hits: ReturnType<typeof searchContacts> = [];
-  try {
-    hits = searchContacts(missingLabel ? [] : listed, query);
-  } catch {
-    invalidQuery = true;
-  }
+  const { hits, invalidQuery } = useMemo(() => {
+    try {
+      return { hits: searchContacts(missingLabel ? [] : listed, query), invalidQuery: false };
+    } catch {
+      return { hits: [], invalidQuery: true };
+    }
+  }, [listed, missingLabel, query]);
   // AUTHORED-BY Claude Opus 5.5
   // Frequently contacted keeps its most-used-first order, so it has no letter sections.
   const ranked = frequent
@@ -361,7 +376,8 @@ export function ContactsList({
                 Select
               </Button>
             )}
-            {(items.length > 0 || query) && (
+            {/* On a phone this floats over the list: it would cover a row's star while selecting. */}
+            {(items.length > 0 || query) && !selecting && !chosen.length && (
               <Button size="sm" className="con-only-drawer con-new-contact" asChild>
                 <Link href="/contacts/new">
                   <Plus size={16} aria-hidden="true" />

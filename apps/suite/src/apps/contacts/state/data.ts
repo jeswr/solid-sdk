@@ -223,10 +223,9 @@ export function filterContacts(
   group?: Snapshot<ContactGroupData>,
   onlyStarred = false,
 ) {
+  const members = group && new Set(group.data.members);
   return contacts.filter(
-    (contact) =>
-      (!onlyStarred || starred.has(contact.id)) &&
-      (!group || group.data.members?.includes(contact.id)),
+    (contact) => (!onlyStarred || starred.has(contact.id)) && (!members || members.has(contact.id)),
   );
 }
 

@@ -5,6 +5,7 @@
 import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, ErrorState } from "@jeswr/suite-ui";
 import { useLayoutEffect } from "react";
+import { useAddressBook } from "../state/contacts-context";
 
 /**
  * A failed load, named by its category: only a network failure is described as a connection
@@ -38,5 +39,42 @@ export function ContactLoadError({ error, onRetry }: { error: unknown; onRetry()
     >
       <Button onClick={onRetry}>Retry</Button>
     </ErrorState>
+  );
+}
+
+/**
+ * Above contacts that are shown but may not be up to date: the last refresh failed, or a change
+ * stopped part-way. The offline notice says enough on its own.
+ */
+export function ContactNotices() {
+  const state = useAddressBook();
+  if (state.offline || state.status !== "ready") return null;
+  const again = (
+    <Button variant="outline" size="sm" onClick={() => void state.retry()}>
+      Try again
+    </Button>
+  );
+  const names = state.unfinished ?? [];
+  return (
+    <>
+      {state.refreshError !== undefined && (
+        <section className="con-migration" aria-label="Contacts not updated">
+          <p role="status">
+            Your contacts couldn't be updated just now, so these may be out of date.
+          </p>
+          {again}
+        </section>
+      )}
+      {names.length > 0 && (
+        <section className="con-migration" aria-label="Unfinished changes">
+          <p role="status">
+            {names.length === 1
+              ? `A change to your contacts isn't finished: ${names[0]}.`
+              : `${names.length} changes to your contacts aren't finished: ${new Intl.ListFormat("en-GB").format(names.slice(0, 3))}${names.length > 3 ? " and others" : ""}.`}
+          </p>
+          {again}
+        </section>
+      )}
+    </>
   );
 }

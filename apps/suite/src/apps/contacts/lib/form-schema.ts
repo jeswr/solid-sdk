@@ -28,9 +28,24 @@ export interface PhoneOptions {
   /** The contact's stored numbers, kept as they are while unchanged, whoever wrote them. */
   stored?: readonly string[] | undefined;
 }
-/** The country to read local numbers in, when the phone library has its numbering plan. */
-export function phoneRegion(country: string): PhoneRegion | undefined {
-  return SUPPORTED_PHONE_REGIONS.find((region) => region === country);
+/** The time zones a country keeps, where the browser knows them. */
+function timeZones(country: string): readonly string[] | undefined {
+  const locale = new Intl.Locale(`und-${country}`) as Intl.Locale & {
+    getTimeZones?(): string[] | undefined;
+  };
+  return locale.getTimeZones?.();
+}
+/**
+ * The country to read local numbers in, when the phone library has its numbering plan. With the
+ * device's `timeZone`, only when that country keeps it: US English is the language of many
+ * browsers outside the US, and a local number there would be saved as a US one. Then the person is
+ * asked for the country code instead.
+ */
+export function phoneRegion(country: string, timeZone?: string): PhoneRegion | undefined {
+  const region = SUPPORTED_PHONE_REGIONS.find((region) => region === country);
+  // Some browsers say UTC everywhere, for privacy.
+  if (!region || !timeZone || timeZone === "UTC") return region;
+  return (timeZones(region)?.includes(timeZone) ?? true) ? region : undefined;
 }
 /**
  * The number to store for what was typed, or undefined when it cannot be one. The phone library
@@ -145,28 +160,33 @@ function photoField(initial?: string) {
       "Enter an image address that starts with https://.",
     );
 }
-const contactFormBase = z.object({
-  name: z.string().trim().min(1, "Enter a full name."),
-  organization: z.string().trim(),
-  emails: z.array(
-    z.object({
-      value: z
-        .string()
-        .trim()
-        .refine(
-          (value) => value === "" || z.email().safeParse(value.replace(/^mailto:/i, "")).success,
-          "Enter a valid email address.",
-        ),
-    }),
-  ),
-  phones: z.array(z.object({ value: phoneField() })),
-  webId: z
+/** An email, or one the contact already has, kept as it is whoever wrote it. */
+const emailField = (stored: readonly string[] = []) =>
+  z
     .string()
     .trim()
     .refine(
-      (value) => value === "" || secureContactUrl(value),
+      (value) =>
+        value === "" ||
+        stored.includes(value) ||
+        z.email().safeParse(value.replace(/^mailto:/i, "")).success,
+      "Enter a valid email address.",
+    );
+/** An account address, or the one the contact already has. */
+const accountField = (stored?: string) =>
+  z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "" || value === stored || secureContactUrl(value),
       "Enter the whole account address, starting with https://.",
-    ),
+    );
+const contactFormBase = z.object({
+  name: z.string().trim().min(1, "Enter a full name."),
+  organization: z.string().trim(),
+  emails: z.array(z.object({ value: emailField() })),
+  phones: z.array(z.object({ value: phoneField() })),
+  webId: accountField(),
   note: z.string().trim(),
   birthday: z
     .string()
@@ -181,14 +201,18 @@ const contactFormBase = z.object({
 });
 /**
  * The form's schema; pass the contact's loaded addresses so unchanged ones skip the limits,
- * its loaded photo so an unchanged one is accepted, and how to read phone numbers.
+ * its loaded photo so an unchanged one is accepted, how to read phone numbers, and its loaded
+ * emails and account address, which are accepted while unchanged.
  */
 export function contactFormSchemaFor(
   initial?: readonly AddressFormValues[],
   photo?: string,
   phone?: PhoneOptions,
+  stored?: { emails: readonly string[]; webId: string },
 ) {
   return contactFormBase.extend({
+    emails: z.array(z.object({ value: emailField(stored?.emails) })),
+    webId: accountField(stored?.webId),
     addresses: addressList(initial),
     photo: photoField(photo),
     phones: z.array(z.object({ value: phoneField(phone) })),

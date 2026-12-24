@@ -80,13 +80,15 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 
 import { toast } from "@jeswr/suite-ui";
+import { ContactDuplicates } from "../src/apps/contacts/components/contact-duplicates";
 import { ContactEditor } from "../src/apps/contacts/components/contact-form";
 import { ContactImport } from "../src/apps/contacts/components/contact-import";
 import { insideStorage } from "../src/apps/contacts/components/contact-profile";
 import { ContactsApp } from "../src/apps/contacts/components/contacts-app";
 import { ContactsModel } from "../src/apps/contacts/lib/model/book";
 import { useAddressBook } from "../src/apps/contacts/state/contacts-context";
-import { decodeContactRef } from "../src/apps/contacts/state/data";
+import { decodeContactRef, readStars, starsKey } from "../src/apps/contacts/state/data";
+import { readUsage, usageKey } from "../src/apps/contacts/state/usage";
 import { MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -161,6 +163,7 @@ function ContactRoute() {
   ).split("?")[0];
   if (href === "/contacts/new") return h(ContactEditor);
   if (href === "/contacts/import") return h(ContactImport);
+  if (href === "/contacts/duplicates") return h(ContactDuplicates);
   const edit = /^\/contacts\/c\/([^/]+)\/edit$/.exec(href ?? "");
   return edit ? h(ContactEditor, { contactRef: edit[1] as string }) : null;
 }
@@ -403,7 +406,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
-  it("shows an error, not the saved copy, for a failure while online, then the copy once offline", async () => {
+  it("keeps the contacts with a notice, not the saved copy, for a failure while online, then the copy once offline", async () => {
     // AUTHORED-BY Claude Opus 5.5
     const view = await setup();
     await act(async () => env.push("/contacts/import"));
@@ -413,7 +416,8 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     view.fetch.mockRejectedValue(new Error("Account session is unavailable"));
     await act(async () => env.refresh());
     expect(view.host.querySelector('[aria-label="Offline copy"]')).toBeNull();
-    expect(view.host.querySelector('.con-list [role="alert"]')).not.toBeNull();
+    expect(view.host.querySelector('[aria-label="Contacts not updated"]')).not.toBeNull();
+    expect(findRow(view.host, "Ada Fern")).not.toBeNull();
     // A network failure the browser has not yet reported is an error too, until it does.
     view.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     await act(async () => env.refresh());
@@ -629,6 +633,44 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await settle(() => expect(env.href).toBe("/contacts"));
     await view.unmount();
   });
+  it("moves a merged-away contact to Trash, and keeps its star and count until Undo", async () => {
+    localStorage.clear();
+    const view = await setup();
+    await act(async () => env.push("/contacts/duplicates"));
+    await settle(() => expect(view.host.querySelector(".con-dup-group")).not.toBeNull());
+    const sage = [...view.host.querySelectorAll(".con-dup-group")].find((group) =>
+      group.querySelector("h2")?.textContent?.includes("Theo Sage"),
+    ) as Element;
+    const [kept, copy] = [...sage.querySelectorAll<HTMLAnchorElement>("a.con-name")].map(
+      (link) =>
+        `${decodeContactRef(`${DEMO_ROOT}contacts/book.ttl`, link.href.split("/").at(-1) as string)}#this`,
+    ) as [string, string];
+    localStorage.setItem(starsKey(DEMO_WEBID), JSON.stringify([copy]));
+    localStorage.setItem(
+      usageKey(DEMO_WEBID),
+      JSON.stringify([
+        [kept, { count: 1, last: 5 }],
+        [copy, { count: 3, last: 9 }],
+      ]),
+    );
+    const starred = () => readStars(localStorage, DEMO_WEBID).has(kept);
+    const count = () => readUsage(localStorage, DEMO_WEBID).get(kept)?.count;
+    await click(button(sage, "Merge"));
+    expect(sage.textContent).toContain("The other contacts move to Trash");
+    await click(button(sage, "Merge contacts"));
+    const dialog = document.querySelector('[role="alertdialog"]') as Element;
+    expect(dialog.textContent).toContain("to Trash, after adding");
+    await click(button(dialog, "Merge"));
+    const merged = "Merged 2 contacts into Theodore Sage";
+    await settle(() => expect(shownToast(merged).shown).toBe(true));
+    expect([starred(), count()]).toEqual([true, 4]);
+    const trash = () => view.host.querySelector('.con-sidebar a[href="/contacts/trash"]');
+    expect(trash()?.textContent).toBe("Trash1");
+    await shownToast(merged).undo();
+    await settle(() => expect([starred(), count()]).toEqual([false, 1]));
+    expect(trash()?.textContent).toBe("Trash");
+    await view.unmount();
+  });
   it("previews vCards, excludes the existing email, and imports only selected rows", async () => {
     const view = await setup();
     await act(async () => env.push("/contacts/import"));
@@ -669,6 +711,72 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await click(view.host.querySelector('.con-wizard a[href*="created="]') as Element);
     await settle(() => expect(findRow(view.host, "Imported Person")).not.toBeNull());
     expect(view.host.querySelectorAll("[data-collection-item]")).toHaveLength(1);
+    await view.unmount();
+  });
+  it("imports what it can from a mixed file as one change, with the file's labels", async () => {
+    const language = vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB");
+    const view = await setup();
+    await act(async () => env.push("/contacts/import"));
+    const picker = view.host.querySelector('[aria-label="Choose files"]') as HTMLInputElement;
+    const card = (name: string, fields: string, version = "3.0") =>
+      `BEGIN:VCARD\r\nVERSION:${version}\r\nFN:${name}\r\n${fields}\r\nEND:VCARD\r\n`;
+    const file = new File(
+      [
+        card("Iris Import", "TEL:020 7946 0018\r\nTEL:*100#\r\nCATEGORIES:Family,Walkers") +
+          card("Old Olga", "TEL;HOME:555", "2.1") +
+          card("Ivo Import", "URL:https://shop.example/\r\nCATEGORIES:Walkers"),
+      ],
+      "phone.vcf",
+    );
+    Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+    await act(async () => {
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const wizard = () => view.host.querySelector(".con-wizard") as Element;
+    await settle(() => expect(wizard().querySelector("table")).not.toBeNull());
+    expect(wizard().querySelector('[role="alert"]')?.textContent).toContain(
+      "1 contact couldn't be read, so it isn't listed.",
+    );
+    const text = wizard().textContent;
+    expect(text).toContain("read as United Kingdom numbers");
+    expect(text).toContain("+44 20 7946 0018");
+    expect(text).toContain("left out: phone *100#.");
+    expect(text).toContain("left out: website https://shop.example/.");
+    expect(text).toContain("Also add the labels in the file: Family, Walkers");
+    view.fetch.mockClear();
+    await click(button(wizard(), "Import 2 contacts"));
+    await settle(() => expect(wizard().textContent).toContain("2 contacts imported. 0 failed."));
+    // The people index is not read again, with everyone in it, for each contact added.
+    const people = view.fetch.mock.calls.filter(
+      ([input, init]) =>
+        String(input).includes("/contacts/people/") && (init?.method ?? "GET") === "GET",
+    );
+    expect(people.length).toBeLessThan(80);
+    const labels = () => view.host.querySelector('nav[aria-label="Labels"]')?.textContent;
+    expect(labels()).toContain("Walkers2");
+    expect(labels()).toContain("Family15");
+    language.mockRestore();
+    await view.unmount();
+  });
+  it("exports with labels, and says what the file leaves out", async () => {
+    const view = await setup();
+    const files: Blob[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: (blob: Blob) => {
+          files.push(blob);
+          return "blob:contacts";
+        },
+        revokeObjectURL: () => {},
+      }),
+    );
+    await click(button(view.host, "Export all (.vcf)"));
+    expect(vi.mocked(toast).mock.lastCall).toEqual([
+      "Exported 40 contacts",
+      { description: expect.stringContaining("Labels are included.") },
+    ]);
+    expect(await files[0]?.text()).toMatch(/CATEGORIES:.*Family/);
     await view.unmount();
   });
   it("filters labels and highlights search while keeping search inside the current label", async () => {

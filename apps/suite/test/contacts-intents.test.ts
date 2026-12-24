@@ -82,7 +82,8 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     });
     expect(journalAtFirstWrite?.person?.turtle).toContain("urn:uuid:");
     expect(pod.files.has(destination)).toBe(true);
-    expect(controller.getSnapshot().status).toBe("error");
+    ready(controller);
+    expect(controller.getSnapshot().unfinished).toEqual(["“Mira”"]);
     pod.fail = undefined;
     const reopened = fresh();
     expect(reopened.getSnapshot().status).toBe("loading");
@@ -295,15 +296,16 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
       return url === ALICE && method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
     };
     await expect(controller.delete(`${ALICE}#this`)).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().unfinished).toEqual(["“Alice”"]);
     expect(intents()[0]).toMatchObject({
       phase: "rollback",
       completed: ["trash", FRIENDS, "index"],
     });
-    // A second mount must stay in error while the repair still cannot finish.
+    // A second mount says so too while the repair still cannot finish.
     const reopened = fresh();
     await reopened.refresh();
-    expect(reopened.getSnapshot().status).toBe("error");
+    ready(reopened);
+    expect(reopened.getSnapshot().unfinished).toEqual(["“Alice”"]);
     pod.fail = undefined;
     const recovered = fresh();
     await recovered.refresh();
@@ -359,7 +361,8 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     const deletion = controller.delete(`${ALICE}#this`);
     await update;
     await expect(deletion).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    ready(controller);
+    expect(controller.getSnapshot().unfinished).toEqual(["“Alice”"]);
     expect(storage.length).toBe(1);
     pod.fail = undefined;
     const reopened = fresh();
@@ -389,7 +392,8 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     expect(pending).toMatchObject({ kind: "migrate", source: { url: PM } });
     const reopened = fresh();
     await reopened.refresh();
-    expect(reopened.getSnapshot().status).toBe("error");
+    ready(reopened);
+    expect(reopened.getSnapshot().unfinished).toEqual(["“Pat Morgan”"]);
     expect(intents()[0]?.destination).toBe(pending.destination);
     pod.fail = undefined;
     await reopened.refresh();

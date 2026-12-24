@@ -13,6 +13,7 @@ import { ContactsProvider, useAddressBook, useContactMutations } from "../state/
 import { decodeContactRef, encodeContactRef } from "../state/data";
 import { UsageProvider } from "../state/use-usage";
 import { ContactDetail } from "./contact-detail";
+import { ContactNotices } from "./contact-load-error";
 import { ContactsList } from "./contacts-list";
 import { ContactsSidebar } from "./contacts-sidebar";
 
@@ -200,6 +201,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         <div className="con-save" role="status" aria-live="polite">
           {state.saving ? "Saving…" : ""}
         </div>
+        <ContactNotices />
         {state.offline && (
           <section className="con-migration" aria-label="Offline copy">
             <p>

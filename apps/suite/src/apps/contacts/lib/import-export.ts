@@ -5,15 +5,25 @@ import { normaliseEmail, normalisePhone } from "./dedupe/normalise";
 import {
   contactFormData,
   contactFormDefaults,
-  contactFormSchema,
+  contactFormSchemaFor,
+  phoneToStore,
   secureContactUrl,
 } from "./form-schema";
 import type { ContactAddress, ContactData } from "./model";
-import { parseVcards } from "./model/import";
-import { parseVCards, serializeVCards, type VCardAddress, type VCardField } from "./vcard";
+import { MAX_ADDRESSES } from "./model/data";
+import type { PhoneRegion } from "./phone";
+import {
+  readVCards,
+  serializeVCards,
+  type VCard,
+  type VCardAddress,
+  type VCardField,
+} from "./vcard";
 
 export interface ImportRow {
   data: ContactData;
+  /** The labels (vCard CATEGORIES) the file gives this contact. */
+  labels: string[];
   warnings: string[];
   duplicates: string[];
   include: boolean;
@@ -95,72 +105,115 @@ function adr(address: ContactAddress): VCardField<VCardAddress> {
   };
 }
 
-/** Strict parser rejects malformed envelopes; the model mapper retains supported DAV fields. */
-export function previewVcards(text: string, existing: readonly ContactData[]): ImportRow[] {
-  const cards = parseVCards(text);
+export interface ImportPreview {
+  rows: ImportRow[];
+  /** Cards in the file that could not be read, so have no row. */
+  skipped: number;
+}
+/** The vCard type on a URL that is the person's Solid account, as this app exports it. */
+const ACCOUNT_TYPE = "webid";
+const present = (values: readonly string[]) => values.map((v) => v.trim()).filter(Boolean);
+
+/** One card as a contact, and a short name for each of its values that can't be kept. */
+function importedContact(card: VCard, region: PhoneRegion | undefined) {
+  const { shape } = contactFormSchemaFor(undefined, undefined, { region });
+  const data: ContactData = { name: card.fn };
+  const leftOut: string[] = [];
+  // Values are the file's own text: show enough to recognise one, however long it is.
+  const leave = (kind: string, value = "") => leftOut.push(`${kind} ${value.slice(0, 80)}`.trim());
+
+  const emails = new Set<string>();
+  for (const email of present(card.emails.map(({ value }) => value.replace(/^mailto:/i, ""))))
+    if (shape.emails.safeParse([{ value: email }]).success) emails.add(`mailto:${email}`);
+    else leave("email", email);
+  if (emails.size) data.emails = [...emails];
+
+  const phones = new Set<string>();
+  for (const phone of present(card.tels.map(({ value }) => value.replace(/^tel:/i, "")))) {
+    const stored = phoneToStore(phone, { region });
+    if (stored) phones.add(`tel:${stored}`);
+    else leave("phone", phone);
+  }
+  if (phones.size) data.phones = [...phones];
+
+  const addresses: ContactAddress[] = [];
+  for (const address of card.addresses.map(vcardAddress)) {
+    if (!address) continue;
+    const { addresses: rows } = contactFormDefaults({ name: "", addresses: [address] });
+    if (addresses.length < MAX_ADDRESSES && shape.addresses.safeParse(rows).success)
+      addresses.push(address);
+    else leave("address", address.street ?? address.locality);
+  }
+  if (addresses.length) data.addresses = addresses;
+
+  const organization = present(card.org ?? []).join("; ");
+  if (organization) data.organization = organization;
+  if (card.note !== undefined) data.note = card.note;
+  for (const { value, parameters } of card.urls ?? []) {
+    const url = value.trim();
+    // A web address is a website unless the file says that it is the person's account.
+    if (!parameters.TYPE?.includes(ACCOUNT_TYPE)) {
+      if (url) leave("website", url);
+    } else if (data.webId === undefined && secureContactUrl(url)) data.webId = url;
+    else leave("Solid account", url);
+  }
+  if (card.bday) {
+    const birthday = vcardBirthday(card.bday);
+    if (birthday) data.birthday = birthday;
+    else leave("birthday without a full date", card.bday);
+  }
+  if (card.photo !== undefined) {
+    if (secureContactUrl(card.photo)) data.photo = card.photo;
+    else leave("photo");
+  }
+  if (card.title) leave("job title", card.title);
+  return { data, leftOut };
+}
+
+/**
+ * The contacts in a file, each with what can be kept of it. A value this app can't store is left
+ * out and named in the row's warnings; it never keeps the rest of the contact, or of the file,
+ * from being imported. `region` is the country that numbers without a country code are read in.
+ */
+export function previewVcards(
+  text: string,
+  existing: readonly ContactData[],
+  region?: PhoneRegion,
+): ImportPreview {
+  const { cards, skipped } = readVCards(text);
   if (!cards.length) throw new Error("No contacts were found in these vCard files.");
-  const mapped = parseVcards(text);
+  const phone = { region };
+  const schema = contactFormSchemaFor(undefined, undefined, phone);
   const seen = [...existing];
-  return cards.map((card, index) => {
-    const data: ContactData = {
-      ...mapped[index],
-      name: card.fn,
-      emails: card.emails.map(({ value }) => `mailto:${value.replace(/^mailto:/i, "")}`),
-      phones: card.tels.map(({ value }) => `tel:${value.replace(/^tel:/i, "")}`),
-    };
-    const addresses = card.addresses
-      .map(vcardAddress)
-      .filter((address): address is ContactAddress => address !== undefined);
-    if (addresses.length) data.addresses = addresses;
-    // The older DAV mapper folds ORG into NOTE; the current model supports it directly.
-    if (card.org) data.organization = card.org.join("; ");
-    delete data.note;
-    if (card.note !== undefined) data.note = card.note;
+  const rows = cards.map((card): ImportRow => {
+    const { data, leftOut } = importedContact(card, region);
     const warnings: string[] = [];
-    const firstUrl = card.urls?.[0];
-    if (firstUrl) data.webId = firstUrl.value;
-    if ((card.urls?.length ?? 0) > 1)
+    if (leftOut.length)
       warnings.push(
-        "Only the first web address can be saved, as their Solid account. Keep the original file for the others.",
-      );
-    if (card.bday !== undefined) {
-      const birthday = vcardBirthday(card.bday);
-      if (birthday) data.birthday = birthday;
-      else
-        warnings.push(
-          "Only a birthday with a year, month and day can be saved. Keep the original file.",
-        );
-    }
-    if (card.photo !== undefined) {
-      if (secureContactUrl(card.photo)) data.photo = card.photo;
-      else
-        warnings.push(
-          "Only a photo at a secure web address (https) can be saved. Keep the original file.",
-        );
-    }
-    if (card.title !== undefined || card.categories.length)
-      warnings.push(
-        "Titles and source labels cannot be saved by this contact model. Keep the original file.",
+        `Can't be saved here, so left out: ${leftOut.join(", ")}. Keep the original file.`,
       );
     if ([...card.emails, ...card.tels].some((field) => field.parameters.TYPE?.length))
-      warnings.push("Email and phone types cannot be saved by this contact model.");
-
-    const validation = contactFormSchema.safeParse(contactFormDefaults(data));
-    if (!validation.success)
-      warnings.push(...validation.error.issues.map((issue) => issue.message));
+      warnings.push("Types such as home or work aren't kept for emails and phones.");
+    const validation = schema.safeParse(contactFormDefaults(data));
+    if (validation.success) Object.assign(data, contactFormData(validation.data, schema, phone));
+    else warnings.push(...validation.error.issues.map((issue) => issue.message));
     const duplicates = duplicateContacts(data, seen).map((person) => person.name);
     seen.push(data);
-    if (validation.success) Object.assign(data, contactFormData(validation.data));
     return {
       data,
+      labels: present(card.categories),
       warnings,
       duplicates,
       valid: validation.success,
       include: validation.success && !duplicates.length,
     };
   });
+  return { rows, skipped };
 }
-export function exportContacts(contacts: readonly ContactData[]): string {
+
+/** A contact to export, with the names of its labels. */
+export type ExportedContact = ContactData & { labels?: readonly string[] };
+export function exportContacts(contacts: readonly ExportedContact[]): string {
   return serializeVCards(
     contacts.map((data) => ({
       version: "4.0",
@@ -171,8 +224,10 @@ export function exportContacts(contacts: readonly ContactData[]): string {
       })),
       tels: (data.phones ?? []).map((value) => ({ value, parameters: { VALUE: ["uri"] } })),
       addresses: (data.addresses ?? []).map(adr),
-      categories: [],
-      ...(data.webId === undefined ? {} : { urls: [{ value: data.webId, parameters: {} }] }),
+      categories: [...(data.labels ?? [])],
+      ...(data.webId === undefined
+        ? {}
+        : { urls: [{ value: data.webId, parameters: { TYPE: [ACCOUNT_TYPE] } }] }),
       ...(data.organization === undefined ? {} : { org: [data.organization] }),
       ...(data.note === undefined ? {} : { note: data.note }),
       // vCard 4 writes a date in the basic format (RFC 6350 section 4.3.1).
@@ -181,42 +236,71 @@ export function exportContacts(contacts: readonly ContactData[]): string {
     })),
   );
 }
+/** A label for imported contacts: one the person chose, or one named in the file. */
+export interface ImportLabel {
+  name: string;
+  /** The identifier of the label the person chose. */
+  id?: string;
+}
+export interface ImportTarget {
+  /** Adds the contacts as one change. `created` has the ones that were saved, in order. */
+  createMany(
+    contacts: readonly ContactData[],
+    options: { onProgress(completed: number): void },
+  ): Promise<{ created: string[]; failed: { index: number; reason: string }[] }>;
+  addLabel(label: ImportLabel, ids: readonly string[]): Promise<unknown>;
+}
 export interface ImportResult {
   imported: string[];
-  failed: string[];
+  failed: { name: string; reason: string }[];
+  /** The names of labels that could not be added. */
   labelFailed: string[];
 }
-/** At most three outstanding creates; controller serializes writes to the shared people index. */
+/** The labels named in the file for the contacts chosen; names differing only in case are one. */
+export function fileLabels(rows: readonly ImportRow[]): string[] {
+  const names = new Map<string, string>();
+  for (const name of rows.filter((row) => row.include).flatMap((row) => row.labels))
+    if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  return [...names.values()];
+}
+/**
+ * Save the chosen rows as one batch, then add each label to all of its contacts in one write.
+ * Rejects only when the batch as a whole could not be confirmed.
+ */
 export async function importContacts(
   rows: readonly ImportRow[],
-  create: (data: ContactData) => Promise<string>,
-  label: ((id: string) => Promise<unknown>) | undefined,
-  progress: (completed: number) => void,
+  target: ImportTarget,
+  { label, fromFile = false }: { label?: ImportLabel | undefined; fromFile?: boolean },
+  onProgress: (completed: number) => void,
 ): Promise<ImportResult> {
   const selected = rows.filter((row) => row.include);
-  const result: ImportResult = { imported: [], failed: [], labelFailed: [] };
-  let cursor = 0;
-  let completed = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(3, selected.length) }, async () => {
-      while (cursor < selected.length) {
-        const row = selected[cursor++] as ImportRow;
-        try {
-          const id = await create(row.data);
-          result.imported.push(id);
-          if (label) {
-            try {
-              await label(id);
-            } catch {
-              result.labelFailed.push(row.data.name);
-            }
-          }
-        } catch {
-          result.failed.push(row.data.name);
-        }
-        progress(++completed);
-      }
-    }),
+  const { created, failed } = await target.createMany(
+    selected.map((row) => row.data),
+    { onProgress },
   );
+  const missed = new Set(failed.map(({ index }) => index));
+  const saved = selected
+    .filter((_, index) => !missed.has(index))
+    .map((row, index) => ({ row, id: created[index] as string }));
+  const result: ImportResult = {
+    imported: created,
+    failed: failed.map(({ index, reason }) => ({
+      name: (selected[index] as ImportRow).data.name,
+      reason,
+    })),
+    labelFailed: [],
+  };
+  const additions: [ImportLabel, string[]][] = [];
+  if (label && created.length) additions.push([label, created]);
+  if (fromFile)
+    for (const name of fileLabels(saved.map(({ row }) => row)))
+      additions.push([
+        { name },
+        saved
+          .filter(({ row }) => row.labels.some((l) => l.toLowerCase() === name.toLowerCase()))
+          .map(({ id }) => id),
+      ]);
+  for (const [added, ids] of additions)
+    await target.addLabel(added, ids).catch(() => result.labelFailed.push(added.name));
   return result;
 }

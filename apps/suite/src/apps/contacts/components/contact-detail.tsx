@@ -91,6 +91,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
   // A contact's photo can be on any host, so fetching it on open would tell that host who
   // looked and when (a tracking beacon). It loads only after the person asks (review L8).
   const [shownPhoto, setShownPhoto] = useState<string>();
+  const [failedPhoto, setFailedPhoto] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
@@ -137,7 +138,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => downloadContacts([person.data])}>
+                <DropdownMenuItem onSelect={() => downloadContacts([person], state.data.groups)}>
                   <Download aria-hidden="true" />
                   Export (.vcf)
                 </DropdownMenuItem>
@@ -179,16 +180,34 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                   contact={contact}
                   large
                   photo={shownPhoto === person.data.photo ? shownPhoto : undefined}
+                  onPhotoError={() => {
+                    setFailedPhoto(shownPhoto);
+                    setShownPhoto(undefined);
+                  }}
                 />
                 <h2>{person.data.name}</h2>
-                {person.data.photo && shownPhoto !== person.data.photo && (
+                {person.data.photo && (
+                  // One button for both, so it keeps the focus when it is pressed.
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setShownPhoto(person.data.photo)}
+                    onClick={() => {
+                      setFailedPhoto(undefined);
+                      setShownPhoto(
+                        shownPhoto === person.data.photo ? undefined : person.data.photo,
+                      );
+                    }}
                   >
-                    Show photo
+                    {shownPhoto === person.data.photo ? "Hide photo" : "Show photo"}
                   </Button>
+                )}
+                {person.data.photo && (
+                  <p
+                    role="status"
+                    className={failedPhoto === person.data.photo ? undefined : "sr-only"}
+                  >
+                    {failedPhoto === person.data.photo ? "The photo couldn't be loaded." : ""}
+                  </p>
                 )}
                 {person.data.organization && <p>{person.data.organization}</p>}
               </header>

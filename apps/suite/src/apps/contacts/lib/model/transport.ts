@@ -14,11 +14,26 @@ import { documentUrl } from "./data";
 // Bound synchronous parser work as well as network buffering, independently of discovery caps.
 export const MAX_RDF_BYTES = 512 * 1024;
 export const MAX_RDF_QUADS = 10_000;
+export interface RdfLimits {
+  bytes: number;
+  quads: number;
+}
+/** What one contact's document may hold. */
+export const DOCUMENT_LIMITS: RdfLimits = { bytes: MAX_RDF_BYTES, quads: MAX_RDF_QUADS };
+/**
+ * What a document that grows with the address book may hold: the people and label indexes, and a
+ * label's own list of members.
+ */
+export const INDEX_LIMITS: RdfLimits = { bytes: 8 * 1024 * 1024, quads: 100_000 };
 
-async function boundedResponse(response: Response, signal?: AbortSignal): Promise<Response> {
+async function boundedResponse(
+  response: Response,
+  limits: RdfLimits,
+  signal?: AbortSignal,
+): Promise<Response> {
   if (!response.ok) return response;
   try {
-    const text = await readBoundedText(response, MAX_RDF_BYTES, signal);
+    const text = await readBoundedText(response, limits.bytes, signal);
     return new Response(text || null, {
       status: response.status,
       headers: response.headers,
@@ -43,6 +58,18 @@ export interface Change {
   dataset?: DatasetCore;
   /** null means create; every replacement/deletion requires a strong ETag. */
   etag: string | null;
+  /** Default: `DOCUMENT_LIMITS`. */
+  limits?: RdfLimits;
+}
+
+/** The document as it would be sent. Throws a `RangeError` when it is over its limits. */
+async function encoded(dataset: DatasetCore, limits = DOCUMENT_LIMITS): Promise<string> {
+  if (dataset.size > limits.quads)
+    throw new RangeError("Contacts RDF dataset exceeds the quad limit.");
+  const body = await serialize([...dataset]);
+  if (new TextEncoder().encode(body).byteLength > limits.bytes)
+    throw new RangeError("Contacts RDF document exceeds the byte limit.");
+  return body;
 }
 
 export class ContactsWriteError extends Error {
@@ -85,18 +112,24 @@ export class ContactsTransport {
     url: string,
     parse: (dataset: DatasetCore) => T,
     signal?: AbortSignal,
+    limits = DOCUMENT_LIMITS,
   ): Promise<Snapshot<T>> {
     const target = this.url(url);
     const result = await fetchRdf(target, {
       // fetchRdf accepts inline JSON-LD and refuses remote contexts by default.
-      fetch: async (input, init) => boundedResponse(await this.fetch(input, init), signal),
+      fetch: async (input, init) => boundedResponse(await this.fetch(input, init), limits, signal),
       ...(signal === undefined ? {} : { signal }),
     });
     signal?.throwIfAborted();
-    if (result.dataset.size > MAX_RDF_QUADS) {
+    if (result.dataset.size > limits.quads) {
       throw new RangeError("Contacts RDF dataset exceeds the quad limit.");
     }
     return { url: target, etag: result.etag, dataset: result.dataset, data: parse(result.dataset) };
+  }
+
+  /** Refuse changes that `commit` would refuse for their size, before anything is recorded. */
+  async checkSize(changes: readonly Change[]): Promise<void> {
+    for (const { dataset, limits } of changes) if (dataset) await encoded(dataset, limits);
   }
 
   async commit(
@@ -119,15 +152,8 @@ export class ContactsTransport {
         }
         let body: string | undefined;
         if (change.dataset !== undefined) {
-          // AUTHORED-BY Codex GPT-6
-          if (change.dataset.size > MAX_RDF_QUADS) {
-            throw new RangeError("Contacts RDF dataset exceeds the quad limit.");
-          }
           headers.set("Content-Type", "text/turtle");
-          body = await serialize([...change.dataset]);
-          if (new TextEncoder().encode(body).byteLength > MAX_RDF_BYTES) {
-            throw new RangeError("Contacts RDF document exceeds the byte limit.");
-          }
+          body = await encoded(change.dataset, change.limits);
         }
         return { url, headers, body };
       }),
@@ -160,4 +186,9 @@ export function replacement<T>(snapshot: Snapshot<T>, dataset?: DatasetCore): Ch
   if (snapshot.etag === null)
     throw new TypeError("A strong ETag is required; reload before writing.");
   return { url: snapshot.url, etag: snapshot.etag, ...(dataset === undefined ? {} : { dataset }) };
+}
+
+/** The replacement of an index (or a label), which may grow past one contact's limits. */
+export function indexReplacement<T>(snapshot: Snapshot<T>, dataset: DatasetCore): Change {
+  return { ...replacement(snapshot, dataset), limits: INDEX_LIMITS };
 }
