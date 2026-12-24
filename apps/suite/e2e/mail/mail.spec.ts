@@ -106,7 +106,8 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   // The sender, the date and the gap between them open the conversation, not only its subject.
   for (const part of [".mail-row-people", "time"]) {
     const list = page.url();
-    await rows.first().locator(part).click();
+    // The whole row is one link, which lies over them on a phone.
+    await rows.first().locator(part).click({ force: true });
     await expect(
       page.getByRole("heading", { name: "Saturday at the garden", exact: true }),
     ).toBeVisible();

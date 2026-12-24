@@ -1175,6 +1175,27 @@ describe("contacts without an account", () => {
     fireEvent.change(input, { target: { value } });
     return input;
   };
+  it("can wait for a click, a key or a letter before it lists anybody", () => {
+    function Waiting() {
+      const [query, onQueryChange] = useState("");
+      return (
+        <PeoplePicker
+          contacts={{ people: [], state: { kind: "ready" } }}
+          value={[]}
+          onChange={() => {}}
+          {...{ query, onQueryChange }}
+          useProfile={() => ({ loading: false })}
+          openOnFocus={false}
+        />
+      );
+    }
+    render(<Waiting />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(input);
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+  });
   it("asks who is meant when somebody with an account has the same email", () => {
     const ann = {
       webId: "https://ann.example/#me",

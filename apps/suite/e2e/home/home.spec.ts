@@ -77,7 +77,9 @@ test("Home greets Alice, shows identity, music provenance and app sections", asy
     "/docs",
   );
   const notes = page.getByRole("list", { name: "Notes items", exact: true });
-  await expect(notes.getByText("Added by you")).toBeVisible();
+  // Only what came from elsewhere says so.
+  await expect(notes.getByRole("listitem").first()).toBeVisible();
+  await expect(notes.getByText("Added by you")).toHaveCount(0);
   const docs = page.getByRole("list", { name: "Documents items", exact: true });
   const launch = docs.getByRole("listitem", { name: "Launch plan", exact: true });
   await expect(

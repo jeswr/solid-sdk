@@ -166,6 +166,12 @@ export function AppSearch({ app, search }: AppSearchProps) {
   );
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
+  /** The search led to another page, so focus goes there and not back to the button. */
+  const left = useRef(false);
+  const leave = () => {
+    left.current = true;
+    setOpen(false);
+  };
   if (!phone) return <SearchBoxWithSuite app={app} search={search} />;
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -178,15 +184,21 @@ export function AppSearch({ app, search }: AppSearchProps) {
         ref={content}
         side="top"
         className="shell-search-sheet"
-        onSubmit={() => setOpen(false)}
+        onSubmit={leave}
+        onCloseAutoFocus={(event) => {
+          if (!left.current) return;
+          event.preventDefault();
+          document.getElementById("main-content")?.focus({ preventScroll: true });
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
+          left.current = false;
           content.current?.querySelector("input")?.focus();
         }}
       >
         <SheetTitle>{search.placeholder}</SheetTitle>
         <SheetDescription className="sr-only">Type a word, then press Enter.</SheetDescription>
-        <SearchBoxWithSuite app={app} search={search} onLeave={() => setOpen(false)} />
+        <SearchBoxWithSuite app={app} search={search} onLeave={leave} />
       </SheetContent>
     </Sheet>
   );

@@ -272,7 +272,7 @@ export const ar = {
   navigation: {
     apps: "التطبيقات",
     more: "المزيد",
-    moreApps: "مزيد من التطبيقات",
+    moreApps: "المزيد من التطبيقات",
     closeApps: "إغلاق التطبيقات",
     filter: "تصفية التطبيقات",
     refreshing: "جارٍ تحديث تفضيلات التطبيقات",

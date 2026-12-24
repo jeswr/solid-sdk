@@ -137,7 +137,9 @@ test("statements from a bank we don't know are checked with the person, then add
   await expect(dates.getByRole("alert")).toBeInViewport();
   await accessible(page);
   await dates.getByLabel("03/02/2026 is 3 February 2026").check();
-  await expect(page.getByRole("row", { name: "3 February 2026 Rent −£1,050.00" })).toBeVisible();
+  await expect(
+    page.getByRole("row", { name: "3 February 2026 Rent None −£1,050.00" }),
+  ).toBeVisible();
   await expect(page.getByRole("row", { name: "13 January 2026 Coffee −£2.50" })).toHaveCount(2);
   await expect(page.getByLabel("Account in Money").nth(1).locator("option:checked")).toHaveText(
     "Same as february.csv",

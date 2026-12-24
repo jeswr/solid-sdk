@@ -161,6 +161,11 @@ export interface PeoplePickerProps {
   /** False when the host's own button also takes the typed entry; Enter still adds it here. */
   addButton?: boolean;
   placeholder?: string;
+  /**
+   * False when a dialog opens with focus here and has more below: the list then waits for a click,
+   * an arrow key or a letter, so that it does not cover the rest.
+   */
+  openOnFocus?: boolean;
   /** Replaces the hint under the field, e.g. when it also finds groups. */
   help?: string;
   contacts: {
@@ -183,6 +188,7 @@ export function PeoplePicker({
   label,
   addLabel,
   addButton = true,
+  openOnFocus = true,
   placeholder,
   help,
   contacts,
@@ -390,7 +396,8 @@ export function PeoplePicker({
           aria-activedescendant={expanded && activeOption ? `${id}-option-${active}` : undefined}
           aria-invalid={!!error}
           aria-describedby={`${id}-help${expanded && prompt ? ` ${id}-prompt` : ""}${error ? ` ${id}-error` : ""}`}
-          onFocus={() => setOpen(true)}
+          onFocus={() => openOnFocus && setOpen(true)}
+          onClick={() => setOpen(true)}
           onBlur={() => {
             setOpen(false);
             setActiveKey(null);

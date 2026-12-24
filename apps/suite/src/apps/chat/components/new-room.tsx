@@ -299,6 +299,7 @@ function NewConversation({
               <div onPointerDownCapture={keepPickerFocus}>
                 <PeoplePicker
                   label="To"
+                  openOnFocus={false}
                   contacts={{
                     people: matchingPeople(contacts.people, query),
                     withoutAccount: contacts.withoutAccount,

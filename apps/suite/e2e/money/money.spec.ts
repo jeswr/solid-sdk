@@ -297,6 +297,10 @@ test("adding from anywhere, filing with one tap, searching and editing", async (
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await expect(amount).toHaveValue("7");
   await page.keyboard.press("Escape");
+  await page
+    .getByRole("alertdialog", { name: "Discard this transaction?" })
+    .getByRole("button", { name: "Discard", exact: true })
+    .click();
   await expect(dialog).toBeHidden();
   const guess = page.getByRole("button", { name: /^File SQ .* under Coffee$/ });
   await guess.click();

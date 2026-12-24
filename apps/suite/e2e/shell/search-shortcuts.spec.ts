@@ -59,8 +59,9 @@ test("groups, caps and labels local results; keyboard opens a result", async ({ 
   const active = await input.getAttribute("aria-activedescendant");
   expect(active).toBeTruthy();
   await expect(page.locator(`[id="${active}"]`)).toHaveAttribute("aria-selected", "true");
+  // People come first among results that match equally well.
   await input.press("Enter");
-  await expect(page.getByText("Opened Project file 1.pdf", { exact: true })).toBeVisible();
+  await expect(page.getByText("Opened Project contact: Rowan Vale", { exact: true })).toBeVisible();
   await expect(page.getByRole("listbox")).toHaveCount(0);
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
