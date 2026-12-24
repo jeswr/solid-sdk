@@ -214,6 +214,7 @@ export function createWalletState(
     existing?: WalletRecord,
     file?: Blob,
     credentialSource?: string,
+    failed: (error: unknown) => void = onFailure,
   ) {
     const url = existing?.url ?? `pending:${crypto.randomUUID()}`;
     available(url);
@@ -260,9 +261,21 @@ export function createWalletState(
           () => inDoubt.set(url, old),
         );
       }
-      onFailure(error);
+      failed(error);
       throw error;
     }
+  }
+  /** Gives cards their place in the list, all at once, and says once when some couldn't be saved. */
+  async function arrange(places: readonly { item: WalletRecord; position: number | undefined }[]) {
+    const results = await Promise.allSettled(
+      places.map(async ({ item: { url }, position }) => {
+        // As it is now: it may have been changed or deleted while the cards were being arranged.
+        const item = snapshot.items.find((card) => card.url === url);
+        if (item) await save({ ...item, position }, item, undefined, undefined, () => {});
+      }),
+    );
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) onFailure(failure.reason);
   }
   /** The deletes that can be taken back, without this one. */
   const without = (item: WalletRecord) => snapshot.undoable?.filter((entry) => entry.item !== item);
@@ -333,6 +346,7 @@ export function createWalletState(
     repository,
     refresh,
     save,
+    arrange,
     remove,
     dispose,
     getSnapshot: () => snapshot,

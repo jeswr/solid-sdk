@@ -353,3 +353,33 @@ it("reports skipped invalid records alongside successfully loaded documents", as
   await state.refresh();
   expect(state.getSnapshot()).toMatchObject({ phase: "ready", items: [item], skippedRecords: 1 });
 });
+
+it("gives several cards their place at once, as they are now, and says once what failed", async () => {
+  const { state, repository, failed } = fixture();
+  const [second, third] = ["two", "three"].map((name) => ({
+    ...item,
+    url: `https://pod.example/wallet/${name}.ttl`,
+    name,
+  })) as [WalletRecord, WalletRecord];
+  vi.mocked(repository.list).mockResolvedValue([item, { ...second, notes: "New" }]);
+  await state.refresh();
+  // The list was opened before the second card got its notes and the third was deleted.
+  const done = state.arrange([
+    { item: second, position: 1 },
+    { item, position: 2 },
+    { item: third, position: 3 },
+  ]);
+  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([1, 2]);
+  await done;
+  expect(vi.mocked(repository.save).mock.calls[0]?.[0]).toMatchObject({
+    notes: "New",
+    position: 1,
+  });
+  expect(repository.save).toHaveBeenCalledTimes(2);
+  expect(failed).not.toHaveBeenCalled();
+  vi.mocked(repository.save).mockRejectedValue("offline");
+  const now = state.getSnapshot().items;
+  await state.arrange(now.map((card) => ({ item: card, position: undefined })));
+  expect(failed.mock.calls).toEqual([["offline"]]);
+  expect(state.getSnapshot().items.map(({ position }) => position)).toEqual([1, 2]);
+});

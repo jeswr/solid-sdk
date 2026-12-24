@@ -451,6 +451,7 @@ function CardForm({
       notes: notes.trim() || undefined,
       tags: storedTags(tags),
       favourite: item?.favourite ?? false,
+      position: item?.position,
       file: attached,
       credential: item?.credential,
     };
