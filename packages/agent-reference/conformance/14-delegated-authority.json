@@ -60,20 +60,53 @@
     {
       "id": "AU-7",
       "status": "document-only",
-      "code": ["src/mechanisms/mandate-status.ts", "src/mechanisms/current-status.ts"],
-      "tests": ["test/mandate-status.test.ts"],
-      "traces": ["mortgage-main--mandate-suspended--authority-mandate-credential.json"],
+      "code": [
+        "src/mechanisms/mandate-status.ts",
+        "src/mechanisms/current-status.ts",
+        "src/mechanisms/mandate-status-answer.ts"
+      ],
+      "tests": [
+        "test/mandate-status.test.ts",
+        "test/mandate-status-answer.test.ts",
+        "test/mandate-status-runtime.test.ts",
+        "test/mandate-status-scenario.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--mandate-suspended--authority-mandate-credential.json",
+        "mortgage-status-answer--baseline.json",
+        "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+        "mortgage-status-answer--withdrawn-while-held--baseline.json"
+      ],
       "reasons": [],
-      "note": "The profile documents signed status, freshness and the meaning of suspension and revocation."
+      "note": "The profile documents signed status, freshness and the meaning of suspension and revocation. Both mandate profiles have running code: the principal's signed answer of mandate-signed 0.2 in src/mechanisms/mandate-status-answer.ts, which a host or scenario turns on, and the status list of mandate-credential in src/mechanisms/mandate-status.ts."
     },
     {
       "id": "AU-7a",
       "status": "partly",
-      "code": ["src/mechanisms/mandate-status.ts"],
-      "tests": ["test/mandate-status.test.ts"],
-      "traces": ["mortgage-main--mandate-suspended--authority-mandate-credential.json"],
+      "code": [
+        "src/mechanisms/mandate-status-answer.ts",
+        "src/mechanisms/mandate-status.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": [
+        "test/mandate-status.test.ts",
+        "test/mandate-status-answer.test.ts",
+        "test/mandate-status-runtime.test.ts",
+        "test/mandate-status-scenario.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--mandate-suspended--authority-mandate-credential.json",
+        "mortgage-status-answer--baseline.json",
+        "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+        "mortgage-status-answer--withdrawn-while-held--baseline.json",
+        "mortgage-status-answer--earlier-answer-repeated--baseline.json",
+        "mortgage-status-answer--status-unreachable--baseline.json",
+        "mortgage-status-answer--no-status-place--baseline.json"
+      ],
       "reasons": [],
-      "note": "Added 15 December 2026. Under the credential mandate profile, src/mechanisms/mandate-status.ts maps a revoked or suspended status to mandate-withdrawn and a failed lookup to lookup-failed, and reuses a checked answer for at most one minute; test/mandate-status.test.ts and the suspended-mandate trace exercise those. Not met: no code or test compares the time a status answer was made with the time the action was proposed or received, requires the answer to state an expiry, or fetches status again when a held action resumes."
+      "note": "Added 15 December 2026. Met by mandate-signed 0.2 where a host or scenario turns signed status answers on (mandateStatusAnswers). Each gate then fetches the answer before an action with lasting effect, uses one that says in force only when it was made at or after the message arrived, the action was proposed or a held action resumed, and refuses an answer with no expiry, a past expiry or a time in the future. The own gate checks again just before a held message leaves. The specification does not define lasting effect: the code takes it as every propose, accept, invoke and deliver message and every action the own gate authorises. A verified withdrawal that has not expired ends the mandate even when it was signed before the message arrived, because a withdrawn mandate does not come back. Not met elsewhere: mandate-credential still uses a checked status list again for up to one minute, does not compare its time with the time of the action, and does not fetch it again when a held action resumes; the mandates of the other recorded scenarios name no status place and run version 0.1 of mandate-signed, whose gates do not ask."
     },
     {
       "id": "AU-8",
