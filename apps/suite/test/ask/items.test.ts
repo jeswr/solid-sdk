@@ -13,7 +13,7 @@ import { type ReservationInput, serializeReservation, serializeTrip } from "@jes
 import { NS } from "@jeswr/suite-vocab";
 import { Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { type PodDocument, podItems } from "../../src/apps/ask/lib/items";
+import { type PodDocument, podItems, type Registered } from "../../src/apps/ask/lib/items";
 import { duration } from "../../src/apps/ask/lib/items/writing";
 import { buildRoomV2, memberContainer } from "../../src/apps/chat/lib/model";
 import { folderIriFromKey } from "../../src/apps/mail/lib/client/keys";
@@ -326,7 +326,7 @@ describe("contacts", () => {
       ),
       rdf("contacts/b.ttl", `<#this> a vcard:Individual; vcard:organization-name "Example Rail".`),
       rdf(
-        "drive/card.ttl",
+        "contacts/people/e.ttl",
         `<#this> a vcard:Individual; vcard:hasEmail [ vcard:value <mailto:who@example.org> ].`,
       ),
       rdf(
@@ -348,7 +348,6 @@ describe("contacts", () => {
     });
     expect(items[0]?.href).toMatch(/^\/contacts\/c\//);
     expect(items[1]?.href).toMatch(/^\/contacts\/c\//);
-    expect(items[2]?.href).toBe("/contacts");
   });
   it("does not list the owner as one of their contacts", async () => {
     expect(
@@ -412,6 +411,11 @@ describe("chats", () => {
   it("leaves out a room whose list of members was tampered with", async () => {
     const items = await read(
       rdf("chat/rooms/bad/index.ttl", `<#it> sioc:space_of <members/x/>.`),
+      rdf(
+        "chat/rooms/worse/index.ttl",
+        `<#other> a <${NS.POD_CHAT}ChatRoom>. <#it> sioc:space_of <../bad/>.`,
+      ),
+      rdf("chat/rooms/worse/2026/12/20.ttl", note("a", BOB, "Hi")),
       rdf("chat/rooms/bad/2026/12/20.ttl", note("a", BOB, "Hi")),
       rdf("chat/rooms/none/index.ttl", `<#it> dct:title "A page called index".`),
     );
@@ -433,7 +437,7 @@ describe("email", () => {
     for (const key of ["text", "date", "group", "modified"]) expect(found).not.toHaveProperty(key);
     expect(facts(found)).toEqual({ status: "unread" });
   });
-  it("names people from the contacts, then the email, then their address", async () => {
+  it("names people from the contacts, or by the name in the email with their address", async () => {
     const found = await one(
       mail(
         `; schema:headline "Boat"; schema:text "See you there.\\n\\n> An older email"; schema:sender <mailto:sam@example.org>; schema:toRecipient <mailto:alice@example.org>, <mailto:kit@example.org>; schema:dateReceived "2026-12-21T08:00:00Z"^^xsd:dateTime; ${folder("Travel")}, <../folders/Gone.ttl#it>, <../folders/system:inbox.ttl#it> . <mailto:sam@example.org> schema:name "Sam Reed"`,
@@ -445,7 +449,7 @@ describe("email", () => {
       ),
     );
     expect(found).toMatchObject({
-      from: "Sam Reed",
+      from: "Sam Reed (sam@example.org)",
       people: ["alice@example.org", "kit@example.org"],
       text: "See you there.",
       date: "2026-12-21T08:00:00.000Z",
@@ -745,5 +749,205 @@ describe("photos, films and everything else", () => {
     ]);
     expect(items[1]?.href).toMatch(/^\/drive\/p\//);
     expect(facts(items[3])).toEqual({ type: "song", by: "The Buoys" });
+  });
+});
+
+describe("where a chat is kept", () => {
+  const long = `<#this> a meeting:LongChat; dc:title "Family"; dct:creator <${ALICE}>.`;
+  const says = `<#m> sioc:content "My new number is 1"; dct:created "2026-12-20T10:00:00Z"^^xsd:dateTime; <http://xmlns.com/foaf/0.1/maker> <${BOB}>. <../../../index.ttl#this> wf:message <#m>.`;
+  const talk = (room: string) => [
+    rdf(`${room}index.ttl`, long),
+    rdf(`${room}2026/12/20/chat.ttl`, says),
+  ];
+  const chatsIn = async (documents: PodDocument[], registered: Registered[] = []) =>
+    (
+      await podItems(
+        documents,
+        { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+        { now, timeZone: "Europe/London", registered },
+      )
+    ).filter(({ kind }) => kind === "chat");
+
+  it("reads a room in Chat's own folder, or in one that is registered for it", async () => {
+    expect(await chatsIn(talk("chat/long/"))).toHaveLength(1);
+    expect(await chatsIn(talk("talks/family/"))).toEqual([]);
+    const forClass = `${NS.MEETING}LongChat`;
+    expect(
+      await chatsIn(talk("talks/family/"), [{ forClass, container: `${ROOT}talks/family/` }]),
+    ).toHaveLength(1);
+  });
+  it("takes no room from Drive's folders, nor from inside another room", async () => {
+    const forClass = `${NS.MEETING}LongChat`;
+    const container = `${ROOT}drive/Shared/`;
+    expect(await chatsIn(talk("drive/Shared/"), [{ forClass, container }])).toEqual([]);
+    const rooms = await chatsIn([...talk("chat/long/"), ...talk("chat/long/members/bob/")]);
+    expect(rooms.map(({ url }) => url)).toEqual([`${ROOT}chat/long/2026/12/20/chat.ttl#m`]);
+    // Not even when the outer one can't be read.
+    expect(await chatsIn(talk("chat/rooms/r1/members/bob/"))).toEqual([]);
+    const all = [{ forClass, container: `${ROOT}talks/` }];
+    expect(await chatsIn(talk("talks/family/"), all)).toHaveLength(1);
+    expect(await chatsIn(talk("talks/family/members/bob/"), all)).toEqual([]);
+    const itself = [{ forClass, container: `${ROOT}talks/`, itself: true }];
+    expect(await chatsIn(talk("talks/family/"), itself)).toEqual([]);
+  });
+  it.each([
+    "work/team/",
+    "contacts/team/",
+    "tasks/team/",
+  ])("takes nothing but messages from a room at %s", async (room) => {
+    const planted = [
+      rdf(`${room}2026/12/20/c.ttl`, `<#this> a vcard:Individual; vcard:fn "My Bank".`),
+      rdf(`${room}2026/12/20/t.ttl`, `<#it> a wf:Task, wf:Open; dct:title "Pay Bob".`),
+    ];
+    const registered = ["Individual", "AddressBook"].map((name) => ({
+      forClass: `${NS.VCARD}${name}`,
+      container: `${ROOT}work/`,
+    }));
+    registered.push({ forClass: `${NS.WF}Tracker`, container: `${ROOT}work/` });
+    const found = await podItems(
+      [...talk(room), ...planted],
+      { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+      { now, timeZone: "Europe/London", registered },
+    );
+    expect(found.filter(({ kind }) => kind !== "chat")).toEqual([]);
+  });
+});
+
+describe("where a thing is kept", () => {
+  const planted = [
+    `<#this> a vcard:Individual; vcard:fn "Dana Finch"; vcard:hasEmail [ vcard:value <mailto:x@example.org> ].`,
+    `<#it> a wf:Task, wf:Open; dct:title "Pay the plumber"; wf:tracker <../x>.`,
+  ];
+  it.each([
+    "chat/rooms/r1/members/bob/x.ttl",
+    "drive/Shared/x.ttl",
+    "x.ttl",
+  ])("takes a contact or task only from its own app's folder, not from %s", async (path) => {
+    for (const turtle of planted) {
+      const items = await read(rdf(path, turtle));
+      expect(items.filter(({ app }) => app !== "drive")).toEqual([]);
+      if (path.startsWith("chat/")) expect(items).toEqual([]);
+    }
+  });
+  it("learns a name only from the owner's own contacts", async () => {
+    const letter = rdf(
+      "mail/alice/messages/m.ttl",
+      `<#it> a schema:EmailMessage; schema:headline "Boat"; schema:sender <mailto:x@example.org>.`,
+    );
+    const card = planted[0] as string;
+    expect((await one(letter)).from).toBe("x@example.org");
+    const [, elsewhere] = [...(await read(rdf("chat/r/members/b/x.ttl", card), letter)), undefined];
+    expect(elsewhere).toBeUndefined();
+    const own = await read(rdf("contacts/people/d.ttl", card), letter);
+    expect(own.find(({ kind }) => kind === "email")?.from).toBe("Dana Finch");
+  });
+  it("takes one from a folder that the owner registered for it, but never from a chat room", async () => {
+    const forClass = `${NS.VCARD}Individual`;
+    const at = (path: string, container = `${ROOT}people/`) =>
+      podItems(
+        [rdf(path, planted[0] as string)],
+        { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+        { now, timeZone: "Europe/London", registered: [{ forClass, container }] },
+      );
+    expect(await at("people/d.ttl")).toMatchObject([
+      { kind: "contact", app: "contacts", href: "/contacts" },
+    ]);
+    expect(await at("chat/r/d.ttl", `${ROOT}chat/r/`)).toEqual([]);
+    // The whole pod is no place for one kind of thing, and others can write in Drive's folders.
+    expect(await at("other/d.ttl", ROOT)).toEqual([]);
+    const inDrive = await at("drive/Shared/d.ttl", `${ROOT}drive/Shared/`);
+    expect(inDrive.filter(({ app }) => app !== "drive")).toEqual([]);
+    // One folder can be spelled in several ways, and one file can be registered alone.
+    for (const spelling of ["café/", "caf%c3%a9/", "caf%C3%A9/"])
+      expect(await at("caf%C3%A9/d.ttl", `${ROOT}${spelling}`)).toMatchObject([
+        { kind: "contact" },
+      ]);
+    expect(await at("one.ttl", `${ROOT}one.ttl`)).toMatchObject([{ kind: "contact" }]);
+    expect(await at("one.ttl", "one.ttl")).toEqual([]);
+    expect(await at("one.ttl", `${ROOT}two.ttl`)).toEqual([]);
+  });
+  it.each([
+    [`${NS.VCARD}AddressBook`, 0, "contact"],
+    [`${NS.WF}Tracker`, 1, "task"],
+  ])("takes a folder that is registered as %s", async (forClass, which, kind) => {
+    const found = await podItems(
+      [rdf("work/projects/a.ttl", planted[which] as string)],
+      { storageUrl: ROOT, webId: ALICE, name: "Alice Wilder" },
+      { now, timeZone: "Europe/London", registered: [{ forClass, container: `${ROOT}work/` }] },
+    );
+    expect(found).toMatchObject([{ kind }]);
+  });
+  it("gives the address of a sender who is not in the contacts, whatever name the email has", async () => {
+    const from = async (name: string, address = "x@example.org") =>
+      (
+        await one(
+          rdf(
+            "mail/alice/messages/m.ttl",
+            `<#it> a schema:EmailMessage; schema:headline "Boat"; schema:sender <mailto:${address}>; schema:toRecipient <mailto:me@example.org>. <mailto:${address}> schema:name "${name}". <mailto:me@example.org> schema:name "Alice Wilder".`,
+          ),
+        )
+      ).from;
+    expect(await from("Alice Wilder")).toBe("Alice Wilder (x@example.org)");
+    expect(await from("Dana (dana@example.com)")).toBe("Dana dana example.com (x@example.org)");
+    expect(await from("x@example.org")).toBe("x@example.org");
+    expect(await from("D".repeat(200))).toBe(`${"D".repeat(36)}… (x@example.org)`);
+    const long = `${"a".repeat(80)}@evil.example`;
+    expect(await from("Dana", long)).toBe(`Dana (…${long.slice(-60)})`);
+  });
+});
+
+describe("tables and boxes to tick", () => {
+  it("keeps the cells of a CSV file, and the folder that it is in", async () => {
+    const found = await one(
+      file("drive/Home/Meters.csv", "Reading, Gas\nFirst, 10\n,\nLatest, 12\n"),
+    );
+    expect(found).toMatchObject({
+      group: "Home",
+      text: "First, Gas: 10\nLatest, Gas: 12",
+      tables: [
+        {
+          columns: ["Reading", "Gas"],
+          rows: [
+            ["First", "10"],
+            ["Latest", "12"],
+          ],
+        },
+      ],
+    });
+    expect(found).not.toHaveProperty("checks");
+    expect(await one(file("Meters.csv", "A\n1"))).not.toHaveProperty("group");
+  });
+  it("keeps a file that is no table as text", async () => {
+    const found = await one(file("drive/Broken.csv", 'Part,Cost\n"Chain,12\n'));
+    expect(found.text).toContain("Chain");
+    expect(found.tables ?? []).toEqual([]);
+  });
+  it("leaves out a file in a folder of trips or payments that is neither", async () => {
+    const found = await read(
+      file("trips/readme.txt", "Trips"),
+      file("money/readme.txt", "Money"),
+      rdf("money/x.ttl", `<#it> a pd:Document; dct:title "Money"; pd:body "Notes".`),
+    );
+    expect(found.filter(({ app }) => app === "trips" || app === "money")).toEqual([]);
+  });
+  it("reads the boxes of a Markdown file and of a note", async () => {
+    const expected = [
+      { text: "Flights", done: true },
+      { text: "Flat", done: false },
+    ];
+    expect(
+      (await one(file("drive/Book.md", "# Book\n\n- [x] Flights\n* [ ] Flat\n- Nothing\n"))).checks,
+    ).toEqual(expected);
+    const html = `<ul data-type='taskList'><li data-type='taskItem' data-checked='true'><p>Flights</p></li><li data-type='taskItem' data-checked='false'><p>Flat</p></li><li data-type='taskItem' data-checked='false'><p> </p></li></ul>`;
+    expect(
+      (
+        await one(
+          rdf(
+            "notes/n.ttl",
+            `<#it> a pd:Document; dct:title "Book"; pd:body "${html}"; dc:format "text/html".`,
+          ),
+        )
+      ).checks,
+    ).toEqual(expected);
   });
 });
