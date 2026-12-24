@@ -3,7 +3,7 @@
 import { digestOf } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
 import { Buffer } from "../platform/index.js";
-import type { LedgerEntry } from "../store/ledger.js";
+import { type LedgerEntry, verifyLedger } from "../store/ledger.js";
 import { readTerms } from "./properties.js";
 
 export const faultKinds = [
@@ -72,14 +72,6 @@ export function laterMessage(message: JsonObject, at: string, purpose?: string):
   return changed;
 }
 
-function intact(entries: readonly LedgerEntry[]): boolean {
-  return entries.every(
-    (e, i) =>
-      e.hash === digestOf({ seq: e.seq, at: e.at, prev: e.prev, record: e.record }) &&
-      (i === 0 || e.prev === entries[i - 1]?.hash),
-  );
-}
-
 function payload(jws: string): JsonObject | undefined {
   try {
     const value: unknown = JSON.parse(
@@ -129,7 +121,7 @@ function purposeRestricted(
 
 /** Only records enter here. No scenario, expected answer, path name or injected label. */
 export function whoWasAtFault(recordA: PartyRecord, recordB: PartyRecord): Attribution {
-  if (![recordA, recordB].every((r) => intact(r.entries)))
+  if (![recordA, recordB].every((r) => verifyLedger(r.entries).ok))
     return {
       result: "cannot-tell",
       reason: "A supplied record has a broken hash chain.",

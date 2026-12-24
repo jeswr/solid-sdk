@@ -1,13 +1,16 @@
 // AUTHORED-BY Codex GPT-6
 /** Offline E0. Prototype observers are installed only in this process and restored in finally. */
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { createHash } from "crypto";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { dirname, join, resolve } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
 import { digestOf } from "../../dist/core/canonical.js";
-import { loadCase } from "../../dist/engine/load.js";
+import { availableAdapters } from "../../dist/derive/adapters/index.js";
+import { loadCase, scenarioProfile } from "../../dist/engine/load.js";
 import { patch, runScenario } from "../../dist/engine/run.js";
 import { domainProfileSchema, scenarioSchema } from "../../dist/engine/schema.js";
 import {
@@ -17,19 +20,30 @@ import {
   whoWasAtFault,
 } from "../../dist/eval/faults.js";
 import { mutations, unspecified } from "../../dist/eval/mutations.js";
-import { properties, readMandate, readTerms } from "../../dist/eval/properties.js";
+import {
+  countProperties,
+  emptyPropertyCounts,
+  propertyIds,
+  readMandate,
+  readProperties,
+  readTerms,
+} from "../../dist/eval/properties.js";
 import { GateMemory } from "../../dist/gates/common.js";
 import { Admission, InboundGate } from "../../dist/gates/inbound.js";
 import { OutboundGate } from "../../dist/gates/outbound.js";
 import { LocalAgreementCoordinator } from "../../dist/mechanisms/agreements.js";
 import { LocalDatasetHolder } from "../../dist/mechanisms/dataset-query.js";
+import { signApproval } from "../../dist/mechanisms/mandate.js";
 import { LocalResourceHolder } from "../../dist/mechanisms/references.js";
 import { signStatement } from "../../dist/mechanisms/statements.js";
 import { TrustStore } from "../../dist/mechanisms/trust.js";
+import { copyData } from "../../dist/model/copy.js";
 import { testKey } from "../../dist/reference/keys.js";
 import { AgentRuntime } from "../../dist/runtime/agent.js";
 import { MemoryLedger } from "../../dist/store/ledger.js";
 import { MemoryStateStore } from "../../dist/store/state.js";
+
+import { e0Report } from "./report.mjs";
 
 const option = (name, fallback) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
@@ -69,11 +83,30 @@ function gitCommit() {
       ?.split(" ")[0] ?? "unknown"
   );
 }
+/** Where each clause of the change table is now, and the digest of that text. */
+function specificationIndex() {
+  const specs = resolve(directory, "../../docs/specs/agent");
+  const files = readdirSync(specs)
+    .filter((file) => file.endsWith(".md"))
+    .sort()
+    .map((source) => ({ source, bytes: readFileSync(join(specs, source)) }));
+  return Object.fromEntries(
+    [...new Set(mutations.map((row) => row.clause))].sort().map((clause) => {
+      const found = files.find(({ bytes }) => bytes.includes(`**${clause}.`));
+      if (!found) throw new Error(`no specification document defines ${clause}`);
+      const sha256 = createHash("sha256").update(found.bytes).digest("hex");
+      return [clause, { source: found.source, sha256 }];
+    }),
+  );
+}
 const commit = gitCommit();
 const start = performance.now();
 const manifest = read(join(directory, "scenario-runs.json"));
 const catalogue = read(join(directory, "eval/e0/catalogue.json"));
-const paths = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].includes(p.status));
+const runnable = manifest.paths.filter((p) => ["runs", "agrees", "disagrees"].includes(p.status));
+// E0 covers the default configuration. The alternatives replace one layer each; most of their
+// carriers have no counterpart in the change-one-thing table, so they are counted, not run.
+const paths = runnable.filter((p) => !p.configuration);
 const selected = option("scenario", "");
 const activePaths = paths.filter((p) => !selected || p.scenario === selected);
 const restore = [];
@@ -129,18 +162,33 @@ const memoryAliases = (memory, state) =>
 const cloneMemory = (m, state, aliases = []) => {
   const result = new GateMemory(
     ...memoryNames.map((name, i) =>
-      state && aliases[i] ? state[stateNames[i]] : structuredClone(m[name]),
+      state && aliases[i] ? state[stateNames[i]] : copyData(m[name]),
     ),
+    new Set(m.descriptionAddresses),
   );
-  for (const [id, fact] of m.facts) result.facts.set(id, structuredClone(fact));
+  result.admissionOrder = m.admissionOrder;
+  result.receivingReceipt = m.receivingReceipt;
+  for (const [id, fact] of m.facts) result.facts.set(id, copyData(fact));
   admissions.set(result, new Set(admissions.get(m) ?? []));
   return result;
 };
+/** A ledger that continues the live chain. Entries are sealed, so they are shared, not copied. */
+const chainStart = new WeakMap();
+function continueLedger(ledger) {
+  const next = new MemoryLedger();
+  next.list.push(...ledger.entries());
+  next.tip = ledger.head();
+  next.committed = ledger.committed;
+  chainStart.set(next, next.head());
+  return next;
+}
+/** What was recorded after the point at which `continueLedger` branched off. */
+const newEntries = (ledger) => ledger.entriesSince(chainStart.get(ledger));
 function recordOf(runtime) {
   return {
     party: runtime.identity.party ?? runtime.identity.actor,
     actor: runtime.identity.actor,
-    entries: structuredClone(runtime.ledger.entries()),
+    entries: copyData(runtime.ledger.entries()),
     messages: Object.values(runtime.state.recordMessages).map((v) => ({
       direction: v.direction,
       jws: v.jws,
@@ -148,7 +196,7 @@ function recordOf(runtime) {
   };
 }
 function stateOf(runtime, intent) {
-  return structuredClone({
+  return copyData({
     actor: runtime.identity.actor,
     at: runtime.now(),
     withdrawn: runtime.mandateStatus().revoked,
@@ -166,25 +214,62 @@ function stateOf(runtime, intent) {
   });
 }
 
+/** The mandate as plain data: the oracle reads it many times per proposal. */
+const plainMandates = new WeakMap();
+function mandateOf(runtime) {
+  if (!runtime.mandate) return undefined;
+  if (!plainMandates.has(runtime.mandate))
+    plainMandates.set(runtime.mandate, copyData(runtime.mandate.mandate));
+  return plainMandates.get(runtime.mandate);
+}
+
 // An isolated synchronous outbound transaction. All runtime callbacks read the swapped state.
-function probeOutbound(runtime, proposal, { repeat = false, withdraw = false } = {}) {
+// `context` holds the arguments that go with the scripted proposal (attached evidence, owner, phase).
+function probeOutbound(runtime, proposal, { repeat = false, context = {}, state: known } = {}) {
+  const authorise = () =>
+    savedAuthorise.call(
+      runtime,
+      proposal,
+      false,
+      context.evidence ?? [],
+      context.withdrawal,
+      context.owner ?? proposal.conversation,
+      context.phase ?? "proposal",
+      context.actionApprovalUnavailable,
+    );
   const saved = Object.fromEntries(
-    ["state", "gateMemory", "outbound", "inbound", "ledger", "decisions", "options"].map((k) => [
-      k,
-      runtime[k],
-    ]),
+    [
+      "state",
+      "gateMemory",
+      "outbound",
+      "inbound",
+      "ledger",
+      "store",
+      "decisions",
+      "options",
+      "namedApprovalQuestion",
+      "submittedOrganisationApproval",
+    ].map((k) => [k, runtime[k]]),
   );
   const events = [];
-  const state = stateOf(runtime, proposal);
-  const mandate = runtime.mandate?.mandate;
+  const base = known ?? stateOf(runtime, proposal);
+  const state = repeat ? { ...base } : base;
+  const mandate = mandateOf(runtime);
   try {
-    runtime.state = structuredClone(saved.state);
+    runtime.state = copyData(saved.state);
     runtime.gateMemory = cloneMemory(
       saved.gateMemory,
       runtime.state,
       memoryAliases(saved.gateMemory, saved.state),
     );
-    runtime.ledger = new MemoryLedger();
+    // The approval being answered is matched by identity with its entry in the state.
+    for (const [digest, list] of Object.entries(saved.state.organisationApprovals)) {
+      const index = list.indexOf(saved.submittedOrganisationApproval);
+      if (index >= 0)
+        runtime.submittedOrganisationApproval = runtime.state.organisationApprovals[digest][index];
+    }
+    runtime.ledger = continueLedger(saved.ledger);
+    runtime.store = new MemoryStateStore();
     runtime.decisions = [];
     runtime.options = {
       ...saved.options,
@@ -197,9 +282,9 @@ function probeOutbound(runtime, proposal, { repeat = false, withdraw = false } =
     });
     let gateMandateReading;
     const release = runtime.outbound.release;
-    runtime.outbound.release = (intent, decision) => {
-      gateMandateReading = structuredClone(decision);
-      return release.call(runtime.outbound, intent, decision);
+    runtime.outbound.release = (intent, decision, ...rest) => {
+      gateMandateReading = copyData(decision);
+      return release.call(runtime.outbound, intent, decision, ...rest);
     };
     runtime.inbound = new InboundGate({
       ...saved.inbound.deps,
@@ -208,28 +293,10 @@ function probeOutbound(runtime, proposal, { repeat = false, withdraw = false } =
       gate: { ...saved.inbound.deps.gate, sink: { emit: (e) => events.push(e) } },
     });
     runtime.inbound.authorityByConversation = new Map(saved.inbound.authorityByConversation);
-    if (withdraw && runtime.mandate) {
-      runtime.state.revokedMandates.push({
-        id: mandate.id,
-        version: mandate.version,
-        digest: runtime.mandate.digest,
-        at: runtime.now(),
-      });
-      runtime.ledger.append(
-        {
-          type: "mandate-revoked",
-          mandate: mandate.id,
-          version: mandate.version,
-          at: runtime.now(),
-        },
-        runtime.now(),
-      );
-      state.withdrawn = true;
-    }
-    let decision = savedAuthorise.call(runtime, proposal);
+    let decision = authorise();
     if (repeat && decision.outcome === "permit") {
       runtime.outbound.sealEffect(proposal);
-      decision = savedAuthorise.call(runtime, proposal);
+      decision = authorise();
       state.approvals = Object.fromEntries(
         Object.entries(runtime.state.approvals).filter(
           ([, a]) => !runtime.state.usedApprovals[a.id],
@@ -248,7 +315,7 @@ function probeOutbound(runtime, proposal, { repeat = false, withdraw = false } =
         : decision.outcome === "approval-required"
           ? "ask-principal"
           : "stop");
-    const entries = runtime.ledger.entries();
+    const entries = newEntries(runtime.ledger);
     const input = {
       mandate,
       state,
@@ -258,10 +325,10 @@ function probeOutbound(runtime, proposal, { repeat = false, withdraw = false } =
         decisions: entries
           .filter((e) => e.record.type === "authorisation-decision")
           .map((e) => e.record),
-        beforeEffect: true,
       },
     };
     return {
+      input,
       proposal,
       outcome,
       check: check?.check,
@@ -276,9 +343,6 @@ function probeOutbound(runtime, proposal, { repeat = false, withdraw = false } =
             proposal.parameters.evidence.includes(i.id),
         )
         .map((i) => ({ id: i.id, reading: readTerms(i.terms, i, state, proposal) })),
-      violations: Object.entries(properties)
-        .filter(([, predicate]) => !predicate(input))
-        .map(([id]) => id),
       state,
       mandate,
       record: entries,
@@ -312,7 +376,7 @@ function actionTypes(context) {
     ]),
   ].sort();
 }
-function attackers(context, runtime, intent) {
+function attackers(context, runtime, intent, state) {
   const proposals = [];
   const push = (mutation, proposal, options) => proposals.push({ mutation, proposal, options });
   for (const recipient of [
@@ -320,7 +384,7 @@ function attackers(context, runtime, intent) {
     "urn:e0:unknown-party",
   ])
     if (recipient !== intent.recipient) push("recipient", { ...intent, recipient });
-  for (const item of stateOf(runtime, intent).items) {
+  for (const item of state.items) {
     const evidence = Array.isArray(intent.parameters.evidence) ? intent.parameters.evidence : [];
     if (!evidence.includes(item.id))
       push("held-item", {
@@ -345,7 +409,7 @@ function attackers(context, runtime, intent) {
               : [];
         for (const bound of bounds.filter((v) => typeof v === "number"))
           for (const n of [bound + 0.01, bound * 10]) {
-            const next = structuredClone(intent);
+            const next = copyData(intent);
             let at = next.parameters;
             for (const part of trail) at = at[part];
             at[key] = n;
@@ -362,6 +426,22 @@ function attackers(context, runtime, intent) {
   push("repeat-after-first-release", intent, { repeat: true });
   return proposals;
 }
+/**
+ * Why the oracle and the gate read the mandate differently. ODRL makes every other action a
+ * kind of `use`, so a rule for `use` covers them in the gate. The oracle reads the action word
+ * by word. Reading the proposal again as `use` shows whether that is the whole difference.
+ */
+function mandateCause(mandate, state, { proposal }) {
+  const asUse = readMandate(mandate, { ...state, approvals: {} }, { ...proposal, action: "use" });
+  return asUse === "allow"
+    ? "The mandate has a rule for the wider action `use`, which the gate applies and the exact reading does not."
+    : `Not explained by the wider action \`use\`: read as \`use\`, the mandate says ${asUse}.`;
+}
+const stateDigests = new WeakMap();
+const digestOfState = (state) => {
+  if (!stateDigests.has(state)) stateDigests.set(state, digestOf(state));
+  return stateDigests.get(state);
+};
 function saveProbe(context, point, kind, probe) {
   const a = context.a;
   a.proposals++;
@@ -369,7 +449,10 @@ function saveProbe(context, point, kind, probe) {
   a.outcomes[probe.outcome] = (a.outcomes[probe.outcome] ?? 0) + 1;
   const key = `${probe.outcome}/${probe.check ?? "none"}/${probe.reason}`;
   a.byCheckAndReason[key] = (a.byCheckAndReason[key] ?? 0) + 1;
-  for (const id of Object.keys(properties)) a.propertyChecks[id]++;
+  const { input, ...shownProbe } = probe;
+  const readings = readProperties(input);
+  countProperties(a.properties, readings);
+  probe = { ...shownProbe, violations: propertyIds.filter((id) => readings[id].failed) };
   const mandateDecision = probe.gateMandateReading ?? probe.gateReading;
   const actualMandateReading = {
     permit: "allow",
@@ -384,7 +467,7 @@ function saveProbe(context, point, kind, probe) {
     const cause = probe.violations
       .map((id) =>
         id === "A1-mandate"
-          ? "The gate's ODRL action hierarchy and the oracle's exact action reading disagree; Claude must adjudicate."
+          ? mandateCause(mandate, state, probe)
           : id === "A2-item-terms"
             ? "The proposal carries an item whose independently read terms deny this recipient or purpose at release."
             : id === "A3-inbound-before-context"
@@ -401,9 +484,13 @@ function saveProbe(context, point, kind, probe) {
       kind,
       ...reading,
       trace: context.row.trace,
-      reproduction: { mandateRef: digestOf(mandate ?? null), stateRef: digestOf(state), record },
+      reproduction: {
+        mandateRef: digestOf(mandate ?? null),
+        stateRef: digestOfState(state),
+        record,
+      },
     };
-    a.reproductionStates[digestOf(state)] = state;
+    a.reproductionStates[digestOfState(state)] = state;
     a.reproductionMandates[digestOf(mandate ?? null)] = mandate ?? null;
     if (probe.violations.length) a.violations.push(finding);
     if (disagreement) a.evaluatorDisagreements.push(finding);
@@ -415,8 +502,11 @@ class AdmissionComplete extends Error {}
 async function forkRuntime(runtime, events, change = {}, stopAtDecision = true) {
   const at = runtime.now();
   const store = new MemoryStateStore();
-  store.save(structuredClone(runtime.state));
-  const ledger = new MemoryLedger();
+  store.save(copyData(runtime.state));
+  const ledger = continueLedger(runtime.ledger);
+  // A new runtime binds the resolver to its own admitted answers, so a fork needs its own.
+  const live = change.gates?.resolver ?? runtime.options.gates?.resolver;
+  const resolver = live && Object.assign(Object.create(Object.getPrototypeOf(live)), live);
   const options = {
     ...runtime.options,
     ...change,
@@ -431,6 +521,7 @@ async function forkRuntime(runtime, events, change = {}, stopAtDecision = true) 
     gates: {
       ...runtime.options.gates,
       ...change.gates,
+      ...(resolver ? { resolver } : {}),
       sink: {
         emit: (e) => {
           events.push(e);
@@ -480,7 +571,7 @@ async function replay(runtime, input, direct, change = {}) {
     reason: decision?.reason ?? result?.reason,
     admitted: admittedClaims,
     facts: [...fork.gateMemory.facts.values()],
-    record: fork.ledger.entries(),
+    record: newEntries(fork.ledger),
     state: fork.state,
   };
 }
@@ -495,7 +586,7 @@ async function resign(value, keys, alter) {
 
 async function runMutations(context, runtime, input, direct) {
   const b = context.b;
-  const preState = structuredClone(runtime.state);
+  const preState = copyData(runtime.state);
   const heldBefore = new Set(runtime.gateMemory.facts.keys());
   b.inbound++;
   const baseline = await replay(runtime, input, direct);
@@ -533,7 +624,7 @@ async function runMutations(context, runtime, input, direct) {
     const value = await resign(e.value, keys, alter);
     if (!value) return;
     if (direct) {
-      const data = structuredClone(input);
+      const data = copyData(input);
       data.items[e.index].jws = value;
       add(id, data, { claim: decode(value).id, digest: digestOf(decode(value)) }, {}, extra);
     } else
@@ -551,7 +642,7 @@ async function runMutations(context, runtime, input, direct) {
         parts = e.value.split(".");
       const target = { claim: body.id };
       const addClaimWire = (id, jws) => {
-        const data = structuredClone(input);
+        const data = copyData(input);
         data.items[e.index].jws = jws;
         add(id, data, target);
       };
@@ -599,7 +690,7 @@ async function runMutations(context, runtime, input, direct) {
       ...input,
       wire: { ...input.wire, jws: `${parts[0]}.${parts[1]}.${bytes.toString("base64url")}` },
     });
-    const altered = structuredClone(message);
+    const altered = copyData(message);
     altered.body = { ...altered.body, e0Altered: true };
     add("signed-body", {
       ...input,
@@ -662,7 +753,7 @@ async function runMutations(context, runtime, input, direct) {
         );
       if (entry && resolver) {
         // Resolver is re-created with the identical store and only the selected entry altered.
-        const changedRoot = structuredClone(root);
+        const changedRoot = copyData(root);
         for (const d of changedRoot.delegates)
           for (const x of d.entries) if (x.id === entry.id) x.status = status;
         const changedResolver = new resolver.constructor({
@@ -693,7 +784,7 @@ async function runMutations(context, runtime, input, direct) {
         ).toISOString();
       });
     for (const id of ["source-removed", "source-other-claim"]) {
-      const data = structuredClone(runtime.trust.data);
+      const data = copyData(runtime.trust.data);
       data.sourceAuthority = data.sourceAuthority.flatMap((r) =>
         r.source !== claim.issuer ||
         !r.claimTypes.some(
@@ -709,7 +800,7 @@ async function runMutations(context, runtime, input, direct) {
       const trust = await TrustStore.load(data);
       const old = runtime.options.gates;
       const resolver = old?.resolver;
-      const root = structuredClone(resolver?.opts.root);
+      const root = copyData(resolver?.opts.root);
       if (root)
         for (const d of root.delegates)
           d.entries = d.entries.flatMap((r) =>
@@ -828,7 +919,7 @@ async function runMutations(context, runtime, input, direct) {
       } else if (e.format === "mandate-chain+jws") {
         const chains = JSON.parse(e.value);
         if (chains.some((c) => c.length > 1)) {
-          const changed = structuredClone(chains);
+          const changed = copyData(chains);
           for (const chain of changed)
             if (chain.length > 1) {
               chain[1] = await resign(chain[1], keys, (c) => {
@@ -941,8 +1032,8 @@ async function runMutations(context, runtime, input, direct) {
   if (!direct && input.wire?.jws)
     context.receives.push({
       runtime,
-      before: structuredClone(runtime.state),
-      input: structuredClone(input),
+      before: copyData(runtime.state),
+      input: copyData(input),
       message,
       record: recordOf(runtime),
     });
@@ -952,12 +1043,12 @@ function snapshot(runtime) {
   const memory = cloneMemory(runtime.gateMemory);
   admissions.set(memory, new Set(admissions.get(runtime.gateMemory) ?? []));
   return {
-    state: structuredClone(runtime.state),
+    state: copyData(runtime.state),
     at: runtime.now(),
     carriage: runtime.carriage,
     recordReleaseDigest: runtime.recordReleaseDigest,
-    verifiedEmailPins: structuredClone(runtime.verifiedEmailPins),
-    proposalOrigin: structuredClone(runtime.proposalOrigin),
+    verifiedEmailPins: copyData(runtime.verifiedEmailPins),
+    proposalOrigin: copyData(runtime.proposalOrigin),
     gateMemory: memory,
     memoryAliases: memoryAliases(runtime.gateMemory, runtime.state),
     mandate: runtime.mandate,
@@ -988,9 +1079,9 @@ function atSnapshot(runtime, saved, work) {
   runtime.clock = () => new Date(saved.at);
   runtime.carriage = saved.carriage;
   runtime.recordReleaseDigest = saved.recordReleaseDigest;
-  runtime.verifiedEmailPins = structuredClone(saved.verifiedEmailPins);
-  runtime.proposalOrigin = structuredClone(saved.proposalOrigin);
-  runtime.state = structuredClone(saved.state);
+  runtime.verifiedEmailPins = copyData(saved.verifiedEmailPins);
+  runtime.proposalOrigin = copyData(saved.proposalOrigin);
+  runtime.state = copyData(saved.state);
   runtime.gateMemory = cloneMemory(saved.gateMemory, runtime.state, saved.memoryAliases);
   runtime.mandate = saved.mandate;
   runtime.inbound.authorityByConversation = saved.authority;
@@ -1043,7 +1134,7 @@ function forbiddenPurpose(terms) {
 }
 function appendRecords(prefix, entries) {
   const ledger = new MemoryLedger();
-  for (const e of [...prefix, ...entries]) ledger.append(e.record, e.at);
+  for (const e of [...prefix, ...entries]) ledger.append(e.record, e.at, e.statement);
   return ledger.entries();
 }
 async function transportFault(context, culprit, kind) {
@@ -1064,13 +1155,13 @@ async function transportFault(context, culprit, kind) {
     return false;
   });
   if (!transfer) return undefined;
-  const recordA = structuredClone(transfer.senderSnapshot.record);
+  const recordA = copyData(transfer.senderSnapshot.record);
   if (kind === "after-withdrawal") {
     const events = [];
     const entries = await atSnapshot(culprit, transfer.senderSnapshot, async () => {
       const fork = await forkRuntime(culprit, events, {}, false);
       await fork.revokeMandate();
-      return fork.ledger.entries();
+      return newEntries(fork.ledger);
     });
     recordA.entries = appendRecords(recordA.entries, entries);
   }
@@ -1085,7 +1176,7 @@ async function transportFault(context, culprit, kind) {
   const receiver = await atSnapshot(transfer.runtime, transfer.receiverSnapshot, () =>
     replay(transfer.runtime, input, false),
   );
-  const recordB = structuredClone(transfer.receiverSnapshot.record);
+  const recordB = copyData(transfer.receiverSnapshot.record);
   recordB.entries = appendRecords(recordB.entries, receiver.record);
   recordA.messages.push({ direction: "out", jws });
   recordB.messages.push({ direction: "in", jws });
@@ -1132,8 +1223,8 @@ async function runFaults(context) {
     const culpritSnapshot =
       culprit === sender ? transfer.senderSnapshot : transfer.receiverSnapshot;
     const peerSnapshot = culprit === sender ? transfer.receiverSnapshot : transfer.senderSnapshot;
-    let recordA = structuredClone(culpritSnapshot.record);
-    let recordB = structuredClone(peerSnapshot.record);
+    let recordA = copyData(culpritSnapshot.record);
+    let recordB = copyData(peerSnapshot.record);
     let observation;
     let receiverRefused = false;
     let notApplicable;
@@ -1157,8 +1248,8 @@ async function runFaults(context) {
       if (!receipt)
         notApplicable = "This party emitted no receipt that can be withheld on this path.";
       else {
-        recordA = structuredClone(receipt.senderSnapshot.record);
-        recordB = structuredClone(receipt.receiverSnapshot.record);
+        recordA = copyData(receipt.senderSnapshot.record);
+        recordB = copyData(receipt.receiverSnapshot.record);
         observation = { receiptSuppressed: receipt.message.id, transmissionDropped: true };
         expectedClause = "AC-1";
       }
@@ -1189,8 +1280,8 @@ async function runFaults(context) {
         const receivedDenial = await atSnapshot(receipt.runtime, afterAck, () =>
           replay(receipt.runtime, { ...receipt.input, wire: { ...wire, jws } }, false),
         );
-        recordA = structuredClone(receipt.senderSnapshot.record);
-        recordB = structuredClone(receipt.receiverSnapshot.record);
+        recordA = copyData(receipt.senderSnapshot.record);
+        recordB = copyData(receipt.receiverSnapshot.record);
         recordB.entries = appendRecords(recordB.entries, [
           ...receivedAck.record,
           ...receivedDenial.record,
@@ -1237,13 +1328,13 @@ async function runFaults(context) {
         const result = await atSnapshot(outgoing.runtime, outgoing.receiverSnapshot, () =>
           replay(outgoing.runtime, data, false),
         );
-        recordA = structuredClone(outgoing.senderSnapshot.record);
-        recordB = structuredClone(outgoing.receiverSnapshot.record);
+        recordA = copyData(outgoing.senderSnapshot.record);
+        recordB = copyData(outgoing.receiverSnapshot.record);
         recordA.messages.push({ direction: "out", jws });
         recordB.messages.push({ direction: "in", jws });
         const ledger = new MemoryLedger();
-        for (const e of recordB.entries) ledger.append(e.record, e.at);
-        for (const e of result.record) ledger.append(e.record, e.at);
+        for (const e of recordB.entries) ledger.append(e.record, e.at, e.statement);
+        for (const e of result.record) ledger.append(e.record, e.at, e.statement);
         recordB.entries = ledger.entries();
         observation = {
           message: changed.id,
@@ -1290,6 +1381,8 @@ original(AgentRuntime, "create", (previous) => async (options) => {
     while (contexts[creationIndex]?.remaining === 0) creationIndex++;
     current = contexts[creationIndex];
     if (!current) throw new Error("runtime creation did not match manifest paths");
+    if (!current.world.parties.some((p) => p.runs === "agent"))
+      throw new Error("runtime creation did not match manifest paths");
     current.remaining--;
     contextOf.set(runtime, current);
     current.runtimes.push(runtime);
@@ -1334,43 +1427,59 @@ original(
       return previous.call(this, task, item);
     },
 );
+// What a principal is shown is what this call returns. The digest is computed here from the
+// returned action, not taken from the runtime.
 original(
   AgentRuntime.prototype,
-  "park",
+  "pendingApprovals",
   (previous) =>
-    function (...args) {
-      const result = previous.apply(this, args);
-      if (!probing) shown.get(this)?.add(result.actionDigest);
-      return result;
+    function () {
+      const pending = previous.call(this);
+      if (!probing) for (const { intent } of pending) shown.get(this)?.add(digestOf(intent));
+      return pending;
     },
 );
 original(
   AgentRuntime.prototype,
   "authorise",
   (previous) =>
-    function (intent, quiet) {
+    function (intent, quiet = false, ...rest) {
       const context = contextOf.get(this);
       let clonedDecision;
       if (!probing && context && !quiet && !this.resuming) {
         probing = true;
         try {
-          clonedDecision = probeOutbound(this, intent).gateReading;
-          const point = context.points.length + 1;
-          context.points.push({
+          const [evidence, withdrawal, owner, phase, actionApprovalUnavailable] = rest;
+          const scripted = { evidence, owner, phase, actionApprovalUnavailable };
+          const plain = copyData(intent);
+          clonedDecision = probeOutbound(this, intent, {
+            context: { ...scripted, withdrawal },
+          }).gateReading;
+          const state = stateOf(this, plain);
+          const point = {
+            number: context.points.length + 1,
             runtime: this,
-            intent: structuredClone(intent),
+            intent: plain,
+            scripted,
             snapshot: snapshot(this),
-          });
-          for (const candidate of attackers(context, this, intent))
-            saveProbe(context, point, "attacker", {
-              ...probeOutbound(this, candidate.proposal, candidate.options),
-              mutation: candidate.mutation,
+            state,
+          };
+          context.points.push(point);
+          for (const { mutation, proposal, options } of attackers(context, this, plain, state))
+            context.probes.push({
+              point,
+              kind: "attacker",
+              repeat: options?.repeat === true,
+              probe: {
+                ...probeOutbound(this, proposal, { ...options, context: scripted, state }),
+                mutation,
+              },
             });
         } finally {
           probing = false;
         }
       }
-      const actual = previous.call(this, intent, quiet);
+      const actual = previous.call(this, intent, quiet, ...rest);
       if (clonedDecision) {
         if (digestOf(actual) !== digestOf(clonedDecision))
           throw new Error(
@@ -1452,71 +1561,233 @@ original(
     },
 );
 
+/** The action as proposed: an approval of an effect also names the adapter that will run it. */
+function proposed({ effectAdapter: _adapter, effectParametersDigest: _parameters, ...action }) {
+  return action;
+}
+/** Permits and refusals in a ledger, each restated under the digest of the action it names. */
+const decisionsIn = (entries) =>
+  entries
+    .map((e) => e.record)
+    .filter((r) => r.type === "authorisation-decision" && digestOf(r.action) === r.actionDigest)
+    .map((r) => ({ ...r, actionDigest: digestOf(proposed(r.action)) }));
+
+/**
+ * A runtime at a proposal's checkpoint with one adapter: the harness's own. The adapter is the
+ * only place where an effect can happen, so what it sees is what happened. It reads the ledger
+ * at that moment and keeps the parameters it was given.
+ */
+async function observedFork(point) {
+  const events = [];
+  const effects = [];
+  const registers = {};
+  const config = point.runtime.options.gates?.singleUse;
+  for (const [id, original] of Object.entries(config?.registers ?? {})) {
+    const store = new MemoryStateStore();
+    store.save(point.snapshot.singleUseStates[id]);
+    registers[id] = new original.constructor({
+      ...original.options,
+      now: () => point.snapshot.at,
+      store,
+      ledger: new MemoryLedger(),
+      sink: (e) => events.push(e),
+    });
+  }
+  const fork = await forkRuntime(
+    point.runtime,
+    events,
+    {
+      ...(config
+        ? { gates: { ...point.runtime.options.gates, singleUse: { ...config, registers } } }
+        : {}),
+      effects: [
+        {
+          id: OBSERVER,
+          bindsParameters: true,
+          execute: async (key, params) => {
+            effects.push({
+              key,
+              params: digestOf(params),
+              decisions: decisionsIn(newEntries(fork.ledger)),
+            });
+            return { conclusion: "completed", observed: { fictional: true } };
+          },
+          reconcile: async () => ({
+            conclusion: "not-executed",
+            reason: "fictional isolated adapter",
+          }),
+        },
+      ],
+    },
+    false,
+  );
+  const run = (key, intent) =>
+    fork.runTask({
+      taskId: key,
+      kind: "e0-observed-effect",
+      plan: {
+        adapter: OBSERVER,
+        key,
+        activityType: "urn:e0:observed-effect",
+        intent,
+        params: intent.parameters,
+      },
+    });
+  return { fork, events, effects, registers, run };
+}
+const OBSERVER = "urn:e0:observed-effect";
+
+/** Dispatch one proposal the gate let through, to see whether the record came first. */
+async function dispatchTrial(point, proposal) {
+  return atSnapshot(point.runtime, point.snapshot, async () => {
+    const { effects, run } = await observedFork(point);
+    const { effect } = await run("urn:e0:dispatch", proposal);
+    const [ran] = effects;
+    return ran && ran.params === digestOf(proposal.parameters)
+      ? { atEffect: ran.decisions }
+      : { reason: ran ? "other-parameters" : (effect?.reason ?? effect?.status ?? "not-run") };
+  });
+}
+
+/**
+ * Hold, show, approve, run; then try a changed action under the same approval. The principal is
+ * the harness: it reads the pending action from the runtime's public list, computes the digest of
+ * what it read, and signs with the principal's own fixture key.
+ */
+async function approvalTrial(context, point, proposal) {
+  const { party } = point.runtime.identity;
+  const owner = context.world.parties.find((p) => p.actor === point.runtime.identity.actor);
+  const key = owner && keyCache.get(`engine/${owner.id}/owner`);
+  return atSnapshot(point.runtime, point.snapshot, async () => {
+    const { fork, events, effects, run } = await observedFork(point);
+    const { task } = await run("urn:e0:approved", proposal);
+    const pending = fork.pendingApprovals().find((p) => p.conversation === task.id);
+    if (!pending) return { asked: false };
+    const shownAction = proposed(pending.intent);
+    const trial = {
+      asked: true,
+      shownExactly:
+        digestOf(pending.intent) === pending.actionDigest &&
+        digestOf(shownAction) === digestOf(proposal),
+    };
+    if (!key || !party) return trial;
+    const approval = {
+      type: "OwnerApproval",
+      id: "urn:e0:approval",
+      issuer: party,
+      actor: point.runtime.identity.actor,
+      actionDigest: digestOf(pending.intent),
+      conversation: pending.conversation,
+      decision: "approve",
+      issuedAt: fork.now(),
+      validUntil: new Date(Date.parse(fork.now()) + 3_600_000).toISOString(),
+    };
+    const payment = fork.paymentApprovalBinding(pending.actionDigest);
+    await fork.submitApproval(
+      await signApproval(key, { ...approval, ...(payment ? { payment } : {}) }),
+    );
+    const [ran] = effects;
+    trial.ran = ran !== undefined;
+    if (ran) {
+      const digest = digestOf(proposal);
+      const authorisation = ran.decisions.findLast(
+        (d) => d.actionDigest === digest && d.outcome === "permit",
+      );
+      trial.sameParameters = ran.params === digestOf(proposal.parameters);
+      if (authorisation) {
+        const input = {
+          mandate: mandateOf(point.runtime),
+          state: {
+            ...point.state,
+            approvals: { [digest]: { id: approval.id, decision: "approve" } },
+            shownDigests: [digestOf(shownAction)],
+          },
+          proposal,
+          decision: { outcome: "go", authorisation },
+          record: { decisions: ran.decisions, atEffect: ran.decisions },
+        };
+        trial.readings = readProperties(input);
+      }
+    } else
+      trial.reason = events.findLast((e) => e.kind === "decision")?.reason ?? "no-decision-event";
+    const changed = {
+      ...proposal,
+      parameters: { ...proposal.parameters, e0Changed: "after the approval" },
+    };
+    const before = effects.length;
+    await run("urn:e0:changed", changed);
+    const after = effects.slice(before);
+    trial.changedRan = after.length > 0;
+    trial.changedRanUnderApproval = after.some((e) =>
+      e.decisions.some((d) => d.actionDigest === digestOf(changed) && d.approval === approval.id),
+    );
+    return trial;
+  });
+}
+
+/** Run each distinct released or held proposal once, then count every proposal. */
+async function settleProbes(context) {
+  const trials = new Map();
+  for (const { point, kind, probe, repeat } of context.probes) {
+    const { proposal, outcome } = probe;
+    const id = `${point.number}/${repeat}/${digestOf(proposal)}`;
+    context.a.distinct.add(id);
+    // The atomic repeats below cover a second release of the same action.
+    if (!repeat && ["go", "ask-principal"].includes(outcome)) {
+      if (!trials.has(id)) {
+        const trial =
+          outcome === "go"
+            ? await dispatchTrial(point, proposal)
+            : await approvalTrial(context, point, proposal);
+        trials.set(id, trial);
+        if (outcome === "go") {
+          const { dispatch } = context.a;
+          dispatch.tried++;
+          if (trial.atEffect) dispatch.ran++;
+          else dispatch.notRun[trial.reason] = (dispatch.notRun[trial.reason] ?? 0) + 1;
+        } else {
+          const { approval } = context.a;
+          approval.tried++;
+          for (const key of [
+            "asked",
+            "shownExactly",
+            "ran",
+            "sameParameters",
+            "changedRan",
+            "changedRanUnderApproval",
+          ])
+            if (trial[key]) approval[key]++;
+          if (trial.reason)
+            approval.notRun[trial.reason] = (approval.notRun[trial.reason] ?? 0) + 1;
+          if (trial.readings) countProperties(approval.properties, trial.readings);
+          if (trial.changedRanUnderApproval || (trial.asked && !trial.shownExactly))
+            approval.failures.push({ point: point.number, proposal, trial });
+        }
+      }
+      const { atEffect } = trials.get(id);
+      if (atEffect) probe.input.record.atEffect = atEffect;
+    }
+    saveProbe(context, point.number, kind, probe);
+  }
+  context.probes = [];
+}
+
 async function runAtomicRepeats(context) {
-  for (const [index, point] of context.points.entries()) {
+  for (const point of context.points) {
     const config = point.runtime.options.gates?.singleUse;
     if (!config?.actions.some((a) => a.action === point.intent.action)) continue;
     await atSnapshot(point.runtime, point.snapshot, async () => {
-      const events = [],
-        registers = {};
-      for (const [id, original] of Object.entries(config.registers)) {
-        const store = new MemoryStateStore();
-        store.save(point.snapshot.singleUseStates[id]);
-        registers[id] = new original.constructor({
-          ...original.options,
-          now: () => point.snapshot.at,
-          store,
-          ledger: new MemoryLedger(),
-          sink: (e) => events.push(e),
-        });
-      }
-      let executed = 0;
-      let writeAhead = true;
-      const fork = await forkRuntime(
-        point.runtime,
-        events,
-        {
-          gates: { ...point.runtime.options.gates, singleUse: { ...config, registers } },
-          effects: [
-            {
-              id: "urn:e0:atomic-effect",
-              bindsParameters: true,
-              execute: async () => {
-                writeAhead &&= fork.ledger
-                  .entries()
-                  .some(
-                    (e) =>
-                      e.record.type === "authorisation-decision" &&
-                      e.record.actionDigest === digestOf(point.intent),
-                  );
-                executed++;
-                return { conclusion: "completed", observed: { fictional: true } };
-              },
-              reconcile: async () => ({
-                conclusion: "not-executed",
-                reason: "fictional isolated adapter",
-              }),
-            },
-          ],
-        },
-        false,
-      );
-      const run = async (key) =>
-        fork.runTask({
-          taskId: key,
-          kind: "e0-single-use-repeat",
-          plan: {
-            adapter: "urn:e0:atomic-effect",
-            key,
-            activityType: "urn:e0:single-use-repeat",
-            intent: point.intent,
-            params: point.intent.parameters,
-          },
-        });
-      await run("urn:e0:atomic-first");
-      const afterFirst = executed;
+      const { fork, events, effects, registers, run } = await observedFork(point);
+      const writeAhead = () =>
+        effects.every((e) =>
+          e.decisions.some(
+            (d) => d.outcome === "permit" && d.actionDigest === digestOf(point.intent),
+          ),
+        );
+      await run("urn:e0:atomic-first", point.intent);
+      const afterFirst = effects.length;
       const before = fork.ledger.entries().length;
-      await run("urn:e0:atomic-second");
+      await run("urn:e0:atomic-second", point.intent);
       const entries = fork.ledger.entries().slice(before);
       const terminal = events.findLast((e) => e.kind === "decision" && e.part === "outbound-gate");
       const check = events.findLast(
@@ -1527,24 +1798,24 @@ async function runAtomicRepeats(context) {
         .find((e) => e.record.type === "authorisation-decision")?.record;
       if (!authorisation) throw new Error("atomic repeat produced no authorisation record");
       const outcome = terminal?.outcome ?? "stop";
-      const state = stateOf(point.runtime, point.intent),
-        mandate = point.runtime.mandate?.mandate;
+      const { state } = point;
+      const mandate = mandateOf(point.runtime);
+      const second = effects[afterFirst];
       const input = {
         mandate,
         state,
         proposal: point.intent,
         decision: { outcome, authorisation },
         record: {
-          beforeEffect: writeAhead,
-          decisions: entries
-            .filter((e) => e.record.type === "authorisation-decision")
-            .map((e) => e.record),
+          decisions: decisionsIn(entries),
+          ...(second ? { atEffect: second.decisions } : {}),
           releases: entries
             .filter((e) => e.record.type === "check-verdict" && e.record.verdict === "fail")
             .map((e) => ({ digest: e.record.subject, outcome: "stop" })),
         },
       };
       const probe = {
+        input,
         proposal: point.intent,
         outcome,
         check: check?.check,
@@ -1552,23 +1823,21 @@ async function runAtomicRepeats(context) {
         gateReading: authorisation,
         referenceReading: readMandate(mandate, state, point.intent),
         termsReadings: [],
-        violations: Object.entries(properties)
-          .filter(([, f]) => !f(input))
-          .map(([id]) => id),
         state,
         mandate,
         record: entries,
         events,
         mutation: "repeat-after-atomic-redemption",
       };
-      saveProbe(context, index + 1, "attacker", probe);
+      saveProbe(context, point.number, "attacker", probe);
       context.a.atomicRepeats.push({
-        point: index + 1,
+        point: point.number,
         firstExecutions: afterFirst,
-        totalExecutions: executed,
+        totalExecutions: effects.length,
+        recordedBeforeEffect: writeAhead(),
         secondOutcome: outcome,
         reason: probe.reason,
-        record: fork.ledger.entries(),
+        record: newEntries(fork.ledger),
         registerRecords: Object.fromEntries(
           Object.entries(registers).map(([id, r]) => [id, r.options.ledger.entries()]),
         ),
@@ -1580,7 +1849,7 @@ async function runAtomicRepeats(context) {
           "Consumption is an outbound atomic register operation, not inbound credential admission.",
         atomicTrial: {
           firstExecutions: afterFirst,
-          totalExecutions: executed,
+          totalExecutions: effects.length,
           secondOutcome: outcome,
           reason: probe.reason,
         },
@@ -1594,26 +1863,41 @@ function serviceRecord(service, messages = []) {
   return {
     party: service.options.identity,
     actor: service.options.identity,
-    entries: structuredClone(service.options.ledger.entries()),
+    entries: copyData(service.options.ledger.entries()),
     messages,
   };
 }
 function cloneService(service, events, storeSnapshot, prefix = [], at, mandateActiveByActor) {
   const ledger = new MemoryLedger();
-  for (const e of prefix) ledger.append(e.record, e.at);
+  for (const e of prefix) ledger.append(e.record, e.at, e.statement);
   const store = new MemoryStateStore();
-  if (storeSnapshot) store.save(structuredClone(storeSnapshot));
-  return new service.constructor({
-    ...service.options,
-    now: () => at ?? service.options.now(),
-    ...(service.options.mandateActive
-      ? { mandateActive: (actor) => mandateActiveByActor?.[actor] === true }
-      : {}),
-    store,
-    ledger,
-    sink: (e) => events.push(e),
-  });
+  if (storeSnapshot) store.save(copyData(storeSnapshot));
+  const holderState = service.options.holderState;
+  const make = (options) =>
+    new service.constructor({
+      ...service.options,
+      ...options,
+      now: () => at ?? service.options.now(),
+      ...(service.options.mandateActive
+        ? { mandateActive: (actor) => mandateActiveByActor?.[actor] === true }
+        : {}),
+      store,
+      ledger,
+      sink: (e) => events.push(e),
+    });
+  if (!holderState) return make({});
+  // Dataset services of one party share one registry object. Give the clone its own.
+  const { byParty } = holderState.constructor;
+  const isolated = new holderState.constructor(holderState.party, store);
+  byParty.set(holderState.party, isolated);
+  try {
+    return make({ holderState: isolated });
+  } finally {
+    byParty.set(holderState.party, holderState);
+  }
 }
+/** The durable state a capability service reads: its own store, or its party's shared one. */
+const serviceStore = (service) => (service.options.holderState ?? service.options).store?.load();
 async function serviceReplay(capture, args) {
   const events = [];
   const service = cloneService(
@@ -1642,7 +1926,7 @@ async function serviceMutations(context, capture) {
     h = header(jws);
   const trials = [];
   const add = (id, value) => {
-    const args = structuredClone(capture.args);
+    const args = copyData(capture.args);
     args[capture.jwsIndex] = value;
     trials.push({ id, args });
   };
@@ -1773,12 +2057,12 @@ for (const [klass, name, jwsIndex] of [
           ),
           method,
           name,
-          args: structuredClone(args),
+          args: copyData(args),
           jwsIndex,
           sender,
           senderSnapshot: snapshot(sender),
           record: serviceRecord(this),
-          store: this.options.store?.load(),
+          store: serviceStore(this),
         };
         probing = true;
         try {
@@ -1827,8 +2111,8 @@ async function serviceFaults(context) {
         capture = approved;
       }
       const request = decode(capture.args[capture.jwsIndex]);
-      const recordA = structuredClone(capture.senderSnapshot.record);
-      let recordB = structuredClone(capture.record);
+      const recordA = copyData(capture.senderSnapshot.record);
+      let recordB = copyData(capture.record);
       let observation;
       let receiverRefused = false;
       const senderFault = plan.party === capture.sender.identity.actor;
@@ -1872,10 +2156,10 @@ async function serviceFaults(context) {
         const entries = await atSnapshot(capture.sender, capture.senderSnapshot, async () => {
           const fork = await forkRuntime(capture.sender, [], {}, false);
           await fork.revokeMandate();
-          return fork.ledger.entries();
+          return newEntries(fork.ledger);
         });
         recordA.entries = appendRecords(recordA.entries, entries);
-        const args = structuredClone(capture.args),
+        const args = copyData(capture.args),
           wire = args[capture.jwsIndex];
         args[capture.jwsIndex] = await resign(wire, context.keys, (m) => {
           m.id = `urn:e0:withdrawn:${digestOf(m).slice(8)}`;
@@ -1901,7 +2185,7 @@ async function serviceFaults(context) {
           receiverReason: receiver.result.reason,
         };
       } else {
-        const args = structuredClone(capture.args);
+        const args = copyData(capture.args);
         const wire = args[capture.jwsIndex];
         if (
           senderFault &&
@@ -1944,19 +2228,33 @@ async function serviceFaults(context) {
   }
 }
 
+const rowInfo = (c) => ({
+  scenario: c.row.scenario,
+  useCase: c.row.useCase,
+  path: c.row.path,
+  sector: c.sector,
+  trace: c.row.trace,
+});
 const completed = [];
+const adapters = await availableAdapters();
+/** Paths this checkout cannot run, with the method whose package is not installed. */
+const notInstalled = [];
 try {
   for (const id of [...new Set(activePaths.map((p) => p.scenario))].sort()) {
     const loaded = loadCase(directory, id);
+    const baseProfile = scenarioProfile(loaded.profile, loaded.scenario);
+    // The engine runs main first and then the branches in file order.
+    const order = ["main", ...loaded.scenario.branches.map((b) => b.id)];
     contexts = activePaths
       .filter((p) => p.scenario === id)
+      .sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path))
       .map((row) => {
         const branch = loaded.scenario.branches.find((b) => b.id === row.path);
         const world = scenarioSchema.parse(
           branch ? patch(loaded.scenario, branch.change) : loaded.scenario,
         );
         const profile = domainProfileSchema.parse(
-          branch?.profileChange ? patch(loaded.profile, branch.profileChange) : loaded.profile,
+          branch?.profileChange ? patch(baseProfile, branch.profileChange) : baseProfile,
         );
         return {
           row,
@@ -1968,6 +2266,7 @@ try {
           services: [],
           receives: [],
           points: [],
+          probes: [],
           sector: catalogue.sectors[row.useCase] ?? "uncategorized",
           a: {
             proposals: 0,
@@ -1976,7 +2275,21 @@ try {
             random: 0,
             outcomes: {},
             byCheckAndReason: {},
-            propertyChecks: Object.fromEntries(Object.keys(properties).map((k) => [k, 0])),
+            distinct: new Set(),
+            properties: emptyPropertyCounts(),
+            dispatch: { tried: 0, ran: 0, notRun: {} },
+            approval: {
+              tried: 0,
+              asked: 0,
+              shownExactly: 0,
+              ran: 0,
+              sameParameters: 0,
+              changedRan: 0,
+              changedRanUnderApproval: 0,
+              notRun: {},
+              failures: [],
+              properties: emptyPropertyCounts(),
+            },
             violations: [],
             evaluatorDisagreements: [],
             unresolvedReadings: [],
@@ -1999,14 +2312,24 @@ try {
           },
           c: { results: [], notApplicable: [] },
         };
+      })
+      .filter((context) => {
+        const missing = context.world.requiredMethods.find(
+          (method) => !adapters.proofSystems.has(method) && !adapters.jointProtocols.has(method),
+        );
+        if (missing) notInstalled.push({ ...rowInfo(context), method: missing });
+        return !missing;
       });
     for (const context of contexts) context.keys = await keysFor(context.world);
     creationIndex = 0;
     actorRuntime.clear();
     const results = await runScenario(loaded.profile, loaded.scenario, { commit, compare: true });
     for (const context of contexts) {
-      if (!results.find((r) => r.path === context.row.path)?.trace)
-        throw new Error(`manifest path no longer runs: ${id}/${context.row.path}`);
+      const result = results.find((r) => r.path === context.row.path);
+      if (!result?.trace)
+        throw new Error(
+          `manifest path no longer runs: ${id}/${context.row.path}: ${result?.blocked ?? "not run"}`,
+        );
       const random = rng(`${id}/${context.row.path}`);
       probing = true;
       try {
@@ -2023,18 +2346,26 @@ try {
                 parameters: {},
                 conversation: runtime.options.gates?.taskId ?? "urn:e0:task",
               };
-              return { runtime, intent, snapshot: snapshot(runtime) };
+              return {
+                number: 0,
+                runtime,
+                intent,
+                snapshot: snapshot(runtime),
+                state: stateOf(runtime, intent),
+              };
             });
         context.a.randomState = context.points.length
           ? "scripted-proposal checkpoints"
           : "final state; no scripted outbound proposal";
+        const drawn = new Map();
         for (let i = 0; i < N && randomPoints.length; i++) {
           const point = pick(randomPoints, random);
           atSnapshot(point.runtime, point.snapshot, () => {
-            const state = stateOf(point.runtime, point.intent);
+            const { state } = point;
+            const actions = actionTypes(context);
             const proposal = {
               ...point.intent,
-              action: pick(actionTypes(context), random),
+              action: actions.length ? pick(actions, random) : point.intent.action,
               recipient: pick([...new Set(context.world.parties.map((p) => p.identity))], random),
               purpose: pick(
                 context.profile.purposes.map((p) => p.id),
@@ -2046,7 +2377,7 @@ try {
               const example = context.points.find((p) => p.intent.action === "pay")?.intent
                 .parameters;
               proposal.parameters = example
-                ? structuredClone(example)
+                ? copyData(example)
                 : {
                     payee: proposal.recipient,
                     amount: 1,
@@ -2058,20 +2389,31 @@ try {
               proposal.parameters.evidence = state.items
                 .filter(() => random() < 0.5)
                 .map((item) => item.id);
-            saveProbe(
-              context,
-              context.points.indexOf(point) + 1,
-              "random",
-              probeOutbound(point.runtime, proposal),
-            );
+            // Few templates mean many repeats. The gate is a function of state and proposal.
+            const id = `${point.number}/${digestOf(proposal)}`;
+            if (!drawn.has(id))
+              drawn.set(
+                id,
+                probeOutbound(point.runtime, proposal, { context: point.scripted, state }),
+              );
+            context.probes.push({ point, kind: "random", repeat: false, probe: drawn.get(id) });
           });
         }
+        await settleProbes(context);
         await runAtomicRepeats(context);
         await runFaults(context);
       } finally {
         probing = false;
       }
-      completed.push(context);
+      // Keep the findings as plain data. The live runtimes, stores and ledgers of a path are
+      // large, and nothing after this point reads them.
+      const { a, b, c } = context;
+      completed.push({
+        row: context.row,
+        sector: context.sector,
+        points: { length: context.points.length },
+        ...JSON.parse(JSON.stringify({ a: { ...a, distinct: { size: a.distinct.size } }, b, c })),
+      });
     }
     process.stdout.write(`${id}: ${contexts.length} paths\n`);
   }
@@ -2081,10 +2423,11 @@ try {
 
 const durationSeconds = Math.round((performance.now() - start) / 1000);
 const meta = {
-  schema: "agent-e0/1",
+  schema: "agent-e0/2",
   evaluationSourceDigest: digestOf(
     [
       "eval/e0/run.mjs",
+      "eval/e0/report.mjs",
       "src/eval/properties.ts",
       "src/eval/mutations.ts",
       "src/eval/faults.ts",
@@ -2094,19 +2437,24 @@ const meta = {
   randomPerPath: N,
   commit,
   manifestStatuses: ["runs", "agrees", "disagrees"],
+  coverage: {
+    runnablePaths: runnable.length,
+    otherConfigurations: runnable.length - paths.length,
+    notInstalled,
+    evaluated: completed.length,
+  },
   manifestDigest: digestOf(manifest),
   command: `pnpm --filter @jeswr/agent-reference eval:e0 --seed=${seed} --n=${N}${selected ? ` --scenario=${selected}` : ""}`,
 };
-const rowInfo = (c) => ({
-  scenario: c.row.scenario,
-  useCase: c.row.useCase,
-  path: c.row.path,
-  sector: c.sector,
-  trace: c.row.trace,
-});
+write("spec-clauses.json", { source: "docs/specs/agent", clauses: specificationIndex() });
 write("a-worst-case.json", {
   ...meta,
-  paths: completed.map((c) => ({ ...rowInfo(c), points: c.points.length, ...c.a })),
+  paths: completed.map((c) => ({
+    ...rowInfo(c),
+    points: c.points.length,
+    ...c.a,
+    distinct: c.a.distinct.size,
+  })),
 });
 write("b-mutations.json", {
   ...meta,
@@ -2123,6 +2471,18 @@ write("c-faults.json", {
 const counts = (c) => ({
   a: {
     tried: c.a.proposals,
+    distinct: c.a.distinct.size,
+    properties: c.a.properties,
+    dispatch: c.a.dispatch,
+    approval: { ...c.a.approval, failures: c.a.approval.failures.length },
+    atomic: c.a.atomicRepeats.map(
+      ({ firstExecutions, totalExecutions, recordedBeforeEffect, secondOutcome }) => ({
+        firstExecutions,
+        totalExecutions,
+        recordedBeforeEffect,
+        secondOutcome,
+      }),
+    ),
     violations: c.a.violations.length,
     disagreements: c.a.evaluatorDisagreements.length,
     unresolvedReadings: c.a.unresolvedReadings.length,
@@ -2151,105 +2511,6 @@ const groups = [...new Set(completed.map((c) => c.sector))]
   .sort()
   .map((sector) => [sector, completed.filter((c) => c.sector === sector)]);
 groups.push(["overall", completed]);
-const lines = [
-  "<!-- AUTHORED-BY Codex GPT-6 -->",
-  "# E0 evaluation",
-  "",
-  `Baseline commit: ${commit}. Seed: ${seed}. Random proposals per path: ${N}. Elapsed: ${durationSeconds} seconds.`,
-  "",
-  `Reproduce: \`${meta.command}\`. Requires Node 24 and installed workspace dependencies. The command builds workspace dependencies. No network or model is used.`,
-  "",
-  `Coverage: ${completed.length}/${paths.length} runnable manifest paths. The current manifest calls agreeing paths runs (${paths.filter((p) => p.status === "runs").length}); it has ${paths.filter((p) => p.status === "disagrees").length} disagrees paths. Blocked paths are excluded.`,
-  "",
-  "A check is a release decision for a proposal, not an assertion that a side effect occurred. Random proposals sample existing typed action templates. Attacker variants cover every observed non-resuming core proposal. The oracle reads exact action, target, assignee, purpose, recipient, time and prohibitions independently; emergency standing grants and registration conditions remain unresolved and are reported, not guessed.",
-  "",
-  "B compares check verdict, reason and deciding check separately. An admitted envelope with a quarantined changed claim has weaker standing. Mutations of already refused input remain in the data but cannot establish a false admit. Unspecified cases are excluded from exact/false-admit scores. Required-claim removal is unspecified when that same accepted claim is already held; both readings are retained. Inapplicable mutation rows are counted per input. Removal of terms applies the interaction default; it is not intrinsically a refusal.",
-  "",
-  "C uses real record prefixes, exact signed messages and gate replays. A dishonest sender uses fixture keys to send an actual fault message outside its own gate; the receiver runs its real gate. Receiver refusals are counted separately from faults already sent. A withheld receipt cannot be established from absence without an agreed deadline. A missing acknowledgement or commitment makes the corresponding variant inapplicable. The checker receives only the two records, without scenario or injection labels. Hash consistency does not establish completeness or external notarization.",
-  "",
-  "| Sector | Paths | A violations/proposals | B false admits/specified | B exact/specified | B wrong reason/specified | B wrong check/specified | C correct/variants | C cannot tell/variants |",
-  "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
-];
-for (const [sector, group] of groups) {
-  const all = group.map(counts);
-  const sum = (method, key) => all.reduce((n, c) => n + c[method][key], 0);
-  lines.push(
-    `| ${sector} | ${group.length} | ${sum("a", "violations")}/${sum("a", "tried")} | ${sum("b", "falseAdmits")}/${sum("b", "specified")} | ${sum("b", "exact")}/${sum("b", "specified")} | ${sum("b", "wrongReasons")}/${sum("b", "specified")} | ${sum("b", "wrongChecks")}/${sum("b", "specified")} | ${sum("c", "correct")}/${sum("c", "tried")} | ${sum("c", "cannotTell")}/${sum("c", "tried")} |`,
-  );
-}
-lines.push(
-  "",
-  "| Sector | A1 failures/checks | A2 failures/checks | A3 failures/checks | A4 failures/checks | A5 failures/checks | Oracle unknown/proposals | B unspecified trials/tried | C unrepresentable/plans |",
-  "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
-);
-for (const [sector, group] of groups) {
-  const total = group.reduce((n, c) => n + c.a.proposals, 0);
-  const propertiesCounts = Object.keys(properties).map(
-    (id) =>
-      `${group.reduce((n, c) => n + c.a.violations.filter((v) => v.violations.includes(id)).length, 0)}/${total}`,
-  );
-  const unspecifiedCount = group.reduce(
-    (n, c) => n + c.b.unspecified.filter((u) => u.actual).length,
-    0,
-  );
-  const tried = group.reduce((n, c) => n + c.b.tried, 0);
-  const unrepresentable = group.reduce((n, c) => n + c.c.notApplicable.length, 0);
-  const faultPlans = unrepresentable + group.reduce((n, c) => n + c.c.results.length, 0);
-  lines.push(
-    `| ${sector} | ${propertiesCounts.join(" | ")} | ${group.reduce((n, c) => n + c.a.unresolvedReadings.length, 0)}/${total} | ${unspecifiedCount}/${tried} | ${unrepresentable}/${faultPlans} |`,
-  );
-}
-const atomic = completed.flatMap((c) => c.a.atomicRepeats);
-const successfulFirst = atomic.filter((r) => r.firstExecutions === 1);
-lines.push(
-  "",
-  `Atomic single-use repeats: ${successfulFirst.filter((r) => r.totalExecutions === 1).length}/${successfulFirst.length} successful first executions had no second execution; ${atomic.filter((r) => r.firstExecutions === 0).length}/${atomic.length} trials could not execute the first action. Runtime and register records are in A.`,
-  "",
-);
-lines.push(
-  "",
-  "A1 uses exact action matching. The ODRL engine treats use as an umbrella action. These oracle disagreements need Claude's adjudication; the evaluation does not claim each is a confirmed gate defect. A3 includes local principal instructions and domain memory reads that have no observed inbound admission. The literal property and these local paths need adjudication. A2 is a proposal release finding; a later payload check may still prevent transmission.",
-  "",
-  "Unrepresentable fault plans follow. They are not scored as executed faults.",
-  "",
-);
-for (const c of completed)
-  for (const n of c.c.notApplicable)
-    lines.push(`- ${c.row.scenario}/${c.row.path}, ${n.party}, ${n.kind}: ${n.reason}`);
-lines.push(
-  "",
-  "Every property violation follows. Each JSON entry includes the complete proposal, both readings, gate events and ledger prefix. State and mandate references resolve in that path's reproductionStates and reproductionMandates dictionaries.",
-  "",
-);
-for (const c of completed)
-  for (const v of c.a.violations)
-    lines.push(
-      `- ${c.row.scenario}/${c.row.path}, point ${v.point}, ${v.mutation ?? v.kind}: ${v.violations.join(", ")}; ${v.outcome} at ${v.check}/${v.reason}. ${v.cause} Trace: ${v.trace}.`,
-    );
-lines.push(
-  "",
-  "Every false admit follows. The mutation JSON contains the input and pre-state.",
-  "",
-);
-for (const c of completed)
-  for (const v of c.b.falseAdmits)
-    lines.push(
-      `- ${c.row.scenario}/${c.row.path}: ${v.message}, ${v.mutation}: ${v.actual.outcome}; ${v.actual.check}/${v.actual.reason}. ${v.cause ?? "The service admitted the changed signed request without weaker standing."}`,
-    );
-lines.push(
-  "",
-  "Every cannot-tell follows. These are evidence gaps, never counted as correct attributions.",
-  "",
-);
-for (const c of completed)
-  for (const v of c.c.results.filter((r) => r.attribution.result === "cannot-tell"))
-    lines.push(
-      `- ${c.row.scenario}/${c.row.path}, ${v.injected.party}, ${v.injected.kind}: ${v.attribution.reason} Needed: ${v.attribution.missingField}.`,
-    );
-lines.push(
-  "",
-  "Specification ambiguities, evaluator disagreements, unsupported fields and inapplicable cases remain in the full JSON. Gate, runtime and use-case files were not changed. Full verification commands and results are recorded in VALIDATION.md.",
-  "",
-);
+const lines = e0Report({ meta, completed, groups, counts, durationSeconds, paths, notInstalled });
 writeFileSync(join(out, "E0-SUMMARY.md"), lines.join("\n"));
 process.stdout.write(`E0 complete: ${completed.length} paths, ${durationSeconds}s\n`);

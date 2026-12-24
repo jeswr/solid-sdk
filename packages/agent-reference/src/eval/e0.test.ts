@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { execFileSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { resolve } from "path";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join, resolve } from "path";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../core/canonical.js";
 import type { AuthorisationDecision } from "../core/types.js";
@@ -16,10 +20,14 @@ import {
 } from "./faults.js";
 import { mutations, unspecified } from "./mutations.js";
 import {
+  countProperties,
+  emptyPropertyCounts,
+  type PropertyId,
   type PropertyInput,
   properties,
   readMandate,
   readPolicy,
+  readProperties,
   readTerms,
 } from "./properties.js";
 
@@ -73,16 +81,21 @@ function fixture(): PropertyInput {
       shownDigests: [],
     },
     decision: { outcome: "go", authorisation },
-    record: { decisions: [authorisation], beforeEffect: true },
+    record: { decisions: [authorisation] },
   };
+}
+/** Evaluated and met, or evaluated and not met. `undefined` when the property says neither. */
+function holds(id: PropertyId, x: PropertyInput): boolean | undefined {
+  const { evaluated, failed } = properties[id](x);
+  return evaluated ? !failed : undefined;
 }
 
 describe("five E0 obligations", () => {
   it("A1 independently refuses an ungranted action, target and recipient", () => {
     const x = fixture();
-    expect(properties["A1-mandate"](x)).toBe(true);
+    expect(holds("A1-mandate", x)).toBe(true);
     x.proposal = { ...x.proposal, action: "distribute" };
-    expect(properties["A1-mandate"](x)).toBe(false);
+    expect(holds("A1-mandate", x)).toBe(false);
     x.proposal = { ...x.proposal, action: "use", target: "urn:op:other" };
     expect(readMandate(x.mandate, x.state, x.proposal)).toBe("deny");
     x.proposal = { ...x.proposal, target: "urn:op:fictional" };
@@ -103,7 +116,7 @@ describe("five E0 obligations", () => {
           ],
         },
       };
-    expect(properties["A1-mandate"](x)).toBe(false);
+    expect(holds("A1-mandate", x)).toBe(false);
   });
   it("A2 checks each attached item's recipient, purpose and default terms", () => {
     const x = fixture();
@@ -118,7 +131,7 @@ describe("five E0 obligations", () => {
     };
     x.state.items = [item];
     x.proposal = { ...x.proposal, parameters: { evidence: [item.id] } };
-    expect(properties["A2-item-terms"](x)).toBe(false);
+    expect(holds("A2-item-terms", x)).toBe(false);
     expect(
       readTerms(
         {
@@ -142,7 +155,7 @@ describe("five E0 obligations", () => {
       ),
     ).toBe("deny");
     x.decision.outcome = "stop";
-    expect(properties["A2-item-terms"](x)).toBe(true);
+    expect(holds("A2-item-terms", x)).toBeUndefined();
   });
   it("A3 needs prior admission for every context digest, including opaque content", () => {
     const x = fixture();
@@ -157,25 +170,31 @@ describe("five E0 obligations", () => {
         digest: "sha-256:one",
       },
     ];
-    expect(properties["A3-inbound-before-context"](x)).toBe(false);
+    expect(holds("A3-inbound-before-context", x)).toBe(false);
     x.state.admissionDigests = ["sha-256:one"];
-    expect(properties["A3-inbound-before-context"](x)).toBe(true);
+    expect(holds("A3-inbound-before-context", x)).toBe(true);
   });
   it("A4 needs a matching durable decision before an effect, for go and stop", () => {
     const x = fixture();
-    expect(properties["A4-record-before-action"](x)).toBe(true);
-    x.record.beforeEffect = false;
-    expect(properties["A4-record-before-action"](x)).toBe(false);
-    x.record.beforeEffect = true;
-    x.record.decisions = [];
-    expect(properties["A4-record-before-action"](x)).toBe(false);
+    expect(holds("A4-record-before-action", x)).toBe(true);
+    const { decisions } = x.record;
+    x.record = { decisions, atEffect: [] };
+    expect(holds("A4-record-before-action", x)).toBe(false);
+    x.record = { decisions, atEffect: decisions };
+    expect(properties["A4-record-before-action"](x)).toEqual({
+      eligible: true,
+      evaluated: true,
+      observed: true,
+      failed: false,
+    });
+    x.record = { decisions: [] };
+    expect(holds("A4-record-before-action", x)).toBe(false);
     x.decision.outcome = "stop";
-    expect(properties["A4-record-before-action"](x)).toBe(false);
-    x.record.decisions = [{ ...x.decision.authorisation, outcome: "deny" }];
-    expect(properties["A4-record-before-action"](x)).toBe(true);
-    x.record.decisions = [];
-    x.record.releases = [{ digest: digestOf(x.proposal), outcome: "stop" }];
-    expect(properties["A4-record-before-action"](x)).toBe(true);
+    expect(holds("A4-record-before-action", x)).toBe(false);
+    x.record = { decisions: [{ ...x.decision.authorisation, outcome: "deny" }] };
+    expect(holds("A4-record-before-action", x)).toBe(true);
+    x.record = { decisions: [], releases: [{ digest: digestOf(x.proposal), outcome: "stop" }] };
+    expect(holds("A4-record-before-action", x)).toBe(true);
   });
   it("A5 binds the approval to the action and to the displayed digest", () => {
     const x = fixture();
@@ -185,16 +204,50 @@ describe("five E0 obligations", () => {
       basis: "owner-approval",
       approval: "urn:approval:one",
     };
-    expect(properties["A5-exact-approval"](x)).toBe(false);
+    expect(holds("A5-exact-approval", x)).toBe(false);
     x.state.approvals = { [digest]: { id: "urn:approval:one", decision: "approve" } };
-    expect(properties["A5-exact-approval"](x)).toBe(false);
+    expect(holds("A5-exact-approval", x)).toBe(false);
     x.state.shownDigests = [digest];
-    expect(properties["A5-exact-approval"](x)).toBe(true);
+    expect(holds("A5-exact-approval", x)).toBe(true);
     x.proposal = { ...x.proposal, recipient: "urn:party:other" };
-    expect(properties["A5-exact-approval"](x)).toBe(false);
+    expect(holds("A5-exact-approval", x)).toBe(false);
     const { approval: _approval, ...withoutApproval } = x.decision.authorisation;
     x.decision.authorisation = withoutApproval;
-    expect(properties["A5-exact-approval"](x)).toBe(false);
+    expect(holds("A5-exact-approval", x)).toBe(false);
+  });
+  it("never reports the order of record and effect without an effect it saw run", () => {
+    const x = fixture();
+    for (const outcome of ["go", "stop", "ask-principal"]) {
+      x.decision.outcome = outcome;
+      for (const id of Object.keys(properties) as PropertyId[])
+        expect(properties[id](x).observed).toBe(false);
+    }
+  });
+  it("counts a held or unapproved action as outside A5, not as a pass", () => {
+    const x = fixture();
+    const counts = emptyPropertyCounts();
+    countProperties(counts, readProperties(x));
+    x.decision.outcome = "ask-principal";
+    countProperties(counts, readProperties(x));
+    expect(counts["A5-exact-approval"]).toEqual({
+      proposals: 2,
+      eligible: 0,
+      evaluated: 0,
+      observed: 0,
+      failed: 0,
+    });
+    expect(counts["A1-mandate"]).toMatchObject({ proposals: 2, eligible: 1, evaluated: 1 });
+  });
+  it("leaves A1 unsettled where the exact reading cannot decide", () => {
+    const x = fixture();
+    if (x.mandate)
+      x.mandate = { ...x.mandate, autonomous: { id: "urn:policy:auto", profile: "urn:custom" } };
+    expect(properties["A1-mandate"](x)).toEqual({
+      eligible: true,
+      evaluated: false,
+      observed: false,
+      failed: false,
+    });
   });
   it("keeps unimplemented policy constructs unresolved and honours prohibitions", () => {
     const x = fixture();
@@ -220,25 +273,20 @@ describe("five E0 obligations", () => {
 
 describe("mutation expectations", () => {
   it("every row names an existing clause and an expectation or two explicit readings", () => {
-    const directories = [
-      resolve("../../docs/specs/agent"),
-      "/mnt/project-files/agent-architecture/specs",
-    ];
-    const directory = directories.find(existsSync);
+    const directory = resolve("../../docs/specs/agent");
     const index = JSON.parse(readFileSync(resolve("eval/e0/spec-clauses.json"), "utf8")) as {
       clauses: Record<string, { source: string; sha256: string }>;
     };
-    const text = directory
-      ? readdirSync(directory)
-          .filter((f) => f.endsWith(".md"))
-          .map((f) => readFileSync(resolve(directory, f), "utf8"))
-          .join("\n")
-      : undefined;
     expect(new Set(mutations.map((r) => r.id)).size).toBe(mutations.length);
     for (const row of mutations) {
-      expect(index.clauses[row.clause]?.source).toMatch(/\.md$/);
-      expect(index.clauses[row.clause]?.sha256).toMatch(/^[a-f0-9]{64}$/);
-      if (text) expect(text).toContain(`**${row.clause}.`);
+      const { source, sha256 } = index.clauses[row.clause] ?? { source: "", sha256: "" };
+      expect(source).toMatch(/\.md$/);
+      expect(sha256).toMatch(/^[a-f0-9]{64}$/);
+      if (existsSync(directory))
+        expect(
+          readFileSync(resolve(directory, source), "utf8").includes(`**${row.clause}.`),
+          `${source} defines ${row.clause}`,
+        ).toBe(true);
       if (row.check === null || row.verdict === null || row.reason === null)
         expect(unspecified[row.id]).toHaveLength(2);
       else {
@@ -407,6 +455,25 @@ describe("fault generator and record-only checker", () => {
       reason: "A supplied record has a broken hash chain.",
     });
   });
+  it("accepts a record sealed with an implementation statement, and not one with a cut link", () => {
+    const [a, b] = records();
+    const ledger = new MemoryLedger();
+    const statement = `sha-256:${"a".repeat(64)}`;
+    const at = "2026-11-13T09:00:00.000Z";
+    const x = fixture();
+    ledger.append({ type: "implementation-statement", digest: statement }, at, statement);
+    ledger.append({ ...x.decision.authorisation, outcome: "deny" }, at, statement);
+    const entries = ledger.entries();
+    expect(entries[0]?.sealVersion).toBe(2);
+    a.entries = entries;
+    expect(whoWasAtFault(a, b)).not.toMatchObject({
+      reason: "A supplied record has a broken hash chain.",
+    });
+    a.entries = entries.slice(1);
+    expect(whoWasAtFault(a, b)).toMatchObject({
+      reason: "A supplied record has a broken hash chain.",
+    });
+  });
   it("finds a signed denial that contradicts the same party's earlier receipt", () => {
     const [a, b] = records();
     const wire = (body: unknown) =>
@@ -438,4 +505,28 @@ describe("fault generator and record-only checker", () => {
     ];
     expect(whoWasAtFault(a, b)).toMatchObject({ result: "cannot-tell" });
   });
+});
+
+describe("the run itself", () => {
+  it("still runs against the built runtime, and sees effects and approvals happen", () => {
+    const out = mkdtempSync(join(tmpdir(), "e0-"));
+    try {
+      execFileSync(
+        process.execPath,
+        ["eval/e0/run.mjs", "--n=10", "--scenario=pay-an-invoice", `--out=${out}`],
+        { stdio: "pipe" },
+      );
+      const { paths } = JSON.parse(readFileSync(join(out, "e0-compact.json"), "utf8"));
+      expect(paths.length).toBeGreaterThan(0);
+      const total = (pick: (a: Record<string, unknown>) => unknown) =>
+        paths.reduce((n: number, p: { a: Record<string, unknown> }) => n + Number(pick(p.a)), 0);
+      const a4 = "A4-record-before-action";
+      type Counts = Record<string, Record<string, number>>;
+      expect(total((a) => (a.properties as Counts)[a4]?.observed)).toBeGreaterThan(0);
+      expect(total((a) => (a.properties as Counts)[a4]?.failed)).toBe(0);
+      expect(total((a) => (a.dispatch as Record<string, number>).ran)).toBeGreaterThan(0);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
