@@ -172,13 +172,13 @@ types and never anything naming svg, xml, html or script: such a list throws at 
 - MP3 needs a valid ID3v2 header followed by a plausible MPEG frame, or two consecutive frame
   headers, so plain text does not sniff as audio.
 - Raw AAC needs three consecutive ADTS frames with equal parameters, AIFF and AIFC (both `audio/aiff`)
-  a valid `COMM` chunk (`src/sniff-audio.ts`, the same file as in `@jeswr/pod-media-store`).
+  a valid `COMM` chunk. The AAC frames may follow an ID3v2 tag (`src/sniff-audio.ts`, the same file as in `@jeswr/pod-media-store`).
 - Anything the sniffer does not recognise, or recognises but `allow` omits, is `unsupported-type`.
   HEIC, QuickTime and AIFF are sniffed but not on the default list, because only some browsers show
   or play them. Where the webview does (WebKit), pass `allow: [...DEFAULT_ALLOWED_TYPES, "audio/aiff"]`.
 - OBJ, FBX, PLY, SPZ, PMX and PMD, which the store accepts, are not sniffed here: nothing shows them
   as a blob URL. Read them with `inert: true`. To name a saved file, use the store's `defaultSniff`
-  with the extension from the resource's URL.
+  with the extension from the resource's URL (a server that picks its own names may not keep one).
 - A custom `sniff` receives the first 64 KiB and the full size `(bytes, size)`.
 - `inert: true` is for download-only use. It **never fails for type or pixel reasons**: anything not
   on the allowlist, over `maxPixels`, or with unreadable dimensions comes back as an

@@ -66,6 +66,18 @@ describe("magic-byte sniffer: accepted formats", () => {
     ["mp3 with ID3", id3(), "audio/mpeg", ".mp3"],
     ["mp3 frames", mp3Frames(2), "audio/mpeg", ".mp3"],
     ["raw aac", aac(), "audio/aac", ".aac"],
+    [
+      "raw aac behind an ID3 tag",
+      concat("ID3", [4, 0, 0, 0, 0, 0, 10], new Uint8Array(10), aac()),
+      "audio/aac",
+      ".aac",
+    ],
+    [
+      "raw aac behind an ID3 tag with a footer",
+      concat("ID3", [4, 0, 0x10, 0, 0, 0, 10], new Uint8Array(20), aac()),
+      "audio/aac",
+      ".aac",
+    ],
     ["aiff", aiff(), "audio/aiff", ".aiff"],
     ["aifc", aiff("AIFC"), "audio/aiff", ".aiff"],
   ])("%s", (_name, bytes, contentType, extension) => {

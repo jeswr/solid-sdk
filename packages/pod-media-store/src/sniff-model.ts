@@ -47,8 +47,8 @@ const NOT_PLAIN_TEXT = /[^\t\r\n\x20-\x7e\u{a0}-\u{10ffff}]|<|\r(?!\n|$)/u;
 function plainLines(bytes: Uint8Array, whole: boolean): string[] | undefined {
   let text: string;
   try {
-    // A byte order mark is kept, so it fails the grammar of the first line.
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes, {
+    // One leading byte order mark is dropped: .NET exporters write one. Any other stays in its line.
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, {
       stream: !whole,
     });
   } catch {
@@ -67,12 +67,12 @@ const OBJ_ELEMENT = new RegExp(
   `^(?:f(?:${REFERENCE}){3,}|l(?:${REFERENCE}){2,}|p(?:${REFERENCE})+)$`,
 );
 const OBJ_OTHER = new RegExp(
-  `^(?:|#.*|vn(?:${NUMBER}){3}|v[tp](?:${NUMBER}){1,3}|(?:o|g|usemtl|mtllib)(?:[ \\t].*)?|s[ \\t]+(?:\\d+|on|off))$`,
+  `^(?:|#.*|vn(?:${NUMBER}){3}|v[tp](?:${NUMBER}){1,3}|(?:o|g|usemtl|mtllib|usemap|maplib|mg|lod|bevel|c_interp|d_interp|shadow_obj|trace_obj)(?:[ \\t].*)?|s[ \\t]+(?:\\d+|on|off))$`,
 );
 
 /**
  * Wavefront OBJ has no signature, so this is a grammar check: every complete line is a statement of
- * a polygon mesh with well-formed operands, at least three are vertices (the least a face needs),
+ * a polygon mesh (or of how to display it) with well-formed operands, at least three are vertices (the least a face needs),
  * and a file seen whole also has a face, line or point.
  */
 export function isObj(bytes: Uint8Array, whole: boolean): boolean {

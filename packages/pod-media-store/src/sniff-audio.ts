@@ -55,6 +55,22 @@ export function isAdts(bytes: Uint8Array): boolean {
   return frames >= ADTS_FRAMES;
 }
 
+/**
+ * Raw AAC behind an ID3v2 tag (as HLS audio segments are written). Many players and tools put the
+ * same tag in front of MP3, so what follows it decides; a tag that ends beyond the window does not say.
+ */
+export function isTaggedAdts(bytes: Uint8Array): boolean {
+  const head = bytes.subarray(0, WINDOW);
+  if (tagAt(head, 0).slice(0, 3) !== "ID3" || head.length < 10) return false;
+  const [major, revision, flags, ...size] = head.subarray(3, 10) as unknown as number[];
+  if (size.some((byte) => byte > 0x7f)) return false;
+  if ((major as number) < 2 || (major as number) > 4 || revision === 0xff) return false;
+  if ((flags as number) & 0x0f) return false;
+  // Four 7-bit bytes, then ten more when the flags announce a footer.
+  const length = size.reduce((sum, byte) => sum * 128 + byte, 0);
+  return isAdts(head.subarray(10 + length + ((flags as number) & 0x10 ? 10 : 0)));
+}
+
 /** The body of a `COMM` chunk: channels, sample size and rate are ones a recording can have. */
 function isCommonChunk(body: DataView, compressed: boolean): boolean {
   // AIFF: exactly 18 bytes. AIFC adds a compression type and its name.

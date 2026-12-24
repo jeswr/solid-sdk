@@ -404,15 +404,16 @@ takes fewer than that for the whole file. What lies beyond them is not checked, 
 
 - **Raw AAC.** Every ADTS header in the window must be valid, repeat the 28 fixed bits of the first and sit where
   the previous frame's length puts it, from the first byte on. At least three are needed: 36 sync bits plus the
-  repeated fields. MP3 cannot match (its layer bits are never 00). An AAC file behind an ID3v2 tag is still
-  `audio/mpeg`, as before. AAC in MP4 is `.m4a`. A short file with a trailing ID3v1 tag is refused.
+  repeated fields. MP3 cannot match (its layer bits are never 00). Behind an ID3v2 tag the same
+  frames are looked for where the tag ends; a tag that ends beyond the window is still taken for MP3. AAC in MP4 is `.m4a`. A short file with a trailing ID3v1 tag is refused.
 - **AIFF and AIFC.** The chunks are followed by their own lengths to `COMM`, which must lie whole within the
   window and state at least one channel, a sample size and a rate from 1 Hz to 4 MHz that the format allows.
   A file with more than about 4 KB of other chunks first is refused. AIFC is stored as `.aiff` too, because
   AIFC data under an `.aif` or `.aiff` name is common and players read the form's own kind.
 - **OBJ.** The text must be valid UTF-8 with no control character and no `<` anywhere in the window, so no markup
   fits in it. Each complete line must be a comment or a well-formed `v`, `vn`, `vt`, `vp`, `f`, `l`, `p`, `o`,
-  `g`, `s`, `usemtl` or `mtllib` statement. Three vertices are needed, and an element too when the whole file is
+  `g`, `s`, `usemtl` or `mtllib` statement, or one of the display statements (`lod`, `bevel`, `usemap` and so on);
+  one leading byte order mark is allowed. Three vertices are needed, and an element too when the whole file is
   seen. Free-form surfaces, line continuations (`\`), names in another encoding and a header comment that
   leaves no room for three vertices are refused.
 - **FBX.** Binary: the 23-byte magic, a version from 6000 to 7999 and a first node whose name and lengths are
@@ -438,7 +439,8 @@ takes fewer than that for the whole file. What lies beyond them is not checked, 
   version of exactly 4.
 - **Content type.** No IANA registration was found for PLY, SPZ, FBX, PMX or PMD (the registry itself was not
   reachable from the authoring environment; the copy of it in the `mime-db` package lists none). They are
-  therefore reported as `application/octet-stream`, told apart by the extension, and that is the declared type
+  therefore reported as `application/octet-stream`, told apart by the extension (on a server
+  that picks its own names, such as LWS, the stored URL may not carry it), and that is the declared type
   `put` expects. `application/octet-stream` is also the type a browser never renders; `model/fbx` and
   similar names are in use but unregistered. `audio/aac` and `model/obj` are registered. `audio/aiff` is not
   (nor is `audio/x-aiff`): it is the name the WHATWG MIME Sniffing standard gives AIFF.

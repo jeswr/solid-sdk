@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { isAdts, isAiff } from "./sniff-audio.js";
+import { isAdts, isAiff, isTaggedAdts } from "./sniff-audio.js";
 import { isAsciiFbx, isBinaryFbx, isObj, isPmd, isPmx } from "./sniff-model.js";
 
 /** What a sniffer decides about a byte string: the stored type and the file extension. */
@@ -253,6 +253,7 @@ function magic(bytes: Uint8Array, hints: SniffHints | undefined): Sniffed | unde
     return isOggAudio(bytes) ? { contentType: "audio/ogg", extension: ".ogg" } : undefined;
   }
   if (startsWith(bytes, 0, "fLaC")) return { contentType: "audio/flac", extension: ".flac" };
+  if (isTaggedAdts(bytes)) return { contentType: "audio/aac", extension: ".aac" };
   if (isMp3(bytes)) return { contentType: "audio/mpeg", extension: ".mp3" };
   if (isAdts(bytes)) return { contentType: "audio/aac", extension: ".aac" };
   if (isAiff(bytes)) return { contentType: "audio/aiff", extension: ".aiff" };

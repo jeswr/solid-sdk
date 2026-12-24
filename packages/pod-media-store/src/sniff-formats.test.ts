@@ -114,6 +114,7 @@ describe("defaultSniff: raw AAC (ADTS)", () => {
     ["a second frame with more channels", cat(frame(), frame({ channels: 6 }), frame())],
     ["a second frame with fewer channels", cat(frame(), frame({ channels: 1 }), frame())],
     ["a second frame with the original bit", cat(frame(), frame({ original: 1 }), frame())],
+    ["a later frame with another home bit", patched(adts(3), { 103: 0x90 })],
     ["a fourth frame that is not one", cat(adts(3), new Uint8Array(100))],
     ["a gap between frames", cat(frame(), [0], frame(), frame())],
     ["frames that start one byte late", cat([0], adts(4))],
@@ -145,9 +146,38 @@ describe("defaultSniff: raw AAC (ADTS)", () => {
     never(prolog);
   });
 
+  const id3 = (size: number[], flags = 0, major = 4, revision = 0) =>
+    cat("ID3", [major, revision, flags, ...size]);
+
+  it.each([
+    ["an empty tag", cat(id3([0, 0, 0, 0]), adts(3))],
+    ["a tag of 130 bytes", cat(id3([0, 0, 1, 2]), new Uint8Array(130), adts(3))],
+    ["a tag with a footer", cat(id3([0, 0, 0, 5], 0x10), new Uint8Array(15), adts(3))],
+    ["the oldest tag version", cat(id3([0, 0, 0, 0], 0, 2), adts(3))],
+  ])("sees raw AAC behind %s", (_name, bytes) => {
+    expect(defaultSniff(bytes)).toEqual({ contentType: "audio/aac", extension: ".aac" });
+  });
+
+  it.each([
+    ["only two frames", cat(id3([0, 0, 0, 0]), adts(2))],
+    ["frames one byte late", cat(id3([0, 0, 0, 0]), [0], adts(3))],
+    ["frames before the tag ends", cat(id3([0, 0, 0, 9]), adts(4))],
+    ["a tag that ends beyond the window", cat(id3([0, 0, 32, 0]), new Uint8Array(4096), adts(3))],
+    ["an unknown tag version", cat(id3([0, 0, 0, 0], 0, 5), adts(3))],
+    ["a tag version before 2", cat(id3([0, 0, 0, 0], 0, 1), adts(3))],
+  ])("leaves a tag with %s to MP3, as before", (_name, bytes) => {
+    expect(defaultSniff(bytes)?.contentType).toBe("audio/mpeg");
+  });
+
+  it("refuses AAC behind a tag header that is not valid", () => {
+    never(cat(id3([0, 0, 0, 0x80]), new Uint8Array(128), adts(3)));
+    never(cat(id3([0, 0, 0, 0], 1), adts(3)));
+    never(cat(id3([0, 0, 0, 0], 0, 4, 0xff), adts(3)));
+  });
+
   it("leaves MP3 as it was, also when .aac is declared", () => {
     const mp3 = cat([0xff, 0xfb, 0x90, 0], new Uint8Array(413), [0xff, 0xfb, 0x90, 0]);
-    const tagged = cat("ID3", [4, 0, 0, 0, 0, 0, 0], adts(3));
+    const tagged = cat("ID3", [4, 0, 0, 0, 0, 0, 0], mp3);
     for (const bytes of [mp3, tagged]) {
       expect(defaultSniff(bytes, { extension: ".aac" })?.contentType).toBe("audio/mpeg");
     }
@@ -283,6 +313,8 @@ describe("defaultSniff: OBJ", () => {
     ["references with every digit", `${TRIANGLE}f 19 28 9\n`],
     ["texture coordinates of three numbers", `${FACE}vt 0 0.5 1\n`],
     ["parameter-space vertices", `${FACE}vp 0.1 0.2\n`],
+    ["one leading byte order mark", `\ufeff${FACE}`],
+    ["display statements", `${FACE}lod 1\nbevel off\nusemap wood\nc_interp on\nshadow_obj a.obj\n`],
     ["non-ASCII names", `# caf\u00e9 \u7acb\u65b9\u4f53 \u{1f9ca}\n${FACE}`],
     ["explicit signs and a trailing point", FACE.replace("v 0 0 0", "v +1. -0 +1.5E+2")],
   ])("recognises %s when .obj is declared", (_name, text) => {
@@ -354,7 +386,8 @@ describe("defaultSniff: OBJ", () => {
     ["a delete character", `# a\u007fb\n${FACE}`],
     ["a C1 control character", `# a\u0085b\n${FACE}`],
     ["a lone carriage return inside a line", `# a\rb\n${FACE}`],
-    ["a byte order mark", `\ufeff${FACE}`],
+    ["two byte order marks", `\ufeff\ufeff${FACE}`],
+    ["a byte order mark on a later line", FACE.replace("\n", "\n\ufeff")],
   ])("refuses %s even when .obj is declared", (_name, text) => {
     never(utf8(text));
   });
@@ -548,9 +581,14 @@ describe("defaultSniff: ASCII FBX", () => {
     ["a control character", ASCII_FBX.replace("Example", "Ex\u0000ample")],
     ["markup late in the window", `${ASCII_FBX}; ${"x".repeat(2000)}<img src=x>\n`],
     ["markup in a string", ASCII_FBX.replace("Example", "<svg>")],
-    ["a byte order mark", `\ufeff${ASCII_FBX}`],
+    ["two byte order marks", `\ufeff\ufeff${ASCII_FBX}`],
   ])("refuses %s even when .fbx is declared", (_name, text) => {
     never(utf8(text));
+  });
+
+  it("accepts one leading byte order mark", () => {
+    const bytes = utf8(`\ufeff${ASCII_FBX}`);
+    expect(defaultSniff(bytes, { extension: ".fbx" })?.extension).toBe(".fbx");
   });
 
   it("refuses text that is not UTF-8, and a version beyond the window", () => {

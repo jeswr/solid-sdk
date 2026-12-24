@@ -12,7 +12,7 @@
 // a plausible frame after its ID3 tag; GLB validates its header; the sniffer may be told the full
 // resource size because it is handed only a prefix.
 
-import { isAdts, isAiff } from "./sniff-audio.js";
+import { isAdts, isAiff, isTaggedAdts } from "./sniff-audio.js";
 
 /** What a sniffer decides about a byte string: the stored type and the file extension. */
 export interface Sniffed {
@@ -206,6 +206,7 @@ function magic(bytes: Uint8Array, size: number): Sniffed | undefined {
     return isOggAudio(bytes) ? { contentType: "audio/ogg", extension: ".ogg" } : undefined;
   }
   if (startsWith(bytes, 0, "fLaC")) return { contentType: "audio/flac", extension: ".flac" };
+  if (isTaggedAdts(bytes)) return { contentType: "audio/aac", extension: ".aac" };
   if (isMp3(bytes, size)) return { contentType: "audio/mpeg", extension: ".mp3" };
   if (isAdts(bytes)) return { contentType: "audio/aac", extension: ".aac" };
   return isAiff(bytes) ? { contentType: "audio/aiff", extension: ".aiff" } : undefined;
