@@ -21,6 +21,7 @@ import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
 import { asked, type FormModel, literal } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
+import { answersWorkbook } from "../src/apps/forms/state/answers-workbook";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { SessionContext } from "../src/lib/session/shell-pod-session";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
@@ -493,6 +494,19 @@ it("offers the same people again after the last day closed the form", async () =
   );
   expect(dialog.textContent).toMatch(/Bob Meadow|bob\.example/);
 });
+
+it("names the spreadsheet of a form without a title", async () => {
+  const { session, form, pod, requests } = await setup();
+  const { label: _label, ...untitled } = form.model;
+  requests.length = 0;
+  await answersWorkbook(session, untitled, []);
+  const written = await Promise.all(
+    requests
+      .filter(({ method, url }) => method === "PUT" && pod.has(url))
+      .map(async ({ url }) => (await pod.fetch(url)).text()),
+  );
+  expect(written.join()).toContain("Untitled form: answers on");
+}, 20_000);
 it("counts nothing as new once it was looked at, even what can't be read", async () => {
   localStorage.clear();
   const { session, access, store, form, answer, as } = await setup();
