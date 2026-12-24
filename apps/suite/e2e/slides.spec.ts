@@ -150,7 +150,6 @@ test("a PowerPoint file opens with its slides, notes and picture, and says what 
   const left = page.getByRole("dialog", { name: "Some items weren't imported" });
   await expect(left.getByRole("listitem")).toHaveText([
     "1 chart, on slide 2",
-    "1 table, on slide 2",
     "Animations, on slide 2",
     "Slide transitions, on slide 2",
   ]);
@@ -169,6 +168,7 @@ test("a PowerPoint file opens with its slides, notes and picture, and says what 
     .click();
   await expect(text(page).locator("ul ul li")).toHaveText("On foot");
   await expect(text(page).locator("ol li")).toHaveText(["First", "Second"]);
+  await expect(text(page).getByRole("row")).toHaveText(["PierLength", "North90 m"]);
   await strip(page).getByRole("button", { name: "Slide 3: The pier" }).click();
   await expect(page.getByRole("img", { name: "A long pier" })).toBeVisible();
   await page.getByRole("button", { name: "All presentations", exact: true }).click();
@@ -237,6 +237,114 @@ test("shrinks text that would run off the slide, the same when presenting", asyn
   const presenting = await fitting(".sld-present");
   expect(presenting.inside).toBe(true);
   expect(Math.abs(presenting.scale - editing.scale)).toBeLessThan(0.12);
+});
+test("a table is made, filled in, kept and presented", async ({ page }) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await page.keyboard.type("What it costs");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("So far:");
+  const tool = page.getByRole("button", { name: "Table", exact: true });
+  await tool.click();
+  const table = text(page).getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveCount(3);
+  for (const words of ["Item", "Who", "Cost", "Rope", "Ana", "40"]) {
+    await page.keyboard.type(words);
+    await page.keyboard.press("Tab");
+  }
+  const act = async (name: string) => {
+    await tool.click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await act("Delete row");
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await table.getByText("Who").click();
+  await act("Delete column");
+  await expect(table.getByRole("row")).toHaveText(["ItemCost", "Rope40"]);
+  // Nothing follows the table, and there was once no way to write below it.
+  await table.getByText("40").click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("Still to pay");
+  await expect(text(page).locator(":scope > p")).toHaveText(["So far:", "Still to pay"]);
+  await saved(page);
+  await accessible(page);
+  await page.reload();
+  await strip(page).getByRole("button", { name: "Slide 2: What it costs" }).click();
+  await expect(table.getByRole("row")).toHaveText(["ItemCost", "Rope40"]);
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const shown = page.getByRole("dialog", { name: "Presentation", exact: true }).getByRole("table");
+  await expect(shown.getByRole("columnheader")).toHaveText(["Item", "Cost"]);
+  await expect(shown.getByRole("cell")).toHaveText(["Rope", "40"]);
+});
+test("a table pasted from a sheet or document stays a table", async ({ page }) => {
+  await blank(page);
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await text(page).click();
+  // It once arrived as "ItemCostRope40".
+  await text(page).evaluate((field) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/html",
+      "<table><tr><td>Item</td><td>Cost</td></tr><tr><td><ul><li>Rope</li><li>Lamps</li></ul></td><td>40</td></tr></table>",
+    );
+    field.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  const rows = text(page).getByRole("row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText(["• Rope• Lamps", "40"]);
+});
+test("a long slide fits as soon as it is opened, and after undo", async ({ page }) => {
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import a presentation" });
+  const points = Array.from({ length: 16 }, (_, at) => `- Point ${at + 1}`).join("\n");
+  await dialog
+    .getByLabel("Or paste Markdown", { exact: true })
+    .fill(`# First\n---\n# Everything at once\n${points}`);
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await strip(page).getByRole("button", { name: "Slide 2: Everything at once" }).click();
+  await expect(text(page).locator("li")).toHaveCount(16);
+  const inside = () =>
+    page.evaluate(() => {
+      const region = document.querySelector(".sld-stage .sld-body") as HTMLElement;
+      return (
+        (region.querySelector(".sld-fit") as HTMLElement).offsetHeight <= region.offsetHeight + 1
+      );
+    });
+  // It once ran off the slide until someone typed in it.
+  await expect.poll(inside).toBe(true);
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page).locator("li")).toHaveCount(16);
+  await expect.poll(inside).toBe(true);
+});
+for (const width of [375, 1280])
+  test(`clicking anywhere in the text box starts writing at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await blank(page);
+    await page.getByRole("button", { name: "New slide", exact: true }).click();
+    const box = await page.locator(".sld-stage .sld-body").boundingBox();
+    if (!box) throw new Error("The text box is not on screen.");
+    // Only the first line of the box once took the click.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.85);
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.type("Here");
+    await expect(text(page)).toHaveText("Here");
+  });
+test("prints the slides with what to say about each", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.body.setAttribute("data-printed", "");
+  });
+  await blank(page);
+  await page.keyboard.type("Open day");
+  await page.getByLabel("Speaker notes", { exact: true }).fill("Say hello");
+  await choose(page, "File", "Print with speaker notes");
+  await expect(page.locator("body[data-printed]")).toBeAttached();
+  await expect(page.locator(".sld-print-notes")).toContainText("Say hello");
 });
 test("a picture is dropped or chosen, described, and still there after a reload", async ({
   page,

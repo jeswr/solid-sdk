@@ -58,6 +58,15 @@ vi.mock("next/navigation", async () => {
 // Menus open in their own layer, which this DOM can't lay out; their items are what is under test.
 vi.mock("@jeswr/suite-ui", async (original) => {
   const inline = ({ children }: { children?: ReactNode }) => h("div", null, children);
+  // What was chosen runs once the menu has closed and handed the focus back.
+  const content = ({
+    children,
+    onCloseAutoFocus,
+  }: {
+    children?: ReactNode;
+    onCloseAutoFocus?: (event: unknown) => void;
+  }) =>
+    h("div", null, children, h("button", { type: "button", onClick: onCloseAutoFocus }, "Close"));
   const none = () => null;
   const item = ({
     children,
@@ -71,9 +80,8 @@ vi.mock("@jeswr/suite-ui", async (original) => {
   return {
     ...(await original<typeof import("@jeswr/suite-ui")>()),
     toast: fixtures.toast,
-    ...Object.fromEntries(
-      ["", "Content", "Sub", "SubContent"].map((part) => [`DropdownMenu${part}`, inline]),
-    ),
+    ...Object.fromEntries(["", "Sub", "SubContent"].map((part) => [`DropdownMenu${part}`, inline])),
+    DropdownMenuContent: content,
     DropdownMenuTrigger: none,
     DropdownMenuSubTrigger: none,
     DropdownMenuItem: item,
@@ -435,4 +443,32 @@ it("exports PowerPoint once at a time and warns about what it leaves out (review
   download.mockRestore();
   store.dispose();
   await view.unmount();
+});
+
+it("prints each slide with its speaker notes, or the slides alone", async () => {
+  const print = vi.fn();
+  Object.assign(window, { print });
+  const { type, button } = await open();
+  await type("notes", "Say hello\n\nThen begin");
+  await click(button("Print with speaker notes"));
+  await click(button("Close"));
+  await vi.waitFor(() => expect(print).toHaveBeenCalledOnce());
+  const paper = () => document.querySelector<HTMLElement>(".sld-print-deck");
+  const notes = () =>
+    [...document.querySelectorAll(".sld-print-notes")].map((page) =>
+      [...page.querySelectorAll("p")].map((line) => line.textContent),
+    );
+  expect(paper()?.dataset.notes).toBe("");
+  // The deck's own ratio would put the notes on paper the shape of a slide.
+  expect(paper()?.dataset.ratio).toBeUndefined();
+  expect(notes()).toEqual([["Deck · 1 of 2", "Say hello\n\nThen begin"], ["Deck · 2 of 2"]]);
+  await act(async () => {
+    window.dispatchEvent(new Event("afterprint"));
+  });
+  expect(paper()).toBeNull();
+  await click(button("Print or save as PDFCtrl P"));
+  await click(button("Close"));
+  await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(2));
+  expect(paper()?.dataset.ratio).toBe("16:9");
+  expect(notes()).toEqual([]);
 });

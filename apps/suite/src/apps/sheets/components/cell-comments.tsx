@@ -286,7 +286,9 @@ export function CellComments({
       return;
     setOpen(true);
     setSent(false);
-    setText(kind === "edit" ? (entry as CellComment).text : "");
+    // Pressing Add comment again keeps what was typed and moves it to the selected cell.
+    if (kind === "edit") setText((entry as CellComment).text);
+    else if (kind !== "add" || composer?.kind !== "add") setText("");
     setComposer({
       kind,
       ...(entry ? { entry } : {}),

@@ -164,8 +164,9 @@ it("autosaves chart insert, source edits and deletion through SheetEditor, then 
   });
   await ui.unmount();
   expect(listeners.size).toBe(0);
-  // A workbook that has charts opens with them beside the grid.
+  // This engine has nowhere to draw over its cells, so the panel shows the charts themselves.
   ui = await mount(h(SheetEditor, { container: book.container }));
+  await showCharts();
   await waitForUi(() =>
     expect(document.querySelector("svg title")?.textContent).toBe("Monthly revenue"),
   );

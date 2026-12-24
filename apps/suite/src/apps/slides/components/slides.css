@@ -203,6 +203,39 @@
   border: 0;
   border-top: 2px solid color-mix(in srgb, currentColor 30%, transparent);
 }
+.sld-markdown + .sld-markdown {
+  margin-top: 0.62em;
+}
+.sld-slide .sld-markdown table {
+  width: 100%;
+  min-width: 0 !important;
+  border-collapse: collapse;
+  font-size: 0.84em;
+  line-height: 1.35;
+}
+.sld-slide .sld-markdown :is(th, td) {
+  position: relative;
+  padding: 0.36em 0.6em;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  text-align: start;
+  vertical-align: top;
+  /* Columns are made wide enough for whole words, and the text smaller if that is too wide. */
+  overflow-wrap: break-word;
+}
+.sld-slide .sld-markdown :is(th, td):empty::after {
+  content: "\200b";
+}
+.sld-slide .sld-markdown th {
+  border-bottom: 2px solid var(--sld-accent);
+  font-weight: 650;
+}
+.sld-slide .sld-markdown :is(th, td) p {
+  margin: 0;
+}
+.sld-text-edit .sld-markdown .selectedCell {
+  background: color-mix(in srgb, var(--sld-accent) 18%, transparent);
+}
 .sld-media {
   display: flex;
   align-items: center;
@@ -307,10 +340,18 @@
 .sld-title-edit textarea::placeholder {
   font-weight: 500;
 }
+/* The text takes all of its box, so a click anywhere in it starts writing. */
+.sld-body:has(.sld-text-edit) .sld-fit {
+  min-height: 100%;
+}
 .sld-body:has(.sld-text-edit) .sld-fit,
+.sld-text-edit {
+  display: flex;
+  flex-direction: column;
+}
 .sld-text-edit,
 .sld-text-edit > .sld-markdown {
-  min-height: 100%;
+  flex: 1 0 auto;
 }
 .sld-text-edit {
   position: relative;
@@ -323,7 +364,7 @@
 }
 /* Once a list or heading is started, its marker shows where the words go. */
 .sld-text-edit[data-placeholder]:has(
-  .sld-markdown > :is(ul, ol, blockquote, pre, h1, h2, h3)
+  .sld-markdown > :is(ul, ol, blockquote, pre, h1, h2, h3, table)
 )::before {
   content: none;
 }
@@ -471,7 +512,7 @@
   padding-inline: 0.5rem;
   font-weight: 500;
 }
-.sld-toolbar [aria-pressed="true"] {
+.sld-toolbar :is([aria-pressed="true"], [data-active]) {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
@@ -1243,6 +1284,31 @@
 .sld-print-deck[data-ratio="4:3"] {
   width: 10in;
 }
+.sld-print-deck[data-notes] {
+  /* Paper is white, whatever the screen is. */
+  color-scheme: light;
+  width: 7in;
+}
+.sld-print-deck[data-notes] .sld-frame {
+  outline: 1px solid color-mix(in srgb, CanvasText 40%, Canvas);
+  outline-offset: -1px;
+}
+.sld-print-notes {
+  padding-top: 0.2in;
+  color: CanvasText;
+  font-size: 12pt;
+  line-height: 1.5;
+}
+.sld-print-notes p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sld-print-notes p:first-child {
+  padding-bottom: 0.12in;
+  color: color-mix(in srgb, CanvasText 67%, Canvas);
+  font-size: 9pt;
+}
 @media print {
   /* Named: a plain @page would set every app's paper, as styles stay loaded between apps. */
   @page suite-slides {
@@ -1253,11 +1319,18 @@
     size: 10in 7.5in;
     margin: 0;
   }
+  @page suite-slides-notes {
+    size: portrait;
+    margin: 0.6in;
+  }
   body:has(> .sld-print-deck) {
     page: suite-slides;
   }
   body:has(> .sld-print-deck[data-ratio="4:3"]) {
     page: suite-slides-standard;
+  }
+  body:has(> .sld-print-deck[data-notes]) {
+    page: suite-slides-notes;
   }
   body:has(> .sld-print-deck) > :not(.sld-print-deck) {
     display: none !important;
@@ -1271,6 +1344,18 @@
     height: 7.5in;
     overflow: hidden;
     print-color-adjust: exact;
+  }
+  .sld-print-deck[data-notes] {
+    width: auto;
+  }
+  /* Long notes go on to another sheet. */
+  .sld-print-deck[data-notes] .sld-print-page {
+    break-inside: auto;
+    height: auto;
+    overflow: visible;
+  }
+  .sld-print-deck[data-notes] .sld-frame {
+    break-inside: avoid;
   }
   .sld-print-page:last-child {
     break-after: auto;

@@ -38,13 +38,16 @@ import {
   Plus,
   Redo2,
   Strikethrough,
+  Table2,
   Undo2,
 } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import {
+  insertTable,
   linkAddress,
   setLink,
   setTextStyle,
+  TABLE_ACTIONS,
   TEXT_STYLES,
   type TextStyle,
   textStyle,
@@ -184,7 +187,57 @@ const NOTHING = {
   link: false,
   bullets: false,
   numbers: false,
+  table: false,
 };
+/** Adds a table, and changes the one the cursor is in. */
+function TableTool({ editor }: { editor: Editor | null }) {
+  const inside =
+    useEditorState({
+      editor,
+      selector: ({ editor }) => !!editor && !editor.isDestroyed && editor.isActive("table"),
+    }) ?? false;
+  const face = (
+    <>
+      <Table2 aria-hidden="true" size={18} />
+      <span className="sld-tool-label">Table</span>
+    </>
+  );
+  if (!inside || !editor)
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="sld-tool"
+        disabled={!editor}
+        onMouseDown={keepCursor}
+        onClick={() => editor && insertTable(editor)}
+      >
+        {face}
+      </Button>
+    );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" className="sld-tool" data-active="">
+          {face}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          editor.commands.focus();
+        }}
+      >
+        {TABLE_ACTIONS.map(([label, run]) => (
+          <DropdownMenuItem key={label} onSelect={() => run(editor)}>
+            {label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 function TextTools({
   editor,
   linking,
@@ -207,10 +260,13 @@ function TextTools({
               link: editor.isActive("link"),
               bullets: editor.isActive("bulletList"),
               numbers: editor.isActive("orderedList"),
+              table: editor.isActive("table"),
             }
           : NOTHING,
     }) ?? NOTHING;
   const off = !editor;
+  // A cell holds lines of text: no headings, lists or quotes.
+  const lines = off || state.table;
   const run =
     (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () =>
       editor && command(editor.chain().focus()).run();
@@ -218,7 +274,7 @@ function TextTools({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={off}>
+          <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={lines}>
             <span className="sr-only">Text style: </span>
             {TEXT_STYLES[state.style]}
             <ChevronDown aria-hidden="true" size={14} />
@@ -295,7 +351,7 @@ function TextTools({
         keys="Ctrl Shift 8"
         icon={List}
         active={state.bullets}
-        disabled={off}
+        disabled={lines}
         onClick={run((chain) => chain.toggleBulletList())}
       />
       <Tool
@@ -303,7 +359,7 @@ function TextTools({
         keys="Ctrl Shift 7"
         icon={ListOrdered}
         active={state.numbers}
-        disabled={off}
+        disabled={lines}
         onClick={run((chain) => chain.toggleOrderedList())}
       />
     </>
@@ -459,6 +515,7 @@ export function EditorToolbar({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <TableTool editor={editor} />
       <Separator orientation="vertical" className="sld-divide" />
       <TextTools editor={editor} linking={linking} setLinking={setLinking} />
       <Separator orientation="vertical" className="sld-divide" />

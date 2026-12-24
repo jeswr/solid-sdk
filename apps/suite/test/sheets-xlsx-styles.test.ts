@@ -216,6 +216,8 @@ it("reads a styles part written by Excel, degrading theme and indexed colours", 
       // Accent 6 lightened by 60%.
       bg: { rgb: hex("c6deb5") },
       bd: { b: { s: 13, cl: { rgb: hex("000000") } } },
+      ht: 2,
+      tb: 3,
     },
     { cl: { rgb: hex("ff0000") }, bg: { rgb: hex("c0c0c0") } },
     // Accent 1 darkened by 25%; pattern fills and logical start/end borders are dropped.

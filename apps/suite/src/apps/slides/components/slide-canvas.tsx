@@ -6,6 +6,8 @@
 import { type Deck, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
 import {
   type CSSProperties,
+  createContext,
+  Fragment,
   type MouseEvent,
   memo,
   type ReactNode,
@@ -28,6 +30,7 @@ import {
   slideHeight,
   TITLE_SIZE,
 } from "../lib/design";
+import { slideParts, type TextNode } from "../lib/text/markdown";
 import { DRAWING_ALT, type PictureMode, SlidePicture } from "./slide-picture";
 
 const place = ({ x, y, w, h }: Box): CSSProperties => ({ left: x, top: y, width: w, height: h });
@@ -79,6 +82,8 @@ export function SlidePaper({
     </div>
   );
 }
+/** For text that changes by itself, after the box around it was drawn: fits it once more. */
+export const RefitContext = createContext(() => {});
 /** A box whose text shrinks until it fits. `watch` is whatever changes the text's size. */
 export function FitText({
   box,
@@ -125,7 +130,7 @@ export function FitText({
   return (
     <div className={`sld-region ${className}`} style={place(box)}>
       <div ref={inner} className="sld-fit" style={{ "--sld-size": `${size}px` } as CSSProperties}>
-        {children}
+        <RefitContext value={refit}>{children}</RefitContext>
       </div>
     </div>
   );
@@ -140,11 +145,80 @@ export function MediaBox({ box, children }: { box: Box; children: ReactNode }) {
     </div>
   );
 }
-export function SlideMarkdown({ text }: { text: string }) {
+function SafeMarkdown({ text }: { text: string }) {
   const html = useMemo(() => renderSlideMarkdown(text), [text]);
   // biome-ignore lint/style/useNamingConvention: React requires the __html property.
   // biome-ignore lint/security/noDangerouslySetInnerHtml: package helper sanitises the marked output with a strict allowlist.
   return <div className="sld-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+const ELEMENTS: Record<string, "strong" | "em" | "del" | "code"> = {
+  bold: "strong",
+  italic: "em",
+  strike: "del",
+  code: "code",
+};
+/** One piece of a cell's text. React escapes the words, and only safe links are ever read. */
+const cellText = (node: TextNode, key: number) =>
+  node.type === "hardBreak" ? (
+    <br key={key} />
+  ) : (
+    <Fragment key={key}>
+      {(node.marks ?? []).reduceRight<ReactNode>((words, { type, attrs }) => {
+        const Element = ELEMENTS[type];
+        if (Element) return <Element key={type}>{words}</Element>;
+        return (
+          <a key={type} href={String(attrs?.href)} rel="noopener noreferrer">
+            {words}
+          </a>
+        );
+      }, node.text)}
+    </Fragment>
+  );
+function SlideTable({ table }: { table: TextNode }) {
+  const row = ({ content }: TextNode, key: number) => (
+    <tr key={key}>
+      {content?.map((cell, at) => {
+        const align = cell.attrs?.align as "center" | "right" | undefined;
+        const Cell = cell.type === "tableHeader" ? "th" : "td";
+        return (
+          <Cell
+            // biome-ignore lint/suspicious/noArrayIndexKey: a cell is known by its column.
+            key={at}
+            style={align && { textAlign: align }}
+          >
+            {cell.content?.[0]?.content?.map(cellText)}
+          </Cell>
+        );
+      })}
+    </tr>
+  );
+  const [head, ...body] = table.content as [TextNode, ...TextNode[]];
+  return (
+    <div className="sld-markdown">
+      <table>
+        <thead>{row(head, 0)}</thead>
+        <tbody>{body.map(row)}</tbody>
+      </table>
+    </div>
+  );
+}
+export function SlideMarkdown({ text }: { text: string }) {
+  const parts = useMemo(() => slideParts(text), [text]);
+  return parts.map((part, at) =>
+    typeof part === "string" ? (
+      <SafeMarkdown
+        // biome-ignore lint/suspicious/noArrayIndexKey: a part is known by its place.
+        key={at}
+        text={part}
+      />
+    ) : (
+      <SlideTable
+        // biome-ignore lint/suspicious/noArrayIndexKey: a part is known by its place.
+        key={at}
+        table={part}
+      />
+    ),
+  );
 }
 /** A link on a slide opens beside the presentation instead of replacing it. */
 export function openSlideLink(event: MouseEvent<HTMLElement>): boolean {

@@ -19,6 +19,7 @@ import {
   Tab,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
@@ -44,10 +45,33 @@ export interface ExportImage {
 }
 export type ReadExportImage = (src: string) => Promise<ExportImage>;
 const children = (node: JSONContent) => node.content ?? [];
+/** Word measures borders in eighths of a point. */
 const border = (size: number) => ({ style: BorderStyle.SINGLE, size, color: "808080" });
+const HAIRLINE = border(4);
 const codeFont = "Source Code Pro";
 // A4 minus two 1in margins, in CSS pixels (docx converts pixels to EMUs).
 export const PAGE_WIDTH = (11906 - 2880) / 15;
+
+/**
+ * The widths of a table's columns in twentieths of a point, when somebody has set any. Columns
+ * nobody set share what is left of the page, and a table wider than the page is made to fit.
+ */
+function columnWidths(table: JSONContent): number[] | undefined {
+  const set = children(children(table)[0] ?? {}).flatMap((cell) =>
+    Array.from({ length: Number(cell.attrs?.colspan ?? 1) }, (_, i) =>
+      Math.max(0, Number(cell.attrs?.colwidth?.[i]) || 0),
+    ),
+  );
+  const total = (widths: number[]) => widths.reduce((sum, width) => sum + width, 0);
+  if (total(set) === 0) return undefined;
+  const share = Math.max(
+    80,
+    (PAGE_WIDTH - total(set)) / Math.max(1, set.filter((width) => width === 0).length),
+  );
+  const widths = set.map((width) => width || share);
+  const scale = Math.min(1, PAGE_WIDTH / total(widths)) * 15;
+  return widths.map((width) => Math.round(width * scale));
+}
 
 /** Text and image links must both create native Word hyperlink relationships. */
 function hyperlink(href: unknown, runs: ParagraphChild[]): ParagraphChild[] {
@@ -306,7 +330,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
           });
           break;
         case "horizontalRule":
-          addParagraph({ style: "HorizontalRule", border: { bottom: border(48) } });
+          addParagraph({ style: "HorizontalRule", border: { bottom: border(6) } });
           break;
         case "image": {
           const alt = String(node.attrs?.alt ?? "");
@@ -356,6 +380,7 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
         }
         case "table": {
           const rows: TableRow[] = [];
+          const widths = columnWidths(node);
           for (const row of content) {
             const cells: TableCell[] = [];
             for (const cell of children(row)) {
@@ -365,11 +390,12 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
                   children: await blocks(children(cell)),
                   columnSpan: Number(cell.attrs?.colspan ?? 1),
                   rowSpan: Number(cell.attrs?.rowspan ?? 1),
+                  ...(cell.type === "tableHeader" ? { shading: { fill: "F2F2F2" } } : {}),
                   borders: {
-                    top: border(32),
-                    bottom: border(32),
-                    left: border(32),
-                    right: border(32),
+                    top: HAIRLINE,
+                    bottom: HAIRLINE,
+                    left: HAIRLINE,
+                    right: HAIRLINE,
                   },
                 }),
               );
@@ -385,7 +411,16 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
           }
           result.push(
             new Table({
-              width: { size: 100, type: WidthType.PERCENTAGE },
+              ...(widths
+                ? {
+                    columnWidths: widths,
+                    layout: TableLayoutType.FIXED,
+                    width: {
+                      size: widths.reduce((sum, width) => sum + width, 0),
+                      type: WidthType.DXA,
+                    },
+                  }
+                : { width: { size: 100, type: WidthType.PERCENTAGE } }),
               ...(quotes.length ? { style: quotedStyle(quotes, "Table", true) } : {}),
               ...(depth >= 0 || quotes.length
                 ? {
@@ -429,7 +464,11 @@ export async function toDocx(json: JSONContent, readImage: ReadExportImage): Pro
         { id: "TaskMarker", name: "Task Marker" },
       ],
       default: {
-        document: { run: { font: "Source Serif 4", size: 22 } },
+        // Without this gap Word sets every paragraph of the document as one solid block.
+        document: {
+          run: { font: "Source Serif 4", size: 22 },
+          paragraph: { spacing: { after: 120, line: 276 } },
+        },
         heading1: { run: { font: "Onest", size: 48, bold: true } },
         heading2: { run: { font: "Onest", size: 36, bold: true } },
         heading3: { run: { font: "Onest", size: 28, bold: true } },

@@ -421,22 +421,20 @@ it("refuses to insert a chart of cells with no numbers, and says why", async () 
   await ui.unmount();
 });
 
-it("opens as a side panel on request, starts a chart from the menu, and reports how many there are", async () => {
+it("opens as a side panel on request, and starts a chart from the menu", async () => {
   const f = fixture();
   const onClose = vi.fn();
-  const onCount = vi.fn();
   const actions = { current: null as { start(): void } | null };
-  const props = { engine: f.engine, snapshot: source(), onClose, onCount, actions };
+  const props = { engine: f.engine, snapshot: source(), onClose, actions };
   const ui = await mount(h(ChartWorkspace, { ...props, open: false }));
   expect(document.querySelector('[aria-label="Charts"]')).toBeNull();
-  expect(onCount).toHaveBeenLastCalledWith(0);
   await ui.render(h(ChartWorkspace, { ...props, open: true }));
   expect(document.body.textContent).toContain("Select the cells to plot");
   await act(() => actions.current?.start());
   expect(document.activeElement).toBe(field("Chart title"));
   await fill("Chart title", "From the menu");
   await submit();
-  expect(onCount).toHaveBeenLastCalledWith(1);
+  expect(readCharts(f.engine.snapshot()).charts).toHaveLength(1);
   await click(document.querySelector('[aria-label="Close charts"]') as HTMLButtonElement);
   expect(onClose).toHaveBeenCalledOnce();
   await ui.unmount();

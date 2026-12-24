@@ -5,7 +5,7 @@ import { Button, toast } from "@jeswr/suite-ui";
 import { Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
-import { fileDelimiter, importTitle } from "../lib/csv/import";
+import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import";
 import { workbookHref } from "../lib/routes";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
@@ -36,28 +36,49 @@ export function UploadSpreadsheet() {
           const excel =
             /\.xlsx$/i.test(file.name) ||
             file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+          const leftOut: string[] = [];
           try {
+            // Read as text, one of these would open as a sheet of nonsense.
+            if (/\.(?:xls|xlsb|ods|numbers)$/i.test(file.name))
+              throw new XlsxImportError(
+                "Sheets opens .xlsx and .csv files. Save this file as .xlsx, then upload it again.",
+              );
             if (/\.xlsm$/i.test(file.name))
-              throw new Error("Macro-enabled Excel files are not supported");
+              throw new XlsxImportError(
+                "Sheets can't open Excel files with macros (.xlsm). Save this file as .xlsx, then upload it again.",
+              );
             if (excel && file.size > LIMITS.compressedBytes)
               throw new XlsxImportError("Excel files must be 50 MiB or smaller");
             const opened = excel
               ? await service.createFromXlsx({
                   title: file.name.replace(/\.xlsx$/i, ""),
                   data: new Uint8Array(await file.arrayBuffer()),
+                  leftOut,
                 })
               : await service.createFromCsv({
                   title: importTitle(file.name),
-                  csv: await file.text(),
+                  csv: await readDelimitedText(file),
                   delimiter: fileDelimiter(file.name, file.type),
                 });
             router.push(workbookHref(opened.container));
+            if (leftOut.length)
+              toast.info("Some of this Excel file was left out", {
+                description: (
+                  <ul className="list-disc pl-4">
+                    {leftOut.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                ),
+                // Until it is closed: nothing else says what is missing.
+                duration: Number.POSITIVE_INFINITY,
+              });
           } catch (error) {
-            // An Excel file's own problem (too large, macros, 1904 dates) says what's wrong.
+            // An Excel file's own problem (too large, a password, macros) says what's wrong.
             toast.error(
               error instanceof XlsxImportError
                 ? error.message
-                : excel || /\.xlsm$/i.test(file.name)
+                : excel
                   ? "Couldn't import this Excel file"
                   : (csvImportFailure(error) ?? "Couldn't import this CSV"),
             );

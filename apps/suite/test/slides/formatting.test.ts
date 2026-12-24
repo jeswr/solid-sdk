@@ -1,17 +1,24 @@
 // AUTHORED-BY Claude Opus 5.6
+import { TextSelection } from "@tiptap/pm/state";
 import { Editor } from "@tiptap/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { SlideText } from "../../src/apps/slides/lib/text/document";
-import { slideTextExtensions } from "../../src/apps/slides/lib/text/extensions";
+import { linesInCells, slideTextExtensions } from "../../src/apps/slides/lib/text/extensions";
 import {
+  insertTable,
   linkAddress,
   setLink,
   setTextStyle,
+  TABLE_ACTIONS,
   type TextStyle,
   textStyle,
   typeOverAll,
 } from "../../src/apps/slides/lib/text/formatting";
 import "../drive-ui-dom";
+
+// Not among the globals the shared harness sets up.
+const { DOMParser, HTMLAnchorElement } = window as Window & typeof globalThis;
+Object.assign(globalThis, { DOMParser, HTMLAnchorElement });
 
 let editor: Editor;
 function open(markdown: string) {
@@ -86,7 +93,7 @@ it("links the selected words, changes that link, or adds the address where the c
   expect(markdown()).toContain("<https://a.example>");
 });
 it("shows what the editor can't change as the slide does, sanitised, and never its scripts", () => {
-  const table = "| a | b |\n|---|---|\n| 1 | 2 |";
+  const table = "| a | <i>b</i> |\n|---|---|\n| 1 | 2 |";
   const html = '<img src=x onerror="alert(1)">';
   const markdown = open(`${table}\n\n${html}`);
   const blocks = [...editor.view.dom.querySelectorAll<HTMLElement>("[data-sld-verbatim]")];
@@ -120,4 +127,159 @@ it("keeps the style of the text when all of it is typed over", () => {
     expect(change && markdown()).toBe(after);
     editor.destroy();
   }
+});
+
+const EMPTY = "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
+it("adds a table under the line being typed, or in place of an empty one", () => {
+  let markdown = open("- one\n- two\n\nLast");
+  // Nobody has clicked in the text yet, so the table goes under all of it.
+  insertTable(editor);
+  expect(markdown()).toBe(`- one\n- two\n\nLast\n\n${EMPTY}`);
+  expect(editor.isActive("tableHeader")).toBe(true);
+  editor.commands.insertContent("Item");
+  expect(markdown()).toContain("| Item |  |  |");
+  editor.destroy();
+
+  markdown = open("- one\n- two\n\nLast");
+  editor.commands.focus(4);
+  vi.spyOn(editor, "isFocused", "get").mockReturnValue(true);
+  insertTable(editor);
+  expect(markdown()).toBe(`- one\n- two\n\n${EMPTY}\n\nLast`);
+  // From inside a table the new one goes under it, not into it.
+  insertTable(editor);
+  expect(markdown()).toBe(`- one\n- two\n\n${EMPTY}\n\n${EMPTY}\n\nLast`);
+  editor.commands.selectAll();
+  insertTable(editor);
+  expect(markdown().endsWith(`Last\n\n${EMPTY}`)).toBe(true);
+  editor.destroy();
+
+  markdown = open("");
+  insertTable(editor);
+  expect(markdown()).toBe(EMPTY);
+  expect(editor.state.doc.childCount).toBe(1);
+});
+it("adds and deletes rows and columns around the cursor", () => {
+  const act = (label: string) => TABLE_ACTIONS.find(([name]) => name === label)?.[1](editor);
+  const markdown = open("| a | b |\n| --- | --- |\n| c | d |");
+  const at = (text: string) =>
+    editor.state.doc.descendants((node, position) => {
+      if (node.text === text) editor.commands.setTextSelection(position);
+    });
+  at("c");
+  act("Add row above");
+  expect(markdown()).toBe("| a | b |\n| --- | --- |\n|  |  |\n| c | d |");
+  at("c");
+  act("Add row below");
+  expect(markdown().split("\n")).toHaveLength(5);
+  at("c");
+  act("Add column left");
+  expect(markdown().split("\n")[3]).toBe("|  | c | d |");
+  at("c");
+  act("Add column right");
+  expect(markdown().split("\n")[3]).toBe("|  | c |  | d |");
+  act("Delete row");
+  expect(markdown()).not.toContain("c");
+  at("b");
+  act("Delete column");
+  expect(markdown().split("\n")[0]).toBe("|  | a |  |");
+  act("Delete table");
+  expect(markdown()).toBe("");
+});
+const paste = (html: string) => editor.view.pasteHTML(html, new Event("paste") as ClipboardEvent);
+it("pastes a table as a table, whatever its cells hold", () => {
+  // It used to arrive as "ItemCostRope40", all in one line.
+  let markdown = open("");
+  paste("<table><tr><td>Item</td><td>Cost</td></tr><tr><td>Rope</td><td>40</td></tr></table>");
+  expect(markdown()).toBe("| Item | Cost |\n| --- | --- |\n| Rope | 40 |");
+  editor.destroy();
+
+  markdown = open("");
+  paste(
+    '<table><tr><td><h2>Item</h2></td><td colspan="2"><b>Cost</b></td></tr><tr><td><ul><li>Rope<ul><li>long</li></ul></li><li></li><li><p>Net</p></li></ul></td><td><table><tr><td>1</td><td>2</td></tr></table></td><td><blockquote>said</blockquote></td></tr></table>',
+  );
+  expect(markdown()).toBe(
+    "| Item | **Cost** |  |\n| --- | --- | --- |\n| • Rope<br>• long<br>•<br>• Net | 1<br>2 | said |",
+  );
+  const plain = "<ul><li>One</li></ul>";
+  expect(linesInCells(plain)).toBe(plain);
+});
+it("keeps a list, a heading or lines pasted into a cell inside that cell", () => {
+  const markdown = open("| a | b |\n| --- | --- |\n| c | d |");
+  editor.commands.setTextSelection(4);
+  paste("<ul><li>One</li><li>Two<ul><li>Deep</li></ul></li></ul>");
+  expect(markdown()).toBe("| • One<br>• Two<br>• Deepa | b |\n| --- | --- |\n| c | d |");
+  paste("<h2>Big</h2>");
+  expect(markdown()).toContain("Deep Biga".replace(" ", ""));
+  // A rule has no words to put in a cell. Whole cells replace whole cells.
+  paste("<table><tr><td>x</td><td>y</td></tr></table>");
+  expect(markdown()).toBe("| x | y |\n| --- | --- |\n| c | d |");
+});
+it("reads a pasted cell's span only as far as a table can sensibly go", () => {
+  open("");
+  const width = (span: string) => {
+    paste(`<table><tr><td colspan="${span}">a</td><td>b</td></tr></table>`);
+    const first = editor.state.doc.firstChild?.firstChild?.firstChild?.attrs.colspan;
+    editor.commands.clearContent();
+    return first;
+  };
+  expect(["2", "1000000000", "-3", "x", "1.5"].map(width)).toEqual([2, 50, 1, 1, 1]);
+});
+it("leaves a way to write above a table that opens the text, and below one that ends it", () => {
+  const markdown = open("| a | b |\n| --- | --- |\n| c | d |");
+  const end = vi.spyOn(editor.view, "endOfTextblock").mockReturnValue(true);
+  const press = (key: string, more: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+    return editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, event));
+  };
+  const blocks = () => editor.state.doc.content.content.map((node) => node.type.name);
+  const cell = (text: string) =>
+    editor.state.doc.descendants((node, position) => {
+      if (node.text === text) editor.commands.setTextSelection(position);
+    });
+  cell("a");
+  // Neither the edge of the table, nor a plain key.
+  press("ArrowDown");
+  press("Enter");
+  press("ArrowUp", { shiftKey: true });
+  expect(blocks()).toEqual(["table"]);
+  cell("d");
+  press("ArrowUp");
+  cell("d");
+  end.mockReturnValueOnce(false);
+  press("ArrowDown");
+  expect(blocks()).toEqual(["table"]);
+  press("ArrowDown");
+  expect(blocks()).toEqual(["table", "paragraph"]);
+  editor.commands.insertContent("Below");
+  // Now there is text below, the arrow only moves there.
+  cell("d");
+  press("ArrowDown");
+  expect(blocks()).toEqual(["table", "paragraph"]);
+  cell("Below");
+  press("ArrowUp");
+  cell("a");
+  press("ArrowUp");
+  editor.commands.insertContent("Above");
+  expect(markdown()).toBe("Above\n\n| a | b |\n| --- | --- |\n| c | d |\n\nBelow");
+  editor.commands.selectAll();
+  press("ArrowUp");
+  expect(blocks()).toEqual(["paragraph", "table", "paragraph"]);
+});
+it("starts a line where someone clicks below a table that ends the text", () => {
+  open("| a | b |\n| --- | --- |\n| c | d |");
+  const click = (clientY: number) =>
+    editor.view.someProp("handleClick", (handle) =>
+      handle(editor.view, 1, new MouseEvent("click", { clientY })),
+    );
+  const wrapper = editor.view.dom.lastElementChild as Element;
+  vi.spyOn(wrapper, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 50));
+  click(20);
+  expect(editor.state.doc.childCount).toBe(1);
+  click(80);
+  expect(editor.state.doc.childCount).toBe(2);
+  expect(editor.state.selection).toBeInstanceOf(TextSelection);
+  expect(editor.state.selection.$head.parent.type.name).toBe("paragraph");
+  // With a line there already, the click finds it by itself.
+  click(80);
+  expect(editor.state.doc.childCount).toBe(2);
 });
