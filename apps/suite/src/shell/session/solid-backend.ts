@@ -227,6 +227,9 @@ function storageRoots(identity: Identity): string[] {
   return [...new Set(containers.length ? containers : identity.storages)];
 }
 
+/** A display profile being read ahead of its account's restore. */
+type EarlyProfile = Promise<Agent | null | undefined>;
+
 /** The storage this device already uses for a WebID's Solid account, if it lists one. */
 function rememberedStorage(webId: string): string | undefined {
   try {
@@ -725,14 +728,43 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
-  async #profile(account: SuiteAccount): Promise<void> {
+  /** The public profile, read without credentials, for display only. */
+  async #agent(webId: string, signal = AbortSignal.timeout(5_000)): Promise<Agent> {
+    const { dataset } = await fetchRdf(webId, {
+      fetch: this.#publicFetch,
+      signal,
+      maxBytes: 1_048_576,
+    });
+    return new Agent(webId, dataset, DataFactory);
+  }
+
+  /**
+   * Start reading the profiles of the accounts about to be restored, beside pod-auth's own
+   * checks instead of after them. Only the name and photo shown for an account come from here:
+   * pod-auth reads the profile itself for every decision about the session. Each read ends in the
+   * profile, in null when it took too long to be worth another try, or in nothing.
+   */
+  async #profilesAhead(manager: AccountManager, ahead: Map<string, EarlyProfile>) {
     try {
-      const { dataset } = await fetchRdf(account.webId, {
-        fetch: this.#publicFetch,
-        signal: AbortSignal.timeout(5_000),
-        maxBytes: 1_048_576,
-      });
-      const agent = new Agent(account.webId, dataset, DataFactory);
+      for (const { webId, live } of (await manager.remembered?.()) ?? []) {
+        if (live || ahead.has(webId) || this.#ended.has(webId)) continue;
+        const limit = AbortSignal.timeout(5_000);
+        ahead.set(
+          webId,
+          this.#agent(webId, limit).catch(() => (limit.aborted ? null : undefined)),
+        );
+      }
+    } catch {
+      /* Each account reads its own profile once it is restored. */
+    }
+  }
+
+  /** `early` is a read already under way (see `#profilesAhead`). */
+  async #profile(account: SuiteAccount, early?: EarlyProfile): Promise<void> {
+    try {
+      const read = await early;
+      if (read === null) return;
+      const agent = read ?? (await this.#agent(account.webId));
       try {
         account.name = agent.name?.trim() || account.name;
       } catch {
@@ -788,12 +820,14 @@ export class SolidBackend implements SessionBackend {
   /**
    * Accept a verified identity as a shell account on the storage selected for it. Never invent a
    * pod from the issuer or WebID path: an identity without a storage is signed out again (only
-   * this grant) and refused. `epoch` is the WebID's epoch when the work began.
+   * this grant) and refused. `epoch` is the WebID's epoch when the work began, and `early` a read
+   * of its public profile already under way.
    */
   async #accept(
     identity: Identity,
     epoch: number,
     storageUrl: string | undefined,
+    early?: EarlyProfile,
   ): Promise<SuiteAccount> {
     const webId = identity.webId;
     if (!webId || !storageUrl) {
@@ -815,7 +849,7 @@ export class SolidBackend implements SessionBackend {
       storageUrl,
       name: webId,
     };
-    await this.#profile(account);
+    await this.#profile(account, early);
     // A sign-out, expiry or replacement while display metadata loaded wins.
     if (this.#epoch(webId) !== epoch || !this.#holds(identity)) throw new SignInError("cancelled");
     this.#live.set(account.id, { account, identity: { ...identity, webId } });
@@ -946,11 +980,21 @@ export class SolidBackend implements SessionBackend {
             return null;
           }
           const account = await this.#selectStorage(identity)
-            .then((storageUrl) => this.#accept(identity, epochs.get(webId ?? "") ?? 0, storageUrl))
+            .then((storageUrl) =>
+              this.#accept(
+                identity,
+                epochs.get(webId ?? "") ?? 0,
+                storageUrl,
+                ahead.get(webId ?? ""),
+              ),
+            )
             .catch(() => null);
           if (account) for (const listener of [...this.#restoredListeners]) listener(account);
           return account;
         };
+        const ahead = new Map<string, EarlyProfile>();
+        // Later rounds are repeated in the background, where nobody waits for a name.
+        if (!again) void this.#profilesAhead(manager, ahead);
         const identities = await manager.restoreAll({
           timeoutMs: RESTORE_TIMEOUT_MS,
           onRestored: (identity) => void take(identity),

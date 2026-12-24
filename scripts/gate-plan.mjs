@@ -192,6 +192,8 @@ export const SMOKE = [
   "e2e/groups.spec.ts",
   // Every app must stay quick to open: a budget on the pod requests it waits for.
   "e2e/open-speed.spec.ts",
+  // And quick to show something on a slow line, before its scripts are here.
+  "e2e/first-paint.spec.ts",
 ];
 /** More files than this take one runner longer than the gate's other jobs. */
 const ONE_RUNNER_SPECS = 45;

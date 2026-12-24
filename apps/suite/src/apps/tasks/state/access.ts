@@ -62,27 +62,37 @@ async function verifyOwnerOnly(
     const { search, hash } = new URL(url);
     if (search || hash) return false;
     const storage = await storageOf(session);
-    const ownerOnly = async (at: string, forNewMember = false) =>
+    // Servers commonly publish the root's own listing, which nothing made in it inherits.
+    const ownerOnly = async (at: string, forNewMember = at !== url && at === root) =>
       (await checkOwnerOnlyAuto({ storage, url: at, ownerWebId: owner, forNewMember })).private;
-    // An existing private target, the usual case, needs no separate question about its existence.
+    // An existing private target, the usual case, needs no answer about its existence. A check
+    // before a write asks anyway, beside its own first request, so an absent target, as on the
+    // first ever visit, is known after one trip. A listing's checks find their targets there.
+    const asked = sweep ? undefined : exists(storage, url);
+    asked?.catch(() => {});
     if ((await checkOwnerOnlyAuto({ storage, url, ownerWebId: owner, sweep })).private) return true;
-    if (await exists(storage, url)) return await ownerOnly(url);
-    if (
-      !url.endsWith("/") &&
-      (await exists(storage, new URL(".", url).href)) &&
-      !(await checkPresetAccess({ storage, url, ownerWebId: owner, acpDialect: "detect" }))
-    )
-      return false;
-    let parent = new URL(url.endsWith("/") ? "../" : "./", url).href;
+    if (await (asked ?? exists(storage, url))) return await ownerOnly(url);
+    const file = !url.endsWith("/");
+    let parent = new URL(file ? "./" : "../", url).href;
+    // Everything an absent target needs, at once; each answer is only used where it applies.
+    const inherited = ownerOnly(parent);
+    const preset = file
+      ? checkPresetAccess({ storage, url, ownerWebId: owner, acpDialect: "detect" })
+      : Promise.resolve(true);
+    for (const ahead of [inherited, preset]) ahead.catch(() => {});
+    if (await exists(storage, parent)) return (await preset) && (await inherited);
     while (parent !== root && !(await exists(storage, parent)))
       parent = new URL("../", parent).href;
-    // Servers commonly publish the root's own listing, which nothing made in it inherits.
-    return await ownerOnly(parent, parent === root);
+    return await ownerOnly(parent);
   } catch {
     return false;
   }
 }
 
+/** Learn how the pod describes itself now, so that the first check does not wait for it. */
+export function prepareAccess(session: AccessSession): void {
+  if (session.mode !== "demo") storageOf(session).catch(() => {});
+}
 export const ensurePrivateTasksAccess = verifyOwnerOnly;
 export const ensurePrivateIndexAccess = verifyOwnerOnly;
 /** Sharing reads and writes the project's access documents, which needs a signed-in pod. */

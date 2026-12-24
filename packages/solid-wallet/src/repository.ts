@@ -293,12 +293,16 @@ export function createWalletRepository(options: {
     const actual = await container(storage.root, "wallet");
     if (actual !== base) throw new Error("The pod assigned an unsupported wallet location");
     await privateAccess(base);
-    for (const name of ["files", "credentials"] as const) {
-      const actualChild = await container(base, name);
-      if (actualChild !== paths[name])
-        throw new Error("The pod assigned an unsupported wallet folder");
-      await privateAccess(actualChild);
-    }
+    // Each is made, sealed and checked on its own below a folder that is already sealed.
+    const made = await Promise.allSettled(
+      (["files", "credentials"] as const).map(async (name) => {
+        const actualChild = await container(base, name);
+        if (actualChild !== paths[name])
+          throw new Error("The pod assigned an unsupported wallet folder");
+        await privateAccess(actualChild);
+      }),
+    );
+    for (const result of made) if (result.status === "rejected") throw result.reason;
   }
   /**
    * Best effort and never throws. Nothing is registered into `settings/` or an index that is not

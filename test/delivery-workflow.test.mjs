@@ -64,7 +64,7 @@ describe("delivery plan", () => {
       "shell/sign-in",
     ])
       expect(demo.specs.split(" ")).toContain(`e2e/${file}.spec.ts`);
-    expect(demo.specs.split(" ").length).toBeLessThanOrEqual(10);
+    expect(demo.specs.split(" ").length).toBeLessThanOrEqual(11);
     for (const spec of demo.specs.split(" "))
       expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
     // Every live journey runs: unfiltered, against its own production build.
