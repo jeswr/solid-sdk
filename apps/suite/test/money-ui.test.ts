@@ -26,7 +26,7 @@ import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { dateText } from "../src/apps/money/components/format";
 import { ImportScreen } from "../src/apps/money/components/import";
 import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
-import { AccountDialog, Amount, amountProblem } from "../src/apps/money/components/money-forms";
+import { AccountDialog, Amount, typedAmount } from "../src/apps/money/components/money-forms";
 import { OverviewScreen } from "../src/apps/money/components/overview";
 import { TransactionDialog } from "../src/apps/money/components/transaction-dialog";
 import { parseMoney as budgetAmount } from "../src/apps/money/lib/budget";
@@ -42,6 +42,7 @@ import {
   categorised,
   createTransfer,
 } from "../src/apps/money/lib/data/ledger";
+import { importRules, loadRules } from "../src/apps/money/lib/data/rules";
 import {
   MoneyDocument,
   parseMoney,
@@ -50,9 +51,11 @@ import {
   V,
 } from "../src/apps/money/lib/model";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
+import { formatDay } from "../src/lib/dates";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { openExtensionSession, STORAGE_CLASS } from "../src/lib/session/extension-pod-session";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -195,9 +198,9 @@ it("renders overview, ledger, cards, category tree and search with named control
   }
   await screen(f, h(TransactionsScreen));
   expect(f.app.host.querySelector("h1")?.textContent).toBe("Transactions");
-  expect(
-    f.app.host.querySelector<HTMLInputElement>('[aria-label="Search transactions"]')?.value,
-  ).toBe("Market");
+  expect(f.app.host.textContent).toContain("Results for “Market”");
+  // The one search box is the header's.
+  expect(f.app.host.querySelector('input[type="search"]')).toBeNull();
   expect(f.app.host.querySelector(".mon-row-open")?.textContent).toContain("Market");
 });
 it("keeps newer optimistic edits after an older failure, rolls back failures and refreshes notifications", async () => {
@@ -341,6 +344,54 @@ it("imports the 100-row fixture through mapping and preview, updating balances a
   expect(money.transactions.filter((row) => row.category === must(f.cats[2]).id)).toHaveLength(3);
 }, 120_000);
 
+it("asks at the date format what the dates mean, marks guesses, and undoes the import", async () => {
+  const f = await setup();
+  await screen(f, h(ImportScreen));
+  const text = "Date,Description,Amount\n01/12/2025,Fun fair,-4\n02/12/2025,Refund,2\n";
+  const input = f.app.host.querySelector<HTMLInputElement>('[aria-label="Statement file"]');
+  Object.defineProperty(input, "files", { configurable: true, value: [new File([text], "s.csv")] });
+  const shows = (part: string) =>
+    vi.waitFor(async () => {
+      await act(async () => {});
+      expect(f.app.host.textContent).toContain(part);
+    });
+  await act(async () => {
+    input?.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await shows("CSV ready");
+  await click(button("Continue"));
+  await click(button("Preview transactions"));
+  await shows(
+    `Is 01/12/2025 ${formatDay("2025-12-01")} or ${formatDay("2025-01-12")}? Choose the format`,
+  );
+  const format = must(f.app.host.querySelector<HTMLElement>('[aria-label="Date format"]'));
+  expect(document.activeElement).toBe(format);
+  expect(format.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(format.getAttribute("aria-describedby") ?? "")).not.toBeNull();
+  expect(f.app.host.textContent).not.toContain("Retry");
+  await select("Date format", "DD/MM/YYYY");
+  expect(f.app.host.textContent).not.toContain("Choose the format");
+  await click(button("Preview transactions"));
+  await shows("2 of 2 transactions selected");
+  const row = (index: number) =>
+    must(f.app.host.querySelectorAll<HTMLElement>(".mon-preview-list tbody tr")[index]);
+  expect(row(0).textContent).toContain(formatDay("2025-12-01"));
+  expect(row(0).textContent).not.toContain("2025-12-01");
+  // "Fun" is a word in the first text, and only part of one in the second.
+  expect(row(0).textContent).toContain("Suggested");
+  expect(row(1).textContent).toContain("Uncategorised");
+  expect(row(1).textContent).not.toContain("Suggested");
+  await select("Category for import row 1", "Groceries");
+  expect(row(0).textContent).not.toContain("Suggested");
+  await click(button("Import 2 transactions"));
+  await shows("2 transactions added to Daily spending.");
+  expect(money.transactions).toHaveLength(3);
+  await click(button("Undo this import"));
+  await shows("2 transactions removed from Daily spending.");
+  expect(money.transactions.map((transaction) => transaction.id)).toEqual([f.rowId]);
+  expect(f.app.host.textContent).not.toContain("Undo this import");
+});
+
 it("displays large balances and negative fractions without floating-point rounding", async () => {
   const app = await mount(
     h(
@@ -481,7 +532,7 @@ it("offers resume after reopening an import whose rows saved but completion mark
   await click(button("Resume import"));
   await vi.waitFor(async () => {
     await act(async () => {});
-    expect(f.app.host.textContent).toContain("1 transactions added to Daily spending");
+    expect(f.app.host.textContent).toContain("1 transaction added to Daily spending");
   });
   expect(money.transactions.filter((row) => row.description === "Recovery purchase")).toHaveLength(
     1,
@@ -743,7 +794,7 @@ it.each([
   expect(f.app.host.textContent).not.toContain("Unreviewed purchase");
   expect(f.app.host.textContent).not.toContain("Old read failed");
   await click(button("Import 1 transactions", f.app.host));
-  await waitForText(f.app.host, "1 transactions added to Daily spending");
+  await waitForText(f.app.host, "1 transaction added to Daily spending");
   expect(money.transactions.filter((r) => r.derivedFrom).map((r) => r.description)).toEqual([
     "Reviewed café",
   ]);
@@ -800,7 +851,7 @@ it.each([
   await click(button("Import 1 transactions", f.app.host));
   await waitForText(
     f.app.host,
-    `1 transactions added to ${change === "account" ? "Savings" : "Daily spending"}`,
+    `1 transaction added to ${change === "account" ? "Savings" : "Daily spending"}`,
   );
   const saved = must(money.transactions.find((r) => r.derivedFrom));
   expect(saved.amount).toBe(change === "mapping" ? "-2" : "-1");
@@ -948,7 +999,7 @@ it.each([
     Array.from(preview.querySelectorAll('[role="combobox"]')).map((select) => select.textContent),
   ).toEqual(["Groceries", "Groceries"]);
   await click(button("Resume import", f.app.host));
-  await waitForText(f.app.host, "1 transactions added to Daily spending");
+  await waitForText(f.app.host, "1 transaction added to Daily spending");
   expect(money.transactions.filter((row) => row.derivedFrom).map((row) => row.amount)).toEqual([
     "-2",
   ]);
@@ -1247,7 +1298,9 @@ it("budgets by keyboard, cancels drafts, validates money, persists and announces
   await key(await budgetDraft(f.app.host, "Groceries", "500"), "Escape");
   expect(groceries.value).toBe("10.00");
   await key(await budgetDraft(f.app.host, "Groceries", "1.001"), "Enter");
-  expect(f.app.host.querySelector('[role="alert"]')?.textContent).toContain("exact amount");
+  expect(f.app.host.querySelector('[role="alert"]')?.textContent).toBe(
+    "Is this 1001 or 1.00? Type the one you mean.",
+  );
   await key(await budgetDraft(f.app.host, "Groceries", "200"), "Enter");
   await vi.waitFor(async () => {
     await act(async () => {});
@@ -1879,23 +1932,130 @@ it("finds a transfer by its accounts, and says when an amount is more exact than
   await createTransfer(f.session, "move", from, to, money.today, "50");
   await act(() => money.refresh());
   // Searching for an account used to find none of the transfers that name it.
-  const search = must(f.app.host.querySelector<HTMLInputElement>('input[type="search"]'));
-  await act(async () => {
-    must(must(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")).set).call(
-      search,
-      "spending to sav",
-    );
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  navigation.query = "q=spending to sav";
+  await screen(f, h(TransactionsScreen));
   expect(f.app.host.querySelectorAll(".mon-row-open")).toHaveLength(1);
   await f.open("Daily spending to Savings");
   await fill("Amount (GBP)", "1.234");
   await submit();
+  expect(dialog()?.textContent).toContain("Is this 1234 or 1.23? Type the one you mean.");
+  await fill("Amount (GBP)", "1.2345");
+  await submit();
   // This used to be the raw "Money reports: invalid-amount".
   expect(dialog()?.textContent).toContain("Enter an amount in GBP with 2 decimal places at most");
   expect(f.failed).not.toHaveBeenCalled();
-  expect(amountProblem("JPY", "1.5")?.message).toBe("Enter an amount in JPY without decimals");
-  expect(amountProblem("JPY", "15")).toBeUndefined();
+  expect(typedAmount("JPY", "1.5").message).toBe("Enter an amount in JPY without decimals");
+  expect(typedAmount("JPY", "15")).toEqual({ value: "15" });
+});
+
+it("takes amounts the way people write them, and asks when one could mean two", async () => {
+  expect(typedAmount("GBP", "£1,234.56")).toEqual({ value: "1234.56" });
+  expect(typedAmount("GBP", "five").message).toBe("Enter an amount in GBP, such as 12.50");
+  expect(typedAmount("JPY", "five").message).toBe("Enter an amount in JPY, such as 1250");
+  expect(typedAmount("GBP", "-5").message).toBe("Enter an amount above zero");
+  expect(typedAmount("GBP", "-5", { anySign: true })).toEqual({ value: "-5" });
+  // What the form filled in from the pod is certain, however it looks.
+  expect(typedAmount("KWD", "1.234", { known: "1.234" })).toEqual({ value: "1.234" });
+  expect(typedAmount("KWD", "1.235", { known: "1.234" }).message).toContain("1235 or 1.2350");
+
+  const f = await withTransfers();
+  const add = async (amount: string) => {
+    await screen(f, h(TransactionDialog, { key: amount, open: true, onOpenChange: () => {} }));
+    await fill("Amount (GBP)", amount);
+    await fill("Paid to", "Garage");
+    await submit();
+    return (await allTransactions(f.session))
+      .filter((row) => row.description === "Garage")
+      .map((row) => row.amount);
+  };
+  expect(await add("1,234")).toEqual([]);
+  expect(dialog()?.textContent).toContain("Is this 1234 or 1.23? Type the one you mean.");
+  expect(await add("£1,234.56")).toEqual(["-1234.56"]);
+  expect((await add("12,50")).sort()).toEqual(["-12.50", "-1234.56"]);
+});
+
+it("asks before a half-filled form is lost", async () => {
+  const f = await withTransfers();
+  const question = () => document.querySelector('[role="alertdialog"]');
+  const note = () => dialog()?.querySelector<HTMLInputElement>('[id$="-note"]')?.value;
+  // Untouched, it closes at once.
+  await f.open("Market");
+  await key(must(dialog()), "Escape");
+  expect(dialog()).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+  await f.open("Market");
+  await fill("Note (optional)", "Half a thought");
+  expect(leavingNeedsWarning()).toBe(true);
+  await key(must(dialog()), "Escape");
+  expect(question()?.textContent).toContain("Discard your changes?");
+  await click(button("Keep editing"));
+  expect(note()).toBe("Half a thought");
+  await key(must(dialog()), "Escape");
+  await click(button("Discard"));
+  expect(dialog()).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+  // The same for a new account and a transfer.
+  const close = vi.fn();
+  await screen(f, h(AccountDialog, { open: true, onOpenChange: close }));
+  await fill("Account name", "Rainy day");
+  await key(must(dialog()), "Escape");
+  expect(question()?.textContent).toContain("Discard this account?");
+  expect(close).not.toHaveBeenCalled();
+  await click(button("Discard"));
+  expect(close).toHaveBeenCalledWith(false);
+  await screen(f, h(TransactionsScreen));
+  await createTransfer(f.session, "m", f.account("Savings"), f.account("Card"), money.today, "5");
+  await act(() => money.refresh());
+  await f.open("Savings to Card");
+  await fill("Amount (GBP)", "6");
+  await key(must(dialog()), "Escape");
+  expect(question()).not.toBeNull();
+});
+
+it("refuses an opening date that is still to come", async () => {
+  const f = await setup();
+  await screen(f, h(AccountDialog, { open: true, onOpenChange: () => {} }));
+  await fill("Account name", "Later");
+  await fill("Opening date", "2999-01-01");
+  await submit();
+  expect(dialog()?.textContent).toContain("Choose today or an earlier day as the opening date");
+});
+
+it("offers to file a corrected payment the same way from now on", async () => {
+  const f = await setup();
+  const { Toaster } = await import("@jeswr/suite-ui");
+  navigation.query = "";
+  await screen(f, h(Fragment, null, h(TransactionsScreen), h(Toaster)));
+  const pick = async (from: string, to: string) => {
+    await click(must(document.querySelector(`[aria-label="Category for Market: ${from}"]`)));
+    await click(button(to, must(dialog())));
+    await saved();
+  };
+  const offer = () =>
+    Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Always");
+  // Typed in by hand and never filed: only imports use rules, so there is nothing to offer.
+  await pick("none", "Fun");
+  expect(offer()).toBeUndefined();
+  await pick("Fun", "Groceries");
+  expect(document.body.textContent).toContain("Always file “Market” under Groceries?");
+  await click(must(offer()));
+  await saved();
+  const groceries = must(f.cats[1]).id;
+  expect((await loadRules(f.session)).rules).toMatchObject([
+    { match: "equals", value: "Market", category: groceries },
+  ]);
+  // The next statement is filed by that rule, for certain and not as a guess.
+  const text = "Date,Description,Amount\n2026-01-02,MARKET,-1\n";
+  const preview = await previewImport(
+    f.session,
+    f.id,
+    "GBP",
+    text,
+    "csv",
+    suggestMapping(text).options,
+    importRules(money.rules, money.categories),
+  );
+  expect(preview).toMatchObject([{ category: groceries, suggested: undefined }]);
 });
 
 it("offers to put back the side that went when the other couldn't be deleted", async () => {

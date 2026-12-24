@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
+import { Toaster } from "@jeswr/suite-ui";
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -12,6 +13,7 @@ import { ItemForm } from "@/apps/wallet/components/item-form";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
 import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
+import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 
 let state: WalletState;
 // One object for the whole test, as the real provider gives: a new one starts a new check.
@@ -84,6 +86,12 @@ const button = (name: string) => {
   return found;
 };
 const press = (name: string) => act(async () => button(name).click());
+/** The suite's message at the edge of the screen comes a moment later. */
+const says = (text: string) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).toContain(text);
+  });
 const field = (label: string) => {
   const found = [...document.querySelectorAll("label")].find(
     (element) => element.textContent?.trim() === label,
@@ -100,12 +108,24 @@ const fill = (label: string, value: string) =>
     Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+const Page = () => (
+  <>
+    <WalletHome />
+    <Toaster />
+  </>
+);
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 // jsdom has no layout, so it leaves this out.
 const scrolled = vi.fn();
 beforeEach(async () => {
   HTMLElement.prototype.scrollIntoView = scrolled;
+  window.matchMedia ??= ((media: string) => ({
+    media,
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
   scrolled.mockClear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   replaceState(null, "", "/wallet");
@@ -151,16 +171,14 @@ it("bounds credential name and pasted JSON inputs", async () => {
   );
 });
 it("offers keyboard undo while preserving undo inside text fields", async () => {
-  await act(async () => root.render(<WalletHome />));
+  await act(async () => root.render(<Page />));
   await press(item.name);
   await press("Delete");
-  const undo = [...container.querySelectorAll("button")].find(
-    (element) => element.textContent === "Undo",
-  );
-  expect(undo?.getAttribute("aria-keyshortcuts")).toBe("Control+Z Meta+Z");
-  const search = container.querySelector<HTMLInputElement>('input[type="search"]');
+  await says(`Deleted “${item.name}”`);
+  const field = document.createElement("input");
+  container.append(field);
   await act(async () =>
-    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })),
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })),
   );
   expect(state.getSnapshot().items).toEqual([]);
   await act(async () =>
@@ -169,7 +187,75 @@ it("offers keyboard undo while preserving undo inside text fields", async () => 
     ),
   );
   expect(state.getSnapshot().items).toEqual([item]);
-  expect(container.querySelector(".wallet-undo")).toBeNull();
+  // Nothing left to undo, so nothing offers it.
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain("Deleted “"));
+});
+it("undoes a delete from the suite's own message", async () => {
+  await act(async () => root.render(<Page />));
+  await press(item.name);
+  await press("Delete");
+  await says(`Deleted “${item.name}”`);
+  await press("Undo");
+  expect(state.getSnapshot().items).toEqual([item]);
+  expect(document.querySelectorAll("article")).toHaveLength(1);
+});
+it("shows what the header's search asked for, also behind an open card", async () => {
+  vi.mocked(state.repository.list).mockResolvedValueOnce([item, passport]);
+  await state.refresh();
+  window.history.replaceState(null, "", "/wallet?q=p000042");
+  await act(async () => root.render(<WalletHome />));
+  expect(container.querySelector('input[type="search"]')).toBeNull();
+  expect(container.querySelectorAll("article")).toHaveLength(1);
+  expect(container.textContent).toContain("Results for “p000042”");
+  await press(passport.name);
+  expect(new URLSearchParams(window.location.search).get("q")).toBe("p000042");
+  expect(container.querySelectorAll("article")).toHaveLength(1);
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=nothing"));
+  expect(container.textContent).toContain("No cards match");
+  await press("Clear filters");
+  expect(window.location.search).toBe("");
+  expect(container.querySelectorAll("article")).toHaveLength(2);
+});
+it("asks before a half-filled card is lost, and says when one was added", async () => {
+  const loyalty = CARD_TYPES.find(({ id }) => id === "loyalty");
+  const saved = { ...passport, name: "Beans" };
+  state.repository.save = vi.fn(async () => saved);
+  const close = vi.fn();
+  const added = vi.fn();
+  const pressEscape = () =>
+    act(async () =>
+      document
+        .querySelector('[role="dialog"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+  await act(async () => root.render(<ItemForm type={loyalty} close={close} added={added} />));
+  await pressEscape();
+  expect(close).toHaveBeenCalledTimes(1);
+  await fill("Name for this card", "Beans");
+  expect(leavingNeedsWarning()).toBe(true);
+  await pressEscape();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this card?",
+  );
+  await press("Keep editing");
+  expect(field("Name for this card").value).toBe("Beans");
+  close.mockImplementation(() => expect(leavingNeedsWarning()).toBe(false));
+  await press("Add to wallet");
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(added).toHaveBeenCalledExactlyOnceWith(saved);
+});
+it("offers to open the card that was just added", async () => {
+  state.repository.save = vi.fn(async () => passport);
+  await act(async () => root.render(<Page />));
+  window.history.pushState({ walletLayer: true }, "", "/wallet?view=new&type=passport");
+  await act(async () => {});
+  await fill("Name for this card", passport.name);
+  await press("Add to wallet");
+  await says(`Added “${passport.name}”`);
+  await vi.waitFor(() => expect(window.location.search).toBe(""));
+  await press("Open");
+  expect(window.location.search).toBe("?card=two.ttl");
 });
 it("F2: wallet's undo runs before the shell's bubble listener, once, and skips handled events", async () => {
   await act(async () => root.render(<WalletHome />));

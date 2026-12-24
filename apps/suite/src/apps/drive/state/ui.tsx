@@ -1032,7 +1032,7 @@ export function useDriveActions() {
   );
 
   const newFolder = useCallback(
-    async (parent: string, name: string) => {
+    async (parent: string, name: string, onTaken: (message: string) => void = toast.error) => {
       if (!rules.canAddTo(parent))
         return void toast.error("A folder can't be made here from Drive");
       try {
@@ -1057,7 +1057,10 @@ export function useDriveActions() {
         }
         return url;
       } catch (error) {
-        reportFailure(error, "Couldn't create the folder", client, invalidate);
+        // A create never overwrites, so the pod refuses a taken name as it does a changed item.
+        if (isNameTaken(error, childUrl(parent, name.trim(), true)))
+          onTaken(`There is already a folder named ${name.trim()} here`);
+        else reportFailure(error, "Couldn't create the folder", client, invalidate);
         return undefined;
       }
     },

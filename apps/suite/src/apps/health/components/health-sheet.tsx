@@ -3,6 +3,7 @@
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef } from "react";
 import { openedBy, useSheetSide } from "./measurement-sheet";
+import { useUnsavedForm } from "./unsaved";
 
 /** Closes the sheet after a save, unless it was closed first and another may be open by now. */
 export function useFinish(onClose: () => void) {
@@ -25,20 +26,27 @@ export function HealthSheet({
   title,
   description,
   onClose,
+  unsaved = false,
+  discard = "Discard your changes?",
   children,
 }: {
   title: ReactNode;
   description?: ReactNode;
   onClose(): void;
-  children: ReactNode;
+  /** Whether closing would lose something, so that Cancel and Escape ask `discard` first. */
+  unsaved?: boolean;
+  discard?: string;
+  /** A form's Cancel closes with the function it is given. */
+  children: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const side = useSheetSide();
   const trigger = useRef<HTMLElement | null>(null);
+  const { close, question } = useUnsavedForm(unsaved, discard, onClose);
   return (
     <Sheet
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <SheetContent
@@ -56,7 +64,8 @@ export function HealthSheet({
       >
         <SheetTitle>{title}</SheetTitle>
         {description && <SheetDescription>{description}</SheetDescription>}
-        {children}
+        {typeof children === "function" ? children(close) : children}
+        {question}
       </SheetContent>
     </Sheet>
   );

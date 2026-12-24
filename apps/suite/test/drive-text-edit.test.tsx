@@ -167,6 +167,21 @@ test("New folder uses only guarded inherit-verified provisioning and reports err
   expect(toast.error).toHaveBeenCalled();
 });
 
+test("New folder says when the name is taken, and hands the message to the form that asked", async () => {
+  await setup();
+  await act(async () => void (await actions.newFolder(DRIVE, "Receipts")));
+  vi.mocked(toast.error).mockClear();
+  await act(async () => expect(await actions.newFolder(DRIVE, " Receipts ")).toBeUndefined());
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    "There is already a folder named Receipts here",
+  );
+  vi.mocked(toast.error).mockClear();
+  const taken = vi.fn();
+  await act(async () => expect(await actions.newFolder(DRIVE, "Receipts", taken)).toBeUndefined());
+  expect(taken).toHaveBeenCalledExactlyOnceWith("There is already a folder named Receipts here");
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
 test("Save carries the GET validator and exact discovery assertion through the guarded client", async () => {
   const { item, view } = await setup();
   const opened = await drive.client.readVersion(FILE);

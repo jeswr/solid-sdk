@@ -47,20 +47,13 @@
   margin: 0;
   flex: 1;
 }
-.wallet-search {
-  position: relative;
-  flex: 0 1 20rem;
-}
-.wallet-search svg {
-  position: absolute;
-  left: 0.75rem;
-  top: 50%;
-  translate: 0 -50%;
+.wallet-results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
   color: var(--foreground-muted);
-  pointer-events: none;
-}
-.wallet-search input {
-  padding-left: 2.4rem;
 }
 
 /* What needs doing */
@@ -701,23 +694,6 @@ body > .wallet-show[data-slot="dialog-content"] {
   font-size: 0.9rem;
 }
 
-.wallet-undo {
-  position: sticky;
-  bottom: 1rem;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  width: fit-content;
-  max-width: 100%;
-  margin: var(--space-5) auto 0;
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 6px 20px color-mix(in srgb, black 20%, transparent);
-}
 .wallet-page :focus-visible,
 .wallet-dialog :focus-visible,
 .wallet-show :focus-visible {
@@ -743,13 +719,6 @@ body > .wallet-show[data-slot="dialog-content"] {
     margin-bottom: var(--space-4);
   }
   .wallet-header button {
-    min-height: 2.75rem;
-  }
-  .wallet-search {
-    order: 1;
-    flex: 1 0 100%;
-  }
-  .wallet-search input {
     min-height: 2.75rem;
   }
   .wallet-alerts,

@@ -120,6 +120,26 @@ it("keeps historical dates in the record form while enforcing the medication sch
   );
 });
 
+it("refuses a record dated after today, except a medication's start or a date it already had", () => {
+  const next = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const draft = {
+    name: "Flu",
+    note: "",
+    dose: "",
+    date: next,
+    frequency: "none",
+    times: ["08:00"],
+    timeZone: "UTC",
+  };
+  for (const kind of ["conditions", "immunisations"] as const) {
+    expect(recordSchema(kind).safeParse(draft).error?.issues).toMatchObject([
+      { path: ["date"], message: "Choose today or a date that has passed" },
+    ]);
+    expect(recordSchema(kind, next).safeParse(draft).success).toBe(true);
+  }
+  expect(recordSchema("medications").safeParse(draft).success).toBe(true);
+});
+
 it("names days in the reader's calendar and keeps small changes plain", () => {
   const now = new Date("2026-11-01T12:00:00Z");
   expect(dayLabel(new Date("2026-11-01Z"), now)).toBe("Today");

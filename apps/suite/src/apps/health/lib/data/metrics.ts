@@ -51,6 +51,19 @@ export function canonicalValue(kind: MetricKind, value: number, unit: string): n
   if (unit !== METRICS[kind].unitCode) throw new TypeError("Choose a supported unit");
   return value;
 }
+/** Wide limits, in stored units. A reading outside them is more likely a slip than a fact. */
+const USUAL: Record<MetricKind, readonly [number, number]> = {
+  steps: [1, 100_000],
+  heartRate: [25, 250],
+  sleep: [5 * 60, 20 * 3600],
+  weight: [2, 350],
+  systolic: [50, 260],
+  diastolic: [25, 180],
+};
+export function isUnusual(kind: MetricKind, value: number): boolean {
+  const [least, most] = USUAL[kind];
+  return value < least || value > most;
+}
 /** Whole days in the browser's time zone, ending with the day of `now`. */
 export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;

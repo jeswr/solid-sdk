@@ -38,7 +38,7 @@ function repository(): MediaRepository {
 }
 async function ready() {
   const repo = repository();
-  const store = new MediaStore(Promise.resolve(repo));
+  const store = new MediaStore(async () => repo);
   await store.load();
   return { repo, store };
 }
@@ -48,7 +48,7 @@ const tick = async () => {
 describe("media intent queue", () => {
   it("loads initial, empty, incomplete and error states", async () => {
     const repo = repository();
-    const store = new MediaStore(Promise.resolve(repo));
+    const store = new MediaStore(async () => repo);
     expect(store.getSnapshot().loading).toBe(true);
     await store.load();
     expect(store.getSnapshot()).toMatchObject({
@@ -384,7 +384,7 @@ it.each([
     },
     async () => true,
   );
-  const store = new MediaStore(Promise.resolve(repo));
+  const store = new MediaStore(async () => repo);
   await store.load();
   const watchlist = parseLetterboxdCsv("Name,Year\nThe Copper Shore,2025", "want");
   if (protocol === "solid") {
@@ -454,7 +454,7 @@ it("keeps an existing rating and review when a completion CSV omits them", async
   const repo = repository();
   const existing = { ...original, data: { ...entry, review: "My earlier notes", repeatCount: 2 } };
   vi.mocked(repo.load).mockResolvedValue({ records: [existing], incomplete: false });
-  const store = new MediaStore(Promise.resolve(repo));
+  const store = new MediaStore(async () => repo);
   await store.load();
   const diary = parseLetterboxdCsv("Name,Year,Watched Date\nPaper Moons,,2026-11-09");
   expect(await store.importEntries(diary.entries)).toMatchObject({ imported: 1, failed: 0 });
@@ -494,7 +494,7 @@ it("claims one CSV occurrence across tabs that both scanned an empty library", a
       return listing;
     });
   }
-  const stores = [first, second].map((repo) => new MediaStore(Promise.resolve(repo)));
+  const stores = [first, second].map((repo) => new MediaStore(async () => repo));
   const [item] = parseLetterboxdCsv("Name,Year,Watched Date\nPaper Moons,2025,2026-01-02").entries;
   if (!item) throw new Error("Expected a diary row");
   const jobs = await Promise.all(stores.map((store) => store.importEntries([item])));
@@ -515,7 +515,7 @@ it("reports import destinations whose owner-only access cannot be verified", asy
   const storage = createMemoryStorage({ root: "https://pod.example/", protocol: "solid" });
   await storage.create(storage.root, null, { kind: "container", name: "media" });
   const repo = mediaRepository(storage, undefined, async () => false);
-  const store = new MediaStore(Promise.resolve(repo));
+  const store = new MediaStore(async () => repo);
   const create = vi.spyOn(storage, "create");
   expect(await store.importEntries([entry])).toMatchObject({
     error: "owner-only",

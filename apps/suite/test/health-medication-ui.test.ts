@@ -23,6 +23,8 @@ const { MedicationToday } = await import("../src/apps/health/components/medicati
 const { RecordsView } = await import("../src/apps/health/components/records-view");
 const { MetricView } = await import("../src/apps/health/components/metric-view");
 const { DiarySheet } = await import("../src/apps/health/components/diary-sheet");
+const { RecordSheet } = await import("../src/apps/health/components/record-sheet");
+const { GoalsSheet } = await import("../src/apps/health/components/goals-sheet");
 const { WeekBars } = await import("../src/apps/health/components/summary-charts");
 const { Dashboard } = await import("../src/apps/health/components/dashboard");
 
@@ -571,4 +573,62 @@ it("tells two doses of one medicine on the same day apart by their times", async
   });
   await eventually(() => button(`Undo ${today}, ${clock(1)}`));
   button(`Mark as taken, ${today}, ${clock(0)}`);
+});
+
+const question = () => document.querySelector('[role="alertdialog"]')?.textContent ?? "";
+it("asks before a changed record, goal or symptom is thrown away", async () => {
+  const { session } = await setup();
+  for (const [form, field, typed, title] of [
+    [
+      h(RecordSheet, { kind: "conditions", onClose: vi.fn() }),
+      "#hlt-record-name",
+      "Asthma",
+      "Discard this condition?",
+    ],
+    [
+      h(GoalsSheet, {
+        stored: { goals: {}, version: { create: true } },
+        load: vi.fn(),
+        save: vi.fn(),
+        onClose: vi.fn(),
+      }),
+      "#hlt-goal-hours",
+      "8",
+      "Discard your changes?",
+    ],
+    [
+      h(DiarySheet, { kind: "symptom", onClose: vi.fn() }),
+      "#hlt-diary-duration",
+      "30",
+      "Discard this symptom?",
+    ],
+  ] as const) {
+    const onClose = form.props.onClose as unknown as ReturnType<typeof vi.fn>;
+    const view = await mount(h(HealthProvider, { session, children: form }));
+    await eventually(() => button("Cancel"));
+    await click(button("Cancel"));
+    expect(onClose).toHaveBeenCalledOnce();
+    await fill(field, typed);
+    await click(button("Cancel"));
+    await eventually(() => expect(question()).toContain(title));
+    expect(onClose).toHaveBeenCalledOnce();
+    await click(button("Discard"));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    await view.unmount();
+  }
+});
+
+it("refuses a diary entry in the future", async () => {
+  const { session } = await setup();
+  const onClose = vi.fn();
+  await mount(
+    h(HealthProvider, { session, children: h(DiarySheet, { kind: "symptom", onClose }) }),
+  );
+  await eventually(() => button("Save symptom"));
+  await fill("#hlt-diary-at", `${new Date().getFullYear() + 1}-06-01T09:30`);
+  await submit();
+  expect(document.querySelector("#hlt-diary-at-error")?.textContent).toBe(
+    "Choose a time that has passed.",
+  );
+  expect(onClose).not.toHaveBeenCalled();
 });

@@ -110,6 +110,13 @@ it("opens the add sheet with n, and leaves an open sheet as it is", async () => 
   await act(async () => {
     save.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
+  // An amount has been typed, so Escape asks before it is lost.
+  expect(sheets()).toHaveLength(1);
+  const question = must(document.querySelector('[role="alertdialog"]'));
+  expect(question.textContent).toContain("Discard this transaction?");
+  await click(
+    must([...question.querySelectorAll("button")].find((node) => node.textContent === "Discard")),
+  );
   expect(sheets()).toHaveLength(0);
   await act(async () => open().blur());
   await press(document.body);

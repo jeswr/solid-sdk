@@ -39,7 +39,7 @@ vi.mock("@jeswr/suite-ui", () => ({
 }));
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-const subscription = vi.fn((_listener: () => void) => vi.fn());
+const subscription = vi.fn((_listener: (url: string) => void) => vi.fn());
 const session = {
   mode: "demo",
   fetch: vi.fn(),
@@ -205,9 +205,19 @@ it("ignores late boot failures, refreshes notifications when idle and reports fa
       </WalletProvider>,
     );
   });
-  const listener = subscription.mock.calls.at(-1)?.[0] as unknown as () => void;
-  await act(async () => listener());
+  const listener = subscription.mock.calls.at(-1)?.[0] as unknown as (url?: string) => void;
+  // What other apps write is none of Wallet's business.
+  await act(async () => listener("https://pod.example/tasks/one.ttl"));
+  expect(repository.list).toHaveBeenCalledTimes(1);
+  // A burst is read at once, and once more for what came while that ran.
+  await act(async () => {
+    for (let change = 0; change < 20; change++) listener(`https://pod.example/wallet/${change}`);
+  });
   expect(repository.list).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+  expect(repository.list).toHaveBeenCalledTimes(3);
   await act(async () => {
     await observed?.state
       .save({ name: "New", kind: "certificate", created: new Date(), modified: new Date() })
@@ -231,7 +241,7 @@ it("ignores late boot failures, refreshes notifications when idle and reports fa
     });
   });
   const reads = repository.list.mock.calls.length;
-  await act(async () => listener());
+  await act(async () => listener("https://pod.example/wallet/"));
   expect(repository.list).toHaveBeenCalledTimes(reads);
   await act(async () => {
     finish({

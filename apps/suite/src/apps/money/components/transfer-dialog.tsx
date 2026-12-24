@@ -22,18 +22,18 @@ import {
 import { useMoney } from "../state/money-context";
 import { dateText } from "./format";
 import {
-  amountProblem,
+  amountField,
   amountText,
   date,
   FormErrors,
   Modal,
   MoneySelect,
-  positiveDecimal,
+  typedAmount,
 } from "./money-forms";
 import { useUndoable } from "./undoable";
 
 const schema = z.object({
-  amount: positiveDecimal,
+  amount: amountField,
   from: z.string(),
   to: z.string().min(1, "Choose where it went"),
   date,
@@ -56,6 +56,7 @@ export function TransferDialog({
     findTransfer(money.transactions, transaction),
   );
   const [unread] = useState(Boolean(money.incomplete?.transactions));
+  const [unsaved, setUnsaved] = useState(false);
   const name = (id: string | undefined) =>
     money.accounts.find((account) => account.id === id)?.label ?? "Another account";
   const title = `${name(transaction.debitAccount)} to ${name(transaction.creditAccount)}`;
@@ -103,6 +104,7 @@ export function TransferDialog({
       <Modal
         open
         onOpenChange={onOpenChange}
+        unsaved={unsaved}
         title="Edit transfer"
         description={`${title}. Both sides change together.`}
       >
@@ -110,6 +112,7 @@ export function TransferDialog({
           debit={debit}
           credit={credit}
           name={name}
+          onUnsaved={setUnsaved}
           onSaved={() => onOpenChange(false)}
           actions={actions}
         />
@@ -144,12 +147,14 @@ function TransferForm({
   debit,
   credit,
   name,
+  onUnsaved,
   onSaved,
   actions,
 }: {
   debit: Transaction;
   credit: Transaction;
   name: (id: string) => string;
+  onUnsaved: (unsaved: boolean) => void;
   onSaved: () => void;
   actions: (disabled: boolean) => React.ReactNode;
 }) {
@@ -173,6 +178,9 @@ function TransferForm({
       note: transferNote(debit, credit),
     },
   });
+  const typed = JSON.stringify(watch());
+  const [asOpened] = useState(typed);
+  useEffect(() => onUnsaved(typed !== asOpened), [onUnsaved, typed, asOpened]);
   const open = useRef(true);
   useEffect(() => {
     open.current = true;
@@ -201,9 +209,11 @@ function TransferForm({
   const tried = useRef(new Map<string, Transaction[]>());
   const submit = async (input: z.infer<typeof schema>) => {
     if (!from || !to) return setError("to", { message: "Choose where it went" });
-    const problem = amountProblem(from.currency, input.amount);
-    if (problem) return setError("amount", problem, { shouldFocus: true });
-    const edit = { from, to, date: input.date, amount: input.amount, note: input.note };
+    const { value: amount, message } = typedAmount(from.currency, input.amount, {
+      known: debit.amount.replace("-", ""),
+    });
+    if (message !== undefined) return setError("amount", { message }, { shouldFocus: true });
+    const edit = { from, to, date: input.date, amount, note: input.note };
     const saved = await money.mutate(
       () => updateTransfer(money.session, debit, credit, edit, tried.current),
       (snapshot) => {

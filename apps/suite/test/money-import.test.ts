@@ -249,6 +249,19 @@ describe("CSV parsing, sniffing and mapping", () => {
       "Choose a CSV date format",
     );
   });
+  it("asks about a date only when it could be two different days", () => {
+    const read = (...dates: string[]) =>
+      importCsv(`Date,Payee,Amount\n${dates.map((date) => `${date},Market,1`).join("\n")}`, {
+        columns: { date: 0, description: 1, amount: 2 },
+      }).map(({ date }) => date);
+    expect(read("02/02/2026", "03/03/2026")).toEqual(["2026-02-02", "2026-03-03"]);
+    expect(() => read("02/02/2026", "01/12/2026")).toThrow(
+      expect.objectContaining({
+        unclear: { written: "01/12/2026", dayFirst: "2026-12-01", monthFirst: "2026-01-12" },
+      }),
+    );
+    expect(() => read("soon")).toThrow(expect.objectContaining({ unclear: undefined }));
+  });
   it.each([
     "01/02/2026,Market,1",
     "2026-10-24,Market",

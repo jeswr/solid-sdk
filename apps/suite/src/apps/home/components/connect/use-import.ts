@@ -24,7 +24,7 @@ import { type ConnectorEntry, DEMO_CONNECTOR } from "../../lib/connect/catalogue
 import type { ConnectionMode, ConnectorConnection } from "../../lib/connect/connection-state";
 import { listCopy } from "../../lib/connect/copy";
 import type { SavedLinksResult } from "../../lib/connect/saved-links";
-import type { StatementTarget } from "../../lib/connect/statement";
+import type { StatementResult, StatementTarget } from "../../lib/connect/statement";
 import type { DataCategory } from "../../lib/model/domains";
 import type { useConnectors } from "../../state/connectors";
 import { domainForWrittenDocument } from "./completion";
@@ -78,6 +78,8 @@ export interface ImportOutcome {
   readonly warnings: readonly string[];
   readonly unsupported: boolean;
   readonly domains: readonly DataCategory[];
+  /** A bank statement's transactions, which can be taken back. */
+  readonly imports?: StatementResult["imports"] | undefined;
 }
 
 const modeOf = (request: ImportRequest): ConnectionMode =>
@@ -91,6 +93,7 @@ interface AppReport {
   readonly added: number;
   readonly already: number;
   readonly skipped: number;
+  readonly imports?: StatementResult["imports"];
 }
 type RunReport = (ImportReport & { readonly added?: number }) | AppReport;
 
@@ -342,6 +345,7 @@ export function useImport(
         warnings: "written" in result ? (result.warnings ?? []) : [],
         unsupported: "written" in result && !!result.unsupported?.length,
         domains: [...domains.values()],
+        imports: "imports" in result ? result.imports : undefined,
       });
       setPhase("done");
     } catch (error) {

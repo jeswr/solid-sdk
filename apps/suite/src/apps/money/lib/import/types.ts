@@ -11,6 +11,8 @@ export interface ImportedTransaction {
   readonly externalId?: string;
   readonly memo?: string;
   readonly category?: string;
+  /** The category is a guess from its name, for a person to check. */
+  readonly suggested?: boolean;
 }
 
 export type { DateFormat };
@@ -35,9 +37,11 @@ export interface CsvOptions {
 
 export interface CategoryRule {
   readonly category: string;
+  /** What this files is only a suggestion. */
+  readonly guess?: boolean;
   /** Literal matching, never a user-supplied regular expression. */
   readonly description?: {
-    readonly match: "contains" | "equals" | "startsWith" | "endsWith";
+    readonly match: "contains" | "word" | "equals" | "startsWith" | "endsWith";
     readonly value: string;
     readonly caseSensitive?: boolean;
   };
