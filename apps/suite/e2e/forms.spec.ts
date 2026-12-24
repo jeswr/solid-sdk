@@ -193,6 +193,8 @@ test("the list copies and deletes forms, and the samples have answers", async ({
   await expect(copy).toBeHidden();
   await button(page, "Undo").click();
   await expect(copy).toBeVisible();
+  // A notice stays while the pointer rests on it, over the card below on a phone.
+  await page.mouse.move(0, 0);
   await button(page, "More for Can you help at the open day?").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toContainText("its 3 answers");
