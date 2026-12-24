@@ -2,11 +2,14 @@
 import type { Editor } from "@tiptap/react";
 
 /**
- * Put pictures in the text together, in order: at a place, or where the caret is. One at a time,
- * each would replace the one before it, which stays selected.
+ * Put pictures in the text together, in order and side by side: at a place, or where the caret is.
+ * One at a time, each would replace the one before it, which stays selected.
  */
 export function insertPictures(editor: Editor, sources: readonly string[], at?: number) {
-  const pictures = sources.map((src) => ({ type: "picture", attrs: { src, alt: "", title: "" } }));
+  const pictures = sources.map((src, index) => ({
+    type: "picture",
+    attrs: { src, alt: "", title: "", beside: index > 0 },
+  }));
   const { doc, selection } = editor.state;
   // A picture that is selected stays as well.
   const place = at ?? ("node" in selection ? selection.to : undefined);

@@ -20,7 +20,8 @@ import { isSafeContentLink } from "./links";
 export const pictureSource = (image: Element) =>
   image.getAttribute("data-picture") ?? image.getAttribute("src") ?? "";
 /**
- * A picture on a line of its own. `title` is its caption. Written out as HTML it has no `src`:
+ * A picture on a line of its own. `title` is its caption, and `beside` puts it next to the picture
+ * before it: Markdown says so by having both in one paragraph. Written out as HTML it has no `src`:
  * the browser would ask for it without signing in, and a draft's picture answers nobody else.
  */
 export const Picture = Block.create({
@@ -36,6 +37,11 @@ export const Picture = Block.create({
     },
     alt: { default: "" },
     title: { default: "" },
+    beside: {
+      default: false,
+      parseHTML: (image) => image.hasAttribute("data-beside"),
+      renderHTML: ({ beside }) => (beside ? { "data-beside": "" } : {}),
+    },
   }),
   parseHTML: () => [
     {
@@ -156,6 +162,44 @@ const tables = [
   HeadingRow,
 ];
 
+/** The most columns that still leave room for words in each. */
+export const MAX_SIDE_BY_SIDE = 3;
+/**
+ * Text and pictures side by side, which a narrow screen shows one under the other. Tables stay
+ * outside, as they need the width.
+ */
+const Columns = Block.create({
+  name: "columns",
+  content: `column{2,${MAX_SIDE_BY_SIDE}}`,
+  selectable: false,
+  isolating: true,
+  parseHTML: () => [{ tag: "div[data-columns]" }],
+  renderHTML: () => ["div", { "data-columns": "" }, 0],
+  addKeyboardShortcuts() {
+    return {
+      // Columns with nothing in them go the way they came.
+      Backspace: ({ editor }) => {
+        const { $from, empty } = editor.state.selection;
+        const layout = $from.node(1);
+        if (!empty || layout?.type.name !== "columns" || layout.textContent) return false;
+        let bare = true;
+        layout.descendants((node) => {
+          if (!["column", "paragraph"].includes(node.type.name)) bare = false;
+        });
+        return bare && editor.commands.deleteNode("columns");
+      },
+    };
+  },
+});
+const Column = Block.create({
+  name: "column",
+  content: "block+",
+  selectable: false,
+  isolating: true,
+  parseHTML: () => [{ tag: "div[data-column]" }],
+  renderHTML: () => ["div", { "data-column": "" }, 0],
+});
+
 /** Markdown the editor has no controls for (a checklist, HTML), kept word for word. */
 export const SourceBlock = Block.create({
   name: "source",
@@ -187,7 +231,8 @@ const Kit = StarterKit.configure({
         return extension.extend({
           addAttributes: () => ({ href: { default: null }, title: { default: null } }),
         });
-      if (extension.name === "doc") return extension.extend({ content: "(block | table)+" });
+      if (extension.name === "doc")
+        return extension.extend({ content: "(block | table | columns)+" });
       // `**`code`**` is bold code; by default the editor would refuse the pair.
       if (extension.name === "code") return extension.extend({ excludes: "" });
       if (extension.name === "orderedList")
@@ -204,5 +249,5 @@ const Kit = StarterKit.configure({
   },
 });
 
-export const bodyExtensions = [Kit, Picture, SourceBlock, ...tables];
+export const bodyExtensions = [Kit, Picture, SourceBlock, Columns, Column, ...tables];
 export const bodySchema = getSchema(bodyExtensions);

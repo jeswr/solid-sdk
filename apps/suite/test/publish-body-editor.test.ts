@@ -3,6 +3,7 @@
 // The editor itself: what pasted HTML becomes, and what copying gives back.
 import { Editor } from "@tiptap/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { changeColumns, columnsHere, insertColumns } from "../src/apps/publish/lib/body/columns";
 import { insertPictures } from "../src/apps/publish/lib/body/insert";
 import { openBody } from "../src/apps/publish/lib/body/parse";
 import { bodyExtensions } from "../src/apps/publish/lib/body/schema";
@@ -57,6 +58,78 @@ describe("the editor", () => {
     editor.commands.deleteTable();
     expect(markdown()).toBe("Tides");
   });
+  it("puts text side by side after the words before it, and takes it apart again", () => {
+    edit("<p>Boats</p>");
+    editor.commands.focus("end");
+    insertColumns(editor);
+    editor.commands.insertContent("Left");
+    changeColumns(editor, "add");
+    editor.commands.insertContent("Middle");
+    expect(columnsHere(editor.state)).toBe(3);
+    // No fourth: there would be no room for words.
+    changeColumns(editor, "add");
+    expect(markdown()).toBe(
+      'Boats\n\n<div class="columns">\n<div>\n\nLeft\n\n</div>\n<div>\n\nMiddle\n\n</div>\n<div>\n\n\n\n</div>\n</div>',
+    );
+    const copied = editor.getHTML();
+    changeColumns(editor, "remove");
+    expect(columnsHere(editor.state)).toBe(2);
+    changeColumns(editor, "apart");
+    expect(markdown()).toBe("Boats\n\nLeft");
+    expect(columnsHere(editor.state)).toBe(0);
+    changeColumns(editor, "apart");
+    expect(markdown()).toBe("Boats\n\nLeft");
+    editor.destroy();
+    // Copied columns are pasted as columns, and one left on its own is ordinary text.
+    edit(copied);
+    // Boats is 7 long, and three more go into the first column's paragraph.
+    editor.commands.setTextSelection(10);
+    changeColumns(editor, "remove");
+    // The caret is in Middle now, and goes back to it when the last column goes.
+    changeColumns(editor, "add");
+    changeColumns(editor, "remove");
+    editor.commands.insertContent("!");
+    changeColumns(editor, "remove");
+    expect(markdown()).toBe("Boats\n\nMiddle");
+  });
+  it("starts columns in place of an empty line, or after a chosen picture", () => {
+    edit("<p></p>");
+    insertColumns(editor);
+    expect(editor.getJSON().content?.[0]?.type).toBe("columns");
+    editor.commands.insertContent("a");
+    expect(markdown()).toMatch(/^<div class="columns">\n<div>\n\na\n/);
+    editor.destroy();
+    edit('<img src="https://a.example/x.png" alt="A gate"><p>After</p>');
+    editor.commands.setNodeSelection(0);
+    insertColumns(editor);
+    editor.commands.insertContent("b");
+    expect(markdown()).toMatch(/^!\[A gate\][^\n]*\n\n<div class="columns">[\s\S]*b[\s\S]*After$/);
+  });
+  it("takes empty columns away with Backspace, but never what somebody wrote", () => {
+    const back = () => {
+      const press = new KeyboardEvent("keydown", { key: "Backspace" });
+      return editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, press));
+    };
+    edit("<p>Before</p>");
+    editor.commands.focus("end");
+    back();
+    insertColumns(editor);
+    editor.commands.toggleBulletList();
+    back();
+    expect(columnsHere(editor.state)).toBe(2);
+    editor.commands.insertContent("x");
+    back();
+    expect(markdown()).toContain("x");
+    editor.commands.undo();
+    changeColumns(editor, "apart");
+    editor.destroy();
+    edit("<p>Before</p>");
+    editor.commands.focus("end");
+    insertColumns(editor);
+    back();
+    expect(columnsHere(editor.state)).toBe(0);
+    expect(markdown()).toBe("Before");
+  });
   it("starts a new line in a cell on Enter, which Markdown can store", () => {
     edit({ type: "doc", content: openBody("| a |\n|---|\n| b |").content });
     editor.commands.focus("end");
@@ -109,8 +182,8 @@ describe("several pictures at once", () => {
   ];
   // Each used to replace the one before it, which was still selected.
   it.each([
-    ["an empty text", "<p></p>", `![](${a})\n\n![](${b})`],
-    ["the end of a text", "<p>Words</p>", `Words\n\n![](${a})\n\n![](${b})`],
+    ["an empty text", "<p></p>", `![](${a})\n![](${b})`],
+    ["the end of a text", "<p>Words</p>", `Words\n\n![](${a})\n![](${b})`],
   ])("are all kept, in order, in %s", (_name, before, after) => {
     edit(before);
     editor.commands.focus("end");
@@ -120,10 +193,30 @@ describe("several pictures at once", () => {
     insertPictures(editor, [c]);
     expect(markdown()).toContain(`${after}\n\n![](${c})`);
   });
+  it("stand side by side, until one is put on its own or loses its neighbour", () => {
+    edit("<p></p>");
+    insertPictures(editor, [a, b, c]);
+    const beside = () =>
+      (editor.getJSON().content ?? [])
+        .filter(({ type }) => type === "picture")
+        .map(({ attrs }) => attrs?.beside);
+    expect(beside()).toEqual([false, true, true]);
+    // Copied and pasted, they still do.
+    const html = editor.getHTML();
+    edit(html);
+    expect(beside()).toEqual([false, true, true]);
+    editor.commands.setNodeSelection(1);
+    editor.commands.updateAttributes("picture", { beside: false });
+    expect(markdown()).toBe(`![](${a})\n\n![](${b})\n![](${c})`);
+    // Without the one before it, a picture starts a line of its own.
+    editor.commands.deleteRange({ from: 1, to: 2 });
+    editor.commands.insertContentAt(1, "<p>Between</p>");
+    expect(markdown()).toBe(`![](${a})\n\nBetween\n\n![](${c})`);
+  });
   it("go where they were dropped", () => {
     edit("<p>One</p><p>Two</p>");
     insertPictures(editor, [a, b], 5);
-    expect(markdown()).toBe(`One\n\n![](${a})\n\n![](${b})\n\nTwo`);
+    expect(markdown()).toBe(`One\n\n![](${a})\n![](${b})\n\nTwo`);
     insertPictures(editor, [c], 999);
     expect(markdown()).toMatch(/Two\n\n!\[\]\(https:\/\/pod\.example\/c\.png\)$/);
   });

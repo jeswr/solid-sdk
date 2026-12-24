@@ -529,7 +529,10 @@ test("a quiz adds up the marks for its author, and for people when they may see 
 
   // From now on only the author sees them.
   await list(page);
-  await page.getByRole("link", { name: "Space quiz", exact: true }).click();
+  await page
+    .getByLabel("Your forms")
+    .getByRole("link", { name: "Space quiz", exact: true })
+    .click();
   await page
     .getByRole("switch", { name: "Show people their marks once they have answered" })
     .click();

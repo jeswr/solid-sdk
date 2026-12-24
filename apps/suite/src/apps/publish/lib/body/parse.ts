@@ -2,7 +2,7 @@
 /** Markdown to the editor's blocks, keeping each block's own source beside it. */
 import type { JSONContent } from "@tiptap/react";
 import { Marked, type MarkedToken, type Token, type Tokens } from "marked";
-import { bodySchema } from "./schema";
+import { bodySchema, MAX_SIDE_BY_SIDE } from "./schema";
 import { tidy } from "./tidy";
 
 const marked = new Marked({ gfm: true });
@@ -111,7 +111,7 @@ function unique(marks: Mark[]): Mark[] {
 function pictures(tokens: readonly Token[]): JSONContent[] | undefined {
   const parts = tokens.filter((t) => t.type !== "br" && !(t.type === "text" && !t.raw.trim()));
   if (!parts.length || parts.some((part) => part.type !== "image")) return undefined;
-  return (parts as Tokens.Image[]).map((image) => ({
+  return (parts as Tokens.Image[]).map((image, index) => ({
     type: "picture",
     attrs: {
       src: decode(image.href),
@@ -119,6 +119,7 @@ function pictures(tokens: readonly Token[]): JSONContent[] | undefined {
         .map((node) => node.text ?? " ")
         .join(""),
       title: image.title ? decode(image.title) : "",
+      beside: index > 0,
     },
   }));
 }
@@ -197,9 +198,12 @@ function table({ header, rows }: Tokens.Table): JSONContent {
     content: [row(header, "tableHeader"), ...rows.map((cells) => row(cells, "tableCell"))],
   };
 }
-function blocksOf(token: Token): JSONContent[] {
+/** `whole`: the block may take the full width of the page, as tables do. */
+function blocksOf(token: Token, whole = true): JSONContent[] {
   try {
-    const blocks = tidy(token.type === "table" ? [table(token as Tokens.Table)] : block(token));
+    const blocks = tidy(
+      whole && token.type === "table" ? [table(token as Tokens.Table)] : block(token),
+    );
     if (!blocks.length) throw new NoControls();
     for (const node of blocks) bodySchema.nodeFromJSON(node).check();
     return blocks.map(normalised);
@@ -208,17 +212,51 @@ function blocksOf(token: Token): JSONContent[] {
     return [normalised({ type: "source", content: [{ type: "text", text: source(token) }] })];
   }
 }
+/** What stands before, between and after columns, each a piece of HTML of its own. */
+const SIDES = {
+  open: '<div class="columns">\n<div>',
+  next: "</div>\n<div>",
+  close: "</div>\n</div>",
+};
+const side = (token: Token) => (token.type === "html" ? source(token).trim() : undefined);
+/** The columns that start at a token, exactly as `serialize.ts` writes them, and their length. */
+function columns(tokens: readonly Token[]): { node: JSONContent; length: number } | undefined {
+  const sides: JSONContent[][] = [[]];
+  for (const [index, token] of tokens.entries()) {
+    const mark = side(token);
+    if (index === 0 || token.type === "space") continue;
+    // Columns inside columns have no controls, and links elsewhere may lean on a definition.
+    if (mark === SIDES.open || token.type === "def") return undefined;
+    if (mark === SIDES.next) sides.push([]);
+    else if (mark !== SIDES.close) sides.at(-1)?.push(...blocksOf(token, false));
+    else {
+      const [node] = tidy([
+        { type: "columns", content: sides.map((content) => ({ type: "column", content })) },
+      ]);
+      const fits = sides.length > 1 && sides.length <= MAX_SIDE_BY_SIDE;
+      return node && fits ? { node: normalised(node), length: index + 1 } : undefined;
+    }
+  }
+  return undefined;
+}
 const source = (token: Token) => token.raw.replace(/\n+$/, "");
 export function openBody(markdown: string): OpenedBody {
   const pieces: SourcePiece[] = [];
   const content: JSONContent[] = [];
-  for (const token of marked.lexer(markdown)) {
+  const tokens = marked.lexer(markdown) as Token[];
+  for (let at = 0; at < tokens.length; ) {
+    const beside = side(tokens[at] as Token) === SIDES.open ? columns(tokens.slice(at)) : undefined;
+    const taken = tokens.slice(at, at + (beside?.length ?? 1));
+    at += taken.length;
+    const token = beside
+      ? { type: "columns", raw: taken.map(({ raw }) => raw).join("") }
+      : (taken[0] as Token);
     const last = pieces.at(-1);
     if (!source(token).trim()) {
       if (last) last.gap += token.raw;
       continue;
     }
-    const blocks = blocksOf(token);
+    const blocks = beside ? [beside.node] : blocksOf(token);
     content.push(...blocks);
     pieces.push({
       blocks: blocks.map((node) => JSON.stringify(node)),

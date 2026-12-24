@@ -1,7 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type PageData, pageUrl, type StoredPage, type StoredSite } from "@jeswr/solid-publish";
+import {
+  homePage,
+  type PageData,
+  pageUrl,
+  type StoredPage,
+  type StoredSite,
+} from "@jeswr/solid-publish";
 import {
   Button,
   Dialog,
@@ -359,6 +365,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       : "Offline";
   const pictures = ownPictures(`${draft.body}\n${draft.image}`, site.url).length;
   const undescribed = undescribedPictures(draft.body);
+  /** Whether publishing this makes it what the site opens with. */
+  const opensSite =
+    page.kind === "page" &&
+    homePage([
+      ...others.flatMap((entry) => (site.data.publicUrl ? [entry.data] : [])),
+      { ...page, status: "published" },
+    ])?.slug === page.slug;
   return (
     <AppFrame
       app="publish"
@@ -603,9 +616,11 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
                     ` and its ${pictures === 1 ? "picture" : `${pictures} pictures`}`}
                 </li>
                 <li>
-                  {site.data.publicUrl
-                    ? `Your front page, which will ${page.kind === "post" ? "list this post" : "have this page in its menu"}`
-                    : `The front page of ${site.data.name}, with the name ${site.data.author}`}
+                  {opensSite
+                    ? `The front page of ${site.data.name}, which will be this page until you publish a post, with the name ${site.data.author}`
+                    : site.data.publicUrl
+                      ? `Your front page, which will ${page.kind === "post" ? "list this post" : "have this page in its menu"}`
+                      : `The front page of ${site.data.name}, with the name ${site.data.author}`}
                 </li>
               </ul>
               <p className="pub-muted">
