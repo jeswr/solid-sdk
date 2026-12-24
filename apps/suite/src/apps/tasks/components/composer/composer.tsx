@@ -38,6 +38,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useBackLayer } from "@/shell/lib/back-layer";
 import {
   applyControls,
@@ -372,10 +373,12 @@ export function Composer({
       prepared.save ??= prepareSave(prepared.draft, undefined, () => void saveDraft(prepared));
       const saved = await prepared.save?.();
       if (saved && prepared.draft.reminders.length) offerNotificationPermission();
-      if (saved && revision.current === prepared.revision) {
-        reset();
-        setAdded(prepared.draft.title);
-      }
+      // At once, or an Escape before the next draw still finds the saved words and asks to discard.
+      if (saved && revision.current === prepared.revision)
+        flushSync(() => {
+          reset();
+          setAdded(prepared.draft.title);
+        });
       if (saved && !mounted.current) dropSentDraft(latestKey.current, prepared.typed);
     } catch (error) {
       toast.error(failureMessage(error));
