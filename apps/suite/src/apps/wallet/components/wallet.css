@@ -625,6 +625,8 @@
 .wallet-pass-file {
   justify-content: flex-start;
   width: 100%;
+  margin-bottom: var(--space-2);
+  padding-block: var(--space-2);
 }
 .wallet-file[data-busy] {
   opacity: 0.6;

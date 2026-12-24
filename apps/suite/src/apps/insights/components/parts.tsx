@@ -38,6 +38,7 @@ export function GoesWith({
               <Link2 size={18} aria-hidden="true" />
               <button
                 type="button"
+                data-slot="insights"
                 aria-current={shown(link) ? "true" : undefined}
                 onClick={() => onChoose(link)}
               >
