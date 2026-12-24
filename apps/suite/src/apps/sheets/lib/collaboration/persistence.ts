@@ -17,6 +17,7 @@ import {
 } from "@jeswr/y-solid/local";
 import * as Y from "yjs";
 import { registerOpenCopy } from "@/lib/session/open-copies";
+import { THERE_FOR_MS, watchAttention } from "../attention";
 import type { Snapshot } from "../contract";
 import { showUnsentEdits } from "./device-copies";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
@@ -71,11 +72,14 @@ function covers(state: Map<number, number>, wanted: Map<number, number>) {
   return [...wanted].every(([client, clock]) => (state.get(client) ?? 0) >= clock);
 }
 
-/** How often an open workbook asks for others' edits, and how often while someone is editing it. */
+/** How often an open workbook reads the whole log again, whatever a glance found. */
 const POLL_MS = 30_000;
-const BUSY_POLL_MS = 5_000;
-/** How long after someone else's edit the workbook counts as being edited together. */
-const BUSY_FOR_MS = 120_000;
+/**
+ * How often it glances at the log's listing for others' edits: while someone else is editing,
+ * and otherwise. With nobody at the screen, it waits for the next poll.
+ */
+const TOGETHER_GLANCE_MS = 1_500;
+const GLANCE_MS = 4_000;
 
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
 const CURRENCY_TTL_MS = 2000;
@@ -128,6 +132,9 @@ export class WorkbookCollaboration {
   private readonly retireListeners = new Set<() => void>();
   private readonly skipListeners = new Set<(skipped: number) => void>();
   private readonly storedListeners = new Set<(revision: string) => void>();
+  /** Members this client has written, read or given up on: a glance looks for any other. */
+  private readonly met = new Set<string>();
+  private glancing = false;
   private busyUntil = 0;
   localMirrorUnavailable = false;
   /** A view-only workbook shows edits made here earlier that never reached its owner's pod. */
@@ -165,6 +172,7 @@ export class WorkbookCollaboration {
       this.appending.add(appended);
       try {
         const result = await appended;
+        this.met.add(result.url);
         if (this.instance) {
           this.unverified.push(result.url);
           this.verifyLater();
@@ -185,9 +193,11 @@ export class WorkbookCollaboration {
         // writes its merged member before deleting, so another listing will find it.
         if (update === null) this.vanished = true;
         else this.readPending.add(url);
+        this.met.add(url);
         return update;
       } catch (error) {
         if (!permanentReadFailure(error)) throw error;
+        this.met.add(url);
         this.skipped(error as Error);
         return null;
       }
@@ -206,7 +216,7 @@ export class WorkbookCollaboration {
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });
     this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
-      if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + BUSY_FOR_MS;
+      if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
     });
     this.provider.on("error", (error) => {
       // A corrupt member is skipped by y-solid; it is a warning, not an append failure.
@@ -623,6 +633,26 @@ export class WorkbookCollaboration {
     return this.syncing;
   }
 
+  /**
+   * Ask whether anyone else has saved anything, and read it if so. Two small requests, where a
+   * sync goes through every cell, so it can be asked every few seconds.
+   */
+  private async glance() {
+    if (this.glancing) return;
+    this.glancing = true;
+    try {
+      // Charts, widths and new sheets are in workbook.json, which this looks at.
+      await this.checkCurrent();
+      if (this.stopped) return;
+      const listed = await this.provider.store.listUpdateUrls();
+      if (listed.some((url) => !this.met.has(url))) await this.sync();
+    } catch {
+      // The next glance asks again.
+    } finally {
+      this.glancing = false;
+    }
+  }
+
   async flush() {
     if (this.retired) throw this.retired;
     const confirmed = Y.encodeStateAsUpdate(this.doc);
@@ -661,15 +691,21 @@ export class WorkbookCollaboration {
     window.addEventListener("online", focus);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visible);
-    let due = Date.now() + POLL_MS;
+    const attention = watchAttention();
+    const poll = setInterval(visible, POLL_MS);
+    let glanced = Date.now();
     const timer = setInterval(() => {
-      if (Date.now() < due && Date.now() >= this.busyUntil) return;
-      due = Date.now() + POLL_MS;
-      visible();
-    }, BUSY_POLL_MS);
+      const now = Date.now();
+      if (!attention.present()) return;
+      if (now >= this.busyUntil && now - glanced < GLANCE_MS) return;
+      glanced = now;
+      void this.glance();
+    }, TOGETHER_GLANCE_MS);
     this.unwatch = () => {
       unsubscribe();
       clearInterval(timer);
+      clearInterval(poll);
+      attention.stop();
       window.removeEventListener("focus", focus);
       window.removeEventListener("online", focus);
       window.removeEventListener("pagehide", flush);

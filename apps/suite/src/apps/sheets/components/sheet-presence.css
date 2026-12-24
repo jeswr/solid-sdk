@@ -1,0 +1,25 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* Under the charts, in the same place over the cells. */
+.sht-person {
+  position: absolute;
+  z-index: -1;
+  box-sizing: border-box;
+  border: 2px solid var(--sht-person);
+  pointer-events: none;
+}
+.sht-person > span {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: -2px;
+  max-width: 160px;
+  overflow: hidden;
+  padding: 1px var(--space-1);
+  background: var(--sht-person);
+  color: #000;
+  font: 600 11px / 14px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-person[data-below] > span {
+  inset-block: 100% auto;
+}

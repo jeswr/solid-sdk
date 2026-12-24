@@ -1130,6 +1130,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       view ??= gridView(container, univerAPI, injector, () => workbook);
       return view;
     },
+    axes: positionOf,
     selection() {
       const sheet = workbook.getActiveSheet();
       return {

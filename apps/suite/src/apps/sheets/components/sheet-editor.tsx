@@ -65,6 +65,7 @@ import { type CommentActions, WorkbookComments } from "./cell-comments";
 import type { ChartActions } from "./chart-workspace";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus, type MenuEntry } from "./sheet-data-menus";
+import { SheetPresence } from "./sheet-presence";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
 import {
   SheetNotFound,
@@ -907,6 +908,15 @@ export function SheetEditor({ container }: { container: string }) {
             >
               <BarChart3 aria-hidden="true" />
             </IconButton>
+          )}
+          {/* A link is opened without saying who opened it, so nobody is shown there either. */}
+          {templateSession && state.workbook && (!state.shared || state.workbook.account) && (
+            <SheetPresence
+              session={templateSession}
+              container={container}
+              engine={chartEngine}
+              editing={!state.readOnly}
+            />
           )}
           <TooltipProvider>
             <Tooltip>

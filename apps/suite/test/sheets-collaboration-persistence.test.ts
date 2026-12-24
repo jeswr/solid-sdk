@@ -950,3 +950,71 @@ it("closes the copy once when it is deleted elsewhere, even if closing it fails"
   expect(runtime.mirror).toBeUndefined();
   expect(runtime.localMirrorUnavailable).toBe(true);
 });
+
+it("glances at the log every few seconds and reads it only when someone else has saved", async () => {
+  // It used to read another person's first edit at the next 30-second poll.
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  vi.useFakeTimers();
+  const t = transport();
+  const a = await t.open();
+  const b = await t.open();
+  a.runtime.watch(() => () => {});
+  await vi.advanceTimersByTimeAsync(100);
+  const sync = vi.spyOn(a.runtime, "sync");
+  // Its own edits, and what it has read, are nothing new.
+  edit(a.runtime, "Mine");
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(sync).not.toHaveBeenCalled();
+  await b.runtime.sync();
+  edit(b.runtime, "Theirs");
+  await vi.advanceTimersByTimeAsync(4_600);
+  expect(sync).toHaveBeenCalledOnce();
+  expect(JSON.stringify(sheetStates(a.runtime.doc).toJSON())).toContain("Theirs");
+  // Now they work together, so it looks more often.
+  edit(b.runtime, "Again");
+  await vi.advanceTimersByTimeAsync(1_600);
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(sheetStates(a.runtime.doc).toJSON())).toContain("Again");
+  const list = vi.spyOn(a.store, "listUpdateUrls");
+  // A refusal is not the end of it, and a slow answer is waited for.
+  list.mockRejectedValueOnce(new Error("Unavailable"));
+  await vi.advanceTimersByTimeAsync(1_500);
+  let answer: (urls: string[]) => void = () => {};
+  list.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(4_500);
+  expect(list).toHaveBeenCalledTimes(2);
+  answer([]);
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(list).toHaveBeenCalledTimes(3);
+  // Nobody at the screen: only the slow poll is left.
+  await vi.advanceTimersByTimeAsync(125_000);
+  list.mockClear();
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(list.mock.calls.length).toBeLessThanOrEqual(2);
+  await a.runtime.destroy();
+  await b.runtime.destroy();
+});
+
+it("stops glancing at a spreadsheet that was deleted", async () => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  vi.useFakeTimers();
+  const t = transport();
+  const store = new t.FakeStore();
+  let currency: "current" | "missing" = "current";
+  const runtime = new WorkbookCollaboration(container, t.fetch, false, store, undefined, {
+    workbook: `${POD}sheets/shared/`,
+    currency: async () => currency,
+  });
+  await runtime.open(snapshot);
+  runtime.watch(() => () => {});
+  await vi.advanceTimersByTimeAsync(100);
+  currency = "missing";
+  const list = vi.spyOn(store, "listUpdateUrls");
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(runtime.isRetired).toBe(true);
+  expect(list).not.toHaveBeenCalled();
+});

@@ -42,6 +42,10 @@
     "./provider": {
       "types": "./dist/y-solid-provider.d.ts",
       "import": "./dist/y-solid-provider.js"
+    },
+    "./presence": {
+      "types": "./dist/presence.d.ts",
+      "import": "./dist/presence.js"
     }
   },
   "files": [

@@ -392,6 +392,8 @@ export interface SheetEngine {
   peek?(): Snapshot;
   /** For drawing over the cells. */
   view?(): GridView;
+  /** The lasting names of a sheet's rows and columns, which co-editors share. */
+  axes?(sheetId: string): import("./collaboration/model").Axes | undefined;
   /** Current rectangular selection, local to the active sheet. */
   selection?(): { sheetId: string; range: string };
   /** Includes background formula results, without scheduling another save. */

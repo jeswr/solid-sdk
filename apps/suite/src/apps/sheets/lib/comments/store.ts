@@ -78,12 +78,24 @@ function stamp(node: SheetResource, predicate: string, value: string) {
   OptionalAs.object(node, predicate, new Date(value), LiteralFrom.dateTime);
 }
 
+/** Tells two listings apart without reading what they list. */
+function summary(
+  children: { id: string; modified?: Date | undefined; size?: number | undefined }[],
+) {
+  return children
+    .map(({ id, modified, size }) => `${id} ${modified?.getTime()} ${size}`)
+    .sort()
+    .join("\n");
+}
+
 /** Docs' per-annotation layout and I/O, with a cell-specific target and TextualBody. */
 export class CellCommentStore {
   readonly container: string;
   readonly workbook: string;
   /** Whether the last list left comments out because the folder held more than MAX_COMMENTS. */
   partial = false;
+  /** What the folder listed when the comments were last read. */
+  private seen: string | undefined;
   private readonly http: typeof fetch;
   constructor(container: string, transport: typeof fetch) {
     const layout = workbookLayout(container);
@@ -168,7 +180,7 @@ export class CellCommentStore {
     const modes = response.ok ? userModes(response.headers) : { write: false, append: false };
     return { append: modes.append || modes.write, write: modes.write };
   }
-  async list(): Promise<CellThread[]> {
+  private async children() {
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
       listing = await readRdf(this.container, this.http);
@@ -176,9 +188,18 @@ export class CellCommentStore {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
     }
-    const urls = [...new Container(this.container, listing.dataset, DataFactory).contains]
-      .map((child) => child.id)
-      .filter((url) => isDirectChild(url, this.container) && url.endsWith(".ttl"));
+    return [...new Container(this.container, listing.dataset, DataFactory).contains].filter(
+      ({ id }) => isDirectChild(id, this.container) && id.endsWith(".ttl"),
+    );
+  }
+  /** Whether comments were added, changed or deleted since they were last read: one request. */
+  async changed(): Promise<boolean> {
+    return summary(await this.children()) !== this.seen;
+  }
+  async list(): Promise<CellThread[]> {
+    const children = await this.children();
+    this.seen = summary(children);
+    const urls = children.map((child) => child.id);
     this.partial = urls.length > MAX_COMMENTS;
     const read = await mapConcurrent(urls.slice(0, MAX_COMMENTS), (url) =>
       this.read(url).then(
