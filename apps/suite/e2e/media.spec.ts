@@ -597,6 +597,11 @@ test("an empty date says that it isn't set", async ({ page }) => {
   // Safari shows today's date in an empty field.
   const started = page.locator(".media-date").filter({ hasText: "Started" });
   await expect(started.getByText("Not set")).toBeVisible(opened);
+  // Its label must not push it out of line with the date beside it.
+  const top = async (name: string) =>
+    (await page.locator(".media-date").filter({ hasText: name }).locator("input").boundingBox())?.y;
+  if ((page.viewportSize()?.width ?? 0) > 1000)
+    expect(await top("Started")).toBeCloseTo((await top("Finished")) ?? -1, 0);
   await started.getByLabel("Started").fill("2026-01-02");
   await expect(started.getByText("Not set")).toHaveCount(0);
 });
