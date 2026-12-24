@@ -170,6 +170,6 @@ test("closing the only Starred contact after unstarring focuses the empty-state 
   await detail.getByRole("button", { name: "Star Ada Fern", exact: true }).click();
   await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(
-    page.locator(".con-list").getByRole("link", { name: "New contact", exact: true }),
+    page.locator(".suite-async-state").getByRole("link", { name: "New contact", exact: true }),
   ).toBeFocused();
 });
