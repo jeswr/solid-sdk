@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   accountApiUrl,
   chooseRegistrationProvider,
+  firstAccountChoices,
   handOffUrl,
   isLoopbackHost,
   type ProviderErrorCode,
@@ -171,6 +172,12 @@ describe("providers to choose from", () => {
       },
     ]);
     expect(signUpChoices([], directory)).toEqual([]);
+    // A deployment that chose Inrupt sends people there; nobody else suggests it for a first pod.
+    const inrupt = [
+      { issuer: "https://login.inrupt.com/", name: "I", signUpUrl: "https://start.inrupt.com/" },
+    ];
+    expect(signUpChoices(["https://login.inrupt.com/"], inrupt)).toHaveLength(1);
+    expect(firstAccountChoices(["https://login.inrupt.com"], inrupt)).toEqual([]);
   });
 });
 

@@ -17,6 +17,7 @@ import {
 } from "../lib/registration-fixture";
 import {
   chooseRegistrationProvider,
+  firstAccountChoices,
   isLoopbackHost,
   providerHost,
   type SignUpChoice,
@@ -205,7 +206,7 @@ export function useRegistration(): Registration {
   const known = env.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS;
   const choices = useMemo(() => {
     if (provider) return providerAnswer === false ? signUpChoices([provider], KNOWN_PROVIDERS) : [];
-    return inputs && !demoAvailable && offered ? signUpChoices(known, KNOWN_PROVIDERS) : [];
+    return inputs && !demoAvailable && offered ? firstAccountChoices(known, KNOWN_PROVIDERS) : [];
   }, [provider, providerAnswer, inputs, demoAvailable, offered, known]);
   const mode: RegistrationMode | null = backend
     ? "demo"
