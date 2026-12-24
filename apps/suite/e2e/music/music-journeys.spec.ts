@@ -13,10 +13,12 @@ const rows = (page: Page) => page.locator(".mus-row");
 const titles = (list: Locator) => list.locator("strong").allTextContents();
 const player = (page: Page) => page.getByRole("region", { name: "Music player", exact: true });
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Selected songs", exact: true });
+/** The first visit fills the demo pod with music, which takes a busy machine a while. */
+const loaded = (page: Page) => expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
 async function open(page: Page, path: string, title: string) {
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
-  await expect(rows(page).first()).toBeVisible();
+  await loaded(page);
 }
 async function openPlaylist(page: Page, name: string) {
   await page.goto("/music/playlists");
@@ -25,7 +27,7 @@ async function openPlaylist(page: Page, name: string) {
     .getByRole("link", { name: new RegExp(name) })
     .click();
   await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
-  await expect(rows(page).first()).toBeVisible();
+  await loaded(page);
 }
 async function play(page: Page, row: Locator) {
   if (isPhone(page)) await row.locator(".mus-track-name strong").click();
@@ -67,7 +69,7 @@ test("typing in the search box lists artists, albums, playlists and songs at onc
   page,
 }) => {
   await page.goto("/music");
-  await expect(rows(page).first()).toBeVisible();
+  await loaded(page);
   if ((page.viewportSize()?.width ?? 0) < 768)
     await page.getByRole("button", { name: "Search in Music", exact: true }).click();
   const box = page.getByRole("searchbox").first();
@@ -243,7 +245,7 @@ test("the volume and the lock screen follow the player", async ({ page }) => {
 
 test("the song that was pressed stays in view when the player appears", async ({ page }) => {
   await page.goto("/music/tracks");
-  await expect(rows(page).first()).toBeVisible();
+  await loaded(page);
   // The row at the very bottom of the page, just above where the player will be.
   const index = await page.evaluate(() => {
     const content = document.querySelector(".mus-content") as HTMLElement;
