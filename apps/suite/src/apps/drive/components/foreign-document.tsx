@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { sharedLinkGrant } from "@/components/open-shared-link";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -23,41 +23,44 @@ import { useRecordSharedOpen } from "../state/shared";
 
 /** A kind of document that an app of its own opens from another person's pod. */
 interface ForeignKind {
-  /** Whether an address has the layout the app gives its documents. */
-  matches(url: string): boolean;
+  /** Whether an address has the layout the app gives its documents, somewhere it may read. */
+  matches(url: string, session: PodSession): boolean;
   /** How Drive records it: what it is kept as. */
   readonly item: { readonly kind: "folder" | "file"; readonly contentType?: string };
   /** The document's title. Rejects when it isn't such a document, or can't be read. */
   title(client: DriveClient, url: string): Promise<string>;
-  /** Whether the app opens this address, as the app itself decides. */
-  opens(session: PodSession, url: string): Promise<boolean>;
   href(url: string): string;
   /** The link that shows while the app is on its way. */
   readonly label: string;
-  /** What Drive shows itself for an address that the app refuses; without it, the plain item. */
-  show?(client: DriveClient, url: string): Promise<ReactNode>;
+  /** Only for an app that has to ask the pod whether it opens an address there. */
+  readonly refusal?: {
+    applies(session: PodSession, url: string): Promise<boolean>;
+    /** What Drive shows of the document instead. */
+    show(client: DriveClient, url: string): Promise<ReactNode>;
+  };
 }
 
 const WORKBOOK: ForeignKind = {
   matches: isWorkbookAddress,
   item: { kind: "folder" },
   title: readWorkbookTitle,
-  opens: (session, url) =>
-    opensInSheets(
-      new URL("sheets/", session.storageUrl).href,
-      url,
-      // Nothing here is inside the reader's storage, so nothing carries their account.
-      foreignPreviewFetch(session),
-    ),
   href: workbookHref,
   label: "Open spreadsheet in Sheets",
-  show: async (client, url) => <WorkbookTables {...(await readWorkbook(client, url))} />,
+  refusal: {
+    applies: async (session, url) =>
+      !(await opensInSheets(
+        new URL("sheets/", session.storageUrl).href,
+        url,
+        // Nothing here is inside the reader's storage, so nothing carries their account.
+        foreignPreviewFetch(session),
+      )),
+    show: async (client, url) => <WorkbookTables {...(await readWorkbook(client, url))} />,
+  },
 };
 const DECK: ForeignKind = {
-  matches: isDeckAddress,
+  matches: (url, session) => isDeckAddress(url) && mayOpenDeck(session, url),
   item: { kind: "file", contentType: "text/turtle" },
   title: readDeckTitle,
-  opens: async (session, url) => mayOpenDeck(session, url),
   href: deckHref,
   label: "Open presentation in Slides",
 };
@@ -74,13 +77,15 @@ export function WorkbookRedirect({ url }: { url: string }) {
 /**
  * A spreadsheet or presentation in another person's pod. It opens in its own app, which reads it
  * without the account, shows it view-only and asks before the account is used. `fallback` shows
- * for anything else, and where the app refuses the address and Drive has nothing better to show.
+ * for anything else, and for a file that the app sent back because it isn't one of its documents.
  */
 export function ForeignDocument({ url, fallback }: { url: string; fallback: ReactNode }) {
   const { session } = useDrive();
-  const kind = isOwnStorage(url, session.storageUrl)
-    ? undefined
-    : [WORKBOOK, DECK].find((known) => known.matches(url));
+  const asFile = useSearchParams().get("as") === "file";
+  const kind =
+    asFile || isOwnStorage(url, session.storageUrl)
+      ? undefined
+      : [WORKBOOK, DECK].find((known) => known.matches(url, session));
   return kind ? <InItsApp kind={kind} url={url} fallback={fallback} /> : fallback;
 }
 
@@ -102,20 +107,19 @@ function InItsApp({
   useEffect(() => {
     let live = true;
     const find = async (): Promise<Place> => {
+      const refused = async () => (await kind.refusal?.applies(session, url)) ?? false;
       let name: string;
       try {
         name = await kind.title(client, url);
       } catch (error) {
         // A private one: its app asks before it uses the account, so Drive doesn't ask first.
-        return sharedLinkGrant(session, url, error) && (await kind.opens(session, url))
+        return sharedLinkGrant(session, url, error) && !(await refused())
           ? { in: "app" }
           : { in: "drive" };
       }
-      const inApp = await kind.opens(session, url);
-      if (!inApp && !kind.show) return { in: "drive" };
-      const place: Place = inApp
-        ? { in: "app" }
-        : { in: "page", page: await kind.show?.(client, url) };
+      const place: Place = (await refused())
+        ? { in: "page", page: await kind.refusal?.show(client, url) }
+        : { in: "app" };
       if (live) recordOpen({ url, name, ...kind.item });
       return place;
     };

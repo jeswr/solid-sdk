@@ -596,7 +596,7 @@ export function useDriveActions() {
       // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
       // it preview-only and records where it came from. That page hands on only a spreadsheet or
       // presentation, to an app that reads it as cautiously: no account, no other site's address
-      // unasked, nothing written.
+      // unasked, and nothing of the sender's written.
       const app = item.app ?? documentApp(item, session.storageUrl);
       const foreign = !isOwnStorage(item.url, session.storageUrl);
       if ((item as { announced?: boolean }).announced || (foreign && app)) {
@@ -693,7 +693,11 @@ export function useDriveActions() {
 
   const copyLink = useCallback(
     async (item: DriveItem) => {
-      const link = `${process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : location.origin}${hrefFor(item)}`;
+      // Only Drive's page can tell what another person's file is.
+      const page = isOwnStorage(item.url, session.storageUrl)
+        ? hrefFor(item)
+        : foreignHrefFor({ url: item.url, kind: item.kind });
+      const link = `${process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : location.origin}${page}`;
       try {
         await navigator.clipboard.writeText(link);
         const snapshot = await loadSharing(session, item.url).catch(() => undefined);

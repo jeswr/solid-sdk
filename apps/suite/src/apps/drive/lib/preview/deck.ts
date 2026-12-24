@@ -9,9 +9,12 @@ export async function readDeckTitle(
   url: string,
 ): Promise<string> {
   // Drive needs the presentation format only once somebody opens one.
-  const { DECK_BYTE_LIMIT, parseDeck } = await import("@jeswr/solid-slides");
+  const [{ DECK_BYTE_LIMIT, parseDeck }, { UNTITLED }] = await Promise.all([
+    import("@jeswr/solid-slides"),
+    import("../../../slides/lib/templates"),
+  ]);
   const body = await client.read(url, { limit: DECK_BYTE_LIMIT });
   const deck = parseDeck(url, await parseRdf(await body.text(), body.type, { baseIRI: url }));
   if (!deck) throw new TypeError("This file is not a presentation");
-  return deck.name;
+  return deck.name.trim() || UNTITLED;
 }

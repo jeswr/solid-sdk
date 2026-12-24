@@ -18,7 +18,8 @@ export function deckFromSearch(search: string): string | null {
 /** Whether an address has the layout Slides gives a presentation: a file directly in `slides/`. */
 export function isDeckAddress(url: string): boolean {
   const { pathname, search, hash } = new URL(url);
-  return !search && !hash && /\/slides\/[^/]+\.ttl$/.test(pathname);
+  // `deckFromSearch` turns away an address that isn't a safe IRI.
+  return !search && !hash && safeHttpIri(url) === url && /\/slides\/[^/]+\.ttl$/.test(pathname);
 }
 /**
  * Whether a link may be followed. A presentation outside the reader's own server must be at a

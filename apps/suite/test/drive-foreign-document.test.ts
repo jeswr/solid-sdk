@@ -23,8 +23,11 @@ const client = {
   }),
 };
 const recordOpen = vi.hoisted(() => vi.fn());
-const mocks = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => mocks }));
+const mocks = vi.hoisted(() => ({ replace: vi.fn(), search: "" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => mocks,
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}));
 const solid = () => ({
   mode: "solid",
   storageUrl: "https://alice.example/",
@@ -102,6 +105,7 @@ let sent: { url: string; method: string; credentials: string | undefined }[];
 beforeEach(() => {
   sent = [];
   mocks.replace.mockClear();
+  mocks.search = "";
   drive.session = solid();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -189,6 +193,8 @@ it("recognises only a Turtle file directly inside slides/", () => {
   expect(isDeckAddress(`${FRIENDS}notes/a.ttl`)).toBe(false);
   expect(isDeckAddress(`${DECK}?x=1`)).toBe(false);
   expect(isDeckAddress(`${DECK}#it`)).toBe(false);
+  // Slides would open its own list for this one.
+  expect(isDeckAddress(`${FRIENDS}slides/a|b.ttl`)).toBe(false);
 });
 
 it("opens a presentation in Slides once its title is read, and records the open", async () => {
@@ -230,6 +236,25 @@ it("keeps other files in a slides folder, and presentations Slides refuses, in D
     expect(recordOpen).not.toHaveBeenCalled();
     await view.unmount();
   }
+  // An address on the reader's own network isn't asked for a title.
+  expect(client.read.mock.calls.map(([url]) => url)).toEqual([DECK]);
+});
+
+it("names a presentation that has no title, and shows a file that Slides sent back", async () => {
+  files.set(DECK, await serializeDeck(DECK, { ...newDeck(), name: " " }));
+  const view = await show(DECK);
+  await vi.waitFor(() =>
+    expect(recordOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Untitled presentation" }),
+    ),
+  );
+  await view.unmount();
+  client.read.mockClear();
+  mocks.search = "as=file";
+  const file = await show(DECK);
+  expect(file.host.textContent).toBe("Folder");
+  expect(client.read).not.toHaveBeenCalled();
+  await file.unmount();
 });
 
 it("never looks into the reader's own files or other people's plain ones", async () => {

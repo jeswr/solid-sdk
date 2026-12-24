@@ -64,6 +64,11 @@ it.each([
   await act(async () => actions.copyLink(item));
   expect(navigator.clipboard.writeText).toHaveBeenCalledOnce();
   expect(mocks.toast).toHaveBeenLastCalledWith("Link copied", { description: "Access unknown" });
+  // Only Drive's page finds out whether another person's file is the presentation it looks like.
+  await act(async () => actions.copyLink({ ...item, app: "slides" }));
+  expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(
+    expect.stringContaining("/drive/p/"),
+  );
 });
 
 it.each([

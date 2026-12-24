@@ -27,3 +27,8 @@ export function foreignHrefFor(
 ): string {
   return item.announced ? `${drivePage(item)}?${ANNOUNCED_QUERY}` : drivePage(item);
 }
+
+/** Drive's page for a file that an app took for one of its documents, shown as the file it is. */
+export function plainFileHref(url: string): string {
+  return `${drivePage({ url, kind: "file" })}?as=file`;
+}

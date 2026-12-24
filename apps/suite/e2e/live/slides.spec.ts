@@ -145,3 +145,39 @@ test("a presentation reached through Drive opens in Slides", async () => {
   await theirs.close();
   await page.close();
 });
+
+test("a private file in a slides folder that isn't a presentation still opens in Drive", async () => {
+  const page = await alice.context.newPage();
+  await presentation(page, "Rota");
+  await settled(page);
+  const deck = new URL(page.url()).searchParams.get("deck") as string;
+  const dialog = await openShare(page);
+  await shareWithBob(page, dialog, "Viewer");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  // Something else is written there with Alice's next save.
+  await page.route(deck, (route) =>
+    route.request().method() === "PUT"
+      ? route.continue({
+          postData:
+            '<#it> a <https://schema.org/ItemList>; <https://schema.org/name> "Seeds to buy".',
+        })
+      : route.continue(),
+  );
+  const written = page.waitForResponse(
+    (response) => response.url() === deck && response.request().method() === "PUT" && response.ok(),
+  );
+  await slideText(page).click();
+  await page.keyboard.type("!");
+  await written;
+  // Its address says presentation, and Drive can't look inside before Bob agrees.
+  const theirs = await bob.context.newPage();
+  await theirs.goto(`/drive/p/${encodeRef(deck)}`);
+  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+  await expect(theirs.getByText("This isn't a presentation")).toBeVisible();
+  await theirs.getByRole("link", { name: "Open in Drive", exact: true }).click();
+  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+  await expect(theirs.getByText("Seeds to buy")).toBeVisible();
+  await expect(theirs).toHaveURL(/\/drive\/p\//);
+  await theirs.close();
+  await page.close();
+});
