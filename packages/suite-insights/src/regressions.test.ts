@@ -190,3 +190,24 @@ it("tells a link from chance the same way for one pair as among many", () => {
   expect(beyondChance(rough, coefficient as number, 1)).toBe(true);
   expect(beyondChance(rough, coefficient as number, 1e6)).toBe(false);
 });
+
+it("doesn't link two things that each changed once at about the same time", () => {
+  // Days that go their own way, before and after a jump in both.
+  const wave = (i: number, step: number) => ((i * step) % 29) / 10;
+  const pairs = (jump: number) =>
+    Array.from({ length: 120 }, (_, i) => ({
+      day: shiftDay("2026-01-01", i),
+      x: wave(i, 11) + (i >= 60 ? jump : 0),
+      y: wave(i, 17) + (i >= 62 ? jump : 0),
+    }));
+  const measured = (jump: number) =>
+    pearson(
+      pairs(jump).map((p) => p.x),
+      pairs(jump).map((p) => p.y),
+    ).coefficient as number;
+  expect(measured(4)).toBeGreaterThan(0.6);
+  expect(beyondChance(pairs(4), measured(4), 1)).toBe(false);
+  // With the same jump, days that do go together still count.
+  const together = pairs(4).map((p) => ({ ...p, y: p.x + p.y / 10 }));
+  expect(beyondChance(together, 0.9, 100)).toBe(true);
+});

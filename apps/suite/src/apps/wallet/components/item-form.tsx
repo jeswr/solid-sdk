@@ -26,6 +26,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { boardingPassDetails } from "../lib/boarding-pass";
 import { type CodedItem, codeProblem, drawsNumber, parseCode } from "../lib/card-code";
 import {
   CARD_TYPES,
@@ -38,10 +39,12 @@ import {
 import { claimLabel } from "../lib/claims";
 import { drawCode } from "../lib/code-engine";
 import { addYears, localDay, renewsFrom, storedDay } from "../lib/dates";
+import { type PassCard, readPassFile } from "../lib/pass-file";
 import { useWallet } from "../state/wallet-context";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
 import { CodeField } from "./code-field";
+import { PassButton, PassList, passType, passWarnings } from "./pass-list";
 
 const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const MAX_FILE_BYTES = 10_485_760;
@@ -63,6 +66,7 @@ export function ItemForm({
   item,
   renew = false,
   type: initialType,
+  takePass,
   added,
   close,
   closed,
@@ -71,24 +75,38 @@ export function ItemForm({
   /** The card has a new one in its place: its dates start empty. */
   renew?: boolean;
   type?: CardType | undefined;
-  /** Told of a new card once it is saved. */
-  added?: ((item: WalletRecord) => void) | undefined;
+  /** Hands over, once, a pass file that was dropped on the page or chosen there. */
+  takePass?: (() => File | undefined) | undefined;
+  /** Told of the new cards once they are saved. */
+  added?: ((items: WalletRecord[]) => void) | undefined;
   close: () => void;
   /** The form has gone: puts the keyboard where the person was. */
   closed?: (() => void) | undefined;
 }) {
-  const { state } = useWallet();
+  const { state, snapshot } = useWallet();
+  const [passes, setPasses] = useState<PassCard[]>([]);
+  const [passProblem, setPassProblem] = useState("");
+  const [readingPass, setReadingPass] = useState(false);
   const [type, setType] = useState(initialType ?? (item && cardType(item)));
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const step = picking || !type ? "pick" : type.id === "credential" && !item ? "import" : "fields";
+  const several = passes.length > 1;
+  const step = several
+    ? "passes"
+    : picking || !type
+      ? "pick"
+      : type.id === "credential" && !item
+        ? "import"
+        : "fields";
   const title = item
     ? step === "pick"
       ? "What kind of card is it?"
       : `${renew ? "Renew" : "Edit"} ${item.name}`
-    : step === "pick"
-      ? "What would you like to add?"
-      : `Add ${type?.label.toLowerCase()}`;
+    : step === "passes"
+      ? "Add these passes"
+      : step === "pick"
+        ? "What would you like to add?"
+        : `Add ${type?.label.toLowerCase()}`;
   const [unsaved, setUnsaved] = useState(false);
   // Closing is a step back in the history, which must not ask once there is nothing to lose.
   const settled = useRef(false);
@@ -112,6 +130,22 @@ export function ItemForm({
     return () => {
       shown.current = false;
     };
+  }, []);
+  async function openPass(file: File) {
+    setPassProblem("");
+    setReadingPass(true);
+    const read = await readPassFile(file).catch((reason) => message(reason));
+    if (!shown.current) return;
+    setReadingPass(false);
+    if (typeof read === "string") return setPassProblem(read);
+    setPasses(read);
+    if (read.length === 1) setType(passType(read[0] as PassCard));
+    setPicking(false);
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a file is handed over once, on opening
+  useEffect(() => {
+    const file = takePass?.();
+    if (file) void openPass(file);
   }, []);
   const dialog = useRef<HTMLDivElement>(null);
   const opened = useRef(step);
@@ -148,7 +182,7 @@ export function ItemForm({
     }
     if (!shown.current) return;
     close();
-    if (!item) added?.(saved);
+    if (!item) added?.([saved]);
   }
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && discard.close()}>
@@ -171,9 +205,33 @@ export function ItemForm({
             ? "A digital credential is a file its issuer signed. Wallet keeps the original and checks the signature whenever you open it."
             : step === "pick"
               ? "Choose the kind of card"
-              : "Card details"}
+              : step === "passes"
+                ? "Choose which to add"
+                : "Card details"}
         </DialogDescription>
-        {step === "pick" || !type ? (
+        {step === "pick" && !item && (!type || type.id === "credential") && (
+          <>
+            <PassButton disabled={readingPass} choose={(file) => void openPass(file)} />
+            <p role="status" className={readingPass ? "wallet-muted" : "wallet-sr"}>
+              {readingPass ? "Reading the pass…" : ""}
+            </p>
+            {passProblem && <p role="alert">{passProblem}</p>}
+          </>
+        )}
+        {step === "passes" ? (
+          <PassList
+            passes={passes}
+            items={snapshot.items}
+            save={(data) => state.save(data)}
+            busy={busy}
+            setBusy={setBusy}
+            finish={(items) => {
+              close();
+              added?.(items);
+            }}
+            cancel={close}
+          />
+        ) : step === "pick" || !type ? (
           <ul className="wallet-picker">
             {CARD_TYPES.filter((option) => !item || option.id !== "credential").map((option) => (
               <li key={option.id}>
@@ -206,12 +264,13 @@ export function ItemForm({
             onUnsaved={setUnsaved}
           />
         ) : null}
-        {type && (item || type.id !== "credential") && (
+        {!several && type && (item || type.id !== "credential") && (
           // Stays mounted behind the picker, so changing the kind keeps what was typed.
           <div hidden={step !== "fields"}>
             <CardForm
               item={item}
               renew={renew}
+              pass={passes[0]}
               type={type}
               busy={busy}
               hidden={step !== "fields"}
@@ -258,6 +317,7 @@ async function unfit(token: string): Promise<string | undefined> {
 function CardForm({
   item,
   renew,
+  pass,
   type,
   busy,
   hidden,
@@ -268,6 +328,8 @@ function CardForm({
 }: {
   item?: (WalletRecord & CodedItem) | undefined;
   renew: boolean;
+  /** Read from a pass file, to be looked over before it is added. */
+  pass?: PassCard | undefined;
   type: CardType;
   busy: boolean;
   /** Behind the picker of another kind. */
@@ -278,16 +340,20 @@ function CardForm({
   close: () => void;
 }) {
   const online = useOnline();
+  const { snapshot } = useWallet();
   const prefix = useId();
+  const [warnings] = useState(() => (pass ? passWarnings(pass, snapshot.items) : []));
   const signed = !!item?.credential;
-  const [name, setName] = useState(item?.name ?? "");
-  const [identifier, setIdentifier] = useState(item?.identifier ?? "");
-  const [code, setCode] = useState(item?.code ?? "");
-  const [issuer, setIssuer] = useState(item?.issuerName ?? "");
-  const [holder, setHolder] = useState(item?.holderName ?? "");
+  const [name, setName] = useState(item?.name ?? pass?.name ?? "");
+  const [identifier, setIdentifier] = useState(item?.identifier ?? pass?.identifier ?? "");
+  const [code, setCode] = useState(item?.code ?? pass?.code ?? "");
+  const [issuer, setIssuer] = useState(item?.issuerName ?? pass?.issuer ?? "");
+  const [holder, setHolder] = useState(item?.holderName ?? pass?.holder ?? "");
   const [from, setFrom] = useState(item?.validFrom && !renew ? storedDay(item.validFrom) : "");
-  const [expires, setExpires] = useState(item?.expires && !renew ? storedDay(item.expires) : "");
-  const [notes, setNotes] = useState(item?.notes ?? "");
+  const [expires, setExpires] = useState(
+    item?.expires && !renew ? storedDay(item.expires) : (pass?.date ?? ""),
+  );
+  const [notes, setNotes] = useState(item?.notes ?? pass?.notes ?? "");
   const [tags, setTags] = useState((item ? ownTags(item) : []).join(", "));
   const [file, setFile] = useState<File>();
   const [attached, setAttached] = useState(item?.file);
@@ -320,6 +386,25 @@ function CardForm({
   function fail(text: string) {
     setError(text);
     requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
+  }
+  /** A boarding pass's code says what would otherwise be typed. What is there already stays. */
+  function fromCode(found: string): boolean {
+    const details = type.id === "ticket" ? boardingPassDetails(found, new Date()) : undefined;
+    if (!details) return false;
+    const filled = (
+      [
+        [name, details.name, setName],
+        [identifier, details.identifier, setIdentifier],
+        [holder, details.holder, setHolder],
+        [expires, details.date, setExpires],
+        [notes, details.notes, setNotes],
+      ] as const
+    ).filter(([present, value, set]) => {
+      if (present.trim() || !value) return false;
+      set(value);
+      return true;
+    });
+    return filled.length > 0;
   }
   function choose(next: File | undefined) {
     if (!next) return;
@@ -399,6 +484,16 @@ function CardForm({
           </Button>
         </div>
       )}
+      {pass && (
+        <div className="wallet-notice" role="status">
+          <p>Filled in from the pass. Look it over, then add it.</p>
+          {warnings.map((line) => (
+            <p key={line}>
+              <b>{line}</b>
+            </p>
+          ))}
+        </div>
+      )}
       {renew && (
         <p className="wallet-muted">
           Enter the new dates. Change the number, the code or the photo if they are different.
@@ -413,6 +508,7 @@ function CardForm({
         <CodeField
           code={code}
           setCode={setCode}
+          onFound={fromCode}
           number={identifier}
           setNumber={setIdentifier}
           fromNumber={drawsNumber(type)}

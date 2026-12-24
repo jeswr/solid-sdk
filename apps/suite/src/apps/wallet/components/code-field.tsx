@@ -30,6 +30,7 @@ const INEXACT =
 export function CodeField({
   code,
   setCode,
+  onFound,
   number,
   setNumber,
   fromNumber,
@@ -39,6 +40,8 @@ export function CodeField({
   /** As stored; empty for none. */
   code: string;
   setCode: (code: string) => void;
+  /** Told of a code that was read. True when it filled in more of the card. */
+  onFound: (code: string) => boolean;
   /** The card's number, filled in from the code while it is empty. */
   number: string;
   setNumber: (number: string) => void;
@@ -83,7 +86,10 @@ export function CodeField({
     const plain = plainNumber(next);
     const fills = !number.trim() && !!plain;
     if (fills) setNumber(plain);
-    setSaid(`${CODE_RULES[next.kind].label} added${fills ? ", and the number filled in" : ""}.`);
+    const more = onFound(found.code);
+    setSaid(
+      `${CODE_RULES[next.kind].label} added${more ? ", and what it says filled in below" : fills ? ", and the number filled in" : ""}.`,
+    );
   }
   async function fromPhoto(photo: File | undefined) {
     if (!photo || busy) return;

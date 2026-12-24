@@ -193,8 +193,13 @@ interface Area {
   top: number;
   bottom: number;
 }
-export function usePoints(marks: readonly Mark[], onSelect?: (mark: Mark) => void) {
-  const [selected, setSelected] = useState<string>();
+export function usePoints(
+  marks: readonly Mark[],
+  onSelect?: (mark: Mark) => void,
+  /** The key of a mark chosen before this chart was drawn, or since. */
+  chosen?: string,
+) {
+  const [selected = chosen, setSelected] = useState<string>();
   const [focused, setFocused] = useState<string>();
   const [hovered, setHovered] = useState<string>();
   const elements = useRef(new Map<string, SVGGElement>());
@@ -280,7 +285,8 @@ export function usePoints(marks: readonly Mark[], onSelect?: (mark: Mark) => voi
       },
     }),
     /** Marks the one point being read, which may not be the one the pointer is over. */
-    activeClass: (mark: Mark) => (active?.key === mark.key ? " sc-active" : ""),
+    activeClass: (mark: Mark) =>
+      active?.key === mark.key ? " sc-active" : chosen === mark.key ? " sc-chosen" : "",
     props: (mark: Mark, index: number) => ({
       ref: (element: SVGGElement | null) => {
         if (element) elements.current.set(mark.key, element);

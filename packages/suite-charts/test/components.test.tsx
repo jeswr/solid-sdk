@@ -1115,3 +1115,21 @@ describe("reading a value", () => {
     );
   });
 });
+
+it("marks what was chosen before, and starts the keyboard there", () => {
+  const { container, rerender } = render(
+    <LineChart title="T" series={series} unit="" chosen={{ series: "a", index: 1 }} />,
+  );
+  const marked = () => container.querySelectorAll(".sc-chosen");
+  expect(marked()).toHaveLength(1);
+  expect(marked()[0]?.getAttribute("tabindex")).toBe("0");
+  expect(container.querySelectorAll('[tabindex="0"].sc-point')).toHaveLength(1);
+  // Looking at it lights it as any other point.
+  fireEvent.focus(marked()[0] as Element);
+  expect(marked()).toHaveLength(0);
+  expect(container.querySelectorAll(".sc-active")).toHaveLength(1);
+  rerender(
+    <ScatterChart title="T" points={scatter} xLabel="X" yLabel="Y" xUnit="" yUnit="" chosen="c" />,
+  );
+  expect(container.querySelector(".sc-chosen")?.getAttribute("aria-label")).toContain("3");
+});

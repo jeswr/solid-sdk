@@ -156,7 +156,8 @@ describe.each(cases)("%s view", (name, View) => {
     current.status = "loading";
     render(page());
     expect(screen.getByLabelText("Reading your records")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name })).toBeNull();
+    // The page's own name from the start, so the heading doesn't change once the records are in.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Overview");
   });
   it("keeps loaded data available offline", () => {
     connection = "offline";
@@ -466,9 +467,12 @@ describe("a day behind the numbers", () => {
     show(<Trends />);
     const sleep = screen.getByRole("region", { name: "Sleep" });
     const axis = [
-      ...sleep.querySelectorAll('figure[aria-label="Sleep by weekday"] .sc-axis g text'),
+      ...sleep.querySelectorAll('figure[aria-label="Sleep, 7-day average"] .sc-axis g text'),
     ].map((text) => text.textContent);
-    expect(axis).toContain("2 h");
+    expect(axis.some((text) => /^[67](\.\d)? h$/.test(text ?? ""))).toBe(true);
+    // Seven bars of the same height would say nothing.
+    expect(sleep.querySelector('figure[aria-label="Sleep by weekday"]')).toBeNull();
+    expect(within(sleep).getByText(/^About the same every day of the week: from 6 h/)).toBeTruthy();
     expect(within(sleep).getByText(/The scale starts at [\d.]+ h, not at zero/)).toBeTruthy();
     expect(linkTo("Open sleep in Health")).toBe("/health/m/sleep");
   });
@@ -624,4 +628,121 @@ describe("sources and refreshing", () => {
     show(<Overview />);
     expect(screen.getByText(/can read your apps once you're connected/)).toBeTruthy();
   });
+});
+
+describe("earlier weeks", () => {
+  const earlier = () => screen.getByRole("button", { name: "Earlier" });
+  const later = () => screen.getByRole("button", { name: "Later" });
+  const at = (week?: string) => {
+    cleanup();
+    asked = new URLSearchParams(week === undefined ? {} : { week });
+    render(<Overview />);
+  };
+  afterEach(() => window.history.replaceState(null, "", "/"));
+  it("goes back a week at a time as far as there are records, and says which days", () => {
+    at();
+    expect(later().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(earlier());
+    expect(location.search).toBe("?week=1");
+    at("1");
+    const week = screen.getByRole("region", { name: "Seven earlier days" });
+    expect(within(week).getByRole("heading", { name: "The 7 days before" })).toBeTruthy();
+    expect(within(week).getByText(/(28 Oct|Oct 28).*(3 Nov|Nov 3)/)).toBeTruthy();
+    fireEvent.click(later());
+    expect(location.search).toBe("");
+    // The records start on 7 October.
+    at("99");
+    expect(screen.getByText(/Oct.*13/)).toBeTruthy();
+    expect(earlier().getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getAllByText("No week before to compare with")).toHaveLength(2);
+    fireEvent.click(earlier());
+    expect(location.search).toBe("?week=4");
+    fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
+    expect(location.search).toBe("");
+  });
+  it("takes an address that asks for no real week as this one", () => {
+    for (const odd of ["-3", "soon", "0.4", "NaN"]) {
+      at(odd);
+      expect(screen.getByRole("region", { name: "Last seven days" })).toBeTruthy();
+    }
+  });
+});
+describe("everything that goes with one thing", () => {
+  const mood = (values: (i: number) => number, count = 35): Series => ({
+    id: "journal.mood",
+    label: "Mood",
+    unit: "",
+    aggregation: "mean",
+    points: Array.from({ length: count }, (_, i) => ({
+      at: shiftDay("2026-10-07", 35 - count + i),
+      value: values(35 - count + i),
+    })),
+  });
+  const rate = { ...(series[1] as Series), id: "health.heartRate", label: "Heart rate" };
+  const withSeries = (...more: Series[]) => {
+    current = {
+      ...current,
+      sources: [{ id: "a", label: "A", status: "found", days: 35, series: [...series, ...more] }],
+    };
+  };
+  afterEach(() => window.history.replaceState(null, "", "/"));
+  it("lists each link, a press away, and names what has none or too few days", () => {
+    withSeries(
+      rate,
+      mood((i) => 3 + ((i * 17) % 5) - ((i * 5) % 3), 10),
+      {
+        ...mood((i) => ((i * 13) % 7) + ((i * i) % 5)),
+        id: "music.listens",
+        label: "Music listens",
+      },
+    );
+    asked = new URLSearchParams({ x: "health.steps" });
+    render(<Explore />);
+    const around = screen.getByRole("region", { name: "What goes with steps" });
+    const [shown, other] = within(around).getAllByRole("button") as [HTMLElement, HTMLElement];
+    expect(shown.getAttribute("aria-current")).toBe("true");
+    expect(other.textContent).toMatch(/A strong link\. 35 days$/);
+    expect(within(around).getByText(/^No clear link with music listens/)).toBeTruthy();
+    expect(within(around).getByText("Too few days yet to compare with mood.")).toBeTruthy();
+    fireEvent.click(other);
+    expect(other.getAttribute("aria-current")).toBe("true");
+    expect(shown.getAttribute("aria-current")).toBeNull();
+    expect(location.search).toMatch(/^\?x=health\.steps&y=health\.(sleep|heartRate)&lag=0$/);
+  });
+  it("opens with the strongest partner, at the days apart where it is strongest", () => {
+    // Mood follows the steps of the day before.
+    const steps = series[0] as Series;
+    withSeries(mood((i) => (steps.points[i - 1]?.value ?? 5000) / 1000));
+    current.sources[0]?.series.splice(1, 1);
+    asked = new URLSearchParams({ x: "journal.mood" });
+    render(<Explore />);
+    expect(screen.getByRole("combobox", { name: "With" }).textContent).toBe("Steps");
+    expect(screen.getByRole("combobox", { name: "When" }).textContent).toBe("The day before");
+  });
+  it("needs no list for the one link that is already shown", () => {
+    asked = new URLSearchParams({ x: "health.steps" });
+    render(<Explore />);
+    expect(screen.queryByRole("region", { name: /^What goes with/ })).toBeNull();
+  });
+  it("leads from each trend to what goes with it, and jumps between many", () => {
+    withSeries(
+      rate,
+      mood((i) => i % 5),
+    );
+    render(<Trends />);
+    expect(
+      screen.getByRole("link", { name: "What goes with heart rate" }).getAttribute("href"),
+    ).toBe("/insights/explore?x=health.heartRate");
+    const jump = screen.getByRole("navigation", { name: "Jump to" });
+    expect(within(jump).getByRole("link", { name: "Mood" }).getAttribute("href")).toBe(
+      "#journal-mood",
+    );
+  });
+});
+it("lights the dot of the day in the address", () => {
+  asked = new URLSearchParams({ "health.steps": "2026-10-20" });
+  render(<Trends />);
+  const lit = document.querySelectorAll(".sc-chosen");
+  expect(lit).toHaveLength(1);
+  expect(lit[0]?.getAttribute("aria-label")).toMatch(/Oct 20|20 Oct/);
 });

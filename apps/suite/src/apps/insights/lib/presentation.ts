@@ -55,12 +55,27 @@ function between(series: Series, timeZone: string, start: string, end: string): 
     .map((p) => p.value as number);
 }
 
+/** The seven days that end `back` weeks before yesterday, by their first and last day. */
+export function weekDays(now: Date, timeZone: string, back: number) {
+  const end = shiftDay(calendarDay(now, timeZone), -7 * back - 1);
+  return { from: shiftDay(end, -6), to: end };
+}
+/** How many weeks back there is still something recorded. */
+export function weeksBack(series: readonly Series[], now: Date, timeZone: string): number {
+  const first = series
+    .flatMap((s) => dailySeries(s.points, timeZone, s.aggregation)[0]?.day ?? [])
+    .sort()[0];
+  let back = 0;
+  while (first && weekDays(now, timeZone, back).from > first) back++;
+  return back;
+}
 /**
- * The last seven whole days beside the seven before, so both hold every weekday once. A total whose
- * records stop part-way is compared with the same days of the week before.
+ * The last seven whole days, or those `back` weeks earlier, beside the seven before, so both hold
+ * every weekday once. A total whose records stop part-way is compared with the same days of the
+ * week before.
  */
-export function lastSevenDays(series: Series, now: Date, timeZone: string) {
-  const today = calendarDay(now, timeZone);
+export function lastSevenDays(series: Series, now: Date, timeZone: string, back = 0) {
+  const today = shiftDay(calendarDay(now, timeZone), -7 * back);
   const start = shiftDay(today, -7);
   const recent = between(series, timeZone, start, today);
   const { total } = metric(series);
@@ -228,9 +243,64 @@ export function describeFinding(finding: Finding, series: readonly Series[]) {
   const comparison = x && y && compareDays(x, y, finding.pairs, finding.lagDays);
   return comparison ? { x, y, ...comparison } : null;
 }
+export interface Link {
+  partner: Series;
+  /** How many days later the partner's day is. */
+  lagDays: number;
+  title: string;
+  verdict: string;
+}
+/**
+ * Everything one series was compared with: what goes with it, strongest first, what doesn't, and
+ * what has too few days in common to say.
+ */
+export function goesWith(
+  subject: Series,
+  series: readonly Series[],
+  findings: readonly Finding[],
+  timeZone: string,
+): { links: Link[]; none: Series[]; tooFew: Series[] } {
+  const links = findings.flatMap((finding): Link[] => {
+    const first = finding.xId === subject.id;
+    if (!first && finding.yId !== subject.id) return [];
+    const told = describeFinding(finding, series);
+    if (!told) return [];
+    const { coefficient, n } = finding.correlation;
+    return [
+      {
+        partner: first ? told.y : told.x,
+        lagDays: first || finding.lagDays === 0 ? finding.lagDays : -finding.lagDays,
+        title: told.title,
+        verdict: `${pairVerdict(coefficient, n)} ${n} days`,
+      },
+    ];
+  });
+  const rest = series.filter((s) => s !== subject && !links.some((link) => link.partner === s));
+  const days = (s: Series) =>
+    new Set(dailySeries(s.points, timeZone, s.aggregation).map((p) => p.day));
+  const own = days(subject);
+  const enough = (s: Series) => [...days(s)].filter((day) => own.has(day)).length >= ENOUGH_BOTH;
+  return { links, none: rest.filter(enough), tooFew: rest.filter((s) => !enough(s)) };
+}
+/** Days with both that a comparison needs. */
+const ENOUGH_BOTH = 14;
+/** Weekday averages closer than this look the same, and seven equal bars say nothing. */
+const SAME = 0.05;
+/** Said in place of seven bars that would look the same. Null where they differ. */
+export function sameEveryWeekday(
+  series: Series,
+  weekdays: readonly { value: number | null }[],
+): string | null {
+  const { total, format } = metric(series);
+  const values = weekdays.map((b) => b.value as number);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  if (total || values.length < 7 || high - low > SAME * Math.abs(high)) return null;
+  const [from, to] = [format(low), format(high)];
+  return `About the same every day of the week: ${from === to ? from : `from ${from} to ${to}`} on average.`;
+}
 /** How strong a link between two series is, in words. */
 export function pairVerdict(coefficient: number | null, days: number): string {
-  if (days < 14)
+  if (days < ENOUGH_BOTH)
     return `Only ${plural(days, "day")} ${days === 1 ? "has" : "have"} both. It takes at least 14 to compare.`;
   if (coefficient === null) return "One of these hardly changes, so there is nothing to compare.";
   const size = Math.abs(coefficient);
@@ -251,7 +321,7 @@ export function pickedPair(
 ): { linked: boolean; verdict: string; why?: string } {
   const { coefficient, n } = pearson;
   const verdict = pairVerdict(coefficient, n);
-  if (n < 14 || coefficient === null || Math.abs(coefficient) < 0.3)
+  if (n < ENOUGH_BOTH || coefficient === null || Math.abs(coefficient) < 0.3)
     return { linked: false, verdict };
   const lags = 2 * (Math.abs(lagDays) <= NEAR ? NEAR : FURTHEST) + 1;
   const rank = spearman.coefficient ?? 0;

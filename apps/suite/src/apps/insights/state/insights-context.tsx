@@ -12,8 +12,9 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { createInsightsStore } from "./store";
+import { createInsightsStore, type LastRead } from "./store";
 import { offKey } from "./switched-off";
 
 const Context = createContext<{
@@ -21,6 +22,11 @@ const Context = createContext<{
   session: PodSession;
   timeZone: string;
 } | null>(null);
+/**
+ * What was read last for each account, so coming back from another app shows it at once while it is
+ * read again. Held by the account signed in, so it goes when they sign out, and never stored.
+ */
+const lastReads = new WeakMap<object, LastRead & { timeZone: string }>();
 export function InsightsProvider({
   session,
   children,
@@ -29,7 +35,19 @@ export function InsightsProvider({
   children: ReactNode;
 }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const store = useMemo(() => createInsightsStore(session, timeZone), [session, timeZone]);
+  const account = useOptionalAccounts()?.active;
+  const store = useMemo(() => {
+    const last = account ? lastReads.get(account) : undefined;
+    return createInsightsStore(
+      session,
+      timeZone,
+      undefined,
+      last?.timeZone === timeZone ? last : undefined,
+      (read) => {
+        if (account) lastReads.set(account, { ...read, timeZone });
+      },
+    );
+  }, [session, timeZone, account]);
   const connection = useConnectionState();
   useEffect(() => {
     if (connection === "online" || store.getSnapshot().status === "loading") void store.refresh();

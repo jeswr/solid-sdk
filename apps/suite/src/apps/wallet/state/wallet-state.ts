@@ -5,6 +5,10 @@
 import type { WalletItemData, WalletRecord, WalletRepository } from "@jeswr/solid-wallet";
 import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import type { SavedCards, WalletCopy } from "./offline-cache";
+export interface UndoableDelete {
+  item: WalletRecord;
+  undo: () => void;
+}
 export interface WalletSnapshot {
   phase: "loading" | "ready" | "error";
   items: WalletRecord[];
@@ -17,7 +21,8 @@ export interface WalletSnapshot {
   stale?: boolean;
   /** This device couldn't keep a copy, so they won't open without a connection. */
   unsaved?: boolean;
-  undo?: { item: WalletRecord; token: number } | undefined;
+  /** Deletes that can still be taken back, the latest last. */
+  undoable?: readonly UndoableDelete[];
 }
 /** Deletes say whether they settled after this account's view ended (e.g. an account switch). */
 export interface WalletDeleteFailure {
@@ -108,7 +113,6 @@ export function createWalletState(
   let snapshot = shown;
   let active = true;
   let readVersion = 0;
-  let undoToken = 0;
   const listeners = new Set<() => void>();
   const deletionTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
   const publish = (next: WalletSnapshot) => {
@@ -219,20 +223,33 @@ export function createWalletState(
       throw error;
     }
   }
+  /** The deletes that can be taken back, without this one. */
+  const without = (item: WalletRecord) =>
+    snapshot.undoable?.filter((entry) => entry.item !== item) ?? [];
   function remove(item: WalletRecord) {
     available(item.url);
     ++readVersion;
-    const token = ++undoToken;
+    const takeBack = () => {
+      if (!deletionTimers.has(timer) || !active) return;
+      clearTimeout(timer);
+      deletionTimers.delete(timer);
+      publish({
+        ...snapshot,
+        items: [...snapshot.items, item],
+        busy: snapshot.busy.filter((id) => id !== item.url),
+        undoable: without(item),
+      });
+    };
     publish({
       ...snapshot,
       items: snapshot.items.filter((record) => record.url !== item.url),
       busy: [...snapshot.busy, item.url],
-      undo: { item, token },
+      undoable: [...(snapshot.undoable ?? []), { item, undo: takeBack }],
     });
     const commitDelete = () => {
       if (!deletionTimers.delete(timer)) return;
       clearTimeout(timer);
-      if (snapshot.undo?.token === token) publish({ ...snapshot, undo: undefined });
+      publish({ ...snapshot, undoable: without(item) });
       void sendDelete(item.url, repository.remove(item)).then(
         () => {
           copy?.change(item.url);
@@ -251,17 +268,7 @@ export function createWalletState(
     };
     const timer = setTimeout(commitDelete, 8000);
     deletionTimers.set(timer, commitDelete);
-    return () => {
-      if (!deletionTimers.has(timer) || !active) return;
-      clearTimeout(timer);
-      deletionTimers.delete(timer);
-      publish({
-        ...snapshot,
-        items: [...snapshot.items, item],
-        busy: snapshot.busy.filter((id) => id !== item.url),
-        undo: snapshot.undo?.token === token ? undefined : snapshot.undo,
-      });
-    };
+    return takeBack;
   }
   function dispose() {
     active = false;
