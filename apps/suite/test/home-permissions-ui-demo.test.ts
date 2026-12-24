@@ -122,7 +122,12 @@ describe("permissions demo seed", () => {
     expect((await loadPermissions(options)).rows.find((r) => r.id === bob?.id)?.lines).toHaveLength(
       1,
     );
-    await applyRevoke(planRevoke(snapshot, "make-private"), options);
-    expect((await loadPermissions(options)).rows.some((r) => r.kind === "public")).toBe(false);
+    await applyRevoke(planRevoke(snapshot, "make-private", DEMO_ROOT), options);
+    // Only the groups folder stays public: group sharing needs it.
+    const left = (await loadPermissions(options)).rows.find((r) => r.kind === "public");
+    expect(left?.lines.flatMap((l) => l.resources.map((r) => r.inheritedFrom ?? r.url))).toEqual([
+      `${DEMO_ROOT}groups/`,
+      `${DEMO_ROOT}groups/`,
+    ]);
   });
 });
