@@ -417,6 +417,11 @@ it("keeps the counters of a refused call, but no other call without usage", () =
   };
   const result = (call: unknown) => ({ proposals: [], calls: [call] });
   expect(checkedProposalResult(result({ ...failed, failed: true })).calls).toHaveLength(1);
+  // The provider turned the call down, so it cost nothing: the reply that says so is still kept.
+  expect(
+    checkedProposalResult(result({ ...failed, failed: true, refused: true })).calls,
+  ).toHaveLength(1);
+  expect(() => checkedProposalResult(result({ ...failed, refused: true }))).toThrow();
   expect(() => checkedProposalResult(result(failed))).toThrow();
 });
 

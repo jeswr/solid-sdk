@@ -21,7 +21,7 @@ const call = z.strictObject({
 /** A refused request reports no usage. Its counters are kept with the reply that explains it. */
 const failedCall = call
   .partial({ tokens: true, inputTokens: true, outputTokens: true })
-  .extend({ failed: z.literal(true) });
+  .extend({ failed: z.literal(true), refused: z.literal(true).optional() });
 const resultSchema = z.strictObject({
   proposals: z.array(
     podRecordSchema.transform((record) => {
