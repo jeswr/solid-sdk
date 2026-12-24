@@ -20,8 +20,8 @@ it("hashes every inline bootstrap and Flight script, ahead of all scripts", () =
   expect(result).toContain("img-src https://localhost capacitor://localhost");
   expect(result).not.toContain("'self'");
   expect(result).not.toContain("script-src 'unsafe-inline'");
-  // Neither WebAssembly nor JavaScript eval may run.
-  expect(result).not.toContain("'wasm-unsafe-eval'");
+  // WebAssembly compiles, for the codes on Wallet's cards; JavaScript eval stays refused.
+  expect(/script-src ([^;]+)/.exec(result)?.[1]).toContain("'wasm-unsafe-eval'");
   expect(result).not.toContain("'unsafe-eval'");
   // Runtime-inserted <style> bodies cannot be hashed, so style elements are inline-allowed and
   // no style hash may appear (a hash would silently disable 'unsafe-inline').
@@ -88,11 +88,13 @@ it("checks all exported pages, fixture markers and the actual byte budget", asyn
     await writeFile(join(root, "index.html"), html);
     await writeFile(join(root, "404.html"), "<html><head></head><body>404</body></html>");
     await writeFile(join(root, "chunk.js"), "safe");
-    // A WebAssembly module could not run under this policy, so the build says so.
+    // The policy allows WebAssembly for Wallet's code modules only, and only while they are there.
+    await expect(writeCsp(root)).rejects.toThrow("drop 'wasm-unsafe-eval'");
     const wasm = join(root, "_next/static/media/sparq_wasm_bg.0a1b2c3d.wasm");
     await mkdir(join(root, "_next/static/media"), { recursive: true });
     await writeFile(wasm, "wasm");
-    await expect(writeCsp(root)).rejects.toThrow("needs 'wasm-unsafe-eval'");
+    await writeFile(join(root, "_next/static/media/zxing_writer.0a1b2c3d.wasm"), "wasm");
+    await expect(writeCsp(root)).rejects.toThrow("Unexpected WebAssembly");
     await rm(wasm);
     await writeCsp(root);
     const output = await readFile(join(root, "index.html"), "utf8");

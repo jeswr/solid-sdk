@@ -8,13 +8,37 @@ import { Toaster } from "@jeswr/suite-ui";
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CodeSymbol } from "@/apps/wallet/components/code-symbol";
 import { ItemDetail } from "@/apps/wallet/components/item-detail";
 import { ItemForm } from "@/apps/wallet/components/item-form";
+import { ShowMode } from "@/apps/wallet/components/show-mode";
 import { WalletHome } from "@/apps/wallet/components/wallet-home";
 import { CARD_TYPES } from "@/apps/wallet/lib/card-types";
+import { drawCode, type Found } from "@/apps/wallet/lib/code-engine";
 import { createWalletState, type WalletState } from "@/apps/wallet/state/wallet-state";
 import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
+import { serveZxing } from "./wallet-zxing";
 
+/** Drawing is real, except that ZXing is served from its package; what a picture holds is set here. */
+const picture = vi.hoisted(() => ({ holds: undefined as unknown, pixels: undefined as unknown }));
+vi.mock("@/apps/wallet/lib/code-engine", async (original) => {
+  const engine = await original<typeof import("@/apps/wallet/lib/code-engine")>();
+  return {
+    ...engine,
+    drawCode: vi.fn(engine.drawCode),
+    readCode: vi.fn(async () => {
+      if (picture.holds instanceof Error) throw picture.holds;
+      return picture.holds;
+    }),
+  };
+});
+vi.mock("@/apps/wallet/lib/code-picture", () => ({
+  pixelsOf: () => ({}),
+  pixelsOfPhoto: async () => {
+    if (picture.pixels instanceof Error) throw picture.pixels;
+    return {};
+  },
+}));
 let state: WalletState;
 // One object for the whole test, as the real provider gives: a new one starts a new check.
 const session = { mode: "demo" };
@@ -148,6 +172,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   state.dispose();
   container.remove();
+  vi.unstubAllGlobals();
 });
 it("claims nothing about a credential in the list until it has been checked", async () => {
   await act(async () => root.render(<WalletHome />));
@@ -475,4 +500,238 @@ it("shows an unsupported pod distinctly when the list is refused", async () => {
   const alert = container.querySelector('[role="alert"]')?.textContent ?? "";
   expect(alert).toContain("This pod's access setup isn't supported by Wallet yet.");
   expect(alert).not.toContain("Check Wallet permissions");
+});
+
+const ofType = (id: string) => CARD_TYPES.find((type) => type.id === id);
+const code = () => document.querySelector('[role="dialog"] svg[role="img"]');
+const drawn = (label: string) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    expect(code()?.getAttribute("aria-label")).toBe(label);
+  });
+/** The hidden file input behind a button drawn as a label. */
+const photoOf = (label: string) => {
+  const input = [...document.querySelectorAll<HTMLLabelElement>("label.wallet-file")]
+    .find((element) => element.textContent?.trim() === label)
+    ?.querySelector("input");
+  if (!input) throw new Error(`No photo button called ${label}`);
+  return input;
+};
+const choosePhoto = (label: string, holds: Found | Error) =>
+  act(async () => {
+    picture.holds = holds;
+    const input = photoOf(label);
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [new File(["x"], "card.png", { type: "image/png" })],
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const chooseKind = (kind: string) =>
+  act(async () => {
+    const select = field("Kind of code") as unknown as HTMLSelectElement;
+    select.value = kind;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const alertText = () => document.querySelector('.wallet-form [role="alert"]')?.textContent;
+const savedCard = (save: { mock: { calls: unknown[][] } }) =>
+  save.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+
+it("takes a card's code from a photo, shows it, fills the empty number and saves no photo", async () => {
+  serveZxing();
+  const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await choosePhoto("From a photo", { state: "found", code: "barcodeEAN:2633005550195" });
+  await drawn("EAN barcode");
+  expect(field("Card number").value).toBe("2633005550195");
+  expect(document.body.textContent).toContain("EAN barcode added, and the number filled in.");
+  expect((field("Kind of code") as unknown as HTMLSelectElement).value).toBe("ean");
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Add to wallet");
+  expect(savedCard(save).code).toBe("barcodeEAN:2633005550195");
+  expect(savedCard(save).identifier).toBe("2633005550195");
+  expect(savedCard(save).file).toBeUndefined();
+  expect(save.mock.calls[0]?.[2]).toBeUndefined();
+});
+it("leaves a number that is there, and one that isn't a number, alone", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await choosePhoto("From a photo", { state: "found", code: "qrCode:https://t.example/1" });
+  await drawn("QR code");
+  expect(field("Booking reference").value).toBe("");
+  await fill("Booking reference", "EX4Q8R");
+  await choosePhoto("From a photo", { state: "found", code: "qrCode:12345" });
+  expect(field("Booking reference").value).toBe("EX4Q8R");
+  expect(field("What it holds").value).toBe("12345");
+});
+it("says so when a picture has no code, can't be opened or holds data it can't keep", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await choosePhoto("From a photo", { state: "none" });
+  expect(alertText()).toContain("No code was found in that picture");
+  await choosePhoto("From a photo", { state: "inexact" });
+  expect(alertText()).toContain("can't copy this code exactly");
+  await choosePhoto("From a photo", new Error("fetch failed"));
+  expect(alertText()).toContain("The code reader didn't load");
+  picture.pixels = new Error("not a picture");
+  await choosePhoto("From a photo", { state: "none" });
+  picture.pixels = undefined;
+  expect(alertText()).toContain("couldn't be opened");
+  expect(code()).toBeNull();
+});
+it("lets a person choose the kind by hand, stops a code that can't be drawn, and removes it", async () => {
+  serveZxing();
+  const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await fill("Card number", "2633 0055 5019 4");
+  await chooseKind("ean");
+  expect(field("What it holds").value).toBe("2633005550194");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector(".wallet-form > [role=alert]")?.textContent).toContain(
+    "Check them against the card",
+  );
+  await fill("What it holds", "2633005550195");
+  await drawn("EAN barcode");
+  await chooseKind("qr");
+  await drawn("QR code");
+  await fill("What it holds", "");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  await press("Remove code");
+  expect(field("What it holds")).toBeNull();
+  await press("Add to wallet");
+  expect(savedCard(save).code).toBeUndefined();
+  expect(savedCard(save).identifier).toBe("2633 0055 5019 4");
+});
+it("keeps a code it can't draw when something else on the card is edited", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
+  const odd = { ...passport, kind: "ticket" as const, code: "https://a.example/ticket.png" };
+  await act(async () => root.render(<ItemForm item={odd} close={vi.fn()} />));
+  expect(document.body.textContent).toContain("a kind of code Wallet can't draw");
+  await fill("Notes", "Gate 4");
+  await press("Save changes");
+  expect(savedCard(save)).toMatchObject({ code: odd.code, notes: "Gate 4" });
+});
+it("offers no code on a passport, and shows one a card already has", async () => {
+  await act(async () => root.render(<ItemForm item={passport} close={vi.fn()} />));
+  expect(field("Kind of code")).toBeNull();
+  const coded = { ...passport, code: "qrCode:A" };
+  await act(async () => root.render(<ItemForm key="coded" item={coded} close={vi.fn()} />));
+  expect(field("What it holds").value).toBe("A");
+});
+it("scans with the camera, then turns it off", async () => {
+  serveZxing();
+  const stop = vi.fn();
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop }] }));
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+  try {
+    await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+    picture.holds = { state: "none" };
+    await press("Scan code");
+    await says("Point the camera at the whole code.");
+    expect(document.activeElement).toBe(button("Stop scanning"));
+    await press("Stop scanning");
+    expect(stop).toHaveBeenCalledTimes(1);
+    await press("Scan code");
+    picture.holds = { state: "found", code: "aztecCode:M1WILDER/ALICE" };
+    await drawn("Aztec code");
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("video")).toBeNull();
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error(), { name: "NotAllowedError" }));
+    await press("Scan again");
+    await says("Wallet isn't allowed to use the camera");
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error(), { name: "NotFoundError" }));
+    await press("Scan again");
+    await says("No camera was found");
+    // What was scanned before is still there.
+    expect(field("What it holds").value).toBe("M1WILDER/ALICE");
+  } finally {
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+// The browser can answer the permission question long after the form has gone.
+it("turns the camera off when the form closes before the camera has opened", async () => {
+  const stop = vi.fn();
+  let opened = (_: unknown) => {};
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: () => new Promise((resolve) => (opened = resolve)) },
+  });
+  try {
+    await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+    await press("Scan code");
+    await act(async () => root.render(null));
+    await act(async () => opened({ getTracks: () => [{ stop }] }));
+    expect(stop).toHaveBeenCalledOnce();
+  } finally {
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+it("uses the phone's own camera screen where the page can't open the camera", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  expect(photoOf("Scan code").getAttribute("capture")).toBe("environment");
+  expect(photoOf("From a photo").getAttribute("capture")).toBeNull();
+});
+it("holds up a ticket's own code, never one made from its booking reference", async () => {
+  serveZxing();
+  const ticket = { ...passport, kind: "ticket" as const, name: "Flight", identifier: "EX4Q8R" };
+  const props = { close: vi.fn(), focusCard: vi.fn() };
+  await act(async () => root.render(<ShowMode item={ticket} {...props} />));
+  expect(code()).toBeNull();
+  expect(document.body.textContent).toContain("edit the card and scan it from your ticket");
+  const coded = { ...ticket, code: "aztecCode:M1WILDER/ALICE" };
+  await act(async () => root.render(<ShowMode item={coded} {...props} />));
+  await drawn("Aztec code for Flight");
+  expect(code()?.querySelector("rect")?.getAttribute("fill")).toBe("white");
+  expect(document.body.textContent).not.toContain("Code 128");
+  // A square code has nothing written under it; its text is for the reader only.
+  expect(document.querySelector("figcaption")).toBeNull();
+  expect(document.body.textContent).toContain("EX4Q8R");
+});
+it("writes what a barcode holds beneath it, once", async () => {
+  serveZxing();
+  const card = { ...passport, kind: "loyalty-card" as const, name: "Market", identifier: "42" };
+  const props = { close: vi.fn(), focusCard: vi.fn() };
+  const show = (extra: object) =>
+    act(async () => root.render(<ShowMode item={{ ...card, ...extra }} {...props} />));
+  await show({ code: "barcodeEAN:2633005550195" });
+  await drawn("EAN barcode for Market");
+  expect(document.querySelector("figcaption")?.textContent).toBe("2633005550195");
+  await show({ code: "barcodeEAN:2633005550195", identifier: "2633 0055 5019 5" });
+  expect(document.querySelector("figcaption")).toBeNull();
+  await show({ code: "https://a.example/card.png" });
+  expect(code()).toBeNull();
+  expect(document.body.textContent).toContain("a kind of code Wallet can't draw");
+});
+it("offers to try again when the drawing module can't be fetched", async () => {
+  serveZxing();
+  vi.mocked(drawCode).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => root.render(<CodeSymbol code={{ kind: "qr", content: "A" }} name="A" />));
+  await says("Couldn't draw the QR code");
+  await press("Try again");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(container.querySelector("svg")?.getAttribute("aria-label")).toBe("QR code for A");
+  });
+});
+it("names the open card's button after what it shows", async () => {
+  const props = {
+    close: vi.fn(),
+    edit: vi.fn(),
+    remove: vi.fn(),
+    show: vi.fn(),
+    onChecked: vi.fn(),
+    focusCard: vi.fn(),
+  };
+  const ticket = { ...passport, kind: "ticket" as const };
+  const detail = (extra: object) =>
+    act(async () => root.render(<ItemDetail item={{ ...ticket, ...extra }} {...props} />));
+  await detail({});
+  expect(button("Show full screen")).toBeTruthy();
+  await detail({ code: "qrCode:A", identifier: undefined });
+  expect(button("Show code")).toBeTruthy();
+  await detail({ kind: "membership" });
+  expect(button("Show barcode")).toBeTruthy();
 });

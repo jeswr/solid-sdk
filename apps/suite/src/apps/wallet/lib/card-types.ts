@@ -36,8 +36,10 @@ export interface CardType {
   colour?: string;
   /** Hidden on the open card until asked for. */
   secret?: boolean;
-  /** Handed over a counter to be scanned. */
+  /** Handed over a counter to be scanned. Its form offers to add the code printed on it. */
   scannable?: boolean;
+  /** Its number is not what its code holds, so no barcode is made from the number. */
+  ownCode?: boolean;
   /** The date is when it is used, not when it runs out. */
   dated?: boolean;
   /** Fields only worth asking for on this type. */
@@ -141,6 +143,8 @@ export const CARD_TYPES: readonly CardType[] = [
     issuerLabel: "With",
     issuerExample: "Example Air",
     colour: "drive",
+    scannable: true,
+    ownCode: true,
     dated: true,
     holder: true,
     warnDays: 0,
