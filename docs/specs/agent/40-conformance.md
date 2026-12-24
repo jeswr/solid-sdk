@@ -523,6 +523,11 @@ claiming that.
   entry's tuple, where a trace comes from another commit, or where the trace does not
   match the expectation when the validator makes the comparison itself. A status label
   without these is not evidence for a claim.
+  A claim at level 1 or above for a configuration other than the baseline MUST also name a
+  claim for `baseline/0.1` at level 1 or above, for the same commit, by the digest of the signed claim. The
+  baseline claim MUST cover at least the same of the three things in CF-10. A run that changes one layer of the baseline exercises one or a few scenarios,
+  and says nothing about the refusals that the nine required scenarios show. A validator MUST
+  reject a claim that lacks this, or whose baseline claim it rejects.
 
 ## 5. What conformance does not cover
 
@@ -599,3 +604,4 @@ recommendations (CORE-C-6, CORE-K-5).
   the opening section does. No requirement changed.
 - Proposed: the nine required scenarios are run under the mortgage configurations. BL-1 has the
   rule for a configuration made from the baseline for one domain.
+- Proposed: CF-12a has a claim for another configuration rest on a claim for the baseline too.
