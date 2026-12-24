@@ -16,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { useDiscardQuestion } from "@/components/discard-question";
@@ -29,6 +29,7 @@ import { minorUnits } from "../lib/reports";
 import { useMoney } from "../state/money-context";
 import { CategoryIcon, type CategoryLook, categoryLook } from "./category-look";
 import { localToday } from "./format";
+import { useNewCategories } from "./new-categories";
 export function MoneySelect({
   label,
   value,
@@ -88,6 +89,7 @@ export function MoneySelect({
     </div>
   );
 }
+const NEW = "new";
 export function CategorySelect({
   value,
   onChange,
@@ -96,6 +98,7 @@ export function CategorySelect({
   disabled,
   id,
   invalid,
+  canAdd = false,
 }: {
   id?: string | undefined;
   invalid?: boolean | undefined;
@@ -105,15 +108,38 @@ export function CategorySelect({
   /** What having no category is called. */
   none?: string;
   disabled?: boolean | undefined;
+  /** Offers to make one that is missing, without leaving what is being filled in. */
+  canAdd?: boolean;
 }) {
   const { categories } = useMoney();
+  const own = useId();
+  const [adding, setAdding] = useState(false);
+  const control = id ?? own;
+  // A new one is saved first, and the form may have changed by then.
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  // The list has just closed or the field has just gone, and focus went with it.
+  const back = () => requestAnimationFrame(() => document.getElementById(control)?.focus());
+  if (adding)
+    return (
+      <NewCategory
+        label={label}
+        onDone={(made) => {
+          setAdding(false);
+          if (made) latest.current(made);
+          back();
+        }}
+      />
+    );
   return (
     <MoneySelect
-      id={id}
+      id={control}
       invalid={invalid}
       label={label}
       value={resolveCategory(value, categories) ?? "none"}
-      onChange={(value) => onChange(value === "none" ? undefined : value)}
+      onChange={(value) =>
+        value === NEW ? setAdding(true) : onChange(value === "none" ? undefined : value)
+      }
       disabled={disabled}
       options={[
         { value: "none", label: none },
@@ -122,8 +148,81 @@ export function CategorySelect({
           label: c.label,
           look: categoryLook(c.id, categories),
         })),
+        ...(canAdd ? [{ value: NEW, label: "New category…" }] : []),
       ]}
     />
+  );
+}
+/** The name of a category that is missing, in the place of the list it was missing from. */
+function NewCategory({
+  label,
+  onDone,
+}: {
+  label: string;
+  /** With the new category's id, or that of one that has this name already; or without any. */
+  onDone: (id?: string) => void;
+}) {
+  const { categories } = useMoney();
+  const { create } = useNewCategories();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const id = useId();
+  useEffect(() => {
+    // After the list it was chosen from has let go of the focus.
+    const frame = requestAnimationFrame(() => input.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const add = async () => {
+    const wanted = name.trim();
+    if (!wanted || busy) return;
+    const same = categories.find((row) => row.label.trim().toLowerCase() === wanted.toLowerCase());
+    if (same) return onDone(same.id);
+    setBusy(true);
+    const made = await create(wanted);
+    // Not saved is said already; the name stays, to try again.
+    if (made) onDone(made);
+    else setBusy(false);
+  };
+  return (
+    <div className="mon-field mon-new-category">
+      <label htmlFor={id}>
+        <span className="sr-only">{label}: </span>New category
+      </label>
+      <div>
+        <Input
+          ref={input}
+          id={id}
+          value={name}
+          readOnly={busy}
+          placeholder="Such as Pets"
+          autoComplete="off"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              // Not the form around it, which isn't finished.
+              event.preventDefault();
+              void add();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              onDone();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || !name.trim()}
+          onClick={() => void add()}
+        >
+          Add
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
 export function Modal({
@@ -168,8 +267,12 @@ export function Modal({
           first.focus();
         }}
         onEscapeKeyDown={(event) => {
-          // Escape closes an open list of suggestions first, then the sheet.
-          if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]'))
+          // Escape closes an open list of suggestions or a new category first, then the sheet.
+          if (
+            document.activeElement?.matches(
+              '[role="combobox"][aria-expanded="true"], .mon-new-category input',
+            )
+          )
             event.preventDefault();
         }}
         onCloseAutoFocus={(event) => {

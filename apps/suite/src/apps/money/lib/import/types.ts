@@ -34,6 +34,8 @@ export interface CsvOptions {
   readonly hasHeader?: boolean;
   readonly decimalSeparator?: "." | ",";
   readonly currency?: string;
+  /** Money in and out are the other way round, as on many card statements. */
+  readonly flip?: boolean;
   /** Takes only the rows with this value in this column, from a file of several accounts. */
   readonly only?: { readonly column: number; readonly value: string };
 }

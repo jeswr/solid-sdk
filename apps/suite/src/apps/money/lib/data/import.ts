@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 
-import { monthKey, putTransaction } from "@jeswr/solid-money";
+import { monthKey, putTransaction, type Transaction } from "@jeswr/solid-money";
 import {
   type CategoryRule,
   type CsvOptions,
@@ -60,6 +60,10 @@ export function suggestMapping(text: string) {
     accountColumn,
     /** Where a file downloaded from Money names the other account of a transfer. */
     transferColumn,
+    /** Every column that is needed has a name that says so, or there are only the three. */
+    named: hasHeader
+      ? date >= 0 && description >= 0 && (amount >= 0 || debit >= 0 || credit >= 0)
+      : headers.length === 3,
     /** The accounts a file of several names, such as one downloaded from Money. */
     fileAccounts:
       accountColumn < 0
@@ -98,6 +102,43 @@ export interface PreviewRow {
   /** The category is a guess from its name, not the person's own rule or choice. */
   suggested?: boolean | undefined;
 }
+/**
+ * What the bank called each imported payment. A payee that a person has renamed since would
+ * otherwise come in again with the next statement that overlaps this one.
+ */
+async function originalDescriptions(client: MoneyClient, stored: readonly Transaction[]) {
+  const root = storeOf(client).resolve("statements/");
+  const originals = new Map<string, string>();
+  const sources = new Map<string, Transaction[]>();
+  for (const row of stored)
+    if (row.derivedFrom?.startsWith(root))
+      sources.set(row.derivedFrom, [...(sources.get(row.derivedFrom) ?? []), row]);
+  await Promise.all(
+    [...sources].map(async ([source, rows]) => {
+      const found = /statement-[a-f0-9]+\.(csv|ofx)$/.exec(source);
+      try {
+        const response = found && (await client.fetch(source, { redirect: "error" }));
+        if (!response?.ok) return;
+        const text = await response.text();
+        let lines: ImportedTransaction[];
+        if (found?.[1] === "ofx") lines = importOfx(text);
+        else {
+          const { previous } = await readImportPlan(client, found?.[0].slice(0, -4) as string);
+          if (!previous) return;
+          lines = importCsv(text, previous.options);
+        }
+        // An imported transaction's address ends with its place in the statement.
+        for (const { id } of rows) {
+          const line = lines[Number(id.slice(id.lastIndexOf("-") + 1))];
+          if (line) originals.set(id, line.description);
+        }
+      } catch {
+        // Without the statement, payments are still known by what they are called now.
+      }
+    }),
+  );
+  return originals;
+}
 export async function previewImport(
   client: MoneyClient,
   account: string,
@@ -112,19 +153,21 @@ export async function previewImport(
     throw new Error("Statement currency mismatch");
   for (const row of incoming) parseMoney(currency, row.amount);
   const months = new Set(incoming.map((row) => row.date.slice(0, 7)));
-  const existing = (await allTransactions(client))
-    .filter(
-      (row) =>
-        row.account === account &&
-        row.currency === currency &&
-        months.has(row.postingTime.slice(0, 7)),
-    )
+  const stored = (await allTransactions(client)).filter(
+    (row) =>
+      row.account === account &&
+      row.currency === currency &&
+      months.has(row.postingTime.slice(0, 7)),
+  );
+  const originals = await originalDescriptions(client, stored);
+  const existing = stored
     // A note is kept under the statement's text, so the first line alone is the same payment.
     .map((row) => ({
       date: row.postingTime.slice(0, 10),
       amount: row.amount,
       description: row.description,
       title: titleOf(row),
+      original: originals.get(row.id),
     }));
   const duplicates = new Set(detectDuplicates(incoming, existing).duplicates);
   return categoriseTransactions(incoming, rules).map((row, index) => ({

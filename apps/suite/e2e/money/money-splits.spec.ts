@@ -154,6 +154,5 @@ test("filing many keeps the parts, merging a category moves one, and a download 
     buffer: Buffer.from(text),
   });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByRole("button", { name: "Preview transactions", exact: true }).click();
   await expect(page.getByText(/^0 of 1 transactions? selected/)).toBeVisible();
 });

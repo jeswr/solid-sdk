@@ -784,3 +784,15 @@ describe("literal categorisation rules", () => {
     ).toBe("Refunds");
   });
 });
+
+it("turns money in and out round when the file has them the wrong way", () => {
+  const text =
+    "Date,Payee,Amount\n2026-10-24,Shop,12.50\n2026-10-25,Refund,-3\n2026-10-26,Note,0\n";
+  const read = (flip?: true) =>
+    importCsv(text, {
+      columns: { date: "Date", description: "Payee", amount: "Amount" },
+      ...(flip && { flip }),
+    }).map(({ amount }) => amount);
+  expect(read()).toEqual(["12.5", "-3", "0"]);
+  expect(read(true)).toEqual(["-12.5", "3", "0"]);
+});

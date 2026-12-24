@@ -180,6 +180,8 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
       if (amount.startsWith("-")) throw new Error("Debit/credit values must be unsigned");
       if (debit && amount !== "0") amount = `-${amount}`;
     }
+    if (options.flip && amount !== "0")
+      amount = amount.startsWith("-") ? amount.slice(1) : `-${amount}`;
     const description = cellText(row[descriptionIndex] as string);
     if (!description) throw new Error("Missing transaction description");
     const currency = currencyIndex === undefined ? options.currency : cell(currencyIndex);

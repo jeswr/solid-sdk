@@ -314,6 +314,11 @@ it("imports the 100-row fixture through mapping and preview, updating balances a
     expect(f.app.host.textContent).toContain("CSV ready");
   });
   await click(button("Continue"));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(f.app.host.querySelector("h2")?.textContent).toBe("Preview");
+  });
+  await click(button("Change columns"));
   expect(f.app.host.querySelector("h2")?.textContent).toBe("Map columns");
   await click(button("Preview transactions"));
   await vi.waitFor(async () => {
@@ -328,6 +333,7 @@ it("imports the 100-row fixture through mapping and preview, updating balances a
   });
   expect(money.transactions.filter((row) => row.derivedFrom)).toHaveLength(100);
   expect(money.accounts[0]?.currentBalance).toBe("-2520");
+  navigation.query = "";
   await screen(f, h(LedgerScreen, { accountId: f.id }));
   await select("Period", "Last 90 days");
   for (const name of ["Merchant 100", "Merchant 099", "Merchant 098"]) {
@@ -384,7 +390,7 @@ it("asks at the date format what the dates mean, marks guesses, and undoes the i
   expect(row(0).textContent).toContain("Suggested");
   expect(row(1).textContent).toContain("Uncategorised");
   expect(row(1).textContent).not.toContain("Suggested");
-  await select("Category for import row 1", "Groceries");
+  await select("Category for Fun fair, row 1", "Groceries");
   expect(row(0).textContent).not.toContain("Suggested");
   await click(button("Import 2 transactions"));
   await shows("2 transactions added to Daily spending.");
@@ -525,7 +531,6 @@ it("offers resume after reopening an import whose rows saved but completion mark
     expect(f.app.host.textContent).toContain("CSV ready");
   });
   await click(button("Continue"));
-  await click(button("Preview transactions"));
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(f.app.host.textContent).toContain("1 of 1 transactions selected");
@@ -642,6 +647,11 @@ async function select(label: string, value: string) {
     ),
   );
 }
+const waitForEnabled = (label: string) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    expect(button(label).disabled).toBe(false);
+  });
 async function pickFile(host: HTMLElement, file: File) {
   const input = must(host.querySelector<HTMLInputElement>('[aria-label="Statement file"]'));
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
@@ -787,7 +797,6 @@ it.each([
   await pickFile(f.app.host, new File([Buffer.from(text, "latin1")], "reviewed.csv"));
   await waitForText(f.app.host, "reviewed.csv · CSV ready");
   await click(button("Continue", f.app.host));
-  await click(button("Preview transactions", f.app.host));
   await waitForText(f.app.host, "1 of 1 transactions selected");
   await act(async () => {
     if (outcome === "success")
@@ -796,7 +805,7 @@ it.each([
   });
   expect(f.app.host.textContent).not.toContain("Unreviewed purchase");
   expect(f.app.host.textContent).not.toContain("Old read failed");
-  await click(button("Import 1 transactions", f.app.host));
+  await click(button("Import 1 transaction", f.app.host));
   await waitForText(f.app.host, "1 transaction added to Daily spending");
   expect(money.transactions.filter((r) => r.derivedFrom).map((r) => r.description)).toEqual([
     "Reviewed café",
@@ -823,6 +832,8 @@ it.each([
   );
   await waitForText(f.app.host, "CSV ready");
   await click(button("Continue", f.app.host));
+  await waitForText(f.app.host, "1 of 1 transactions selected");
+  await click(button("Change columns", f.app.host));
   const entered = deferred<void>();
   const release = deferred<void>();
   let once = true;
@@ -841,9 +852,11 @@ it.each([
   else {
     await click(button("Back", f.app.host));
     await select("Import into account", "Savings · GBP");
+    await waitForEnabled("Continue");
+    // The columns were looked at before, but this account's are read afresh.
     await click(button("Continue", f.app.host));
   }
-  await click(button("Preview transactions", f.app.host));
+  if (change === "mapping") await click(button("Preview transactions", f.app.host));
   await waitForText(f.app.host, "1 of 1 transactions selected");
   await act(async () => {
     release.resolve();
@@ -851,7 +864,7 @@ it.each([
   expect(f.app.host.querySelector(".mon-preview-list")?.textContent).toContain(
     change === "mapping" ? "-£2.00" : "-£1.00",
   );
-  await click(button("Import 1 transactions", f.app.host));
+  await click(button("Import 1 transaction", f.app.host));
   await waitForText(
     f.app.host,
     `1 transaction added to ${change === "account" ? "Savings" : "Daily spending"}`,
@@ -945,12 +958,9 @@ it.each([
   if (kind === "account") expect(created).toHaveBeenCalledOnce();
 });
 
-it.each([
-  "-100",
-  "invalid",
-])("previews a pending plan despite the newly mapped amount being %s", async (alternative) => {
+it("shows a pending import as it was reviewed, and doesn't offer other columns for it", async () => {
   const f = await setup();
-  const text = `Date,Payee,Amount,Alternative\n${money.today},First,-1,${alternative}\n${money.today},Second,-2,-200`;
+  const text = `Date,Payee,Amount,Alternative\n${money.today},First,-1,-100\n${money.today},Second,-2,-200`;
   const options = suggestMapping(text).options;
   const rows = (await previewImport(f.session, f.id, "GBP", text, "csv", options)).map(
     (row, index) => ({
@@ -988,8 +998,6 @@ it.each([
   await pickFile(f.app.host, new File([text], "recovery.csv"));
   await waitForText(f.app.host, "CSV ready");
   await click(button("Continue", f.app.host));
-  await select("Amount column", "Alternative");
-  await click(button("Preview transactions", f.app.host));
   await waitForText(f.app.host, "1 of 2 transactions selected");
   const preview = must(f.app.host.querySelector(".mon-preview-list"));
   expect(preview.textContent).toContain("-£1.00");
@@ -998,6 +1006,8 @@ it.each([
   const checks = Array.from(preview.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
   expect(checks.map((input) => input.checked)).toEqual([false, true]);
   expect(checks.every((input) => input.disabled)).toBe(true);
+  expect(f.app.host.textContent).not.toContain("Change columns");
+  expect(f.app.host.textContent).not.toContain("the wrong way round");
   expect(
     Array.from(preview.querySelectorAll('[role="combobox"]')).map((select) => select.textContent),
   ).toEqual(["Groceries", "Groceries"]);
@@ -1074,6 +1084,7 @@ it.each([
   "lost response",
   "lost connection",
 ] as const)("deletes a selection at once, and offers Undo for what went after %s", async (phase) => {
+  navigation.query = "";
   const f = await setup();
   const { toast } = await import("@jeswr/suite-ui");
   const [told, spare, failed] = (["success", "message", "error"] as const).map((kind) => {
@@ -2439,11 +2450,16 @@ it("downloads what the filters show or the rows selected, and imports it back as
   await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
   await vi.waitFor(() => expect(f.app.host.textContent).toContain("CSV ready"));
   await click(button("Continue"));
+  await vi.waitFor(() =>
+    expect(f.app.host.textContent).toContain(", only the rows of Savings. Change columns"),
+  );
+  const transfers =
+    "1 row is one side of transfers between your accounts. They come in as ordinary payments";
+  expect(f.app.host.textContent).toContain(transfers);
+  await click(button("Change columns"));
   expect(picker("Rows to import").textContent).toBe("Only Savings");
   expect(f.app.host.textContent).toContain("This file covers 2 accounts");
-  expect(f.app.host.textContent).toContain(
-    "1 row is one side of transfers between your accounts. They come in as ordinary payments",
-  );
+  expect(f.app.host.textContent).toContain(transfers);
   await click(button("Preview transactions"));
   await vi.waitFor(() =>
     expect(f.app.host.textContent).toContain(
