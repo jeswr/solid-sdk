@@ -554,6 +554,9 @@ test.describe("two people", () => {
     await expect(personIn(share)).toHaveCount(0);
     await settled(page);
     await theirs.reload();
+    await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(theirs.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(theirs.getByText("What we agreed")).toHaveCount(0);
     await expect(picture).toHaveCount(0);
     await theirs.close();
     await page.close();

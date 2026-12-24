@@ -43,6 +43,32 @@ test("Notes keeps a note", async ({ page }) => {
   await expect(main(page).getByText("Seed order").first()).toBeVisible();
 });
 
+test("Notes keeps one change after another to a note just written, and moves it", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Compost");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Turn it");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await settled(page);
+  const card = page.getByRole("article", { name: "Compost", exact: true });
+  await card.getByRole("button", { name: "Compost" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit note", exact: true });
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  // This server answers a write without a version, and then refused every later change.
+  for (const words of [" on Monday", " and Friday"]) {
+    await body.press("ControlOrMeta+End");
+    await body.pressSequentially(words);
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+  }
+  await dialog.getByRole("button", { name: "Archive note", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await reload(page, "/notes/archive");
+  await expect(card).toContainText("Turn it on Monday and Friday");
+});
+
 test("Notes keeps what was imported from Google Keep", async ({ page }) => {
   await page.goto("/notes");
   await button(page, "More").click();
