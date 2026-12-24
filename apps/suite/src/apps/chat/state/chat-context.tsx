@@ -52,6 +52,7 @@ import {
   formerChatOutboxNamespace,
   type Outgoing,
 } from "./outbox";
+import { unreachable, useRemembered } from "./remembered";
 import { RemoteRooms, roomGrantsFor } from "./remote-rooms";
 
 export type { Outgoing } from "./outbox";
@@ -309,7 +310,13 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
         ? undefined
         : setInterval(
             () => {
-              if (!session.subscribe || document.visibilityState === "visible") invalidate();
+              if (
+                !session.subscribe ||
+                document.visibilityState === "visible" ||
+                // Out of sight is when somebody who asked for alerts needs them.
+                client.preferences.snapshot()?.settings.alerts
+              )
+                invalidate();
             },
             session.subscribe ? LIST_POLL_MS : 30_000,
           );
@@ -318,7 +325,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       clearTimeout(timer);
       clearInterval(poll);
     };
-  }, [session, invalidate, rereadBlocked]);
+  }, [client, session, invalidate, rereadBlocked]);
   useEffect(() => {
     const disconnect = queue.connect();
     const online = () => {
@@ -444,7 +451,7 @@ export function useAsync<T>(
 export function useRooms() {
   const { client, trackRooms, remote, grantRevision } = useChat();
   const load = useCallback(() => client.joinedRooms(), [client]);
-  const result = useAsync(load);
+  const result = useRemembered(client, "rooms", useAsync(load), true);
   useEffect(() => {
     if (result.data) trackRooms(result.data);
   }, [result.data, trackRooms]);
@@ -532,14 +539,17 @@ export function useSolidOsChats() {
 }
 export function useRoom(url: string) {
   const { client } = useChat();
-  return useAsync(useCallback(() => client.room(url), [client, url]));
+  const room = useAsync(useCallback(() => client.room(url), [client, url]));
+  // The conversation list has usually read it already; a pod that says no is believed.
+  const known = room.status === "loading" || unreachable(room) ? client.knownRoom(url) : undefined;
+  return { ...room, data: room.data ?? known };
 }
 export function useMessages(url: string, since?: string) {
   const { client, acknowledge } = useChat();
   const resource = useMemo(() => ({ client, url }), [client, url]);
   const [paging, setPaging] = useState({ url, pages: 1 });
   const pages = paging.url === url ? paging.pages : 1;
-  const result = useAsync(
+  const read = useAsync(
     useCallback(
       async (signal: AbortSignal) => {
         let before = new Date();
@@ -594,6 +604,7 @@ export function useMessages(url: string, since?: string) {
     true,
     resource,
   );
+  const result = useRemembered(client, `messages ${url}`, read);
   useEffect(() => {
     if (result.data)
       acknowledge(new Set(result.data.messages.map((message) => message.id)), result.data.messages);
@@ -611,15 +622,20 @@ export function useDraft(url: string) {
   return [draft, (text: string) => local.setDraft(url, text)] as const;
 }
 export function useSend(url: string) {
-  const chat = useChat();
-  return {
-    status: "ready" as const,
-    data: chat.outbox.filter((item) => item.room === url),
-    error: undefined,
-    retry: chat.retrySend,
-    discard: chat.discard,
-    send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
-  };
+  const { outbox, send, retrySend, discard } = useChat();
+  // One list until the queue changes: the timeline works out its rows again for a new one.
+  const data = useMemo(() => outbox.filter((item) => item.room === url), [outbox, url]);
+  return useMemo(
+    () => ({
+      status: "ready" as const,
+      data,
+      error: undefined,
+      retry: retrySend,
+      discard,
+      send: (text: string, inReplyTo?: string) => send(url, text, inReplyTo),
+    }),
+    [data, url, send, retrySend, discard],
+  );
 }
 /**
  * Unread counts and latest messages for the conversation list. One read of each room's last seven
@@ -636,7 +652,7 @@ export function useRoomSummaries(
       "error" in room || room.remote ? [] : [[room.url, room.created ?? null]],
     ),
   );
-  const result = useAsync(
+  const answer = useAsync(
     useCallback(
       (signal: AbortSignal) =>
         client.roomSummaries(
@@ -651,6 +667,7 @@ export function useRoomSummaries(
     true,
     client,
   );
+  const result = useRemembered(client, "summaries", answer, true);
   const read = useSyncExternalStore(remote.subscribe, remote.snapshot, remote.snapshot);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the store's own changes are the trigger
   const elsewhere = useMemo(() => remote.summaries(), [remote, read]);

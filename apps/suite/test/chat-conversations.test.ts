@@ -332,11 +332,12 @@ it("heads a direct message with the person and a room with its members, each wit
     await key(document.querySelector('[role="menu"]') as Element, "Escape");
     return items;
   };
-  expect(await options()).toEqual(["Copy link", "Remove from my list"]);
+  const always = ["Search in this conversation", "Pin to the top", "Mute", "Archive"];
+  expect(await options()).toEqual([...always, "Copy link", "Remove from my list"]);
   const room = await client.createRoom({ name: "Garden", members: [BOB] });
   await view.render(h(ChatApp, { children: h(RoomView, { url: room.url }) }));
   await vi.waitFor(() =>
     expect(header().querySelector(".chat-members")?.getAttribute("aria-label")).toBe("2 members"),
   );
-  expect(await options()).toEqual(["Copy invite link", "Leave room"]);
+  expect(await options()).toEqual([...always, "Copy invite link", "Leave room"]);
 });

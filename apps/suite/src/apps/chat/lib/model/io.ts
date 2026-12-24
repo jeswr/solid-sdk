@@ -276,15 +276,45 @@ const DATA_EXTENSION = /\.(?:ttl|acl|acr|meta|jsonld|nt|nq|n3|rdf|owl|trig)$/i;
 /** Media types a pod could parse as data or a browser could run as a page or script. */
 const ACTIVE_TYPE =
   /^(?:text\/(?:html|xml|(?:x-)?javascript|javascript1\.[0-5]|jscript|livescript|(?:x-)?ecmascript|(?:x-)?turtle|n3|rdf\+n3)|application\/(?:xhtml\+xml|xml|(?:x-)?javascript|(?:x-)?ecmascript|ld\+json|n-triples|n-quads|(?:x-)?trig|rdf\+xml|x-turtle|n3)|image\/svg\+xml)$|\+xml$/i;
-/** A file name that is safe as one path segment and never mistaken for chat data or an ACL. */
+/** Path separators, and what breaks a line, hides, or reorders the letters after it. */
+const UNSAFE_IN_NAME =
+  /[/\\\p{Cc}\p{Cs}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/gu;
+const MAX_NAME_LENGTH = 100;
+/** File systems count a name in bytes, 255 at most; this leaves room for the random prefix. */
+const MAX_NAME_BYTES = 200;
+/**
+ * A file's own name as one path segment that is never mistaken for chat data or an ACL. Letters
+ * of any language stay, percent-encoded, so `attachmentLabel` shows the name the file had. A very
+ * long name loses the end of its stem and keeps its ending.
+ */
 export function attachmentName(name: string): string {
-  const clean = name
-    .normalize("NFKC")
-    .replace(/[^A-Za-z0-9._-]+/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "")
-    .slice(0, 100);
-  const safe = clean || "file";
-  return DATA_EXTENSION.test(safe) ? `${safe}.txt` : safe;
+  const clean =
+    name
+      .normalize("NFC")
+      .replace(UNSAFE_IN_NAME, "-")
+      .replace(/^[-.\s]+|[-.\s]+$/g, "") || "file";
+  const ending = /\.[\p{L}\p{N}]{1,10}$/u.exec(clean)?.[0] ?? "";
+  const stem = [...clean.slice(0, clean.length - ending.length)];
+  const long = () =>
+    stem.length + ending.length > MAX_NAME_LENGTH ||
+    new TextEncoder().encode(stem.join("") + ending).length > MAX_NAME_BYTES;
+  while (long()) stem.pop();
+  const short = stem.join("") + ending;
+  // Also in the wide letters some keyboards write, which a pod may fold to plain ones.
+  const safe = DATA_EXTENSION.test(short.normalize("NFKC")) ? `${short}.txt` : short;
+  return encodeURIComponent(safe).replace(
+    /[!'()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+/** Whether a path segment is a name Chat gives an upload, with or without its random prefix. */
+function isAttachmentName(segment: string): boolean {
+  const name = segment.replace(/^[0-9a-f]{8}-(?=.)/, "");
+  try {
+    return attachmentName(decodeURIComponent(name)) === name;
+  } catch {
+    return false;
+  }
 }
 /**
  * Upload a file into the room: the sender's own member container in a v2 room (where they have
@@ -350,8 +380,8 @@ export async function deleteAttachment(
     target.search ||
     target.hash ||
     !url.startsWith(container) ||
-    // Names Chat gives uploads only: one segment, no escapes, never chat data or an ACL.
-    attachmentName(name) !== name
+    // Names Chat gives uploads only: one segment, never chat data or an ACL.
+    !isAttachmentName(name)
   )
     throw new ChatModelError("invalid-input");
   const response = await scoped(fetch, base)(assertWithinPodScope(container, url), {
