@@ -403,6 +403,7 @@ test("upload owned WAV, play, pause, keep playback between routes and manage que
   ]);
   await expect(upload.getByRole("status")).toContainText("Added 1 song");
   await upload.getByRole("button", { name: "Close", exact: true }).click();
+  if (!phone && width < 1024) await page.keyboard.press("Escape");
   const player = page.getByRole("region", { name: "Music player", exact: true });
   await expect(player).toHaveCount(0);
   const row = page.locator(".mus-row", { hasText: "My chime" });

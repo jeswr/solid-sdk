@@ -232,11 +232,8 @@ test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in whe
   }
 });
 
-// Runs up to Bob's first view of the deep link (16 Dec 2026, local CSS): Alice's view and the
-// share pass, and Bob's own DPoP client reads the file, but the suite's Drive shows Bob "Can't
-// open this folder" with "Sign in again to continue". Enable once the suite reads a folder
-// shared from another pod with the second account's session.
-test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({
+// The folder is on Alice's pod, so the suite asks Bob before it opens it with his account.
+test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -297,6 +294,13 @@ test.fixme("scenario 5: switching to Bob preserves Alice's shared-folder deep li
       const row = page.locator("tr[data-url]").filter({
         has: page.getByText(fileName, { exact: true }),
       });
+      const consent = page.getByRole("button", { name: "Open with your account", exact: true });
+      await expect(row.or(consent)).toBeVisible({ timeout: 30_000 });
+      if (await consent.isVisible()) {
+        expect(name).toBe("bob");
+        await accessible(page);
+        await consent.click();
+      }
       await expect(row).toBeVisible({ timeout: 30_000 });
       await expect(row).toHaveAttribute("data-url", fileUrl);
       await accessible(page);

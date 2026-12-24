@@ -83,6 +83,17 @@ const TASKS_CSS_INPUTS = [
   "scripts/test-tasks-css.mjs",
 ];
 
+/** What the comparison pictures of e2e/visual show: the shared components and their pages. */
+const VISUAL_INPUTS = [
+  "packages/suite-ui/src",
+  "apps/suite/src/app/dev",
+  "apps/suite/src/shell/settings",
+  "apps/suite/src/shell/shell.css",
+  "apps/suite/src/shell/suite-shell.tsx",
+  "apps/suite/e2e/visual",
+  "apps/suite/playwright.visual.config.ts",
+];
+
 // The browser and live jobs use the same affected graph as the shards, plus a few
 // inputs outside that graph (including the two CSS harnesses' pinned servers).
 export function deliveryJobs({ full, suite, relay, changed, browser }) {
@@ -110,6 +121,7 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
   const config = "playwright.config.ts";
   const css = "playwright.css.config.ts";
   const live = "playwright.live.config.ts";
+  const visual = { name: "suite-visual", config: "playwright.visual.config.ts" };
   const liveJourneys = { name: "suite-live", config: live };
   if (full) {
     // A fresh server per project keeps CSS account state local to one viewport and theme.
@@ -131,7 +143,7 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
       { name: "suite-live-css8", config: live, css: "8" },
       { name: "suite-live-css8-acp", config: live, css: "8", access: "acp" },
     );
-    rows.push({ name: "suite-visual", config: "playwright.visual.config.ts" });
+    rows.push(visual);
     // The default matrix exercises Home with requests unavailable. These two builds
     // cover the opposite branch, with and without expiry, in all six projects.
     for (const grantExpiry of [false, true]) {
@@ -145,6 +157,9 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
   } else {
     rows.push(
       ...browserRows(config, browser),
+      // Pictures to look at and accept with the change that alters them
+      // (.github/workflows/visual-baselines.yml), not in a red nightly run days later.
+      ...(changed(VISUAL_INPUTS) ? [visual] : []),
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
       liveJourneys,

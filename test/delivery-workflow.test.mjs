@@ -116,6 +116,16 @@ describe("delivery plan", () => {
     expect(step.run).toContain('args+=("--shard=$SHARD")');
   });
 
+  it("compares pictures on a pull request that changes what they show", () => {
+    const visual = { name: "suite-visual", config: "playwright.visual.config.ts" };
+    expect(plan({ suite: true }, "packages/suite-ui/src")).toContainEqual(visual);
+    expect(plan({ suite: true })).not.toContainEqual(visual);
+    expect(plan({ full: true })).toContainEqual(visual);
+    // They are rendered again in the image that compares them.
+    const render = load(read(".github/workflows/visual-baselines.yml")).jobs.render;
+    expect(gate.jobs.delivery.container).toContain(`'${render.container}'`);
+  });
+
   it("runs every live journey nightly on each kind of server", () => {
     const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
     expect(

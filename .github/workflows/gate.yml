@@ -191,6 +191,15 @@ jobs:
           if [ "$count" = "0" ]; then echo "storage-conformance not affected"; exit 0; fi
           pnpm exec turbo run build --filter=@jeswr/storage-conformance --concurrency=4
           pnpm --filter @jeswr/storage-conformance run test:live
+      # AUTHORED-BY Claude Opus 5.6
+      # sst-5zz0: the Issues app's notification tests on the same disposable server.
+      - name: Issues live suite (disposable local CSS)
+        if: matrix.root && matrix.only != 'build'
+        run: |
+          count=$(pnpm exec turbo ls $AFFECTED --filter=@jeswr/app-issues --output=json 2>/dev/null | jq '.packages.count')
+          if [ "$count" = "0" ]; then echo "Issues not affected"; exit 0; fi
+          pnpm exec turbo run build --filter='@jeswr/app-issues^...' --concurrency=4
+          pnpm --filter @jeswr/app-issues run test:css
       # A Suite shard's blob report (test results and coverage) for suite-coverage.
       - name: Upload the Suite shard's blob report
         if: matrix.suiteShard
