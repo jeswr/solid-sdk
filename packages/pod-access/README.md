@@ -659,11 +659,12 @@ if (inbox) {
 ```
 
 `findOld({ isRead, now?, signal? })` and `clear(urls, { signal? })` delete old news. `findOld` reads only the
-children `isRead` accepts and returns the assignments, mentions and `Announce`/`Create`/`Update`
-notices whose date is over `OLD_NOTIFICATION_DAYS` (90) ago. Access requests, invitations (any
-`Offer`), shares, answers, unknown types and undated items are never returned. `clear` reads each
-one again, keeps it if it now names a policy, a request or an `Offer`, and deletes the version it
-read (`If-Match`); it returns `{ cleared, kept }`. Give `isRead` the owner's own record, never a
+children `isRead` accepts and returns the assignments and mentions, worded as this suite sends them,
+whose date is over `OLD_NOTIFICATION_DAYS` (90) ago. Everything else is never returned: access
+requests, invitations, shares and answers in any app's words, anything with a message (`content`),
+and unknown or undated items. A new kind of notice stays until `isNews` recognises it. `clear` reads
+each one again, keeps it if it now names a policy, a request, an `Offer` or a second activity, and
+deletes the version it read (`If-Match`); it returns `{ cleared, kept }`. Give `isRead` the owner's own record, never a
 sidecar: a sender can create those. Deleting can't be undone, so ask first.
 
 `shareDetails(item)` gives the `role` (and the quoted `name`) of a share notice in either form the
