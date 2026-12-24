@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { DataFactory } from "n3";
+import { DataFactory, Store } from "n3";
 import { describe, expect, test } from "vitest";
 import {
   AddressBookIndexError,
@@ -8,6 +8,7 @@ import {
   ContactsWriteError,
   PartialWriteError,
 } from "../src/apps/contacts/lib/model";
+import { INDEX_LIMITS, MAX_RDF_BYTES } from "../src/apps/contacts/lib/model/transport";
 import {
   ALICE,
   BOOK,
@@ -439,6 +440,49 @@ test("migrates a minimal flat contact and a canonical creation time without disc
   expect((await model.loadContact(id)).data).toMatchObject({
     name: "Minimal",
     created: new Date("2026-01-01T00:00:00Z"),
+  });
+});
+
+describe("a large address book", () => {
+  const many = 3_000;
+  const people = (count: number, filler = "") =>
+    `${VCARD_PREFIX}\n${Array.from(
+      { length: count },
+      (_, i) =>
+        `<${ROOT}contacts/people/00000000-0000-4000-8000-${String(i).padStart(12, "0")}.ttl#this> vcard:fn "Contact ${i}${filler}"; vcard:inAddressBook <${BOOK}#this>.`,
+    ).join("\n")}`;
+  test("adds, renames and labels a contact past the size of one contact's document", async () => {
+    const { pod, model, book } = await setup();
+    pod.seed(PEOPLE, people(many));
+    expect(pod.files.get(PEOPLE)?.body.length).toBeGreaterThan(MAX_RDF_BYTES);
+    const id = await model.createContact(book, { name: "One more" });
+    await model.updateContact(book, await model.loadContact(id), { name: "Renamed" });
+    const index = await model.loadPeople(book);
+    expect(index.data).toHaveLength(many + 1);
+    expect(index.data.at(-1)?.name).toBe("Renamed");
+    const group = await model.loadGroup(FRIENDS);
+    await model.setGroupMembers(
+      group,
+      Array.from({ length: 10_001 }, (_, i) => `${ROOT}contacts/people/${i}.ttl#this`),
+    );
+    expect((await model.loadGroup(FRIENDS)).data.members).toHaveLength(10_001);
+  });
+  test("plans nothing when the index would pass its own limit", async () => {
+    const { pod, model, book } = await setup();
+    // Just within the limit, so that one more entry is over it.
+    pod.seed(PEOPLE, people(100, "x".repeat(INDEX_LIMITS.bytes / 100 - 400)));
+    await model.loadPeople(book);
+    const url = `${ROOT}contacts/people/new.ttl`;
+    await expect(model.planContact(book, { name: "y".repeat(20_000) }, url)).rejects.toThrow(
+      RangeError,
+    );
+    await expect(
+      model.checkFits(book, { url, dataset: new Store() }, "y".repeat(20_000)),
+    ).rejects.toThrow(RangeError);
+    await expect(
+      model.checkFits(book, { url, dataset: new Store() }, "Fits"),
+    ).resolves.toBeUndefined();
+    expect(pod.writes).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 import { createAccountIdSet } from "@/lib/account-id-set";
+import type { ChatClient, KnownRoom } from "../lib/client";
 import { INBOX_SCAN_LIMIT } from "../lib/client/invitations";
 
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -27,7 +28,29 @@ export function dismissRoomInvitations(webId: string, room: string): void {
   const rooms = [...new Set([...store.load(), room])];
   window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
 }
-type Kind = "outbox" | "draft" | "access";
+/**
+ * Replace the room URL `dismissRoomInvitations` saved with the inbox items behind it, straight
+ * after leaving. Left as a URL it would also hide the first invitation sent after leaving, which
+ * nothing could then tell from the old one. An inbox read only in part keeps it.
+ */
+export async function settleRoomDismissal(client: ChatClient, room: string): Promise<void> {
+  const scan = await client.invitations();
+  const items = scan.notifications?.[room] ?? [];
+  // Not all of the inbox was read, or a scan that names no items still lists the room.
+  if (
+    !items.length &&
+    (scan.truncated || scan.listingCut || scan.invitations.some((found) => found.room === room))
+  )
+    return;
+  const { webId } = client;
+  const store = invitationDismissals(webId);
+  store.save(new Set(items));
+  store.remove?.(new Set([room]));
+  // Also when storage is denied: open panels keep the old invitations hidden for this visit.
+  const rooms = [...new Set([...store.load(), ...items])].filter((key) => key !== room);
+  window.dispatchEvent(new CustomEvent(DISMISSALS_CHANGED, { detail: { webId, rooms } }));
+}
+type Kind = "outbox" | "draft" | "access" | "room" | "blocked" | "blocked-here" | "blocked-name";
 const keyFor = (kind: Kind, webId: string, room: string) =>
   `${PREFIX}${kind}:${JSON.stringify([webId, room])}`;
 
@@ -35,6 +58,8 @@ const keyFor = (kind: Kind, webId: string, room: string) =>
 export class ChatLocalState {
   private drafts = new Map<string, string>();
   private unchecked = new Map<string, boolean>();
+  /** People blocked here whom storage would not keep: they stay blocked for this visit. */
+  private unkept = new Map<string, readonly string[]>();
   private listeners = new Set<() => void>();
   constructor(readonly webId: string) {}
   /** Remove legacy room queues after importing them into the SDK outbox. */
@@ -178,6 +203,69 @@ export class ChatLocalState {
     this.unchecked.set(room, unchecked);
     for (const listener of this.listeners) listener();
   };
+  /** What a room in another pod was called when it was last open here, to name it until it is. */
+  knownRoom(room: string): KnownRoom | undefined {
+    const value = this.read("room", room) as (KnownRoom & { proven?: unknown }) | undefined;
+    if (typeof value?.name !== "string") return undefined;
+    if (value.partner === undefined) return { name: value.name };
+    // Written before Chat checked whose storage a room is in: only the room's own word for it.
+    if (typeof value.partner !== "string" || value.proven !== true) return undefined;
+    return { name: value.name, partner: value.partner };
+  }
+  setKnownRoom(room: string, known: KnownRoom | undefined): void {
+    if (known) {
+      if (JSON.stringify(this.knownRoom(room)) !== JSON.stringify(known))
+        this.write("room", room, {
+          ...known,
+          ...(known.partner !== undefined && { proven: true }),
+        });
+      return;
+    }
+    try {
+      localStorage.removeItem(keyFor("room", this.webId, room));
+    } catch {
+      /* Best effort. */
+    }
+  }
+  /** The blocked list as last read, so blocked people never show while it loads. */
+  blocked(storage: string): string[] {
+    return this.people("blocked", storage);
+  }
+  /** Whether the blocked list has ever been read on this device. */
+  hasBlocked(storage: string): boolean {
+    return this.read("blocked", storage) !== undefined;
+  }
+  /** People blocked on this device only, because the pod could not keep the list private. */
+  blockedHere(storage: string): string[] {
+    return [...(this.unkept.get(storage) ?? this.people("blocked-here", storage))];
+  }
+  setBlockedHere(storage: string, people: readonly string[]): void {
+    if (this.write("blocked-here", storage, people)) this.unkept.delete(storage);
+    else this.unkept.set(storage, people);
+  }
+  private people(kind: Kind, storage: string): string[] {
+    const value = this.read(kind, storage);
+    return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
+  }
+  setBlocked(storage: string, people: readonly string[]): void {
+    this.write("blocked", storage, people);
+  }
+  /** What someone was called when blocked here: their server is not asked for it again. */
+  blockedName(person: string): string | undefined {
+    const value = this.read("blocked-name", person);
+    return typeof value === "string" ? value : undefined;
+  }
+  setBlockedName(person: string, name: string | undefined): void {
+    if (name !== undefined) {
+      this.write("blocked-name", person, name);
+      return;
+    }
+    try {
+      localStorage.removeItem(keyFor("blocked-name", this.webId, person));
+    } catch {
+      /* Best effort. */
+    }
+  }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

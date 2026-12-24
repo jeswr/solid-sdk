@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import {
   accessible,
+  cardAction,
   contactCount,
   contactRow,
   navigateContacts,
@@ -26,7 +28,7 @@ test("list, contact card and edit form pass axe and return keyboard focus", asyn
   await expect(card.getByRole("heading", { name: "Ada Fern", exact: true })).toBeVisible();
   await expect(card.getByRole("link", { name: /^Email Ada Fern:/ })).toHaveAttribute(
     "href",
-    "mailto:ada.fern@example.org",
+    "/mail/compose?to=ada.fern%40example.org",
   );
   await expect(card.getByRole("button", { name: "Back to contacts", exact: true })).toBeFocused();
   await accessible(page);
@@ -65,7 +67,7 @@ test("creates, searches, edits, trashes and restores a contact across reloads", 
   await searchContacts(page, "robin@example.org");
   await expect(contactCount(page)).toHaveText("1 contact matching “robin@example.org”");
   await contactRow(page, "Robin Example Edited").press("Enter");
-  await card.getByRole("button", { name: "Delete", exact: true }).click();
+  await cardAction(page, "Delete");
   const confirmation = page.getByRole("alertdialog", { name: "Delete Robin Example Edited?" });
   await accessible(page);
   await confirmation.getByRole("button", { name: "Delete contact", exact: true }).click();
@@ -87,7 +89,7 @@ test("creates, searches, edits, trashes and restores a contact across reloads", 
   await contactRow(page, "Robin Example Edited").press("Enter");
   await expect(card.getByRole("link", { name: /^Email Robin Example Edited:/ })).toHaveAttribute(
     "href",
-    "mailto:robin@example.org",
+    "/mail/compose?to=robin%40example.org",
   );
   await accessible(page);
 });

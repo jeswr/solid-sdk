@@ -16,7 +16,15 @@ function nonEmpty(value: string, what: string): string {
   return value;
 }
 
-export const SYSTEM_FOLDERS = ["Inbox", "Sent", "Drafts", "Trash", "Archive", "Starred"] as const;
+export const SYSTEM_FOLDERS = [
+  "Inbox",
+  "Sent",
+  "Drafts",
+  "Trash",
+  "Archive",
+  "Starred",
+  "Spam",
+] as const;
 
 /** Relative to an account root; callers retain their own identifier validation. */
 export function documentSlug(kind: "messages" | "threads" | "folders", id: string): string {
@@ -33,9 +41,14 @@ export function isSystemFolderSlug(slug: string): boolean {
   return /\/folders\/system(?::|%3A)/i.test(slug);
 }
 
-/** A system folder's IRI in the current spelling, whichever one it was written with. */
+/**
+ * A system folder's IRI in the current spelling, whichever one it was written with. Imports from
+ * before Spam was a system folder kept that mail under a label of the same name.
+ */
 export function currentFolderIri(iri: string): string {
-  return iri.replace(/\/folders\/system:(?=[^/]*$)/, "/folders/system%3A");
+  return iri
+    .replace(/\/folders\/system:(?=[^/]*$)/, "/folders/system%3A")
+    .replace(/\/folders\/Spam\.ttl(?=(?:#it)?$)/, "/folders/system%3Aspam.ttl");
 }
 
 /** Relative layout only; attachmentSlug additionally validates the connector account. */

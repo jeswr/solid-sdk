@@ -1,4 +1,5 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* AUTHORED-BY Claude Opus 5.6 */
 .con-app {
   padding: 24px;
   min-width: 0;
@@ -6,71 +7,96 @@
 .con-hidden {
   display: none;
 }
+/* The same look as Mail's sidebar: neutral items, a filled main action, tools at the bottom. */
 .con-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px 12px;
+  gap: var(--space-4);
+  height: 100%;
+  min-width: 0;
+  padding: var(--space-3);
+}
+/* The shell's link colour would otherwise repaint the filled button (failing text contrast). */
+.con-sidebar a[data-slot="button"][data-variant="default"] {
+  color: var(--primary-foreground);
+}
+.con-sidebar a[data-slot="button"][data-variant="default"]:hover {
+  background: color-mix(in oklab, var(--primary) 90%, transparent);
 }
 .con-sidebar nav {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
 }
-.con-sidebar h2 {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  margin: 12px 12px 0;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.con-sidebar .con-sidebar-bottom {
+  margin-top: auto;
+}
+.con-label-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.con-label-heading h2 {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 .con-nav-link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  min-height: 44px;
-  border-radius: 8px;
-  text-decoration: none;
-  font-size: 14px;
+  gap: var(--space-3);
   flex: 1;
+  width: 100%;
   min-width: 0;
+  min-height: var(--control-h);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.con-nav-link svg {
+  flex-shrink: 0;
+}
+.con-nav-link > span:first-of-type {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.con-nav-link:hover {
+  background: var(--surface-2);
+}
+.con-nav-link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .con-nav-link[aria-current="page"] {
-  background: var(--app-contacts-soft);
-  color: var(--app-contacts);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 600;
 }
 .con-count {
-  margin-left: auto;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+}
+.con-nav-link[aria-current="page"] .con-count {
+  color: inherit;
 }
 .con-label-row {
   display: flex;
-  position: relative;
   align-items: center;
-}
-.con-label-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 10;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px;
-  box-shadow: var(--shadow-md);
-  display: grid;
 }
 .con-label-form {
   display: grid;
   gap: 8px;
-}
-.con-label-form input {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--foreground);
-  padding: 8px;
-  border-radius: 6px;
-  width: 100%;
 }
 .con-icon {
   display: inline-flex;
@@ -84,8 +110,9 @@
   border-radius: 6px;
   cursor: pointer;
 }
-.con-icon:hover {
-  background: var(--app-contacts-soft);
+.con-icon:hover,
+.con-icon[data-state="open"] {
+  background: var(--surface-2);
 }
 .con-icon[aria-pressed="true"] {
   color: var(--app-contacts);
@@ -100,21 +127,21 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px;
-  border-radius: 10px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--app-contacts-soft);
+  background: var(--surface-2);
   font-size: 13px;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
+  margin-bottom: 12px;
 }
 .con-migration p {
   margin: 0;
-  flex: 1 1 180px;
+  flex: 1;
+  min-width: 0;
 }
 .con-list-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 12px;
@@ -127,6 +154,90 @@
 .con-list-heading [role="status"] {
   font-size: 13px;
   color: var(--muted-foreground);
+}
+.con-list-heading h1:focus-visible {
+  outline: 0;
+}
+.con-list-tools {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.con-only-narrow,
+.con-only-drawer {
+  display: none;
+}
+.con-letters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 4px;
+  width: min(280px, calc(100vw - 24px));
+  padding: 8px;
+}
+.con-letters button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.con-letters button:hover {
+  background: var(--surface-2);
+}
+.con-letters button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.con-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-size: 13px;
+}
+.con-selection-count {
+  font-weight: 600;
+}
+.con-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.con-selection-actions button {
+  color: var(--foreground);
+}
+.con-birthdays {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.con-birthdays svg {
+  flex-shrink: 0;
+}
+.con-birthdays ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.con-birthdays a {
+  color: var(--foreground);
+  font-weight: 500;
+  text-decoration: underline;
 }
 .con-queued-bar {
   display: flex;
@@ -148,13 +259,19 @@
   position: relative;
   --row-h: 64px;
 }
-.con-table .suite-collection-toolbar,
-.con-table tr > :first-child {
+.con-table .suite-collection-toolbar {
   display: none;
+}
+/* The table's own "select all" is worded for files; the selection bar has one for contacts. */
+.con-table th:first-child > * {
+  visibility: hidden;
+}
+.con-table tr[data-open] {
+  background: var(--surface-2);
 }
 .con-table tr {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-  grid-template-columns: minmax(200px, 1.5fr) minmax(150px, 1fr) 140px 120px 56px !important;
+  grid-template-columns: 40px minmax(200px, 1.5fr) minmax(150px, 1fr) 140px 120px 56px !important;
 }
 .con-table table {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
@@ -227,34 +344,60 @@
   padding: 20px;
   overflow-wrap: anywhere;
 }
+.con-detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.con-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .con-detail-header {
   text-align: center;
-  margin: 24px 0 16px;
+  margin: 16px 0;
 }
 .con-detail-header h2 {
-  font-size: 24px;
-  margin: 16px 0 4px;
+  font-size: 22px;
+  font-weight: 600;
+  margin: 12px 0 2px;
 }
 .con-detail-header p {
   color: var(--muted-foreground);
   margin: 0;
 }
-.con-detail-actions {
+.con-quick {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  align-items: center;
   gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 .con-contact-points {
   display: grid;
+}
+.con-point {
+  display: flex;
+  align-items: center;
   gap: 4px;
 }
-.con-contact-points a {
+.con-point > a {
+  flex: 1;
+  min-width: 0;
+}
+.con-copy {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.con-contact-points a,
+.con-point-static {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 0;
+  margin: 0;
+  padding: 10px 0;
   color: var(--foreground);
   font-size: 14px;
   text-decoration: none;
@@ -262,19 +405,139 @@
 .con-contact-points a:hover {
   text-decoration: underline;
 }
-.con-contact-points svg {
+.con-contact-points a > svg,
+.con-point-static > svg {
   flex-shrink: 0;
-  color: var(--app-contacts);
-}
-.con-note {
-  padding: 16px 0;
-  font-size: 14px;
-}
-.con-note h3 {
-  font-size: 12px;
   color: var(--muted-foreground);
 }
+.con-point-text,
+.con-point-meta {
+  display: block;
+}
+.con-point-meta {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.con-detail h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.con-labels,
+.con-recent,
+.con-note {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.con-labels-row,
+.con-labels-row ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.con-labels-row ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.con-label-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-sm);
+  padding-inline-start: 10px;
+  border-radius: var(--radius-full);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-size: 13px;
+}
+.con-label-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.con-label-chip button:hover {
+  background: var(--surface);
+}
+.con-label-add {
+  border-radius: var(--radius-full);
+}
+.con-label-new {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 8px;
+}
+.con-label-new input {
+  flex: 1;
+  min-width: 0;
+}
+.con-recent ul {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.con-recent li a {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 8px;
+  color: var(--foreground);
+  font-size: 14px;
+  text-decoration: none;
+}
+.con-recent li a:hover {
+  background: var(--surface-2);
+}
+.con-recent li svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+.con-recent-text {
+  flex: 1;
+  min-width: 0;
+}
+.con-recent-title,
+.con-recent-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.con-recent a[data-unread] .con-recent-title {
+  font-weight: 600;
+}
+.con-recent-meta,
+.con-recent time {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.con-recent time {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.con-recent-more {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--foreground);
+  text-decoration: underline;
+}
+.con-note {
+  font-size: 14px;
+}
 .con-note p {
+  margin: 0;
   white-space: pre-wrap;
 }
 @media (min-width: 1024px) {
@@ -287,7 +550,7 @@
     .con-table
     tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
-    grid-template-columns: minmax(180px, 1fr) 48px !important;
+    grid-template-columns: 40px minmax(180px, 1fr) 48px !important;
   }
   :where(
       :is(
@@ -330,15 +593,60 @@
     min-width: 0 !important;
   }
 }
-@media (max-width: 639px) {
-  .con-app {
-    padding: 12px;
+@media (max-width: 1023px) {
+  /* The sidebar, and its New contact, is behind the menu here. */
+  .con-only-drawer {
+    display: inline-flex;
+  }
+}
+/* Beside the rail on a tablet, a phone column would push the star out of view. */
+@media (min-width: 640px) and (max-width: 899px) {
+  .con-table tr {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
+    grid-template-columns: 40px minmax(170px, 1fr) minmax(190px, 1fr) 110px 56px !important;
   }
   .con-table table {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
     min-width: 0 !important;
   }
-  .con-table tr {
+  .con-table tr > :nth-child(4) {
+    display: none;
+  }
+}
+@media (max-width: 639px) {
+  .con-app {
+    padding: 12px;
+  }
+  .con-only-narrow {
+    display: inline-flex;
+  }
+  .con-list-heading {
+    gap: 4px 10px;
+  }
+  .con-list-heading h1 {
+    font-size: 20px;
+  }
+  /* The sidebar has the count: here it would push the buttons onto a second line. */
+  .con-list-heading .con-count-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .con-table:not([data-selecting]) tr > :first-child {
+    display: none;
+  }
+  .con-table[data-selecting] tr {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
+    grid-template-columns: 40px minmax(0, 1fr) 44px !important;
+  }
+  .con-table table {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
+    min-width: 0 !important;
+  }
+  .con-table:not([data-selecting]) tr {
     /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
     grid-template-columns: minmax(0, 1fr) 44px !important;
   }
@@ -428,7 +736,14 @@
 .con-point-row {
   display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: flex-start;
+}
+/* Beside the input, not the label above it. */
+.con-point-row > button {
+  margin-top: 32px;
+}
+.con-form fieldset > button {
+  justify-self: start;
 }
 .con-point-row .con-field {
   flex: 1;
@@ -467,11 +782,6 @@
 .con-contact-points a:has(.con-address-text) {
   align-items: flex-start;
 }
-.con-address-kind {
-  display: block;
-  color: var(--muted-foreground);
-  font-size: 13px;
-}
 .con-address-text {
   display: block;
   white-space: pre-line;
@@ -492,6 +802,7 @@
   font-size: 13px;
 }
 .con-duplicate {
+  margin: 8px 0 0;
   font-size: 13px;
   padding: 8px;
   border: 1px solid var(--border);
@@ -518,6 +829,11 @@
 }
 .con-wizard .su-drop-actions button:nth-child(2) {
   display: none;
+}
+.con-import-labels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .con-wizard .su-drop-zone {
   display: flex;
@@ -852,15 +1168,87 @@
   }
 }
 /* AUTHORED-BY Claude Opus 5.5 */
+/* Lines up with the text of the rows above: an 18px icon and its 12px gap. */
+.con-profile-lookup,
+.con-profile-card {
+  padding: 0 0 8px;
+  padding-inline-start: 30px;
+}
 .con-profile-lookup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-inline-start: 22px;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.con-profile-card {
-  padding: 8px 0 8px 30px;
+.con-profile-lookup button {
+  color: var(--foreground);
+}
+.con-label-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.con-label-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h-sm);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  font-size: 14px;
+  cursor: pointer;
+}
+.con-label-option:has(:checked) {
+  border-color: transparent;
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+}
+.con-label-option input {
+  accent-color: var(--primary);
+}
+.con-dup-result h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+/* Save stays in reach however long the form is. */
+.con-form > .con-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--background);
+}
+.con-form-sheet .con-form > .con-form-actions {
+  bottom: -24px;
+  padding-bottom: 24px;
+  background: var(--surface);
+}
+.dark .con-form-sheet .con-form > .con-form-actions {
+  background: var(--surface-3);
+}
+/* Phones: the suite's one floating button for a new item. */
+@media (max-width: 767px) {
+  .con-new-contact[data-slot] {
+    position: fixed;
+    right: var(--space-4);
+    bottom: calc(64px + var(--space-4));
+    z-index: 10;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-2);
+  }
+  .con-new-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }

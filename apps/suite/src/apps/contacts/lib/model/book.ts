@@ -13,6 +13,7 @@ import {
   parseAddressBook,
   parseGroup,
 } from "@jeswr/solid-task-model/contacts";
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import {
   applyContact,
@@ -31,6 +32,8 @@ import {
   type Change,
   ContactsTransport,
   ContactsWriteError,
+  INDEX_LIMITS,
+  indexReplacement,
   PartialWriteError,
   replacement,
   type Snapshot,
@@ -89,7 +92,12 @@ export class ContactsModel {
 
   loadGroup(id: string): Promise<Snapshot<ContactGroupData>> {
     const doc = this.transport.url(id);
-    return this.transport.read(doc, (dataset) => requireData(parseGroup(doc, dataset)));
+    return this.transport.read(
+      doc,
+      (dataset) => requireData(parseGroup(doc, dataset)),
+      undefined,
+      INDEX_LIMITS,
+    );
   }
 
   private indexUrl(
@@ -100,7 +108,7 @@ export class ContactsModel {
     const url = book.data[index] ?? new URL(fallback, book.url).href;
     if (!isWithinPodScope(new URL("./", book.url).href, url))
       throw new AddressBookIndexError(() => this.resetIndexes(book));
-    return url;
+    return this.transport.url(url);
   }
 
   private async resetIndexes(book: Snapshot<AddressBookData>): Promise<void> {
@@ -114,14 +122,30 @@ export class ContactsModel {
     await this.transport.commit([replacement(book, dataset)]);
   }
 
+  /** The documents that list the book's people and labels; throws when one is outside its folder. */
+  indexUrls(book: Snapshot<AddressBookData>) {
+    return {
+      people: this.indexUrl(book, "nameEmailIndex", "people.ttl"),
+      groups: this.indexUrl(book, "groupIndex", "groups.ttl"),
+    };
+  }
+
   async loadPeople(book: Snapshot<AddressBookData>) {
-    const url = this.indexUrl(book, "nameEmailIndex", "people.ttl");
-    return this.transport.read(url, (dataset) => readPeopleIndex(`${book.url}#this`, dataset));
+    return this.transport.read(
+      this.indexUrl(book, "nameEmailIndex", "people.ttl"),
+      (dataset) => readPeopleIndex(`${book.url}#this`, dataset),
+      undefined,
+      INDEX_LIMITS,
+    );
   }
 
   async loadGroups(book: Snapshot<AddressBookData>) {
-    const url = this.indexUrl(book, "groupIndex", "groups.ttl");
-    return this.transport.read(url, (dataset) => readGroupsIndex(`${book.url}#this`, dataset));
+    return this.transport.read(
+      this.indexUrl(book, "groupIndex", "groups.ttl"),
+      (dataset) => readGroupsIndex(`${book.url}#this`, dataset),
+      undefined,
+      INDEX_LIMITS,
+    );
   }
 
   async createAddressBook(data: AddressBookData): Promise<void> {
@@ -156,18 +180,38 @@ export class ContactsModel {
   }> {
     validateContact(data);
     const doc = this.transport.url(url);
-    const people = await this.loadPeople(book);
     const dataset = buildPerson(doc, { ...data, inAddressBook: `${book.url}#this` });
     applyContact(new Contact(`${doc}#this`, dataset, DataFactory), data);
+    const document = { url: doc, dataset, etag: null };
+    const changes = [document, await this.planIndexEntry(book, doc, data.name)];
+    await this.transport.checkSize(changes);
+    return { id: `${doc}#this`, document, changes };
+  }
+
+  /** The people index with this contact in it under `name`. */
+  private async planIndexEntry(
+    book: Snapshot<AddressBookData>,
+    url: string,
+    name: string,
+  ): Promise<Change> {
+    const people = await this.loadPeople(book);
     const index = new Store([...people.dataset]);
-    const entry = new Contact(`${doc}#this`, index, DataFactory);
-    entry.name = data.name;
+    const entry = new Contact(`${url}#this`, index, DataFactory);
+    entry.name = name;
     entry.inAddressBook = `${book.url}#this`;
-    return {
-      id: `${doc}#this`,
-      document: { url: doc, dataset, etag: null },
-      changes: [{ url: doc, dataset, etag: null }, replacement(people, index)],
-    };
+    return indexReplacement(people, index);
+  }
+
+  /** Refuse a contact that would not fit (its own document, or its index entry) before it starts. */
+  async checkFits(
+    book: Snapshot<AddressBookData>,
+    person: { url: string; dataset: DatasetCore },
+    name: string,
+  ): Promise<void> {
+    await this.transport.checkSize([
+      { ...person, etag: null },
+      await this.planIndexEntry(book, person.url, name),
+    ]);
   }
 
   async createContact(
@@ -185,18 +229,15 @@ export class ContactsModel {
     person: Snapshot<ContactData>,
     data: ContactData,
   ): Promise<void> {
-    validateContact(data);
-    const people = await this.loadPeople(book);
+    validateContact(data, person.data);
     const dataset = new Store([...person.dataset]);
     applyContact(new Contact(`${person.url}#this`, dataset, DataFactory), data);
-    const index = new Store([...people.dataset]);
-    const entry = new Contact(`${person.url}#this`, index, DataFactory);
-    entry.name = data.name;
-    entry.inAddressBook = `${book.url}#this`;
+    const index = await this.planIndexEntry(book, person.url, data.name);
     try {
-      await this.transport.commit([replacement(person, dataset), replacement(people, index)]);
+      await this.transport.commit([replacement(person, dataset), index]);
     } catch (error) {
-      if (!(await this.indexAlreadyNames(book, error, entry.id, data.name))) throw error;
+      if (!(await this.indexAlreadyNames(book, error, `${person.url}#this`, data.name)))
+        throw error;
     }
   }
 
@@ -229,7 +270,7 @@ export class ContactsModel {
   ): Promise<void> {
     const index = new Store([...people.dataset]);
     for (const [id, name] of names) new Contact(id, index, DataFactory).name = name;
-    await this.transport.commit([replacement(people, index)]);
+    await this.transport.commit([indexReplacement(people, index)]);
   }
 
   async createGroup(
@@ -246,7 +287,10 @@ export class ContactsModel {
     new ContactBook(`${book.url}#this`, index, DataFactory).includesGroup.add(`${doc}#this`);
     const entry = new ContactGroup(`${doc}#this`, index, DataFactory).mark();
     entry.name = data.name;
-    await this.transport.commit([{ url: doc, dataset, etag: null }, replacement(groups, index)]);
+    await this.transport.commit([
+      { url: doc, dataset, etag: null },
+      indexReplacement(groups, index),
+    ]);
     return `${doc}#this`;
   }
 
@@ -268,7 +312,10 @@ export class ContactsModel {
     this.applyMembers(subject, data.members ?? []);
     const index = new Store([...groups.dataset]);
     new ContactGroup(`${group.url}#this`, index, DataFactory).name = data.name;
-    await this.transport.commit([replacement(group, dataset), replacement(groups, index)]);
+    await this.transport.commit([
+      indexReplacement(group, dataset),
+      indexReplacement(groups, index),
+    ]);
   }
 
   async setGroupMembers(
@@ -277,7 +324,7 @@ export class ContactsModel {
   ): Promise<void> {
     const dataset = new Store([...group.dataset]);
     this.applyMembers(new ContactGroup(`${group.url}#this`, dataset, DataFactory), members);
-    await this.transport.commit([replacement(group, dataset)]);
+    await this.transport.commit([indexReplacement(group, dataset)]);
   }
 
   async deleteGroup(
@@ -290,7 +337,7 @@ export class ContactsModel {
       `${group.url}#this`,
     );
     removeSubject(index, `${group.url}#this`);
-    await this.transport.commit([replacement(groups, index), replacement(group)]);
+    await this.transport.commit([indexReplacement(groups, index), replacement(group)]);
   }
 
   async deleteContact(
@@ -313,11 +360,11 @@ export class ContactsModel {
       const group = await this.loadGroup(entry.id);
       const dataset = new Store([...group.dataset]);
       const members = new ContactGroup(`${group.url}#this`, dataset, DataFactory).members;
-      if (members.delete(`${person.url}#this`)) changes.push(replacement(group, dataset));
+      if (members.delete(`${person.url}#this`)) changes.push(indexReplacement(group, dataset));
     }
     const index = new Store([...people.dataset]);
     removeSubject(index, `${person.url}#this`);
-    changes.push(replacement(people, index), replacement(person));
+    changes.push(indexReplacement(people, index), replacement(person));
     return changes;
   }
 

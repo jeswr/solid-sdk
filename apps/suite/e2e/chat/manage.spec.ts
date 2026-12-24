@@ -47,6 +47,9 @@ test("the room's creator removes a person, who is then no longer a member", asyn
   await expect(confirm).toBeHidden();
   await expect(page.getByText("Removed from this room", { exact: true })).toBeVisible();
   await expect(details.getByText(BOB_LABEL)).toHaveCount(0);
+  // On a phone the details cover the room's header.
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Close details", exact: true }).click();
   await expect(page.getByRole("list", { name: "1 member", exact: true })).toBeVisible();
 });
 
@@ -58,7 +61,10 @@ test("a person deletes a file they attached from the Files list", async ({ page 
     mimeType: "text/plain",
     buffer: Buffer.from("Fictional meeting minutes"),
   });
-  await expect(composer).toHaveValue(/minutes\.txt$/);
+  // The file waits below the message as a file, not as an address in the text.
+  const attached = page.getByRole("list", { name: "Attached files", exact: true });
+  await expect(attached.getByRole("listitem")).toHaveText(/minutes\.txt/);
+  await expect(composer).toHaveValue("");
   await composer.press("Enter");
   const details = await openDetails(page);
   const item = details.getByRole("listitem").filter({ hasText: "minutes.txt" });

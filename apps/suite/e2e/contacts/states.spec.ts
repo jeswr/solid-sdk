@@ -5,6 +5,7 @@ import {
   accessible,
   contactCount,
   contactRow,
+  expectNoSearch,
   navigateContacts,
   openContacts,
   searchContacts,
@@ -42,9 +43,7 @@ test("empty search can be cleared without losing the selected label", async ({ p
   await expect(page).toHaveURL(new RegExp(`${labelPath}$`));
   await expect(contactCount(page)).toHaveText("14 contacts");
   await expect(contactRow(page, "Ada Fern")).toBeVisible();
-  await expect(page.getByRole("searchbox", { name: "Search Contacts", exact: true })).toHaveValue(
-    "",
-  );
+  await expectNoSearch(page);
   await accessible(page);
 });
 

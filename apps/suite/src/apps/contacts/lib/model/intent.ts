@@ -7,7 +7,7 @@ import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import type { ContactsModel } from "./book";
 import { contactData } from "./data";
-import { ContactsWriteError, replacement, type Snapshot } from "./transport";
+import { ContactsWriteError, indexReplacement, replacement, type Snapshot } from "./transport";
 
 /** A full RDF document, including unknown properties and blank-node metadata. */
 export interface SavedDocument {
@@ -120,7 +120,7 @@ export async function personLink(
   } else {
     for (const quad of dataset.match(DataFactory.namedNode(id))) dataset.delete(quad);
   }
-  await model.transport.commit([replacement(index, dataset)]);
+  await model.transport.commit([indexReplacement(index, dataset)]);
 }
 
 export async function membership(

@@ -33,7 +33,7 @@ export const FIELDS = [
   "birthday",
   "photo",
 ] as const;
-type Field = (typeof FIELDS)[number];
+export type Field = (typeof FIELDS)[number];
 /** Field values as stored: `null` is a cleared field (JSON has no `undefined`). */
 export type StoredFields = Partial<Record<Field, unknown>>;
 /**
@@ -136,13 +136,19 @@ function comparable(value: unknown): string {
 }
 /** The fields of an offline edit that the pod now holds with a value neither side had. */
 export function conflictingFields(
-  entry: Extract<OutboxEntry, { kind: "update" }>,
+  entry: { patch: StoredFields; base: StoredFields },
   current: ContactData,
 ): Field[] {
   return (Object.keys(entry.patch) as Field[]).filter((field) => {
     const now = comparable(current[field]);
     return now !== comparable(entry.patch[field]) && now !== comparable(entry.base[field]);
   });
+}
+
+/** The fields of `patch` that `current` holds with a value other than `base`'s or the patch's. */
+export function editConflicts(patch: ContactPatch, base: ContactData, current: ContactData) {
+  const fields = FIELDS.filter((field) => field in patch);
+  return conflictingFields({ patch: stored(patch, fields), base: stored(base, fields) }, current);
 }
 
 /** The fields of `current` that differ from a delete's `snapshot` (changed since it was queued). */

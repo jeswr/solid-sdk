@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Input } from "@jeswr/suite-ui";
 import { type ComponentProps, useId, useMemo, useState } from "react";
-import { AddressError, type RecentRecipient, rankRecipients } from "../lib/address";
+import { AddressError, rankRecipients } from "../lib/address";
+import type { People } from "../state/people";
 
 /** The address being typed: the text after the last separator outside quotes. */
 export function currentToken(value: string): { start: number; query: string } {
@@ -15,11 +17,11 @@ export function currentToken(value: string): { start: number; query: string } {
   }
   return { start, query: value.slice(start).trim() };
 }
-export function suggestionsFor(value: string, people: readonly RecentRecipient[], limit = 6) {
+export function suggestionsFor(value: string, people: People, limit = 6) {
   const { query } = currentToken(value);
   if (!query) return [];
   try {
-    return rankRecipients(query, [], people, limit);
+    return rankRecipients(query, people.contacts, people.recent, limit);
   } catch (error) {
     if (error instanceof AddressError) return [];
     throw error;
@@ -30,11 +32,11 @@ type Props = Omit<ComponentProps<typeof Input>, "value" | "onChange"> & {
   id: string;
   value: string;
   onValueChange: (value: string) => void;
-  people: readonly RecentRecipient[];
+  people: People;
 };
 
 /**
- * An address field that suggests people from recent mail for the address being typed.
+ * An address field that suggests people from Contacts and recent mail for the address being typed.
  * Arrow keys move through suggestions, Enter or Tab accepts one, Escape closes the list.
  */
 export function RecipientField({ id, value, onValueChange, people, ...rest }: Props) {

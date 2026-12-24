@@ -93,7 +93,9 @@ it("removes a member after confirmation, and keeps them listed when cancelled", 
   const aliceItem = [...pane().querySelectorAll("li")].find(
     (li) => li.querySelector("strong")?.textContent === "Alice",
   );
-  expect(aliceItem?.querySelector(".chat-member-host")?.textContent).toBe("alice.example");
+  expect(
+    [...(aliceItem?.querySelectorAll(".chat-member-host") ?? [])].map((node) => node.textContent),
+  ).toEqual(["You", "alice.example"]);
   expect(bobItem?.querySelector(".chat-member-host")).toBeNull();
   // Each Remove button is named for its person, by name rather than address once known.
   const bobName = bobItem?.querySelector("strong")?.textContent;
@@ -142,7 +144,9 @@ it("deletes the reader's own attachment from the Files list after confirmation",
   const { pane } = await details(room.url);
   await vi.waitFor(() => expect(pane().textContent).toContain("plan.pdf"));
   // The Files list shows the name as attached, and Delete is named for its file.
-  expect([...pane().querySelectorAll("a")].map((link) => link.textContent)).toContain("plan.pdf");
+  expect(
+    [...pane().querySelectorAll("a .chat-file-name")].map((name) => name.textContent),
+  ).toContain("plan.pdf");
   expect(buttons(pane(), "Delete")[0]?.getAttribute("aria-label")).toBe("Delete plan.pdf");
   const { toast } = await import("@jeswr/suite-ui");
   const error = vi.spyOn(toast, "error");

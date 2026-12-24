@@ -185,11 +185,25 @@ export async function loadMemberChat(
     throw error;
   }
 }
+/** Remove a document as it was read; one already gone is no failure. */
+export async function deleteChat(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  { url, etag }: Pick<ChatDocument, "url" | "etag">,
+): Promise<void> {
+  const target = assertWithinPodScope(roomContainer(base), url);
+  const response = await scoped(fetch, base)(target, {
+    method: "DELETE",
+    headers: conditions({ ifMatch: strongEtag(etag) }),
+  });
+  if (response.status !== 404 && response.status !== 410) checked(response);
+}
+/** Resolves to whether this call created it. */
 export async function ensureContainer(
   fetch: typeof globalThis.fetch,
   base: string,
   url: string,
-): Promise<void> {
+): Promise<boolean> {
   let existing: ChatDocument;
   try {
     existing = await loadChat(fetch, base, url);
@@ -207,7 +221,7 @@ export async function ensureContainer(
     });
     if (!containerExists(response)) {
       checked(response);
-      return;
+      return true;
     }
     // A concurrent creator won; validate its resource before using it.
     existing = await loadChat(fetch, base, url);
@@ -217,6 +231,7 @@ export async function ensureContainer(
     !new Container(url, existing.dataset, DataFactory).type.has(`${NS.LDP}BasicContainer`)
   )
     throw new ChatModelError("invalid-input");
+  return false;
 }
 export async function loadRoom(fetch: typeof globalThis.fetch, room: string) {
   const document = await loadChat(fetch, roomContainer(room), roomIndex(room));

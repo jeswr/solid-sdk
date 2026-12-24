@@ -6,6 +6,7 @@ import { documentOf } from "../src/apps/mail/lib/model";
 import { DCT, Predicates, XSD } from "../src/apps/mail/lib/model/vocab";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { mailboxFixture } from "./fixtures/mail-mbox";
+import { inArchive } from "./mail/helpers";
 
 const { namedNode, literal, quad } = DataFactory;
 const storage = "https://alice.demo.pod/";
@@ -124,7 +125,7 @@ it("leaves an unsent draft out of archive, whatever the caller passes (M4)", asy
   const etag = async () => (await pod.fetch(documentOf(draft.iri))).headers.get("etag");
   const before = await etag();
   // The whole conversation, draft included, as a caller without the UI's filter would send it.
-  const result = await client.archive([received, draft.iri]);
+  const result = await client.file(inArchive([received, draft.iri]));
   expect(result).toEqual({ done: [received, draft.iri], failed: [] });
   expect(await etag()).toBe(before);
   const view = await client.thread((await client.draft(draft.iri)).thread);

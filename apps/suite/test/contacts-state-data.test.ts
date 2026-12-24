@@ -5,6 +5,7 @@ import { contactAvatar, searchContacts, sectionContacts } from "../src/apps/cont
 import type { ContactData, Snapshot } from "../src/apps/contacts/lib/model";
 import {
   applyContactPatch,
+  composeHref,
   contactLabels,
   decodeContactRef,
   displayAddress,
@@ -13,11 +14,13 @@ import {
   encodeContactRef,
   filterContacts,
   homeCountry,
+  messageHref,
   postalAddress,
   projectContact,
   readStars,
   starsKey,
   toggleStar,
+  upcomingBirthdays,
 } from "../src/apps/contacts/state/data";
 import { ALICE, BOOK } from "./contacts-support";
 
@@ -227,5 +230,49 @@ describe("postal address display", () => {
     expect(homeCountry("es-419")).toBe("US");
     expect(homeCountry("und")).toBe("US");
     expect(homeCountry("not a locale!")).toBe("US");
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("Links to other apps", () => {
+  it("addresses Mail and Chat with values that survive a URL", () => {
+    expect(composeHref("mailto:a+b@example.org", "c@example.org")).toBe(
+      "/mail/compose?to=a%2Bb%40example.org%2Cc%40example.org",
+    );
+    expect(messageHref("https://bram.example/card#me")).toBe(
+      "/chat/new?with=https%3A%2F%2Fbram.example%2Fcard%23me",
+    );
+  });
+});
+describe("Upcoming birthdays", () => {
+  const born = (id: string, name: string, birthday?: string) => ({
+    ...snap({ name, ...(birthday ? { birthday } : {}) }),
+    url: `${BOOK}/../people/${id}.ttl`,
+  });
+  it("lists the next thirty days across the new year, soonest first", () => {
+    const people = [
+      born("a", "January", "1990-01-05"),
+      born("b", "Today", "1980-12-23"),
+      born("c", "Yesterday", "1980-12-22"),
+      born("d", "Far", "1980-03-01"),
+      born("e", "None"),
+      born("f", " ", "1980-12-24"),
+      born("g", "Unread", "24 December"),
+    ];
+    expect(
+      upcomingBirthdays(people, new Date(2026, 11, 23, 23, 30)).map(({ name, date, days }) => [
+        name,
+        date,
+        days,
+      ]),
+    ).toEqual([
+      ["Today", "2026-12-23", 0],
+      ["January", "2027-01-05", 13],
+    ]);
+  });
+  it("shows a leap day on 1 March in other years", () => {
+    expect(
+      upcomingBirthdays([born("a", "Leap", "2000-02-29")], new Date(2027, 1, 20))[0]?.date,
+    ).toBe("2027-03-01");
   });
 });

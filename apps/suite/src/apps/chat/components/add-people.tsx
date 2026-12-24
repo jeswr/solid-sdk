@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -17,8 +18,10 @@ import { useState } from "react";
 import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-context";
-import { useProfile } from "./chat-app";
+import { matchingPeople, useContactPeople } from "../state/contacts";
+import { useKnownProfile } from "./new-room";
 import { keepPickerFocus } from "./picker-focus";
+import { copyRoomLink, OtherPodNote } from "./share-link";
 
 const UNVERIFIED =
   "Couldn't confirm who has access to this room. Check access to match it to the member list.";
@@ -30,6 +33,8 @@ const UNVERIFIED =
  */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
   const { client } = useChat();
+  const known = useContactPeople();
+  const contacts = known.filter((person) => !room.members.includes(person.webId));
   const actions = useChatActions();
   const [people, setPeople] = useState<SharingPerson[]>([]);
   const [query, setQuery] = useState("");
@@ -69,7 +74,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
               return;
             }
             if (query.trim()) {
-              setError("Add the account ID using the people picker first.");
+              setError("Choose “Add person” for the account you typed, or clear it.");
               return;
             }
             setRunning("add");
@@ -93,14 +98,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                       {
                         action: {
                           label: "Copy link",
-                          onClick: () => {
-                            void navigator.clipboard
-                              .writeText(client.inviteLink(room.url, location.origin))
-                              .then(
-                                () => toast.success("Invite link copied"),
-                                () => toast.error("Couldn't copy invite link"),
-                              );
-                          },
+                          onClick: () => copyRoomLink(client, room.url),
                         },
                       },
                     );
@@ -127,17 +125,18 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
-              contacts={{ people: [], state: { kind: "ready" } }}
+              contacts={{ people: matchingPeople(contacts, query), state: { kind: "ready" } }}
               value={people}
               onChange={setPeople}
               query={query}
               onQueryChange={setQuery}
-              useProfile={useProfile}
+              useProfile={useKnownProfile}
             />
           </fieldset>
           {people.length > 0 && !fresh.length && (
             <p className="chat-hint">Everyone you chose is already in this room.</p>
           )}
+          <OtherPodNote people={fresh.map((person) => person.webId)} />
           {check && !error && <p className="chat-hint">{UNVERIFIED}</p>}
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
