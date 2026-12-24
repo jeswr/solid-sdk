@@ -82,6 +82,10 @@ the same document with the same rules, the rules before the contents. When the r
 or the calendar is someone else's, there is no Undo and the message says so. A deletion that is
 still waiting in the outbox is taken out of it instead.
 
+Moving or resizing an event also offers Undo (`undo-change.ts`). It writes the event as it was over
+the version the move wrote, so a later change by anybody else is left alone. A repeat that became
+an event of its own is deleted once the series is whole again.
+
 ## Settings
 
 `pod-settings.ts` keeps the account's settings (default view, first day of the week, default
