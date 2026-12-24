@@ -545,7 +545,7 @@ test("imports a list from Google Takeout, and helps to find what has no position
   await add.getByRole("button", { name: "Save place" }).click();
   await expect(add).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Places without a position" })).toContainText(
-    "Heron bridgeSaved",
+    "Heron bridgeYou have a place with this name",
   );
   await show(page, "Places");
   await page.getByLabel("Filter by tag").click();

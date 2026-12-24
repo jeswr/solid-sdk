@@ -191,12 +191,18 @@ describe("a list from Google Takeout as CSV", () => {
       },
       expect.objectContaining({ name: "Dropped pin", latitude: -33.5, longitude: 151.25 }),
     ]);
-    expect(unplaced).toEqual([{ name: "Heron bridge", notes: "#want-to-go" }]);
+    expect(unplaced).toEqual([
+      {
+        name: "Heron bridge",
+        notes: "#want-to-go",
+        url: "https://www.google.com/maps/place/Heron/data=!4m2!3m1!1s0x1:0x2",
+      },
+    ]);
     expect(skipped).toBe(1);
   });
   it("reads a described list in another language, and columns of coordinates", () => {
     expect(list("Zomer 2026\n\nTitel,Notitie,URL\nDuinpad,,x\n", "2026.csv").unplaced).toEqual([
-      { name: "Duinpad" },
+      { name: "Duinpad", url: "x" },
     ]);
     const { places } = list("name,latitude,longitude,address\nPier,52.1,1.5,1 Quay\n", "x.csv");
     expect(places[0]?.data).toMatchObject({ name: "Pier", latitude: 52.1, address: "1 Quay" });
@@ -210,6 +216,36 @@ describe("a list from Google Takeout as CSV", () => {
     ["a quote that never ends", 'Title,URL\n"Pier,x', "not valid CSV"],
   ])("refuses %s", (_name, body, problem) => {
     expect(() => list(body)).toThrow(problem);
+  });
+  it("keeps every place of one name apart by its link", () => {
+    const { unplaced } = list("Title,URL\nPier,x\npier,y\nPIER,x\nPier,\n", "1.csv");
+    expect(unplaced).toEqual([
+      { name: "PIER", url: "x" },
+      { name: "pier", url: "y" },
+      { name: "Pier" },
+    ]);
+  });
+  it("takes the position of the place before that of the middle of the screen", () => {
+    const at = (url: string) => {
+      const { latitude, longitude } = list(`Title,URL\nPier,"${url}"\n`).places[0]?.data ?? {};
+      return [latitude, longitude];
+    };
+    const screen = "https://www.google.com/maps/place/Pier/@51.0,3.0,15z";
+    expect(at(`${screen}/data=!3m1!4b1!4m6!3m5!8m2!3d52.26!4d1.59`)).toEqual([52.26, 1.59]);
+    expect(at(screen)).toEqual([51, 3]);
+  });
+  it("reads or refuses a cell of any length in one pass", () => {
+    const long = "x".repeat(5_000_000);
+    const started = performance.now();
+    for (const cell of [
+      `"${long}"x`,
+      `"${long}`,
+      `"${'""'.repeat(500_000)}`,
+      `x${" ".repeat(500_000)}"`,
+    ])
+      expect(() => list(`Title,URL\n${cell},y\n`)).toThrow("not valid CSV");
+    expect(list(`Title,URL\n"${long}""" \t,y\n`).unplaced).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
   it("reads no more columns than a list can have", () => {
     const { unplaced } = list(`Title,URL\nPier${",x".repeat(5000)}\n`);

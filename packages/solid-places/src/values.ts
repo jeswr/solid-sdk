@@ -25,6 +25,8 @@ export interface TimelineImport {
 export interface UnplacedPlace {
   name: string;
   notes?: string;
+  /** The link the file has for it, which tells places of one name apart. Never open it. */
+  url?: string;
 }
 export type Obj = Record<string, unknown>;
 export function obj(value: unknown): Obj {

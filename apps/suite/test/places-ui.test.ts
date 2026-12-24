@@ -353,14 +353,24 @@ it("lists the places a file has no position for, and which of them are there by 
     journeys: [],
     skipped: 0,
     traces: 0,
-    unplaced: [heron, { name: place.data.name.toUpperCase() }],
+    unplaced: [
+      heron,
+      { name: "Heron bridge", url: "https://www.google.com/maps/place/Heron/data=!1s0x3:0x4" },
+      { name: place.data.name.toUpperCase() },
+    ],
   });
   await controller.readFile(new File(["x"], "Want to go.csv"));
   const find = vi.fn();
   await mount(h(ImportView, { controller, ...importView, find }));
-  expect(text()).toContain("2 places without a position");
+  expect(text()).toContain("3 places without a position");
   expect(text()).not.toContain("Nothing to import");
-  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(1);
+  // A place that is there by now may be another one with the same name.
+  expect(document.querySelectorAll(".pl-unplaced button")).toHaveLength(3);
+  expect(
+    [...document.querySelectorAll(".pl-unplaced li")].map((row) =>
+      row.textContent?.includes("You have a place with this name"),
+    ),
+  ).toEqual([false, false, true]);
   await click(named("Find Heron bridge"));
   expect(find).toHaveBeenCalledExactlyOnceWith(heron);
   controller.dispose();

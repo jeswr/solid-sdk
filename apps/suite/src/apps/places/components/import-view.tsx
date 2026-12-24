@@ -184,21 +184,23 @@ export function ImportView({
               </p>
               <ul className="pl-unplaced" aria-label="Places without a position">
                 {unplaced.slice(0, SHOWN).map((place) => (
-                  <li key={place.name}>
-                    <span>{place.name}</span>
-                    {known.has(place.name.toLowerCase()) ? (
-                      <span className="pl-muted">Saved</span>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={offline}
-                        aria-label={`Find ${place.name}`}
-                        onClick={() => find(place)}
-                      >
-                        Find
-                      </Button>
-                    )}
+                  <li key={`${place.name}\n${place.url}`}>
+                    <div>
+                      <p>{place.name}</p>
+                      {/* It may be another place with that name, so it can still be found. */}
+                      {known.has(place.name.toLowerCase()) && (
+                        <p className="pl-muted">You have a place with this name</p>
+                      )}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={offline}
+                      aria-label={`Find ${place.name}`}
+                      onClick={() => find(place)}
+                    >
+                      Find
+                    </Button>
                   </li>
                 ))}
               </ul>

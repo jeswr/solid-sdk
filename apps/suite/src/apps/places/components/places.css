@@ -1031,7 +1031,7 @@
   min-height: 48px;
   border-bottom: 1px solid var(--border);
 }
-.pl-unplaced li > span:first-child {
+.pl-unplaced li > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }

@@ -83,6 +83,7 @@ function point(latitude: unknown, longitude: unknown): Point | undefined {
 }
 const NOTES = 10_000;
 const ADDRESS = 1000;
+const URL_LENGTH = 2048;
 
 /** Points of a GeoJSON FeatureCollection, including Google Takeout's "Saved Places.json". */
 export function parseGeoJsonPlaces(root: Obj): TimelineImport {
@@ -113,29 +114,50 @@ export function parseGeoJsonPlaces(root: Obj): TimelineImport {
   return found.result();
 }
 
-/** A comma, quotes and line breaks may stand inside quotes, where a quote is written twice. */
-const CELL = /(?:"((?:[^"]+|"")*)"|([^",\r\n]*))[ \t]*(,|\r\n|\n|\r|$)/y;
+const BARE = /[^",\r\n]*/y;
+const END = /[ \t]*(,|\r\n|\n|\r|$)/y;
 const COLUMNS = 64;
+/**
+ * A comma, quotes and line breaks may stand inside quotes, where a quote is written twice. Each
+ * character is passed once, whatever is wrong with the file.
+ */
 function* csvRows(source: string): Generator<string[]> {
+  const broken = () => new TypeError("This file is not valid CSV");
+  const take = (pattern: RegExp) => {
+    pattern.lastIndex = at;
+    const found = pattern.exec(source);
+    if (!found) throw broken();
+    at = pattern.lastIndex;
+    return found;
+  };
   let row: string[] = [];
-  CELL.lastIndex = source.startsWith("\uFEFF") ? 1 : 0;
-  while (CELL.lastIndex < source.length || row.length) {
-    const cell = CELL.exec(source);
-    if (!cell) throw new TypeError("This file is not valid CSV");
-    const [, quoted, bare, end] = cell;
+  let at = source.startsWith("\uFEFF") ? 1 : 0;
+  while (at < source.length || row.length) {
+    let cell: string;
+    if (source[at] === '"') {
+      const from = at + 1;
+      let close = source.indexOf('"', from);
+      while (close >= 0 && source[close + 1] === '"') close = source.indexOf('"', close + 2);
+      if (close < 0) throw broken();
+      cell = source.slice(from, close).replaceAll('""', '"');
+      at = close + 1;
+    } else [cell] = take(BARE);
+    const [, end] = take(END);
     // The rest of a row that is too long says nothing a list of places has.
-    if (row.length < COLUMNS) row.push(quoted?.replaceAll('""', '"') ?? (bare as string));
+    if (row.length < COLUMNS) row.push(cell);
     if (end === ",") continue;
-    const { lastIndex } = CELL;
     yield row;
-    CELL.lastIndex = lastIndex;
     row = [];
     if (!end) return;
   }
 }
-/** The position in a map link: Google writes that of a place as !3d…!4d…. */
+/**
+ * The position in a map link. Google writes that of the place as !3d…!4d…, and before it the
+ * middle of the screen as /@….
+ */
+const PLACE = /!3d([+-]?\d{1,3}\.\d+)!4d([+-]?\d{1,3}\.\d+)/i;
 const LINKED =
-  /(?:!3d|\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:!4d|,|%2C)([+-]?\d{1,3}\.\d+)/i;
+  /(?:\/@|\/search\/|[?&](?:q|query|ll)=)([+-]?\d{1,3}\.\d+)(?:,|%2C)([+-]?\d{1,3}\.\d+)/i;
 /** A tag as notes have them: "#want-to-go". */
 const tag = (name: string) => {
   const words = name.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu);
@@ -167,14 +189,22 @@ export function parseCsvPlaces(source: string, filename: string): TimelineImport
     const read = (name: string) => cells[columns?.get(name) ?? -1];
     // The first column has the name in every language, whatever it is called.
     const name = text(read("title") ?? read("name") ?? cells[0]);
-    const link = LINKED.exec(read("url") ?? "");
+    const url = read("url") ?? "";
+    const link = PLACE.exec(url) ?? LINKED.exec(url);
     const at = point(link?.[1] ?? read("latitude"), link?.[2] ?? read("longitude"));
     const tags = [list, ...(read("tags") ?? "").split(",").map(tag)].filter(Boolean);
     const words = [read("note"), read("comment")].map((value) => text(value, NOTES / 2));
     const notes = text([...words, [...new Set(tags)].join(" ")].filter(Boolean).join("\n"), NOTES);
     if (at) found.place(at, name, text(read("address"), ADDRESS), notes);
-    else if (name) unplaced.set(name.toLowerCase(), { name, ...(notes ? { notes } : {}) });
-    else found.skip();
+    else if (name) {
+      // Two places can have one name; their links tell them apart.
+      const address = text(url, URL_LENGTH);
+      unplaced.set(key([name.toLowerCase(), address]), {
+        name,
+        ...(notes ? { notes } : {}),
+        ...(address ? { url: address } : {}),
+      });
+    } else found.skip();
   }
   if (!columns) throw new TypeError("This file has no list of places: it needs a URL column");
   return { ...found.result(), unplaced: [...unplaced.values()] };
