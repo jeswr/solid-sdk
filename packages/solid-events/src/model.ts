@@ -40,13 +40,22 @@ export function eventDocumentUrl(value: string): string {
 
 /**
  * Whether other guests may read replies. Only named, invited WebIDs can: a link-visible
- * invitation grants the public Append only, never Read on raw replies, so its guest list
- * stays with the organiser whatever `guestListVisible` says.
+ * invitation grants the public Append only, never Read on raw replies, whatever
+ * `guestListVisible` says. What its guests can see instead is `showsGuestList`.
  */
 export function guestListAvailable(
   event: Pick<EventData, "visibility" | "guestListVisible">,
 ): boolean {
   return event.guestListVisible && event.visibility === "invitees";
+}
+
+/**
+ * Whether everyone with the link may read a list of who is coming. That list is a document of its
+ * own which the organiser writes, with names and answers and nothing else; raw replies are never
+ * shown to link holders.
+ */
+export function showsGuestList(event: Pick<EventData, "visibility" | "guestListVisible">): boolean {
+  return event.guestListVisible && event.visibility === "link";
 }
 
 /** Cross-field policy is separate from generated property access. */

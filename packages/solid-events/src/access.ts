@@ -321,6 +321,42 @@ export async function publishAccess(
   }
 }
 
+/** Let everyone read the guest list of a link invitation, and confirm that nobody was given more:
+ * the document is the organiser's own, sealed when it was made. */
+export async function publishGuestList(
+  storage: StorageClient,
+  listUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  await sharing(storage, acpDialect).share(
+    listUrl,
+    { agent: { public: true }, modes: ["read"] },
+    {},
+  );
+  if (!(await isPublicList(storage, listUrl, owner, acpDialect)))
+    throw new Error("Couldn't confirm who can read the guest list");
+}
+
+/** Whether a guest list is open to everyone for reading and to nobody for anything else. */
+export async function isPublicList(
+  storage: StorageClient,
+  listUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<boolean> {
+  const grants = await sharing(storage, acpDialect).grants(listUrl);
+  requireOrganizer(grants, owner);
+  const others = grants.filter(({ agent }) => agent !== owner);
+  return (
+    others.length > 0 &&
+    others.every(
+      ({ agent, modes }) =>
+        typeof agent === "object" && "public" in agent && modes.every((mode) => mode === "read"),
+    )
+  );
+}
+
 const documentsOf = (eventUrl: string) => [eventUrl, new URL("rsvps/", eventUrl).href];
 /** Whether there is nothing at an address; fails when that can't be told. */
 export const isGone = (storage: StorageClient, url: string): Promise<boolean> =>
