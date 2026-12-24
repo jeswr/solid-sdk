@@ -22,7 +22,7 @@ description: Use when fetching or parsing RDF with @jeswr/fetch-rdf, handling Rd
 > `accept` option, accepts only string bodies, declares Node `>=20`, returns no `headers`, and
 > has none of `parseRdfSync`, `createFetchDocumentLoader`, the `engine` option, or the size,
 > quad, term and depth budgets below. Use the workspace package (`workspace:*`). Outside
-> this workspace the current code is not yet available (mirror publishing has not run and npm
+> this workspace the current code is not yet available (check the mirror for a `Mirror-Of:` commit; npm
 > publishing is deferred), so do not rely on the npm build for untrusted input.
 
 ```ts
