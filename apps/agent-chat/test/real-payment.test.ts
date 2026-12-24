@@ -27,6 +27,7 @@ import type { FromHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { readHostView } from "../src/engine/worker/serve.js";
 import { sessionStorage } from "./helpers/session-storage.js";
+import { memoryRecords } from "./helpers/test-real-records.js";
 import { channelWorker } from "./helpers/worker.js";
 
 const shop = "https://shop.example";
@@ -73,23 +74,7 @@ async function fixture(
   const wrongKey = await signingKey();
   const table = new Map<string, unknown>();
   if (options.walletKey) table.set("x402:wallet", options.walletKey);
-  const transaction: TestRealTransaction = async (_mode, run) =>
-    run({
-      async get<T>(id: string) {
-        return structuredClone(table.get(id)) as T | undefined;
-      },
-      async list<T>(prefix: string) {
-        return [...table.entries()].flatMap(([id, row]) =>
-          id.startsWith(prefix) ? [structuredClone(row) as T] : [],
-        );
-      },
-      async put(id, value) {
-        table.set(id, structuredClone(value));
-      },
-      async delete(id) {
-        table.delete(id);
-      },
-    });
+  const transaction = memoryRecords(table);
   const storage = sessionStorage();
   const peers = { acquire: async () => true, listen: () => {}, publish: () => {} };
   let counter = { value: 0, commitment: "" };

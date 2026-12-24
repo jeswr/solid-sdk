@@ -36,6 +36,10 @@ export function testWallet(
 
   return {
     open,
+    /** Drop the key held in memory, once the stored one has been cleared. */
+    forget() {
+      key = undefined;
+    },
     async view(): Promise<TestWalletView> {
       const address = addressFromKey(await open());
       try {

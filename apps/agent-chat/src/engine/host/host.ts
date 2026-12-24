@@ -281,10 +281,13 @@ export class EngineHost {
   #retiredPoint?: SealedCounterCheckpoint;
   #pendingSpend?: string;
   #realMarket?: ReturnType<typeof networkedWorld>;
+  /** Clears this browser's test wallet and payments; set in test mode, with or without a rail. */
+  #discardSavedPayments?: () => Promise<void>;
   #realHolds = new Map<string, HeldRealPayment>();
   #abandonablePayments = new Map<string, PaymentAbandonEvidence>();
   #realPaymentsRestored = false;
   #wallet?: TestWalletView;
+  #walletEpoch = 0;
   #realPaymentNotice?: string;
   #refreshAfterRelease = false;
   #testSpend = 0;
@@ -457,6 +460,7 @@ export class EngineHost {
         checkout: (purchase) => host.#beginRealPurchase(purchase),
       });
       host.#market = market;
+      host.#discardSavedPayments = () => market.discardSaved();
       if (rpcUrl) host.#realMarket = market;
     }
     host.#storage = options.storage ?? indexedDbEngineStorage(mode);
@@ -548,6 +552,12 @@ export class EngineHost {
         throw new Error(
           "Only a browser with no saved test-mode session can discard the pod's session.",
         );
+      // The page says the test wallet and unfinished payments are not carried over. Clear them
+      // first: if that fails, nothing has changed and the person can try again.
+      this.#walletEpoch++;
+      await this.#discardSavedPayments?.();
+      this.#walletEpoch++;
+      this.#wallet = undefined;
       const counter = this.#options?.podCounter;
       const retired = await counter?.retire().catch(() => undefined);
       if (!counter || !retired) {
@@ -569,6 +579,7 @@ export class EngineHost {
         this.#retiredPoint = undefined;
         this.#publish();
       }
+      if (!this.stopped) this.#refreshWallet();
     });
   }
 
@@ -3096,9 +3107,11 @@ export class EngineHost {
 
   #refreshWallet() {
     if (import.meta.env.MODE !== "real") return;
+    const epoch = this.#walletEpoch;
     void this.#realMarket?.walletView()?.then(
       (wallet) => {
-        if (this.#closed) return;
+        // A wallet read before a discard is no longer this session's wallet.
+        if (this.#closed || epoch !== this.#walletEpoch) return;
         this.#wallet = wallet;
         this.#publish();
       },
