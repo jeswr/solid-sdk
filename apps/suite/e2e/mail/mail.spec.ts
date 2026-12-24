@@ -164,12 +164,18 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   await expect(
     page.locator("tr[data-thread]").filter({ hasText: "Re: Saturday at the garden" }),
   ).toBeVisible();
+  // Phones keep the search field behind a button in the header.
+  if ((page.viewportSize()?.width ?? 1280) < 768)
+    await page.getByRole("button", { name: "Search mail", exact: true }).click();
   await page
     .getByRole("searchbox", { name: "Search mail", exact: true })
     .fill('subject:"Re: Saturday at the garden"');
   await page.getByRole("searchbox", { name: "Search mail", exact: true }).press("Enter");
   await expect(page.locator("tr[data-thread]")).toHaveCount(1);
   await expect(page.locator("tr[data-thread]")).toContainText("Re: Saturday at the garden");
+  // Leaves the header's search button, whose tooltip stays open while it has focus.
+  await page.locator("tr[data-thread]").focus();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await accessible(page);
   await capture(page, info, "search");
 });

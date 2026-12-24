@@ -72,6 +72,8 @@ test("a blocked person's messages collapse, can be shown one at a time, and come
   await page.goto("/chat");
   await page.getByRole("button", { name: "Blocked people (1)", exact: true }).click();
   const people = page.getByRole("dialog", { name: "Blocked people", exact: true });
+  // The page's title arrives just after its content.
+  await expect(page).toHaveTitle(/Chat/);
   expect(await violations(page)).toEqual([]);
   await people.getByRole("button", { name: /^Unblock Dana/ }).click();
   await expect(people.getByRole("button", { name: /^Unblock/ })).toHaveCount(0);
