@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, toast } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
@@ -37,7 +38,7 @@ export function SentFile({
       .file(url, form, { maxBytes: MAX_FILE_BYTES })
       .then((blob) => {
         if (!live) return;
-        shown = URL.createObjectURL(new Blob([blob], { type }));
+        shown = rasterBlobUrl(new Blob([blob], { type }));
         setPicture(shown);
       })
       // The file can still be asked for with the button, which says what went wrong.
