@@ -111,6 +111,8 @@ interface ImportSelection {
   resume: ProjectImportState;
 }
 
+const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
 export function TasksImportDialog() {
   const { cache } = useTasks();
   const router = useRouter();
@@ -241,7 +243,8 @@ export function TasksImportDialog() {
           offset += draft.tasks.length;
         }
       }
-      const title = selected.length === 1 ? selected[0]?.name.trim() : `${created.length} projects`;
+      const title =
+        selected.length === 1 ? selected[0]?.name.trim() : counted(created.length, "project");
       const links = created.map(({ title, href }) => (
         <Link key={href} href={href}>
           Open {title}
@@ -251,15 +254,15 @@ export function TasksImportDialog() {
         links.length > 1 ? <div className="tsk-import-links">{links}</div> : links[0];
       if (failed || setupFailed)
         toast.error(
-          `Imported ${imported} tasks into ${title}.${failed ? ` ${failed} tasks failed.` : ""}${setupFailed ? ` ${setupFailed} projects failed.` : ""}`,
+          `Imported ${counted(imported, "task")} into ${title}.${failed ? ` ${counted(failed, "task")} failed.` : ""}${setupFailed ? ` ${counted(setupFailed, "project")} failed.` : ""}`,
           { description },
         );
       else if (job.signal.aborted)
         toast.info(
-          `Import cancelled. Imported ${imported} tasks into ${title}. Already-created tasks stay.`,
+          `Import cancelled. Imported ${counted(imported, "task")} into ${title}. Already-created tasks stay.`,
           { description },
         );
-      else toast.success(`Imported ${imported} tasks into ${title}`, { description });
+      else toast.success(`Imported ${counted(imported, "task")} into ${title}`, { description });
       if (controller.current !== job) return;
       if ((failed || setupFailed) && !job.signal.aborted) {
         // A retry must never create another project for a list already processed in this batch.
@@ -353,9 +356,11 @@ export function TasksImportDialog() {
               onChange={(event) => change(index, { name: event.target.value })}
             />
             <p>
-              {kind === "todoist" && `${draft.sections.length} sections · `}
-              {draft.tasks.length} tasks ·{" "}
-              {draft.tasks.filter((task) => task.parentId !== null).length} sub-tasks
+              {[
+                ...(kind === "todoist" ? [counted(draft.sections.length, "section")] : []),
+                counted(draft.tasks.length, "task"),
+                counted(draft.tasks.filter((task) => task.parentId !== null).length, "sub-task"),
+              ].join(" · ")}
             </p>
           </fieldset>
         ))}
@@ -394,7 +399,7 @@ export function TasksImportDialog() {
             }
             onClick={() => void start()}
           >
-            Import {count} tasks
+            Import {counted(count, "task")}
           </Button>
         </DialogFooter>
       </DialogContent>

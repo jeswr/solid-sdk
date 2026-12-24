@@ -3,6 +3,7 @@
 import { createRequire } from "node:module";
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { OfflineTaskStore, type Saved, TasksOffline } from "../../src/apps/tasks/state/offline";
 import {
   cacheKey,
@@ -142,6 +143,25 @@ describe("tasks already read", () => {
       item.title = "Changed here";
     });
     expect(titles(await first.store.listTasks(folder, { reuse: true }))).toContain("Changed here");
+  });
+  it("fetches from the pod when this device keeps no copy, or cannot read the one it has", async () => {
+    const { pod, inbox } = await seeded();
+    const folder = inbox.tracker.stateStore as string;
+    const options = { storage, webId, fetch: pod.fetch, now: () => now };
+    const plain = new TaskStore(options);
+    const broken = new (class extends TaskStore {
+      protected override savedMember() {
+        return Promise.reject(new Error("Unreadable"));
+      }
+    })(options);
+    for (const store of [plain, broken]) {
+      expect(titles(await store.listTasks(folder, { reuse: true }))).toEqual([
+        "One",
+        "Three",
+        "Two",
+      ]);
+      expect(taskReads(pod)).toHaveLength(3);
+    }
   });
   it("skips what is not a task and reports a failed read", async () => {
     const { pod, inbox, items, first } = await seeded();
@@ -320,7 +340,7 @@ describe("loading every project", () => {
   it("reports them together, except one that somebody opens meanwhile", async () => {
     const { pod, first } = await seeded();
     for (let index = 0; index < 12; index++) await first.store.createProject(`Project ${index}`);
-    const { store, cache } = await visit(pod);
+    const { cache } = await visit(pod);
     let reports = 0;
     const stop = cache.subscribe(() => reports++);
     await cache.loadEveryProject();
