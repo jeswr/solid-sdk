@@ -308,6 +308,8 @@ it.each([
     ) as HTMLElement;
     expect(rename).toBeDefined();
     await act(async () => rename.click());
+    // The dialog opens once the menu has closed, which takes a moment on a busy machine.
+    await vi.waitFor(() => expect(document.querySelector("#rename-title")).not.toBeNull());
     const input = document.querySelector("#rename-title") as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
