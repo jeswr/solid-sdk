@@ -155,6 +155,28 @@ describe("purging and counting", () => {
     expect(sessionStorage.getItem(upload)).toBeNull();
   });
 
+  it("lists everything Chat keeps, and removes the people and rooms it names", () => {
+    const kinds = /type Kind = ([^;]+);/.exec(
+      readFileSync(join("src/apps/chat/state/local-state.ts"), "utf8"),
+    )?.[1];
+    const names = [...(kinds ?? "").matchAll(/"([^"]+)"/g)].map(([, name]) => name as string);
+    expect(names).toContain("blocked-here");
+    const key = (kind: string) =>
+      `solid-suite:chat:v1:${kind}:${JSON.stringify([alice.webId, "https://carol.example/"])}`;
+    for (const name of names) {
+      expect(entryFor(key(name)), name).toBeDefined();
+      localStorage.setItem(key(name), "{}");
+    }
+    purgeDeviceKeys(alice, [bob]);
+    // A block that only this device knows of still holds at the next sign-in.
+    expect(names.filter((name) => localStorage.getItem(key(name)) !== null).sort()).toEqual([
+      "access",
+      "blocked-here",
+      "draft",
+      "outbox",
+    ]);
+  });
+
   it("removes Journal's drafts and what was being typed in Tasks", () => {
     const journal = `journal:draft:1:${JSON.stringify([alice.webId, alice.storageUrl, "new"])}`;
     const elsewhere = [

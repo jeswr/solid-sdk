@@ -4,7 +4,7 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { type EffectivePolicy, type Grant, readWac, writeWac } from "@jeswr/pod-access";
-import { addGrant, readGrants, sealDataset } from "@jeswr/pod-access/roles";
+import { addGrant, readGrants, removeGrant, sealDataset } from "@jeswr/pod-access/roles";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -731,6 +731,26 @@ describe("access that followed a collection is taken back with it", () => {
     expect(await directory.retract(album)).toEqual({ removed: [], kept: [], failed: [] });
     expect(await roles(photo)).toEqual({ [family.id]: "editor" });
     expect(await records()).toEqual({});
+  });
+  // The photo holds a copy of the folder's rule for the group: only the owner's own share adds one.
+  it("gives a group a rule of its own on an item when the owner shares it, not when it follows an album", async () => {
+    const { directory, fetch, family, team, album, photo, follow, acls } = await albums();
+    const space = new URL(".", photo).href;
+    await directory.share(family.id, space, "viewer");
+    await directory.share(team.id, photo, "viewer");
+    const rules = () => (acls.get(`${photo}.acl`)?.body ?? "").split(family.id).length - 1;
+    const copied = rules();
+    expect(copied).toBeGreaterThan(0);
+    await directory.share(family.id, album, "viewer");
+    await follow(album, photo);
+    expect(rules()).toBe(copied);
+    await directory.share(family.id, photo, "viewer");
+    expect(rules()).toBe(copied + 1);
+    const options = { fetch, root, webId: owner, model: "wac" as const };
+    const agent = { type: "group" as const, id: family.id };
+    await removeGrant([space], agent, { ...options, kind: "folder" });
+    const grants = (await readGrants(photo, options)).grants;
+    expect(grants.some((grant) => "id" in grant.agent && grant.agent.id === family.id)).toBe(true);
   });
   it("reports what could not be changed and retries it next time", async () => {
     const hooks: { beforePut?: (url: string) => Promise<void> } = {};

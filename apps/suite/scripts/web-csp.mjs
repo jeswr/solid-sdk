@@ -7,7 +7,7 @@
  * Next writes each page's data as an inline script, so the hashes differ per page and one
  * response header cannot hold them. Pages with an item in their address (`/docs/d/[ref]`) are
  * rendered when first requested; opened directly, they carry the response headers of
- * next.config.ts only. Opened from another page they stay in that page's document and policy.
+ * next.config.ts only, with a wider script policy. Opened from another page they stay in that page's document and policy.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { assertParseableScripts, hash, inlineBodies } from "./csp-hashes.mjs";
