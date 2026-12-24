@@ -223,6 +223,14 @@ async function share(page: Page) {
 test("a trip is shared to view, and a booking added later is shared with one press", async ({
   page,
 }) => {
+  // Adding someone looks for their account first.
+  await page.context().route("https://anna.example/**", (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      contentType: "text/turtle",
+      body: '<#me> <http://xmlns.com/foaf/0.1/name> "Anna" .',
+    }),
+  );
   await open(page);
   const dialog = await share(page);
   const listed = dialog.getByRole("list", { name: "Bookings that are shared", exact: true });
