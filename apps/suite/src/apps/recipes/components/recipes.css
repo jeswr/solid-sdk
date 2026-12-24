@@ -220,10 +220,6 @@
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 .recipes-card h2 {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
   overflow-wrap: anywhere;
   font-size: var(--text-md);
   font-weight: 600;
