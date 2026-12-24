@@ -45,9 +45,10 @@ import {
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
+import { isOwnStorage } from "../lib/client/ownership";
 import { DriveOperationInProgressError } from "../lib/client/source-operations";
 import { documentApp, documentHref } from "../lib/documents/documents";
-import { hrefFor, openHrefFor } from "../lib/files/urls";
+import { foreignHrefFor, hrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import {
   type BatchResult,
@@ -603,15 +604,22 @@ export function useDriveActions() {
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
       // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
-      // it preview-only and records where it came from. That page hands on only a spreadsheet, to
-      // Sheets, which reads it as cautiously: no account, no other address, nothing written.
-      if (item.kind === "folder" || (item as { announced?: boolean }).announced) {
+      // it preview-only and records where it came from. That page hands on only a spreadsheet or
+      // presentation, to an app that reads it as cautiously: no account, no other site's address
+      // unasked, and nothing of the sender's written.
+      const app = item.app ?? documentApp(item, session.storageUrl);
+      const foreign = !isOwnStorage(item.url, session.storageUrl);
+      if ((item as { announced?: boolean }).announced || (foreign && app)) {
         if (!mayLeavePreview()) return;
-        router.push(openHrefFor(item));
+        router.push(foreignHrefFor(item));
+        return;
+      }
+      if (item.kind === "folder") {
+        if (!mayLeavePreview()) return;
+        router.push(hrefFor(item));
         return;
       }
       // Documents from other suite apps open in their editor, not the generic preview.
-      const app = item.app ?? documentApp(item, session.storageUrl);
       if (app) {
         if (!mayLeavePreview()) return;
         router.push(documentHref(app, item.url));
@@ -695,7 +703,11 @@ export function useDriveActions() {
 
   const copyLink = useCallback(
     async (item: DriveItem) => {
-      const link = `${process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : location.origin}${hrefFor(item)}`;
+      // Only Drive's page can tell what another person's file is.
+      const page = isOwnStorage(item.url, session.storageUrl)
+        ? hrefFor(item)
+        : foreignHrefFor({ url: item.url, kind: item.kind });
+      const link = `${process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : location.origin}${page}`;
       try {
         await navigator.clipboard.writeText(link);
         const snapshot = await loadSharing(session, item.url).catch(() => undefined);

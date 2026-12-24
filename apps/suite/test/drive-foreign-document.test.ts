@@ -1,11 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
-// A friend's spreadsheet and its fictional pod: shown as a table, read without the network.
+// Other people's spreadsheets and presentations: opened in their own apps, or shown by Drive.
+import { newDeck, serializeDeck } from "@jeswr/solid-slides";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DriveError } from "../src/apps/drive/lib/client/client";
 import { foreignPreviewFetch, foreignSecondaryFetch } from "../src/apps/drive/lib/preview/foreign";
 import { isWorkbookAddress, readWorkbook } from "../src/apps/drive/lib/preview/workbook";
 import { workbookLayout } from "../src/apps/sheets/lib/model";
 import { workbookHref } from "../src/apps/sheets/lib/routes";
+import { deckHref, isDeckAddress } from "../src/apps/slides/lib/deck-link";
 import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
 import { h, mount } from "./drive-ui-dom";
 
@@ -17,12 +19,15 @@ const client = {
   read: vi.fn(async (url: string) => {
     const body = files.get(url);
     if (body === undefined) throw new Error("Not found");
-    return new Blob([body]);
+    return new Blob([body], { type: url.endsWith(".ttl") ? "text/turtle" : "" });
   }),
 };
 const recordOpen = vi.hoisted(() => vi.fn());
-const mocks = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => mocks }));
+const mocks = vi.hoisted(() => ({ replace: vi.fn(), search: "" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => mocks,
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}));
 const solid = () => ({
   mode: "solid",
   storageUrl: "https://alice.example/",
@@ -34,7 +39,7 @@ const drive = { client, session: solid() };
 vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => drive }));
 vi.mock("../src/apps/drive/state/shared", () => ({ useRecordSharedOpen: () => recordOpen }));
 
-import { ForeignWorkbook } from "../src/apps/drive/components/foreign-workbook";
+import { ForeignDocument } from "../src/apps/drive/components/foreign-document";
 
 beforeEach(async () => {
   recordOpen.mockClear();
@@ -100,6 +105,7 @@ let sent: { url: string; method: string; credentials: string | undefined }[];
 beforeEach(() => {
   sent = [];
   mocks.replace.mockClear();
+  mocks.search = "";
   drive.session = solid();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -109,7 +115,7 @@ beforeEach(() => {
 });
 const network = globalThis.fetch;
 afterEach(() => vi.stubGlobal("fetch", network));
-const show = (url = BOOK) => mount(h(ForeignWorkbook, { url, fallback: h("p", null, "Folder") }));
+const show = (url = BOOK) => mount(h(ForeignDocument, { url, fallback: h("p", null, "Folder") }));
 
 it("opens in Sheets once its title is read, and records the open", async () => {
   const view = await show();
@@ -175,6 +181,89 @@ it("falls back to the folder when there is no workbook to read", async () => {
   expect(recordOpen).not.toHaveBeenCalled();
   expect(sent).toEqual([]);
   await view.unmount();
+});
+
+const DECK = `${FRIENDS}slides/seed-library.ttl`;
+
+it("recognises only a Turtle file directly inside slides/", () => {
+  expect(isDeckAddress(DECK)).toBe(true);
+  expect(isDeckAddress(`${FRIENDS}slides/`)).toBe(false);
+  expect(isDeckAddress(`${FRIENDS}slides/plot.png`)).toBe(false);
+  expect(isDeckAddress(`${FRIENDS}slides/old/a.ttl`)).toBe(false);
+  expect(isDeckAddress(`${FRIENDS}notes/a.ttl`)).toBe(false);
+  expect(isDeckAddress(`${DECK}?x=1`)).toBe(false);
+  expect(isDeckAddress(`${DECK}#it`)).toBe(false);
+  // Slides would open its own list for this one.
+  expect(isDeckAddress(`${FRIENDS}slides/a|b.ttl`)).toBe(false);
+});
+
+it("opens a presentation in Slides once its title is read, and records the open", async () => {
+  const view = await show(DECK);
+  await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(deckHref(DECK)));
+  const link = view.host.querySelector("a");
+  expect(link?.getAttribute("href")).toBe(deckHref(DECK));
+  expect(link?.textContent).toBe("Open presentation in Slides");
+  expect(recordOpen).toHaveBeenCalledExactlyOnceWith({
+    url: DECK,
+    name: "A seed library for Little Lantern",
+    kind: "file",
+    contentType: "text/turtle",
+  });
+  expect(client.read.mock.calls.map(([url]) => url)).toEqual([DECK]);
+  expect(sent).toEqual([]);
+  expect(drive.session.fetch).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it("leaves a private presentation to Slides, which asks before it uses the account", async () => {
+  client.read.mockRejectedValueOnce(new DriveError("forbidden", 401, DECK));
+  const view = await show(DECK);
+  await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(deckHref(DECK)));
+  expect(recordOpen).not.toHaveBeenCalled();
+  expect(drive.session.fetch).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it("keeps other files in a slides folder, and presentations Slides refuses, in Drive", async () => {
+  files.set(DECK, '<#it> <https://schema.org/name> "Shopping" .');
+  // Slides follows a link to another server only where it is public.
+  const local = "http://192.168.1.5/slides/a.ttl";
+  files.set(local, await serializeDeck(local, newDeck("Local")));
+  for (const url of [DECK, local]) {
+    const view = await show(url);
+    await vi.waitFor(() => expect(view.host.textContent).toBe("Folder"));
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(recordOpen).not.toHaveBeenCalled();
+    await view.unmount();
+  }
+  // An address on the reader's own network isn't asked for a title.
+  expect(client.read.mock.calls.map(([url]) => url)).toEqual([DECK]);
+});
+
+it("names a presentation that has no title, and shows a file that Slides sent back", async () => {
+  files.set(DECK, await serializeDeck(DECK, { ...newDeck(), name: " " }));
+  const view = await show(DECK);
+  await vi.waitFor(() =>
+    expect(recordOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Untitled presentation" }),
+    ),
+  );
+  await view.unmount();
+  client.read.mockClear();
+  mocks.search = "as=file";
+  const file = await show(DECK);
+  expect(file.host.textContent).toBe("Folder");
+  expect(client.read).not.toHaveBeenCalled();
+  await file.unmount();
+});
+
+it("never looks into the reader's own files or other people's plain ones", async () => {
+  for (const url of ["https://alice.example/slides/a.ttl", `${FRIENDS}photos/a.jpg`]) {
+    const view = await show(url);
+    await vi.waitFor(() => expect(view.host.textContent).toBe("Folder"));
+    await view.unmount();
+  }
+  expect(client.read).not.toHaveBeenCalled();
 });
 
 it("reads the demo's fictional pods through the demo session, and nothing else that way", async () => {

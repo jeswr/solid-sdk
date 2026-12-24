@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -75,6 +76,14 @@ const mock = vi.hoisted(() => {
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
     beforeCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
+    syncExecuteCommand: vi.fn((_id: string, _params: object) => true),
+  };
+  const bridge = {
+    dirty: false,
+    sheetId: "data" as string | undefined,
+    getEditorDirty: () => bridge.dirty,
+    getEditLocation: () => (bridge.sheetId ? { sheetId: bridge.sheetId } : null),
+    disableForceKeepVisible: vi.fn(),
   };
   const univer = {
     dispose: vi.fn(),
@@ -83,21 +92,24 @@ const mock = vi.hoisted(() => {
       get: (token: string) =>
         token === "command-service"
           ? commandService
-          : token === "selections"
-            ? {
-                // biome-ignore lint/style/useNamingConvention: Univer observable
-                selectionChanged$: {
-                  subscribe: (callback: () => void) => {
-                    events.set("selection", callback);
-                    return selectionSubscription;
+          : token === "editor-bridge"
+            ? bridge
+            : token === "selections"
+              ? {
+                  // biome-ignore lint/style/useNamingConvention: Univer observable
+                  selectionChanged$: {
+                    subscribe: (callback: () => void) => {
+                      events.set("selection", callback);
+                      return selectionSubscription;
+                    },
                   },
-                },
-              }
-            : interceptor,
+                }
+              : interceptor,
     }),
   };
   return {
     api,
+    bridge,
     commandService,
     workbook,
     sheet,
@@ -125,6 +137,7 @@ const mock = vi.hoisted(() => {
 vi.mock("@univerjs/preset-sheets-core", () => ({
   UniverSheetsCorePreset: mock.preset,
   ILayoutService: "layout",
+  IEditorBridgeService: "editor-bridge",
   BaseFunction: class {},
 }));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
@@ -1093,4 +1106,146 @@ it.each([
   else expect(type).not.toThrow();
   expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);
   engine.dispose();
+});
+
+describe("text still being typed in a cell", () => {
+  const Editor = "sheet.operation.set-cell-edit-visible";
+  const show = (visible: boolean) =>
+    mock.emit({ type: 2, id: Editor, params: { visible } as never });
+  const type = () => mock.emit({ type: 1, id: "doc.mutation.rich-text-editing" });
+  /** Closes the editor as Univer does: the value is in the workbook before the command returns. */
+  const closing = (write = true) =>
+    mock.commandService.syncExecuteCommand.mockImplementation(() => {
+      if (write) mock.emit(mutation);
+      show(false);
+      return true;
+    });
+  beforeEach(() => {
+    mock.bridge.dirty = false;
+    mock.bridge.sheetId = "data";
+    mock.workbook.setActiveSheet("data");
+    vi.clearAllMocks();
+    closing();
+  });
+
+  it("puts it in the workbook and tells the save queue before returning, once", async () => {
+    const engine = await mount();
+    const changed = vi.fn();
+    const typing = vi.fn();
+    engine.onChange(changed);
+    const stop = engine.onTyping?.(typing);
+    expect(engine.commitEdit?.()).toBe(false);
+    expect(mock.commandService.syncExecuteCommand).not.toHaveBeenCalled();
+    show(true);
+    // Opened, but nothing typed yet.
+    expect(typing).not.toHaveBeenCalled();
+    type();
+    type();
+    expect(typing.mock.calls).toEqual([[true]]);
+    expect(engine.commitEdit?.()).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledWith("here");
+    expect(typing.mock.calls).toEqual([[true], [false]]);
+    expect(mock.commandService.syncExecuteCommand).toHaveBeenCalledWith(Editor, {
+      unitId: "book",
+      visible: false,
+    });
+    expect(mock.bridge.disableForceKeepVisible).toHaveBeenCalledOnce();
+    expect(mock.workbook.setActiveSheet).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(engine.commitEdit?.()).toBe(false);
+    stop?.();
+    show(true);
+    type();
+    expect(typing).toHaveBeenCalledTimes(2);
+    engine.dispose();
+    expect(engine.commitEdit?.()).toBe(false);
+  });
+
+  it("counts a cell emptied with Backspace, and says nothing was typed in one only opened", async () => {
+    const engine = await mount();
+    const typing = vi.fn();
+    engine.onTyping?.(typing);
+    mock.bridge.dirty = true;
+    show(true);
+    expect(typing).toHaveBeenCalledWith(true);
+    show(false);
+    mock.bridge.dirty = false;
+    show(true);
+    closing(false);
+    expect(engine.commitEdit?.()).toBe(false);
+    engine.dispose();
+  });
+
+  it("goes back to the edited cell's sheet first, which Univer needs to write at once", async () => {
+    const engine = await mount();
+    show(true);
+    type();
+    mock.workbook.setActiveSheet("other");
+    mock.workbook.setActiveSheet.mockClear();
+    engine.commitEdit?.();
+    expect(mock.workbook.setActiveSheet).toHaveBeenCalledWith("data");
+    show(true);
+    mock.bridge.sheetId = undefined;
+    mock.workbook.setActiveSheet.mockClear();
+    engine.commitEdit?.();
+    expect(mock.workbook.setActiveSheet).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it("commits before a lock would refuse it, and never for a reader", async () => {
+    const engine = await mount();
+    const changed = vi.fn();
+    engine.onChange(changed);
+    show(true);
+    type();
+    engine.setCommentsLoading?.(true);
+    expect(changed).toHaveBeenCalledOnce();
+    engine.setCommentsLoading?.(false);
+    show(true);
+    type();
+    engine.setReadOnly(true);
+    expect(changed).toHaveBeenCalledTimes(2);
+    const typing = vi.fn();
+    engine.onTyping?.(typing);
+    show(true);
+    type();
+    expect(typing).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it("forgets it when another workbook is loaded", async () => {
+    const engine = await mount();
+    const typing = vi.fn();
+    show(true);
+    type();
+    engine.onTyping?.(typing);
+    engine.load(initial());
+    expect(typing.mock.calls).toEqual([[false]]);
+    expect(engine.commitEdit?.()).toBe(false);
+    engine.dispose();
+  });
+
+  it("gives the formula editor time to finish when it is closed straight after", async () => {
+    vi.useFakeTimers();
+    try {
+      const engine = await mount();
+      show(true);
+      type();
+      engine.commitEdit?.();
+      engine.dispose();
+      expect(mock.univer.dispose).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(mock.univer.dispose).toHaveBeenCalledOnce();
+      const next = await mount();
+      show(true);
+      next.commitEdit?.();
+      vi.runAllTimers();
+      next.dispose();
+      expect(mock.univer.dispose).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -15,8 +15,9 @@ import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { rankResults } from "../lib/search-rank";
 import type { SearchSource } from "../lib/search-results";
-import { PodIndex, rdfContentType } from "./pod-index";
+import { MAX_BODY, PodIndex, rdfContentType } from "./pod-index";
 import { podSearchResponse } from "./pod-results";
+import { readWorkbookText } from "./workbook-text";
 
 const MAX_REQUESTS = 200;
 const MAX_DEPTH = 4;
@@ -68,7 +69,9 @@ interface WalkSink {
   /** This version was read before. */
   isCurrent?(entry: Entry): boolean;
   container(url: string, entries: readonly Entry[], complete: boolean): void | Promise<void>;
-  resource(entry: Entry, dataset: DatasetCore): void | Promise<void>;
+  resource(entry: Entry, dataset: DatasetCore, text?: string): void | Promise<void>;
+  /** The file with the text of this document, when it is kept apart, and how to read it. */
+  text?(entry: Entry): (() => Promise<string>) | undefined;
   /** A document whose listing gave no type, and which turned out not to be RDF. */
   file?(entry: Entry): void;
   /** A document that was not read: too large, refused, broken or over the limit. */
@@ -154,7 +157,14 @@ async function walkPod(
       }
       if (!spend()) throw new Error("Search request budget reached");
       const { dataset } = await fetchRdf(item.url, { fetch, signal, maxBytes: MAX_BYTES });
-      return () => sink.resource(item, dataset);
+      const readText = sink.text?.(item);
+      if (!readText) return () => sink.resource(item, dataset);
+      const text = spend() ? await readText().catch(() => undefined) : undefined;
+      return async () => {
+        await sink.resource(item, dataset, text);
+        // Found by its name for now; its text is asked for again later.
+        if (text === undefined) skipped(item);
+      };
     }
     const entries: Entry[] = [];
     let cursor: PageCursor | undefined;
@@ -289,11 +299,16 @@ export function createPodSearchSource(
     return response;
   };
   let index = new PodIndex(storageUrl);
+  const textOf = ({ url }: Entry) => {
+    const workbook = index.workbook(url);
+    return workbook && (() => readWorkbookText(workbook.cells, MAX_BODY, fetch, signal));
+  };
   const sink: WalkSink = {
+    text: textOf,
     wants: ({ url }) => !index.skips(url),
     isCurrent: (entry) => index.isCurrent(entry),
     container: (url, entries, complete) => index.list(url, entries, complete),
-    resource: (entry, dataset) => index.describe(entry, dataset),
+    resource: (entry, dataset, text) => index.describe(entry, dataset, text),
     file: (entry) => index.name(entry),
     unread: (entry) => index.unread(entry),
   };
@@ -339,7 +354,14 @@ export function createPodSearchSource(
         return true;
       }
       const { dataset } = await fetchRdf(url, { fetch, signal, maxBytes: MAX_BYTES });
-      index.describe(entry, dataset);
+      const readText = textOf(entry);
+      const text = await readText?.().catch(() => undefined);
+      signal.throwIfAborted();
+      index.describe(entry, dataset, text);
+      if (readText && text === undefined) {
+        index.unread(entry);
+        partial = true;
+      }
       return true;
     } catch (error) {
       signal.throwIfAborted();
@@ -420,7 +442,7 @@ export function createPodSearchSource(
       const address = url.split("#")[0] as string;
       // Before the first search there is nothing to correct.
       if ((builtAt === undefined && !updating) || !address.startsWith(storageUrl)) return;
-      if (!index.skips(address)) changes.add(address);
+      if (!index.skips(address)) changes.add(index.workbook(address)?.index ?? address);
     },
     expire() {
       if (builtAt !== undefined) builtAt = 0;

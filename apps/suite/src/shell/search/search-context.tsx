@@ -191,6 +191,8 @@ export function useAppSearchItems(
   webId: string,
   app: AppItems["app"],
   items: AppItems["items"] | undefined,
+  /** Add these to what is found in the account's storage, instead of searching only them. */
+  extra = false,
 ): void {
   const register = useContext(AppItemsContext);
   const latest = useRef(items);
@@ -198,6 +200,7 @@ export function useAppSearchItems(
   // Lists are often rebuilt with nothing new in them, which must not start a search again.
   const key = items && JSON.stringify(items);
   useEffect(() => {
-    if (key !== undefined && latest.current) register?.({ webId, app, items: latest.current });
-  }, [register, webId, app, key]);
+    if (key !== undefined && latest.current)
+      register?.({ webId, app, items: latest.current, extra });
+  }, [register, webId, app, key, extra]);
 }

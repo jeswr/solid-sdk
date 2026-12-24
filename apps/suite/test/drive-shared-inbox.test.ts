@@ -36,7 +36,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { SharedView } from "../src/apps/drive/components/views";
-import { hrefFor, openHrefFor } from "../src/apps/drive/lib/files/urls";
+import { foreignHrefFor, hrefFor } from "../src/apps/drive/lib/files/urls";
 import { sharedRowTime, withInboxShares } from "../src/apps/drive/lib/sharing/inbox-rows";
 import { DriveProvider } from "../src/apps/drive/state/drive-context";
 import { type SharedInbox, useSharedInbox } from "../src/apps/drive/state/shared-inbox";
@@ -147,8 +147,14 @@ describe("withInboxShares", () => {
 
 it("marks announced Drive links so the page keeps them preview-only", () => {
   const item = { url: `${SENDER}a.txt`, kind: "file" as const };
-  expect(openHrefFor(item)).toBe(hrefFor(item));
-  expect(openHrefFor({ ...item, announced: true })).toBe(`${hrefFor(item)}?from=announced`);
+  expect(foreignHrefFor(item)).toBe(hrefFor(item));
+  expect(foreignHrefFor({ ...item, announced: true })).toBe(`${hrefFor(item)}?from=announced`);
+  // Whatever app it may belong to, Drive's page looks at it first.
+  const deck = { url: `${SENDER}slides/a.ttl`, kind: "file" as const, app: "slides" as const };
+  expect(foreignHrefFor({ ...deck, announced: true })).toBe(
+    `${foreignHrefFor({ url: deck.url, kind: "file" })}?from=announced`,
+  );
+  expect(foreignHrefFor(deck)).toMatch(/^\/drive\/p\//);
 });
 
 describe("useSharedInbox", () => {

@@ -81,6 +81,9 @@ async function openEveryDocument(pod: DemoPod) {
     if (data) documents.push({ url, data });
   }
   const store = createDocsStore({ podRoot: DEMO_ROOT, webId: DEMO_WEBID, fetchImpl: pod.fetch });
+  // A file's own date is when it was last written, also when it only came back from Trash.
+  const listed = new Map((await store.list()).map(({ url, modified }) => [url, modified]));
+  for (const { url, data } of documents) expect(listed.get(url)).toBe(data.modified);
   expect((await store.list()).map(({ url }) => url).sort()).toEqual(
     documents.map(({ url }) => url).sort(),
   );

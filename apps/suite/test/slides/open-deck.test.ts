@@ -1,5 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
-import { type DeckRepository, newDeck, type StoredDeck } from "@jeswr/solid-slides";
+import {
+  type DeckRepository,
+  InvalidDeckError,
+  newDeck,
+  type StoredDeck,
+} from "@jeswr/solid-slides";
 import { type ReactNode, useContext } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, click, h, mount } from "../drive-ui-dom";
@@ -22,6 +27,7 @@ vi.mock("../../src/apps/slides/components/deck-editor", () => ({
   },
 }));
 
+import { plainFileHref } from "../../src/apps/drive/lib/files/urls";
 import { OpenDeck } from "../../src/apps/slides/components/open-deck";
 import { SharedDeckContext } from "../../src/apps/slides/components/slide-picture";
 import { readSharedDecks } from "../../src/apps/slides/state/shared-decks";
@@ -100,6 +106,14 @@ it("asks before a private presentation learns who the reader is", async () => {
     name: "Plan",
     owner: "Alice Wilder",
   });
+  await view.unmount();
+});
+it("leads back to Drive from a file that isn't a presentation", async () => {
+  read.mockRejectedValue(new InvalidDeckError(null));
+  const { view } = await open();
+  expect(view.host.textContent).toContain("This isn't a presentation");
+  expect(view.host.querySelector("a")?.getAttribute("href")).toBe(plainFileHref(url));
+  expect(plainFileHref(url)).toMatch(/^\/drive\/p\/[^?]+\?as=file&from=announced$/);
   await view.unmount();
 });
 it("shows a presentation anyone may read as view only, until the reader opens it as themselves", async () => {

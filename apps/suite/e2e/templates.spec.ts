@@ -12,6 +12,14 @@ test("demo Docs creates Meeting notes, saves a pod template and reuses it", asyn
   await expect(
     gallery.getByRole("button", { name: "Use Team standup", exact: true }),
   ).toBeVisible();
+  // Where a template is from once ran on from its description, after the app's internal name.
+  const use = gallery.getByRole("button", { name: "Use Meeting notes", exact: true });
+  await expect(use.locator("small")).toHaveText(/^[^·]+ · Built-in$/);
+  const about = await use.locator("small").evaluate((small) => ({
+    top: small.getBoundingClientRect().top,
+    above: small.previousElementSibling?.getBoundingClientRect().bottom ?? Number.NaN,
+  }));
+  expect(about.top).toBeGreaterThanOrEqual(about.above);
   const audit = await new AxeBuilder({ page }).analyze();
   expect(seriousViolations(audit)).toEqual([]);
   await gallery.getByRole("button", { name: "Use Meeting notes", exact: true }).click();
@@ -23,6 +31,24 @@ test("demo Docs creates Meeting notes, saves a pod template and reuses it", asyn
   await menus.getByRole("menuitem", { name: "File", exact: true }).click();
   await page.getByRole("menuitem", { name: "Save as template", exact: true }).click();
   const save = page.getByRole("dialog", { name: "Save as template" });
+  // Each label sits nearer its own field than the one above.
+  const gaps = await save.locator("form").evaluate((form) => {
+    const box = (element: Element) => element.getBoundingClientRect();
+    return [...form.querySelectorAll("label")].map((label) => {
+      const [first, second] = [...form.querySelectorAll("input")]
+        .map(box)
+        .filter(({ bottom }) => bottom <= box(label).top + 1)
+        .slice(-1)
+        .concat(box(form.querySelector(`#${CSS.escape(label.htmlFor)}`) as Element));
+      return second
+        ? [box(label).top - (first as DOMRect).bottom, second.top - box(label).bottom]
+        : [];
+    });
+  });
+  for (const [above, below] of gaps.slice(1) as [number, number][]) {
+    expect(above).toBeGreaterThanOrEqual(12);
+    expect(above).toBeGreaterThan(below);
+  }
   await save.getByLabel("Template name", { exact: true }).fill("My meeting starter");
   await save.getByRole("button", { name: "Save template", exact: true }).click();
   await expect(save).toBeHidden();

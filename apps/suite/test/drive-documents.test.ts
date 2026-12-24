@@ -44,6 +44,10 @@ describe("documents from the other apps", () => {
     expect(
       documentApp({ url: "https://other.example/docs/a.ttl", kind: "file" }, DEMO_ROOT),
     ).toBeUndefined();
+    // A presentation of somebody else's is one by its address; Drive's page checks it.
+    expect(
+      documentApp({ url: "https://other.example/slides/a.ttl", kind: "file" }, DEMO_ROOT),
+    ).toBe("slides");
     const deck = { ...file("slides/a.ttl"), app: "slides" as const };
     expect(hrefFor(deck)).toBe(documentHref("slides", deck.url));
     expect(hrefFor(deck)).toMatch(/^\/slides\?/);

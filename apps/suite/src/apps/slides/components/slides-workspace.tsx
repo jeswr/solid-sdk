@@ -52,7 +52,6 @@ function LinkedDeck({ linked }: { linked: string }) {
 export function SlidesWorkspace({ opening }: { opening?: SlidesOpening | undefined }) {
   const params = useSearchParams();
   const linked = deckFromSearch(params?.toString() ?? "");
-  const query = params?.get("q")?.trim() ?? "";
   useEffect(() => {
     if (!linked) setDocumentTitle("Slides · Solid Suite");
   }, [linked]);
@@ -66,22 +65,8 @@ export function SlidesWorkspace({ opening }: { opening?: SlidesOpening | undefin
         )
       ) : (
         // One frame while the list loads and after, so a search typed meanwhile stays.
-        <AppFrame
-          app="slides"
-          flush
-          sidebar={null}
-          search={{
-            placeholder: "Search presentations",
-            action: "/slides",
-            scopeLabel: "Slides",
-            query,
-          }}
-        >
-          {opening ? (
-            <LibraryOpening {...opening} />
-          ) : (
-            <DeckLibrary query={query} onOpen={open} onClear={close} />
-          )}
+        <AppFrame app="slides" flush sidebar={null}>
+          {opening ? <LibraryOpening {...opening} /> : <DeckLibrary onOpen={open} />}
         </AppFrame>
       )}
       {!opening && <ConflictDialog />}

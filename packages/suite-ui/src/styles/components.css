@@ -1750,7 +1750,18 @@ a.suite-chip {
   color: var(--popover-foreground);
   box-shadow: var(--shadow-md);
 }
+/* Never taller than the page, or than the dialog it is in. */
+.suite-chip-picker-anchor {
+  display: flex;
+  max-height: calc(100% - 2 * var(--space-4));
+}
+.suite-chip-picker-anchor > .suite-chip-picker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .suite-chip-picker [role="listbox"] {
+  min-height: 0;
   max-height: min(18rem, 40vh);
   overflow: auto;
 }
@@ -1808,6 +1819,10 @@ a.suite-chip[data-unreadable="true"] {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
 }
+.su-template-form {
+  display: grid;
+  gap: var(--space-4);
+}
 .su-template-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
@@ -1847,6 +1862,8 @@ a.suite-chip[data-unreadable="true"] {
   cursor: wait;
 }
 .su-template-card small {
+  display: block;
+  margin-top: var(--space-1);
   color: var(--foreground-muted);
 }
 .su-template-preview,

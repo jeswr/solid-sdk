@@ -172,9 +172,20 @@ describe("canonical suite resource resolver", () => {
         fallback(fields.url),
       );
     }
+    // Another person's presentation is named as one, and Drive checks it before Slides opens it.
+    const deck = resolveSuiteResource(
+      { url: `${base}slides/plan.ttl` },
+      { encodeRef: (url) => url, shared: true },
+    );
+    expect(deck).toMatchObject({ app: "slides", kind: "presentation" });
+    expect(deck.href).toBe(`/drive/p/${base}slides/plan.ttl`);
+    expect(
+      resolveSuiteResource({ url: `${base}slides/plot.png` }, { encodeRef: (url) => url }).app,
+    ).toBe("photos");
     expect(sharedApps).toEqual([
       "docs",
       "sheets",
+      "slides",
       "notes",
       "tasks",
       "calendar",

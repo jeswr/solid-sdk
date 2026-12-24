@@ -279,11 +279,44 @@ export type CsvImportResult =
 
 export type SortResult = { status: "sorted" } | { status: "blocked"; reason: string };
 
+/** The table around the selection, only the selected cells, or everything on the sheet. */
+export type SortScope = "table" | "range" | "sheet";
+export interface SortNotes {
+  /** Rows of totals at the bottom, which stay there. */
+  totals: number;
+  /** Formulas that read some of the rows that move: their results may change. */
+  unsettled: number;
+}
+/** One set of cells that can be sorted, with what sorting it would do. */
+export interface SortChoice {
+  scope: SortScope;
+  /** In A1 notation, header and totals included. */
+  range: string;
+  /** Cells beside these, in the same rows, would stay where they are. */
+  narrow: boolean;
+  /** The column of the selected cell, or the first. Columns count from 0. */
+  column: number;
+  columns: { index: number; letter: string; heading: string }[];
+  /** Whether the first row looks like a header. */
+  header: boolean;
+  withHeader: SortNotes;
+  withoutHeader: SortNotes;
+}
+/** A sort chosen in the engine's own menus; without an order when that is still to be chosen. */
+export interface SortRequest {
+  ascending?: boolean;
+}
+
 export interface SheetEngine {
   /** Open the native cell link editor (also edits/removes an existing link). */
   editLink?(): Promise<void>;
+  /** What there is to sort around the selection, the best choice first; empty when nothing. */
+  sortChoices?(): SortChoice[];
+  /** The engine's own sort menus ask here instead of sorting. */
+  onSortRequest?(listener: (request: SortRequest) => void): () => void;
+  /** Sorts whole rows of the chosen cells. Totals at the bottom stay there. One undo step. */
   sortRange?(options: {
-    scope: "range" | "sheet";
+    scope: SortScope;
     column: number;
     ascending: boolean;
     header: boolean;
@@ -374,6 +407,13 @@ export interface SheetEngine {
   setReadOnly(readOnly: boolean, collaborationReadOnly?: boolean): void;
   /** Whether the person is typing in a cell or the formula bar right now. */
   isEditing?(): boolean;
+  /**
+   * Put what is being typed into the workbook, and tell `onChange` listeners, before returning.
+   * True when there was something typed.
+   */
+  commitEdit?(): boolean;
+  /** Told when a cell starts or stops holding text that is not in the workbook yet. */
+  onTyping?(listener: (typing: boolean) => void): () => void;
   /**
    * Show a workbook merged with someone else's save, keeping the sheet, selection and scroll
    * position. The cells already match the edit log. Does not fire `onChange`.

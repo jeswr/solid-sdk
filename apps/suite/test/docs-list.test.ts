@@ -15,7 +15,6 @@ const entries = [
 const titles = (options: Partial<Parameters<typeof listDocuments>[1]>) =>
   listDocuments(entries, {
     filter: "all",
-    query: "",
     sort: "newest",
     starred: [],
     now,
@@ -28,11 +27,6 @@ it("orders documents by date or by name, counting numbers as people do", () => {
   expect(titles({ sort: "name" })).toEqual(["", "Allotment notes", "chapter 2", "Chapter 10"]);
   expect(isDocumentSort("name")).toBe(true);
   expect(isDocumentSort("size")).toBe(false);
-});
-it("finds every word of a search in any order, and untitled documents by what the list calls them", () => {
-  expect(titles({ query: " 10 CHAP " })).toEqual(["Chapter 10"]);
-  expect(titles({ query: "untitled" })).toEqual([""]);
-  expect(titles({ query: "chapter ghent" })).toEqual([]);
 });
 it("shows the last 30 days under Recent and only starred documents under Starred", () => {
   expect(titles({ filter: "recent" })).toEqual(["chapter 2", "Chapter 10"]);

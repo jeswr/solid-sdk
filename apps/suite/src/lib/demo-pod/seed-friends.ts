@@ -101,8 +101,28 @@ export async function seedFriendsPod(now: number): Promise<DemoSeedFile[]> {
     ),
     file(layout.snapshot.slice(root.length), serializeSnapshot(snapshot), "application/json"),
   );
-  // Loaded on demand: the calendar model is only needed when this pod is first served.
-  const { buildCalendar, serializeDataset } = await import("../../apps/calendar/lib/model");
+  // Loaded on demand: these models are only needed when this pod is first served.
+  const [{ buildCalendar, serializeDataset }, { deckFromMarkdown, serializeDeck }] =
+    await Promise.all([import("../../apps/calendar/lib/model"), import("@jeswr/solid-slides")]);
+  const deck = deckFromMarkdown(
+    `# A seed library for Little Lantern
+Borrow a packet in spring, bring one back in autumn
+---
+# How it works
+- Take what you will sow this season
+- Let a few plants go to seed
+- Dry, label and return them
+---
+# What we need to start
+- A cool, dry cupboard
+- Paper envelopes and a marker
+- Two people to look after it`,
+  );
+  deck.theme = "warm";
+  deck.created = new Date(now);
+  deck.modified = new Date(now);
+  const deckPath = "slides/seed-library.ttl";
+  files.push(file(deckPath, await serializeDeck(`${root}${deckPath}`, deck)));
   files.push(
     file(
       "calendar/work.ttl",

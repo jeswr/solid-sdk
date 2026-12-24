@@ -11,7 +11,7 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
   await page.goto("/home");
   const card = page.getByRole("region", { name: "Shared with you", exact: true });
   await expect(card.getByRole("link", { name: "Launch plan", exact: true })).toBeVisible();
-  await expect(card.getByRole("listitem")).toHaveCount(4);
+  await expect(card.getByRole("listitem")).toHaveCount(5);
   await card.getByRole("link", { name: "View all shared items" }).click();
   await expect(page).toHaveURL("/shared");
   await expect(
@@ -19,7 +19,7 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
   ).toBeVisible();
   await expect(page).toHaveTitle(/Shared with me/);
   const list = page.getByRole("list", { name: "Shared items" });
-  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
   await expect(list.getByText("Bob Meadow shared a document", { exact: false })).toBeVisible();
   await page
     .getByRole("group", { name: "Filter shared items by app" })
@@ -46,15 +46,15 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
 test("removing a share persists across the page and Home card", async ({ page }) => {
   await page.goto("/shared");
   const list = page.getByRole("list", { name: "Shared items" });
-  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
   await page
     .getByRole("button", { name: "Remove Trip budget from Shared with me", exact: true })
     .click();
-  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list.getByRole("listitem")).toHaveCount(4);
   await page.reload();
-  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list.getByRole("listitem")).toHaveCount(4);
   await page.goto("/home");
   const card = page.getByRole("region", { name: "Shared with you", exact: true });
-  await expect(card.getByRole("listitem")).toHaveCount(3);
+  await expect(card.getByRole("listitem")).toHaveCount(4);
   await expect(card.getByRole("link", { name: "Trip budget", exact: true })).toHaveCount(0);
 });

@@ -32,6 +32,7 @@ import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
+import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
@@ -72,7 +73,6 @@ export function DocumentList({ session }: { session: PodSession }) {
   const router = useRouter();
   const params = useSearchParams();
   const filter = params.get("filter") ?? "all";
-  const query = params.get("q") ?? "";
   const { starred, toggle } = useStarred();
   const { view, choose: chooseView, sort, chooseSort } = useListView();
   const [chosen, setChosen] = useState<readonly string[]>([]);
@@ -125,8 +125,24 @@ export function DocumentList({ session }: { session: PodSession }) {
     entries &&
     listDocuments(
       entries.filter((entry) => !leaving.includes(entry.url)),
-      { filter, query, sort, starred, now: Date.now() },
+      { filter, sort, starred, now: Date.now() },
     );
+  // Search reads the documents themselves, but not large ones, nor any before it has been to the
+  // storage. Every one listed here is found by name at least.
+  useAppSearchItems(
+    session.webId,
+    "docs",
+    entries
+      ?.filter((entry) => !leaving.includes(entry.url))
+      .map(({ url, title }) => ({
+        id: url,
+        title: title || "Untitled document",
+        type: "document",
+        app: "docs",
+        href: `/docs/d/${encodeRef(url)}`,
+      })),
+    true,
+  );
   // A document that has left the view is no longer part of the selection.
   const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
   const choose = (url: string, on: boolean) =>
@@ -234,12 +250,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     </ActionsMenu>
   );
   return (
-    <AppFrame
-      app="docs"
-      flush
-      sidebar={<DocsSidebar filter={filter} />}
-      search={{ placeholder: "Search documents", action: "/docs", scopeLabel: "Docs" }}
-    >
+    <AppFrame app="docs" flush sidebar={<DocsSidebar filter={filter} />}>
       <div className="docs-list" ref={listRef}>
         <div className="docs-list-heading">
           <div>
@@ -374,26 +385,22 @@ export function DocumentList({ session }: { session: PodSession }) {
               decorative
             />
             <h2>
-              {query
-                ? `No documents match “${query}”`
-                : filter === "starred"
-                  ? "No starred documents"
-                  : filter === "recent"
-                    ? "Nothing changed in the last 30 days"
-                    : "No documents yet"}
+              {filter === "starred"
+                ? "No starred documents"
+                : filter === "recent"
+                  ? "Nothing changed in the last 30 days"
+                  : "No documents yet"}
             </h2>
             <p>
-              {query
-                ? "Check the spelling, or search for part of the title."
-                : filter === "starred"
-                  ? "Star a document to keep it within easy reach."
-                  : filter === "recent"
-                    ? "Older documents are under All documents."
-                    : "Create a document, or upload a Word, Markdown, HTML or text file."}
+              {filter === "starred"
+                ? "Star a document to keep it within easy reach."
+                : filter === "recent"
+                  ? "Older documents are under All documents."
+                  : "Create a document, or upload a Word, Markdown, HTML or text file."}
             </p>
             <Button asChild>
-              <Link href={query || filter !== "all" ? "/docs" : "/docs/new"}>
-                {query ? "Clear search" : filter !== "all" ? "All documents" : "New document"}
+              <Link href={filter !== "all" ? "/docs" : "/docs/new"}>
+                {filter !== "all" ? "All documents" : "New document"}
               </Link>
             </Button>
           </div>

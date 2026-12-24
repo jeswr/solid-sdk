@@ -41,6 +41,7 @@ import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
+import { useKeepTyping } from "../hooks/use-keep-typing";
 import { useMedia } from "../hooks/use-media";
 import { useWorkbook } from "../hooks/use-workbook";
 import type { SaveStatus } from "../lib/autosave";
@@ -96,6 +97,8 @@ declare global {
   }
 }
 
+/** While a cell holds text that is not in the workbook yet. */
+const TYPING = "Not saved yet";
 const statusText: Record<SaveStatus, string> = {
   saved: "Saved to your pod",
   saving: "Saving…",
@@ -301,6 +304,8 @@ function Grid({
       });
       unsubscribeSkipped = collaboration?.onSkipped?.((total) => {
         if (!live) return;
+        // Once editing is paused, nothing typed can be saved.
+        engine?.commitEdit?.();
         setSkippedUpdates(total);
         if (!access.current) {
           heldRef.current = true;
@@ -544,6 +549,7 @@ export function SheetEditor({ container }: { container: string }) {
   // The grid's collaboration was retired by a restore (or delete) from another client.
   // With nothing unsaved, reload and remount onto the new instance. With unsaved edits,
   // keep them: their save conflicts and the conflict dialog lets the user choose.
+  const typing = useKeepTyping(engine, chartEngine, state);
   const unsavedRef = useRef(state.isUnsaved);
   unsavedRef.current = state.isUnsaved;
   const reloadRef = useRef(state.reload);
@@ -552,6 +558,7 @@ export function SheetEditor({ container }: { container: string }) {
   // the retired log and then dropped by the reload's reset (sst-yb8x D2).
   const [refreshing, setRefreshing] = useState(false);
   const onStale = useCallback(() => {
+    engine.current?.commitEdit?.();
     if (unsavedRef.current()) return;
     setRefreshing(true);
     void reloadRef
@@ -871,7 +878,9 @@ export function SheetEditor({ container }: { container: string }) {
                   ? "Offline copy"
                   : state.readOnly
                     ? "View only"
-                    : statusText[state.status]}
+                    : typing && (state.status === "saved" || state.status === "saving")
+                      ? TYPING
+                      : statusText[state.status]}
               </span>
               {state.status === "error" && !state.readOnly && (
                 <Button variant="ghost" size="sm" onClick={() => void state.retry()}>

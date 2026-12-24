@@ -112,6 +112,7 @@ export const shortcuts = [
   ["Mod+Alt+C", "Code block"],
   ["Mod+Shift+L / E / R / J", "Align left / centre / right / justify"],
   ["Mod+K", "Insert or edit link"],
+  ["Enter", "Show the card of a selected linked item"],
   ["Mod+F / Mod+H", "Find and replace"],
   ["Mod+Shift+C", "Word count"],
   ["Mod+Z / Mod+Shift+Z", "Undo / Redo"],

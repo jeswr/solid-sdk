@@ -9,17 +9,29 @@ import { documentHref } from "../documents/documents";
 export function hrefFor(item: Pick<DriveItem, "url" | "kind" | "workbook" | "app">): string {
   if (item.workbook) return workbookHref(item.url);
   if (item.app) return documentHref(item.app, item.url);
-  return item.kind === "folder"
-    ? `/drive/f/${encodeRef(item.url)}`
-    : `/drive/p/${encodeRef(item.url)}`;
+  return drivePage(item);
+}
+
+/** Drive's own page for `item`, whichever app its documents belong to. */
+function drivePage(item: Pick<DriveItem, "url" | "kind">): string {
+  return `/drive/${item.kind === "folder" ? "f" : "p"}/${encodeRef(item.url)}`;
 }
 
 /**
- * `hrefFor`, marked when the item came from an inbox announcement, so the page it opens records
- * that provenance and keeps the item preview-only (DRV-12).
+ * Drive's page for another person's item, which decides whether an app may open it. It is marked
+ * when the item came from an inbox announcement, so that the page records that provenance and
+ * keeps the item preview-only (DRV-12).
  */
-export function openHrefFor(
-  item: Pick<DriveItem, "url" | "kind" | "workbook" | "app"> & { readonly announced?: boolean },
+export function foreignHrefFor(
+  item: Pick<DriveItem, "url" | "kind"> & { readonly announced?: boolean },
 ): string {
-  return item.announced ? `${hrefFor(item)}?${ANNOUNCED_QUERY}` : hrefFor(item);
+  return item.announced ? `${drivePage(item)}?${ANNOUNCED_QUERY}` : drivePage(item);
+}
+
+/**
+ * Drive's page for a file that an app took for one of its documents, shown as the file it is. The
+ * app doesn't know whether it was only announced, so it is marked as if it were.
+ */
+export function plainFileHref(url: string): string {
+  return `${drivePage({ url, kind: "file" })}?as=file&${ANNOUNCED_QUERY}`;
 }

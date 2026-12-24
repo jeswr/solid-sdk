@@ -24,21 +24,12 @@ import {
 afterEach(cleanup);
 
 it("offers a native create link for a first spreadsheet", () => {
-  render(<SheetsEmpty query="" onClear={vi.fn()} />);
+  render(<SheetsEmpty />);
   expect(screen.getByRole("heading").textContent).toBe("No spreadsheets yet");
   expect(screen.getByRole("link", { name: "New spreadsheet" }).getAttribute("href")).toBe(
     "/sheets/new",
   );
   expect(screen.getByRole("status").getAttribute("data-variant")).toBe("first-use");
-});
-
-it("describes a search miss and clears the query", () => {
-  const clear = vi.fn();
-  render(<SheetsEmpty query="Budget" onClear={clear} />);
-  expect(screen.getByRole("heading").textContent).toBe("No results for 'Budget'");
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-  expect(clear).toHaveBeenCalledOnce();
-  expect(screen.queryByRole("link")).toBeNull();
 });
 
 it.each([
@@ -100,12 +91,6 @@ it("names an offline copy and when it was saved instead of asking to reconnect t
   // The browser can report a connection while the pod is still unreachable.
   render(<SheetsAccessNotice offline={false} readOnly={false} offlineCopy={saved} />);
   expect(screen.getByRole("status").textContent).toContain("Offline copy");
-});
-
-it("keeps the first-use state and its create action when the pod is empty but the search box is not", () => {
-  render(<SheetsEmpty query="Budget" hasRows={false} onClear={vi.fn()} />);
-  expect(screen.getByRole("heading").textContent).toBe("No spreadsheets yet");
-  expect(screen.getByRole("link", { name: "New spreadsheet" })).toBeTruthy();
 });
 
 it("omits the back link on the list itself", () => {

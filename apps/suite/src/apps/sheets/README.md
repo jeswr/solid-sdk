@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 Sheets uses `WorkbookService` for pod storage and a lazy Univer 1.2.0 adapter for the editor.
 The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/RDF
@@ -16,8 +17,19 @@ closed and focus is back in the grid, so the command sees the person's selection
 comments open in one side panel each, never both; on a phone the panel covers the grid.
 `lib/engine/theme.ts` gives Univer the suite's colours.
 
-The Data menu sorts the selected range or whole sheet A–Z / Z–A by a column, with
-an optional header row. It also creates/removes a range filter and clears its criteria.
+Univer holds what is typed in a cell until Enter or a press on another cell.
+`hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
+focus lands outside the grid, and when the tab is hidden or the editor closes. A reload or
+closed tab asks first while a save is outstanding. Escape still cancels. The header says "Not
+saved yet" while a cell holds such text.
+
+The Data menu sorts by a column, A–Z or Z–A, with an optional header row. The dialog starts on
+the whole table around the selection; "Only these cells" says that the cells beside them stay
+where they are. Rows at the bottom whose formulas add up the rows above stay there. Moved
+formulas follow their row and keep their other references (`lib/engine/sort-plan.ts`); the
+dialog counts formulas elsewhere that read rows which move. Univer's own sort commands open
+the same dialog. A sort is one undo step, and closing the dialog returns focus to the cells.
+The menu also creates/removes a range filter and clears its criteria.
 The column header filter controls offer values and conditions. Filter resources round-trip
 in `workbook.json`; CSV exports and JSON-LD column inference always include every row.
 Sorting changes cell contents, so comment anchors, drafts and chart source addresses stay
@@ -141,12 +153,12 @@ audit the rendered list, editor and dialog DOM at 375, 768 and 1280 px in light 
 themes, failing on serious or critical axe violations. Automated DOM audits do not certify
 canvas cell navigation. CSV export provides a text representation of the active sheet's values.
 
-The list sorts by last change or name and searches names from the top bar (`?q=`), without
-changing stored data. "Shared with me" opens the suite's shared page filtered to Sheets.
+The list sorts by last change or name, without changing stored data. The suite's own search box
+finds spreadsheets by name and by the words in their cells (`src/shell/search/README.md`). "Shared with me" opens the suite's shared page filtered to Sheets.
 Below the person's own spreadsheets, "Opened from other people" lists those this account has
-opened on this device (`lib/opened-shared.ts`: addresses and names in local storage, at most 50). First-run, empty search,
+opened on this device (`lib/opened-shared.ts`: addresses and names in local storage, at most 50). First-run,
 load-error and missing-workbook views use the suite's shared state components. Retry repeats
-the failed read; clearing search restores the list. Offline and view-only notices explain
+the failed read. Offline and view-only notices explain
 when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,
 use the remembered demo session and persistent demo pod, and import `e2e/fixtures/sheets-import.csv`.
 

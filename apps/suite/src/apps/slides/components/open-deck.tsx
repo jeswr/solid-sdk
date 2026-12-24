@@ -4,11 +4,13 @@
 import { InvalidDeckError } from "@jeswr/solid-slides";
 import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { useCapabilities } from "@jeswr/suite-ui/sync";
+import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { AppFrame } from "@/shell/app-frame";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
+import { plainFileHref } from "../../drive/lib/files/urls";
 import { useForeignOwner } from "../../drive/state/foreign-owner";
 import { forgetPictures } from "../lib/data/pictures";
 import { mayOpenDeck } from "../lib/deck-link";
@@ -174,7 +176,11 @@ export function OpenDeck({
           title="This isn't a presentation"
           body="The link leads to a file that Slides can't open."
           onBack={onBack}
-        />
+        >
+          <Button asChild>
+            <Link href={plainFileHref(url)}>Open in Drive</Link>
+          </Button>
+        </Page>
       );
     return (
       <Page

@@ -1,0 +1,103 @@
+// AUTHORED-BY Claude Opus 5.6
+/** Turns a PowerPoint file into a presentation in the pod, pictures included. */
+import type { Deck, DeckRepository, StoredDeck } from "@jeswr/solid-slides";
+import { createConcurrentMapper } from "@/lib/parallel";
+import type { PodSession } from "@/lib/session/pod-session";
+import { connectSlides } from "../data/connect";
+import { ImportFileError, importProblem, type Skipped, skip } from "./files";
+import { tooLarge } from "./package";
+import { type ImportedPicture, readPptx } from "./pptx-read";
+
+/** How many of a presentation's pictures are saved. */
+export type PictureProgress = (done: number, total: number) => void;
+export interface ImportedPresentation {
+  item: StoredDeck;
+  skipped: Skipped;
+}
+/**
+ * The file is read in full before anything is written, so one that can't be read leaves nothing
+ * behind. If saving then fails, what was already saved is removed again.
+ */
+export async function importPptx(
+  file: File,
+  repository: Pick<
+    DeckRepository,
+    "create" | "read" | "save" | "remove" | "uploadImage" | "discardImage"
+  >,
+  progress: PictureProgress = () => {},
+): Promise<ImportedPresentation> {
+  const problem = importProblem(file);
+  if (problem) throw new ImportFileError(problem);
+  const { deck, pictures, skipped } = readPptx(new Uint8Array(await file.arrayBuffer()), file.name);
+  let item: StoredDeck | undefined;
+  const saved = new Map<ImportedPicture, string>();
+  try {
+    const created = await repository.create(deck);
+    item = created;
+    const wanted = [...new Set(pictures.values())];
+    let done = 0;
+    await createConcurrentMapper(3)(wanted, async (picture) => {
+      progress(done, wanted.length);
+      try {
+        saved.set(picture, await repository.uploadImage(picture.file, picture.name, created.url));
+      } catch {
+        // Counted below: the rest of the presentation is still worth having.
+      }
+      progress(++done, wanted.length);
+    });
+    if (saved.size) item = await repository.save(created, withPictures(deck, pictures, saved));
+  } catch (error) {
+    if (item) await takeBack(repository, item, [...saved.values()]);
+    if (error instanceof RangeError) throw tooLarge();
+    throw new ImportFileError(
+      "The presentation couldn't be saved to your pod. Check your connection and try again.",
+    );
+  }
+  for (const { id, position } of deck.slides) {
+    const picture = pictures.get(id);
+    if (picture && !saved.has(picture)) skip(skipped, "unsavedPicture", position + 1);
+  }
+  return { item, skipped };
+}
+/** The pictures go only once the presentation has: one left behind must not lose them. */
+async function takeBack(
+  repository: Pick<DeckRepository, "read" | "remove" | "discardImage">,
+  item: StoredDeck,
+  pictures: readonly string[],
+) {
+  try {
+    // The last save may have arrived without its answer, which gives the file a new version.
+    await repository
+      .remove(item)
+      .catch(async () => repository.remove(await repository.read(item.url)));
+  } catch {
+    return;
+  }
+  await Promise.allSettled(pictures.map((url) => repository.discardImage(item.url, url)));
+}
+const withPictures = (
+  deck: Deck,
+  pictures: ReadonlyMap<string, ImportedPicture>,
+  saved: ReadonlyMap<ImportedPicture, string>,
+): Deck => ({
+  ...deck,
+  slides: deck.slides.map((slide) => {
+    const image = saved.get(pictures.get(slide.id) as ImportedPicture);
+    return image ? { ...slide, image } : slide;
+  }),
+});
+
+/**
+ * For other apps, such as Drive's "Open with Slides": imports a file with only a session, and
+ * answers the new presentation's address and what stayed behind (`skippedLines` words it).
+ */
+export async function importPresentation(
+  file: File,
+  session: PodSession,
+  progress?: PictureProgress,
+): Promise<{ url: string; skipped: Skipped }> {
+  const repository = await connectSlides(session);
+  await repository.initialise({ deferRegistration: true });
+  const { item, skipped } = await importPptx(file, repository, progress);
+  return { url: item.url, skipped };
+}
