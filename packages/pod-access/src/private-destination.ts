@@ -5,6 +5,7 @@
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { type OwnerOnlySweep, shared, untilAborted } from "./access-detect.js";
+import { createLooks, type Looks } from "./looks.js";
 import {
   checkOwnerOnly,
   checkOwnerOnlyAuto,
@@ -68,14 +69,19 @@ const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 
 /**
  * What one look at the pod has read, so that its checks of the folder and of the document ask for
- * each policy once. One verification or one confirmation is one look. It is never handed on: every
- * write is preceded and followed by looks of its own. A verification starts a new look after each
- * folder it makes, so what it answers rests only on what was read after its last change.
+ * each policy once. Checks that run side by side share a look only when all of them began before
+ * its first request (see `looks.ts`). It is never handed on: every write is preceded and followed
+ * by looks that began for it. A verification starts a new look after each folder it makes, so what
+ * it answers rests only on what was read after its last change.
  */
 interface Look {
   sweep: OwnerOnlySweep;
+  /** End this look and begin one whose every read is still to come. */
+  renew(): Promise<void>;
+  end(): void;
 }
-const look = (): Look => ({ sweep: createOwnerOnlySweep() });
+/** How long a check waits for others to finish before it looks on its own. */
+const MAX_WAIT_MS = 5_000;
 
 /** Open scoped storage lazily for pre-write verification and independent confirmation. */
 export function createOwnerOnlyDestinationChecks(
@@ -102,6 +108,21 @@ function destinationChecks(
     throw new RangeError(
       `confirmationTimeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}, got ${timeout}`,
     );
+  const looksBefore = createLooks(createOwnerOnlySweep, Math.min(MAX_WAIT_MS, timeout / 4));
+  const looksAfter = createLooks(createOwnerOnlySweep, Math.min(MAX_WAIT_MS, timeout / 4));
+  async function look(looks: Looks<OwnerOnlySweep>, url: string): Promise<Look> {
+    let joined = await looks.join(url);
+    const at: Look = {
+      sweep: joined.reads,
+      async renew() {
+        joined.leave();
+        joined = await looks.join(url);
+        at.sweep = joined.reads;
+      },
+      end: () => joined.leave(),
+    };
+    return at;
+  }
   let opened: Promise<StorageClient> | undefined;
   let unsignalled: Promise<StorageClient> | undefined;
 
@@ -211,6 +232,24 @@ function destinationChecks(
     }
   }
 
+  const creating = new Map<string, Promise<boolean>>();
+  /** Whether this made the container; false when somebody else had just made it. */
+  async function createContainer(creator: StorageClient, parent: string, url: string) {
+    const deadline = AbortSignal.timeout(timeout);
+    try {
+      await untilAborted(
+        creator.create(parent, null, { exactUrl: url, kind: "container", signal: deadline }),
+        deadline,
+      );
+      return true;
+    } catch (error) {
+      // Community Solid Server answers 409, not 412, for a folder that exists by now.
+      if (error instanceof StorageError && (error.status === 412 || error.status === 409))
+        return false;
+      throw error;
+    }
+  }
+
   /**
    * Whether the container `url` exists, or was created below containers proven owner-only. It says
    * nothing yet about who can reach `url` itself. A pod root that only has to take a new container
@@ -238,17 +277,14 @@ function destinationChecks(
       // has its own deadline instead, so a server that never answers still fails it in time.
       const creator = await openFor(url, true);
       if (!creator) return false;
-      const deadline = AbortSignal.timeout(timeout);
-      try {
-        await untilAborted(
-          creator.create(parent, null, { exactUrl: url, kind: "container", signal: deadline }),
-          deadline,
-        );
-        created.push(url);
-      } catch (error) {
-        if (!(error instanceof StorageError && error.status === 412)) throw error;
-      }
-      at.sweep = createOwnerOnlySweep();
+      // Checks side by side often need the same folder: one makes it, the others wait for that.
+      let making = creating.get(url);
+      if (!making) {
+        making = createContainer(creator, parent, url).finally(() => creating.delete(url));
+        creating.set(url, making);
+        if (await making) created.push(url);
+      } else await making;
+      await at.renew();
     }
     return true;
   }
@@ -259,9 +295,10 @@ function destinationChecks(
     // Containers this call creates. A refusal removes them again, so a refused write leaves no
     // empty folder behind; one somebody else created (a 412 on create) is never listed.
     const created: string[] = [];
-    const at = look();
+    const at = await look(looksBefore, url);
     let verified: boolean;
     try {
+      signal?.throwIfAborted();
       // A stored document may have its own policy even in an owner-only container. It is looked at
       // first, so that the policies which cover them both are read last, just before the write.
       const folder = new URL(".", url).href;
@@ -286,6 +323,8 @@ function destinationChecks(
       // client with its own deadline, so it still runs after an abort.
       await removeCreated(created, guard);
       throw error;
+    } finally {
+      at.end();
     }
     if (!verified) await removeCreated(created, guard);
     signal?.throwIfAborted();
@@ -309,8 +348,22 @@ function destinationChecks(
       if (!deadline.aborted) observeEtag?.(head.etag);
     }
     if (etag !== undefined && head.etag !== etag) return false;
+    const at = await look(looksAfter, url);
+    try {
+      return await confirmAccess(storage, url, head.etag, at, deadline);
+    } finally {
+      at.end();
+    }
+  }
+
+  async function confirmAccess(
+    storage: StorageClient,
+    url: string,
+    etag: string,
+    at: Look,
+    deadline: AbortSignal,
+  ): Promise<boolean> {
     const container = new URL(".", url).href;
-    const at = look();
     await exactHead(storage, container, "container", deadline, at);
     // Bind the policy discovery HEAD to the written version as well as the final HEAD.
     let sameVersion = true;
@@ -323,7 +376,7 @@ function destinationChecks(
       isWithinStorage: storage.isWithinStorage.bind(storage),
       async head(target, options) {
         const metadata = await storage.head(target, options);
-        if (target === url && (metadata.kind !== "resource" || metadata.etag !== head.etag))
+        if (target === url && (metadata.kind !== "resource" || metadata.etag !== etag))
           sameVersion = false;
         return metadata;
       },
@@ -334,7 +387,7 @@ function destinationChecks(
     )
       return false;
     const last = await exactHead(storage, url, "resource", deadline);
-    return sameVersion && last.etag === head.etag;
+    return sameVersion && last.etag === etag;
   }
 
   return {

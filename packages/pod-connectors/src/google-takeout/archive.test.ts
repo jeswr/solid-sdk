@@ -1095,6 +1095,48 @@ describe("Takeout failure and cap reporting", () => {
     });
     await expect(googleTakeoutFileAdapter.importFile(file, ctx)).rejects.toThrow("Pod failure");
   });
+  it("saves people and messages side by side, and leaves none unfinished behind a failure", async () => {
+    const people = Array.from({ length: 40 }, (_, at) =>
+      VCARD.replace("contact-1", `contact-${at}`),
+    ).join("");
+    const mbox = Array.from(
+      { length: 40 },
+      (_, at) => `From sender\n${RAW.replace("message@", `message-${at}@`)}`,
+    ).join("\n");
+    const run = async (file: ImportFile, fail?: string) => {
+      const ctx = context();
+      const store = ctx.write;
+      let [running, most, calls] = [0, 0, 0];
+      ctx.write = async (doc, conditions) => {
+        most = Math.max(most, ++running);
+        const mine = ++calls;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        running--;
+        if (fail && mine === 5) throw new Error(fail);
+        return store(doc, conditions);
+      };
+      const result = await googleTakeoutFileAdapter
+        .importFile(file, ctx)
+        .catch((error: Error) => error.message);
+      const [left, atEnd] = [running, calls];
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect([left, calls]).toEqual([0, atEnd]);
+      return { result, most, calls, docs: ctx.docs };
+    };
+    for (const [name, content, folder] of [
+      ["Takeout/Contacts/All.vcf", people, "contacts/Person/"],
+      ["Takeout/Mail/a.mbox", mbox, "/messages/"],
+    ] as const) {
+      const whole = await run(zipFile({ [name]: content }));
+      expect([...whole.docs.keys()].filter((slug) => slug.includes(folder))).toHaveLength(40);
+      expect(whole.most).toBeGreaterThan(4);
+      expect(whole.most).toBeLessThanOrEqual(16);
+      const failed = await run(zipFile({ [name]: content }), "Pod failure");
+      expect(failed.result).toBe("Pod failure");
+      expect(failed.calls).toBeLessThan(40);
+    }
+  });
+
   it("aborts malformed DEFLATE before importing the next entry", async () => {
     const zip = zipSync({
       "Takeout/Drive/bad.txt": strToU8("bad bad bad"),

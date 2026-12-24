@@ -18,10 +18,12 @@ import { googleReceivedTime } from "../mail/receiver.js";
 import {
   createMailWriter,
   type MailFolder,
+  type MailItem,
   MailParseError,
   type MailWriter,
   type MailWriterOptions,
 } from "../mail/writer.js";
+import { createKeyedTurns, createSideBySide, createTurns } from "../side-by-side.js";
 import { parseMyActivity, writeActivities } from "./file-adapter.js";
 import { mailHeaders, mailLabels, mboxSink, sha256 } from "./mbox.js";
 import { fitDocument, locationDocument } from "./products.js";
@@ -392,7 +394,24 @@ export async function importArchive(
       },
       current,
     );
+  const listing = createTurns();
+  /** Remember somebody who has been saved, for the address book written at the end. */
+  const listContact = (slug: string, name: string) =>
+    listing(async () => {
+      if (retain("contacts", slug, name, contacts.get(slug))) {
+        contacts.set(slug, name);
+        return;
+      }
+      // Publish the bounded pending index before releasing it. Once capped,
+      // merge each new member immediately rather than retaining archive state.
+      if (contacts.size) {
+        await mergeContactIndex(contacts);
+        contacts.clear();
+      }
+      await mergeContactIndex(new Map([[slug, name]]));
+    });
   let mail: MailWriter | undefined;
+  const messages = createSideBySide();
   let mailCount = 0;
   const folders = new Map<string, MailFolder>();
   const unsupportedEntry = (name: string, reason?: string) => {
@@ -416,249 +435,257 @@ export async function importArchive(
       skipped++;
       return;
     }
-    mail ??= createMailWriter(mailContext(ctx), account, options);
+    const writer = mail ?? createMailWriter(mailContext(ctx), account, options);
+    mail = writer;
     for (const folder of labels.folders) folders.set(folder.key, folder);
     const thrid = headers.get("x-gm-thrid");
     const fallbackId = `takeout-${(await sha256(raw)).slice(0, 32)}`;
-    try {
-      await mail.add({
-        raw,
-        googleReceiver: true,
-        trashed: labels.folders.some((folder) => folder.key === "Trash"),
-        // Google writes the mbox From_ separator; Received headers are positional fallbacks only.
-        receivedAt: separatorDate ?? googleReceivedTime(raw),
-        ...labels,
-        fallbackId,
-        // Message-ID also keys sourceUrl. Keep a colliding booking distinct, with an id
-        // stable across label changes so Trash can still find its cleanup inventory.
-        collisionId: async (id, html) =>
-          `takeout-${(await sha256(JSON.stringify([id, html]))).slice(0, 32)}`,
-        threadKey: thrid && /^\d+$/.test(thrid) ? `gmail-${BigInt(thrid).toString(16)}` : undefined,
-        sourceUrl: `urn:google-takeout:mail:${encodeURIComponent(headers.get("message-id") || fallbackId)}`,
-      });
-    } catch (error) {
-      if (!(error instanceof MailParseError)) throw error;
-      skipped++;
-    }
+    const item: MailItem = {
+      raw,
+      googleReceiver: true,
+      trashed: labels.folders.some((folder) => folder.key === "Trash"),
+      // Google writes the mbox From_ separator; Received headers are positional fallbacks only.
+      receivedAt: separatorDate ?? googleReceivedTime(raw),
+      ...labels,
+      fallbackId,
+      // Message-ID also keys sourceUrl. Keep a colliding booking distinct, with an id
+      // stable across label changes so Trash can still find its cleanup inventory.
+      collisionId: async (id, html) =>
+        `takeout-${(await sha256(JSON.stringify([id, html]))).slice(0, 32)}`,
+      threadKey: thrid && /^\d+$/.test(thrid) ? `gmail-${BigInt(thrid).toString(16)}` : undefined,
+      sourceUrl: `urn:google-takeout:mail:${encodeURIComponent(headers.get("message-id") || fallbackId)}`,
+    };
+    await messages.start(async () => {
+      try {
+        await writer.add(item);
+      } catch (error) {
+        if (!(error instanceof MailParseError)) throw error;
+        skipped++;
+      }
+    }, raw.length);
   };
   const discard: EntrySink = { push: async () => {} };
-  await readZip(
-    file,
-    {
-      inflationBudget: options.inflationBudget,
-      limit(name) {
-        const path = entryPath(name);
-        const product = path && productFor(path);
-        return product === "mail"
-          ? Number.MAX_SAFE_INTEGER
-          : product === "drive"
-            ? DEFAULT_MAX_BYTES
-            : product === "raw-location"
-              ? MAX_RAW_LOCATION_BYTES
-              : MAX_ENTRY_BYTES;
-      },
-      async skip(name, reason) {
-        const path = entryPath(name);
-        if (reason === "total-inflated-cap-exceeded")
-          for (const product of [
-            "contacts",
-            "activity",
-            "calendar",
-            "location",
-            "fit",
-            "raw-location",
-          ] as const)
-            incomplete.add(product);
-        incomplete.add(productFor(path ?? name.replace(/^Takeout\//, "")));
-        skipped++;
-        if (path && productFor(path) === "drive" && reason === "entry-inflated-cap-exceeded") {
-          const size = (entries as ZipEntry[]).find((entry) => entry.name === name)!.size;
-          await drive(path, undefined, size, ctx);
-        } else unsupportedEntry(name, reason);
-      },
-      entry(name) {
-        if (
-          name.endsWith("/") ||
-          name === "archive_browser.html" ||
-          name === "Takeout/archive_browser.html"
-        )
-          return discard;
-        const path = entryPath(name);
-        if (!path) {
-          incomplete.add(productFor(name.replace(/^Takeout\//, "")));
+  try {
+    await readZip(
+      file,
+      {
+        inflationBudget: options.inflationBudget,
+        limit(name) {
+          const path = entryPath(name);
+          const product = path && productFor(path);
+          return product === "mail"
+            ? Number.MAX_SAFE_INTEGER
+            : product === "drive"
+              ? DEFAULT_MAX_BYTES
+              : product === "raw-location"
+                ? MAX_RAW_LOCATION_BYTES
+                : MAX_ENTRY_BYTES;
+        },
+        async skip(name, reason) {
+          const path = entryPath(name);
+          if (reason === "total-inflated-cap-exceeded")
+            for (const product of [
+              "contacts",
+              "activity",
+              "calendar",
+              "location",
+              "fit",
+              "raw-location",
+            ] as const)
+              incomplete.add(product);
+          incomplete.add(productFor(path ?? name.replace(/^Takeout\//, "")));
           skipped++;
-          unsupportedEntry(name, "unsafe-entry-path");
-          return discard;
-        }
-        const product = productFor(path);
-        if (product === "unsupported") {
-          unsupportedEntry(name);
-          return discard;
-        }
-        if (product === "raw-location") {
-          // Month documents are keyed by time alone, so only one raw file can own them.
-          if (rawLocationRead) {
-            incomplete.add(product);
-            unsupportedEntry(name, "Records.json (additional raw location file ignored)");
+          if (path && productFor(path) === "drive" && reason === "entry-inflated-cap-exceeded") {
+            const size = (entries as ZipEntry[]).find((entry) => entry.name === name)!.size;
+            await drive(path, undefined, size, ctx);
+          } else unsupportedEntry(name, reason);
+        },
+        entry(name) {
+          if (
+            name.endsWith("/") ||
+            name === "archive_browser.html" ||
+            name === "Takeout/archive_browser.html"
+          )
+            return discard;
+          const path = entryPath(name);
+          if (!path) {
+            incomplete.add(productFor(name.replace(/^Takeout\//, "")));
+            skipped++;
+            unsupportedEntry(name, "unsafe-entry-path");
             return discard;
           }
-          rawLocationRead = true;
-          return recordsSink(
-            { maxStays: ctx.maxRows, maxRecords: maxRawRecords },
-            async (result) => {
-              // Truncated or invalid JSON, or a fixed scanner limit: nothing is imported.
-              if (!result) {
+          const product = productFor(path);
+          if (product === "unsupported") {
+            unsupportedEntry(name);
+            return discard;
+          }
+          if (product === "raw-location") {
+            // Month documents are keyed by time alone, so only one raw file can own them.
+            if (rawLocationRead) {
+              incomplete.add(product);
+              unsupportedEntry(name, "Records.json (additional raw location file ignored)");
+              return discard;
+            }
+            rawLocationRead = true;
+            return recordsSink(
+              { maxStays: ctx.maxRows, maxRecords: maxRawRecords },
+              async (result) => {
+                // Truncated or invalid JSON, or a fixed scanner limit: nothing is imported.
+                if (!result) {
+                  incomplete.add(product);
+                  skipped++;
+                  return;
+                }
+                skipped += result.skipped;
+                if (result.skipped) incomplete.add(product);
+                if (semanticVisitsCapped) {
+                  // Without the full list of semantic visits a derived stay could duplicate one.
+                  incomplete.add(product);
+                  skipped++;
+                  unsupportedEntry(name, "Records.json (too many semantic visits to compare)");
+                  return;
+                }
+                // Edge stays continue the stored stays they fall inside (read before any write).
+                const retired = new Map<number, Stay>();
+                const stays = await adoptStoredEdges(result, ctx, lists.read, retired);
+                const derived = new Set(stays.map((stay) => stay.start));
+                const months = new Set(result.coveredUntil?.keys());
+                for (const start of retired.keys()) months.add(staySlug(start));
+                for (const doc of stayDocuments(stays, semanticVisits, ctx, months)) {
+                  const end = result.coveredUntil?.get(doc.slug) ?? Number.NEGATIVE_INFINITY;
+                  await snapshot(doc, product, [result.window[0], end], derived, retired);
+                }
+              },
+            );
+          }
+          if (product === "mail")
+            return mboxSink(addMessage, () => {
+              skipped++;
+            });
+          const cap = product === "drive" ? DEFAULT_MAX_BYTES : MAX_ENTRY_BYTES;
+          return cappedSink(cap, async (bytes, size) => {
+            // readZip enforces the cap and declared size before this final callback.
+            const content = bytes as Uint8Array;
+            const text = product === "drive" ? "" : new TextDecoder().decode(content);
+            const safe = escaped(path);
+            // Parse errors are source skips. Pod writes are deliberately outside these catches.
+            if (product === "drive") {
+              await drive(path, content, size, ctx);
+              return;
+            }
+            if (product === "calendar") {
+              let mapped: ReturnType<typeof calendarEvents>;
+              const slug = `calendar/takeout/${safe}.ttl`;
+              try {
+                mapped = calendarEvents(readIcs(text, ctx.maxRows), ctx.resolve(slug));
+              } catch {
+                incomplete.add(product);
+                skipped++;
+                return;
+              }
+              skipped += mapped.skipped;
+              if (mapped.skipped) incomplete.add(product);
+              await snapshot(
+                {
+                  slug,
+                  category: "calendar",
+                  forClass: CLASSES.Event,
+                  dataset: mapped.dataset,
+                },
+                product,
+              );
+            } else if (product === "contacts") {
+              let cards: Awaited<ReturnType<typeof readVcards>>;
+              try {
+                cards = await readVcards(text, ctx.maxRows);
+              } catch {
+                incomplete.add("contacts");
+                skipped++;
+                return;
+              }
+              hasContacts = true;
+              // Every person is a document of their own, checked before and after it is saved.
+              const people = createSideBySide();
+              const inTurn = createKeyedTurns();
+              for (const [at, { id, person }] of cards.entries()) {
+                if (at % PROGRESS_EVERY === 0)
+                  ctx.progress({ label: "Saving your contacts…", done: at, total: cards.length });
+                if (contactCount++ >= ctx.maxRows) {
+                  incomplete.add("contacts");
+                  skipped++;
+                  continue;
+                }
+                const { doc, fn } = personDocument(person, id, (slug) => ctx.resolve(slug));
+                const save = async () => {
+                  await ctx.write({ ...doc, sourceUrl: "urn:google-takeout:contacts" });
+                  await listContact(doc.slug, fn);
+                };
+                // A card for somebody who is in the file twice replaces the one before it.
+                await people.start(() => inTurn([doc.slug], save));
+              }
+              await people.finish();
+            } else if (product === "activity") {
+              let data: unknown;
+              try {
+                data = JSON.parse(text);
+              } catch {
+                incomplete.add(product);
+                skipped++;
+                return;
+              }
+              if (!Array.isArray(data)) {
+                incomplete.add(product);
+                skipped++;
+                return;
+              }
+              const omitted = data.length - parseMyActivity(text, ctx.maxRows).length;
+              skipped += omitted;
+              if (omitted) incomplete.add(product);
+              await writeActivities(
+                text,
+                ctx,
+                `-takeout-${(await sha256(path)).slice(0, 32)}`,
+                (doc) => snapshot(doc, product),
+              );
+            } else if (product === "location") {
+              let result: ReturnType<typeof locationDocument>;
+              try {
+                result = locationDocument(text, `location/takeout/${safe}.ttl`, ctx);
+              } catch {
                 incomplete.add(product);
                 skipped++;
                 return;
               }
               skipped += result.skipped;
               if (result.skipped) incomplete.add(product);
-              if (semanticVisitsCapped) {
-                // Without the full list of semantic visits a derived stay could duplicate one.
+              if (semanticVisits.length + result.intervals.length > maxSemanticVisits * 2) {
+                semanticVisitsCapped = true;
+                semanticVisits.length = 0;
+              } else if (!semanticVisitsCapped)
+                for (const time of result.intervals) semanticVisits.push(time);
+              await snapshot(result.doc, product);
+            } else {
+              let result: ReturnType<typeof fitDocument>;
+              try {
+                result = fitDocument(text, `health/takeout/${safe}.ttl`, ctx);
+              } catch {
                 incomplete.add(product);
                 skipped++;
-                unsupportedEntry(name, "Records.json (too many semantic visits to compare)");
                 return;
               }
-              // Edge stays continue the stored stays they fall inside (read before any write).
-              const retired = new Map<number, Stay>();
-              const stays = await adoptStoredEdges(result, ctx, lists.read, retired);
-              const derived = new Set(stays.map((stay) => stay.start));
-              const months = new Set(result.coveredUntil?.keys());
-              for (const start of retired.keys()) months.add(staySlug(start));
-              for (const doc of stayDocuments(stays, semanticVisits, ctx, months)) {
-                const end = result.coveredUntil?.get(doc.slug) ?? Number.NEGATIVE_INFINITY;
-                await snapshot(doc, product, [result.window[0], end], derived, retired);
-              }
-            },
-          );
-        }
-        if (product === "mail")
-          return mboxSink(addMessage, () => {
-            skipped++;
+              skipped += result.skipped;
+              if (result.skipped) incomplete.add(product);
+              await snapshot(result.doc, product);
+            }
           });
-        const cap = product === "drive" ? DEFAULT_MAX_BYTES : MAX_ENTRY_BYTES;
-        return cappedSink(cap, async (bytes, size) => {
-          // readZip enforces the cap and declared size before this final callback.
-          const content = bytes as Uint8Array;
-          const text = product === "drive" ? "" : new TextDecoder().decode(content);
-          const safe = escaped(path);
-          // Parse errors are source skips. Pod writes are deliberately outside these catches.
-          if (product === "drive") {
-            await drive(path, content, size, ctx);
-            return;
-          }
-          if (product === "calendar") {
-            let mapped: ReturnType<typeof calendarEvents>;
-            const slug = `calendar/takeout/${safe}.ttl`;
-            try {
-              mapped = calendarEvents(readIcs(text, ctx.maxRows), ctx.resolve(slug));
-            } catch {
-              incomplete.add(product);
-              skipped++;
-              return;
-            }
-            skipped += mapped.skipped;
-            if (mapped.skipped) incomplete.add(product);
-            await snapshot(
-              {
-                slug,
-                category: "calendar",
-                forClass: CLASSES.Event,
-                dataset: mapped.dataset,
-              },
-              product,
-            );
-          } else if (product === "contacts") {
-            let cards: Awaited<ReturnType<typeof readVcards>>;
-            try {
-              cards = await readVcards(text, ctx.maxRows);
-            } catch {
-              incomplete.add("contacts");
-              skipped++;
-              return;
-            }
-            hasContacts = true;
-            // Every person is a document of their own, checked before and after it is saved.
-            for (const [at, { id, person }] of cards.entries()) {
-              if (at % PROGRESS_EVERY === 0)
-                ctx.progress({ label: "Saving your contacts…", done: at, total: cards.length });
-              if (contactCount++ >= ctx.maxRows) {
-                incomplete.add("contacts");
-                skipped++;
-                continue;
-              }
-              const { doc, fn } = personDocument(person, id, (slug) => ctx.resolve(slug));
-              await ctx.write({ ...doc, sourceUrl: "urn:google-takeout:contacts" });
-              if (!retain("contacts", doc.slug, fn, contacts.get(doc.slug))) {
-                // Publish the bounded pending index before releasing it. Once capped,
-                // merge each new member immediately rather than retaining archive state.
-                if (contacts.size) {
-                  await mergeContactIndex(contacts);
-                  contacts.clear();
-                }
-                await mergeContactIndex(new Map([[doc.slug, fn]]));
-              } else contacts.set(doc.slug, fn);
-            }
-          } else if (product === "activity") {
-            let data: unknown;
-            try {
-              data = JSON.parse(text);
-            } catch {
-              incomplete.add(product);
-              skipped++;
-              return;
-            }
-            if (!Array.isArray(data)) {
-              incomplete.add(product);
-              skipped++;
-              return;
-            }
-            const omitted = data.length - parseMyActivity(text, ctx.maxRows).length;
-            skipped += omitted;
-            if (omitted) incomplete.add(product);
-            await writeActivities(
-              text,
-              ctx,
-              `-takeout-${(await sha256(path)).slice(0, 32)}`,
-              (doc) => snapshot(doc, product),
-            );
-          } else if (product === "location") {
-            let result: ReturnType<typeof locationDocument>;
-            try {
-              result = locationDocument(text, `location/takeout/${safe}.ttl`, ctx);
-            } catch {
-              incomplete.add(product);
-              skipped++;
-              return;
-            }
-            skipped += result.skipped;
-            if (result.skipped) incomplete.add(product);
-            if (semanticVisits.length + result.intervals.length > maxSemanticVisits * 2) {
-              semanticVisitsCapped = true;
-              semanticVisits.length = 0;
-            } else if (!semanticVisitsCapped)
-              for (const time of result.intervals) semanticVisits.push(time);
-            await snapshot(result.doc, product);
-          } else {
-            let result: ReturnType<typeof fitDocument>;
-            try {
-              result = fitDocument(text, `health/takeout/${safe}.ttl`, ctx);
-            } catch {
-              incomplete.add(product);
-              skipped++;
-              return;
-            }
-            skipped += result.skipped;
-            if (result.skipped) incomplete.add(product);
-            await snapshot(result.doc, product);
-          }
-        });
+        },
       },
-    },
-    ordered,
-  );
+      ordered,
+    );
+  } finally {
+    // Whatever ended the archive, no message is still being saved when this returns.
+    await messages.finish();
+  }
   for (const { doc, product, subjects, window, derived, retired } of snapshots.values()) {
     if (incomplete.has(product)) continue;
     const existing = await lists.read(doc.slug);
@@ -708,11 +735,14 @@ export async function importArchive(
     const previous = members(ctx, existing, `${ctx.resolve("contacts/index.ttl")}#this`);
     if (incomplete.has("contacts"))
       for (const [slug, fn] of previous) if (!contacts.has(slug)) contacts.set(slug, fn);
+    const leaving = createSideBySide();
     for (const slug of previous.keys())
-      if (!contacts.has(slug)) {
-        await ctx.read(slug);
-        await ctx.remove(slug);
-      }
+      if (!contacts.has(slug))
+        await leaving.start(async () => {
+          await ctx.read(slug);
+          await ctx.remove(slug);
+        });
+    await leaving.finish();
     await writeContactIndex(ctx, contacts);
   }
   await mail?.flush([...folders.values()]);

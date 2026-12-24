@@ -6,6 +6,7 @@
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, type Store } from "n3";
+import { createTurns } from "../side-by-side.js";
 import { canonicalizeJeswrDataset } from "./canonical-vocab.js";
 import {
   IntegrationSyncError,
@@ -347,6 +348,8 @@ export function createImportSession(
     }
   }
   let keepAll = false;
+  /** Documents can be written side by side, but a person is asked one thing at a time. */
+  const asking = createTurns();
   /** Documents whose losses were agreed to as part of a longer list, until they are written. */
   const settled = new Set<string>();
   /** For lists in several documents (see `paged.ts`). */
@@ -376,8 +379,12 @@ export function createImportSession(
   ): Promise<Store> {
     const details = storedDetails(previous, dataset, url, connectorRoot);
     const loss = replacementLoss(doc, url, connectorRoot, previous, dataset);
-    if (!agreed && loss && loss !== "parts" && !keepAll)
-      keepAll = (await options.onReplace?.(loss)) !== "replace";
+    if (!agreed && loss && loss !== "parts")
+      await asking(async () => {
+        options.signal?.throwIfAborted();
+        // The answer to the question before this one may have settled it.
+        if (!keepAll) keepAll = (await options.onReplace?.(loss)) !== "replace";
+      });
     options.signal?.throwIfAborted();
     const keep = loss === "parts" || (loss !== undefined && keepAll);
     const result = keep ? keepStored(previous, dataset, doc.superseded) : dataset;

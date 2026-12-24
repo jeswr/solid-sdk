@@ -1252,7 +1252,6 @@ describe("owner-only destination checks: access that changes during a write", ()
       events.push(`${method} ${url}`);
       if (method === "PUT") {
         documents.set(url, String(init?.body));
-        version++;
         return new Response(null, { status: 201 });
       }
       const body = documents.get(url);
@@ -1288,10 +1287,10 @@ describe("owner-only destination checks: access that changes during a write", ()
         flipAt = at;
       },
       /** What a connector does for one document. */
-      async store(): Promise<"refused" | "stored" | "exposed"> {
-        if (!(await checks.verifyPrivateDestination(target))) return "refused";
-        await fetch(target, { method: "PUT", body: "new" });
-        return (await checks.confirmPrivateWrite(target, {})) ? "stored" : "exposed";
+      async store(url = target): Promise<"refused" | "stored" | "exposed"> {
+        if (!(await checks.verifyPrivateDestination(url))) return "refused";
+        await fetch(url, { method: "PUT", body: "new" });
+        return (await checks.confirmPrivateWrite(url, {})) ? "stored" : "exposed";
       },
     };
   }
@@ -1337,6 +1336,54 @@ describe("owner-only destination checks: access that changes during a write", ()
     }
     // The loop reached all three.
     expect([...outcomes].sort()).toEqual(["exposed", "refused", "stored"]);
+  });
+
+  const several = Array.from({ length: 5 }, (_, at) => `${folder}month-${at}.ttl`);
+
+  it.each(
+    (["wac", "acp"] as const).flatMap((model) =>
+      [root, folder].map((opened) => ({ model, opened })),
+    ),
+  )("$model: documents stored side by side are each as sure as one alone ($opened)", async ({
+    model,
+    opened,
+  }) => {
+    /** Later ones start while the earlier ones are being checked, written or confirmed. */
+    const storeAll = (one: ReturnType<typeof pod>) =>
+      Promise.all(
+        several.map(async (url, at) => {
+          for (let turn = 0; turn < at * 25; turn++) await Promise.resolve();
+          return one.store(url);
+        }),
+      );
+    const calm = pod(model, { existing: false, opened });
+    expect(await storeAll(calm)).toEqual(several.map(() => "stored"));
+    const outcomes = new Set<string>();
+    for (let at = 0; at < calm.events.length; at++) {
+      const one = pod(model, { existing: false, opened });
+      one.flip(at);
+      const opens = () => one.events.indexOf("OPENED");
+      for (const [index, outcome] of (await storeAll(one)).entries()) {
+        outcomes.add(outcome);
+        const put = one.events.indexOf(`PUT ${several[index]}`);
+        if (put === -1) expect(outcome).toBe("refused");
+        // However it was shared, what was read before the write opened up is never relied on after.
+        else if (opens() < put) expect(outcome).toBe("exposed");
+        else expect(["stored", "exposed"]).toContain(outcome);
+      }
+    }
+    expect([...outcomes].sort()).toEqual(["exposed", "refused", "stored"]);
+  });
+
+  it("documents stored side by side ask for what they share once", async () => {
+    const policies = (one: ReturnType<typeof pod>) =>
+      one.events.filter((event) => event === `GET ${root}.acl`).length;
+    const alone = pod("wac", { existing: false, opened: root });
+    for (const url of several) await alone.store(url);
+    expect(policies(alone)).toBe(2 * several.length);
+    const together = pod("wac", { existing: false, opened: root });
+    await Promise.all(several.map((url) => together.store(url)));
+    expect(policies(together)).toBeLessThan(several.length);
   });
 
   it.each([

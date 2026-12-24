@@ -19,8 +19,7 @@ afterEach(async () => {
   for (const session of sessions.splice(0)) await session.finish();
 });
 
-function setup(vocabMap?: VocabMap, options: ImportSessionOptions = {}) {
-  const pod = createMemoryPod();
+function setup(vocabMap?: VocabMap, options: ImportSessionOptions = {}, pod = createMemoryPod()) {
   const writer = createFetchPodWriter({
     adapterId: "accounting",
     webId: TEST_WEBID,
@@ -447,6 +446,42 @@ it("asks about a list in several documents once, and only where records would go
   // A host that does not want to be asked is not.
   const silent = setup();
   await silent.session.pages.settle(silent.doc("songs.ttl", []), stored, ["songs.ttl"]);
+});
+
+describe("documents written side by side", () => {
+  /** A pod that holds two lists, and a second run that brings each with fewer records. */
+  async function shorter(answer: "keep" | "replace") {
+    const first = setup();
+    for (const slug of ["a.ttl", "b.ttl"]) await first.session.write(first.doc(slug, ["1", "2"]));
+    await first.session.finish();
+    let open = 0;
+    const onReplace = vi.fn(async () => {
+      expect(++open).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open--;
+      return answer;
+    });
+    const second = setup(undefined, { onReplace }, first.pod);
+    await Promise.all(
+      ["a.ttl", "b.ttl"].map((slug) => second.session.write(second.doc(slug, ["1"]))),
+    );
+    return { onReplace, second };
+  }
+
+  it("ask about lost records one at a time", async () => {
+    const { onReplace } = await shorter("replace");
+    expect(onReplace).toHaveBeenCalledTimes(2);
+  });
+
+  it("do not ask again once the answer was to keep everything", async () => {
+    const { onReplace, second } = await shorter("keep");
+    expect(onReplace).toHaveBeenCalledTimes(1);
+    for (const slug of ["a.ttl", "b.ttl"]) {
+      const url = second.writer.resolve(slug);
+      const stored = new Set([...second.pod.dataset(url)].map(({ subject }) => subject.value));
+      expect(stored.has(`${url}#2`)).toBe(true);
+    }
+  });
 });
 
 describe("a second pass over a document", () => {
