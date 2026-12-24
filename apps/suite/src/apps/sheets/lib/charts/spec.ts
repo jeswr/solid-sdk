@@ -3,7 +3,23 @@ import { z } from "zod";
 import type { Snapshot } from "../model/snapshot";
 import { chartSheet, chartSource, parseChartRange } from "./range";
 
+export const MIN_WIDTH = 160;
+export const MIN_HEIGHT = 120;
+export const MAX_SIZE = 4000;
 export const chartTypes = ["column", "bar", "line", "pie", "scatter"] as const;
+/**
+ * Where a chart lies on its sheet: the cell under its top left corner and how far into that cell,
+ * then its size, in the sheet's own pixels at 100% zoom. Rows and columns count from 0.
+ */
+export const chartPlaceSchema = z.object({
+  row: z.number().int().min(0),
+  column: z.number().int().min(0),
+  dx: z.number().min(0),
+  dy: z.number().min(0),
+  width: z.number().min(MIN_WIDTH).max(MAX_SIZE),
+  height: z.number().min(MIN_HEIGHT).max(MAX_SIZE),
+});
+export type ChartPlace = z.infer<typeof chartPlaceSchema>;
 export const chartSpecSchema = z.object({
   id: z.string().min(1).max(100),
   sheetId: z.string().min(1).max(100),
@@ -23,6 +39,8 @@ export const chartSpecSchema = z.object({
   title: z.string().max(200),
   legend: z.boolean(),
   series: z.enum(["columns", "rows"]),
+  /** Absent until somebody puts the chart somewhere. */
+  place: chartPlaceSchema.exactOptional(),
 });
 export type ChartSpec = z.infer<typeof chartSpecSchema>;
 export const chartCollectionSchema = z.object({
@@ -42,7 +60,10 @@ export function readCharts(
   const charts: ChartSpec[] = [];
   const issues: string[] = [];
   for (const [index, entry] of collection.data.entries.entries()) {
-    const parsed = chartSpecSchema.safeParse(entry);
+    let parsed = chartSpecSchema.safeParse(entry);
+    // A chart with a damaged place is put somewhere else, never hidden.
+    if (!parsed.success)
+      parsed = chartSpecSchema.omit({ place: true }).safeParse(entry) as typeof parsed;
     try {
       if (!parsed.success || charts.some((chart) => chart.id === parsed.data.id)) throw new Error();
       if (validateSource) {

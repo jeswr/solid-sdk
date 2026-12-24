@@ -307,6 +307,34 @@ export interface SortRequest {
   ascending?: boolean;
 }
 
+/** The visible sheet as it is drawn now. "Sheet pixels" are pixels at 100% zoom from cell A1. */
+export interface GridLayout {
+  readonly sheetId: string;
+  readonly scale: number;
+  /** Where each row and column ends, in sheet pixels. */
+  readonly rows: ArrayLike<number>;
+  readonly columns: ArrayLike<number>;
+  /** The cells on screen, without the headings, in pixels from the host's corner. */
+  readonly cells: { left: number; top: number; width: number; height: number };
+  /** The rows and columns that stay put, in sheet pixels. */
+  readonly frozen: { left: number; top: number; width: number; height: number };
+  /** How far the other cells are scrolled, in sheet pixels. */
+  readonly scroll: { left: number; top: number };
+}
+/** For drawing over the cells. */
+export interface GridView {
+  /** Above the cells, and below the cell editor and the engine's menus. */
+  readonly host: HTMLElement;
+  /** Undefined until the grid is on screen. */
+  layout(): GridLayout | undefined;
+  /** Told when the person scrolls, zooms, changes sheet, or a row or column changes size. */
+  onLayout(listener: () => void): () => void;
+  /** Show a sheet, scrolled to a cell. Rows and columns count from 0. */
+  show(sheetId: string, cell: { row: number; column: number }): void;
+  /** Scroll or zoom the cells as a wheel over them would. */
+  wheel(event: WheelEventInit): void;
+}
+
 export interface SheetEngine {
   /** Open the native cell link editor (also edits/removes an existing link). */
   editLink?(): Promise<void>;
@@ -355,6 +383,10 @@ export interface SheetEngine {
 
   /** App-owned chart metadata is retained beside the engine snapshot. */
   setCharts?(charts: import("./model/snapshot").JsonValue): void;
+  /** The live workbook with its charts: read it at once, and never keep or change it. */
+  peek?(): Snapshot;
+  /** For drawing over the cells. */
+  view?(): GridView;
   /** Current rectangular selection, local to the active sheet. */
   selection?(): { sheetId: string; range: string };
   /** Includes background formula results, without scheduling another save. */

@@ -30,6 +30,7 @@ const mock = vi.hoisted(() => {
     getActiveCell: vi.fn(() => range as typeof range | null),
     getSheetBySheetId: vi.fn((id: string) => (id === "data" ? sheet : null)),
     save: () => data,
+    getWorkbook: () => ({ getSnapshot: () => data }),
     getActiveSheet: () => ({
       getSheetId: () => active,
       getSheetName: () => (data.sheets as Record<string, { name: string }>)[active]?.name,
@@ -72,6 +73,7 @@ const mock = vi.hoisted(() => {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
+    writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
@@ -185,6 +187,7 @@ vi.mock("@univerjs/core", async (original) => ({
   ICommandService: "command-service",
 }));
 vi.mock("@univerjs/sheets", () => ({
+  AFTER_CELL_EDIT: "after-cell-edit",
   INTERCEPTOR_POINT: { CELL_CONTENT: "cell-content" },
   SheetInterceptorService: "sheet-interceptors",
   SheetsSelectionsService: "selections",
@@ -195,6 +198,11 @@ vi.mock("@univerjs/presets", () => ({
   createUniver: mock.create,
   LocaleType: { EN_US: "en-US" },
   mergeLocales: mock.mergeLocales,
+}));
+
+const view = vi.hoisted(() => ({ dispose: vi.fn() }));
+vi.mock("../src/apps/sheets/lib/engine/view", () => ({
+  gridView: vi.fn((_container, _api, _injector, current: () => unknown) => ({ ...view, current })),
 }));
 
 import { loadEngine } from "../src/apps/sheets/lib/engine";
@@ -500,6 +508,20 @@ describe("Univer engine adapter", () => {
     expect(change).toHaveBeenCalledOnce();
     engine.dispose();
   });
+});
+
+it("lets charts be drawn over the live cells, without a copy of the workbook", async () => {
+  const engine = await mount();
+  const saved = mock.workbook.save() as Snapshot;
+  expect(engine.peek?.()).toEqual(saved);
+  expect(engine.peek?.().sheets).toBe(saved.sheets);
+  engine.setCharts?.({ version: 1, entries: [] });
+  expect(engine.peek?.().charts).toEqual({ version: 1, entries: [] });
+  const first = engine.view?.() as unknown as { current(): unknown };
+  expect(first.current()).toBe(mock.workbook);
+  expect(engine.view?.()).toBe(first);
+  engine.dispose();
+  expect(view.dispose).toHaveBeenCalledOnce();
 });
 
 it("retains app chart specs on snapshots, CSV import and reload and exposes the current selection", async () => {
