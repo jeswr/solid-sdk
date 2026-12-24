@@ -56,7 +56,22 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   assert.doesNotMatch(html, /scenario=mortgage-main&amp;config=baseline/);
   // The spec's own reading of this evidence: partial, and no claim at level 1.
   assert.match(markdown, /They do not support a claim at level 1/);
-  assert.match(html, /claim stays at level 0[^<]*both sides of every exchange are run by the same code base/i);
+  assert.match(html, /claim is at level 0\.[^<]*partial evidence for the engine[^<]*both sides of every exchange are run by the same code base/i);
+  assert.doesNotMatch(html, /close to level 1/);
+  // Every reason the spec gives, and no page text without one.
+  const intro = markdown.split('## 1. ')[0].replace(/\s+/g, ' ');
+  const gaps = Array.from(html.split('<ul class="plain gaps">')[1].split('</ul>')[0].matchAll(/<li>(.*?)<\/li>/g), ([, gap]) => gap.replace(/<[^>]+>/g, ''));
+  const reasons = [
+    [/No projection has been published and no checker for one exists/, /Answerable Core, cannot be tested yet.*not been published.*no checker/],
+    [/have not been reviewed apart from the runs that produced them/, /reviewed the expected results apart from the runs/],
+    [/No test applies CORE-C-1c or the outcome table to the traces, and published traces break both/, /CORE-C-1c.*table of outcomes.*published runs break both/],
+    [/no claim binds that commit to their trace and expectation digests/, /no claim ties that commit/],
+  ];
+  assert.equal(gaps.length, reasons.length);
+  reasons.forEach(([said, shown], i) => {
+    assert.match(intro, said);
+    assert.match(gaps[i], shown);
+  });
 });
 
 test('Conformance reports each profile scenario under the configuration the spec calls for', () => {

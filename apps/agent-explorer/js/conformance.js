@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
+// AUTHORED-BY Claude Opus 5.6 (the reasons no claim is at level 1)
 // Scenario trace coverage and the reference implementation's optional requirement matrix.
 (function () {
   'use strict';
@@ -130,11 +131,20 @@
     return h;
   }
 
+  // The reasons in the introduction of the conformance document. The test checks each one there.
+  var GAPS = [
+    'What other parties can observe, <a href="' + AX.buildHash('specs', { doc: '01-core', at: '11-conformance' }) + '">Answerable Core</a>, cannot be tested yet. The record that a comparison needs has not been published for any scenario, and no checker for it exists.',
+    'Nobody has reviewed the expected results apart from the runs that produced them.',
+    'No test applies the rule on the order of checks (CORE-C-1c) or the <a href="' + AX.buildHash('specs', { doc: '06-decision-semantics', at: '51-verdicts-and-outcomes' }) + '">table of outcomes</a> to the runs, and published runs break both.',
+    'The runs record the commit that produced them, but no claim ties that commit to them and their expected results.',
+  ];
+
   (AX.render = AX.render || {}).conformance = function (root) {
     var specs = AX.data.specs || [];
     var spec = specs.find(function (s) { return s.id === SPEC; });
     var h = '<div class="page"><header><p class="eyebrow">Conformance</p><h1>What has been shown, and what has not</h1>';
-    h += '<p class="lede">The specification sets levels of evidence. The runs here come close to level 1, where one implementation produces conforming traces, but the reference implementation does not claim it: its expected results have not been reviewed apart from the runs that produced them. Until then its claim stays at level 0, with these runs as partial evidence for the engine. Both sides of every exchange are run by the same code base, so nothing here shows that independent implementations interoperate. <a href="' + AX.buildHash('specs', { doc: SPEC, at: '3-levels-of-evidence' }) + '">Read about the levels</a>.</p></header>';
+    h += '<p class="lede">The specification sets levels of evidence. The reference implementation’s claim is at level 0. Its runs match their expected outlines, which is partial evidence for the engine and shows nothing else. Both sides of every exchange are run by the same code base, so nothing here shows that independent implementations interoperate. <a href="' + AX.buildHash('specs', { doc: SPEC, at: '3-levels-of-evidence' }) + '">Read about the levels</a>.</p></header>';
+    h += '<h2>What stands between these runs and level 1</h2><ul class="plain gaps">' + GAPS.map(function (gap) { return '<li>' + gap + '</li>'; }).join('') + '</ul>';
     h += scenarioTables(spec ? spec.markdown : '');
     h += matrix(AX.data.conformance, specs);
     root.innerHTML = h + '</div>';
