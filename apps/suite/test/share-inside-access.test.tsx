@@ -363,6 +363,14 @@ it("words what is left", () => {
   });
 });
 
+// The folder itself was counted as "1 item inside".
+it("gives no count when a whole folder couldn't be checked", () => {
+  const none = { changed: [], remaining: [], unchecked: [folder] };
+  expect(insideNotice("Bo", none)?.text).toBe(
+    "Some items inside couldn't be checked, so Bo may still have access there. Check Permissions.",
+  );
+});
+
 it("finds whose access to a folder's contents went down in the per-scope editor", async () => {
   const { session, share } = await setup();
   await share(folder, BOB, "editor");

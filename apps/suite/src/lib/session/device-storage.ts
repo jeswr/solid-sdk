@@ -124,6 +124,10 @@ const presentations = (value: string | null): string[] => {
 
 /** Longest prefix first where one begins another: the first match decides. */
 export const DEVICE_KEYS: readonly DeviceEntry[] = [
+  // Names of rooms in other pods and of blocked people; the pod keeps the rooms and the list.
+  { prefix: "solid-suite:chat:v1:room:", owns: byJson, shared: true, atSignOut: "delete" },
+  { prefix: "solid-suite:chat:v1:blocked:", owns: byJson, shared: true, atSignOut: "delete" },
+  { prefix: "solid-suite:chat:v1:blocked-name:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
@@ -353,6 +357,11 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
       ["solid-suite:chat:v1:invitation-dismissals:", byJson, "invitations dismissed"],
       ["solid-suite:chat:v1:access:", byJson, "rooms whose access is still to be checked"],
+      [
+        "solid-suite:chat:v1:blocked-here:",
+        byJson,
+        "people blocked on this device only, so they stay blocked",
+      ],
       ["suite:calendar:last:", byWebId, "the calendar last used for a new event"],
       ["suite:calendar:fired:", byWebId, "reminders already shown, so they show once"],
       ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],

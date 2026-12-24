@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.6
 
 import type { StorageClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -36,6 +37,24 @@ export const u16 = (n: number): number[] => [(n >>> 8) & 0xff, n & 0xff];
 export const u16le = (n: number): number[] => u16(n).reverse();
 
 // ---- well-formed samples of every default format ----
+
+/** One 100-byte MPEG-4 AAC-LC frame, 44.1 kHz stereo, behind an ADTS header. */
+export const adtsFrame = (): Uint8Array =>
+  concat([0xff, 0xf1, 0x50, 0x80, 0x0c, 0x9f, 0xfc], new Uint8Array(93));
+export const aac = (frames = 3): Uint8Array =>
+  concat(...Array.from({ length: frames }, () => adtsFrame()));
+
+/** AIFF (or AIFC, uncompressed): one 16-bit 44.1 kHz stereo `COMM` chunk and no samples. */
+export const aiff = (kind: "AIFF" | "AIFC" = "AIFF"): Uint8Array => {
+  const common = concat(
+    u16(2),
+    u32(0),
+    u16(16),
+    [0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0],
+    kind === "AIFC" ? "sowt\0\0" : [],
+  );
+  return concat("FORM", u32(12 + common.length), kind, "COMM", u32(common.length), common);
+};
 
 export const png = (w = 1, h = 1): Uint8Array =>
   concat(

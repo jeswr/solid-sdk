@@ -19,7 +19,7 @@ conversion.child.stdin.end(md.slice(draft[0].length));
 let { stdout: html } = await conversion;
 
 // Tables scroll sideways on a phone instead of widening the page; table 1's dots are centred.
-html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
+html = html.replace(/<table(?: style="width:\s*100%;?")?>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 html = html.replace(/<td>●<\/td>/g, '<td class="mark" aria-label="yes">●</td>');
 // Table 1 (the failure-by-property matrix) sets its property headers sideways so that eleven
 // columns fit the page width; its cells hold only OWASP risk numbers.

@@ -86,7 +86,7 @@ export const companionApps: readonly CompanionApp[] = [
   companion("pod-health", "Pod Health", "A standalone health record viewer.", true),
   companion("extension", "Browser extension", "Connect your browser to your pod."),
   companion("mobile", "Mobile apps", "Use the suite on a phone or tablet."),
-  companion("pod-migrator", "Pod migrator", "Move data between pods.", true),
+  companion("pod-migrator", "Pod Migrator", "Copy your files to a pod at another provider.", true),
   companion("mcp-server", "MCP server", "Connect an assistant to your pod."),
   // The standalone Access Manager moved into Permissions; its old entry point redirects there.
   {
