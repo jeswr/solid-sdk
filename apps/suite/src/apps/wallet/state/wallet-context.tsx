@@ -82,11 +82,12 @@ export function WalletProvider({
   const [attempt, setAttempt] = useState(0);
   const { outOfReach, latest, recheck } = useOutOfReach(session);
   const copy = useWalletCopy(session, latest);
-  const reopen = useRef(() => {});
-  reopen.current = () => {
+  const restart = () => {
     setAttempt((value) => value + 1);
     void recheck?.();
   };
+  const reopen = useRef(restart);
+  reopen.current = restart;
   const was = useRef(outOfReach);
   // The connection came back, or went: check the cards again, or open what is saved here.
   useEffect(() => {
@@ -158,7 +159,7 @@ export function WalletProvider({
     };
   }, [session, copy, attempt]);
   if (!result.state)
-    return <WalletBoot error={result.error} offline={outOfReach} retry={() => reopen.current()} />;
+    return <WalletBoot error={result.error} offline={outOfReach} retry={restart} />;
   return <WalletContext value={{ session, state: result.state }}>{children}</WalletContext>;
 }
 

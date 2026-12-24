@@ -529,6 +529,49 @@ test("Wallet keeps a card, and puts its renewal in Tasks", async ({ page }) => {
   await expect(main(page).getByText("Renew Allotment cover").first()).toBeVisible();
 });
 
+test("Wallet opens with its cards and codes where there is no signal", async ({ page, me }) => {
+  await page.goto("/wallet?view=new&type=loyalty");
+  const add = page.getByRole("dialog");
+  await add.getByLabel("Name for this card", { exact: true }).fill("Seed merchant");
+  await add.getByLabel("Card number", { exact: true }).fill("SEED-2041");
+  await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
+  await expect(button(page, "Seed merchant")).toBeVisible();
+  await reload(page, "/wallet");
+  await expect(button(page, "Seed merchant")).toBeVisible();
+  await settled(page);
+
+  // The app is started again and the pod doesn't answer. The suite's own address still does: that
+  // its pages open without it is for e2e/wallet.spec.ts, where the worker that keeps them runs.
+  const { origin } = new URL(me.person.storage);
+  const pod = (url: URL) => url.origin === origin;
+  await page.addInitScript(() =>
+    Object.defineProperty(Navigator.prototype, "onLine", {
+      configurable: true,
+      get: () => localStorage.getItem("e2e.no-signal") === null,
+    }),
+  );
+  await page.route(pod, (route) => route.abort("internetdisconnected"));
+  await page.evaluate(() => localStorage.setItem("e2e.no-signal", "1"));
+  await page.reload();
+  const saved = page.getByText(/^You're offline\. These are the cards saved on this device/);
+  await expect(saved).toBeVisible({ timeout: 30_000 });
+  await expect(button(page, "Add")).toBeDisabled();
+  await button(page, "Show the barcode for Seed merchant").click();
+  const code = page.getByRole("dialog", { name: "Seed merchant", exact: true });
+  await expect(code.getByRole("img", { name: "Barcode for SEED-2041" })).toBeVisible();
+  await page.goBack();
+
+  // Back in range it reads the pod by itself.
+  await page.unroute(pod);
+  await page.evaluate(() => {
+    localStorage.removeItem("e2e.no-signal");
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(saved).toBeHidden({ timeout: 30_000 });
+  await expect(button(page, "Add")).toBeEnabled();
+  await expect(button(page, "Seed merchant")).toBeVisible();
+});
+
 test("Money keeps an account and what was spent, and undoes a delete", async ({ page }) => {
   await page.goto("/money/import");
   await page.getByRole("button", { name: "Create an account", exact: true }).click();

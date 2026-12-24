@@ -145,6 +145,22 @@ test("holds a membership up as a barcode, and the back button closes an open car
   await page.goto("/wallet?card=demo-passport.ttl");
   await expect(detail).toBeVisible();
 });
+test("opens again without a connection, with its cards and their codes", async ({
+  page,
+  context,
+}) => {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  // Kept by the worker as one of the shell's pages, not because it was visited.
+  await page.getByRole("button", { name: "Show the barcode for Willow gym" }).click();
+  const show = page.getByRole("dialog", { name: "Willow gym", exact: true });
+  await expect(show.getByRole("img", { name: "Barcode for DEMO-GYM-108" })).toBeVisible();
+  await context.setOffline(false);
+});
 /** A picture of a code, as a person's screenshot of a ticket would be. */
 async function codePicture(content: string, format: "QRCode" | "AztecCode") {
   const { prepareZXingModule, writeBarcode } = await import("zxing-wasm/writer");
