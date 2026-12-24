@@ -163,7 +163,7 @@ test("Calendar keeps an event", async ({ page }) => {
 
 // The server describes its storage above each pod, and the check for a private folder used to
 // refuse to read that, so nothing at all could be imported here.
-test("Connect puts a Google Takeout calendar in the pod", async ({ page }) => {
+test("Connect puts a Google Takeout calendar where Calendar shows it", async ({ page }) => {
   const calendar = [
     "BEGIN:VCALENDAR",
     "BEGIN:VEVENT",
@@ -182,6 +182,13 @@ test("Connect puts a Google Takeout calendar in the pod", async ({ page }) => {
     buffer: Buffer.from(zipSync({ "Takeout/Calendar/Village hall.ics": strToU8(calendar) })),
   });
   await expect(page.getByRole("heading", { name: "Added 1 item to Calendar" })).toBeVisible();
+  await reload(page, "/calendar/month?d=2027-01-01");
+  await expect(page.getByRole("checkbox", { name: "Show Village hall calendar" })).toBeVisible();
+  await main(page)
+    .getByRole("button", { name: /^Barn dance,/ })
+    .first()
+    .click();
+  await expect(page.getByText(/^Imported from Google\./)).toBeVisible();
 });
 
 const dropped = async (page: Page, name: string, text: string) => {
