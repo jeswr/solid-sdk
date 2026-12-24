@@ -170,6 +170,12 @@ export function daemonDouble(page: Page) {
       await write(changed);
       return changed;
     },
+    /** Change only the text shown: the terms digest in the record stays the same. */
+    async reword(proposal: ActionProposal) {
+      const changed = { ...proposal, renderedPreview: `${proposal.renderedPreview}\nReworded` };
+      await write(changed);
+      return changed;
+    },
     /**
      * Answer the newest owner turn. With `proposal`, first publish a proposal the way the real
      * daemon does (`Workspace.proposal`: immutable create of `recordToTurtle` under proposals/)

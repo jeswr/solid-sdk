@@ -36,6 +36,7 @@ import {
   featureLabel,
   folderScopeLabel,
   leftText,
+  lineLabels,
   type PermissionsView,
   parentNames,
   permissionDate,
@@ -164,19 +165,15 @@ export function PermissionLines({
 }) {
   const name = agentName(row);
   const switches = useRef(new Map<string, HTMLButtonElement>());
-  const heading = (line: PermissionLine) =>
-    [dataTypeLabel(line, storage), folderScopeLabel(line)].filter(Boolean).join(" · ");
-  const headings = row.lines.map(heading);
+  const labels = lineLabels(row.lines, storage);
   return (
     <div className="hm-permission-lines">
-      {row.lines.map((line) => {
+      {row.lines.map((line, index) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
-        const scopeLabel = folderScopeLabel(line);
-        const places = scopeLabel ? "" : placesText([line]);
-        // Two lines of one data type need the places to be told apart by name.
-        const repeated = headings.filter((other) => other === heading(line)).length > 1;
-        const lineLabel = heading(line) + (repeated && places ? ` · ${places}` : "");
+        const scopeLabel = folderScopeLabel(line, storage);
+        const places = scopeLabel ? "" : placesText([line], storage);
+        const lineLabel = labels[index] as string;
         const purpose = purposeText(line, binding.caps);
         const accessLabel = `${lineLabel} for ${name}`;
         // Offline and unsupported lines are truly disabled. A save in flight only marks
@@ -204,7 +201,7 @@ export function PermissionLines({
                 {!removed && (
                   <ChangeDuration
                     line={line}
-                    label={repeated ? lineLabel : label}
+                    label={lineLabel}
                     name={name}
                     caps={binding.caps}
                     reason={durationReason}

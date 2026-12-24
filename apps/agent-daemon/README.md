@@ -678,7 +678,8 @@ different terms is refused.
 approval's signed `document`. It must verify owner WebID assertionMethod proofs with
 `verifyApproval`; parsing alone grants nothing. `settle` asks it for approvals of
 each pending proposal's exact terms digest and also checks the returned proposal,
-digest and expiry itself. Then it calls `approveRemember`, which verifies the signed
+digest and expiry itself. It does not compare the text the owner was shown (`shownDigest`), so a
+host that offers these requests for approval must show the staged document itself. Then it calls `approveRemember`, which verifies the signed
 document again against the staged bytes and destination before it writes. Outcomes:
 
 - `approved`: the fact was written to its target.

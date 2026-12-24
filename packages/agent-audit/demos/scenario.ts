@@ -13,7 +13,13 @@ import {
   solidOdrlEngine,
   verifyApproval,
 } from "@jeswr/agent-mandate";
-import { canonicalJson, digestBytes, digestOf, recordToTurtle } from "@jeswr/agent-model";
+import {
+  canonicalJson,
+  digestBytes,
+  digestOf,
+  recordToTurtle,
+  shownProposalDigest,
+} from "@jeswr/agent-model";
 import {
   buildBitstringStatusListCredential,
   createBitstringStatusResolver,
@@ -227,6 +233,7 @@ export async function seedWalkthrough(options: {
         id: approvalId,
         approves: proposal,
         termsDigest: common.termsDigest,
+        shownDigest: shownProposalDigest(entry.proposal),
         expires: until,
         decision: "approve" as const,
       };

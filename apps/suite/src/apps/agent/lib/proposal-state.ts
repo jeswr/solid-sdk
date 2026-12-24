@@ -51,7 +51,6 @@ export function proposalCardState(
   // Approvals exist only for earlier terms: the owner changed the proposal after deciding.
   const renew = !approval && verified.length > 0;
   const latest = transmissions[0];
-  // A failed send stops counting once a newer decision or changed terms supersede it.
   // A failed send stops counting once a newer decision or changed terms supersede it. The
   // daemon links a transmission to its approval; compare clocks only without that link.
   const superseded =
