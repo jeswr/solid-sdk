@@ -1715,3 +1715,15 @@ button.mon-chip:not(:disabled):hover {
     clip-path: inset(50%);
   }
 }
+.mon-bank-check {
+  margin-left: calc(-1 * var(--space-3));
+}
+.mon-ledger-history {
+  border-bottom: 1px solid var(--border);
+}
+.mon-ledger-history > .mon-panel {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}

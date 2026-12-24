@@ -3,9 +3,17 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
-import { ArrowDownRight, ArrowUpRight, BarChart3, ChevronDown, Minus } from "lucide-react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  BarChart3,
+  ChevronDown,
+  Download,
+  Minus,
+} from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { csvFileName, reportCsv } from "../lib/data/download";
 import { type MonthTotals, monthlyTotals } from "../lib/data/figures";
 import {
   buildReport,
@@ -17,9 +25,10 @@ import {
   reportCurrencies,
   reportRows,
 } from "../lib/data/reports";
-import { useMoney } from "../state/money-context";
+import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { MonthBars } from "./charts";
+import { saveCsv } from "./download";
 import { dateText } from "./format";
 import { Amount, amountText } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, SkippedNotice } from "./money-states";
@@ -32,6 +41,7 @@ function shareLabel(share: number) {
 }
 export function ReportsScreen() {
   const money = useMoney();
+  const { reports: incomplete } = useIncompleteFigures();
   const [preset, setPreset] = useState<ReportPreset>("month");
   const currencies = reportCurrencies(money.accounts, money.transactions);
   const [chosen, setChosen] = useState<string>();
@@ -72,9 +82,28 @@ export function ReportsScreen() {
     // Totals beyond safe integers or other data the exact library rejects.
     report = undefined;
   }
+  const table = report && detail;
+  const download = () => {
+    if (!detail) return;
+    const { start, end } = detail.current;
+    void saveCsv(
+      reportCsv(detail, months, money.categories, money.today),
+      csvFileName("report", currency, start, "to", end),
+      incomplete || detail.skipped > 0,
+    );
+  };
   return (
     <>
-      <Heading />
+      <Heading>
+        {table && (
+          <div className="mon-actions">
+            <Button variant="outline" onClick={download}>
+              <Download size={16} aria-hidden="true" />
+              Download
+            </Button>
+          </div>
+        )}
+      </Heading>
       <IncompleteNotice figures="reports" />
       <div className="mon-report-controls">
         <fieldset className="mon-segmented">
@@ -163,10 +192,11 @@ function ReportBody({
   );
 }
 
-function Heading() {
+function Heading({ children }: { children?: React.ReactNode }) {
   return (
     <header className="mon-heading">
       <h1>Reports</h1>
+      {children}
     </header>
   );
 }

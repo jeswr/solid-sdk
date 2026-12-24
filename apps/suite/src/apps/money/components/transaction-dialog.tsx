@@ -15,7 +15,7 @@ import {
   categorised,
   createTransfer,
   deleteTransaction,
-  restoreTransaction,
+  restoreRecords,
   updateTransaction,
 } from "../lib/data/ledger";
 import { parseMoney } from "../lib/reports";
@@ -34,6 +34,7 @@ import {
 } from "./money-forms";
 import { TransferDialog } from "./transfer-dialog";
 import { useUndoable } from "./undoable";
+import { UnnamedTransferDialog } from "./unnamed-transfer-dialog";
 
 export type EntryKind = "out" | "in" | "transfer";
 const KINDS: readonly { id: EntryKind; label: string }[] = [
@@ -183,14 +184,21 @@ export function TransactionDialog({
   // Mounted afresh each time, so it holds both sides as they were when it was opened.
   if (transaction && isTransfer(transaction))
     return open ? <TransferDialog transaction={transaction} onOpenChange={onOpenChange} /> : null;
+  if (transaction && money.unnamedTransfers?.includes(transaction.id))
+    return open ? (
+      <UnnamedTransferDialog transaction={transaction} onOpenChange={onOpenChange} />
+    ) : null;
   const remove = (row: Transaction) => {
     const others = (rows: Transaction[]) => rows.filter((other) => other.id !== row.id);
     return undoable({
       message: `Deleted “${titleOf(row)}”`,
-      write: () => deleteTransaction(money.session, row),
+      write: async () => {
+        const deleted = await deleteTransaction(money.session, row);
+        return deleted && [{ rows: [deleted.row], turtle: deleted.turtle }];
+      },
       after: (rows) => others(rows),
       // The same record comes back, so a link to it works again.
-      undo: (deleted) => restoreTransaction(money.session, deleted),
+      undo: (deleted) => restoreRecords(money.session, deleted),
       before: (rows) => [...others(rows), row],
     });
   };
