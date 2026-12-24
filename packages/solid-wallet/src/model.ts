@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 
 import type { WalletItemData as GeneratedWalletItemData } from "./generated/model.js";
 import { entities } from "./generated/model.js";
@@ -19,7 +20,10 @@ export const ITEM_KINDS = [
   "driving-licence",
   "residence-permit",
   "insurance",
+  "health-card",
   "membership",
+  "loyalty-card",
+  "library-card",
   "ticket",
   "vaccination",
   "certificate",
@@ -33,7 +37,10 @@ export const KIND_LABELS: Record<ItemKind, string> = {
   "driving-licence": "Driving licences",
   "residence-permit": "Residence permits",
   insurance: "Insurance",
+  "health-card": "Health cards",
   membership: "Memberships",
+  "loyalty-card": "Loyalty cards",
+  "library-card": "Library cards",
   ticket: "Tickets",
   vaccination: "Vaccinations",
   certificate: "Certificates",

@@ -12,7 +12,7 @@
 
 <https://jeswr.org/ns/profiles/health/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Health readings"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/health/1.0.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/health/1.1.0> .
 
 #################################################################
 ### Shapes
@@ -37,6 +37,42 @@ healthsh:CodeableConceptShape a sh:NodeShape ;
             sh:path <https://jeswr.org/ns/core#value> ;
             sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ;
     sh:targetClass <https://jeswr.org/ns/sectors/health#CodeableConcept> .
+
+healthsh:ConsumeActionShape a sh:NodeShape ;
+    sh:codeIdentifier "ConsumeAction" ;
+    sh:name "Dose"@en ;
+    sh:property [ sh:class <https://jeswr.org/ns/sectors/health#MedicationStatement> ;
+            sh:codeIdentifier "references" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path dcterms:references ] ,
+        [ sh:class <https://jeswr.org/ns/sectors/health#MedicinalProduct> ;
+            sh:codeIdentifier "medication" ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#medication> ] ,
+        [ sh:class <https://jeswr.org/ns/sectors/health#Patient> ;
+            sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "actionStatus" ;
+            sh:in ( schema:CompletedActionStatus schema:FailedActionStatus ) ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path schema:actionStatus ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "scheduledTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:scheduledTime ] ,
+        [ sh:codeIdentifier "startTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:startTime ] ;
+    sh:targetClass schema:ConsumeAction .
 
 healthsh:HeartRateObservationShape a sh:NodeShape ;
     sh:codeIdentifier "HeartRateObservation" ;

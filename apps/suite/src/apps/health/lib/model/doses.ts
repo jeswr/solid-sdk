@@ -5,29 +5,17 @@
 // is a schema:ConsumeAction ("the act of ingesting ..."): health:medication and health:patient
 // have no domain and apply to acts, schema:scheduledTime says when it was due, schema:startTime
 // when it was taken and schema:actionStatus whether it happened. dcterms:references points at
-// the statement whose schedule it answers. No term here is minted.
+// the statement whose schedule it answers. The model is @jeswr/solid-health's, made in Concord.
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import { DOSE_STATUS, HEALTH, HealthDose } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
-import {
-  DatasetWrapper,
-  LiteralAs,
-  LiteralFrom,
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalAs,
-  OptionalFrom,
-  SetFrom,
-} from "@rdfjs/wrapper";
+import { DatasetWrapper, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { HealthTerm } from "./canonical-vocab.js";
 import { validDate } from "./metrics.js";
 import type { HealthDocument } from "./model.js";
 import { HealthProp } from "./vocab.js";
 
-const INTAKE = `${NS.SCHEMA}ConsumeAction`;
-const COMPLETED = `${NS.SCHEMA}CompletedActionStatus`;
-const NOT_DONE = `${NS.SCHEMA}FailedActionStatus`;
 export type DoseOutcome = "taken" | "skipped";
 export interface DoseRecord {
   iri: string;
@@ -44,55 +32,9 @@ export interface DoseInput extends DoseRecord {
   /** The medicinal product, when the medication record names one. */
   medication?: string | undefined;
 }
-class Dose extends HealthTerm {
-  get types(): Set<string> {
-    return SetFrom.subjectPredicate(
-      this,
-      `${NS.RDF}type`,
-      NamedNodeAs.string,
-      NamedNodeFrom.string,
-    );
-  }
-  get statement(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${NS.DCT}references`, NamedNodeAs.string);
-  }
-  set statement(value: string | undefined) {
-    OptionalAs.object(this, `${NS.DCT}references`, value, NamedNodeFrom.string);
-  }
-  set patient(value: string | undefined) {
-    OptionalAs.object(this, HealthProp.patient, value, NamedNodeFrom.string);
-  }
-  set medication(value: string | undefined) {
-    OptionalAs.object(this, HealthProp.medication, value, NamedNodeFrom.string);
-  }
-  get status(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}actionStatus`, NamedNodeAs.string);
-  }
-  set status(value: string | undefined) {
-    OptionalAs.object(this, `${NS.SCHEMA}actionStatus`, value, NamedNodeFrom.string);
-  }
-  get scheduled(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}scheduledTime`, LiteralAs.date);
-  }
-  set scheduled(value: Date | undefined) {
-    OptionalAs.object(this, `${NS.SCHEMA}scheduledTime`, value, LiteralFrom.dateTime);
-  }
-  get taken(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}startTime`, LiteralAs.date);
-  }
-  set taken(value: Date | undefined) {
-    OptionalAs.object(this, `${NS.SCHEMA}startTime`, value, LiteralFrom.dateTime);
-  }
-  get recorded(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${NS.DCT}created`, LiteralAs.date);
-  }
-  set recorded(value: Date | undefined) {
-    OptionalAs.object(this, `${NS.DCT}created`, value, LiteralFrom.dateTime);
-  }
-}
 class DoseDocument extends DatasetWrapper {
-  get doses(): Iterable<Dose> {
-    return this.instancesOf(INTAKE, Dose);
+  get acts(): Iterable<TermWrapper> {
+    return this.instancesOf(HEALTH.Dose, TermWrapper);
   }
 }
 /** Writes the dose, replacing an earlier outcome recorded under the same address. */
@@ -101,40 +43,70 @@ export function putDose(document: HealthDocument, input: DoseInput): void {
     if (iri !== undefined && safeHttpIri(iri) !== iri) throw new TypeError("Invalid dose IRI");
   validDate(input.at);
   if (input.scheduledAt) validDate(input.scheduledAt);
-  const dose = new Dose(input.iri, document, DataFactory);
-  dose.types.add(INTAKE);
+  clearFields(new TermWrapper(input.iri, document, DataFactory));
+  const dose = new HealthDose(input.iri, document, DataFactory).mark();
   dose.statement = input.statement;
   dose.patient = input.patient;
-  dose.medication = input.medication;
-  dose.status = input.outcome === "taken" ? COMPLETED : NOT_DONE;
-  dose.scheduled = input.scheduledAt ?? undefined;
-  dose.taken = input.outcome === "taken" ? input.at : undefined;
-  dose.recorded = input.at;
+  if (input.medication) dose.medication = input.medication;
+  dose.status = DOSE_STATUS[input.outcome];
+  if (input.scheduledAt) dose.scheduledTime = input.scheduledAt;
+  if (input.outcome === "taken") dose.startTime = input.at;
+  dose.created = input.at;
 }
+const FIELDS = [
+  `${NS.DCT}references`,
+  HealthProp.patient,
+  HealthProp.medication,
+  `${NS.SCHEMA}actionStatus`,
+  `${NS.SCHEMA}scheduledTime`,
+  `${NS.SCHEMA}startTime`,
+  `${NS.DCT}created`,
+];
+const objects = (act: TermWrapper, predicate: string): Set<Term> =>
+  SetFrom.subjectPredicate(act, predicate, TermAs.term, TermFrom.itself);
+const clearFields = (act: TermWrapper) => {
+  for (const predicate of FIELDS) objects(act, predicate).clear();
+};
 /** Forgets a dose. Statements about it that this app doesn't write are left alone. */
 export function dropDose(document: HealthDocument, iri: string): boolean {
-  const dose = new Dose(iri, document, DataFactory);
-  if (!dose.types.has(INTAKE)) return false;
-  dose.types.delete(INTAKE);
-  dose.statement = undefined;
-  dose.patient = undefined;
-  dose.medication = undefined;
-  dose.status = undefined;
-  dose.scheduled = undefined;
-  dose.taken = undefined;
-  dose.recorded = undefined;
+  // Not through the model, which refuses the odd addresses another app may have used.
+  const act = new TermWrapper(iri, document, DataFactory);
+  if (!objects(act, `${NS.RDF}type`).delete(DataFactory.namedNode(HEALTH.Dose))) return false;
+  clearFields(act);
   return true;
 }
-/** Doses with a medication record, a clear outcome and a time; anything else isn't a dose log. */
+const links = (act: TermWrapper, predicate: string): string[] =>
+  [...objects(act, predicate)].flatMap((term) =>
+    term.termType === "NamedNode" ? [term.value] : [],
+  );
+function firstTime(act: TermWrapper, predicate: string): Date | undefined {
+  return [...objects(act, predicate)]
+    .filter((term) => term.termType === "Literal")
+    .map((term) => new Date(term.value))
+    .find((date) => !Number.isNaN(date.getTime()));
+}
+/**
+ * Doses with a medication record, a clear outcome and a time; anything else isn't a dose log.
+ * The model reads a repeated or loosely written value as missing. Here that would show a dose
+ * somebody has taken as still due, so another app's values are read as far as they make sense.
+ */
 export function doses(document: HealthDocument): DoseRecord[] {
   const result: DoseRecord[] = [];
-  for (const dose of new DoseDocument(document, DataFactory).doses) {
-    const outcome =
-      dose.status === COMPLETED ? "taken" : dose.status === NOT_DONE ? "skipped" : undefined;
-    const scheduledAt = dose.scheduled ?? null;
-    const at = (outcome === "taken" ? dose.taken : dose.recorded) ?? scheduledAt;
-    if ((dose as Term).termType !== "NamedNode" || !outcome || !dose.statement || !at) continue;
-    result.push({ iri: dose.value, statement: dose.statement, outcome, scheduledAt, at });
+  for (const act of new DoseDocument(document, DataFactory).acts) {
+    if ((act as Term).termType !== "NamedNode") continue;
+    const status = links(act, `${NS.SCHEMA}actionStatus`);
+    const outcome = status.includes(DOSE_STATUS.taken)
+      ? "taken"
+      : status.includes(DOSE_STATUS.skipped)
+        ? "skipped"
+        : undefined;
+    const [statement] = links(act, `${NS.DCT}references`);
+    const scheduledAt = firstTime(act, `${NS.SCHEMA}scheduledTime`) ?? null;
+    const at =
+      firstTime(act, outcome === "taken" ? `${NS.SCHEMA}startTime` : `${NS.DCT}created`) ??
+      scheduledAt;
+    if (!outcome || !statement || !at) continue;
+    result.push({ iri: act.value, statement, outcome, scheduledAt, at });
   }
   return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
 }

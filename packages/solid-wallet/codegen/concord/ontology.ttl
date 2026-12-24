@@ -12,12 +12,14 @@
 #################################################################
 
 <https://jeswr.org/ns/wallet> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/wallet/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/wallet/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:priorVersion <https://jeswr.org/ns/wallet/0.1.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/wallet/0.1.0> ;
     dcterms:title "Wallet"@en ;
     dcterms:description "Important documents and credentials a person keeps in their Solid pod, such as passports, tickets and certificates."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Wallet. Version 0.1.0. https://jeswr.org/ns/wallet" ;
+    dcterms:bibliographicCitation "Wallet. Version 0.2.0. https://jeswr.org/ns/wallet" ;
     dcterms:issued "2026-12-23"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
     dcterms:modified "2026-12-23"^^xsd:date ;
@@ -230,7 +232,10 @@ wallet:ItemKindValue a rdfs:Datatype ;
                     "driving-licence"
                     "residence-permit"
                     "insurance"
+                    "health-card"
                     "membership"
+                    "loyalty-card"
+                    "library-card"
                     "ticket"
                     "vaccination"
                     "certificate"
