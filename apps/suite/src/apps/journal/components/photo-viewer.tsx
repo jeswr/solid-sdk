@@ -59,6 +59,11 @@ export function PhotoViewer({
       <DialogContent
         className="jn-viewer"
         showCloseButton={false}
+        // Focus on a button shows its name, and Escape then closes only that.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           returnFocus();
@@ -71,7 +76,7 @@ export function PhotoViewer({
           else if (event.key === "ArrowRight") turn(1);
         }}
         onTouchStart={({ touches }) => {
-          const [touch] = touches;
+          const touch = touches[0];
           // Two fingers zoom, and one moves about a photo that is zoomed in.
           finger.current =
             touch && touches.length === 1 && (window.visualViewport?.scale ?? 1) <= 1
@@ -80,7 +85,7 @@ export function PhotoViewer({
         }}
         onTouchEnd={({ changedTouches }) => {
           const from = finger.current;
-          const [touch] = changedTouches;
+          const touch = changedTouches[0];
           finger.current = undefined;
           if (!from || !touch) return;
           const across = touch.clientX - from.x;

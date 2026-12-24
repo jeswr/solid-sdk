@@ -262,14 +262,25 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-/* After the site, so that a date on a line of its own doesn't start with it. */
-.bkm-site:not(:last-child)::before {
-  content: "·";
-  position: absolute;
-  inset-inline-start: calc(100% + var(--space-1));
+/* The site and the day stay on one line; a long site name is cut rather than the day. */
+.bkm-from {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
 }
-.bkm-meta > .bkm-site:not(:last-child) {
-  margin-inline-end: var(--space-1);
+.bkm-from .bkm-site {
+  min-width: 0;
+}
+.bkm-from .bkm-site > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bkm-from time::before {
+  content: "·";
+  margin-inline: var(--space-1);
 }
 .bkm-paste {
   position: absolute;

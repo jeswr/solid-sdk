@@ -78,20 +78,24 @@ export const BookmarkRow = memo(function BookmarkRow({
           </a>
         </h2>
         <div className="bkm-meta">
-          <button
-            type="button"
-            className="bkm-site"
-            title={`Show only ${siteName(data.url)}`}
-            aria-pressed={siteActive}
-            onClick={() => actions.toggleSite(siteName(data.url))}
-          >
-            <Highlight text={siteName(data.url)} terms={terms} />
-          </button>
-          {data.created && (
-            <time dateTime={data.created.toISOString()} title={formatDay(localDay(data.created))}>
-              {formatAge(data.created)}
-            </time>
-          )}
+          <span className="bkm-from">
+            <button
+              type="button"
+              className="bkm-site"
+              title={`Show only ${siteName(data.url)}`}
+              aria-pressed={siteActive}
+              onClick={() => actions.toggleSite(siteName(data.url))}
+            >
+              <span>
+                <Highlight text={siteName(data.url)} terms={terms} />
+              </span>
+            </button>
+            {data.created && (
+              <time dateTime={data.created.toISOString()} title={formatDay(localDay(data.created))}>
+                {formatAge(data.created)}
+              </time>
+            )}
+          </span>
           {read && (
             <span className="bkm-read">
               <Check size={12} aria-hidden="true" />

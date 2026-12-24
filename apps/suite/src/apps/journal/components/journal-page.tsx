@@ -40,6 +40,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
 import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
+import { useTopOnChange } from "@/apps/bookmarks/components/use-top-on-change";
 import { type AddressMode, useUrlQuery } from "@/apps/bookmarks/components/use-url-query";
 import { matchExcerpt, searchTerms } from "@/apps/bookmarks/lib/highlight";
 import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
@@ -168,6 +169,7 @@ export function JournalPage() {
     [entries, filters, timeZone],
   );
   const terms = useMemo(() => searchTerms(filters.search), [filters.search]);
+  useTopOnChange(JSON.stringify([view, filters]));
   const filtering = Boolean(
     filters.search || filters.mood || filters.tag || filters.place || filters.day,
   );

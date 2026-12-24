@@ -474,10 +474,17 @@ test("a long entry keeps Close and Edit in reach while it is read", async ({ pag
     .fill(
       Array.from({ length: 60 }, (_, line) => `Mile ${line + 1} along the coast.`).join("\n\n"),
     );
+  await editor(page)
+    .getByLabel("Attach photos")
+    .setInputFiles({ name: "coast.png", mimeType: "image/png", buffer: Buffer.from(HILLS_PNG) });
   await editor(page).getByRole("button", { name: "Save entry", exact: true }).click();
   await saved(page);
   await page.getByRole("button", { name: "A long walk", exact: true }).click();
   const reader = page.locator(".jn-reader");
+  // On a phone the words used to run over the photo.
+  const picture = await reader.locator("img").boundingBox();
+  const words = await reader.getByText("Mile 1 along the coast.", { exact: true }).boundingBox();
+  expect(words?.y).toBeGreaterThan((picture?.y ?? 0) + (picture?.height ?? 0));
   await reader.getByText("Mile 60 along the coast.").scrollIntoViewIfNeeded();
   await expect(reader.getByRole("button", { name: "Edit entry", exact: true })).toBeInViewport();
   await reader.getByRole("button", { name: "Close", exact: true }).click();

@@ -430,3 +430,34 @@ test("one press saves the link that was copied, and a wrong one is explained at 
   await page.reload();
   await expect(added).toBeVisible();
 });
+
+test("a search made far down a long list starts at its first result", async ({ page }) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await option(page, "menuitem", "Import");
+  const days = Array.from({ length: 50 }, (_, day) => new Date(Date.UTC(2024, 0, day + 1)));
+  await page.getByLabel("HTML, CSV or ZIP file").setInputFiles({
+    name: "raindrop.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite",
+        ...days.map(
+          (day, at) =>
+            `${at},Rye ${at + 1},,,https://loaves.example/${at},Unsorted,,${day.toISOString()},,,false`,
+        ),
+      ].join("\n"),
+    ),
+  });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Import bookmarks", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await saved(page);
+  await page.locator(".bkm-item").nth(35).scrollIntoViewIfNeeded();
+  const top = () => page.locator("#main-content").evaluate((main) => main.scrollTop);
+  expect(await top()).toBeGreaterThan(1000);
+  await searchFor(page, "Search bookmarks", "rye");
+  await expect(page.locator(".bkm-item").first()).toContainText("Rye 50");
+  await expect(page.locator(".bkm-item").first()).toBeInViewport();
+  expect(await top()).toBe(0);
+});

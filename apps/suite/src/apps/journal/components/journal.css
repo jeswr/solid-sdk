@@ -612,6 +612,9 @@
   max-width: none;
   max-height: calc(100dvh - var(--space-8));
   overflow-y: auto;
+  /* Rows never shrink: a photo is a button, and those may be as low as a fingertip on a phone,
+   * where a long entry's words ran over its photo. */
+  grid-auto-rows: max-content;
   gap: var(--space-4);
   padding-top: 0;
 }
