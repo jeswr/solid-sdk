@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { readdirSync, readFileSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
@@ -80,6 +80,18 @@ export function scanColours(source, extension = ".ts") {
     line: stripped.slice(0, match.index).split("\n").length,
   }));
 }
+/**
+ * Pictures, not interface: sample files a person could have made, and the fixed palettes that
+ * covers are drawn from. Their colours are content and stay the same in every theme.
+ */
+export const PICTURES = [
+  "public/samples/",
+  "src/apps/media/components/year-picture.tsx",
+  "src/apps/media/lib/cover-art.ts",
+  "src/apps/music/lib/cover.ts",
+];
+export const isPicture = (path) =>
+  PICTURES.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry));
 export function scanDirectory(directory) {
   const failures = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -107,7 +119,9 @@ export function scanDirectory(directory) {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const directory = fileURLToPath(new URL("../apps/suite/", import.meta.url));
-  const failures = scanDirectory(directory);
+  const failures = scanDirectory(directory).filter(
+    ({ path }) => !isPicture(relative(directory, path).split(sep).join("/")),
+  );
   for (const issue of failures)
     console.error(`${issue.path}:${issue.line}: raw colour ${issue.literal}`);
   console.log(`Suite token gate: ${failures.length} raw colour literal(s).`);

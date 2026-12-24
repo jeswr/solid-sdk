@@ -1,18 +1,26 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { getOrientationTransform } from "../library/orientation";
+import { turnedBy, turnFrom } from "../library/turn";
 import { type ImageEncoder, readExif, type ThumbnailPlan } from "../model";
 import { stripVideoLocation } from "../model/mp4";
+import { fileOrientation } from "./file-orientation";
 import { readMovieInWorker } from "./movie";
 import { videoDimensions, videoThumbnail } from "./video";
 
+/**
+ * Pixels as the browser shows them, with the file's own orientation already applied. Asking for
+ * them unturned doesn't work: browsers now treat "none" as another name for "from-image".
+ */
 async function decode(blob: Blob) {
-  return createImageBitmap(blob, { imageOrientation: "none" });
+  return createImageBitmap(blob, { imageOrientation: "from-image" });
 }
 async function render(blob: Blob, plan?: ThumbnailPlan, type = "image/webp", quality = 0.8) {
+  // Only what the person turned since is left to apply.
+  const turn = plan ? turnFrom(await fileOrientation(blob), plan.orientation) : 0;
   const bitmap = await decode(blob);
   try {
-    const transform = getOrientationTransform(bitmap.width, bitmap.height, plan?.orientation ?? 1);
+    const transform = getOrientationTransform(bitmap.width, bitmap.height, turnedBy(turn));
     const width = plan?.width ?? bitmap.width;
     const height = plan?.height ?? bitmap.height;
     const canvas =
@@ -204,9 +212,12 @@ export const browserEncoder: ImageEncoder = {
   readMovie: (original, strip) => readMovieInWorker(original, strip),
   async dimensions(original) {
     if (original.type.startsWith("video/")) return videoDimensions(original);
+    const turned = (await fileOrientation(original)) >= 5;
     const image = await decode(original);
     try {
-      return { width: image.width, height: image.height };
+      return turned
+        ? { width: image.height, height: image.width }
+        : { width: image.width, height: image.height };
     } finally {
       image.close();
     }

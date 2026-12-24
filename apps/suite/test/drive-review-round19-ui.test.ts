@@ -169,7 +169,7 @@ it.each(
       ? removed
       : source === "row menu"
         ? button(`More actions for ${String.fromCharCode(65 + index)}.txt`, view.host)
-        : button("Move to trash", view.host);
+        : button("Delete", view.host);
   await focus(control);
   await act(async () => remote.remove(removed.dataset.url as string));
   await vi.waitFor(() => expect(removed.isConnected).toBe(false));

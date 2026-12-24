@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import {
   type MediaEntry,
   MediaPrivacyError,
@@ -17,6 +18,7 @@ interface PendingEdit {
   id: string;
   patch: Partial<MediaEntry>;
   initial?: MediaEntry | undefined;
+  removed?: boolean;
 }
 export interface MediaImportJob {
   running: boolean;
@@ -39,6 +41,8 @@ export interface MediaSnapshot {
   skipped: MediaSkip[];
   importJob: MediaImportJob | null;
 }
+/** Covers of items deleted since the page loaded: undo may still bring those items back. */
+const deletedCovers = new Set<string>();
 /** Media intent queue: writes run in order against the last confirmed version. */
 export class MediaStore {
   private baseline = new Map<string, MediaRecord>();
@@ -72,7 +76,8 @@ export class MediaStore {
     const records = new Map(this.baseline);
     for (const edit of this.pending) {
       const record = records.get(edit.id);
-      if (record) records.set(edit.id, { ...record, data: { ...record.data, ...edit.patch } });
+      if (edit.removed) records.delete(edit.id);
+      else if (record) records.set(edit.id, { ...record, data: { ...record.data, ...edit.patch } });
       else if (edit.initial)
         records.set(edit.id, { id: edit.id, url: null, etag: null, data: edit.initial });
     }
@@ -146,10 +151,7 @@ export class MediaStore {
       patch,
       initial: existing ? undefined : data,
     };
-    this.pending.push(edit);
-    ++this.readGeneration;
-    this.publish();
-    const task = this.queue.then(async () => {
+    return this.enqueue(edit, async () => {
       const current = this.baseline.get(id);
       if (!current && !edit.initial) throw new Error("The original item could not be saved");
       const next = validateEntry({
@@ -164,15 +166,109 @@ export class MediaStore {
       if (!this.active) return;
       this.baseline.set(id, { ...saved, id });
     });
-    const settled = task.finally(() => {
+  }
+  /**
+   * Save changed fields of one item. When another device saved it first, the latest version is
+   * read and the change applied to that, unless both changed the same field: then the error is
+   * passed on and the latest version is shown. Other saves, or an import, may be going on.
+   */
+  async change(id: string, patch: Partial<MediaEntry>): Promise<void> {
+    const before = this.snapshot.records.find((record) => record.id === id);
+    if (!before) throw new Error("This item is no longer in the library");
+    try {
+      await this.save({ ...before.data, ...patch }, before);
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== "precondition-failed") throw error;
+      await this.readAgain(id);
+      const latest = this.snapshot.records.find((record) => record.id === id);
+      const fields = Object.keys(patch) as (keyof MediaEntry)[];
+      if (!latest || fields.some((field) => latest.data[field] !== before.data[field])) throw error;
+      await this.save({ ...latest.data, ...patch }, latest);
+    }
+  }
+  /** Read one item's latest version in turn with the writes, leaving the others as they are. */
+  private readAgain(id: string): Promise<void> {
+    const reading = this.queue.then(async () => {
+      const known = this.baseline.get(id);
+      if (!known) return;
+      const listing = await (await this.repository).load();
+      if (!this.active) return;
+      const address = known.url ?? known.id;
+      const latest = listing.records.find((record) => (record.url ?? record.id) === address);
+      if (latest) this.baseline.set(id, { ...latest, id });
+      else if (listing.incomplete || listing.skipped?.some(({ url }) => url === address))
+        throw new Error("The latest version of this item could not be read");
+      else this.baseline.delete(id);
+      this.publish();
+    });
+    this.queue = reading.catch(() => {});
+    return reading;
+  }
+  /**
+   * Whether an item may still need this cover. Where that can't be known, because some items
+   * could not be read or a deleted one can be put back, the answer is yes.
+   */
+  coverNeeded(cover: string, exceptId: string): boolean {
+    const { records, error, incomplete, skipped } = this.snapshot;
+    return (
+      error ||
+      incomplete ||
+      skipped.length > 0 ||
+      deletedCovers.has(cover) ||
+      records.some(({ id, data }) => id !== exceptId && data.cover === cover)
+    );
+  }
+  /** Delete an item from the media folder. Resolves to what undo needs to put it back. */
+  async remove(record: MediaRecord): Promise<MediaRecord> {
+    let deleted = record;
+    if (record.data.cover) deletedCovers.add(record.data.cover);
+    await this.enqueue(
+      { id: record.id, generation: ++this.generation, patch: {}, removed: true },
+      async () => {
+        // Changes queued before the deletion have given the item a newer version.
+        deleted = this.baseline.get(record.id) ?? record;
+        if (deleted.data.cover) deletedCovers.add(deleted.data.cover);
+        await (await this.repository).remove(deleted);
+        this.baseline.delete(record.id);
+      },
+    );
+    return deleted;
+  }
+  /** Undo a deletion: the same content, at the same address where the pod allows it. */
+  restore(record: MediaRecord): Promise<void> {
+    const { id, url, data } = record;
+    return this.enqueue(
+      { id, generation: ++this.generation, patch: {}, initial: data },
+      async () => {
+        const saved = await (await this.repository).save(
+          data,
+          undefined,
+          url ? { restoreUrl: url } : {},
+        );
+        this.baseline.set(id, { ...saved, id });
+      },
+    );
+  }
+  private enqueue(edit: PendingEdit, write: () => Promise<void>): Promise<void> {
+    this.pending.push(edit);
+    ++this.readGeneration;
+    this.publish();
+    const settled = this.queue.then(write).finally(() => {
       this.pending = this.pending.filter((item) => item.generation !== edit.generation);
       this.publish();
     });
     this.queue = settled.catch(() => {});
     return settled;
   }
-  /** One session-scoped job; scans all existing records before optimistic batch insertion. */
-  async importEntries(entries: readonly MediaEntry[], skipped = 0): Promise<MediaImportJob> {
+  /**
+   * One session-scoped job; scans all existing records before optimistic batch insertion.
+   * Entries in `own` come from Media's own export: each is added unless the same one is there.
+   */
+  async importEntries(
+    entries: readonly MediaEntry[],
+    skipped = 0,
+    own: ReadonlySet<MediaEntry> = new Set(),
+  ): Promise<MediaImportJob> {
     if (this.importController) throw new Error("An import is already running");
     const controller = new AbortController();
     this.importController = controller;
@@ -192,6 +288,7 @@ export class MediaStore {
     publish();
     const edits: PendingEdit[] = [];
     const targets = new Map<string, MediaRecord>();
+    const ownEdits = new Set<PendingEdit>();
     try {
       await this.queue;
       const repository = await this.repository;
@@ -219,12 +316,13 @@ export class MediaStore {
       for (const input of entries) {
         try {
           const data = validateEntry(input);
-          if (known.has(data)) {
+          const isOwn = own.has(input);
+          if (known.has(data, isOwn)) {
             job.skipped++;
             job.processed++;
             continue;
           }
-          const targetData = known.completionTarget(data);
+          const targetData = known.completionTarget(data, isOwn);
           const target = targetData ? byData.get(targetData) : undefined;
           const next = target
             ? validateEntry({
@@ -235,17 +333,19 @@ export class MediaStore {
                 review: data.review ?? target.data.review,
               })
             : data;
-          known.add(data);
+          known.add(data, isOwn);
           if (target) {
             targets.set(target.id, target);
             this.baseline.set(target.id, target);
           }
-          edits.push({
+          const edit: PendingEdit = {
             id: target?.id ?? `new:${crypto.randomUUID()}`,
             generation: ++this.generation,
             patch: target ? entryPatch(target.data, next) : next,
             initial: target ? undefined : next,
-          });
+          };
+          edits.push(edit);
+          if (isOwn) ownEdits.add(edit);
         } catch {
           job.failed++;
           job.processed++;
@@ -267,7 +367,8 @@ export class MediaStore {
               const saved = await repository.save(
                 validateEntry({ ...target?.data, ...edit.patch } as MediaEntry),
                 target,
-                edit.initial ? { importEntry: edit.initial } : undefined,
+                // A claim allows one log of a work and date; Media's own file may hold several.
+                edit.initial && !ownEdits.has(edit) ? { importEntry: edit.initial } : undefined,
               );
               if (saved.alreadyImported) {
                 job.skipped++;

@@ -32,7 +32,7 @@ export function useItemOwner(url: string | undefined): ItemOwner | undefined {
       live = false;
     };
   }, [url, storageUrl, webId, http]);
-  if (url && isOwnStorage(url, storageUrl)) return { webId, label: "Me" };
+  if (url && isOwnStorage(url, storageUrl)) return { webId, label: "You" };
   return result?.url === url &&
     result?.storageUrl === storageUrl &&
     result?.webId === webId &&

@@ -157,8 +157,8 @@ describe("EXIF extraction and upload preparation", () => {
     expect(prepared.original).toBe(original);
     expect(image.stripLocation).not.toHaveBeenCalled();
     expect(image.thumbnail).toHaveBeenCalledWith(original, {
-      width: 240,
-      height: 320,
+      width: 360,
+      height: 480,
       orientation: 6,
       contentType: "image/webp",
     });
@@ -228,11 +228,11 @@ describe("EXIF extraction and upload preparation", () => {
 });
 it("plans every orientation, bounded thumbnails, tiny and invalid dimensions", () => {
   for (const orientation of [1, 2, 3, 4])
-    expect(thumbnailPlan(4000, 3000, orientation)).toMatchObject({ width: 320, height: 240 });
+    expect(thumbnailPlan(4000, 3000, orientation)).toMatchObject({ width: 480, height: 360 });
   for (const orientation of [5, 6, 7, 8])
-    expect(thumbnailPlan(4000, 3000, orientation)).toMatchObject({ width: 240, height: 320 });
+    expect(thumbnailPlan(4000, 3000, orientation)).toMatchObject({ width: 360, height: 480 });
   expect(thumbnailPlan(100, 50)).toMatchObject({ width: 100, height: 50, orientation: 1 });
-  expect(thumbnailPlan(1, 10000)).toMatchObject({ width: 1, height: 320 });
+  expect(thumbnailPlan(1, 10000)).toMatchObject({ width: 1, height: 480 });
   for (const [width, height, orientation] of [
     [0, 1, 1],
     [1, -1, 1],

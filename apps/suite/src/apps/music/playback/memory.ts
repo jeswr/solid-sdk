@@ -1,0 +1,90 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * What was playing, so Music can offer it again next time. It stays on this device, holds song
+ * addresses only, belongs to one account and goes when that account signs out.
+ */
+import type { RepeatMode } from "../lib/queue";
+
+export interface SavedQueue {
+  readonly tracks: readonly string[];
+  readonly index: number;
+  readonly elapsed: number;
+  readonly repeat: RepeatMode;
+}
+export interface QueueMemory {
+  load(): SavedQueue | undefined;
+  save(queue: SavedQueue): void;
+  clear(): void;
+}
+type Account = { readonly webId: string; readonly storageUrl: string };
+
+/** A longer queue is not worth the space: it is remembered from the current song onwards. */
+const MAX_TRACKS = 500;
+export const queueKey = ({ webId, storageUrl }: Account) =>
+  `music:queue:1:${JSON.stringify([webId, storageUrl])}`;
+
+function parse(text: string | null): SavedQueue | undefined {
+  if (!text) return undefined;
+  try {
+    const value = JSON.parse(text) as Partial<SavedQueue> | null;
+    const { tracks, index, elapsed, repeat } = value ?? {};
+    if (
+      !Array.isArray(tracks) ||
+      tracks.length > MAX_TRACKS ||
+      tracks.some((track) => typeof track !== "string") ||
+      !Number.isSafeInteger(index) ||
+      typeof elapsed !== "number" ||
+      !Number.isFinite(elapsed) ||
+      elapsed < 0 ||
+      (repeat !== "off" && repeat !== "all" && repeat !== "one")
+    )
+      return undefined;
+    return { tracks, index: index as number, elapsed, repeat };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Private browsing can block storage; music plays without a memory then. */
+function attempt<T>(work: (storage: Storage) => T): T | undefined {
+  try {
+    return work(localStorage);
+  } catch {
+    return undefined;
+  }
+}
+
+const signOutKey = (account: Account) => `music:signed-out:${JSON.stringify(account.webId)}`;
+/** Tell this browser's other tabs, whose players would otherwise write the queue down again. */
+export function announceSignOut(account: Account): void {
+  attempt((storage) => {
+    storage.setItem(signOutKey(account), "");
+    storage.removeItem(signOutKey(account));
+  });
+}
+/** The account signed out in another tab, or the browser's saved data was cleared there. */
+export function onSignOutElsewhere(account: Account, listener: () => void): () => void {
+  const heard = ({ key }: StorageEvent) => {
+    if (key === null || key === signOutKey(account)) listener();
+  };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
+}
+
+export function queueMemory(account: Account): QueueMemory {
+  const key = queueKey(account);
+  return {
+    load: () => attempt((storage) => parse(storage.getItem(key))),
+    save({ tracks, index, elapsed, repeat }) {
+      const from = tracks.length > MAX_TRACKS ? Math.min(index, tracks.length - MAX_TRACKS) : 0;
+      const saved: SavedQueue = {
+        tracks: tracks.slice(from, from + MAX_TRACKS),
+        index: index - from,
+        elapsed,
+        repeat,
+      };
+      attempt((storage) => storage.setItem(key, JSON.stringify(saved)));
+    },
+    clear: () => void attempt((storage) => storage.removeItem(key)),
+  };
+}
