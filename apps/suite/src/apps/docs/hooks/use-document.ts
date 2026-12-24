@@ -3,6 +3,7 @@
 "use client";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { oneAtATime } from "@/lib/one-at-a-time";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
@@ -112,16 +113,28 @@ export function useDocument(session: PodSession, resource: string | undefined) {
   const topic = readOnly ? stored : log;
   useEffect(() => {
     if (!topic || !runtime || session.mode === "demo") return;
+    let ended = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = watchLive(session, topic, () => {
+    const told = new Set<string>();
+    const follow = oneAtATime(() => {
+      if (ended || !runtime.online) return;
+      if (readOnly) return runtime.reconnect();
+      if (runtime.collaboration?.shouldPoll) return runtime.follow();
+    });
+    const stop = watchLive(session, topic, (url) => {
+      told.add(url);
       // One save tells of itself more than once: the folder, and what was added to it.
       timer ??= setTimeout(() => {
         timer = undefined;
-        if (runtime.online && (readOnly || runtime.collaboration?.shouldPoll))
-          void runtime.reconnect();
+        const added = [...told].filter((url) => url !== topic);
+        told.clear();
+        // Each letter typed here is added to the log too, and is nothing new to this page.
+        if (added.length && added.every((url) => runtime.wrote(url))) return;
+        void follow();
       }, 50);
     });
     return () => {
+      ended = true;
       clearTimeout(timer);
       stop();
     };

@@ -123,6 +123,8 @@ async function mountEditor(
     webId: "https://pod.test/profile#me",
     storageUrl: "https://pod.test/",
     fetch: fetchImpl,
+    // The open document also hears of others' comments.
+    subscribe: () => () => {},
   } as unknown as PodSession;
   const doc = initial
     ? prosemirrorJSONToYDoc(getSchema(baseExtensions(session.fetch)), initial)

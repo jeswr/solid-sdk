@@ -130,8 +130,17 @@ it("looks less often once nothing has changed for a while, until something does"
   expect(look).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1);
   expect(look).toHaveBeenCalledTimes(1);
-  options?.onInvalidate({ type: "Create", object: `${topic}3` });
+  // Not a change that was seen: the pod doesn't say, so there may have been one.
+  options?.onInvalidate({ type: "Update", object: topic });
+  options?.timers?.clearTimeout(options.timers.setTimeout(look, LOOK_EVERY_MS));
   options?.timers?.setTimeout(look, LOOK_EVERY_MS);
   vi.advanceTimersByTime(LOOK_EVERY_MS);
+  expect(look).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(QUIET_EVERY_MS - LOOK_EVERY_MS);
   expect(look).toHaveBeenCalledTimes(2);
+  const seen = { type: "Create" as const, object: `${topic}3`, via: "poll" };
+  options?.onInvalidate(seen);
+  options?.timers?.setTimeout(look, LOOK_EVERY_MS);
+  vi.advanceTimersByTime(LOOK_EVERY_MS);
+  expect(look).toHaveBeenCalledTimes(3);
 });

@@ -1131,9 +1131,16 @@ export class DocumentPersistence {
   }
   /** A reader sees what the writers saved, without losing the place or the selection. */
   private async refreshReader() {
-    if (this.accessConflict || this.trashed) return;
+    if (this.accessConflict) return;
     const remote = await this.activeDocument();
-    if (!remote.readOnly || this.stopped || remote.etag === this.stored?.etag) return;
+    if (this.trashed) {
+      // It is back from Trash, or the server had only lost it for a moment.
+      this.trashed = false;
+      this.state = "saved";
+    }
+    if (!remote.readOnly || this.stopped) return;
+    // Without an ETag nothing says that it is unchanged.
+    if (remote.etag && remote.etag === this.stored?.etag) return;
     this.stored = remote;
     this.title = remote.data.title;
     this.body = remote.data.body;
@@ -1866,6 +1873,29 @@ export class DocumentPersistence {
     };
     this.reconnecting = flight;
     return flight.run;
+  }
+  /** Whether this page added this entry to the update log. */
+  wrote(url: string): boolean {
+    return this.collaboration?.store.written.has(url) ?? false;
+  }
+  /**
+   * Take in what others added to the update log. This happens every few seconds while they type,
+   * so unlike `reconnect` it saves nothing itself: that waits for a pause as usual.
+   */
+  async follow(): Promise<void> {
+    await this.reconnecting?.run;
+    if (this.stopped) return;
+    const provider = this.provider;
+    if (!provider?.synced || provider.destroyed || this.providerError || this.trashed)
+      return this.reconnect();
+    try {
+      await this.syncContent(provider, () => provider.sync());
+    } catch {
+      if (this.stopped || provider !== this.provider) return;
+      // As in `reconnectOnce`: only a fresh provider replays what this one may have passed over.
+      provider.destroy();
+      return this.reconnect();
+    }
   }
   private async reconnectOnce() {
     if (this.stopped) return;

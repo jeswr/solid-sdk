@@ -11,6 +11,8 @@ import type { PodSession } from "../src/lib/session/pod-session";
 
 const mocks = vi.hoisted(() => ({
   reconnect: vi.fn<() => Promise<void>>(),
+  follow: vi.fn<() => Promise<void>>(),
+  wrote: vi.fn<(url: string) => boolean>(),
   notify: vi.fn(),
   release: vi.fn(),
   watch: vi.fn(),
@@ -29,6 +31,8 @@ vi.mock("../src/apps/docs/editor/persistence", () => ({
     notify = mocks.notify;
     onCreated = () => {};
     reconnect = mocks.reconnect;
+    follow = mocks.follow;
+    wrote = mocks.wrote;
     release = mocks.release;
     flush = vi.fn().mockResolvedValue(undefined);
     destroy = vi.fn().mockResolvedValue(undefined);
@@ -49,6 +53,8 @@ beforeEach(() => {
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   mocks.reconnect.mockReset().mockResolvedValue(undefined);
+  mocks.follow.mockReset().mockResolvedValue(undefined);
+  mocks.wrote.mockReset().mockReturnValue(false);
   mocks.notify.mockReset();
   mocks.watch.mockReset().mockReturnValue(mocks.stopWatch);
   mocks.stopWatch.mockReset();
@@ -107,14 +113,45 @@ it("merges others' changes as they are saved, once for each save", async () => {
   saved(log);
   saved(`${log}1`);
   await act(async () => vi.advanceTimersByTimeAsync(100));
-  expect(mocks.reconnect).toHaveBeenCalledTimes(1);
+  expect(mocks.follow).toHaveBeenCalledTimes(1);
+  // A pod that only says that the log has changed is taken at its word.
+  saved(log);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.follow).toHaveBeenCalledTimes(2);
+  // What comes while the last changes are still being read is read after them, once.
+  let finish!: () => void;
+  mocks.follow.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  for (let change = 3; change < 6; change++) {
+    saved(`${log}${change}`);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+  }
+  expect(mocks.follow).toHaveBeenCalledTimes(3);
+  finish();
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.follow).toHaveBeenCalledTimes(4);
   // The live channel brings the changes by itself.
   collaboration.shouldPoll = false;
   saved(`${log}2`);
   await act(async () => vi.advanceTimersByTimeAsync(100));
-  expect(mocks.reconnect).toHaveBeenCalledTimes(1);
+  expect(mocks.follow).toHaveBeenCalledTimes(4);
+  expect(mocks.reconnect).not.toHaveBeenCalled();
   hook.unmount();
   expect(mocks.stopWatch).toHaveBeenCalledTimes(1);
+});
+// Each letter came back as a change, and the whole document was then saved over and over.
+it("takes no notice of the letters that this page added to the log itself", async () => {
+  const log = "https://pod.example/docs/plan/updates/";
+  mocks.shape = { collaboration: { shouldPoll: true, store: { container: log } } };
+  mocks.wrote.mockImplementation((url) => url.startsWith(`${log}mine`));
+  renderHook(() => useDocument(session, "https://pod.example/docs/plan.ttl"));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  const saved = mocks.watch.mock.calls[0]?.[2] as (url: string) => void;
+  for (const url of [log, `${log}mine1`, `${log}mine2`]) saved(url);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.follow).not.toHaveBeenCalled();
+  for (const url of [log, `${log}mine3`, `${log}theirs`]) saved(url);
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mocks.follow).toHaveBeenCalledTimes(1);
 });
 it("shows a reader what the writers save, and leaves the demo alone", async () => {
   const url = "https://pod.example/docs/plan.ttl";

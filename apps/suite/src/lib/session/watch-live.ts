@@ -12,7 +12,9 @@ export const QUIET_AFTER_MS = 5 * 60_000;
 function whileShown(lastChange: () => number) {
   return {
     setTimeout(look: () => void, delay: number): () => void {
-      if (delay >= LOOK_EVERY_MS && document.hidden) {
+      // Only the looks: the same timers renew a subscription and check that it is still alive.
+      const looks = delay === LOOK_EVERY_MS;
+      if (looks && document.hidden) {
         const shown = () => {
           document.removeEventListener("visibilitychange", shown);
           look();
@@ -20,7 +22,7 @@ function whileShown(lastChange: () => number) {
         document.addEventListener("visibilitychange", shown);
         return () => document.removeEventListener("visibilitychange", shown);
       }
-      const quiet = delay === LOOK_EVERY_MS && Date.now() - lastChange() > QUIET_AFTER_MS;
+      const quiet = looks && Date.now() - lastChange() > QUIET_AFTER_MS;
       const timer = setTimeout(look, quiet ? QUIET_EVERY_MS : delay);
       return () => clearTimeout(timer);
     },
@@ -50,12 +52,15 @@ export function watchLive(
       fetch: push ? asking : session.fetch,
       // A pod names the addresses used from here on. The account goes to its own server only.
       scope: (url) => new URL(url).origin === origin,
-      onInvalidate: ({ object }) => {
-        last = Date.now();
-        changed(object);
+      onInvalidate: (event) => {
+        // Where a pod doesn't describe itself every look says "changed", without having seen one.
+        if ("via" in event) last = Date.now();
+        changed(event.object);
       },
       pollIntervalMs: LOOK_EVERY_MS,
-      ...(!push && { push, timers: whileShown(() => last) }),
+      // Also while asking to be told: a pod that can't tell is looked at from the first watch.
+      timers: whileShown(() => last),
+      ...(!push && { push }),
     });
     // Without it the page is as good as before: it looks again when it gets the focus.
     next.ready.catch(() => {});
