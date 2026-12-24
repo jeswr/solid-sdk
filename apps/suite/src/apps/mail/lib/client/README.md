@@ -32,7 +32,8 @@ An oversized message is discarded with bounded memory until the next separator;
 its neighbours and the cross-message ancestry map survive. The standalone model
 splitter/importer remain fail-fast unless recovery callbacks are supplied.
 Cancellation is checked between messages; an in-progress conditional message write
-completes first. Failed multi-document writes can leave partial resources.
+completes first. Importing the same file again finishes a message whose writes stopped
+part of the way; `already` counts those that were there, which are left as they are.
 
 Private Type Index discovery follows a direct profile pointer or the linked
 Preferences Document. A missing pointer is an explicit `missing` outcome; unreadable

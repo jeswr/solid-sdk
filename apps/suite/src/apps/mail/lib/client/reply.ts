@@ -11,6 +11,7 @@ import {
   reply,
   replyAll,
 } from "../compose";
+import { quotedDate } from "../compose/replies";
 import {
   address as validAddress,
   mailbox as validMailbox,
@@ -167,12 +168,16 @@ export async function replyPrefill(
   const answered = mode !== "forward" && !own.has(bareAddress(message.sender ?? "").toLowerCase());
   const replyTo = answered ? await askedFor(client, message) : [];
   const draft = replyDraft(originalOf(message, replyTo), mode, identities);
+  // Without a date the quote says only who wrote.
+  const text = message.dateSent
+    ? draft.text
+    : draft.text.replace(`On ${quotedDate(new Date(0))}, `, "");
   return {
     account,
     to: bare(draft.to),
     cc: bare(draft.cc),
     subject: draft.subject,
-    text: draft.text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),
+    text: text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),
     ...(mode === "forward" ? { carries: message.attachments.size } : { inReplyTo: messageIri }),
   };
 }

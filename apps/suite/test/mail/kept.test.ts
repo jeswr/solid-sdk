@@ -175,7 +175,7 @@ describe("changes that can't be made in full", () => {
     await pod.fetch(documentOf(label), {
       method: "PUT",
       headers: { "content-type": "text/turtle" },
-      text: "",
+      body: "",
     });
     await expect(client.label(message, label, true)).rejects.toMatchObject({ code: "not-found" });
     await expect(client.label(message, label, false)).resolves.toBeUndefined();
@@ -209,6 +209,7 @@ describe("changes that can't be made in full", () => {
       subject: "Plans",
       text: "",
     });
+    expect(await client.filed(draft.iri)).toMatchObject([{ iri: draft.iri, draft: true }]);
     await client.label(draft.iri, label, true);
     expect(await client.search("imported", "label:trips")).toEqual([]);
     await client.label(draft.iri, systemFolder(client.root("imported"), "drafts"), false);

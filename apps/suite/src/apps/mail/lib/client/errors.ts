@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { PrivateContainerError } from "@/lib/private-container-error";
-import { MailError, OwnerAddressLimitError } from "../model";
+import { MailError, MailFormatError, OwnerAddressLimitError } from "../model";
 export class MailFileError extends Error {
   readonly code = "unsupported-file";
-  constructor(message = "Choose an .mbox, .mbx or Takeout .zip mailbox export.") {
+  constructor(message = "Choose an .mbox, .mbx, .eml or Takeout .zip file.") {
     super(message);
     this.name = "MailFileError";
   }
@@ -18,6 +18,8 @@ export function mailErrorMessage(error: unknown): string {
     return error.message;
   if (error instanceof RangeError && error.message === "Mail message exceeds import limit")
     return "This message exceeds the 25 MiB import limit and was skipped.";
+  if (error instanceof MailFormatError)
+    return "This file has no mail that can be read. Choose a mailbox export or a saved message.";
   if (error instanceof MailError)
     return {
       "not-found": "This item isn't here any more",

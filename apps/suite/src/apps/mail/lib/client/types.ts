@@ -20,6 +20,8 @@ export interface ThreadRow {
   recipients?: string[];
   snippet: string;
   latest: Date;
+  /** No message says when it was sent; `latest` is then 1970 and only keeps the row last. */
+  undated?: true;
   count: number;
   unread: boolean;
   starred: boolean;
@@ -53,6 +55,8 @@ export interface MessageView {
   to: string[];
   cc: string[];
   date: Date;
+  /** The message doesn't say when it was sent; `date` then means nothing. */
+  undated?: true;
   subject: string;
   text: string;
   html?: string;
@@ -81,9 +85,20 @@ export interface ImportProgress {
   attachments: number;
   bytes: number;
   failed: number;
+  /** Messages that were in the account before, or came twice; they were left as they are. */
+  already: number;
+}
+export interface ImportFailure {
+  /** The message, or its place in the file when it could not be read far enough to have one. */
+  iri: string;
+  error: unknown;
+  /** Its place among the messages read, from 1. */
+  position: number;
+  subject?: string;
+  from?: string;
 }
 export interface ImportResult extends ImportProgress {
-  failures: { iri: string; error: unknown }[];
+  failures: ImportFailure[];
   aborted: boolean;
   typeIndex: "registered" | "missing" | "failed";
   typeIndexError?: unknown;
@@ -91,5 +106,8 @@ export interface ImportResult extends ImportProgress {
 export interface ImportOptions {
   signal?: AbortSignal;
   onProgress?: (progress: ImportProgress) => void;
+  /** Names a message that has no Message-ID of its own. */
   mintId?: () => string;
+  /** The person's own addresses besides those known already: what they wrote goes to Sent. */
+  own?: readonly string[];
 }

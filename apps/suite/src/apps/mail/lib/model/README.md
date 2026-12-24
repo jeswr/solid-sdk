@@ -67,7 +67,13 @@ instead of adding a copy. `updateDraft` returns the new version even when refili
 fails; the next save repeats both.
 
 `importMbox(chunks, storageRoot, account, mintId)` is an async generator over mboxrd bytes,
-including extracted Gmail Takeout mbox files. It decodes MIME with postal-mime, honors
+including extracted Gmail Takeout mbox files, or over several files (`MailSource`), each a mailbox
+or one saved message (`.eml`). `import-hints.ts` holds what mail apps say outside the message: a
+date from `Received` or the separator line when `Date` can't be read (none at all leaves the
+message undated), and, without Gmail labels, the folder and read state from the person's own
+addresses, `X-Mozilla-Status`, `Status` and the name of the mailbox file. `persistImportedMail`
+never overwrites: a message stored before fails with `AlreadyImportedError`, once anything an
+interrupted import left out of its conversation and folders is added. It decodes MIME with postal-mime, honors
 References/In-Reply-To, handles Gmail labels/status, and yields one message plus raw `.eml`
 bytes and attachment binaries. RFC 822 source is preserved after mboxrd unquoting. Each message
 retains decoded HTML as inert `bodyHtml` (`schema:articleBody`); `body` prefers plain text and

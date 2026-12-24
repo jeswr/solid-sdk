@@ -289,10 +289,11 @@ describe("Mailbox streaming and recovery", () => {
     expect(result).toMatchObject({ messages: 4, failed: 1, aborted: false });
     expect(result.failures[0]?.error).toBeInstanceOf(MailError);
   });
-  it("continues past malformed per-message MIME dates while preserving References and raw byte encodings", async () => {
+  it("continues past malformed per-message MIME while preserving References and raw byte encodings", async () => {
     const { client } = setup();
     const malformed = mailboxFixture(1)
-      .replace(/^Date:.*$/m, "Date: invalid")
+      // An unreadable date is no reason to lose a message; headers without end are.
+      .replace(/^Date:.*$/m, `X-Long: ${"x".repeat(3 * 1024 * 1024)}`)
       .replaceAll("sample-0@", "broken@");
     const result = await client.importMailbox(account, bytes(malformed + mailboxFixture(5)));
     expect(result).toMatchObject({ messages: 5, failed: 1 });

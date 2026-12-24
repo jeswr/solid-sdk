@@ -10,6 +10,7 @@ import { PrivateContainerError } from "@/lib/private-container-error";
 import { normaliseAddress } from "../address";
 import { sanitizeMessageHtml } from "../mime";
 import {
+  AlreadyImportedError,
   attachmentStore,
   attachToDraft,
   type ChangeResult,
@@ -26,6 +27,7 @@ import {
   documentOf,
   editOwnerAddresses,
   importMbox,
+  introduction,
   isAppDraft,
   isUnsentDraft,
   loadConversations,
@@ -35,6 +37,7 @@ import {
   loadThreads,
   MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
+  type MailSource,
   MailStore,
   type Message,
   type MessageChange,
@@ -66,6 +69,7 @@ import type {
   BatchResult,
   FiledMessage,
   FolderView,
+  ImportFailure,
   ImportOptions,
   ImportResult,
   MessageView,
@@ -186,6 +190,7 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
     ...people(newest, owner),
     snippet: (latest?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
     latest: latest?.dateSent ?? new Date(0),
+    ...(latest?.dateSent ? {} : { undated: true as const }),
     count: messages.length,
     unread: messages.some((m) => !m.isRead),
     starred: messages.some((m) => keysOf(m).includes("starred")),
@@ -195,6 +200,11 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
 }
 function newestFirst(a: Message, b: Message): number {
   return (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0);
+}
+/** A name that the same message always gets, for one that came without a Message-ID. */
+async function contentId(raw: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", raw as Uint8Array<ArrayBuffer>);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 /** How many of an account's newest messages a search looks through. */
 export const SEARCHED_MESSAGES = 5000;
@@ -375,6 +385,7 @@ export class MailClient {
         to: [...message.to].map((iri) => headerAddress(message, iri, own)),
         cc: [...message.cc].map((iri) => headerAddress(message, iri, own)),
         date: message.dateSent ?? new Date(0),
+        ...(message.dateSent ? {} : { undated: true as const }),
         subject: message.subjectLine ?? "(No subject)",
         text,
         ...(message.bodyHtml === undefined ? {} : { html: sanitizeMessageHtml(message.bodyHtml) }),
@@ -699,17 +710,22 @@ export class MailClient {
     await this.store.register(index, this.root(account));
     return "registered";
   }
+  /**
+   * Imports a mailbox, or several files, into an account. Messages without a Message-ID are named
+   * by their content, so importing one again finds it.
+   */
   async importMailbox(
     account: string,
-    source: AsyncIterable<Uint8Array>,
+    source: AsyncIterable<Uint8Array> | readonly MailSource[],
     options: ImportOptions = {},
   ): Promise<ImportResult> {
-    this.root(account);
+    const root = this.root(account);
     const result: ImportResult = {
       messages: 0,
       attachments: 0,
       bytes: 0,
       failed: 0,
+      already: 0,
       failures: [],
       aborted: false,
       typeIndex: "missing",
@@ -720,25 +736,50 @@ export class MailClient {
         attachments: result.attachments,
         bytes: result.bytes,
         failed: result.failed,
+        already: result.already,
       });
-    const mint = options.mintId ?? (() => crypto.randomUUID());
+    const mint = options.mintId ?? contentId;
     const owner = new OwnerTally();
     const storage = this.storageUrl;
-    async function* counted() {
-      for await (const chunk of source) {
+    async function* counted(chunks: AsyncIterable<Uint8Array>) {
+      for await (const chunk of chunks) {
         if (options.signal?.aborted) return;
         result.bytes += chunk.byteLength;
         yield chunk;
       }
     }
+    /** Messages read before this one, whatever became of them. */
+    const position = () => result.messages + result.already + result.failed;
+    const reading: Promise<void>[] = [];
+    const own = options.own ?? [];
+    const known = await this.ownerAddresses(account).catch(() => []);
     // A single splitter owns recovery and ancestry; no lookahead can discard its predecessor.
-    for await (const item of importMbox(counted(), storage, account, mint, {
-      onError: (error) => {
-        result.failed++;
-        result.failures.push({ iri: `Message ${result.messages + result.failed}`, error });
-        progress();
+    const items = importMbox(
+      Array.isArray(source)
+        ? (source as readonly MailSource[]).map((file) => ({
+            ...file,
+            chunks: counted(file.chunks),
+          }))
+        : counted(source as AsyncIterable<Uint8Array>),
+      storage,
+      account,
+      mint,
+      {
+        own: [...known, ...own],
+        onError: (error, start) => {
+          result.failed++;
+          const failure: ImportFailure = {
+            iri: `Message ${position()}`,
+            error,
+            position: position(),
+          };
+          result.failures.push(failure);
+          reading.push(introduction(start).then((said) => void Object.assign(failure, said)));
+          progress();
+        },
       },
-    })) {
+    );
+    for await (const item of items) {
       if (options.signal?.aborted) break;
       try {
         await persistImportedMail(this.store, item);
@@ -748,14 +789,27 @@ export class MailClient {
       } catch (error) {
         // The whole folder is refused, so no other message can be saved either.
         if (error instanceof PrivateContainerError && !result.messages) throw error;
-        result.failed++;
-        result.failures.push({ iri: item.message, error });
+        if (error instanceof AlreadyImportedError) {
+          owner.observe(item);
+          result.already++;
+        } else {
+          result.failed++;
+          const message = item.mailbox.message(item.message);
+          result.failures.push({
+            iri: item.message,
+            error,
+            position: position(),
+            ...(message.subjectLine ? { subject: message.subjectLine } : {}),
+            ...(message.sender ? { from: displayAddress(message, message.sender, new Set()) } : {}),
+          });
+        }
       }
       progress();
     }
+    await Promise.all(reading);
     result.aborted = options.signal?.aborted === true;
     try {
-      await recordOwnerAddresses(this.store, this.root(account), owner.addresses());
+      await recordOwnerAddresses(this.store, root, [...own, ...owner.addresses()]);
     } catch {
       // Own addresses only refine Reply all; the imported mail is complete without them.
     }
