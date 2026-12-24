@@ -816,7 +816,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
             try {
               const refreshToken =
                 record.refreshToken ?? (await tokens!.get(await tokenGrant(account)));
-              if (refreshToken !== null) await revoke({ ...record, refreshToken });
+              await (refreshToken === null || revoke({ ...record, refreshToken }));
             } catch (error) {
               if (!(error instanceof StorageFailure) || error instanceof UnlockRefusedError) {
                 kept.push(account);
