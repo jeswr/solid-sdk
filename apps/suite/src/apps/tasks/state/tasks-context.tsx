@@ -19,6 +19,7 @@ import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
+import { useConnectionState } from "../../../shell/sync/connection-state";
 import { classifyError } from "../lib/model/errors";
 import { projectFolder } from "../lib/model/rdf";
 import type { StoredProject } from "../lib/model/store";
@@ -109,6 +110,10 @@ function useTasksValue(session: PodSession) {
   );
   const sharing = useMemo(() => new Map<string, TasksSharingAdapter>(), []);
   const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot, cache.getSnapshot);
+  const online = useConnectionState() === "online";
+  useEffect(() => {
+    if (online) cache.readFailedAgain();
+  }, [cache, online]);
   // A reload in the moment before the pod answers would lose the change.
   const [ask] = useState(askWhileSaving);
   const busy = snapshot.saving.length > 0;

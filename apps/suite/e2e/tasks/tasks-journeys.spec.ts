@@ -181,9 +181,6 @@ test.describe("signed in", () => {
     page,
   }) => {
     await add(page, "Pay the milkman tomorrow 5pm");
-    await page.getByRole("button", { name: "Actions for 'Pay the milkman'" }).click();
-    await expect(page.getByRole("menuitem").last()).toHaveText("Delete");
-    await page.keyboard.press("Escape");
     await row(page, "Pay the milkman").locator(".tsk-task-title").click();
     const date = page.locator(".tsk-detail-date");
     const shown = () =>
@@ -196,6 +193,9 @@ test.describe("signed in", () => {
     await expect(input).toHaveValue(/ 17:00$/);
     await input.focus();
     await expect.poll(shown).toBe("none");
+    await page.goto("/tasks/inbox");
+    await page.getByRole("button", { name: "Actions for 'Pay the milkman'" }).click();
+    await expect(page.getByRole("menuitem").last()).toHaveText("Delete");
   });
 
   // It said "Tasks resource request failed (0)."

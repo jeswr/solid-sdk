@@ -108,6 +108,31 @@ describe("Tasks shared-project polling", () => {
     expect(cache.getSnapshot().tasks[project.url]?.status).toBe("ready");
   });
 
+  // Losing the connection just after a change replaced the list on screen with an error.
+  it("keeps a list on screen when the connection drops during a refresh, and reads it again after", async () => {
+    const { pod, store, cache, foreign } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    await cache.loadTasks(project);
+    await store.createTask(project, { title: "Theirs", state: "open" });
+    const list = () => cache.getSnapshot().tasks[project.url];
+    const before = list();
+    pod.intercept = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await cache.loadTasks(project, true);
+    expect(list()).toEqual(before);
+    pod.intercept = undefined;
+    cache.readFailedAgain();
+    await vi.waitFor(() =>
+      expect(list()?.items.map((item) => item.task.title)).toContain("Theirs"),
+    );
+    // Read, so the next reconnection has nothing to do.
+    const requests = pod.requests.length;
+    cache.readFailedAgain();
+    expect(pod.requests).toHaveLength(requests);
+  });
+
   it("keeps backing off while one project fails, even in batches without it (review F6)", async () => {
     const { pod, cache } = await setup(6);
     const order = cache.sharedProjectUrls();

@@ -578,6 +578,13 @@ export class TasksCache {
       if (this.emitTimer !== undefined) this.emit();
     }
   }
+  /** Projects whose list could not be read again, and still shows what it had. */
+  private readonly failedReads = new Set<string>();
+  /** Reads those lists once the connection is back. */
+  readFailedAgain(): void {
+    for (const project of this.baseline.projects)
+      if (this.failedReads.has(project.url)) void this.loadTasks(project, true);
+  }
   private async readTasks(project: StoredProject, strict = false, background = false) {
     const epoch = this.epoch;
     const generation = this.taskReadGenerations.get(project.url);
@@ -620,6 +627,7 @@ export class TasksCache {
           [project.url]: { status: "ready", ...projectTasks(project, items) },
         },
       };
+      this.failedReads.delete(project.url);
     } catch (error) {
       this.completedDeletionBlocked = true;
       if (!isCurrent()) return;
@@ -627,10 +635,17 @@ export class TasksCache {
         this.dirtyReads.add(project.url);
         return;
       }
+      // A connection that drops while the list is read again leaves the list there to work with.
+      const kept =
+        previous?.status === "ready" && error instanceof ModelError && error.status === 0;
       this.baseline = {
         ...this.baseline,
-        tasks: { ...this.baseline.tasks, [project.url]: { status: "error", items: [], error } },
+        tasks: {
+          ...this.baseline.tasks,
+          [project.url]: kept ? previous : { status: "error", items: [], error },
+        },
       };
+      if (kept) this.failedReads.add(project.url);
     }
     if (background) this.emitSoon();
     else this.emit();
@@ -731,7 +746,10 @@ export class TasksCache {
       // Any shared project still failing, polled now or earlier, keeps the caller backing off:
       // batches without it must not reset the delay (review F6).
       return urls.every(
-        (url) => !this.projectFailures.has(url) && this.baseline.tasks[url]?.status !== "error",
+        (url) =>
+          !this.projectFailures.has(url) &&
+          !this.failedReads.has(url) &&
+          this.baseline.tasks[url]?.status !== "error",
       );
     } catch {
       return false;
