@@ -60,6 +60,13 @@ function ancestorContainers(document: URL): string[] {
   }
 }
 
+/** Whether `server` is `document`'s origin without its first hostname label. */
+const hostnameAbove = (document: URL, server: URL) =>
+  server.protocol === document.protocol &&
+  server.port === document.port &&
+  document.hostname.slice(document.hostname.indexOf(".") + 1) === server.hostname &&
+  document.hostname !== server.hostname;
+
 /** Why a storage description gave no roots: `transient` (network, 5xx, 429) or anything else. */
 type DescriptionFailure = "transient" | "invalid";
 
@@ -315,6 +322,11 @@ export function createBoundary(
    * `/profile/` and no `pim:storage`): there the passed container is the pod's profile folder
    * rather than a pod, so a root is accepted when it is the only claimed container holding the
    * document and its description is served from inside it.
+   * A server that gives every pod a hostname of its own (CSS `subdomain.json`) describes itself on
+   * the hostname above, which says nothing about this pod. That description is not read. It shows
+   * that this origin is one pod rather than a shared server, so the origin root is accepted for a
+   * WebID document at the conventional `<origin>/profile/card` when it self-identifies on a 2xx
+   * response and nothing nearer does.
    * A description that cannot be read, claims no container holding the document, or contradicts
    * itself learns nothing; discovery never falls back from a failed description to the walk.
    */
@@ -343,12 +355,14 @@ export function createBoundary(
     const descriptions = parseLinks(response.headers.get("link"), document.href).filter(
       (link) => link.rel === SOLID_STORAGE_DESCRIPTION,
     );
+    const ownHostname =
+      descriptions.length === 1 && hostnameAbove(document, new URL(descriptions[0]!.href));
     if (
       descriptions.length > 1 ||
-      descriptions.some((link) => new URL(link.href).origin !== document.origin)
+      (!ownHostname && descriptions.some((link) => new URL(link.href).origin !== document.origin))
     )
       return none("storage-unconfirmed");
-    const description = descriptions[0]?.href;
+    const description = ownHostname ? undefined : descriptions[0]?.href;
     let claimed = new Set<string>();
     if (description !== undefined) {
       const roots = await readStorageDescription(description, http, {
@@ -388,10 +402,16 @@ export function createBoundary(
         const named = parseLinks(confirmation.headers.get("link"), root).filter(
           (link) => link.rel === SOLID_STORAGE_DESCRIPTION,
         );
-        if (description !== undefined && named.some((l) => l.href !== description))
+        if (descriptions.length > 0 && named.some((l) => l.href !== descriptions[0]!.href))
           return none("storage-unconfirmed");
         // The origin root is a shared server storage, never learned as one user's boundary.
-        if (root === origin) return none("no-storage-declared");
+        if (root === origin)
+          return ownHostname &&
+            named.length > 0 &&
+            confirmation.ok &&
+            document.href === `${origin}profile/card`
+            ? { source: "storage-type", root }
+            : none("no-storage-declared");
         if (!passed || conventionalPod(root))
           return { source: isClaimed ? "storage-description" : "storage-type", root };
         // Past a container that might itself be (or sit inside) the user's storage, only a

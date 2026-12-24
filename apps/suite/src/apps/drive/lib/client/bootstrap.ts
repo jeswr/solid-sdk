@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { wacView } from "../../../../lib/wac-view";
 import { accessControl } from "./access";
 import { DriveError, discoverContentTargets } from "./client";
 import { commitHttp, type ResourceAssertion, unconfirmedIdentityMessage } from "./commit";
@@ -15,7 +16,8 @@ export class BootstrapIdentityError extends DriveError {
  * Captures are keyed by URL and validator: later reads cannot replace discovery
  * for the same bytes. Only this adapter's own successful writes advance approval.
  */
-export function driveBootstrapFetch(http: typeof fetch, storageUrl: string): typeof fetch {
+export function driveBootstrapFetch(transport: typeof fetch, storageUrl: string): typeof fetch {
+  const http = wacView(transport, storageUrl);
   const access = accessControl(http, storageUrl);
   const discovery = new Map<string, ResourceAssertion["verifyHeaders"]>();
   const approved = new Map<string, string | null>();

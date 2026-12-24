@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+import { wacView } from "../../../lib/wac-view";
 import { accessControl } from "../lib/client/access";
 import { createSolidDriveClient, DriveError, type MoveResource } from "../lib/client/client";
 import { discoveryOptions, requireResourceAssertion } from "../lib/client/commit";
@@ -29,7 +30,7 @@ export async function moveWithValidator(
     tree?.map((resource) => [resource.url, requireResourceAssertion(resource, unavailable)]),
   );
   const auxiliaries = new Set<string>();
-  const policies = accessControl(options.fetch, options.storageUrl);
+  const policies = accessControl(wacView(options.fetch, options.storageUrl), options.storageUrl);
   let createdEtag: string | null = null;
   let folderCopied = false;
   const client = createSolidDriveClient({
