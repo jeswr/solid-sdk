@@ -5,7 +5,7 @@ import { MONTHS } from "./calendar.js";
 import type { Corpus, Mention } from "./corpus.js";
 import type { PodItemKind } from "./items.js";
 import { type Period, readPeriod } from "./period.js";
-import { fold, isStop, normalise, stem, type Token, tokensOf, words } from "./words.js";
+import { fold, isStop, normalise, stem, stemmed, type Token, tokensOf, words } from "./words.js";
 
 export interface KindWord {
   readonly kinds: readonly PodItemKind[];
@@ -104,6 +104,10 @@ function withoutNames(text: string, mentions: readonly Mention[]): string {
   return result;
 }
 
+/** Words that some answer reads, whether or not the pod has them. */
+const UNDERSTOOD = stemmed(
+  "spend spending spent money price cost costs total average expensive cheap cheapest dearest highest lowest biggest largest smallest longest shortest earliest latest usual usually normal normally walking walked steps sleep sleeping slept weight earning earned salary income saved owing bought paying payment payments balance budget working ticked packed finished printed",
+);
 /** Words that steer how a question is read, so that a slip in one is put right before that. */
 const STEERING =
   "today tomorrow yesterday tonight weekend monday tuesday wednesday thursday friday saturday sunday january february september october november december morning afternoon evening flight flights meeting meetings overdue account balance".split(
@@ -192,7 +196,14 @@ export function read(question: string, corpus: Corpus): Reading {
     if (kindStems.has(term)) continue;
     const capital = new RegExp(`\\S\\s+${word}\\b`, "iu").exec(question)?.[0];
     const name = capital !== undefined && /\s\p{Lu}\S*$/u.test(capital);
-    if (!corpus.knows(term) && word.length > 4 && term.length > 4) {
+    if (
+      !corpus.knows(term) &&
+      word.length > 4 &&
+      term.length > 4 &&
+      // "Spend" is no slip for "send", nor is one part number for another.
+      !UNDERSTOOD.has(term) &&
+      !/\d/u.test(word)
+    ) {
       const near = nearest(term, corpus);
       // Someone else with a similar name is not a slip of the keyboard.
       if (

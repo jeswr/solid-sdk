@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { answerQuestion, type PodItem } from "../src/index.js";
 import { make, options } from "./pod.js";
-import { mixedPod, movingPod, sheet, sheetPod, table, trendPod } from "./sheet-pod.js";
+import { mixedPod, movingPod, oddPod, sheet, sheetPod, table, trendPod } from "./sheet-pod.js";
 
 const text = (question: string, items: readonly PodItem[] = sheetPod) =>
   answerQuestion(question, items, options).text;
@@ -675,8 +675,279 @@ describe("what moves, against the time that was asked about", () => {
       "Am I spending less than in september?",
       "About the same. You spent £150.00 this month so far. By the same day in September it was £150.00: the same now. That leaves out £130.00 that came back.",
     ],
+    [
+      "Did I spend more on groceries in November than usual?",
+      "Yes. You spent £150.00 on groceries in November. From August to October it was £136.67 a month on average: £13.33 more in November.",
+    ],
+    [
+      "Did I spend more on groceries in November than in October?",
+      "No. In November it was £50.00 less than in October. You spent £150.00 on groceries in November: “Corner Shop”. You spent £200.00 on groceries in October: “Corner Shop”.",
+    ],
+    [
+      "Did I walk more than usual last month?",
+      "About the same. You took 6,028 steps a day on average in November, and 6,100 steps in the six months before, from 29 days and 92 days.",
+    ],
+    [
+      "Did I walk more last month than the month before?",
+      "About the same. You took 6,028 steps a day on average in November, and 6,100 steps in October, from 29 days and 31 days.",
+    ],
+    [
+      "Did my grocery spending go up last month?",
+      "Down. You spent £150.00 on groceries in November. In October it was £200.00: £50.00 less in November.",
+    ],
+    [
+      "Did my grocery spending go up in October?",
+      "Up. You spent £200.00 on groceries in October. In September it was £150.00: £50.00 more in October.",
+    ],
+    [
+      "Did my groceries go up in October?",
+      "Up. You spent £200.00 on groceries in October. In September it was £150.00: £50.00 more in October.",
+    ],
+    ["Did my spending go up last year?", "You spent £30.00 in 2025: “Old Gym”."],
+    [
+      "Am I spending more this month than last month?",
+      "No. You spent £150.00 this month so far. By the same day in November it was £240.00: £90.00 less now. That leaves out £130.00 that came back.",
+    ],
+    [
+      "Am I spending more on groceries this month than last month?",
+      "About the same. You spent £150.00 on groceries this month so far. By the same day in November it was £150.00: the same now. That leaves out £40.00 that came back.",
+    ],
+    [
+      "Am I spending more this month than usual?",
+      "Yes. You spent £150.00 this month so far. By the same day of the month from June to November it was £113.33 on average: £36.67 more now. That leaves out £130.00 that came back.",
+    ],
+    [
+      "Did I spend less last week than the week before?",
+      "You spent nothing last week (Monday 14 to Sunday 20 December), and nothing in the week before either.",
+    ],
+    [
+      "Did I spend more on 5 November than usual?",
+      "I didn't understand “usual”, so I can't answer that.",
+    ],
+    [
+      "Have my groceries gone up since October?",
+      "Down. Your payments for groceries went from £200.00 on Monday 5 October to £150.00 on Saturday 5 December: £50.00 less. Between £150.00 and £200.00 in three payments.",
+    ],
+    [
+      "Did I walk less last week than the week before?",
+      "About the same. You took 6,000 steps a day on average last week, and 6,000 steps in the week before, from seven days and seven days.",
+    ],
+    [
+      "Did my steps go down last week?",
+      "About the same. You took 6,000 steps a day on average last week, and 6,000 steps in the week before, from seven days and seven days.",
+    ],
+    [
+      "Did my steps go down in November?",
+      "About the same. You took 6,028 steps a day on average in November, and 6,100 steps in October, from 29 days and 31 days.",
+    ],
+    [
+      "Did my salary go up in November?",
+      "About the same. You received £2,000.00 from salary in November. In October it was £2,000.00: the same in November.",
+    ],
+    [
+      "Am I spending more than in October?",
+      "No. You spent £150.00 this month so far. By the same day in October it was £230.00: £80.00 less now. That leaves out £130.00 that came back.",
+    ],
+    [
+      "Did I spend less on shoes last month than usual?",
+      "No. You spent £90.00 on shoes in November. In October it was £30.00: £60.00 more in November.",
+    ],
+    [
+      "Did I spend more in November than on groceries?",
+      "I couldn't take “more” and “than” into account, so this is only the closest I found. You paid £150.00 on Thursday 5 November: “Corner Shop”.",
+    ],
+    [
+      "Did I spend more on shoes or groceries last month?",
+      "On shoes it was £60.00 less than on groceries. You spent £90.00 on shoes in November: “Shoe Barn”. You spent £150.00 on groceries in November: “Corner Shop”.",
+    ],
+    [
+      "Did I spend more than usual this month?",
+      "Yes. You spent £150.00 this month so far. By the same day of the month from June to November it was £113.33 on average: £36.67 more now. That leaves out £130.00 that came back.",
+    ],
+    [
+      "Did I spend more than usual in November?",
+      "Yes. You spent £240.00 in November. From May to October it was £73.33 a month on average: £166.67 more in November.",
+    ],
+    [
+      "Am I walking more than usual this week?",
+      "About the same. You took 6,000 steps a day on average since Monday 21 December, and 6,054 steps in the 90 days before, from two days and 89 days.",
+    ],
+    [
+      "Am I walking more than usual this month?",
+      "About the same. You took 6,000 steps a day on average since Tuesday 1 December, and 6,076 steps in the 90 days before, from 22 days and 89 days.",
+    ],
+    [
+      "Am I walking more than usual?",
+      "About the same. You took 6,000 steps a day on average since Monday 23 November, and 6,085 steps in the 90 days before, from 30 days and 89 days.",
+    ],
+    [
+      "Am I spending more than usual this week?",
+      "You spent nothing this week so far, and had not by the same days of the last 6 weeks either.",
+    ],
   ])("%s", (question, answer) => {
     expect(text(question, movingPod)).toBe(answer);
+  });
+});
+
+describe("codes, counters, rotas for days to come and timetables", () => {
+  it.each([
+    [
+      "How much did I spend on groceries?",
+      "You spent £150.00 on groceries on Saturday 5 December: “Corner Shop”.",
+    ],
+    ["Where is part AB10000?", "Nothing in your pod mentions “AB10000”."],
+    ["How many AB2000 are there?", "“Stock list” says: “Bolt: Code AB2000, Count 12”."],
+    [
+      "How many orders are there?",
+      "“Orders” has four rows: Order 1 (Tom), Order 2 (Dana), Order 3 (Tom) and Order 4 (Priya).",
+    ],
+    ["What is the biggest order?", "Order 2 (Dana): Total 35.00, the highest in “Orders”."],
+    ["What is the total of the orders?", "Total 85, adding up four rows in “Orders”."],
+    [
+      "Who has paid the most in the trip payments?",
+      "Dana: Amount 220.00, the highest in “Trip payments”.",
+    ],
+    [
+      "Who has ordered the most?",
+      "Tom: Total 45 in all, the highest of three different customers in “Orders”.",
+    ],
+    ["Who paid the most for the trip?", "Dana: Amount 220.00, the highest in “Trip payments”."],
+    ["How much has been paid for the trip?", "Your pod shows no money received."],
+    [
+      "What is the total of the trip payments?",
+      "Amount 460, adding up three rows in “Trip payments”.",
+    ],
+    [
+      "How much has not been paid for the trip?",
+      "I couldn't take “not” into account. Without that: Your pod shows no money received.",
+    ],
+    [
+      "What is the rating of Total Eclipse?",
+      "“Reading list” says: “Total Eclipse: Rating 5, Pages 210”.",
+    ],
+    [
+      "What is the average rating in the reading list?",
+      "Rating 4, the average of three rows in “Reading list”.",
+    ],
+    [
+      "Which is the longest book in the reading list?",
+      "Dune: Pages 612, the highest in “Reading list”.",
+    ],
+    ["Which is the best book in the reading list?", "Nothing in your pod mentions “best”."],
+    ["Which is the shortest book?", "Total Eclipse: Pages 210, the lowest in “Reading list”."],
+    [
+      "How much is in the savings pots in total?",
+      "Balance 650 and Goal 1,900, adding up two rows in “Savings pots”.",
+    ],
+    [
+      "What is the total of the savings pots?",
+      "Balance 650 and Goal 1,900, adding up two rows in “Savings pots”.",
+    ],
+    [
+      "How many are coming to the party?",
+      "Two rows, by “RSVP: Yes” in “Party replies”: Tom and Priya.",
+    ],
+    ["Who is coming to the party?", "Tom and Priya, by “RSVP: Yes” in “Party replies”."],
+    [
+      "How many adults are coming to the party?",
+      "Adults 3, adding up two rows with “RSVP: Yes” in “Party replies”.",
+    ],
+    ["Who is not coming to the party?", "Dana, by “RSVP: No” in “Party replies”."],
+    ["When is maths on Wednesday?", "“School timetable” says under “Wed”: Maths (10:00)."],
+    [
+      "What is on Tuesday in the school timetable?",
+      "“School timetable” says: 09:00, Tue Art; 10:00, Tue Music.",
+    ],
+    [
+      "What do I have at 10 on Wednesday in the school timetable?",
+      "“School timetable” says for 10:00: Wed Maths.",
+    ],
+    ["When is music?", "“School timetable” says: “10:00, Mon: English, Tue: Music, Wed: Maths”."],
+    [
+      "Which tools are on loan?",
+      "“Tool library” says: Drill, On loan to Tom; Saw, On loan to Dana.",
+    ],
+    ["Who has the ladder?", "“Tool library” has nobody for Ladder."],
+    ["Who has the drill?", "“Tool library” says for Drill: On loan to Tom."],
+    [
+      "Who is doing the church flowers on 27 December?",
+      "“Church flowers” says for 27 December, Red: Who Dana.",
+    ],
+    ["Who is doing the flowers on 3 January?", "“Church flowers” says for 3 January: Who Priya."],
+    [
+      "What colour are the flowers on 3 January?",
+      "“Church flowers” says nothing under “Colour” for 3 January.",
+    ],
+    [
+      "Who did the church flowers on 20 December?",
+      "“Church flowers” says for 20 December, White: Who Tom.",
+    ],
+    [
+      "Who checked the freezer yesterday?",
+      "“Freezer checks” says for 22 December 2026: Checked by Dana.",
+    ],
+    [
+      "Who checked the freezer on 21 December?",
+      "“Freezer checks” says for 21 December 2026: Checked by Tom.",
+    ],
+    [
+      "What was the freezer temperature yesterday?",
+      "“Freezer checks” says for 22 December 2026: Temperature -17.",
+    ],
+    [
+      "Who is on the shop shift on Tuesday morning?",
+      "“Shop shifts” says for Tuesday: Morning Dana.",
+    ],
+    [
+      "Who is on the shop shifts on Tuesday?",
+      "“Shop shifts” says for Tuesday: Morning Dana, Afternoon Priya, Evening Tom.",
+    ],
+    ["When is Tom on the shop shifts?", "“Shop shifts” has that in two rows: Monday and Tuesday."],
+    ["Who is on the shop shift on Tuesday at 10?", "“Shop shifts” says for Tuesday: Morning Dana."],
+    ["How many volunteers are on Saturday?", "“Festival volunteers” has two rows: Tom and Priya."],
+    ["Who is volunteering on Saturday?", "I couldn't find an answer to that in your pod."],
+    [
+      "How many hours are the Saturday volunteers doing?",
+      "Hours 9, adding up two rows for Tom and Priya in “Festival volunteers”.",
+    ],
+    [
+      "Which volunteers are on Saturday, and how many hours are they doing?",
+      "Hours 9, adding up two rows for Tom and Priya in “Festival volunteers”.",
+    ],
+    ["What do I need to buy?", "One task about “buy” is still to do: “Buy candles”."],
+    ["How much do I need to pay Tom?", "I found no payment that mentions “Tom”."],
+    ["What do I have to pay?", "“Trip payments” says: “Tom: Paid Yes, Amount 150.00”."],
+    ["What did the freezer read on 22 December?", "I couldn't find an answer to that in your pod."],
+    ["How many tasks do I have?", "One task is still to do: “Buy candles”."],
+    [
+      "What was the lowest freezer temperature?",
+      "23 December 2026: Temperature -19, the lowest in “Freezer checks”.",
+    ],
+    [
+      "Is Dana on the shop shift on Monday evening?",
+      "“Shop shifts” says for Monday: Evening Priya.",
+    ],
+    [
+      "Who is on the shop shift on Monday afternoon?",
+      "“Shop shifts” says for Monday: Afternoon Dana.",
+    ],
+    [
+      "Which orders are from Tom?",
+      "“Orders” has that in two rows: Order 1 (Tom) and Order 3 (Tom).",
+    ],
+    ["How many orders did Tom place?", "“Orders” says: “1: Customer Tom, Total 20.00”."],
+    [
+      "How much have Tom's orders come to?",
+      "“Orders” has that in two rows: Order 1 (Tom) and Order 3 (Tom).",
+    ],
+    [
+      "What is maths?",
+      "“School timetable” says: “09:00, Mon: Maths, Tue: Art, Wed: English. 10:00, Mon: English, Tue: Music, Wed: Maths”.",
+    ],
+    ["Is Dana coming to the party?", "“Party replies” says for Dana: RSVP No."],
+    ["What is the goal for the car in the savings pots?", "“Savings pots” says for Car: Goal 900."],
+  ])("%s", (question, answer) => {
+    expect(text(question, oddPod)).toBe(answer);
   });
 });
 

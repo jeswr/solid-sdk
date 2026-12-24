@@ -259,7 +259,7 @@ function both(asked: string, corpus: Corpus): PodAnswer | undefined {
 }
 /** Nothing has that name. "No open tasks" was looked up, and stands. */
 const UNKNOWN =
-  /^(?:I found no payment that mentions|I didn't understand|Nothing in your pod mentions)/u;
+  /^(?:I found no payment that mentions|I didn't understand|Nothing in your pod mentions|Your pod shows no money)/u;
 /** What is said of a question that was not understood, and not of one that has no results. */
 const LOST = /^(?:I didn't understand|I couldn't find an answer|Nothing in your pod mentions)/u;
 /** Whether the whole question got no more than the answer to its first half. */
@@ -328,6 +328,9 @@ function secondHalf(
     const answer = solveOne(`${two} at ${things} ${on ? `on ${on}` : day}?`, corpus);
     return isClear(answer) && answer.kind !== "not-found" ? answer : undefined;
   }
+  // "And how many hours are they doing?", after some rows of a sheet, is about those rows.
+  if (source?.kind === "sheet" && first.kind === "list" && /\b(?:they|them|their)\b/iu.test(two))
+    return undefined;
   const than = /^(?:is|was) (?:that|it|this) (more|less|higher|lower) than (.+)$/iu.exec(two);
   const alone = !own.mentions.length && !own.terms.length && !own.period && !it.test(two);
   const tries = [

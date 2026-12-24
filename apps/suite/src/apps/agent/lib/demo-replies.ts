@@ -68,10 +68,10 @@ const NO_CHANGES =
   "I can't change what is already in your apps in this demo. Open it and change it there. I can put together a new task or event for you to add, or write a message about it for you to approve.";
 /** "Mark the poster as done" and "add sun cream to the packing list": changes, not questions. */
 const CHANGES =
-  /^(?:please |can you |could you )*(?:mark (?!(?:said|says|is|was|has|had|will)\b).+\b(?:done|finished|complete|completed)[.!]?$|(?:tick|untick|cross) .+|check (?!whether\b|if\b|with\b).+ off[.!]?$|check off .+|(?:complete|cancel|delete|remove|move|postpone|reschedule|rename|edit|update|change) (?!list\b|me\b|us\b|him\b|her\b|them\b|in\b)|(?:add|put) .+ (?:to|on|onto|in|into) (?:my |the |our )?.*\b(?:lists?|notes?|sheets?|spreadsheets?|rota|documents?|docs?|plans?|budget|album)\b)/i;
+  /^(?:please |can you |could you )*(?:mark (?!(?:said|says|is|was|has|had|will)\b).+\b(?:done|finished|complete|completed)[.!?]*$|(?:tick|untick|cross) .+|check (?!whether\b|if\b|with\b).+ off[.!?]*$|check off .+|(?:complete|cancel|delete|remove|move|postpone|reschedule|rename|edit|update|change) (?!list\b|me\b|us\b|him\b|her\b|them\b|in\b)|(?:add|put) .+ (?:to|on|onto|in|into) (?:my |the |our )?.*\b(?:lists?|notes?|sheets?|spreadsheets?|rota|documents?|docs?|plans?|budget|album)\b)/i;
 /** A thing to send, with nothing said about it: "the launch slides". */
 const ATTACHMENT =
-  /^(?:the|my|our|a|an|some|this|that|those|these) (?:(?!about\b)[\p{L}\p{N}'’-]+ ){0,4}(?:slides|deck|presentation|files?|documents?|docs?|photos?|pictures?|spreadsheets?|sheets?|brief|notes|posters?|invoice|receipts?|pdf|tickets?|itinerary|recipe)[.!]?$/iu;
+  /^(?:the|my|our|a|an|some|this|that|those|these) (?:(?!about\b)[\p{L}\p{N}'’-]+ ){0,4}(?:slides|deck|presentation|files?|documents?|docs?|photos?|pictures?|spreadsheets?|sheets?|brief|notes|posters?|invoice|receipts?|pdf|tickets?|itinerary|recipe)(?: (?:from|of|for) [^,.!?]{1,60})?[.!?]*$/iu;
 /** Words with a capital that begin a message and are nobody's name: "Send Happy birthday". */
 const NO_NAME =
   /^(?:the|an?|who|what|when|where|why|how|my|our|your|his|her|their|this|that|these|those|some|any|all|it|i|we|you|yes|no|happy|merry|good|new|thanks?|hello|hi|dear|sorry|congratulations|christmas|easter|\p{L}+day)$/iu;
@@ -302,7 +302,8 @@ async function draftMessage(
   const detail = verb === "reply" && /^(?:about|on|regarding)\b/i.test(raw) ? "" : raw;
   const replying = verb === "reply" && received;
   const words = detail ? wordsFor(verb, detail) : replying ? received.reply : undefined;
-  if (verb === "tell" && detail && ATTACHMENT.test(detail))
+  const thing = detail || rest.replace(/\s+(?:to|with)\s+\S+$/i, "");
+  if (verb === "tell" && ATTACHMENT.test(thing))
     return {
       text: `I can't attach files in this demo. I can write to ${name} about it. For example: Tell ${name} the slides are ready.`,
     };
@@ -624,12 +625,18 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
     /\b(?:any|new|read|check|my)\b.*\b(?:messages|emails|mail)\b/i.test(text)
   )
     return summary(k);
-  if (/^(?:please |can you |could you )*(?:pay|buy|book|order|call|phone|transfer)\b/i.test(text))
+  if (
+    /^(?:please |can you |could you )*(?:pay|buy|book|order|call|phone|transfer)\b(?! ?(?:numbers?|day|days|date|club|group|list|bill|slip|slips|rise|status|details?|confirmation|history|log|token|reference|fair|launch)\b|:)/i.test(
+      text,
+    )
+  )
     return { text: CANNOT };
   // "Update Dana on the launch" is about telling, not about changing.
   if (
     CHANGES.test(text) &&
-    !/^(?:[Pp]lease )?[Uu]pdate \p{Lu}[\p{L}'’-]+ (?:on|about)\b/u.test(text)
+    // "Change the locks, when is that due?" asks about a task.
+    !/\b(?:when|what|who|where|why|how)\b.*\?$/i.test(text) &&
+    !/^(?:[Pp]lease )?[Uu]pdate \p{Lu}[\p{L}'’-]+ (?:on|about|that)\b/u.test(text)
   )
     return { text: NO_CHANGES };
   return fromPod(text, k);

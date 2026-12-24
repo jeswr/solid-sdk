@@ -311,6 +311,8 @@ export const spending: Answerer = (context) => {
   // "How much do I pay for broadband?" is about one bill, and not all of them together.
   const bill = !period && /\bhow much do (?:i|we) pay (?:for|in) (?!total\b)/u.test(full);
   if ((!cost && !income && !spend && !price) || /\bshould\b/u.test(full)) return undefined;
+  // "What do I need to buy?" is about what is still to come.
+  if (/\bwhat\b.*\b(?:need|have|got|left) to (?:buy|pay)\b/u.test(full)) return undefined;
   // "What does Bob still need to pay?" is about his money, not the owner's.
   if (
     !/\bpa(?:y|ys|id) me\b/u.test(full) &&

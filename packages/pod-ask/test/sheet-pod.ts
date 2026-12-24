@@ -364,3 +364,45 @@ export const movingPod: readonly PodItem[] = [
     },
   }),
 ];
+
+/** Codes, counters, answers under another heading, rotas for days to come and timetables. */
+export const oddPod: readonly PodItem[] = [
+  make("contact", "Tom Reed"),
+  make("contact", "Dana Finch"),
+  make("email", "Send the form", { text: "Please send the form to Priya" }),
+  sheet("Stock list", [table("Part|Code|Count", "Washer|AB1000|40", "Bolt|AB2000|12")]),
+  sheet("Orders", [
+    table("Order|Customer|Total", "1|Tom|20.00", "2|Dana|35.00", "3|Tom|25.00", "4|Priya|5.00"),
+  ]),
+  sheet("Trip payments", [
+    table("Name|Paid|Amount", "Tom|Yes|150.00", "Dana|Yes|220.00", "Priya|No|90.00"),
+  ]),
+  sheet("Reading list", [
+    table("Book|Rating|Pages", "Total Eclipse|5|210", "Dune|4|612", "Emma|3|474"),
+  ]),
+  sheet("Savings pots", [table("Pot|Balance|Goal", "Holiday|400|1000", "Car|250|900")]),
+  sheet("Party replies", [table("Guest|RSVP|Adults", "Tom|Yes|2", "Dana|No|1", "Priya|Yes|1")]),
+  sheet("School timetable", [
+    table("Time|Mon|Tue|Wed", "09:00|Maths|Art|English", "10:00|English|Music|Maths"),
+  ]),
+  sheet("Tool library", [table("Tool|On loan to", "Drill|Tom", "Ladder|", "Saw|Dana")]),
+  sheet("Church flowers", [
+    table("Date|Who|Colour", "20 December|Tom|White", "27 December|Dana|Red", "3 January|Priya|"),
+  ]),
+  sheet("Freezer checks", [
+    table(
+      "Date|Checked by|Temperature",
+      "21/12/2026|Tom|-18",
+      "22/12/2026|Dana|-17",
+      "23/12/2026|Priya|-19",
+    ),
+  ]),
+  sheet("Shop shifts", [
+    table("Day|Morning|Afternoon|Evening", "Monday|Tom|Dana|Priya", "Tuesday|Dana|Priya|Tom"),
+  ]),
+  sheet("Festival volunteers", [
+    table("Volunteer|Shift|Hours", "Tom|Saturday|4", "Dana|Sunday|3", "Priya|Saturday|5"),
+  ]),
+  make("task", "Buy candles", { facts: [{ label: "status", value: "open" }] }),
+  paid("Corner Shop", "2026-12-05", -150, "Groceries"),
+];

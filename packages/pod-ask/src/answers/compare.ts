@@ -147,6 +147,8 @@ export function versus(question: string): Versus | undefined {
   const on = other && !/^(?:on|for|at) /iu.test(other) ? `on ${other}` : other;
   // "Than in the summer" is a time that is not read here, and no thing to pay for.
   if (/^(?:in|during|over|since|before) /iu.test(other)) return undefined;
+  // "Than usual" is for the trends.
+  if (/\b(?:usual|usually|normal|normally|average)\b/iu.test(two)) return undefined;
   // What only one side says goes for both.
   const a = [thing || on, time || otherTime] as const;
   const b = [on || thing, otherTime || time] as const;

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The tables of a spreadsheet, with what each row is called and what each column holds. */
-import type { Calendar } from "./calendar.js";
+import { type Calendar, MONTHS, WEEKDAYS } from "./calendar.js";
 import type { PodItem, PodTable } from "./items.js";
 import { readPeriod } from "./period.js";
 import { fold, stems } from "./words.js";
@@ -71,11 +71,57 @@ export function dayIn(cell: string | undefined, calendar: Calendar): string | un
     : undefined;
 }
 
+/** "Tue", "tues" and "Tuesday" as "tuesday", and a month in the same way. */
+export function dayName(text: string): string | undefined {
+  const word = fold(text).trim();
+  return word.length >= 3 && !/^(?:mar(?:k|r)|may[^ ]|sept?$)/u.test(word)
+    ? [...WEEKDAYS, ...MONTHS].find((name) => name.startsWith(word))
+    : word === "sep" || word === "sept"
+      ? "september"
+      : undefined;
+}
+export const PART_OF_DAY = /^(?:mornings?|afternoons?|evenings?|nights?|am|pm)$/iu;
+/** A heading for the people who do something. */
+export const WHO =
+  /^(?:who|names?|person|people|volunteers?|helpers?|hosts?|hosting|cook|driver|cleaner|on duty|assigned(?: to)?|(?:\p{L}+ )?by)$/iu;
+/** "Total" and "Total costs" add up the others. "Total Eclipse" is a book. */
+const TOTAL =
+  /^(?:grand |sub-?\s?)?totals?(?:$|\W*(?:costs?|income|expenses|expenditure|spen[dt]|spending|sales|hours|outgoings|paid|owed|due|amount|balance|for|so far|of|per|left)\b)|\b(?:net|grand|sub-?|the|week|month|overall)\s?total$/iu;
+
+const SLASHED = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4}|\d{2})$/u;
+/**
+ * "21/12/2026" with its month as a word. Which number is the month shows only when a day in the
+ * same column is past the twelfth; until then the column stays as it is written.
+ */
+function spelledDays(rows: PodTable["rows"]): PodTable["rows"] {
+  const orders = new Map<number, "day" | "month" | "unclear">();
+  for (const cells of rows)
+    cells.forEach((cell, at) => {
+      const [, first, second] = SLASHED.exec(cell) ?? [];
+      const order =
+        Number(first) > 12 ? "day" : Number(second) > 12 ? "month" : (undefined as undefined);
+      const before = orders.get(at);
+      if (order) orders.set(at, before && before !== order ? "unclear" : order);
+    });
+  if (!orders.size) return rows;
+  return rows.map((cells) =>
+    cells.map((cell, at) => {
+      const order = orders.get(at);
+      const [, first, second, year = ""] = SLASHED.exec(cell) ?? [];
+      const [date, month] = order === "month" ? [second, first] : [first, second];
+      const name = MONTHS[Number(month) - 1];
+      return !order || order === "unclear" || !date || !name || Number(date) > 31
+        ? cell
+        : `${Number(date)} ${name[0]?.toUpperCase()}${name.slice(1)} ${year.padStart(4, "20")}`;
+    }),
+  );
+}
+
 const known = new WeakMap<PodTable, Sheet>();
 function sheetOf(table: PodTable): Sheet {
   const before = known.get(table);
   if (before) return before;
-  const lines = table.rows.slice(0, MAX_ROWS);
+  const lines = spelledDays(table.rows.slice(0, MAX_ROWS));
   const columns = table.columns.slice(0, MAX_COLUMNS).map((name, at): Column => {
     const filled = lines.map((cells) => cells[at] ?? "").filter(Boolean);
     const most = (test: (cell: string) => boolean) =>
@@ -97,9 +143,12 @@ function sheetOf(table: PodTable): Sheet {
   // "1, 2, 3" only counts the rows.
   const counted = lines.length > 1 && lines.every((cells, at) => cells[0] === String(at + 1));
   // "14 January, French": the first words after a day or a time say what is then.
+  const wordy = columns
+    .slice(1, 4)
+    .filter(({ holds, name }) => holds === "text" && !dayName(name) && !PART_OF_DAY.test(name));
   const what =
-    columns.slice(1, 4).find(({ holds }) => holds === "text") ??
-    (second?.holds === "time" ? second : undefined);
+    // Who does it is asked for, and is not what it is called.
+    wordy.find(({ name }) => !WHO.test(name)) ?? (second?.holds === "time" ? second : undefined);
   const label = !second
     ? [0]
     : counted
@@ -130,7 +179,7 @@ function sheetOf(table: PodTable): Sheet {
             .join(" . "),
         ),
       ),
-      total: /^(?:grand |sub-?)?totals?\b|\b(?:sub-?|grand )?total$/iu.test(text),
+      total: TOTAL.test(text),
     };
   });
   const sheet: Sheet = {

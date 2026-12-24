@@ -341,11 +341,27 @@ describe("changes the demo can't make", () => {
 
 describe("things to change, and things to send", () => {
   it.each([
+    "Phone number for Dana",
+    "Book club: when is it?",
+    "Pay day: when is it?",
+    "Order number for the cake",
+  ])("looks “%s” up", async (question) => {
+    expect((await say(question)).text).not.toContain("I can't do that");
+  });
+  it.each([
+    "Send Dana my photos from the party",
+    "Email Dana the notes from today",
+    "Send the launch slides to Dana",
+  ])("says that it can't attach what “%s” asks for", async (wish) => {
+    expect((await say(wish)).text).toContain("I can't attach files in this demo");
+  });
+  it.each([
     "Mark the poster task as done",
     "Add sun cream to the packing list",
     "Move the launch to Friday",
     "Please cancel my dentist appointment",
     "Tick off milk",
+    "Can you mark the poster as done?",
   ])("says that “%s” is for the app itself", async (wish) => {
     const reply = await say(wish);
     expect(reply.text).toContain("I can't change what is already in your apps in this demo");
@@ -359,6 +375,7 @@ describe("things to change, and things to send", () => {
     "Move-in date?",
     "Complete list of my tasks?",
     "Mark said it's done",
+    "Change the locks, when is that due?",
     "Send Happy birthday",
     "Tell The Crew we start at nine",
     "Send Christmas wishes",
