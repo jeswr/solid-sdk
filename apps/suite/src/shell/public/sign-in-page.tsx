@@ -56,7 +56,7 @@ type Failure =
 function SignIn() {
   const t = useT();
   const env = useSuiteEnvironment();
-  const { signIn, signInWith, backendKinds, accounts, active, status } = useAccounts();
+  const { signIn, signInWith, backendKinds, accounts, active, status, signingOut } = useAccounts();
   const extension = useSolidExtension();
   const router = useRouter();
   const params = useSearchParams();
@@ -160,7 +160,7 @@ function SignIn() {
         </p>
       )}
       <fieldset
-        disabled={status === "loading"}
+        disabled={status === "loading" || signingOut}
         style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}
       >
         <legend className="suite-sr-only">{t("signin.methods")}</legend>
@@ -220,6 +220,10 @@ function SignIn() {
           }
         />
       </fieldset>
+      {/* Below the buttons, so that they don't move when it goes. */}
+      <p role="status" className="shell-public-note" hidden={!signingOut}>
+        {signingOut && t("signin.signingOut")}
+      </p>
     </>
   );
 }

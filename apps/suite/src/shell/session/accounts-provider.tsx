@@ -391,6 +391,8 @@ export interface AccountsContextValue {
    * stay usable, but nothing is sent with that sign-in until a check succeeds.
    */
   unverified?: { checking: boolean; retry(): Promise<void> };
+  /** A sign-out is still finishing in this tab. Until it has, nobody can sign in here. */
+  signingOut?: boolean;
   /** The native unlock preference (sst-e090); absent when no backend keeps one. */
   nativeUnlock?: NativeUnlockControl;
   /** Set while a sign-in waits for the person to pick one of their WebID's storages. */
@@ -422,6 +424,29 @@ function nativeUnlockOf(backends: readonly SessionBackend[]): NativeUnlockContro
   );
 }
 
+/** A set that says when it changes. */
+class WatchedSet extends Set<string> {
+  readonly #changed: () => void;
+  constructor(changed: () => void) {
+    super();
+    this.#changed = changed;
+  }
+  override add(id: string): this {
+    super.add(id);
+    this.#changed();
+    return this;
+  }
+  override delete(id: string): boolean {
+    const had = super.delete(id);
+    this.#changed();
+    return had;
+  }
+  override clear(): void {
+    super.clear();
+    this.#changed();
+  }
+}
+
 export function AccountsProvider({
   children,
   backends: supplied,
@@ -444,10 +469,15 @@ export function AccountsProvider({
   const unchecked = useRef(new Map<string, SessionBackend>());
   const recheck = useRef<() => Promise<void>>(async () => {});
   const [checking, setChecking] = useState(false);
-  const retiring = useRef(new Set<string>());
+  /** The sets below hold accounts; a sign-in would end with them, so its buttons wait. */
+  const [signingOut, setSigningOut] = useState(false);
+  const signOutChanged = useRef(() =>
+    setSigningOut(retiring.current.size + ending.current.size > 0),
+  );
+  const retiring = useRef(new WatchedSet(() => signOutChanged.current()));
   /** Accounts signing out here, from the moment that begins: their documents close first, with
    * the session still live. */
-  const ending = useRef(new Set<string>());
+  const ending = useRef(new WatchedSet(() => signOutChanged.current()));
   /** Sign-outs in progress, by account: asking again joins the one that runs. */
   const leavingNow = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
@@ -1475,6 +1505,7 @@ export function AccountsProvider({
         signIn,
         signInDemo,
         signInWith,
+        signingOut,
         backendKinds: backends.map((backend) => backend.kind),
         ...(active &&
           status === "ready" &&

@@ -90,7 +90,11 @@ describe("Open with Slides", () => {
     await refuse(talk, answers("", { status: 404 }), "We couldn't open this file");
     // A size the listing left out is still held to the limit while downloading.
     const chunk = new Uint8Array(MAX_PPTX_BYTES / 4 + 1);
-    const endless = new ReadableStream({ pull: (controller) => controller.enqueue(chunk) });
+    const endless = new ReadableStream({
+      pull: (controller) => controller.enqueue(chunk),
+      // Stopping the download can fail as well, and that changes nothing.
+      cancel: () => Promise.reject(new TypeError("network")),
+    });
     await refuse(talk, answers(endless), SLIDES_TOO_LARGE_REASON);
     expect(importPresentation).not.toHaveBeenCalled();
   });

@@ -8,6 +8,7 @@ import { act, h, mount } from "./drive-ui-dom";
 
 const fixture = vi.hoisted(() => ({
   status: "loading",
+  signingOut: false,
   active: null as { name: string } | null,
   params: new URLSearchParams(),
   router: { replace: vi.fn(), prefetch: vi.fn() },
@@ -40,6 +41,7 @@ import { SignInError } from "../src/shell/session/types";
 
 beforeEach(() => {
   fixture.status = "loading";
+  fixture.signingOut = false;
   fixture.active = null;
   fixture.params = new URLSearchParams();
   fixture.router.replace.mockClear();
@@ -79,6 +81,19 @@ it("keeps add-account sign-in open and never redirects an expired session", asyn
   fixture.status = "expired";
   await view.render(h(SignInPage));
   expect(fixture.router.replace).not.toHaveBeenCalled();
+});
+
+it("waits with its buttons while a sign-out finishes, and says so", async () => {
+  fixture.status = "signed-out";
+  fixture.signingOut = true;
+  const view = await mount(h(SignInPage));
+  const input = () => view.host.querySelector("input[type=url]") as HTMLInputElement;
+  expect(input().matches(":disabled")).toBe(true);
+  expect(view.host.textContent).toContain("Finishing signing out…");
+  fixture.signingOut = false;
+  await view.render(h(SignInPage));
+  expect(input().matches(":disabled")).toBe(false);
+  expect(view.host.textContent).not.toContain("Finishing signing out…");
 });
 
 it("keeps sign-in failures as codes and translates them at render", async () => {
