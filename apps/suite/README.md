@@ -65,6 +65,18 @@ one is made for the owner alone, and `privateTypeIndex.ttl` and `prefs.ttl` are 
 (the app sees 403) while others can read them. The demo pod skips both. Health, Money and other
 apps with only private data use `ownerOnlyContainers` (`src/lib/private-container.ts`).
 
+## Browser tests
+
+`e2e/<app>` drives each app in the demo pod, on a production build with fixtures. A pull request runs
+the specs of the apps it touches at 1280 and 375 px; the nightly run covers 375, 768 and 1280 px in
+light and dark. So check these before you call a spec done:
+
+- Below 1024 px the sidebar is a drawer: press "Toggle sidebar" first.
+- Phones are narrower than 768 px. Tablets get the desktop layout with the drawer.
+- Write files to `artifacts/`, never next to the specs.
+
+`e2e/shell-css` runs the shell against a Community Solid Server under `next dev`, nightly only.
+
 ## Journeys on a real server
 
 `e2e/live` walks a production build beside a real Community Solid Server, both over HTTPS on this
