@@ -16,6 +16,15 @@ const OTHER_CONFIGS = /^e2e\/(visual|live|shell-css|phone)\//;
 /** Neither the pages nor the specs read these. */
 const IRRELEVANT = /(^|\/)(test|__screenshots__|screenshots)\/|\.md$/;
 
+/** Root files that every page is built or every spec is run with, this selection included. */
+const EVERYTHING = [
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tsconfig.base.json",
+  "scripts/browser-specs.mjs",
+  "scripts/gate-plan.mjs",
+];
+
 const slashes = (path) => path.split("\\").join("/");
 
 /** Each workspace package, with the packages that depend on it directly or through others. */
@@ -47,6 +56,22 @@ function areaOf(path, areas) {
   return areas.includes(area) ? area : undefined;
 }
 
+/** What a file imports, statically, dynamically or as a worker's address. */
+const IMPORTS = /(?:\bfrom\s*|\bimport\s*\(?\s*|new URL\(\s*)["']([^"'\n]+)["']/g;
+const importsOf = (text) => [...text.matchAll(IMPORTS)].map(([, target]) => target);
+/** A module's path without its extension or `/index`, as other files may name it. */
+const moduleOf = (path) => path.replace(/\.[cm]?[jt]sx?$/, "").replace(/\/index$/, "");
+/** The repository path that `target`, imported by `from`, names, or undefined for a package. */
+function targetOf(target, from) {
+  if (target.startsWith("@/")) return moduleOf(posix.join(SUITE, "src", target.slice(2)));
+  if (target.startsWith(".")) return moduleOf(posix.join(posix.dirname(from), target));
+  return undefined;
+}
+const packageOf = (target) => /^@jeswr\/[^/]+/.exec(target)?.[0];
+
+/** The demo pod and the drafts sign-out clears take a little from every app; its specs cover it. */
+const GATHERS = /^apps\/suite\/src\/lib\/(demo-pod|session\/app-draft-cleanup)/;
+
 /**
  * `{ all, specs }` for the changed paths, relative to the repository root. `specs` are paths
  * relative to apps/suite, of the areas the change touches; `all` says it reaches every spec.
@@ -63,13 +88,24 @@ export function browserSpecs(files, root = process.cwd()) {
     .map(slashes)
     .filter((path) => !OTHER_CONFIGS.test(path))
     .sort();
+  const specImports = new Map(
+    specs.map((spec) => {
+      const from = `${SUITE}/${spec}`;
+      return [spec, importsOf(readFileSync(join(root, from), "utf8")).map((to) => [to, from])];
+    }),
+  );
   const selected = new Set();
   const touched = new Set();
   let all = false;
 
   const changedPackages = new Set();
   let packages;
+  const changedSources = new Set();
   for (const file of files) {
+    // A spec may read another project's files, even its tests' fixtures.
+    const module = moduleOf(file);
+    for (const [spec, imports] of specImports)
+      if (imports.some(([target, from]) => targetOf(target, from) === module)) selected.add(spec);
     const inPackage = /^packages\/[^/]+/.exec(file)?.[0];
     if (inPackage) {
       packages ??= dependants(root);
@@ -77,7 +113,7 @@ export function browserSpecs(files, root = process.cwd()) {
         for (const name of packages.get(inPackage) ?? []) changedPackages.add(name);
       continue;
     }
-    if (["pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json"].includes(file)) all = true;
+    if (EVERYTHING.includes(file)) all = true;
     if (!file.startsWith(`${SUITE}/`) || IRRELEVANT.test(file)) continue;
     const local = file.slice(SUITE.length + 1);
     if (local.startsWith("e2e/")) {
@@ -96,21 +132,40 @@ export function browserSpecs(files, root = process.cwd()) {
     }
     if (/^playwright\.(?!config\.ts$)/.test(local)) continue;
     const area = areaOf(file, areas);
-    if (area) touched.add(area);
-    else all = true;
+    if (area) {
+      touched.add(area);
+      changedSources.add(moduleOf(file));
+    } else all = true;
   }
 
-  if (changedPackages.size > 0) {
-    const imported = /from "(@jeswr\/[^/"]+)|import\("(@jeswr\/[^/"]+)|import "(@jeswr\/[^/"]+)/g;
+  if (changedPackages.size > 0 || changedSources.size > 0) {
+    // Apps borrow from each other, and the shell from them: follow each file that imports a
+    // changed one, one step. An importer that every app uses is code that every app uses.
     for (const path of globSync("src/**/*.{ts,tsx,css}", { cwd: suite }).map(slashes)) {
-      const text = readFileSync(join(suite, path), "utf8");
-      if (!text.includes("@jeswr/")) continue;
-      const names = [...text.matchAll(imported)].map((match) => match[1] ?? match[2] ?? match[3]);
-      if (!names.some((name) => changedPackages.has(name))) continue;
-      const area = areaOf(`${SUITE}/${path}`, areas);
+      const from = `${SUITE}/${path}`;
+      const reached = importsOf(readFileSync(join(root, from), "utf8")).some((target) =>
+        packageOf(target)
+          ? changedPackages.has(packageOf(target))
+          : changedSources.has(targetOf(target, from)) && !GATHERS.test(from),
+      );
+      if (!reached) continue;
+      const area = areaOf(from, areas);
       if (area) touched.add(area);
       else all = true;
     }
+    const paths = [...(packages ?? [])]
+      // The first of a package's users is the package.
+      .filter(([, [name]]) => changedPackages.has(name))
+      .map(([path]) => `${path}/`);
+    for (const [spec, imports] of specImports)
+      if (
+        imports.some(
+          ([target, from]) =>
+            changedPackages.has(packageOf(target)) ||
+            paths.some((path) => targetOf(target, from)?.startsWith(path)),
+        )
+      )
+        selected.add(spec);
   }
 
   for (const spec of specs) {

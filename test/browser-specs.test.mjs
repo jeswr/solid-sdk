@@ -38,6 +38,18 @@ beforeAll(() => {
   manifest("solid-scheduling");
   manifest("storage");
   manifest("unused");
+  manifest("registry");
+  // Calendar borrows from Docs, the shell from Trips, and the demo pod from everyone.
+  write(`${suite}/src/apps/docs/image.tsx`);
+  write(`${suite}/src/apps/calendar/note.tsx`, 'import { Image } from "@/apps/docs/image";');
+  write(`${suite}/src/apps/trips/share/index.ts`);
+  write(`${suite}/src/shell/share.ts`, 'export * from "../apps/trips/share";');
+  write(`${suite}/src/lib/demo-pod/seed.ts`, 'import "@/apps/trips/model";');
+  // Reads another package, and unit test fixtures.
+  write(
+    `${suite}/e2e/accounts.spec.ts`,
+    'import { a } from "../../../packages/registry/src/a";\nimport "../test/people";',
+  );
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -78,6 +90,22 @@ describe("browser specs for a change", () => {
     expect(select("packages/unused/src/index.ts")).toEqual({ all: false, specs: [] });
   });
 
+  it("follows a file to the other apps, and the shell, that import it", () => {
+    expect(select("apps/suite/src/apps/docs/image.tsx")).toEqual({
+      all: false,
+      specs: ["e2e/docs/edit.spec.ts", "e2e/story.spec.ts"],
+    });
+    expect(select("apps/suite/src/apps/trips/share/index.ts").all).toBe(true);
+    // The demo pod imports it too, but takes from every app.
+    expect(select("apps/suite/src/apps/trips/model.ts").all).toBe(false);
+  });
+
+  it("runs the specs that read a changed package or test fixture themselves", () => {
+    const accounts = { all: false, specs: ["e2e/accounts.spec.ts"] };
+    expect(select("packages/registry/src/b.ts")).toEqual(accounts);
+    expect(select("apps/suite/test/people.ts")).toEqual(accounts);
+  });
+
   it("runs everything for code that every app uses", () => {
     for (const file of [
       "apps/suite/src/shell/suite-shell.tsx",
@@ -87,6 +115,7 @@ describe("browser specs for a change", () => {
       "apps/suite/playwright.config.ts",
       "packages/storage/src/index.ts",
       "pnpm-lock.yaml",
+      "scripts/browser-specs.mjs",
     ])
       expect(select(file).all, file).toBe(true);
   });

@@ -31,7 +31,9 @@ export default defineConfig({
     ...live.use,
     baseURL: HOST.suite,
     ignoreHTTPSErrors: rehearsal,
-    ...(!rehearsal && { launchOptions: { ...live.use?.launchOptions, args: [] } }),
+    ...(!rehearsal && {
+      launchOptions: { ...live.use?.launchOptions, args: [], proxy: undefined },
+    }),
     // Real accounts: keep no picture or trace of them.
     screenshot: "off",
     trace: "off",

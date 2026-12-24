@@ -3,6 +3,7 @@
 # The workspace gate runs the Turbo checks in parallel shards, plus native export,
 # browser and live checks on dedicated runners. Run `pnpm run gate` locally before a push.
 name: gate
+run-name: ${{ inputs.only && format('gate, only {0}', inputs.only) || '' }}
 
 on:
   push:
@@ -23,7 +24,10 @@ permissions:
 
 # A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || github.sha }}
+  # A run by hand or by the clock never waits for, or replaces, another of the same commit.
+  group: >-
+    gate-${{ github.event.pull_request.number
+    || (github.event_name == 'push' && github.sha) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

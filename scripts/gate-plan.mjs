@@ -87,9 +87,10 @@ const TASKS_CSS_INPUTS = [
 const VISUAL_INPUTS = [
   "packages/suite-ui/src",
   "apps/suite/src/app/dev",
-  "apps/suite/src/shell/settings",
-  "apps/suite/src/shell/shell.css",
-  "apps/suite/src/shell/suite-shell.tsx",
+  "apps/suite/src/app/globals.css",
+  "apps/suite/src/app/layout.tsx",
+  "apps/suite/src/components",
+  "apps/suite/src/shell",
   "apps/suite/e2e/visual",
   "apps/suite/playwright.visual.config.ts",
 ];
@@ -107,18 +108,20 @@ export function deliveryJobs({ full, suite, relay, changed, browser }) {
     ]);
   const rows = [];
   if (common || relay) rows.push({ name: "relay-redis" }, { name: "relay-e2e" });
+  const config = "playwright.config.ts";
   if (!common) {
     const harness = changed(TASKS_CSS_INPUTS);
     // The Suite depends on agent-audit, so even a change to its CSS test helper
     // can set `suite`. Keep smoke coverage if the diff also touches other files.
     const harnessOnly = harness && !changed(TASKS_CSS_INPUTS.map((path) => `:(exclude)${path}`));
     if (!suite || harnessOnly) {
+      // Some specs read a package that no page uses, so Turbo does not call the Suite affected.
+      if (!suite && browser?.specs.length > 0) rows.push(...browserRows(config, browser));
       if (harness) rows.push({ name: "tasks-css" });
       return rows;
     }
   }
 
-  const config = "playwright.config.ts";
   const css = "playwright.css.config.ts";
   const live = "playwright.live.config.ts";
   const visual = { name: "suite-visual", config: "playwright.visual.config.ts" };
@@ -203,9 +206,9 @@ const BROWSER_SHARDS = 3;
 // desktop, split between runners. A push to main runs the smoke files: its pull request ran
 // the rest, and the nightly run covers every spec at every size and theme.
 function browserRows(config, browser = { all: false, specs: [] }) {
-  const many = browser.specs.length > ONE_RUNNER_SPECS;
+  const runners = Math.min(BROWSER_SHARDS, Math.ceil(browser.specs.length / ONE_RUNNER_SPECS));
   const rows =
-    browser.all || many
+    browser.all || runners > 1
       ? Array.from({ length: BROWSER_SHARDS }, (_, index) => ({
           name: `suite-browser-${index + 1}`,
           config,
@@ -220,13 +223,15 @@ function browserRows(config, browser = { all: false, specs: [] }) {
             specs: [...new Set([...SMOKE, ...browser.specs])].join(" "),
           },
         ];
-  if (browser.specs.length > 0 && !many)
-    rows.push({
-      name: "suite-phone",
-      config,
-      project: "375-light",
-      specs: browser.specs.join(" "),
-    });
+  if (!browser.all || runners === 1)
+    for (let index = 1; index <= runners; index++)
+      rows.push({
+        name: runners > 1 ? `suite-phone-${index}` : "suite-phone",
+        config,
+        project: "375-light",
+        specs: browser.specs.join(" "),
+        ...(runners > 1 ? { shard: `${index}/${runners}` } : {}),
+      });
   return rows;
 }
 
@@ -316,6 +321,9 @@ function main() {
       : {}),
   }).filter(({ name }) => only.test(name));
   const shards = plannedShards(SHARDS, counts).filter(({ name }) => only.test(name));
+  // A manual run that ran nothing must not come out green.
+  if (process.env.ONLY_JOBS && !native && delivery.length === 0 && shards.length === 0)
+    throw new Error(`No job's name matches ${process.env.ONLY_JOBS}`);
   const matrix = JSON.stringify({ include: shards });
   // The merged Suite coverage check runs when the Suite shards do.
   const lines = [

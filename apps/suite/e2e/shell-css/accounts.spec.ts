@@ -233,9 +233,7 @@ test("scenario 5: switch Alice/Bob with isolated data and keep Bob signed in whe
 });
 
 // The folder is on Alice's pod, so the suite asks Bob before it opens it with his account.
-test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({
-  page,
-}) => {
+test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", async ({ page }) => {
   test.setTimeout(240_000);
   const issuer = cssAccount("alice").issuer;
   const nonce = randomUUID();
@@ -288,7 +286,7 @@ test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", a
       .toBe(200);
 
     const deepLink = `/drive/f/${encodeRef(folderUrl)}`;
-    const opened = async (name: AccountName) => {
+    const opened = async (name: AccountName, { asks = false } = {}) => {
       await expect(page).toHaveURL(deepLink);
       await expect(accountButton(page, name)).toBeVisible();
       const row = page.locator("tr[data-url]").filter({
@@ -296,6 +294,7 @@ test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", a
       });
       const consent = page.getByRole("button", { name: "Open with your account", exact: true });
       await expect(row.or(consent)).toBeVisible({ timeout: 30_000 });
+      if (asks) await expect(consent).toBeVisible();
       if (await consent.isVisible()) {
         expect(name).toBe("bob");
         await accessible(page);
@@ -309,7 +308,7 @@ test("scenario 5: switching to Bob preserves Alice's shared-folder deep link", a
     await opened("alice");
     // Adding Bob returns to the deep link; it is a resource reference, so it is kept.
     await addAccount(page, "alice", "bob");
-    await opened("bob");
+    await opened("bob", { asks: true });
     await switchTo(page, "bob", "alice");
     await opened("alice");
     await switchTo(page, "alice", "bob");

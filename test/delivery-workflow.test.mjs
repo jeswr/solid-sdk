@@ -109,11 +109,23 @@ describe("delivery plan", () => {
     expect(wide.some(({ name }) => name === "suite-phone")).toBe(true);
     const specs = Array.from({ length: 46 }, (_, index) => `e2e/${index}.spec.ts`);
     const many = plan({ suite: true, browser: { all: false, specs } });
-    expect(shards(many)).toEqual(shards(wide));
-    expect(many.some(({ name }) => name === "suite-phone")).toBe(false);
+    const phones = shards(many).filter(({ project }) => project === "375-light");
+    expect(shards(many)).toEqual([...shards(wide), ...phones]);
+    expect(phones.map(({ name, shard }) => [name, shard])).toEqual([
+      ["suite-phone-1", "1/2"],
+      ["suite-phone-2", "2/2"],
+    ]);
+    // A phone run of every spec waits for the night.
+    const both = plan({ suite: true, browser: { all: true, specs } });
+    expect(shards(both)).toEqual(shards(wide));
     const step = gate.jobs.delivery.steps.find(({ run }) => run?.includes("playwright test"));
     expect(step.env.SHARD).toBe(`\${{ matrix.shard }}`);
     expect(step.run).toContain('args+=("--shard=$SHARD")');
+  });
+
+  it("runs a spec that reads a changed package when no page uses that package", () => {
+    const browser = { all: false, specs: ["e2e/agent/accounts.spec.ts"] };
+    expect(plan({ browser }).map(({ name }) => name)).toEqual(["suite-smoke", "suite-phone"]);
   });
 
   it("compares pictures on a pull request that changes what they show", () => {
