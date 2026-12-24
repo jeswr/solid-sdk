@@ -19,7 +19,7 @@ vi.mock("@jeswr/suite-ui", async (original) => {
 });
 function button(text: string) {
   const element = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) => item.textContent?.trim() === text,
+    (item) => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === text,
   );
   if (!element) throw new Error(`Missing button ${text}`);
   return element;
