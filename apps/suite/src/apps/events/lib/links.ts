@@ -45,6 +45,10 @@ export function readPlace(query: Pick<URLSearchParams, "get">): Place {
   };
 }
 
+/** A street address on a map. */
+export const mapHref = (place: string): string =>
+  `https://www.openstreetmap.org/search?${new URLSearchParams({ query: place })}`;
+
 /** The page a guest opens, signed in or not. */
 export function guestPage(url: string, origin: string): string {
   const page = new URL("/events/view", origin);

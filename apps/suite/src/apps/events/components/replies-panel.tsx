@@ -14,6 +14,7 @@ import { count, hostOf } from "../lib/format";
 import { responseText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
 import { allRead, type useReplies } from "../state/replies";
+import { PeopleList } from "./people-list";
 
 const READ_LIMIT = 200;
 
@@ -75,6 +76,19 @@ export function RepliesPanel({
               Not counted above, because the accounts aren't checked: {tallyText(unchecked)}.
             </p>
           )}
+          {tally.additionalGuests > 0 && (
+            <p className="ev-muted">
+              {tally.attending} going, including {count(tally.additionalGuests, "extra guest")}.
+            </p>
+          )}
+          {/* A guest is told only what every reply was counted for. */}
+          {!organiser && !!event.capacity && summary.remaining !== null && allRead(state) && (
+            <p className="ev-muted">
+              {summary.remaining
+                ? `${count(summary.remaining, "place")} left of ${event.capacity}.`
+                : "All places are taken. The host may still have room, so reply anyway."}
+            </p>
+          )}
           {organiser && summary.remaining !== null && (
             <p className="ev-muted">
               {summary.overCapacity > 0
@@ -92,14 +106,16 @@ export function RepliesPanel({
               verified.length + unverified.length > 0 && (
                 <div key={response}>
                   <h3>{label}</h3>
-                  <ul className="ev-people">
-                    {verified.map((reply) => (
-                      <Person key={reply.url} reply={reply} late={summary.late} checked />
+                  <PeopleList>
+                    {[...verified, ...unverified].map((reply, index) => (
+                      <Person
+                        key={reply.url}
+                        reply={reply}
+                        late={summary.late}
+                        checked={index < verified.length}
+                      />
                     ))}
-                    {unverified.map((reply) => (
-                      <Person key={reply.url} reply={reply} late={summary.late} />
-                    ))}
-                  </ul>
+                  </PeopleList>
                 </div>
               ),
           )}
@@ -109,7 +125,7 @@ export function RepliesPanel({
                 <h3>No answer yet</h3>
                 {waitingAction}
               </div>
-              <ul className="ev-people">
+              <PeopleList>
                 {waiting.map((invitee) => (
                   <li key={invitee.webId}>
                     <Avatar name={invitee.displayName ?? shortWebId(invitee.webId)} />
@@ -118,7 +134,7 @@ export function RepliesPanel({
                     </span>
                   </li>
                 ))}
-              </ul>
+              </PeopleList>
             </div>
           )}
           {replies > 0 && !checked && (

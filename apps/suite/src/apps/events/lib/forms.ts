@@ -14,6 +14,8 @@ export function invitationForm(
   existing?: Invitation,
   now = new Date(),
 ): EventData {
+  // Who can open it is settled once it is published. Until then the form says.
+  const settled = existing?.publication === "published" ? existing : undefined;
   const text = (key: string) => String(form.get(key) ?? "").trim();
   const fields = {
     name: text("name"),
@@ -28,12 +30,8 @@ export function invitationForm(
     eventStatus: existing?.eventStatus ?? EVENT_STATUS.scheduled,
     capacity: text("capacity") ? Number(text("capacity")) : undefined,
     rsvpDeadline: text("rsvpDeadline") ? new Date(text("rsvpDeadline")) : undefined,
-    visibility: existing?.visibility ?? (text("visibility") === "link" ? "link" : "invitees"),
-    // A draft for anyone with the link can still change this; otherwise it isn't in the form.
-    guestListVisible:
-      existing && !(existing.publication === "draft" && existing.visibility === "link")
-        ? existing.guestListVisible
-        : form.get("guestListVisible") === "on",
+    visibility: settled?.visibility ?? (text("visibility") === "link" ? "link" : "invitees"),
+    guestListVisible: settled?.guestListVisible ?? form.get("guestListVisible") === "on",
     publication: existing
       ? existing.publication === "draft" && text("publication") === "published"
         ? "published"
@@ -50,15 +48,16 @@ export function invitationForm(
   validateEvent(data);
   return data;
 }
-/** The most people one event takes in one go. */
+/** The most people one event takes in one go. Those who are on its list already don't count. */
 export const MAX_INVITED = 50;
 /** People chosen in the guest picker, or pasted into it as WebIDs, as guest records. */
 export function inviteesFrom(
   people: readonly { webId: string; displayName?: string | undefined }[],
   now = new Date(),
+  listed: ReadonlySet<string | undefined> = new Set(),
 ): InviteeData[] {
   const chosen = [...new Map(people.map((person) => [person.webId, person])).values()];
-  if (chosen.length > MAX_INVITED)
+  if (chosen.filter(({ webId }) => !listed.has(webId)).length > MAX_INVITED)
     throw new TypeError(`Invite up to ${MAX_INVITED} people at a time`);
   return chosen.map(({ webId, displayName }) => {
     const invitee = {
@@ -119,6 +118,38 @@ export function readDate(
   const first = dateFields(original);
   if (original && first.day === day && first.time === time) return original;
   return new Date(`${day}T${time}`);
+}
+/** Which of a form's dates is wrong, so that the message can be shown and read beside it. */
+export type DateField = "start" | "end" | "deadline";
+export class DateFieldError extends TypeError {
+  constructor(
+    readonly field: DateField,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const WHAT = { start: "the start", end: "the end", deadline: "the reply date" } as const;
+/** All of a form's dates, or a `DateFieldError` for the first that is wrong. */
+export function readDates(
+  fields: Record<DateField, DateFields>,
+  original: Partial<Record<DateField, Date | undefined>>,
+): { start: Date; end: Date | undefined; deadline: Date | undefined } {
+  const read = (field: DateField) => {
+    try {
+      return readDate(fields[field], WHAT[field], original[field]);
+    } catch (error) {
+      throw new DateFieldError(field, (error as Error).message);
+    }
+  };
+  const start = read("start");
+  if (!start) throw new DateFieldError("start", "Choose when the event starts.");
+  const end = read("end");
+  if (end && end <= start) throw new DateFieldError("end", "The end must be after the start.");
+  const deadline = read("deadline");
+  if (deadline && deadline > start)
+    throw new DateFieldError("deadline", "Replies must be due before the event starts.");
+  return { start, end, deadline };
 }
 /** Change the start. The end moves with it, by `last`, the start before it was cleared to type
  * another, so that the event keeps its length. */

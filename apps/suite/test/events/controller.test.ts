@@ -55,6 +55,7 @@ function fixture() {
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
     unshare: vi.fn(),
+    openToLink: vi.fn(),
     showGuestList: vi.fn(),
     hideGuestList: vi.fn(),
     guestList: vi.fn(),
@@ -659,4 +660,15 @@ it("remembers the guests that a deletion took before it stopped, until they are 
   expect(await controller.guestsToKeep(event)).toEqual([tavi, ann]);
   await controller.restore(event, [tavi, ann]);
   expect(await controller.guestsToKeep(event)).toEqual([]);
+});
+it("opens an event to its link through the repository, and says when that failed", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const opened = { ...event, etag: '"two"' };
+  repository.openToLink.mockResolvedValueOnce(opened).mockRejectedValueOnce(new Error("offline"));
+  repository.list.mockResolvedValue([opened]);
+  await expect(controller.openToLink(event)).resolves.toBe(true);
+  expect(repository.openToLink).toHaveBeenCalledWith(event);
+  await expect(controller.openToLink(opened)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledOnce();
 });

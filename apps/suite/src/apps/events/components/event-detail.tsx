@@ -6,6 +6,7 @@
 import {
   EVENT_STATUS,
   type EventData,
+  entities,
   type Invitation,
   type InviteeData,
   PublicationError,
@@ -37,9 +38,11 @@ import {
 } from "@jeswr/suite-ui";
 import {
   Ban,
+  ClipboardList,
   Copy,
   CopyPlus,
   ExternalLink,
+  Link2,
   Mail,
   MailPlus,
   MoreHorizontal,
@@ -51,11 +54,14 @@ import {
   Undo2,
   UserPlus,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { calendarEntry } from "../lib/calendar";
-import { count, moment } from "../lib/format";
-import { guestPage, invitationEmail } from "../lib/links";
+import { count, moment, nameList } from "../lib/format";
+import { guestListText } from "../lib/guest-list-text";
+import { planChange, planOf } from "../lib/invitations";
+import { changeEmail, guestPage, invitationEmail, noteEmail } from "../lib/links";
+import { replyOverview } from "../lib/overview";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
 import { useHostedList } from "../state/guest-list";
@@ -71,9 +77,10 @@ import {
   afterCancelling,
   copyInviteLink,
   emailGuests,
-  offerToTell,
   sendInvitations,
+  tellOfChange,
 } from "./send-invitations";
+import { TellGuests } from "./tell-guests";
 
 /** A phone or tablet that can hand the link to another app. */
 function useShareSheet(): boolean {
@@ -93,7 +100,9 @@ function shareInviteLink(event: Invitation) {
       if ((error as { name?: string }).name !== "AbortError") copyInviteLink(event);
     });
 }
-type Confirm = "publish" | "unshare" | "cancel" | "delete";
+type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete";
+/** Names that fit under a heading. All of them are in the dialog that changes them. */
+const NAMES_SHOWN = 12;
 
 export function OrganiserDetail({
   event,
@@ -179,6 +188,30 @@ export function OrganiserDetail({
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
   const waiting = reachable.filter(({ webId }) => !answered.has(webId));
 
+  /** Somebody may have replied through the link who can't be told from here. */
+  const unlisted =
+    !allRead(replies.state) ||
+    replies.state.replies.some(
+      ({ agent }) => agent !== session.webId && !guests.some(({ webId }) => webId === agent),
+    );
+  const others =
+    invitees && event.visibility === "link" && unlisted
+      ? "Anyone else who replied through the link hasn't been told."
+      : undefined;
+  const everyone = [...reachable.map(({ webId }) => webId), ...answered];
+  // The event before the changes that nobody has been told of, and who was invited since: they
+  // never knew anything else.
+  const [untold, setUntold] = useState<{ before: Invitation; joined: readonly InviteeData[] }>();
+  const joined = new Set(untold?.joined.map(({ webId }) => webId));
+  const toTell = reachable.filter(({ webId }) => webId !== session.webId && !joined.has(webId));
+  const ended = (event.endDate ?? event.startDate) < new Date();
+  const asking =
+    untold &&
+    live &&
+    !ended &&
+    planChange(planOf(untold.before), event) !== undefined &&
+    (toTell.length > 0 || (event.visibility === "link" && unlisted));
+
   /** The form waits for this. What it rejects with is explained there. Resolves to what was
    * saved, or to nothing when that has already been explained here. */
   async function save(data: EventData, changes: GuestChanges, opened: Invitation) {
@@ -194,12 +227,11 @@ export function OrganiserDetail({
       return undefined;
     }
     if (changes.added.length || changes.removed.length) reread();
-    offerToTell(
-      session,
-      opened,
-      saved,
-      guests.filter(({ webId }) => !webId || !changes.removed.includes(webId)),
-    );
+    if (opened.publication === "published" && saved.publication === "published")
+      setUntold((last) => ({
+        before: last?.before ?? opened,
+        joined: [...(last?.joined ?? []), ...changes.added],
+      }));
     if (!changes.send || saved.publication !== "published") return saved;
     // Publishing tells everyone on the list; an edit tells only the people it added.
     void (
@@ -221,12 +253,6 @@ export function OrganiserDetail({
   /** Guests hear of it only when the person ticked that, and only once it is saved. */
   async function cancel(tell: boolean) {
     const told = guests.filter(({ webId }) => webId !== session.webId);
-    const answers = replies.state;
-    const unlisted =
-      !allRead(answers) ||
-      answers.replies.some(
-        ({ agent }) => agent !== session.webId && !guests.some(({ webId }) => webId === agent),
-      );
     controller.save(
       { ...event, eventStatus: EVENT_STATUS.cancelled, modified: new Date() },
       [],
@@ -238,11 +264,7 @@ export function OrganiserDetail({
     await afterCancelling(session, saved, {
       guests: told,
       tell,
-      rest: !invitees
-        ? "Your guest list couldn't be loaded, so nobody has been told."
-        : event.visibility === "link" && unlisted
-          ? "Anyone else who replied through the link hasn't been told."
-          : undefined,
+      rest: !invitees ? "Your guest list couldn't be loaded, so nobody has been told." : others,
     });
   }
   /** A draft nobody has replied to can be put back exactly, so it goes at once. Replies can't be:
@@ -292,11 +314,32 @@ export function OrganiserDetail({
     toast.success(`Deleted '${event.name}'`, undo);
     onDeleted();
   }
+  function copyGuestList() {
+    const summary = summariseRsvps(replies.state.replies, {
+      ...event,
+      url: entities.Event.subject(event.url),
+    });
+    const complete = allRead(replies.state) && !!invitees && !summary.invalid;
+    navigator.clipboard
+      .writeText(guestListText(event, replyOverview(summary, guests, complete), complete))
+      .then(
+        () => toast.success("Guest list copied"),
+        () => toast.error("Couldn't copy the guest list. Allow this site to use the clipboard."),
+      );
+  }
+  const page = () => guestPage(event.url, window.location.origin);
   const act: Record<Confirm, (tell: boolean) => void> = {
     publish: () => void publish(event.visibility === "invitees"),
     unshare: () =>
       void controller.unshare(event).then((done) => {
         if (done) toast.success("The event is a private draft again");
+      }),
+    open: () =>
+      void controller.openToLink(event).then((done) => {
+        if (done)
+          toast.success("Anyone with the link can open it now", {
+            action: { label: "Copy link", onClick: () => copyInviteLink(event) },
+          });
       }),
     cancel: (tell) => void cancel(tell),
     delete: () =>
@@ -392,18 +435,12 @@ export function OrganiserDetail({
                         See what guests see
                       </a>
                     </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        void emailGuests(
-                          session,
-                          event,
-                          guests.filter(({ webId }) => webId !== session.webId),
-                        )
-                      }
-                    >
-                      <MailPlus aria-hidden="true" />
-                      Write to guests
-                    </DropdownMenuItem>
+                    {event.visibility === "invitees" && (
+                      <DropdownMenuItem onSelect={() => setConfirm("open")}>
+                        <Link2 aria-hidden="true" />
+                        Let anyone with the link open it
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator />
                   </>
                 )}
@@ -419,6 +456,25 @@ export function OrganiserDetail({
                   >
                     <Send aria-hidden="true" />
                     Send to guests' inboxes
+                  </DropdownMenuItem>
+                )}
+                {live && everyone.some((webId) => webId && webId !== session.webId) && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void emailGuests(session, everyone, (to) => noteEmail(event, page(), to))
+                    }
+                  >
+                    <MailPlus aria-hidden="true" />
+                    Write to guests
+                  </DropdownMenuItem>
+                )}
+                {!draft && (
+                  <DropdownMenuItem
+                    disabled={replies.state.status !== "ready"}
+                    onSelect={copyGuestList}
+                  >
+                    <ClipboardList aria-hidden="true" />
+                    Copy guest list
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
@@ -466,6 +522,34 @@ export function OrganiserDetail({
           </>
         }
       />
+      <p role="status" className="sr-only">
+        {asking ? "Your guests haven't been told about the change. You can tell them here." : ""}
+      </p>
+      {asking && (
+        <TellGuests
+          event={event}
+          before={untold.before}
+          guests={toTell}
+          onTell={async () => {
+            await tellOfChange(session, {
+              event,
+              before: untold.before,
+              guests: toTell,
+              rest: others,
+            });
+            setUntold(undefined);
+          }}
+          onEmail={() =>
+            void emailGuests(session, everyone, (to) =>
+              changeEmail(untold.before, event, page(), to),
+            )
+          }
+          onDismiss={() => {
+            setUntold(undefined);
+            document.querySelector<HTMLElement>(".ev-title")?.focus();
+          }}
+        />
+      )}
       <div className="ev-detail-grid">
         <div className="ev-column">
           {draft ? (
@@ -569,6 +653,17 @@ export function OrganiserDetail({
                     : event.visibility === "link"
                       ? "Anyone with the link"
                       : "Only the people you invited"}
+                  {live && event.visibility === "invitees" && (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      disabled={busy}
+                      aria-label="Change who can open it"
+                      onClick={() => setConfirm("open")}
+                    >
+                      Change
+                    </Button>
+                  )}
                 </dd>
               </div>
               {(event.visibility === "invitees" || draft) && (
@@ -616,7 +711,7 @@ export function OrganiserDetail({
               </div>
               <p className={guests.length ? undefined : "ev-muted"}>
                 {guests.length
-                  ? guests.map(guestName).join(", ")
+                  ? nameList(guests.map(guestName), NAMES_SHOWN)
                   : invitees
                     ? "Nobody is invited yet."
                     : listFailed
@@ -713,6 +808,12 @@ function ConfirmDialog({
       keep: "Keep sharing",
       go: "Stop sharing",
     },
+    open: {
+      title: `Let anyone with the link open ${event.name}?`,
+      body: `Whoever has the link will be able to open it and reply, without an account.${event.guestListVisible ? " Guests will no longer see each other's replies." : ""}`,
+      keep: "Keep it to guests",
+      go: "Let anyone open it",
+    },
     cancel: {
       title: `Cancel ${event.name}?`,
       body: `Guests who open it will see that it's cancelled, and nobody can reply any more. This can't be undone.${reachable ? "" : " Guests aren't told automatically."}`,
@@ -726,6 +827,7 @@ function ConfirmDialog({
       go: "Delete",
     },
   };
+  const confirmed = useRef(false);
   // Keeps its words while it closes.
   const [last, setLast] = useState<Confirm>("publish");
   useEffect(() => {
@@ -733,12 +835,22 @@ function ConfirmDialog({
     setLast(action);
     // Never ticked for the person: a message goes to somebody only when they asked for it.
     setTell(false);
+    confirmed.current = false;
   }, [action]);
   const [tell, setTell] = useState(false);
   const { title, body, keep, go } = text[action ?? last];
   return (
     <AlertDialog open={!!action} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(focus) => {
+          if (!confirmed.current) return;
+          // The menu item that opened this may be gone, so the page's title takes the keyboard.
+          const title = document.querySelector<HTMLElement>(".ev-title");
+          if (!title) return;
+          focus.preventDefault();
+          title.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{body}</AlertDialogDescription>
@@ -756,8 +868,15 @@ function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>{keep}</AlertDialogCancel>
           <AlertDialogAction
-            variant={action === "publish" ? "default" : "destructive"}
-            onClick={() => action && onConfirm(action, tell)}
+            variant={
+              (action ?? last) === "publish" || (action ?? last) === "open"
+                ? "default"
+                : "destructive"
+            }
+            onClick={() => {
+              confirmed.current = true;
+              if (action) onConfirm(action, tell);
+            }}
           >
             {go}
           </AlertDialogAction>

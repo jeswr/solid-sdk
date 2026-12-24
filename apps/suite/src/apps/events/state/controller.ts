@@ -5,6 +5,7 @@
 import {
   AddressTakenError,
   type createEventsRepository,
+  EarlierRepliesError,
   type EventData,
   GuestListError,
   type Invitation,
@@ -42,6 +43,7 @@ const isChange = (error: unknown) => {
 };
 const EXPLAINED = [
   AddressTakenError,
+  EarlierRepliesError,
   PublicationError,
   RepliesClosedError,
   UnshareError,
@@ -324,13 +326,17 @@ export class EventsController {
   unshare(existing: Invitation): Promise<boolean> {
     return this.sharing(existing, "unshare");
   }
+  /** Let anyone with the link open a published event for named guests, whose access is replaced. */
+  openToLink(existing: Invitation): Promise<boolean> {
+    return this.sharing(existing, "openToLink");
+  }
   /** Let people with the link see who is coming, or stop that and delete the list. */
   showGuests(existing: Invitation, shown: boolean): Promise<boolean> {
     return this.sharing(existing, shown ? "showGuestList" : "hideGuestList");
   }
   private async sharing(
     existing: Invitation,
-    action: "reshare" | "unshare" | "showGuestList" | "hideGuestList",
+    action: "reshare" | "unshare" | "openToLink" | "showGuestList" | "hideGuestList",
   ): Promise<boolean> {
     const done = await this.queued(existing, async (current) => {
       this.succeed(current.etag, await this.repository[action](current));

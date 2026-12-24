@@ -2,24 +2,19 @@
 import { createNotify, roomInvitation } from "@jeswr/pod-access/notify";
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
 import type { PodSession } from "@/lib/session/pod-session";
+import { type News, NOTICES } from "../lib/invitations";
 
 export interface Told {
   reached: InviteeData[];
   missed: InviteeData[];
 }
-/** What guests are told. It names neither the event nor its date: an inbox can be readable by
- * others, and the event page says them. */
-const NEWS = {
-  cancelled: "An event you were invited to is cancelled",
-  changed: "The time or place of an event you were invited to has changed",
-} as const;
 /** Tell guests something through their own inboxes, and say who that did not reach. Only ever
  * called because the person asked for it. */
 export async function tellGuests(
   session: Pick<PodSession, "fetch" | "webId" | "storageUrl">,
   event: Pick<Invitation, "url">,
   guests: readonly InviteeData[],
-  news: keyof typeof NEWS,
+  news: News,
 ): Promise<Told> {
   const notify = createNotify({
     fetch: session.fetch,
@@ -31,7 +26,7 @@ export async function tellGuests(
       if (!webId) return false;
       return notify(webId, {
         ...roomInvitation(event.url),
-        summary: NEWS[news],
+        summary: NOTICES[news],
         actor: session.webId,
       }).then(
         ({ delivered }) => delivered,

@@ -121,6 +121,6 @@ it("sends the invitation of a link event by email, and explains one for guests o
   await view.render(dialog({ ...event, publication: "draft" }));
   expect(instead().textContent).toContain("publish the event, then send them its link");
   await view.render(dialog({ ...event, visibility: "invitees" }));
-  expect(instead().textContent).toContain("To invite Paper Only, duplicate the event");
+  expect(instead().textContent).toContain("To invite Paper Only, choose");
   expect(instead().querySelector("a")).toBeNull();
 });

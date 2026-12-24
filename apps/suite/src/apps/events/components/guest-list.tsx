@@ -18,6 +18,7 @@ import { useId, useState } from "react";
 import { count } from "../lib/format";
 import { responseText } from "../lib/invitations";
 import type { HostedList, SeenList } from "../state/guest-list";
+import { PeopleList } from "./people-list";
 import { Avatar, Tally } from "./replies-panel";
 
 /** The host's switch for the list that everyone with the link can see. */
@@ -144,7 +145,7 @@ export function SeenGuests({ list }: { list: SeenList & { reload(): void } }) {
               guests.length > 0 && (
                 <div key={response}>
                   <h3>{responseText(response)}</h3>
-                  <ul className="ev-people">
+                  <PeopleList>
                     {named.map((name, index) => (
                       // Two guests can have the same name.
                       // biome-ignore lint/suspicious/noArrayIndexKey: the list is replaced whole
@@ -155,16 +156,12 @@ export function SeenGuests({ list }: { list: SeenList & { reload(): void } }) {
                         </span>
                       </li>
                     ))}
-                    {rest > 0 && (
-                      <li>
-                        <Avatar name="?" />
-                        <span>
-                          {named.length ? count(rest, "other") : count(rest, "guest")} without a
-                          name
-                        </span>
-                      </li>
-                    )}
-                  </ul>
+                  </PeopleList>
+                  {rest > 0 && (
+                    <p className="ev-muted">
+                      {named.length ? count(rest, "other") : count(rest, "guest")} without a name
+                    </p>
+                  )}
                 </div>
               )
             );

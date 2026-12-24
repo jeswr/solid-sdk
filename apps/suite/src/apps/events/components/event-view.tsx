@@ -11,6 +11,7 @@ import { CalendarDays, Globe2, MapPin, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { period } from "../lib/format";
+import { mapHref } from "../lib/links";
 
 /** What an event's state is called, or undefined for one that is simply on. */
 export function statusOf(event: Invitation, now = new Date()): string | undefined {
@@ -66,50 +67,60 @@ export function EventHeader({
           loading="lazy"
         />
       )}
-      {status && (
-        <Badge variant={status === "Cancelled" ? "destructive" : "secondary"}>{status}</Badge>
-      )}
-      <AppHeading ref={title} tabIndex={-1} className="ev-title">
-        {event.name}
-      </AppHeading>
-      <ul className="ev-facts">
-        <li>
-          <CalendarDays size={18} aria-hidden="true" />
-          <time dateTime={event.startDate.toISOString()}>{period(event)}</time>
-        </li>
-        {(event.location || event.address) && (
-          <li>
-            <MapPin size={18} aria-hidden="true" />
-            <span>{[event.location, event.address].filter(Boolean).join(", ")}</span>
-          </li>
+      <div className="ev-head-text">
+        {status && (
+          <Badge variant={status === "Cancelled" ? "destructive" : "secondary"}>{status}</Badge>
         )}
-        {event.onlineUrl && (
+        <AppHeading ref={title} tabIndex={-1} className="ev-title">
+          {event.name}
+        </AppHeading>
+        <ul className="ev-facts">
           <li>
-            <Globe2 size={18} aria-hidden="true" />
-            <a href={event.onlineUrl} target="_blank" rel="noreferrer">
-              Join online at {new URL(event.onlineUrl).host}
-            </a>
+            <CalendarDays size={18} aria-hidden="true" />
+            <time dateTime={event.startDate.toISOString()}>{period(event)}</time>
           </li>
-        )}
-        {host && (
-          <li>
-            <UserRound size={18} aria-hidden="true" />
-            <span>{host}</span>
-          </li>
-        )}
-      </ul>
-      {(actions || (image && !shown)) && (
-        <div className="ev-actions">
-          {actions}
-          {image && !shown && (
-            // An invitation from someone else names an image anywhere on the web: loading it would
-            // tell that host who opened the invitation, so it waits for a click (C-9).
-            <Button variant="ghost" onClick={() => setShowImage(true)}>
-              Load cover image from {new URL(image).host}
-            </Button>
+          {(event.location || event.address) && (
+            <li>
+              <MapPin size={18} aria-hidden="true" />
+              <span>
+                {event.location && <span className="ev-place">{event.location}</span>}
+                {event.address && (
+                  <a href={mapHref(event.address)} target="_blank" rel="noreferrer">
+                    {event.address}
+                    <span className="sr-only"> (opens a map)</span>
+                  </a>
+                )}
+              </span>
+            </li>
           )}
-        </div>
-      )}
+          {event.onlineUrl && (
+            <li>
+              <Globe2 size={18} aria-hidden="true" />
+              <a href={event.onlineUrl} target="_blank" rel="noreferrer">
+                Join online at {new URL(event.onlineUrl).host}
+              </a>
+            </li>
+          )}
+          {host && (
+            <li>
+              <UserRound size={18} aria-hidden="true" />
+              <span>{host}</span>
+            </li>
+          )}
+        </ul>
+        {(actions || (image && !shown)) && (
+          <div className="ev-actions">
+            {actions}
+            {image && !shown && (
+              // An invitation from someone else names an image anywhere on the web: loading it would
+              // tell that host who opened the invitation, so it waits for a click (C-9).
+              <Button variant="ghost" onClick={() => setShowImage(true)}>
+                Load cover image from {new URL(image).host}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </header>
   );
 }

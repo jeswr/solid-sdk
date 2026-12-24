@@ -134,6 +134,7 @@ function EventsWorkspace() {
         cancelled: lists.cancelled.length,
       };
   const waiting = invited.rows.filter((row) => !row.response && !row.over).length;
+  const changed = invited.rows.filter((row) => row.response && row.news && !row.over).length;
   const open = place.invitation ?? place.event;
   // Opening moves focus to the event's title, and Back returns it to the card it came from.
   const last = useRef(open);
@@ -234,6 +235,13 @@ function EventsWorkspace() {
               <p className="ev-notice">
                 <Link href={eventsHref({ view: "invited" })}>
                   {count(waiting, "invitation is", "invitations are")} waiting for your reply
+                </Link>
+              </p>
+            )}
+            {place.view === "upcoming" && changed > 0 && (
+              <p className="ev-notice">
+                <Link href={eventsHref({ view: "invited" })}>
+                  {count(changed, "event", "events")} you replied to may have changed
                 </Link>
               </p>
             )}

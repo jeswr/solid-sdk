@@ -21,19 +21,23 @@ import {
   Textarea,
   toast,
 } from "@jeswr/suite-ui";
-import { useEffect, useRef, useState } from "react";
+import { Link2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useDiscardQuestion } from "@/components/discard-question";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { nameList } from "../lib/format";
 import {
+  type DateField,
+  DateFieldError,
   type DateFields,
   dateFields,
   defaultTimes,
   invitationForm,
   inviteesFrom,
   moveStart,
-  readDate,
+  readDates,
 } from "../lib/forms";
 import { guestPage, invitationEmail } from "../lib/links";
 import { explain, type GuestListChanges } from "../state/controller";
@@ -53,12 +57,19 @@ const asPeople = (invitees: readonly InviteeData[]): SharingPerson[] =>
     guest.webId ? [{ webId: guest.webId, displayName: guestName(guest) }] : [],
   );
 
-/** One date and time on a line, as the browser's own pickers. */
+interface Problem {
+  message: string;
+  /** What it is about, where that is one part of the form. */
+  field?: DateField | "guests" | undefined;
+}
+
+/** One date and time on a line, as the browser's own pickers. A mistake is said under them. */
 function WhenRow({
   label,
   name,
   value,
   required = false,
+  problem,
   onChange,
 }: {
   label: string;
@@ -66,12 +77,22 @@ function WhenRow({
   name: string;
   value: DateFields;
   required?: boolean;
+  /** What is wrong with it. A new one takes the keyboard to the date. */
+  problem?: Problem | undefined;
   onChange(value: DateFields): void;
 }) {
+  const id = useId();
+  const day = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (problem) day.current?.focus();
+  }, [problem]);
+  const wrong = problem && { "aria-invalid": true, "aria-describedby": id };
   return (
-    <div className="ev-when">
+    <div className="ev-row ev-when">
       <span aria-hidden="true">{label}</span>
       <Input
+        {...wrong}
+        ref={day}
         type="date"
         aria-label={`${name} date`}
         required={required}
@@ -81,15 +102,24 @@ function WhenRow({
         onChange={(event) => onChange({ ...value, day: event.target.value })}
       />
       <Input
+        {...wrong}
         type="time"
         aria-label={`${name} time`}
         required={required}
         value={value.time}
         onChange={(event) => onChange({ ...value, time: event.target.value })}
       />
+      {problem && (
+        <p id={id} role="alert" className="ev-error">
+          {problem.message}
+        </p>
+      )}
     </div>
   );
 }
+
+/** Shown beside the guests rather than under the form. */
+class GuestsError extends Error {}
 
 export function EventForm({
   session,
@@ -126,22 +156,30 @@ export function EventForm({
   const [end, setEnd] = useState(() => dateFields(initial.end));
   const lastStart = useRef(initial.start);
   const [deadline, setDeadline] = useState(() => dateFields(from?.rsvpDeadline));
-  const [picture, setPicture] = useState(() =>
-    from?.image && isEventPicture(from.image) ? from.image : undefined,
-  );
   const [visibility, setVisibility] = useState(from?.visibility ?? "invitees");
   // What the picker started from. The list can arrive or change while the form is open; compared
   // with that one, everyone the picker never showed would count as taken off.
   const [known] = useState(invitees);
   const invited = known ?? [];
   const unknown = !!existing && !known;
+  /** Published: who can open it is no longer the form's to change. */
+  const settled = existing?.publication === "published";
+  const [picture, setPicture] = useState(() =>
+    from?.image && isEventPicture(from.image) ? from.image : undefined,
+  );
+  const [preparing, setPreparing] = useState(false);
+  const [online, setOnline] = useState(!!from?.onlineUrl);
+  const onlineLink = useRef<HTMLInputElement>(null);
   const [people, setPeople] = useState(() => asPeople(invited));
   const [send, setSend] = useState(true);
   /** People without an account, to email the invitation to once anyone with its link can open it. */
   const [toEmail, setToEmail] = useState<PersonWithoutAccount[]>([]);
   // Guests that were chosen before stay in sight, and on the list.
-  const [linkGuests, setLinkGuests] = useState(false);
-  const [error, setError] = useState("");
+  const [linkGuests, setLinkGuests] = useState(
+    !settled && visibility === "link" && invited.length > 0,
+  );
+  const listed = visibility === "invitees" || linkGuests;
+  const [error, setError] = useState<Problem>();
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState<"Saving…" | "Publishing…">();
@@ -152,9 +190,11 @@ export function EventForm({
   const unsaved = dirty || !!saving;
   useEffect(() => (unsaved ? warnBeforeLeaving() : undefined), [unsaved]);
   // The form can't hold the keyboard while it saves, so a failure takes it.
+  // A date takes it by itself.
   useEffect(() => {
     if (error) failure.current?.focus();
   }, [error]);
+  const wrong = (field: Problem["field"]) => (error?.field === field ? error : undefined);
   const touch = () => setDirty(true);
   const busy = useRef(false);
   const open = useRef(false);
@@ -193,15 +233,17 @@ export function EventForm({
               ),
           },
         });
-      if (open.current) onClose();
+      const waiting = open.current;
+      if (waiting) onClose();
       else if (offer) return;
-      else if (saved)
-        toast.success(
-          `'${saved.name}' is ${draft && saved.publication === "published" ? "published" : "saved"}`,
-        );
+      if (offer || !saved) return;
+      const published = draft && saved.publication === "published";
+      if (waiting)
+        toast.success(published ? "Event published" : existing ? "Changes saved" : "Draft saved");
+      else toast.success(`'${saved.name}' is ${published ? "published" : "saved"}`);
     } catch (reason) {
       if (open.current) {
-        setError(explain(reason));
+        setError({ message: explain(reason) });
         setSaving(undefined);
       }
       // What was typed lives on only here.
@@ -217,22 +259,23 @@ export function EventForm({
     }
   }
   function submit(form: FormData) {
-    const starts = readDate(start, "the start", initial.start);
-    if (!starts) throw new Error("Choose when the event starts.");
-    form.set("startDate", starts.toISOString());
-    form.set("endDate", readDate(end, "the end", initial.end)?.toISOString() ?? "");
-    const replyBy = readDate(deadline, "the reply date", from?.rsvpDeadline);
-    form.set("rsvpDeadline", replyBy?.toISOString() ?? "");
-    form.set("publication", existing && !draft ? existing.publication : publication.current);
+    const dates = readDates({ start, end, deadline }, { ...initial, deadline: from?.rsvpDeadline });
+    form.set("startDate", dates.start.toISOString());
+    form.set("endDate", dates.end?.toISOString() ?? "");
+    form.set("rsvpDeadline", dates.deadline?.toISOString() ?? "");
+    // A picture of the person's own takes the place of an image on another website.
     if (picture) form.set("image", picture);
+    form.set("publication", existing && !draft ? existing.publication : publication.current);
     const data = invitationForm(form, session.webId, existing);
+    const before = new Set(existing ? invited.map(({ webId }) => webId) : []);
     const chosen = inviteesFrom(
-      data.visibility === "invitees" || existing || linkGuests ? people : [],
+      listed || settled ? people : [],
+      new Date(),
+      new Set(invited.map(({ webId }) => webId)),
     );
     const publishing = draft && data.publication === "published";
     if (publishing && data.visibility === "invitees" && !unknown && !chosen.length)
-      throw new Error("Add at least one guest, or let anyone with the link open it.");
-    const before = new Set(existing ? invited.map(({ webId }) => webId) : []);
+      throw new GuestsError("Add at least one guest, or let anyone with the link open it.");
     const now = new Set(chosen.map(({ webId }) => webId));
     return {
       data,
@@ -280,14 +323,24 @@ export function EventForm({
           onInvalidCapture={() => more.current?.setAttribute("open", "")}
           onSubmit={(event) => {
             event.preventDefault();
-            setError("");
+            setError(undefined);
+            if (preparing) return;
             try {
               const result = submit(new FormData(event.currentTarget));
               if (existing?.publication === "draft" && result.data.publication === "published")
                 setPending(result);
               else void finish(result);
             } catch (reason) {
-              setError(reason instanceof Error ? reason.message : "Check the details above.");
+              const { message } = reason as Error;
+              const field =
+                reason instanceof DateFieldError
+                  ? reason.field
+                  : reason instanceof GuestsError
+                    ? "guests"
+                    : undefined;
+              // A closed section hides what is wrong in it.
+              if (field === "deadline") more.current?.setAttribute("open", "");
+              setError({ message, field });
             }
           }}
         >
@@ -305,29 +358,21 @@ export function EventForm({
             </div>
             <PictureField
               value={picture}
+              shared={settled}
+              onBusy={setPreparing}
               onChange={(next) => {
                 touch();
                 setPicture(next);
               }}
             />
-            <div>
-              <Label htmlFor="ev-description">Description (optional)</Label>
-              <Textarea
-                id="ev-description"
-                name="description"
-                rows={3}
-                maxLength={20000}
-                defaultValue={from?.description}
-                placeholder="What's planned, and what to bring"
-              />
-            </div>
             <fieldset className="ev-section">
-              <legend>When</legend>
+              <legend className="sr-only">When</legend>
               <WhenRow
                 label="Starts"
                 name="Start"
                 required
                 value={start}
+                problem={wrong("start")}
                 onChange={(next) => {
                   const moved = moveStart(next, end, lastStart.current);
                   lastStart.current = moved.last;
@@ -335,51 +380,73 @@ export function EventForm({
                   setEnd(moved.end);
                 }}
               />
-              <WhenRow label="Ends" name="End" value={end} onChange={setEnd} />
+              <WhenRow
+                label="Ends"
+                name="End"
+                value={end}
+                problem={wrong("end")}
+                onChange={setEnd}
+              />
             </fieldset>
             <fieldset className="ev-section">
-              <legend>Where</legend>
-              <div className="ev-form-grid">
-                <div>
-                  <Label htmlFor="ev-location">Place</Label>
-                  <Input
-                    id="ev-location"
-                    name="location"
-                    maxLength={500}
-                    defaultValue={from?.location}
-                    placeholder="The Blue Door"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="ev-address">Address</Label>
-                  <Input
-                    id="ev-address"
-                    name="address"
-                    maxLength={1000}
-                    defaultValue={from?.address}
-                    autoComplete="off"
-                  />
-                </div>
-              </div>
-              <div>
-                <Label htmlFor="ev-online">Online link</Label>
+              <legend className="sr-only">Where</legend>
+              <div className="ev-row">
+                <Label htmlFor="ev-location">Place</Label>
                 <Input
-                  id="ev-online"
-                  name="onlineUrl"
-                  type="url"
-                  defaultValue={from?.onlineUrl}
-                  placeholder="https://"
+                  id="ev-location"
+                  name="location"
+                  maxLength={500}
+                  defaultValue={from?.location}
+                  placeholder="The Blue Door"
                 />
               </div>
+              <div className="ev-row">
+                <Label htmlFor="ev-address">Address</Label>
+                <Input
+                  id="ev-address"
+                  name="address"
+                  maxLength={1000}
+                  defaultValue={from?.address}
+                  placeholder="Harbour steps, Merewick"
+                  autoComplete="off"
+                />
+              </div>
+              {online ? (
+                <div className="ev-row">
+                  <Label htmlFor="ev-online">Online</Label>
+                  <Input
+                    ref={onlineLink}
+                    id="ev-online"
+                    name="onlineUrl"
+                    type="url"
+                    aria-label="Online link"
+                    defaultValue={from?.onlineUrl}
+                    placeholder="https://"
+                  />
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="ev-add"
+                  onClick={() => {
+                    flushSync(() => setOnline(true));
+                    onlineLink.current?.focus();
+                  }}
+                >
+                  <Link2 size={16} aria-hidden="true" />
+                  Add an online link
+                </Button>
+              )}
             </fieldset>
             <fieldset className="ev-section">
               <legend>Who can open it</legend>
-              {existing ? (
+              {settled ? (
                 <p className="ev-muted">
                   {visibility === "link"
-                    ? "Anyone with the link."
-                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who's coming." : ""}`}{" "}
-                  To change this, duplicate the event.
+                    ? "Anyone with the link. To invite people by name only, stop sharing the event first."
+                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who's coming." : ""} To let anyone with the link open it, use More actions on the event.`}
                 </p>
               ) : (
                 <div className="ev-choices">
@@ -393,10 +460,7 @@ export function EventForm({
                     />
                     <span>
                       <strong>Only people I invite</strong>
-                      <small>
-                        Choose guests by name. Each signs in with their own Solid account to open it
-                        and reply.
-                      </small>
+                      <small>Each signs in with their own Solid account.</small>
                     </span>
                   </Label>
                   <Label className="ev-choice">
@@ -405,14 +469,15 @@ export function EventForm({
                       name="visibility"
                       value="link"
                       checked={visibility === "link"}
-                      onChange={() => setVisibility("link")}
+                      onChange={() => {
+                        setVisibility("link");
+                        // Those who are chosen stay in sight, and on the list.
+                        if (people.length) setLinkGuests(true);
+                      }}
                     />
                     <span>
                       <strong>Anyone with the link</strong>
-                      <small>
-                        Share it by email or in a group chat. Nobody needs an account, and whoever
-                        has the link can open it and reply.
-                      </small>
+                      <small>Nobody needs an account to open it and reply.</small>
                     </span>
                   </Label>
                 </div>
@@ -422,8 +487,13 @@ export function EventForm({
                   Your guest list couldn't be loaded, so you can't change it here just now.
                 </p>
               )}
-              {(visibility === "invitees" || (!existing && linkGuests)) && !unknown && (
+              {listed && !unknown && (
                 <>
+                  {wrong("guests") && (
+                    <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
+                      {error?.message}
+                    </p>
+                  )}
                   <GuestPicker
                     session={session}
                     value={people}
@@ -433,7 +503,7 @@ export function EventForm({
                     }}
                     label={visibility === "link" ? "Guests (optional)" : "Guests"}
                     instead={(person) =>
-                      existing ? (
+                      settled ? (
                         <InviteInstead person={person} event={existing} />
                       ) : visibility === "invitees" || !toEmail.includes(person) ? (
                         <>
@@ -460,7 +530,7 @@ export function EventForm({
                       ) : null
                     }
                   />
-                  {existing && !draft && (
+                  {settled && (
                     <p className="ev-muted">
                       Anyone you remove here loses access when you save. Their replies are kept.
                     </p>
@@ -489,7 +559,7 @@ export function EventForm({
                   )}
                 </>
               )}
-              {(visibility === "link" ? draft : !existing) && (
+              {!settled && (
                 <Label className="ev-check" key={visibility}>
                   <input
                     type="checkbox"
@@ -507,16 +577,33 @@ export function EventForm({
                 </Label>
               )}
             </fieldset>
+            <div>
+              <Label htmlFor="ev-description">Description (optional)</Label>
+              <Textarea
+                id="ev-description"
+                name="description"
+                rows={2}
+                maxLength={20000}
+                defaultValue={from?.description}
+                placeholder="What's planned, and what to bring"
+              />
+            </div>
             <details
               ref={more}
               className="ev-more"
               open={
-                !!(from?.capacity !== undefined || from?.rsvpDeadline || (from?.image && !picture))
+                from?.capacity !== undefined || !!from?.rsvpDeadline || (!!from?.image && !picture)
               }
             >
               <summary>More options</summary>
               <div className="ev-form">
-                <WhenRow label="Reply by" name="Reply" value={deadline} onChange={setDeadline} />
+                <WhenRow
+                  label="Reply by"
+                  name="Reply"
+                  value={deadline}
+                  problem={wrong("deadline")}
+                  onChange={setDeadline}
+                />
                 <div>
                   <Label htmlFor="ev-capacity">Number of places</Label>
                   <Input
@@ -532,7 +619,7 @@ export function EventForm({
                 </div>
                 {!picture && (
                   <div>
-                    <Label htmlFor="ev-image">Cover image address</Label>
+                    <Label htmlFor="ev-image">Or an image on another website</Label>
                     <Input
                       id="ev-image"
                       name="image"
@@ -545,43 +632,45 @@ export function EventForm({
               </div>
             </details>
           </div>
-          {error && (
-            <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
-              {error}
-            </p>
-          )}
-          <div className="ev-form-buttons">
-            <Button variant="ghost" onClick={close}>
-              {saving ? "Close" : "Cancel"}
-            </Button>
-            {draft ? (
-              <>
-                {/* First in the form, so that Enter in a field saves a draft and never publishes. */}
-                <Button
-                  type="submit"
-                  variant="outline"
-                  disabled={!!saving}
-                  onClick={() => {
-                    publication.current = "draft";
-                  }}
-                >
-                  {saving === "Saving…" ? saving : "Save draft"}
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={!!saving}
-                  onClick={() => {
-                    publication.current = "published";
-                  }}
-                >
-                  {saving === "Publishing…" ? saving : "Publish"}
-                </Button>
-              </>
-            ) : (
-              <Button type="submit" disabled={!!saving}>
-                {saving ?? "Save changes"}
-              </Button>
+          <div className="ev-form-foot">
+            {error && !error.field && (
+              <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
+                {error.message}
+              </p>
             )}
+            <div className="ev-form-buttons">
+              <Button variant="ghost" onClick={close}>
+                {saving ? "Close" : "Cancel"}
+              </Button>
+              {draft ? (
+                <>
+                  {/* First in the form, so that Enter in a field saves a draft and never publishes. */}
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={!!saving || preparing}
+                    onClick={() => {
+                      publication.current = "draft";
+                    }}
+                  >
+                    {saving === "Saving…" ? saving : "Save draft"}
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={!!saving || preparing}
+                    onClick={() => {
+                      publication.current = "published";
+                    }}
+                  >
+                    {saving === "Publishing…" ? saving : "Publish"}
+                  </Button>
+                </>
+              ) : (
+                <Button type="submit" disabled={!!saving || preparing}>
+                  {saving ?? "Save changes"}
+                </Button>
+              )}
+            </div>
           </div>
         </form>
         <p role="status" className="sr-only">
