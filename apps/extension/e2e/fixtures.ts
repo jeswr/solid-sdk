@@ -23,9 +23,11 @@ export const extensionDir = path.resolve(
 export const test = base.extend<{
   context: BrowserContext;
   extensionId: string;
+  /** More switches for the browser. */
+  browserArgs: readonly string[];
 }>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright's fixture-deps signature.
-  context: async ({}, use) => {
+  browserArgs: [[], { option: true }],
+  context: async ({ browserArgs }, use) => {
     const context = await chromium.launchPersistentContext('', {
       ...chromiumChannel,
       headless: true,
@@ -34,6 +36,7 @@ export const test = base.extend<{
         '--disable-breakpad',
         `--disable-extensions-except=${extensionDir}`,
         `--load-extension=${extensionDir}`,
+        ...browserArgs,
       ],
     });
     await use(context);
