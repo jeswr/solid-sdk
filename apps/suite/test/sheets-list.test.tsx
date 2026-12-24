@@ -235,7 +235,10 @@ it("shows the list at once when coming back to it, without what was deleted mean
   // It used to start from an empty frame each time.
   expect(screen.getByRole("link", { name: /^Budget/ })).toBeTruthy();
   second.unmount();
+  // Its page can say what it is called before it is read.
+  expect(shownList.title(row.container)).toBe("Budget");
   shownList.drop(row.container);
+  expect(shownList.title(row.container)).toBeUndefined();
   render(<SheetsList />);
   expect(screen.queryByRole("link", { name: /^Budget/ })).toBeNull();
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -7,11 +8,15 @@ import {
   DialogDescription,
   DialogTitle,
   Input,
+  toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
+import { useDateFormat } from "@/lib/use-date-format";
 import type { Snapshot } from "../lib/contract";
 import { loadEngine } from "../lib/engine";
 import type { SheetVersion, VersionHistory } from "../lib/versions";
+import "./version-history.css";
 
 /** A separate read-only engine has no change listeners or save connection. */
 export function VersionPreview({ snapshot }: { snapshot: Snapshot }) {
@@ -80,6 +85,24 @@ export function SheetVersionHistory({
   const permission = useRef(readOnly);
   permission.current = readOnly;
   const nameId = useId();
+  const nameOf = useDisplayNames(versions.map(({ author }) => author));
+  const { formatDay, formatTime } = useDateFormat();
+  const dayOf = (at: Date) => {
+    const midnight = new Date().setHours(0, 0, 0, 0);
+    const days = Math.round((midnight - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+    return days === 0 ? "Today" : days === 1 ? "Yesterday" : formatDay(at);
+  };
+  /** Newest first, under the day they were saved. */
+  const days = new Map<string, SheetVersion[]>();
+  for (const version of versions) {
+    const day = dayOf(new Date(version.created));
+    days.set(day, [...(days.get(day) ?? []), version]);
+  }
+  const titleOf = ({ name, created }: SheetVersion) => {
+    const at = new Date(created);
+    return name ?? `${dayOf(at)}, ${formatTime(at)}`;
+  };
+  const chooseRef = useRef<(version: SheetVersion) => Promise<void>>(async () => {});
   useEffect(() => {
     let active = true;
     live.current = true;
@@ -88,6 +111,8 @@ export function SheetVersionHistory({
         if (active) {
           setVersions(entries);
           setLoading(false);
+          // Something to look at straight away: the newest is what most people come for.
+          if (entries[0] && !namingCurrent) void chooseRef.current(entries[0]);
         }
       },
       () => {
@@ -102,7 +127,7 @@ export function SheetVersionHistory({
       live.current = false;
       sequence.current++;
     };
-  }, [history]);
+  }, [history, namingCurrent]);
   const choose = async (version: SheetVersion) => {
     const request = ++sequence.current;
     setSelected(version);
@@ -121,6 +146,7 @@ export function SheetVersionHistory({
       if (live.current && request === sequence.current) setLoading(false);
     }
   };
+  chooseRef.current = choose;
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -152,12 +178,14 @@ export function SheetVersionHistory({
         onInteractOutside={(event) => event.preventDefault()}
       >
         <DialogTitle>Version history</DialogTitle>
-        <DialogDescription>Browse saved versions. Previews are view only.</DialogDescription>
+        <DialogDescription>
+          See how this spreadsheet looked before, and go back to it if you want.
+        </DialogDescription>
         {error && <p role="alert">{error}</p>}
-        {loading && <p role="status">Loading versions…</p>}
         <div className="sht-history-layout">
-          <div>
+          <div className="sht-version-side">
             <Button
+              variant="outline"
               disabled={readOnly || busy}
               onClick={() => {
                 if (permission.current) return;
@@ -172,28 +200,44 @@ export function SheetVersionHistory({
             >
               Name current version
             </Button>
-            {!loading && versions.length === 0 && <p>No saved versions yet.</p>}
-            <ul aria-label="Spreadsheet versions" className="sht-version-list">
-              {versions.map((version) => (
-                <li key={version.url}>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-current={selected?.url === version.url ? "true" : undefined}
-                    onClick={() => void choose(version)}
-                  >
-                    <span>{version.name ?? "Automatic version"}</span>
-                    <time dateTime={version.created}>
-                      {new Date(version.created).toLocaleString()}
-                    </time>
-                    <small>{version.author ?? "Unknown author"}</small>
-                  </button>
-                </li>
+            {!loading && !error && versions.length === 0 && (
+              <p>No earlier versions yet. One is kept now and then while you edit.</p>
+            )}
+            <section aria-label="Spreadsheet versions" className="sht-version-list">
+              {[...days].map(([day, saved]) => (
+                <div key={day}>
+                  <h3>{day}</h3>
+                  <ul>
+                    {saved.map((version) => {
+                      const time = (
+                        <time dateTime={version.created}>
+                          {formatTime(new Date(version.created))}
+                        </time>
+                      );
+                      return (
+                        <li key={version.url}>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-current={selected?.url === version.url ? "true" : undefined}
+                            onClick={() => void choose(version)}
+                          >
+                            <strong>{version.name ?? time}</strong>
+                            {version.name && time}
+                            <small>
+                              {version.author ? nameOf(version.author) : "Unknown author"}
+                            </small>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </section>
           </div>
-          <div>
-            {preview && <VersionPreview snapshot={preview} />}
+          <div className="sht-version-main">
+            {selected && <h3>{titleOf(selected)}</h3>}
             {selected && (
               <div className="sht-version-actions">
                 <Button
@@ -207,6 +251,7 @@ export function SheetVersionHistory({
                   Restore this version
                 </Button>
                 <Button
+                  variant="outline"
                   disabled={readOnly || busy}
                   onClick={() => {
                     if (permission.current) return;
@@ -219,6 +264,7 @@ export function SheetVersionHistory({
                   Name this version
                 </Button>
                 <Button
+                  variant="outline"
                   disabled={busy || !preview}
                   onClick={() =>
                     void run(async () => {
@@ -330,6 +376,9 @@ export function SheetVersionHistory({
                     if (permission.current || !preview) return;
                     void run(async () => {
                       await restore(preview);
+                      toast.success(
+                        selected ? `Restored “${titleOf(selected)}”` : "Restored this version",
+                      );
                       if (live.current) close();
                     });
                   }}
@@ -341,6 +390,14 @@ export function SheetVersionHistory({
                 </Button>
               </fieldset>
             )}
+            {loading && (
+              <div className="sht-skeleton" role="status" aria-label="Loading versions">
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+            {preview && <VersionPreview snapshot={preview} />}
           </div>
         </div>
       </DialogContent>

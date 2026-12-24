@@ -58,6 +58,7 @@ import { loadEngine } from "../lib/engine";
 import { nameButtons } from "../lib/engine/names";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { pendingSaves } from "../lib/pending-saves";
+import { shownList } from "../lib/shown-list";
 import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
@@ -490,7 +491,7 @@ export function SheetEditor({ container }: { container: string }) {
       setReturnConflictFocus(false);
     }
   }, [returnConflictFocus, busy, state.status]);
-  const title = state.metadata?.title ?? "Untitled spreadsheet";
+  const title = state.metadata?.title ?? shownList.title(container) ?? "Untitled spreadsheet";
   const loadedTitle = state.metadata?.title;
   useEffect(() => {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);

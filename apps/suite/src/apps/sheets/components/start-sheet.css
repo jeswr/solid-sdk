@@ -34,12 +34,6 @@
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
-.sht-start button[aria-disabled="true"] {
-  cursor: default;
-}
-.sht-start button[aria-disabled="true"]:not([aria-busy]) .sht-start-picture {
-  opacity: 0.6;
-}
 .sht-start-picture {
   display: grid;
   aspect-ratio: 4 / 3;
@@ -56,6 +50,12 @@
 .sht-start button[aria-busy] .sht-start-picture {
   border-color: var(--app-sheets);
   box-shadow: 0 0 0 1px var(--app-sheets);
+}
+.sht-start button[aria-disabled="true"] {
+  cursor: default;
+}
+.sht-start button[aria-disabled="true"]:not([aria-busy]) .sht-start-picture {
+  opacity: 0.6;
 }
 .sht-start-sheet {
   display: flex;
