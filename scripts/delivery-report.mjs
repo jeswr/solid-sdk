@@ -18,8 +18,14 @@ function collectBrowser(suites) {
         const skip = test.annotations?.find(({ type }) => type === "skip" || type === "fixme");
         const gap = test.annotations?.find(({ type }) => type === "fail");
         if (test.status === "skipped" && !test.results.some((r) => r.status !== "skipped")) {
-          // The app specs beside the smoke files hold scenarios for one size of screen only.
-          if (name !== "suite-smoke" || SMOKE.includes(`e2e/${spec.file}`)) requiredSkips++;
+          // The app specs beside the smoke files hold scenarios for one size of screen only,
+          // which say so with test.skip. A scenario parked with test.fixme never runs.
+          if (
+            name !== "suite-smoke" ||
+            SMOKE.includes(`e2e/${spec.file}`) ||
+            skip?.type === "fixme"
+          )
+            requiredSkips++;
           cases.push({
             title,
             status: "skipped",

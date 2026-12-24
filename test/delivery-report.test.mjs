@@ -74,13 +74,14 @@ it("rejects a partially skipped PR smoke set", () => {
 });
 
 it("lets an app's own spec skip a scenario for another size of screen", () => {
-  const inFile = (file) => {
-    const data = browser(passed, skipped);
+  const inFile = (file, type = "skip") => {
+    const data = browser(passed, { ...skipped, annotations: [{ type }] });
     for (const spec of data.suites[0].suites[0].specs) spec.file = file;
     return report("suite-smoke", data);
   };
   expect(inFile("drive/drive.spec.ts")).toMatchObject({ status: 0, executed: 1, skipped: 1 });
   expect(inFile("groups.spec.ts").status).toBe(1);
+  expect(inFile("drive/drive.spec.ts", "fixme").status).toBe(1);
 });
 
 it("records failed runs, interruptions and retries as failures", () => {

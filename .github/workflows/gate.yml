@@ -26,7 +26,8 @@ permissions:
 concurrency:
   # A run by hand or by the clock never waits for, or replaces, another of the same commit.
   # Pushes to main share a group: the newest one waiting replaces the others, whose pull
-  # requests ran the same checks. The nightly run covers everything, whatever was replaced.
+  # requests ran the same checks. The run that stays compares with the push just before it, so
+  # what the replaced ones did only in combination shows in the nightly run, which covers all.
   group: >-
     gate-${{ github.event.pull_request.number
     || (github.event_name == 'push' && 'main') || github.run_id }}
@@ -407,6 +408,7 @@ jobs:
         env:
           CHECK: ${{ matrix.name }}
           SECOND: ${{ matrix.second.name }}
+        shell: bash
         run: |
           failed=0
           if ! node scripts/delivery-report.mjs "$CHECK" "$RUNNER_TEMP/results.json" "$GITHUB_STEP_SUMMARY"; then failed=1; fi
