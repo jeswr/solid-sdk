@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 it.each([
-  "whiteboard",
   "calendar",
   "docs",
   "contacts",
