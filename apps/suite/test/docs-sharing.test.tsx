@@ -247,6 +247,8 @@ it.each([
   act(() => sharing.open());
   expect(screen.queryByRole("dialog")).toBeNull();
   const wrapper = header().parentElement as HTMLElement;
+  // Tooltips open on focus that a key moved.
+  fireEvent.keyDown(document.body, { key: "Tab" });
   fireEvent.focus(wrapper);
   await screen.findByRole("tooltip");
   expect(screen.getByRole("tooltip").textContent).toBe(reason);

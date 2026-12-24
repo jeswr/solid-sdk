@@ -10,7 +10,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/types";
 import { groupDirectory } from "@/shell/groups/client";
-import { BUTTON_ONLY_TOAST } from "@/shell/undo/provider";
+import { BUTTON_ONLY_TOAST } from "@/shell/undo/toasts";
 import { useHomeSession } from "../components/home-app";
 import { httpUrl, inStorage, subjectOf } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";

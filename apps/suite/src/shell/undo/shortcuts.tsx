@@ -5,7 +5,8 @@
 import { toast } from "@jeswr/suite-ui";
 import { UNDO_SHORTCUTS } from "../lib/shortcut-settings";
 import { useShortcut } from "../shortcuts/provider";
-import { BUTTON_ONLY_TOAST, HISTORY_TOAST, type UndoActions, useOptionalUndo } from "./provider";
+import { type UndoActions, useOptionalUndo } from "./provider";
+import { BUTTON_ONLY_TOAST, HISTORY_TOAST } from "./toasts";
 
 /** Surfaces with their own undo (whiteboard, spreadsheet grid) opt out with this ancestor attribute. */
 export const NATIVE_UNDO_SELECTOR = '[data-undo-scope="native"]';

@@ -110,7 +110,12 @@ export function keepFocus(): () => void {
   const focus = (el: HTMLElement, scroll = input === "key"): boolean => {
     // A field would raise the keyboard on a phone.
     if (!usable(el) || (input === "touch" && el.matches(TYPED))) return false;
-    el.focus({ preventScroll: true });
+    giving = true;
+    try {
+      el.focus({ preventScroll: true });
+    } finally {
+      giving = false;
+    }
     if (document.activeElement !== el) return false;
     if (scroll) el.scrollIntoView?.({ block: "nearest" });
     return true;
@@ -336,6 +341,9 @@ export function keepFocus(): () => void {
     const overlay = target.closest(OVERLAY);
     const area = target.closest(AREA);
     const signature = signatureOf(target);
+    // A page can settle on its full address, as /calendar does on /calendar/week, while what
+    // opens this dialog already has focus.
+    if (overlay && last && !last.overlay && last.el.isConnected) last.url = url;
     places = [
       ...places.filter((place) => place.el !== target && place.url === url).slice(1 - REMEMBERED),
       { el: target, url, overlay, area, signature },
@@ -407,6 +415,12 @@ export function keepFocus(): () => void {
     document.removeEventListener("wheel", onWheel, true);
     window.removeEventListener("popstate", onPopState, true);
   };
+}
+
+let giving = false;
+/** For a field that opens something when it is focused: not when focus is only given back to it. */
+export function isGivingFocusBack(): boolean {
+  return giving;
 }
 
 let moved: (() => void) | undefined;

@@ -616,6 +616,8 @@ it("exposes the Append permission tooltip when its wrapper receives keyboard foc
   await mount(false);
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Root");
+  // Tooltips open on focus that a key moved.
+  fireEvent.keyDown(document.body, { key: "Tab" });
   await act(async () => button("Comment").parentElement?.focus());
   expect((await screen.findByRole("tooltip")).textContent).toContain(
     "only people the owner lets comment",

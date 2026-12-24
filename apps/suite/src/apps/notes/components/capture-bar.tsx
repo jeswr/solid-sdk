@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { flushSync } from "react-dom";
 import { z } from "zod";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
+import { isGivingFocusBack } from "@/shell/focus-keeper";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
 import { NoteColour } from "../lib/model/prefs";
@@ -551,7 +552,18 @@ export function CaptureBar({ label }: { label?: string }) {
             ref={opening}
             aria-label="Take a note"
             placeholder="Take a note…"
-            onFocus={() => setExpanded(true)}
+            // Closing the box leads back here, and must not open it again. A click or a key does.
+            onFocus={() => {
+              if (!isGivingFocusBack()) setExpanded(true);
+            }}
+            onClick={() => setExpanded(true)}
+            onKeyDown={(event) => {
+              if (event.ctrlKey || event.metaKey || event.altKey) return;
+              // What is typed goes on into the box, which takes the focus at once.
+              if (event.key === "Enter") event.preventDefault();
+              else if (event.key.length !== 1) return;
+              setExpanded(true);
+            }}
           />
           <IconButton
             disabled={busy}

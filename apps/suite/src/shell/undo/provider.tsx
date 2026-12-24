@@ -6,14 +6,11 @@ import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { isRetryableUndoError } from "../notifications/controller";
 import { useAccounts } from "../session/accounts-provider";
+import { HISTORY_TOAST } from "./toasts";
 
 export type ScopedUndoEntry = Omit<UndoEntry, "scope">;
 /** Shell-level actions (the notification tray) are undoable from any app. */
 export const SHELL_UNDO_SCOPE = "shell";
-/** Marks the messages of this history, which say themselves what was undone. */
-export const HISTORY_TOAST = "suite-undo-history";
-/** Marks a message whose Undo is only for its button, never for Ctrl+Z. */
-export const BUTTON_ONLY_TOAST = "suite-undo-button-only";
 export interface UndoActions {
   push(entry: ScopedUndoEntry): string;
   /** File an entry under the shell scope, which every route's shortcut also consults. */

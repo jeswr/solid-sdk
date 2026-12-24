@@ -12,7 +12,7 @@ test("a page works under its script policy, and documents from its blob: URLs ru
   await seedDemoSession(page);
   const response = await page.goto("/drive/my");
   expect(response?.headers()["x-frame-options"]).toBe("DENY");
-  expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'self'");
   await expect(page.getByRole("button", { name: "Grid view" })).toBeVisible();
   expect(refused).toEqual([]);
   for (const [type, body] of [

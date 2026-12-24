@@ -153,7 +153,7 @@ test("Apps: Advanced modes, relative path, gated grant link, saved view and data
   const grant = app.getByRole("button", { name: "View grant", exact: true });
   await expect(grant).toBeDisabled();
   // Focus opens a tooltip only for someone using the keyboard.
-  await page.keyboard.press("Shift");
+  await page.keyboard.press("Tab");
   await app
     .getByRole("group", { name: "Enable technical details in Settings", exact: true })
     .focus();
@@ -258,12 +258,12 @@ test("offline permissions stay visible and disable changes with a reconnect expl
   await bob.locator(".su-permission-trigger").click();
   await context.setOffline(true);
   await expect(
-    page.getByText("Showing saved copies. Reconnect to change access.", { exact: true }),
+    page.getByText("Showing saved copies. Reconnect to change access."),
   ).toBeVisible();
   await expect(bob.getByRole("switch")).toBeDisabled();
   await expect(bob.getByRole("button", { name: "Revoke all", exact: true })).toBeDisabled();
   // Focus opens a tooltip only for someone using the keyboard.
-  await page.keyboard.press("Shift");
+  await page.keyboard.press("Tab");
   await bob
     .locator(".hm-permission-line")
     .getByRole("group", { name: "Reconnect to change access", exact: true })

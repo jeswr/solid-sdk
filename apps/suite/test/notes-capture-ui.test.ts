@@ -99,6 +99,24 @@ it("goes from the title to the text on Enter", async () => {
   expect(document.activeElement).toBe(field("Note text"));
 });
 
+it("opens on a click, Enter or a typed letter, and not on a shortcut", async () => {
+  await mount(h(CaptureBar));
+  const closed = () => field<HTMLInputElement>("Take a note");
+  await press(closed(), "Shift");
+  await act(() => {
+    closed().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+    );
+  });
+  expect(document.querySelector('[aria-label="Note text"]')).toBeNull();
+  // The letter itself goes on into the box; Enter would only start it with an empty line.
+  expect((await press(closed(), "k")).defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(field("Note text"));
+  await press(field("Note text"), "Escape");
+  expect((await press(closed(), "Enter")).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(field("Note text"));
+});
+
 it("continues a typed list on Enter and ends it on an empty item", async () => {
   const ui = await mount(h(CaptureBar));
   await act(() => field("Take a note").focus());

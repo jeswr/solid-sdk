@@ -91,15 +91,18 @@ test("offline: pill, one-time hint, reconnecting, saved pages and the /offline f
     }),
   ).toBeVisible();
   const recent = page.getByRole("region", { name: "Recent items" });
-  await expect(recent.getByRole("link", { name: /^Notifications ·/ })).toHaveAttribute(
+  await expect(recent.getByRole("link", { name: "Notifications", exact: true })).toHaveAttribute(
     "href",
     "/notifications",
   );
-  await expect(recent.getByRole("link", { name: /^Search ·/ })).toHaveAttribute("href", "/search");
+  await expect(recent.getByRole("link", { name: "Search", exact: true })).toHaveAttribute(
+    "href",
+    "/search",
+  );
   await accessible(page);
 
   // Something viewed before opens from this device.
-  await recent.getByRole("link", { name: /^Search ·/ }).click();
+  await recent.getByRole("link", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(/\/search$/);
   await expect(offlinePill).toBeVisible();
   await context.setOffline(false);
@@ -227,10 +230,10 @@ test("recent recording covers app routes, honours opt-out and only links saved p
 }) => {
   await signInDemo(page);
   await workerInControl(page);
-  for (const [path, title] of [
-    ["/drive/my", "Drive · Solid Suite"],
-    ["/docs", "Documents · Docs · Solid Suite"],
-    ["/tasks/today", null],
+  for (const [path, recorded, title] of [
+    ["/drive/my", "Drive", "My Drive · Drive · Solid Suite"],
+    ["/docs", "Documents", "Documents · Docs · Solid Suite"],
+    ["/tasks/today", "Today", "Today · Tasks · Solid Suite"],
   ] as const) {
     await page.goto(path);
     await expect
@@ -239,17 +242,17 @@ test("recent recording covers app routes, honours opt-out and only links saved p
           ({ href, title }) => {
             const items = JSON.parse(localStorage.getItem("suite.recent.v1.demo") ?? "[]");
             return items.some(
-              (item: { href: string; title: string }) =>
-                item.href === href && item.title === (title ?? document.title),
+              (item: { href: string; title: string }) => item.href === href && item.title === title,
             );
           },
-          { href: path, title },
+          { href: path, title: recorded },
         ),
       )
       .toBe(true);
-    // A page loaded directly keeps its own title in the tab too.
-    if (title) await expect(page).toHaveTitle(title);
-    await expect(page.locator('span.sr-only[role="status"]')).toHaveCount(1);
+    // A page loaded directly has its own title in the tab too.
+    await expect(page).toHaveTitle(title);
+    // One announcer for the connection; an app's search has its own for results.
+    await expect(page.locator('span.sr-only[role="status"][aria-atomic]')).toHaveCount(1);
     await expect.poll(() => savedPage(page, path)).toBe(true);
     await accessible(page);
   }

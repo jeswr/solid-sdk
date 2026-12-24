@@ -431,3 +431,17 @@ it("leaves the page where Page Down took it", async () => {
   expect(scroll).not.toHaveBeenCalled();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
+it("gives focus back to what opened a dialog when the page's address settled in between", async () => {
+  history.replaceState(null, "", "/calendar");
+  draw(`<h1 id="title">Week</h1><button id="create">Create calendar</button>`);
+  get("create").focus();
+  history.replaceState(null, "", "/calendar/week");
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div role="dialog" id="dialog"><input id="name"></div>`,
+  );
+  get("name").focus();
+  get("dialog").remove();
+  await settle();
+  expect(focused()).toBe("create");
+});

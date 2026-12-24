@@ -116,6 +116,28 @@ test("an item opened within one page does the same", async ({ page }) => {
   await expect(trip).toBeFocused();
 });
 
+test("closing a new note goes back to the note box without opening it again", async ({ page }) => {
+  await page.goto("/notes");
+  const box = page.getByRole("textbox", { name: "Take a note", exact: true });
+  const text = page.getByRole("textbox", { name: "Note text", exact: true });
+  await expect(box).toBeEnabled({ timeout: 20_000 });
+  await box.focus();
+  await text.fill("Ring the plumber");
+  await press(page.getByRole("button", { name: "Close", exact: true }));
+  await expect(box).toBeFocused();
+  // Focus given back used to open the box again. It stays closed until something is typed.
+  await expect(text).toHaveCount(0);
+  await page.keyboard.type("Milk");
+  await expect(text).toHaveValue("Milk");
+  await expect(text).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box).toBeFocused();
+  await expect(text).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(text).toBeFocused();
+  await expect(text).toHaveValue("");
+});
+
 test("Tab passes a linked item inside an open note", async ({ page }) => {
   await page.goto("/notes");
   await press(main(page).getByRole("button", { name: /Packing for Lisbon/ }));
