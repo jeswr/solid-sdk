@@ -173,11 +173,11 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
   };
   const followShelf = useRef(false);
   const narrowed = isNarrowed(filters);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the parts above change
   useLayoutEffect(() => {
     if (!followShelf.current) return;
     followShelf.current = false;
-    document.getElementById("shelf")?.scrollIntoView?.({ block: "start" });
+    if (narrowed) document.querySelector(".suite-main")?.scrollTo?.({ top: 0 });
+    else document.getElementById("shelf")?.scrollIntoView?.({ block: "start" });
   }, [narrowed]);
   const yearChoice = (value: string) => (value === ANY ? undefined : Number(value));
   const title = filters.query

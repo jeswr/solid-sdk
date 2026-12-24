@@ -123,12 +123,12 @@ describe("looking up a book", () => {
   };
   it("asks the site nothing until the person agrees, and can be turned off again", async () => {
     add();
-    press("Look up author, year and cover");
+    press("Look up details");
     expect(screen.getByText(/internet address/)).toBeTruthy();
     press("Not now");
     expect(mocks.search).not.toHaveBeenCalled();
     expect(mayLookUpBooks(ME)).toBe(false);
-    press("Look up author, year and cover");
+    press("Look up details");
     press("Allow and look up");
     expect(await screen.findByText("Which one? From Open Library.")).toBeTruthy();
     expect(mocks.search).toHaveBeenCalledExactlyOnceWith("kitchen", "");

@@ -745,7 +745,10 @@
   margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
   border-top: 1px solid var(--border);
   padding: var(--space-3) var(--space-6);
-  background: var(--background);
+  background: inherit;
+}
+.media-dialog .media-form {
+  background: inherit;
 }
 .media-more-fields .media-dialog-actions,
 .media-import-dialog .media-dialog-actions {
@@ -760,8 +763,10 @@
 .media-dialog-actions[hidden] {
   display: none;
 }
-.media-dialog-ask p {
-  margin-inline-end: auto;
+.media-dialog .media-dialog-ask p {
+  /* Before the buttons, which run from the end. */
+  order: -1;
+  flex-basis: 100%;
   font-weight: 600;
 }
 .media-lookup-area,
@@ -775,6 +780,10 @@
   padding: var(--space-3);
   background: var(--surface-2);
   font-size: var(--text-sm);
+}
+.media-lookup ul {
+  display: grid;
+  gap: var(--space-2);
 }
 .media-lookup li button {
   display: grid;

@@ -142,7 +142,7 @@ export function BookLookup({
     return (
       <section className="media-lookup" aria-label="Look up books on Open Library?">
         <p>
-          <strong>Look up books on Open Library?</strong>
+          <strong>Look up its author, year and cover on Open Library?</strong>
         </p>
         <p className="media-small">
           It is a free catalogue run by the Internet Archive. When you press the button, it gets the
@@ -169,7 +169,7 @@ export function BookLookup({
           onClick={() => (allowed ? void search() : setState({ name: "asking" }))}
         >
           <Search size={16} aria-hidden="true" />
-          {state.name === "searching" ? "Looking…" : "Look up author, year and cover"}
+          {state.name === "searching" ? "Looking…" : "Look up details"}
         </Button>
         {allowed && state.name !== "searching" && (
           <Button size="sm" variant="ghost" onClick={() => choose(false)}>

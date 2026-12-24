@@ -341,9 +341,11 @@ test("a book is filled in from Open Library, only once that is allowed", async (
   await page.getByRole("button", { name: "Add item" }).first().click();
   const dialog = page.getByRole("dialog", { name: "Add to your shelf" });
   await dialog.getByLabel("Title", { exact: true }).fill("lantern keeper");
-  const look = dialog.getByRole("button", { name: "Look up author, year and cover" });
+  const look = dialog.getByRole("button", { name: "Look up details" });
   await look.click();
-  await expect(dialog.getByText("Look up books on Open Library?")).toBeVisible();
+  await expect(
+    dialog.getByText("Look up its author, year and cover on Open Library?"),
+  ).toBeVisible();
   await accessible(page);
   expect(asked).toEqual([]);
   await dialog.getByRole("button", { name: "Allow and look up" }).click();
