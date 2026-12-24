@@ -90,7 +90,7 @@ export function VisitDialog({
   close: () => void;
   saved: (visit: RecordValue<VisitData>) => void;
   /** Leave for the new place form; it comes back here with the place chosen. */
-  addPlace: (position: Position | undefined) => void;
+  addPlace: (position: Position | undefined, query?: string) => void;
 }) {
   const id = useId();
   const [now] = useState(() => new Date());
@@ -117,6 +117,7 @@ export function VisitDialog({
     visit ? "Discard your changes?" : "Discard this visit?",
     close,
   );
+  const [sought, setSought] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<"locating" | "saving" | null>(null);
   const [nearby, setNearby] = useState<{ at: Position; places: Nearby[] } | null>(null);
@@ -261,7 +262,11 @@ export function VisitDialog({
             ) : (
               <>
                 <Command className="pl-choose" label="Choose a place" filter={matches}>
-                  <CommandInput placeholder="Search your places" />
+                  <CommandInput
+                    placeholder="Search your places"
+                    value={sought}
+                    onValueChange={setSought}
+                  />
                   <CommandList>
                     <CommandEmpty>No place with that name.</CommandEmpty>
                     {choices.map((item) => (
@@ -282,7 +287,7 @@ export function VisitDialog({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => addPlace(undefined)}
+                    onClick={() => addPlace(undefined, sought.trim())}
                   >
                     It’s a new place
                   </Button>

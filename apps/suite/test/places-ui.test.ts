@@ -74,9 +74,12 @@ const detail = (props: object = {}) =>
     webId,
     place,
     snapshot,
+    lists: [],
     offline: false,
     edit: vi.fn(),
     save: vi.fn(),
+    relist: vi.fn(),
+    showList: vi.fn(),
     logVisit: vi.fn(),
     editVisit: vi.fn(),
     removeVisit: vi.fn(),
@@ -126,6 +129,10 @@ const listProps = {
   search: vi.fn(),
   filter: NO_FILTER,
   setFilter: vi.fn(),
+  clear: vi.fn(),
+  lists: [],
+  renameList: vi.fn(),
+  deleteList: vi.fn(),
   selected: undefined,
   select: vi.fn(),
   newPlace: vi.fn(),
@@ -172,7 +179,9 @@ it("fetches map images only once allowed, and stops when that is taken back", as
   expect(images()).toHaveLength(0);
   await click(button("Not now"));
   expect(images()).toHaveLength(0);
-  await click(button("Show map images"));
+  // Put away for good, on every map: only a small button among the map's own is left.
+  expect(document.querySelector(".pl-map-invite")).toBeNull();
+  await click(named("Show map images"));
   await click(button("Load map images"));
   expect(text()).not.toContain("which then sees");
   expect(images().length).toBeGreaterThan(0);

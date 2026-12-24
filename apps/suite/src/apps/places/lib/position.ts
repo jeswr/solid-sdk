@@ -2,7 +2,8 @@
 import { haversine, type PlaceData, type RecordValue } from "@jeswr/solid-places";
 import type { Position } from "./map";
 
-export type ParsedPosition = { position: Position } | { problem: string };
+/** A link from Google or Apple Maps often says what the place is called, too. */
+export type ParsedPosition = { position: Position; name?: string } | { problem: string };
 const NUMBER = String.raw`[+-]?\d{1,3}(?:\.\d+)?`;
 const PAIR = new RegExp(String.raw`^\s*(${NUMBER})°?\s*(?:,|;|\s)\s*(${NUMBER})°?\s*$`);
 const ANGLE = String.raw`(\d{1,3})\s*°\s*(?:(\d{1,2}(?:\.\d+)?)\s*['′’]\s*)?(?:(\d{1,2}(?:\.\d+)?)\s*(?:["″”]|'')\s*)?`;
@@ -41,10 +42,30 @@ function fromLink(url: URL): ParsedPosition | undefined {
   ];
   for (const candidate of candidates) {
     const found = pair(candidate);
-    if (found) return found;
+    if (!found) continue;
+    const name = linkName(url);
+    return name && "position" in found ? { ...found, name } : found;
   }
   return undefined;
 }
+/** The name in a link: `/maps/place/<name>/` or, from Apple Maps, `q=<name>`. */
+function linkName(url: URL): string | undefined {
+  const path = /\/maps\/place\/([^/]+)/.exec(url.pathname)?.[1]?.replaceAll("+", " ");
+  let name = url.searchParams.get("q") ?? undefined;
+  try {
+    if (path) name = decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+  name = name?.trim().slice(0, 256);
+  // A pin without a name is called by its position.
+  return name && !pair(name) && !name.includes("°") ? name : undefined;
+}
+/** Whether text is a link or a position rather than words to search for. */
+export const isPositionText = (text: string) =>
+  /(?:^|\s)https?:\/\/\S/i.test(text) ||
+  /^\s*geo:/i.test(text) ||
+  "position" in parsePosition(text);
 /** Read coordinates or a map link in the browser. The link is never opened. */
 export function parsePosition(text: string): ParsedPosition {
   const input = text.trim();
@@ -63,13 +84,14 @@ export function parsePosition(text: string): ParsedPosition {
   }
   let url: URL | undefined;
   try {
-    url = new URL(input);
+    // Phones share the name and the link together.
+    url = new URL(/https?:\/\/\S+/i.exec(input)?.[0] ?? input);
   } catch {}
   if (url && /^https?:$/.test(url.protocol)) {
     if (SHORT_LINKS.has(url.hostname))
       return {
         problem:
-          "Short links don’t contain the position. Open the link, then copy the full address from your browser.",
+          "Short links don’t contain the position. Search for the place by name, or open the link and copy the full address from your browser.",
       };
     if (SITES.test(url.hostname))
       return fromLink(url) ?? { problem: "This link doesn’t contain a position." };

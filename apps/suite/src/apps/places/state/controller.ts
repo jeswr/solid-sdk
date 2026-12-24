@@ -21,6 +21,7 @@ import { ownWrites } from "@/shell/lib/own-writes";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { sampleWeek } from "../demo/sample";
 import { readTimeline } from "../lib/import-worker";
+import { changedLists, type ListChange } from "../lib/lists";
 
 /** What the edit form shows. A star given elsewhere does not stop its changes. */
 const FORM_FIELDS = ["name", "category", "address", "notes", "latitude", "longitude"] as const;
@@ -97,7 +98,8 @@ export function placesController(
   let generation = 0;
   let queue = Promise.resolve();
   let confirmed = empty();
-  const edits = new Map<number, { url: string; patch: PlacePatch }>();
+  /** What each change on its way does to the places, over what the storage has confirmed. */
+  const edits = new Map<number, (place: RecordValue<PlaceData>) => PlacePatch | undefined>();
   let nextEdit = 0;
   const publish = (next: Partial<PlacesState>) => {
     if (!alive) return;
@@ -145,13 +147,13 @@ export function placesController(
     };
   }
   const visible = () => {
-    const byUrl = new Map(confirmed.places.map((place) => [place.url, place]));
-    for (const { url, patch } of edits.values()) {
-      const original = byUrl.get(url);
-      if (original)
-        byUrl.set(url, { ...original, data: { ...original.data, ...patch } as PlaceData });
-    }
-    return { ...confirmed, places: [...byUrl.values()] };
+    let { places } = confirmed;
+    for (const edit of edits.values())
+      places = places.map((place) => {
+        const patch = edit(place);
+        return patch ? { ...place, data: { ...place.data, ...patch } as PlaceData } : place;
+      });
+    return { ...confirmed, places };
   };
   // Opening writes folders, and an import writes many records; each write is announced back to
   // `refresh`. A reload started by those would run before Places is ready, fail, and replace the
@@ -240,7 +242,7 @@ export function placesController(
     if (!alive) return Promise.resolve(false);
     if (holds(place, patch)) return Promise.resolve(true);
     const id = ++nextEdit;
-    edits.set(id, { url: place.url, patch });
+    edits.set(id, ({ url }) => (url === place.url ? patch : undefined));
     ++generation;
     begin();
     let changed = false;
@@ -311,7 +313,11 @@ export function placesController(
    * Run one write after those before it, then show what it confirmed. Resolves to its result, or
    * to undefined once `failed` has explained why there is none.
    */
-  async function write<T>(change: Change<T>, problem: string): Promise<T | undefined> {
+  async function write<T>(
+    change: Change<T>,
+    problem: string,
+    ended: () => void = () => {},
+  ): Promise<T | undefined> {
     if (!alive) return undefined;
     ++generation;
     begin();
@@ -332,6 +338,7 @@ export function placesController(
       else onLost(lost(change, error));
       return undefined;
     } finally {
+      ended();
       finish();
       if (alive && state.status === "loading" && opening === undefined) void refresh();
     }
@@ -529,6 +536,46 @@ export function placesController(
       "Could not put everything back. Check your connection, then try again.",
     );
   };
+  /**
+   * Put places in a list, take them out of one, or both to rename it. Resolves to the places that
+   * were changed, for an undo, or to undefined once `failed` has explained why not all were. Each
+   * place gets this one change to whatever lists it has by then, so trying again does no harm.
+   */
+  async function relist(urls: readonly string[], change: ListChange) {
+    const chosen = new Set(urls);
+    const id = ++nextEdit;
+    edits.set(id, ({ url, data }) => {
+      const lists = chosen.has(url) ? changedLists(data, change) : undefined;
+      return lists && { lists };
+    });
+    const changed: string[] = [];
+    const work = async () => {
+      for (const place of confirmed.places) {
+        const { url } = place;
+        const lists = chosen.has(url) ? changedLists(place.data, change) : undefined;
+        if (!lists) continue;
+        const written = await repository.savePlace(place, {
+          lists: lists.length ? lists : undefined,
+        });
+        replace(place, written);
+        changed.push(url);
+        confirmed = {
+          ...confirmed,
+          places: confirmed.places.map((item) => (item.url === url ? written : item)),
+        };
+      }
+      return changed;
+    };
+    const { add, remove } = change;
+    const done = await write(
+      { what: `list ${add ?? remove}`, work },
+      "Could not change this list for every place. Check your connection, then try again.",
+      () => edits.delete(id),
+    );
+    // Someone else may have changed one of these places, which only the storage can tell.
+    if (!done && alive) void refresh();
+    return done;
+  }
   const publishImport = (next: Partial<PlacesState["import"]>) =>
     publish({ import: { ...state.import, ...next } });
   async function readFile(file: File) {
@@ -614,6 +661,7 @@ export function placesController(
     open,
     refresh,
     save,
+    relist,
     addPlace,
     addVisit,
     saveVisit,

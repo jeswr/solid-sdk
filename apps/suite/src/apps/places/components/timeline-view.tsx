@@ -137,12 +137,18 @@ export function TimelineView({
         >
           <ChevronRight size={16} aria-hidden="true" />
         </IconButton>
-        {rows.length > 0 && (
-          <p className="pl-muted">
-            {plural(visits, "visit")}
-            {travelled > 0 && ` · ${distance(travelled)} travelled`}
-          </p>
-        )}
+        {/* Heard on every change of day, so it says which day it is about. */}
+        <p role="status" className="pl-muted">
+          <span className="sr-only">{dayTitle(day)}: </span>
+          {rows.length > 0 ? (
+            <>
+              {plural(visits, "visit")}
+              {travelled > 0 && ` · ${distance(travelled)} travelled`}
+            </>
+          ) : (
+            <span className="sr-only">nothing recorded</span>
+          )}
+        </p>
       </div>
       {rows.length === 0 ? (
         <EmptyState

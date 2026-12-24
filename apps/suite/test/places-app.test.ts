@@ -34,6 +34,11 @@ window.history.pushState = (...args) => {
   push(...args);
   announce();
 };
+const swap = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args) => {
+  swap(...args);
+  announce();
+};
 vi.mock("next/navigation", () => ({
   usePathname: () => "/places",
   useSearchParams: () =>
@@ -279,6 +284,8 @@ it.each([
   await pressEscape();
   expect(document.querySelector("[role=dialog]")).toBeNull();
   await click(named(name));
+  // A new place shows its fields once there is something to put in them.
+  if (name === "New place") await click(named("Set the position another way"));
   await type("Notes", "Closed on Mondays");
   await pressEscape();
   expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(question);
@@ -335,4 +342,46 @@ it("says that a place wasn't saved after leaving Places, until it is or the acco
   await lose();
   signOut();
   expect(messages()).toEqual([]);
+});
+const inLists = (name: string, lists: string[]): RecordValue<PlaceData> => ({
+  url: `https://pod.example/places/places/${name}.ttl`,
+  etag: '"1"',
+  data: { ...place.data, name, lists },
+});
+it("deletes a list without its places, leaves its address, and brings it back", async () => {
+  const repo = setup();
+  const shown = vi.spyOn(toast, "success");
+  const all = [place, inLists("Pond", ["Ghent"]), inLists("Hill", ["ghent", "Views"])];
+  repo.load.mockResolvedValue({ ...snapshot(), places: all });
+  window.history.replaceState(null, "", "/places?view=places&list=Ghent");
+  await openApp();
+  expect(text()).toContain("2 places in Ghent");
+  await key(named("Options for the list Ghent"), "Enter");
+  const item = [...document.querySelectorAll("[role=menuitem]")].find(
+    ({ textContent }) => textContent === "Delete list",
+  );
+  await click(item!);
+  await act(async () => vi.waitFor(() => expect(repo.savePlace).toHaveBeenCalledTimes(2)));
+  expect(repo.savePlace.mock.calls.map(([, patch]) => patch)).toEqual([
+    { lists: undefined },
+    { lists: ["Views"] },
+  ]);
+  expect(window.location.search).toBe("?view=places");
+  expect(text()).toContain("3 places");
+  await act(async () => vi.waitFor(() => expect(shown).toHaveBeenCalled()));
+  const [message, options] = shown.mock.lastCall as unknown as [
+    string,
+    { description: string; action: { onClick: () => void } },
+  ];
+  expect([message, options.description]).toEqual([
+    "Deleted the list 'Ghent'",
+    "Its 2 places are still here.",
+  ]);
+  repo.savePlace.mockClear();
+  await act(async () => options.action.onClick());
+  expect(repo.savePlace.mock.calls.map(([, patch]) => patch)).toEqual([
+    { lists: ["Ghent"] },
+    { lists: ["Views", "Ghent"] },
+  ]);
+  expect(shown).toHaveBeenLastCalledWith("The list 'Ghent' is back");
 });
