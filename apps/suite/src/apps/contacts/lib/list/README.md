@@ -61,7 +61,7 @@ or set undefined for their defaults. Errors never echo contact data or queries.
   digits (300), organization substring (200), label (150), name substring (100), address (90),
   birthday (80), note (70), then the guesses: whole name token within one Levenshtein
   insertion/deletion/substitution (50, normalized query ≥3 Unicode code points) and another
-  country's number (40). Guesses are dropped once three contacts match for sure. Nickname, label,
+  country's number (40). Near names are dropped once any contact matches for sure. Nickname, label,
   address, birthday and note match only at the start of a word, and not for one Latin letter or
   digit. Transpositions cost two edits; typo matching applies to names only.
   Every supplied name variant is searchable, including `displayName` alongside

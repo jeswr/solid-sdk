@@ -176,7 +176,8 @@ test("renaming parsed contacts preserves every structured value node and its met
 
 test("a plain phone link has no label, and gets none when another phone is added", async () => {
   const dataset = await parse(
-    '<#this> a vcard:Individual; vcard:fn "Alice"; vcard:hasTelephone <tel:+441234567> .',
+    `@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+    <#this> a vcard:Individual; vcard:fn "Alice"; vcard:hasTelephone <tel:+441234567> .`,
     ALICE,
   );
   const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
@@ -195,7 +196,8 @@ test("a plain phone link has no label, and gets none when another phone is added
 
 test("an unrelated edit keeps a second note and organisation of another app's", async () => {
   const dataset = await parse(
-    `<#this> a vcard:Individual; vcard:fn "Alice"; vcard:note "One", "Two";
+    `@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+    <#this> a vcard:Individual; vcard:fn "Alice"; vcard:note "One", "Two";
       vcard:organization-name "Acme", "Lane Ltd" .`,
     ALICE,
   );

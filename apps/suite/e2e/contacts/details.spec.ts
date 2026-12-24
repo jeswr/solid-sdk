@@ -164,6 +164,7 @@ test("going somewhere right after typing in the search stays there", async ({ pa
   await contactRow(page, "Ada Fern").click();
   await expect(card(page)).toBeVisible();
   await search.fill("bob");
+  await search.press("Escape");
   await card(page).getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await page.waitForTimeout(700);

@@ -251,17 +251,8 @@ export function applyContact(contact: Contact, data: ContactData): void {
     (data[TYPES_OF[field]] === undefined ||
       comparableTypes(field, data[TYPES_OF[field]]) ===
         comparableTypes(field, before[TYPES_OF[field]]));
-  /** Only what someone changed: a value without a type stays as it was written. */
-  const changed = (field: PointField) => {
-    const old = before[TYPES_OF[field]] ?? {};
-    return Object.fromEntries(
-      Object.entries(data[TYPES_OF[field]] ?? {}).filter(
-        ([value, types]) => [...types].sort().join(" ") !== old[value]?.toSorted().join(" "),
-      ),
-    );
-  };
-  if (!same("emails")) writer.setEmails(data.emails ?? [], changed("emails"));
-  if (!same("phones")) writer.setPhones((data.phones ?? []).map(barePhone), changed("phones"));
+  if (!same("emails")) writer.setEmails(data.emails ?? [], data.emailTypes);
+  if (!same("phones")) writer.setPhones((data.phones ?? []).map(barePhone), data.phoneTypes);
   // The account first: a contact with websites and no account says so. Only when one of them
   // changes, because it says so in the document.
   const webId = safeHttpIri(data.webId);

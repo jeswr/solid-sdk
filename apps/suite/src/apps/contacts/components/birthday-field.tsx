@@ -14,7 +14,8 @@ export function birthdayParts(value: string): Record<Part, string> {
 }
 export function birthdayValue({ year, month, day }: Record<Part, string>): string {
   if (!year && !month && !day) return "";
-  return `${year || "-"}-${month}-${day && day.padStart(2, "0")}`;
+  // Padding an empty day would fill it in.
+  return `${year || "-"}-${month}-${day ? day.padStart(2, "0") : ""}`;
 }
 /** Day, month and year in the order the reader's language writes them. */
 function order(locale: string | undefined): Part[] {

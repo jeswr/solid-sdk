@@ -109,8 +109,8 @@ surviving duplicate gets back the links already removed and leaves Trash. Reject
 `outcome` (`unchanged`, `pending`, `conflict`, `unknown`) says what is guaranteed.
 
 Deleting a duplicate discards whatever its document holds beyond what the merge carries: its UID,
-creation date and unchosen name/organisation/note/WebID by design, and also contact-point types,
-other properties (addresses, birthdays, other apps' RDF) and other subjects. `mergeLosses` finds the
+creation date and unchosen name/organisation/job title/note/WebID by design, and also other
+properties (a birthday or photo the kept contact has too, other apps' RDF) and other subjects. `mergeLosses` finds the
 latter, like migration's lossless check, and the review lists them before the merge. All of it stays
 with the copy in Trash until that expires. A star, and the count behind Frequently contacted, are
 added to the kept contact's own (`useStarred().merge`, `useUsage().merge`).

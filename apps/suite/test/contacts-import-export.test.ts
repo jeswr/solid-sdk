@@ -28,7 +28,7 @@ describe("vCard preview and export", () => {
       card(
         "Mira",
         "TEL;VALUE=uri:tel:*100%23\r\na.URL:https://mira.example/\r\na.X-ABLABEL:Portfolio\r\n" +
-          "TITLE:Baker\r\nTITLE:Editor\r\n",
+          "TITLE:Baker\r\nTITLE: \r\nTITLE:Editor\r\n",
       ),
       [],
     );
