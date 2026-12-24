@@ -590,6 +590,16 @@ describe("importing the chosen contacts as one batch", () => {
     });
     expect(fileLabels(rows)).toEqual(["Family", "Work", "Club"]);
   });
+  it("passes on the ones that may still be added, so that Undo can take them back", async () => {
+    const one = target();
+    one.createMany.mockResolvedValueOnce({
+      created: ["id-one"],
+      failed: [1, 2].map((index) => ({ index, reason: "It may still be added." })),
+      pending: ["id-three"],
+    });
+    const result = await importContacts(rows, one, {}, () => {});
+    expect(result).toMatchObject({ imported: ["id-one"], pending: ["id-three"] });
+  });
   it("reports labels that could not be added, and adds none when nothing was saved or asked", async () => {
     const one = target();
     one.addLabel.mockRejectedValueOnce(new Error("refused"));
