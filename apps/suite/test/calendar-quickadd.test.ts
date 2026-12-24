@@ -680,6 +680,7 @@ describe("named days and ranges", () => {
   it.each([
     "Lunch at 13pm",
     "Lunch 3-2pm friday",
+    "Lunch 12:30-12pm friday",
     "Lunch 1 pm",
     "Lunch 25:00",
     "Dinner next friday at 7",

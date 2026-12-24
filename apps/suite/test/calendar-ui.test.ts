@@ -3114,7 +3114,10 @@ async function unreadableCalendar(status = 503) {
   (account as { fetch: typeof fetch }).fetch = async (input, init) => {
     if (init?.method === "PUT") pod.puts.push(String(input));
     return pod.answer !== undefined && String(input) === url
-      ? new Response(null, { status: pod.answer })
+      ? new Response(pod.answer === 200 ? "not Turtle" : null, {
+          status: pod.answer,
+          headers: { "content-type": "text/turtle" },
+        })
       : original(input, init);
   };
   return pod;
@@ -3160,6 +3163,17 @@ it("offers a first calendar when the one that is listed was deleted", async () =
     expect((await held.context.createFirst()).title).toBe("My calendar");
   });
   expect(pod.puts).toContain(`${DEMO_ROOT}calendar/my-calendar.ttl`);
+});
+it.each([
+  403, 200,
+])("makes a first calendar at an address of its own beside one that can never be read (%s)", async (status) => {
+  const pod = await unreadableCalendar(status);
+  const held = await calendarContext();
+  await settle();
+  await act(async () => {
+    expect((await held.context.createFirst()).title).toBe("My calendar");
+  });
+  expect(pod.puts.some((url) => /calendar\/my-calendar-[^/]+\.ttl$/.test(url))).toBe(true);
 });
 it("doesn't open quick create or an import into a new calendar while one can't be read", async () => {
   const pod = await unreadableCalendar();

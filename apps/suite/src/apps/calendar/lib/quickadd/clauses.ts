@@ -150,7 +150,7 @@ function clockRange(text: string): [string, string] | undefined {
     return (Number(h) % 12) * 60 + Number(m ?? 0);
   };
   // "1-2pm" says pm for both, and "11-1pm" crosses noon. "3-2pm" is more likely a slip.
-  const crosses = toHalf && minutes(from) > minutes(to) && hour >= 6;
+  const crosses = toHalf && minutes(from) > minutes(to) && hour >= 6 && hour !== 12;
   const half = hour > 12 ? "" : crosses ? (toHalf === "pm" ? "am" : "pm") : toHalf;
   return [`${from}${fromHalf ?? half}`, `${to}${toHalf}`];
 }

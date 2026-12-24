@@ -22,7 +22,7 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
 import { calendarHolding, eventDocument, type SeriesMutations } from "./editing";
-import { FIRST_CALENDAR, isGone, NOT_LOADED } from "./first-calendar";
+import { FIRST_CALENDAR, isGone, mayStillLoad, NOT_LOADED } from "./first-calendar";
 import { discoverImports } from "./imported";
 import { intentsKey } from "./intents";
 import { CalendarNotEmptyError, deleteCalendar, updateCalendar } from "./manage";
@@ -83,8 +83,8 @@ async function loadCalendars(account: CalendarAccount) {
     calendars,
     imported: imports.imported,
     added,
-    /** One of the person's own calendars is there but couldn't be read. */
-    unread: warnings.some(({ error }) => !isGone(error)),
+    /** One of the person's own calendars is there but couldn't be read just now. */
+    unread: warnings.some(({ error }) => mayStillLoad(error)),
     warnings: [...warnings, ...imports.warnings],
   };
 }
@@ -545,7 +545,10 @@ function SessionCalendarProvider({
       if (!navigator.onLine) throw new Error("You're offline. Reconnect to save your first event.");
       let url: string;
       try {
-        url = await createCalendar(session, FIRST_CALENDAR.title, FIRST_CALENDAR.colour);
+        url = await createCalendar(session, FIRST_CALENDAR.title, FIRST_CALENDAR.colour, {
+          // A broken one may have the usual address.
+          exclusive: current.warnings.some(({ error }) => !isGone(error)),
+        });
       } catch (error) {
         // Another device may have made it meanwhile: the next attempt then finds it.
         reload();

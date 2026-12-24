@@ -149,7 +149,7 @@ export async function loadSharedCalendar(
       shared: {
         host: new URL(url).host,
         ...(known?.owner ? { owner: known.owner } : {}),
-        // Never offered on a guess.
+        // Never offered when the pod says nothing. Saving still reports a refusal.
         canEdit: may ?? false,
         account: sharedAccount(session, url),
         reader,

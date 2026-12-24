@@ -213,9 +213,12 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await ask.getByRole("button", { name: "Delete calendar", exact: true }).click();
   await expect(ask).toBeHidden();
   await reload(page);
-  // It was the only calendar, so the account is as new again.
+  // The list has loaded: another journey may have left a calendar in this account.
   await expect(
-    page.getByRole("heading", { name: "Your calendar starts here", exact: true }),
+    page
+      .getByRole("heading", { name: "Your calendar starts here", exact: true })
+      .or(page.getByRole("checkbox", { name: /^Show .* calendar$/ }))
+      .first(),
   ).toBeVisible();
   await expect(box("Garden")).toHaveCount(0);
 });
