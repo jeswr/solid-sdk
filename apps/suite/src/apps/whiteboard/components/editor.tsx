@@ -284,6 +284,7 @@ export function BoardEditor({
   onShare,
   watch,
   joined,
+  made,
   me,
   owner = true,
 }: {
@@ -309,6 +310,8 @@ export function BoardEditor({
   onShare?: (() => void) | undefined;
   /** What another tab had saved for this new board before it got here. */
   joined?: Arrival | undefined;
+  /** The drawing a new board was made with in the pod. */
+  made?: Scene | undefined;
   /** Calls back when the board may have changed in the pod. */
   watch?: ((check: () => void) => () => void) | undefined;
   /** The WebID that comments are written as. Without one they can only be read. */
@@ -496,7 +499,7 @@ export function BoardEditor({
     if (readOnly) return;
     const next = withArrivals(drawn);
     if (board.descriptor) {
-      writer.adopt(board);
+      writer.adopt(board, made ?? null);
       return writer.update(next);
     }
     const draft = { ...board, scene: next };
@@ -549,8 +552,10 @@ export function BoardEditor({
   // A new board now has its address: what was drawn since it was sent goes after it.
   const settled = useRef(() => {});
   settled.current = () => {
-    if (board.descriptor && (hasDraft || latest.current !== board.scene))
-      publish.current(latest.current);
+    if (!board.descriptor) return;
+    // From here on others may draw on it too, even if nothing more is drawn here.
+    writer.adopt(board, made ?? null);
+    if (hasDraft || latest.current !== board.scene) publish.current(latest.current);
   };
   const address = useRef(board.descriptor);
   useLayoutEffect(() => {

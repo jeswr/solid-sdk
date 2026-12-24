@@ -58,6 +58,7 @@ import {
   isSameCopy,
   missingPictures,
 } from "../lib/drafts";
+import { lookOften } from "../lib/look";
 import { mergeScenes } from "../lib/merge";
 import {
   type Board,
@@ -343,6 +344,7 @@ function Boards({ session }: { session: PodSession }) {
       noteInPod({ ...saved, scene: sent });
       firstIds.current.set(saved.id, id);
       addresses.current.set(id, saved.id);
+      made.current.set(saved.id, sent);
       dirty.current.delete(id);
       pendingFields.current.delete(id);
       saved.scene = drawn;
@@ -354,12 +356,19 @@ function Boards({ session }: { session: PodSession }) {
       arrived.current.set(saved.id, saved);
       if (!live.current) return;
       // Together, so an open board never goes missing and closes its editor.
-      setBoards((current) => current.map((b) => (b.id === id ? saved : b)));
+      // A listing made meanwhile may hold it already.
+      setBoards((current) =>
+        current.some((b) => b.id === id)
+          ? current.filter((b) => b.id !== saved.id).map((b) => (b.id === id ? saved : b))
+          : current,
+      );
       setSelected((current) => (current === id ? saved.id : current));
       if (boardInAddress() === id) showInAddress(saved.id, "replace");
     },
     [keep, noteInPod],
   );
+  /** The drawing each new board was made with, which is what the pod has until the next save. */
+  const made = useRef(new Map<string, Scene>());
   /** What another tab had already saved for a new board, for its editor here to take in. */
   const joined = useRef(new Map<string, Arrival>());
   /** Sends a new board. An open editor sends later strokes itself; without one they go here. */
@@ -470,7 +479,9 @@ function Boards({ session }: { session: PodSession }) {
         for (const asked of renames.current.values()) delete asked.saved;
         const merged = new Map(loaded.map((b) => [b.id, b]));
         // A board opened meanwhile may have been drawn on and saved since it was listed.
-        for (const b of latest.current) if (writers.current.has(b.id)) merged.set(b.id, b);
+        // One that has just been given its address is in `arrived`, under that.
+        for (const b of latest.current)
+          if (writers.current.has(b.id) && !addresses.current.has(b.id)) merged.set(b.id, b);
         for (const b of [...arrived.current.values(), ...dirty.current.values()])
           merged.set(b.id, b);
         setBoards([...merged.values()].filter((b) => !deleting.current.has(b.id)));
@@ -785,15 +796,22 @@ function Boards({ session }: { session: PodSession }) {
     setQuery(words);
   };
   const watch = useCallback(
-    (check: () => void) =>
-      reloadOnChange(
+    (check: () => void) => {
+      const stop = reloadOnChange(
         session,
         async () => check(),
         (url) => {
           const blob = latest.current.find((b) => b.id === openId.current)?.blob;
           return !!blob && changeTouches(url, [blob]);
         },
-      ),
+      );
+      // The demo says when it changes. A real pod is asked, or people drawing here would not show.
+      const stopLooking = session.mode === "demo" ? () => {} : lookOften(check);
+      return () => {
+        stop();
+        stopLooking();
+      };
+    },
     [session],
   );
   let content: ReactNode;
@@ -821,6 +839,7 @@ function Boards({ session }: { session: PodSession }) {
         headerSlot={headerSlot}
         me={session.webId}
         watch={watch}
+        made={made.current.get(board.id)}
         joined={joined.current.get(firstIds.current.get(board.id) ?? "")}
         onShare={
           repository && canShare(board) && session.mode !== "extension"

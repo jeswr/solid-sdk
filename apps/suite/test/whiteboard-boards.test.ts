@@ -495,7 +495,9 @@ describe("saving a board someone else is saving too", () => {
     await writer.refresh();
     expect(parts.repo.read).not.toHaveBeenCalled();
     parts.repo.theirs(plus(box("theirs")));
-    await writer.refresh();
+    // Asked again before the first answer: once is enough.
+    await Promise.all([writer.refresh(), writer.refresh()]);
+    expect(parts.repo.read).toHaveBeenCalledOnce();
     expect(arrivals).toHaveLength(1);
     expect(states).toEqual(["saved"]);
     // The editor hands the new drawing back; it is not sent again.
@@ -518,6 +520,20 @@ describe("saving a board someone else is saving too", () => {
     const quiet = open({ ...parts, board: await parts.repo.read() }, true, plain);
     await quiet.writer.refresh();
     expect(quiet.arrivals).toHaveLength(0);
+  });
+  it("takes in what others draw on a board just made, before anything more is drawn here", async () => {
+    const parts = pod();
+    const unmade = { ...parts.board, id: "local:1", descriptor: "", blob: "", etag: null };
+    const { writer, arrivals } = open({ ...parts, board: unmade }, false);
+    writer.adopt(parts.board, parts.board.scene);
+    // Its address is settled once.
+    writer.adopt({ ...parts.board, etag: "other" }, null);
+    writer.update(parts.board.scene);
+    await writer.flush();
+    expect(parts.state.saves).toBe(0);
+    parts.repo.theirs(plus(box("theirs")));
+    await writer.refresh();
+    expect(arrivals).toHaveLength(1);
   });
   it("sends a large board less often, but not so seldom that much could be lost", async () => {
     vi.useFakeTimers();

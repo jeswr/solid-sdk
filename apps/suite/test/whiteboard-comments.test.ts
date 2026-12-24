@@ -11,7 +11,7 @@ import {
   text,
   writtenIn,
 } from "@jeswr/excalidraw-scene";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bringBack,
   COMMENTS_KEY,
@@ -25,6 +25,7 @@ import {
   threadsOf,
   withoutComments,
 } from "../src/apps/whiteboard/lib/comments";
+import { LOOK_MS, lookOften } from "../src/apps/whiteboard/lib/look";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { addNotes, afterNote, linesForNotes, makeNote } from "../src/apps/whiteboard/lib/notes";
 import { comment, commit, history, redo, undo } from "../src/apps/whiteboard/state/history";
@@ -197,5 +198,30 @@ describe("sticky notes in quantity", () => {
     expect(afterNote(free, note)).toEqual([200, 0]);
     const taken = addElement(free, text(250, 20, "Here already"));
     expect(afterNote(taken, note)[0]).toBeGreaterThan(200);
+  });
+});
+
+describe("looking for what others drew", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  it("goes on while the page is on screen, until it is stopped", () => {
+    vi.useFakeTimers();
+    const page = { visibilityState: "visible" };
+    vi.stubGlobal("document", page);
+    const check = vi.fn();
+    const stop = lookOften(check);
+    vi.advanceTimersByTime(LOOK_MS * 2);
+    expect(check).toHaveBeenCalledTimes(2);
+    page.visibilityState = "hidden";
+    vi.advanceTimersByTime(LOOK_MS * 2);
+    expect(check).toHaveBeenCalledTimes(2);
+    page.visibilityState = "visible";
+    vi.advanceTimersByTime(LOOK_MS);
+    expect(check).toHaveBeenCalledTimes(3);
+    stop();
+    vi.advanceTimersByTime(LOOK_MS * 2);
+    expect(check).toHaveBeenCalledTimes(3);
   });
 });

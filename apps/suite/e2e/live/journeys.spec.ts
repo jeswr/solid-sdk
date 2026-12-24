@@ -410,6 +410,9 @@ test.describe("two people", () => {
     const shape = (on: Page, name: RegExp) => on.getByRole("button", { name });
     await add(page, "r");
     await expect(page.locator(".wb-save")).toHaveText("Saved");
+    // It was once listed twice, when it was made before the list had loaded.
+    await expect(page).toHaveURL(/board=https/);
+    await expect(page.getByRole("link", { name: "Plot plan", exact: true })).toHaveCount(1);
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await shareWithBob(page, dialog, "Editor");

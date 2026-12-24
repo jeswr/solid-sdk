@@ -7,13 +7,12 @@ import { OpenWithAccount } from "@/components/open-with-account";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { lookOften } from "../lib/look";
 import type { Board } from "../lib/repository";
 import { openSharedBoard, PrivateBoardError, type SharedBoard } from "../lib/shared-board";
 import type { BoardAutosave } from "../state/autosave";
 import { BoardEditor } from "./editor";
 
-/** How often another person's board is checked for what others have drawn. */
-const LOOK_MS = 5000;
 type Opened = { board: Board; access: SharedBoard } | { error: Error };
 /** A board in someone else's pod, opened from its link: to look at, or to draw on together. */
 export function SharedBoardView({
@@ -71,12 +70,6 @@ export function SharedBoardView({
     },
     [release],
   );
-  const watch = useCallback((check: () => void) => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") check();
-    }, LOOK_MS);
-    return () => clearInterval(timer);
-  }, []);
   if (!opened)
     return (
       <div className="wb-page">
@@ -130,7 +123,7 @@ export function SharedBoardView({
         repository={access}
         readOnly={!access.canEdit}
         headerSlot={headerSlot}
-        watch={watch}
+        watch={lookOften}
         me={access.canEdit ? session.webId : undefined}
         owner={false}
         onBack={onBack}
