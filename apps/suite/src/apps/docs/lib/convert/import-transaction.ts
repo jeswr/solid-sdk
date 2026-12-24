@@ -4,7 +4,23 @@ import { DOCS_SLUG } from "@jeswr/solid-docs/layout";
 /** Track only this import's create-only writes, never the original or shared setup. */
 export function importTransaction(session: { storageUrl: string; fetch: typeof fetch }) {
   const root = new URL(DOCS_SLUG, session.storageUrl).href;
-  const created = new Map<string, string | null>();
+  const created = new Map<string, { etag: string | null; body: BodyInit | null | undefined }>();
+  /** Community Solid Server answers a PUT without an ETag: take it from what is stored, and only
+   * while that is byte for byte what this import sent. */
+  const readBack = async (url: string, body: BodyInit | null | undefined) => {
+    const response = await session.fetch(url, { cache: "no-store", redirect: "error" });
+    const etag = response.headers.get("etag");
+    if (!response.ok || !etag || etag.startsWith("W/")) return null;
+    const [stored, sent] = await Promise.all([
+      response.arrayBuffer(),
+      new Response(body).arrayBuffer(),
+    ]);
+    const expected = new Uint8Array(sent);
+    return stored.byteLength === sent.byteLength &&
+      new Uint8Array(stored).every((byte, index) => byte === expected[index])
+      ? etag
+      : null;
+  };
   const http: typeof fetch = async (input, init) => {
     const response = await session.fetch(input, init);
     const url = String(input);
@@ -16,8 +32,21 @@ export function importTransaction(session: { storageUrl: string; fetch: typeof f
       url.startsWith(root) &&
       (relative.includes("/") || relative.endsWith(".ttl")) &&
       (headers.get("if-none-match") === "*" || created.has(url))
-    )
-      created.set(url, response.headers.get("etag"));
+    ) {
+      const etag = response.headers.get("etag");
+      created.set(url, { etag, body: init.body });
+      // The next save of a document needs its ETag at once; pictures and updates only to clean up.
+      if (!etag && url.endsWith(".ttl")) {
+        const stored = await readBack(url, init.body).catch(() => null);
+        if (stored) {
+          created.set(url, { etag: stored, body: init.body });
+          const received = new Headers(response.headers);
+          received.set("etag", stored);
+          const { status, statusText } = response;
+          return new Response(response.body, { status, statusText, headers: received });
+        }
+      }
+    }
     return response;
   };
   return {
@@ -31,14 +60,15 @@ export function importTransaction(session: { storageUrl: string; fetch: typeof f
           (a.endsWith("/") ? b.length - a.length : a.length - b.length),
       );
       for (const url of urls) {
-        let etag = created.get(url);
+        const made = created.get(url);
+        let etag = made?.etag;
         if (url.endsWith("/")) {
           // Membership changes the container validator as children are removed.
           const current = await session.fetch(url, { method: "HEAD", redirect: "error" });
           if (current.status === 404 || current.status === 410) continue;
           if (!current.ok) throw new Error("Couldn't inspect an incomplete import");
           etag = current.headers.get("etag");
-        }
+        } else if (!etag) etag = await readBack(url, made?.body);
         // A changed snapshot/asset belongs to another writer. Never delete it.
         if (!etag || etag.startsWith("W/")) throw new Error("Missing import cleanup validator");
         const response = await session.fetch(url, {
