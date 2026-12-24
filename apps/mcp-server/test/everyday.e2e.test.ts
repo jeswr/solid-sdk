@@ -218,8 +218,14 @@ it("refuses every change on a read-only server, and leaves the pod as it was", a
     ["tasks_update", { id: "tasks/projects/inbox/a.ttl", done: true }],
     ["notes_add", { title: "X" }],
     ["bookmarks_add", { url: "https://example.org/" }],
+    ["calendar_update", { id: "calendar/personal/a.ttl", title: "X" }],
+    ["contacts_add", { name: "X" }],
+    ["contacts_update", { id: "contacts/people/a.ttl", name: "X" }],
+    ["notes_update", { id: "notes/a.ttl", append: "X" }],
+    ["bookmarks_update", { id: "bookmarks/a", title: "X" }],
+    ["item_remove", { type: "note", id: "notes/a.ttl", title: "X" }],
   ] as const)
     expect(await refuse(name, args)).toMatch(/read-only/);
-  for (const path of ["calendar/", "tasks/", "notes/", "bookmarks/"])
+  for (const path of ["calendar/", "tasks/", "notes/", "bookmarks/", "contacts/"])
     expect((await account.fetcher(`${account.podRoot}${path}`)).status).toBe(404);
 });

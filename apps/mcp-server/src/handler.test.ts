@@ -425,7 +425,7 @@ describe("OAuth composition", () => {
     expect(consent.html).toContain("&lt;script&gt;");
     expect(consent.html).toContain("Read your calendar, tasks, contacts, notes and saved links");
     expect(consent.html).toContain(
-      "Add, change or remove your events, tasks, notes, links or files",
+      "Add, change or remove your events, tasks, contacts, notes, links or files",
     );
     expect(consent.html).not.toContain("Add calendar events");
     expect(consent.html).not.toContain("pod-code");
