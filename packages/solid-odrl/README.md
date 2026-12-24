@@ -158,6 +158,8 @@ has no such exception.
   Pass `PolicyReadOptions.allowedActionIris` to admit specific extension actions
   by exact IRI match. For example, with `const options = { allowedActionIris: ["urn:example:pay"] }`,
   call `policyFromRdf(dataset, options)` or `parsePolicy(turtle, undefined, undefined, options)`.
+  A term from a vocabulary the reader does not know counts as a limit it cannot read. If your
+  code reads and applies such terms itself, name them in `PolicyReadOptions.handledTerms`.
 - Evaluate: `evaluate`, `constraintSatisfied`, `matchingPermissions`.
 - Delegation: `evaluateDelegated`, `delegationProvenance`.
 - Adapters: `requestContextFromA2AIntent` (`undefined` for a verb with no ODRL mapping: do

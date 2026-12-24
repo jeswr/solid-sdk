@@ -356,6 +356,7 @@ export function policyFromRdf(dataset: DatasetCore, options?: PolicyReadOptions)
 // @public
 export interface PolicyReadOptions {
     readonly allowedActionIris?: readonly string[];
+    readonly handledTerms?: readonly string[];
 }
 
 // @public

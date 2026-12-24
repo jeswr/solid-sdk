@@ -9,6 +9,7 @@ import {
   constraintSatisfied,
   evaluate,
   type OdrlPolicy,
+  type PolicyReadOptions,
   parsePolicy,
   policyToRdf,
   type RequestContext,
@@ -27,14 +28,19 @@ const REQUEST: RequestContext = {
   attributes: { count: 0, recipient: BOB, purpose: "urn:p:care" },
 };
 
-function read(body: string): Promise<OdrlPolicy | undefined> {
-  return parsePolicy(`
+function read(body: string, options?: PolicyReadOptions): Promise<OdrlPolicy | undefined> {
+  return parsePolicy(
+    `
     @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
     @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
     @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
     @prefix ex: <https://ns.example/> .
     <https://alice.example/p> a odrl:Set ; ${body} .
-  `);
+  `,
+    undefined,
+    undefined,
+    options,
+  );
 }
 const permission = (terms = "") => `odrl:permission [ odrl:action odrl:distribute ; ${terms} ]`;
 const prohibition = (terms: string) => `${permission()} ; odrl:prohibition [ ${terms} ]`;
@@ -381,4 +387,27 @@ it("never satisfies the constraint that stands for one it could not read", async
   expect(
     constraintSatisfied(unread, REQUEST, NOW, { resolvePartyCollection: () => new Set([BOB]) }),
   ).toBe(false);
+});
+
+describe("terms the caller handles itself", () => {
+  const options = { handledTerms: ["https://ns.example/seats"] };
+  const outcome = (policy: OdrlPolicy | undefined) => policy && decide(policy);
+  const seats = "ex:seats 4";
+  it.each([
+    ["a permission", permission(seats)],
+    [
+      "a constraint",
+      permission(
+        constraint(
+          `odrl:leftOperand odrl:recipient ; odrl:operator odrl:eq ; odrl:rightOperand <${BOB}> ; ${seats}`,
+        ),
+      ),
+    ],
+    ["a prohibition", prohibition(`odrl:action odrl:delete ; ${seats}`)],
+  ])("do not count as unread on %s, and any other term still does", async (_on, body) => {
+    const rooms = body.replace(seats, `${seats} ; ex:rooms 2`);
+    expect(outcome(await read(body, options))).toBe("permit");
+    expect(outcome(await read(body))).not.toBe("permit");
+    expect(outcome(await read(rooms, options))).not.toBe("permit");
+  });
 });

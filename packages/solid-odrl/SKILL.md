@@ -94,3 +94,5 @@ never fulfilled, and return `undefined` for a policy that prohibits one. To read
 action, pass its exact IRI in `PolicyReadOptions.allowedActionIris` as the second
 argument to `policyFromRdf` or the fourth argument to `parsePolicy`. List only the
 IRIs your profile handles. A profile must supply its own evaluation semantics.
+Likewise, `PolicyReadOptions.handledTerms` names the extra predicates on rules, duties and
+constraints that your code applies itself; any other unknown one counts as an unread limit.

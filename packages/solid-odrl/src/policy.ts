@@ -554,6 +554,11 @@ export interface PolicyReadOptions {
    * fulfilled, and a prohibition with one makes the policy unreadable.
    */
   readonly allowedActionIris?: readonly string[];
+  /**
+   * Predicates on rules, duties and constraints that the caller reads and applies itself, by
+   * exact match. Any other term this reader does not know counts as a limit it cannot read.
+   */
+  readonly handledTerms?: readonly string[];
 }
 
 /**
@@ -568,7 +573,7 @@ export function policyFromRdf(
   options?: PolicyReadOptions,
 ): OdrlPolicy | undefined {
   const [node] = wrapPolicy(dataset).policies();
-  return node === undefined ? undefined : projectPolicy(node, options?.allowedActionIris ?? []);
+  return node === undefined ? undefined : projectPolicy(node, options ?? {});
 }
 
 /**
@@ -644,8 +649,14 @@ const POLICY_TERMS: ReadonlySet<string> = new Set([
 ]);
 
 /** Whether every term stated about a rule, duty or constraint that may limit it is `known`. */
-function understood(node: TermWrapperType, known: ReadonlySet<string>): boolean {
-  return [...limitingPredicates(node)].every((predicate) => known.has(predicate));
+function understood(
+  node: TermWrapperType,
+  known: ReadonlySet<string>,
+  { handledTerms = [] }: PolicyReadOptions,
+): boolean {
+  return [...limitingPredicates(node)].every(
+    (predicate) => known.has(predicate) || handledTerms.includes(predicate),
+  );
 }
 
 /** The terms that name one thing outright: an IRI that no refinement narrows. */
@@ -680,10 +691,7 @@ function union(...sets: readonly ReadonlySet<TermWrapperType>[]): Set<TermWrappe
 }
 
 /** Project a {@link PolicyNode} to a plain {@link OdrlPolicy}, or `undefined`. */
-function projectPolicy(
-  node: PolicyNode,
-  allowedActionIris: readonly string[],
-): OdrlPolicy | undefined {
+function projectPolicy(node: PolicyNode, options: PolicyReadOptions): OdrlPolicy | undefined {
   if (![...odrlPredicates(node)].every((term) => POLICY_TERMS.has(term))) return undefined;
   const type = firstPolicyType(node.types);
   const profiles = [...node.profiles].filter((t) => t.termType === "NamedNode").map((t) => t.value);
@@ -701,15 +709,15 @@ function projectPolicy(
   const delegatedUnder = [...parents][0];
 
   const permissions = [...node.permissions]
-    .map((r) => projectPermission(r, node, allowedActionIris))
+    .map((r) => projectPermission(r, node, options))
     .filter((r): r is OdrlRule => r !== undefined);
   const prohibitions: OdrlRule[] = [];
   for (const r of node.prohibitions) {
-    const prohibition = projectProhibition(r, node, allowedActionIris);
+    const prohibition = projectProhibition(r, node, options);
     if (prohibition === undefined) return undefined;
     prohibitions.push(prohibition);
   }
-  const obligations = [...node.obligations].map((d) => projectDuty(d, allowedActionIris));
+  const obligations = [...node.obligations].map((d) => projectDuty(d, options));
 
   return {
     id: node.value,
@@ -733,22 +741,22 @@ function projectPolicy(
 function projectPermission(
   node: RuleNode,
   policy: PolicyNode,
-  allowedActionIris: readonly string[],
+  options: PolicyReadOptions,
 ): OdrlRule | undefined {
   const own = (rule: Set<TermWrapperType>, shared: Set<TermWrapperType>) =>
     rule.size > 0 ? rule : shared;
-  const action = actionOf(readable(own(node.actions, policy.actions)), allowedActionIris);
+  const action = actionOf(readable(own(node.actions, policy.actions)), options);
   if (action === undefined) return undefined;
   const targets = own(node.targets, policy.targets);
   const complete =
-    understood(node, PERMISSION_TERMS) &&
+    understood(node, PERMISSION_TERMS, options) &&
     !unread(targets) &&
     !unread(own(node.assignees, policy.assignees));
   const constraints = [
-    ...[...node.constraints].map((c) => projectConstraint(c)),
+    ...[...node.constraints].map((c) => projectConstraint(c, options)),
     ...(complete ? [] : [unreadConstraint()]),
   ];
-  const duties = [...node.duties].map((d) => projectDuty(d, allowedActionIris));
+  const duties = [...node.duties].map((d) => projectDuty(d, options));
   return {
     ...ruleFields(node, "permission", action, targets, constraints),
     ...(duties.length > 0 && { duties }),
@@ -759,20 +767,20 @@ function projectPermission(
 function projectProhibition(
   node: RuleNode,
   policy: PolicyNode,
-  allowedActionIris: readonly string[],
+  options: PolicyReadOptions,
 ): OdrlRule | undefined {
   const actions = union(node.actions, policy.actions);
   const targets = union(node.targets, policy.targets);
   const assignees = node.assignees.size > 0 ? node.assignees : policy.assignees;
-  const action = actionOf(readable(actions), allowedActionIris);
+  const action = actionOf(readable(actions), options);
   if (
     action === undefined ||
-    !understood(node, PROHIBITION_TERMS) ||
+    !understood(node, PROHIBITION_TERMS, options) ||
     [actions, targets, assignees].some((terms) => unread(terms, true))
   ) {
     return undefined;
   }
-  const constraints = [...node.constraints].map((c) => projectConstraint(c));
+  const constraints = [...node.constraints].map((c) => projectConstraint(c, options));
   return ruleFields(node, "prohibition", action, targets, constraints);
 }
 
@@ -799,19 +807,19 @@ function ruleFields(
 }
 
 /** Project a {@link DutyNode}; one that cannot be read in full can never be fulfilled. */
-function projectDuty(node: DutyNode, allowedActionIris: readonly string[]): OdrlDuty {
+function projectDuty(node: DutyNode, options: PolicyReadOptions): OdrlDuty {
   const actions = node.actions;
-  const action = actionOf(readable(actions), allowedActionIris);
+  const action = actionOf(readable(actions), options);
   const complete =
     action !== undefined &&
-    understood(node, DUTY_TERMS) &&
+    understood(node, DUTY_TERMS, options) &&
     !unread(actions, true) &&
     !unread(node.targets, true);
   // A target is stated only when it is the one the duty names.
   const target = unread(node.targets, true) ? undefined : firstIri(node.targets);
   const named = firstIri(readable(actions));
   const constraints = [
-    ...[...node.constraints].map((c) => projectConstraint(c)),
+    ...[...node.constraints].map((c) => projectConstraint(c, options)),
     ...(complete ? [] : [unreadConstraint()]),
   ];
   return {
@@ -836,7 +844,7 @@ function oneName<T extends string>(
 }
 
 /** Project a {@link ConstraintNode}; one that cannot be read in full is never satisfied. */
-function projectConstraint(node: ConstraintNode): OdrlConstraint {
+function projectConstraint(node: ConstraintNode, options: PolicyReadOptions): OdrlConstraint {
   const left = oneName(node.leftOperands, IRI_TO_LEFT_OPERAND);
   const operator = oneName(node.operators, IRI_TO_OPERATOR);
   const rights = [...node.rightOperands];
@@ -846,7 +854,7 @@ function projectConstraint(node: ConstraintNode): OdrlConstraint {
     operator === undefined ||
     values.length === 0 ||
     values.length !== rights.length ||
-    !understood(node, CONSTRAINT_TERMS)
+    !understood(node, CONSTRAINT_TERMS, options)
   ) {
     return unreadConstraint(left);
   }
@@ -896,7 +904,7 @@ function coerceValue(value: string, datatype: string | undefined, isIri: boolean
 /** Retain the existing preference for a recognised action when several are supplied. */
 function actionOf(
   actions: ReadonlySet<{ termType: string; value: string }>,
-  allowedActionIris: readonly string[],
+  { allowedActionIris = [] }: PolicyReadOptions,
 ): OdrlAction | undefined {
   let extension: OdrlAction | undefined;
   for (const action of actions) {
