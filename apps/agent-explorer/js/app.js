@@ -129,7 +129,8 @@
     if (st.params.select || st.params.at) {
       var target = view.querySelector('.sel, [data-sel-target]');
       if (st.params.at) target = document.getElementById(st.params.at) || target;
-      if (target) target.scrollIntoView({ block: 'center', behavior: 'auto' });
+      // The top of something taller than the view, or a reader lands in its middle.
+      if (target) target.scrollIntoView({ block: target.offsetHeight > view.clientHeight ? 'start' : 'center', behavior: 'auto' });
     } else if (!sameView) {
       view.scrollTop = 0;
     }

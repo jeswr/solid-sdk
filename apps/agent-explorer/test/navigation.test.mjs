@@ -719,6 +719,18 @@ test("navigation anchors exist in the bundled production views", async (t) => {
     },
   );
 
+  await t.test("a link to an item taller than the view opens at its title", async (st) => {
+    const site = await openSite(dataDir);
+    if (site.skip) return st.skip(site.skip);
+    try {
+      const page = await site.page("usecases?at=uc-mortgage-in-principle", 1440);
+      const { y } = await page.locator("#uc-mortgage-in-principle .uc-title").boundingBox();
+      assert.ok(y > 0 && y < 900, `the title is at ${y}px`);
+    } finally {
+      await site.close();
+    }
+  });
+
   await t.test(
     "the linked RDF table loads when a reader first opens it, and only then",
     async (st) => {
