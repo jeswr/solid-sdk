@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { isSafeContentLink, typedLink } from "../src/apps/publish/lib/body/links";
 import { looksLikeMarkdown, normalised, openBody } from "../src/apps/publish/lib/body/parse";
 import { closeBody } from "../src/apps/publish/lib/body/serialize";
-import { tidy } from "../src/apps/publish/lib/body/tidy";
 
 const text = (value: string, ...marks: (string | object)[]): JSONContent => ({
   type: "text",
@@ -149,7 +148,7 @@ describe("a stored page opened in the editor", () => {
       // A checklist may swap its bullets to stay apart from a list put before it.
       const bullets = (content: JSONContent[]) =>
         JSON.stringify(content, null, 1).replaceAll("* [", "- [").replaceAll("\\n* ", "\\n- ");
-      expect(bullets(openBody(markdown).content), markdown).toBe(bullets(tidy(nodes)));
+      expect(bullets(openBody(markdown).content), markdown).toBe(bullets(nodes));
     }
   });
   it("spells links out when the definition they lean on is deleted", () => {
@@ -186,7 +185,6 @@ describe("a stored page opened in the editor", () => {
       src: "https://example.org/a.png",
       alt: "Alt text",
       title: 'A "quoted" caption',
-      beside: false,
     });
     for (const markdown of [
       "a <kbd>x</kbd>",
@@ -332,24 +330,6 @@ b
     // Spaces a person happened to include move outside, where Markdown can keep them.
     const spaced = closeBody([p("a", text(" b ", "bold"), "c", text(" ", "italic"), "d")], empty);
     expect(spaced).toBe("a **b** c d");
-  });
-  it("keeps pictures side by side, in a quotation too", () => {
-    const picture = (src: string, beside = false): JSONContent => ({
-      type: "picture",
-      attrs: { src, alt: "", title: "", beside },
-    });
-    expect(roundTrip(picture("a.png"), picture("b.png", true), picture("c.png"), p("d"))).toBe(
-      "![](a.png)\n![](b.png)\n\n![](c.png)\n\nd",
-    );
-    expect(
-      roundTrip({ type: "blockquote", content: [picture("a.png"), picture("b.png", true)] }),
-    ).toBe("> ![](a.png)\n> ![](b.png)");
-    // Putting one more beside pictures that were there keeps their Markdown.
-    const opened = openBody("![x]( a.png )\n\nWords");
-    const [first, words] = opened.content as [JSONContent, JSONContent];
-    expect(closeBody([first, normalised(picture("b.png", true)), words], opened)).toBe(
-      "![x]( a.png )\n![](b.png)\n\nWords",
-    );
   });
   it("keeps neighbouring lists apart and loose lists loose", () => {
     const list = (type: string, ...items: JSONContent[][]) => ({

@@ -8,15 +8,7 @@ import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
 import { answersFolder } from "../form-url";
-import {
-  atAddress,
-  type FormModel,
-  type FormValues,
-  formFrom,
-  otherPath,
-  storable,
-  withOthers,
-} from "../questions";
+import { atAddress, type FormModel, type FormValues, formFrom, storable } from "../questions";
 import { addEnvelope, readEnvelope } from "./envelope";
 
 export { validate };
@@ -37,8 +29,6 @@ export interface ReceivedAnswers {
   pages: number;
   /** How many answers there are on all pages, before any is read. */
   total: number;
-  /** When everything received arrived, for `markSeen`. */
-  arrived: number[];
 }
 
 /** So much was sent to this form that its answers folder can't be listed. */
@@ -86,25 +76,9 @@ const interrupted = (error: unknown) =>
  * not make their answers disappear, so only each question's kind of value is held to.
  */
 export function readingModel(form: FormModel): FormModel {
-  const paths = new Set(form.fields.map(({ path }) => path));
-  // What people wrote beside "Other" is read after it is no longer offered, or the type changed.
-  const wrote = ({ path, kind, datatype, options }: FormModel["fields"][number]) =>
-    (kind === "choice"
-      ? options?.every(({ termType }) => termType === "Literal")
-      : kind === "text" || kind === "multiline") &&
-    (datatype === undefined || datatype.endsWith("#string")) &&
-    !paths.has(otherPath(path));
-  const stored = withOthers({
-    ...form,
-    fields: form.fields.map((field) =>
-      wrote(field) ? { ...field, options: field.options ?? [], other: true } : field,
-    ),
-  });
   const loose = {
-    ...stored,
-    // Which sections people were asked can change too.
-    groups: stored.groups.map(({ askedIf: _condition, ...group }) => group),
-    fields: stored.fields
+    ...form,
+    fields: form.fields
       .filter((field) => field.kind !== "node")
       .map((field) => {
         const {
@@ -135,7 +109,7 @@ export async function writeAnswer(
   values: FormValues,
   sender?: string,
 ): Promise<{ graph: Store; body: string }> {
-  const graph = build(withOthers(form), subject, values);
+  const graph = build(form, subject, values);
   addEnvelope(graph, subject, { form: form.shape, sender });
   return { graph, body: await serialize(graph) };
 }
@@ -150,45 +124,12 @@ export interface FormsStore {
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
   count(form: FormModel): Promise<number>;
-  /** When each answer in a form's folder arrived, by the storage's clock, without reading them. */
-  arrivals(shape: string): Promise<number[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
   deleteAnswers(urls: readonly string[], form: FormModel): Promise<void>;
   /** Keep the person's own copy of an answer they sent, in a folder only they can open. */
   keepCopy(form: FormModel, values: FormValues): Promise<void>;
 }
-
-const listAnswers = async (storage: StorageClient, shape: string) => {
-  const folder = answersFolder(shape);
-  const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
-  try {
-    for await (const entry of storage.listAll(folder, {
-      maxBytes: MAX_LISTING_BYTES,
-      revalidate: true,
-    })) {
-      // An answer is a document of its own, directly in the folder.
-      if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
-      entries.push({
-        url: entry.url,
-        sent: entry.modified ?? undefined,
-        stamp: `${entry.modified?.getTime()}:${entry.size}`,
-        size: entry.size ?? 0,
-      });
-      // Stopping part way would leave out some answers without saying which.
-      if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
-    }
-  } catch (error) {
-    if (error instanceof StorageError && error.code === "payload-too-large")
-      throw new TooManyAnswersError({ cause: error });
-    // The folder is made when the form is first opened.
-    if (!missing(error)) throw error;
-  }
-  return entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
-};
-/** When each answer in a form's folder arrived, by the storage's clock, without reading them. */
-export const arrivals = async (storage: StorageClient, shape: string) =>
-  (await listAnswers(storage, shape)).map(({ sent }) => Number(sent ?? 0));
 
 export function createFormsStore(options: {
   storage: StorageClient;
@@ -216,6 +157,34 @@ export function createFormsStore(options: {
       keepalive: keepalive && new TextEncoder().encode(body).byteLength <= MAX_KEEPALIVE_BYTES,
     });
   };
+  const listAnswers = async (form: FormModel) => {
+    const folder = answersFolder(form.shape);
+    const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
+    try {
+      for await (const entry of storage.listAll(folder, {
+        maxBytes: MAX_LISTING_BYTES,
+        revalidate: true,
+      })) {
+        // An answer is a document of its own, directly in the folder.
+        if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
+        entries.push({
+          url: entry.url,
+          sent: entry.modified ?? undefined,
+          stamp: `${entry.modified?.getTime()}:${entry.size}`,
+          size: entry.size ?? 0,
+        });
+        // Stopping part way would leave out some answers without saying which.
+        if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
+      }
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "payload-too-large")
+        throw new TooManyAnswersError({ cause: error });
+      // The folder is made when the form is first opened.
+      if (!missing(error)) throw error;
+    }
+    return entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+  };
+
   return {
     formsFolder,
     async list() {
@@ -295,10 +264,9 @@ export function createFormsStore(options: {
       if (folder) await discard(storage, folder, true);
       await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(storage, form.shape)).length,
-    arrivals: (shape) => arrivals(storage, shape),
+    count: async (form) => (await listAnswers(form)).length,
     async answers(form, asked = 0) {
-      const listed = await listAnswers(storage, form.shape);
+      const listed = await listAnswers(form);
       const model = readingModel(form);
       const tooLarge = ({ size }: { size: number }) => size > MAX_ANSWER_BYTES;
       // Things too large to be answers are known without reading them, and take no answer's place.
@@ -339,14 +307,7 @@ export function createFormsStore(options: {
         if (twin) twin.urls.push(...answer.urls);
         else found.set(id, answer);
       }
-      return {
-        answers: [...found.values()],
-        unreadable,
-        page,
-        pages,
-        total: possible.length,
-        arrived: listed.map(({ sent }) => Number(sent ?? 0)),
-      };
+      return { answers: [...found.values()], unreadable, page, pages, total: possible.length };
     },
     async deleteAnswers(urls, form) {
       const folder = answersFolder(form.shape);

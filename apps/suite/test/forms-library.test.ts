@@ -1272,7 +1272,6 @@ describe("storages of other kinds", () => {
         `<#a> <http://purl.org/dc/terms/conformsTo> <${model.shape}> .`,
       );
     expect(await store.count(model)).toBe(2);
-    expect(await store.arrivals(model.shape)).toEqual([0, 0]);
     expect((await store.answers(model)).answers).toMatchObject([
       { sent: undefined },
       { sent: undefined },

@@ -16,16 +16,12 @@ import {
   type SharingPerson,
   toast,
 } from "@jeswr/suite-ui";
-import { Download, ExternalLink, QrCode as QrCodeIcon, Send } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { saveBlob } from "@/lib/native/save-file";
+import { useEffect, useRef, useState } from "react";
 import { ContactPicker } from "@/shell/share/contact-picker";
 import { MissingAccounts } from "@/shell/share/missing-accounts";
 import { useAccountCheck } from "@/shell/share/use-account-check";
-import { fileName } from "../lib/csv";
 import { type Audience, type FormAccess, FormAccessError, MAX_PEOPLE } from "../lib/data/access";
 import { fillLink } from "../lib/form-url";
-import { qrCode, qrPath } from "../lib/qr";
 import { unfinished } from "../lib/questions";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
 
@@ -58,95 +54,6 @@ export async function copyFillLink(shape: string) {
   } catch {
     toast.error("Couldn't copy the link. Select it in Share and copy it from there.");
   }
-}
-
-/** The link as a picture for a poster or a slide. It is made here and sent nowhere. */
-function QrCode({ link, name }: { link: string; name: string }) {
-  const code = useMemo(() => qrCode(link), [link]);
-  if (!code) return <p className="fm-muted">This link is too long for a QR code.</p>;
-  const { path, size } = qrPath(code);
-  const save = async () => {
-    // Ten dots to a square is sharp on an A4 poster.
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size * 10;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("No canvas");
-    context.fillStyle = "white";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.scale(10, 10);
-    context.fillStyle = "black";
-    context.fill(new Path2D(path));
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
-    if (!blob) throw new Error("No picture");
-    await saveBlob(blob, `${name}-qr-code.png`, "image/png");
-  };
-  return (
-    <div className="fm-qr">
-      <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code that opens the form">
-        <rect width={size} height={size} fill="white" />
-        <path d={path} fill="black" shapeRendering="crispEdges" />
-      </svg>
-      <div>
-        <p>Point a phone's camera at it to open the form.</p>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            void save().catch(() => toast.error("Couldn't save the picture. Try again."))
-          }
-        >
-          <Download aria-hidden="true" /> Save as a picture
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** The link, and every way to hand it on. */
-function LinkToSend({ shape, title }: { shape: string; title: string }) {
-  const link = fillLink(window.location.origin, shape);
-  const [code, setCode] = useState(false);
-  const sendable = typeof navigator.share === "function";
-  return (
-    <div className="fm-field">
-      <Label htmlFor="fm-link">Link to send people</Label>
-      <div className="fm-link">
-        <Input id="fm-link" readOnly value={link} onFocus={(event) => event.target.select()} />
-        <Button variant="outline" onClick={() => void copyFillLink(shape)}>
-          Copy link
-        </Button>
-      </div>
-      <div className="fm-actions">
-        {sendable && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              // Closing the device's own share sheet is not a failure.
-              void navigator.share({ title, url: link }).catch(() => undefined)
-            }
-          >
-            <Send aria-hidden="true" /> Send to…
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={code}
-          onClick={() => setCode((shown) => !shown)}
-        >
-          <QrCodeIcon aria-hidden="true" /> {code ? "Hide QR code" : "QR code"}
-        </Button>
-        <Button size="sm" variant="outline" asChild>
-          <a href={link} target="_blank" rel="noopener noreferrer">
-            <ExternalLink aria-hidden="true" /> Open the form
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        </Button>
-      </div>
-      {code && <QrCode link={link} name={fileName(title)} />}
-    </div>
-  );
 }
 
 export function ShareDialog({
@@ -216,6 +123,7 @@ export function ShareDialog({
   const ready =
     !issues.length &&
     (kind !== "people" || (!accounts.checking && others.length > 0 && others.length <= MAX_PEOPLE));
+  const link = fillLink(window.location.origin, shape);
   return (
     <Dialog open onOpenChange={(value) => !value && !busy && close()}>
       <DialogContent
@@ -270,7 +178,22 @@ export function ShareDialog({
               <strong>{accessText(access)}</strong>
               {!open && ". Nobody else can see this form."}
             </p>
-            {open && <LinkToSend shape={shape} title={form.model.label ?? "Form"} />}
+            {open && (
+              <div className="fm-field">
+                <Label htmlFor="fm-link">Link to send people</Label>
+                <div className="fm-link">
+                  <Input
+                    id="fm-link"
+                    readOnly
+                    value={link}
+                    onFocus={(event) => event.target.select()}
+                  />
+                  <Button variant="outline" onClick={() => void copyFillLink(shape)}>
+                    Copy link
+                  </Button>
+                </div>
+              </div>
+            )}
             {issues.length > 0 && (
               <div className="fm-notice">
                 <p>Before you open the form:</p>

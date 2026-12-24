@@ -13,7 +13,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { readNotes } from "@/apps/forms/lib/new-answers";
 import { onBlockedListChange } from "../../lib/chat-blocked";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
@@ -49,7 +48,6 @@ type AccountPodSource = {
   source: NotificationSource | null;
   agent?: NotificationSource | undefined;
   requests?: NotificationSource | undefined;
-  answers?: NotificationSource | undefined;
 };
 
 /** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
@@ -100,18 +98,6 @@ function PodNotificationSource({
             blocked,
           })
         : undefined;
-    let notices: Promise<NotificationSource> | undefined;
-    // Forms is loaded only for somebody who has a form open for answers.
-    const hasOpenForm = (webId: string) => Object.values(readNotes(webId)).some(({ open }) => open);
-    const answerNotices = (person: SuiteAccount & { webId: string }) =>
-      import("@/apps/forms/lib/data/answer-notices").then(({ createAnswerNotices }) =>
-        createAnswerNotices({
-          mode: person.kind === "demo" ? "demo" : "solid",
-          webId: person.webId,
-          storageUrl: person.storageUrl,
-          fetch,
-        }),
-      );
     onSource({
       key: sessionKey,
       source: pod ?? null,
@@ -137,18 +123,6 @@ function PodNotificationSource({
               publicFetch: credentialFreeFetch,
               blocked,
             })
-          : undefined,
-      answers:
-        ready && account?.webId
-          ? {
-              id: `form-answers:${account.id}`,
-              optional: true,
-              async list(signal) {
-                if (!hasOpenForm(account.webId)) return [];
-                notices ??= answerNotices(account);
-                return (await notices).list(signal);
-              },
-            }
           : undefined,
     });
     return () => {
@@ -254,7 +228,6 @@ function AccountNotifications({
   // Hide the retired source synchronously, before the new producer's effect runs.
   const agentSource = pod?.key === sessionKey ? pod.agent : undefined;
   const podSource = pod?.key === sessionKey ? pod.source : null;
-  const answerSource = pod?.key === sessionKey ? pod.answers : undefined;
   const requestSource = pod?.key === sessionKey ? pod.requests : undefined;
   const [synthetic] = useState(() =>
     demo
@@ -270,11 +243,10 @@ function AccountNotifications({
         ...(podSource ? [podSource] : []),
         ...(agentSource ? [agentSource] : []),
         ...(requestSource ? [requestSource] : []),
-        ...(answerSource ? [answerSource] : []),
       ],
       decider: decider ?? synthetic,
     };
-  }, [sources, decider, synthetic, accountId, podSource, agentSource, requestSource, answerSource]);
+  }, [sources, decider, synthetic, accountId, podSource, agentSource, requestSource]);
   return (
     <>
       <PodNotificationSource

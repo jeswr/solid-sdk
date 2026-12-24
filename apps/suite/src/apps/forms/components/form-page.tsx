@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger, toast } from "@jeswr/suite-ui";
-import { ChevronLeft, Link2 } from "lucide-react";
+import { Button, Tabs, TabsContent, TabsList, TabsTrigger, toast } from "@jeswr/suite-ui";
+import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppHeading } from "@/shell/app-frame";
@@ -13,7 +13,7 @@ import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
 import { Designer } from "./designer";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
-import { accessText, copyFillLink, ShareDialog } from "./share-dialog";
+import { accessText, ShareDialog } from "./share-dialog";
 
 export const formViews = ["questions", "preview", "answers"] as const;
 export type FormView = (typeof formViews)[number];
@@ -96,16 +96,9 @@ export function FormPage({
               {accessText(entry.access)}
             </p>
           </div>
-          <div className="fm-actions">
-            {open && (
-              <Button variant="outline" onClick={() => void copyFillLink(model.shape)}>
-                <Link2 aria-hidden="true" /> Copy link
-              </Button>
-            )}
-            <Button ref={shareButton} onClick={() => setSharing(true)}>
-              Share
-            </Button>
-          </div>
+          <Button ref={shareButton} onClick={() => setSharing(true)}>
+            Share
+          </Button>
         </div>
       </header>
       {status === "failed" && (
@@ -138,7 +131,6 @@ export function FormPage({
           <TabsTrigger value="preview">Preview</TabsTrigger>
           <TabsTrigger value="answers">
             Answers{entry.answers ? ` (${entry.answers})` : ""}
-            {!!entry.fresh && <Badge className="fm-new">{entry.fresh} new</Badge>}
           </TabsTrigger>
         </TabsList>
         <TabsContent value="questions" className="fm-stack fm-narrow">

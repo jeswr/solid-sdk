@@ -111,7 +111,7 @@ function unique(marks: Mark[]): Mark[] {
 function pictures(tokens: readonly Token[]): JSONContent[] | undefined {
   const parts = tokens.filter((t) => t.type !== "br" && !(t.type === "text" && !t.raw.trim()));
   if (!parts.length || parts.some((part) => part.type !== "image")) return undefined;
-  return (parts as Tokens.Image[]).map((image, index) => ({
+  return (parts as Tokens.Image[]).map((image) => ({
     type: "picture",
     attrs: {
       src: decode(image.href),
@@ -119,7 +119,6 @@ function pictures(tokens: readonly Token[]): JSONContent[] | undefined {
         .map((node) => node.text ?? " ")
         .join(""),
       title: image.title ? decode(image.title) : "",
-      beside: index > 0,
     },
   }));
 }

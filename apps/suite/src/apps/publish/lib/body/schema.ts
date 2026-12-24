@@ -12,8 +12,7 @@ import { isSafeContentLink } from "./links";
 export const pictureSource = (image: Element) =>
   image.getAttribute("data-picture") ?? image.getAttribute("src") ?? "";
 /**
- * A picture on a line of its own. `title` is its caption, and `beside` puts it next to the picture
- * before it: Markdown says so by having both in one paragraph. Written out as HTML it has no `src`:
+ * A picture on a line of its own. `title` is its caption. Written out as HTML it has no `src`:
  * the browser would ask for it without signing in, and a draft's picture answers nobody else.
  */
 export const Picture = Node.create({
@@ -29,11 +28,6 @@ export const Picture = Node.create({
     },
     alt: { default: "" },
     title: { default: "" },
-    beside: {
-      default: false,
-      parseHTML: (image) => image.hasAttribute("data-beside"),
-      renderHTML: ({ beside }) => (beside ? { "data-beside": "" } : {}),
-    },
   }),
   parseHTML: () => [
     {

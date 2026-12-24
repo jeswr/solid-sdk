@@ -14,12 +14,6 @@ export const SH = "http://www.w3.org/ns/shacl#";
 export const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 export const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 export const DASH = "http://datashapes.org/dash#";
-/** This runtime's own terms, for what SHACL cannot say about a form's layout. */
-const FORMS = "https://jeswr.org/ns/forms/";
-/** On a PropertyGroup: the question whose answer decides whether the group is asked. */
-export const ASKED_IF = `${FORMS}askedIf`;
-/** On a PropertyGroup: an answer to that question for which the group is asked. */
-export const ASKED_IF_ANSWER = `${FORMS}askedIfAnswer`;
 export const LIMIT = {
   quads: 10000,
   bytes: 524288,

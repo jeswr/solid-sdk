@@ -242,7 +242,6 @@ it("pages through many answers, and explains when there are too many to list", a
       },
     ],
     unreadable: [],
-    arrived: [],
     page,
     pages: 2,
     total: 501,

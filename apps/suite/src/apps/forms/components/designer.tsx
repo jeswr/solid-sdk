@@ -19,7 +19,6 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Button,
-  Checkbox,
   IconButton,
   Input,
   Label,
@@ -48,19 +47,14 @@ import {
   addQuestion,
   addSection,
   asked,
-  askIf,
   changeType,
-  decidingQuestions,
-  decisions,
   duplicateQuestion,
   type FieldDescriptor,
   type FormModel,
-  follows,
   inSection,
   MAX_SCALE,
   moveQuestion,
   newQuestion,
-  OTHER,
   placeQuestion,
   type QuestionType,
   questionType,
@@ -68,8 +62,6 @@ import {
   removeQuestion,
   removeSection,
   replaceQuestion,
-  restoreSection,
-  type Section,
   scaleSteps,
   sections,
 } from "../lib/questions";
@@ -102,11 +94,6 @@ function Sketch({ field }: { field: FieldDescriptor }) {
             {("label" in option && option.label) || option.value || "Empty choice"}
           </span>
         ))}
-        {field.other && (
-          <span className="fm-sketch-choice">
-            <Mark aria-hidden="true" size={16} /> {OTHER}…
-          </span>
-        )}
       </span>
     );
   return (
@@ -198,120 +185,12 @@ function Choices({
             </IconButton>
           </li>
         ))}
-        {field.other && (
-          <li>
-            <Mark aria-hidden="true" size={16} />
-            <span className="fm-other-choice">
-              {OTHER} <span className="fm-muted">People write their own answer</span>
-            </span>
-            <IconButton
-              variant="ghost"
-              size="icon-sm"
-              label={`Remove “${OTHER}”`}
-              onClick={() => {
-                const { other: _other, ...rest } = field;
-                update(rest);
-                setFocus(options.length - 1);
-              }}
-            >
-              <X />
-            </IconButton>
-          </li>
-        )}
       </ul>
-      <div className="fm-actions">
+      <div>
         <Button size="sm" variant="ghost" onClick={() => add(options.length)}>
           <Plus aria-hidden="true" /> Add choice
         </Button>
-        {!field.other && options.every(({ termType }) => termType === "Literal") && (
-          <Button size="sm" variant="ghost" onClick={() => update(withOther(field))}>
-            <Plus aria-hidden="true" /> Add “{OTHER}”
-          </Button>
-        )}
       </div>
-    </div>
-  );
-}
-
-/** With "Other", which takes the place of a choice that already says so, or of an empty last one. */
-function withOther(field: FieldDescriptor): FieldDescriptor {
-  const options = (field.options ?? []).filter(
-    ({ value }, index, all) =>
-      !/^other(…|\.{3})?$/i.test(value.trim()) && (value.trim() || index < all.length - 1),
-  );
-  return { ...field, options: options.length ? options : (field.options ?? []), other: true };
-}
-
-/** Everyone is asked a section, or only people who gave some answer to a choice before it. */
-function AskedOf({ section, form, change }: { section: Section; form: FormModel; change: Change }) {
-  const id = useId();
-  const iri = section.iri as string;
-  const { askedIf } = section;
-  const possible = decidingQuestions(form, iri);
-  if (!possible.length && !askedIf) return null;
-  const question = possible.find(({ path }) => path === askedIf?.path);
-  const name = (field: FieldDescriptor) => field.label?.trim() || "Untitled question";
-  return (
-    <div className="fm-asked-of">
-      <div className="fm-field">
-        <Label htmlFor={id}>Who is asked this section</Label>
-        <Select
-          value={askedIf ? (question?.path ?? "gone") : "everyone"}
-          onValueChange={(path) => {
-            const chosen = possible.find((field) => field.path === path);
-            const first = chosen && decisions(chosen)[0]?.value;
-            if (path === "everyone") change(askIf(form, iri, undefined));
-            else if (first !== undefined) change(askIf(form, iri, { path, answers: [first] }));
-          }}
-        >
-          <SelectTrigger id={id}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="everyone">Everyone</SelectItem>
-            {possible.map((field) => (
-              <SelectItem key={field.path} value={field.path}>
-                It depends on “{name(field)}”
-              </SelectItem>
-            ))}
-            {askedIf && !question && (
-              <SelectItem value="gone" disabled>
-                It depends on a question that isn't before it
-              </SelectItem>
-            )}
-          </SelectContent>
-        </Select>
-      </div>
-      {askedIf && question && (
-        <fieldset className="fm-asked-answers">
-          <legend className="fm-label">Asked if the answer is</legend>
-          {decisions(question).map(({ value, label }, index) => (
-            <Label key={value} className="fm-choice" htmlFor={`${id}-${index}`}>
-              <Checkbox
-                id={`${id}-${index}`}
-                checked={askedIf.answers.includes(value)}
-                onCheckedChange={(on) =>
-                  change(
-                    askIf(form, iri, {
-                      path: question.path,
-                      answers:
-                        on === true
-                          ? [...askedIf.answers, value]
-                          : askedIf.answers.filter((answer) => answer !== value),
-                    }),
-                  )
-                }
-              />
-              <span>{label}</span>
-            </Label>
-          ))}
-          {!follows(form, iri) && (
-            <p role="alert" className="fm-problem">
-              Choose at least one answer. Until then, everyone is asked.
-            </p>
-          )}
-        </fieldset>
-      )}
     </div>
   );
 }
@@ -415,7 +294,6 @@ function Question({
   const id = useId();
   const total = form.fields.length;
   const words = useRef<HTMLTextAreaElement>(null);
-  const card = useRef<HTMLDivElement>(null);
   const shown = useRef<HTMLButtonElement>(null);
   const wasActive = useRef(false);
   const {
@@ -466,7 +344,6 @@ function Question({
       {active ? (
         // biome-ignore lint/a11y/useSemanticElements: named by the question itself, not by a legend
         <div
-          ref={card}
           role="group"
           aria-label={`Question ${number}`}
           className="fm-editor"
@@ -488,15 +365,6 @@ function Question({
                 onChange={(event) =>
                   update({ ...field, label: event.target.value.replace(/\n/g, " ") })
                 }
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                  // A question is one line. Its choices come next, ready to be written over.
-                  event.preventDefault();
-                  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-                  const first = card.current?.querySelector<HTMLInputElement>(".fm-options input");
-                  first?.focus();
-                  first?.select();
-                }}
               />
             </div>
             <div className="fm-field">
@@ -669,10 +537,7 @@ export function Designer({
   }, []);
   useEffect(() => {
     if (!sectionToName.current) return;
-    // Selected, so that its name is typed over "New section".
-    const name = document.getElementById(sectionToName.current) as HTMLInputElement | null;
-    name?.focus();
-    name?.select();
+    document.getElementById(sectionToName.current)?.focus();
     sectionToName.current = undefined;
   });
   const sensors = useSensors(
@@ -716,15 +581,7 @@ export function Designer({
     setActive(newQuestion(id).key);
   };
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a shortcut for the button that adds a question
-    <div
-      className="fm-stack fm-designer"
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
-        event.preventDefault();
-        add(order.some(({ key }) => key === active) ? active : order.at(-1)?.key);
-      }}
-    >
+    <div className="fm-stack fm-designer">
       <p role="status" className="sr-only">
         {announcement}
       </p>
@@ -764,7 +621,7 @@ export function Designer({
         }}
       >
         <SortableContext items={order.map(({ key }) => key)} strategy={verticalListSortingStrategy}>
-          {sections(form).map(({ iri, label, askedIf, fields }, index) => (
+          {sections(form).map(({ iri, label, fields }, index) => (
             <section
               key={iri ?? "start"}
               className="fm-stack"
@@ -792,22 +649,11 @@ export function Designer({
                   <IconButton
                     variant="ghost"
                     label={`Delete section ${label || index}, keeping its questions`}
-                    onClick={() => {
-                      change(removeSection(form, iri));
-                      toast("Section deleted. Its questions are kept.", {
-                        action: {
-                          label: "Undo",
-                          onClick: () => change(restoreSection(latest(), form, iri)),
-                        },
-                      });
-                    }}
+                    onClick={() => change(removeSection(form, iri))}
                   >
                     <Trash2 />
                   </IconButton>
                 </div>
-              )}
-              {iri !== undefined && (
-                <AskedOf section={{ iri, label, askedIf, fields }} form={form} change={change} />
               )}
               {fields.length > 0 && (
                 <ol className="fm-stack fm-questions">
@@ -827,13 +673,7 @@ export function Designer({
               )}
               {fields.some(({ key }) => key === active) && (
                 <div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-keyshortcuts="Control+Enter Meta+Enter"
-                    title="Ctrl + Enter"
-                    onClick={() => add(active)}
-                  >
+                  <Button variant="outline" size="sm" onClick={() => add(active)}>
                     <Plus aria-hidden="true" /> Add question after this one
                   </Button>
                 </div>

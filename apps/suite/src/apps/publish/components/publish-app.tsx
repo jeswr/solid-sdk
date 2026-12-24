@@ -26,7 +26,7 @@ import { goTo, PlaceLink, usePlace } from "./place";
 import { copyLink } from "./public-link";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
 import { SiteDialog } from "./site-settings";
-import { changed, SiteView, siteStatus, startPage, When } from "./site-view";
+import { changed, dayOf, SiteView, siteStatus, startPage } from "./site-view";
 import "./publish.css";
 
 function Boot({
@@ -78,7 +78,7 @@ function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
             {status === "public" ? "Public" : status === "private" ? "Private" : "Not finished"}
           </span>
           {live} published{drafts > 0 && `, ${drafts} ${drafts === 1 ? "draft" : "drafts"}`} ·
-          Updated <When date={updated} />
+          Updated {dayOf(updated)}
         </p>
         <div className="pub-actions">
           <Button size="sm" onClick={() => startPage(site.url, "post")}>

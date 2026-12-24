@@ -9,7 +9,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Badge,
   Button,
   Checkbox,
   EmptyState,
@@ -22,16 +21,13 @@ import {
   TabsTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { ChevronLeft, ChevronRight, Download, RefreshCw, Table2, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatAge } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import { watchLive } from "@/lib/session/watch-live";
 import {
   type Answer,
   answerTexts,
-  askedOf,
   type Bar,
   type Summary,
   sentText,
@@ -40,17 +36,15 @@ import {
 } from "../lib/answers";
 import { answersCsv, csvName } from "../lib/csv";
 import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
-import { answersToSheets } from "../lib/data/to-sheets";
 import { answersFolder } from "../lib/form-url";
-import { markSeen, readNotes } from "../lib/new-answers";
-import { asked, type FormModel, OTHER } from "../lib/questions";
+import { asked, type FormModel } from "../lib/questions";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
 import { useContactNames } from "./use-contact-names";
 
 export const answerViews = ["summary", "each", "table"] as const;
 export type AnswerView = (typeof answerViews)[number];
-const MAX_OTHERS = 20;
 const REFRESH_MS = 30_000;
+/** Anyone can put any address in an answer, so only so many are asked for a name at once. */
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const idOf = (answer: Answer) => answer.urls[0] as string;
 
@@ -60,8 +54,6 @@ function useAnswers(entry: FormEntry, page: number) {
   const { store } = useLibrary();
   const [received, setReceived] = useState<ReceivedAnswers>();
   const [status, setStatus] = useState<"reading" | "ready" | "failed" | "too-many">("reading");
-  /** The newest answer seen before this visit: what came later is marked as new until it ends. */
-  const [since] = useState(() => readNotes(session.webId)[entry.model.shape]?.seen);
   const latest = useRef(entry);
   latest.current = entry;
   const { shape } = entry.model;
@@ -74,17 +66,12 @@ function useAnswers(entry: FormEntry, page: number) {
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      markSeen(session.webId, latest.current.model.shape, next.arrived);
-      put({
-        ...latest.current,
-        answers: next.pages > 1 ? next.total : next.answers.length,
-        fresh: 0,
-      });
+      put({ ...latest.current, answers: next.pages > 1 ? next.total : next.answers.length });
     } catch (error) {
       if (read === reads.current)
         setStatus(error instanceof TooManyAnswersError ? "too-many" : "failed");
     }
-  }, [store, put, page, session.webId]);
+  }, [store, put, page]);
   useEffect(() => {
     let soon: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
@@ -114,7 +101,7 @@ function useAnswers(entry: FormEntry, page: number) {
       stop?.();
     };
   }, [refresh, session, shape]);
-  return { received, status, refresh, since };
+  return { received, status, refresh };
 }
 
 export function AnswersView({
@@ -130,10 +117,7 @@ export function AnswersView({
 }) {
   const { store } = useLibrary();
   const [wanted, setWanted] = useState(0);
-  const { received, status, refresh, since } = useAnswers(entry, wanted);
-  const router = useRouter();
-  const { session } = useForms();
-  const [copying, setCopying] = useState(false);
+  const { received, status, refresh } = useAnswers(entry, wanted);
   const [removing, setRemoving] = useState<{ urls: string[]; what: string }>();
   const [chosen, setChosen] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -158,8 +142,6 @@ export function AnswersView({
       <LoadingSkeleton preset="table" label="Loading answers…" />
     );
   const { answers, unreadable, page, pages, total } = received;
-  const isNew = ({ sent }: Answer) => since !== undefined && Number(sent ?? 0) > since;
-  const fresh = answers.filter(isNew).length;
   const unopened =
     typeof entry.access === "object" && entry.access.status === "closed" && entry.access.unopened;
   const remove = async () => {
@@ -184,12 +166,9 @@ export function AnswersView({
     <section className="fm-stack" aria-label="Answers">
       <div className="fm-toolbar">
         <div>
-          <div className="fm-actions">
-            <h2 ref={heading} tabIndex={-1}>
-              {plural(pages > 1 ? total : answers.length, "answer")}
-            </h2>
-            {fresh > 0 && <Badge className="fm-new">{fresh} new</Badge>}
-          </div>
+          <h2 ref={heading} tabIndex={-1}>
+            {plural(pages > 1 ? total : answers.length, "answer")}
+          </h2>
           <p className="fm-muted" role="status">
             {status === "failed"
               ? "Couldn't check for new answers. These are the last ones we read."
@@ -209,21 +188,6 @@ export function AnswersView({
           >
             <RefreshCw />
           </IconButton>
-          <Button
-            variant="outline"
-            disabled={!answers.length || copying}
-            onClick={async () => {
-              setCopying(true);
-              try {
-                router.push(await answersToSheets(session, form, answers));
-              } catch {
-                toast.error("Couldn't make the spreadsheet. Check your connection and try again.");
-                setCopying(false);
-              }
-            }}
-          >
-            <Table2 aria-hidden="true" /> {copying ? "Making it…" : "Open in Sheets"}
-          </Button>
           <Button
             variant="outline"
             disabled={!answers.length}
@@ -345,10 +309,7 @@ export function AnswersView({
                     <Trash2 />
                   </IconButton>
                 </div>
-                <p className="fm-muted">
-                  Arrived <When sent={current.sent} />
-                  {isNew(current) && <Badge className="fm-new">New</Badge>}
-                </p>
+                <p className="fm-muted">Arrived {sentText(current.sent)}</p>
                 <Sender sender={current.sender} />
                 <OneAnswer form={form} answer={current} />
               </article>
@@ -358,7 +319,6 @@ export function AnswersView({
             <AnswersTable
               form={form}
               answers={answers}
-              isNew={isNew}
               remove={(chosen) =>
                 setRemoving({
                   urls: chosen.flatMap(({ urls }) => urls),
@@ -391,17 +351,6 @@ export function AnswersView({
   );
 }
 
-/** How long ago an answer arrived, with the moment itself a pointer away. */
-function When({ sent }: { sent: Date | undefined }) {
-  return sent ? (
-    <time dateTime={sent.toISOString()} title={sentText(sent)}>
-      {formatAge(sent)}
-    </time>
-  ) : (
-    <>at a time not known</>
-  );
-}
-
 /**
  * Nobody checked who sent an answer, so who they are is only ever something the sender said. The
  * name is the one in the reader's own contacts: reading the address would tell its owner, who may
@@ -426,7 +375,6 @@ function Sender({ sender }: { sender: string | undefined }) {
 }
 
 function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
-  const wasAsked = askedOf(form, answer.values);
   return (
     <dl className="fm-one">
       {asked(form).map((field) => {
@@ -442,7 +390,7 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
                 </dd>
               ))
             ) : (
-              <dd className="fm-muted">{wasAsked.has(field.key) ? "No answer" : "Not asked"}</dd>
+              <dd className="fm-muted">No answer</dd>
             )}
           </div>
         );
@@ -490,24 +438,6 @@ function SummaryCard({ summary, total }: { summary: Summary; total: number }) {
             </p>
           )}
           <Bars bars={summary.bars} total={answered} />
-          {summary.others.length > 0 && (
-            <div className="fm-others">
-              <p className="fm-label">Written beside “{OTHER}”</p>
-              <ul>
-                {summary.others.slice(0, MAX_OTHERS).map((text, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: two people can write the same thing
-                  <li key={index}>
-                    <bdi>{text}</bdi>
-                  </li>
-                ))}
-                {summary.others.length > MAX_OTHERS && (
-                  <li className="fm-muted">
-                    And {summary.others.length - MAX_OTHERS} more, in Table.
-                  </li>
-                )}
-              </ul>
-            </div>
-          )}
         </>
       ) : summary.kind === "numbers" ? (
         <dl className="fm-numbers">
@@ -530,9 +460,7 @@ function SummaryCard({ summary, total }: { summary: Summary; total: number }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: two people can write the same thing
             <li key={index}>
               <bdi>{text}</bdi>
-              <span className="fm-muted">
-                <When sent={sent} />
-              </span>
+              <span className="fm-muted">{sentText(sent)}</span>
             </li>
           ))}
           {answered > summary.texts.length && (
@@ -549,12 +477,10 @@ function SummaryCard({ summary, total }: { summary: Summary; total: number }) {
 function AnswersTable({
   form,
   answers,
-  isNew,
   remove,
 }: {
   form: FormModel;
   answers: readonly Answer[];
-  isNew: (answer: Answer) => boolean;
   remove: (answers: Answer[]) => void;
 }) {
   const fields = asked(form);
@@ -621,10 +547,7 @@ function AnswersTable({
                     onCheckedChange={(on) => tick([idOf(answer)], on === true)}
                   />
                 </td>
-                <th scope="row">
-                  {sentText(answer.sent)}
-                  {isNew(answer) && <Badge className="fm-new">New</Badge>}
-                </th>
+                <th scope="row">{sentText(answer.sent)}</th>
                 {fields.map((field) => {
                   const texts = answerTexts(field, answer.values);
                   return (

@@ -4,10 +4,8 @@ import type { Inputs } from "./answers";
 
 /**
  * Answers being written, kept on this device until they are sent, so that a closed tab or a lost
- * connection costs nothing. Those of somebody who isn't signed in are kept for the visit only (in
- * this tab, over a reload), because nobody would clear them from a computer that others use. `id`
- * names the answer from its first keystroke: sending it again after a lost reply sends the same
- * answer, which the author then counts once.
+ * connection costs nothing. `id` names the answer from its first keystroke: sending it again after
+ * a lost reply sends the same answer, which the author then counts once.
  */
 export interface AnswerDraft {
   id: string;
@@ -19,14 +17,6 @@ const MAX_CHARS = 200_000;
 const PREFIX = "forms:answers:";
 const key = (person: string | undefined, shape: string) =>
   `${PREFIX}${person ?? "visitor"}:${shape}`;
-
-const VISITORS = `${PREFIX}visitor:`;
-const place = (person: string | undefined): Storage => (person ? localStorage : sessionStorage);
-/** Earlier versions kept a visitor's answers on the device for two weeks. */
-function forgetVisitors() {
-  for (const name of Object.keys(localStorage))
-    if (name.startsWith(VISITORS)) localStorage.removeItem(name);
-}
 
 /** Private browsing can refuse storage; a draft is then simply not kept. */
 const attempt = <T>(work: () => T): T | undefined => {
@@ -45,12 +35,11 @@ export function loadDraft(
   shape: string,
   now = Date.now(),
 ): AnswerDraft | undefined {
-  attempt(forgetVisitors);
   return attempt(() => {
-    const kept = JSON.parse(place(person).getItem(key(person, shape)) ?? "null");
+    const kept = JSON.parse(localStorage.getItem(key(person, shape)) ?? "null");
     if (!kept || typeof kept.id !== "string" || !/^[\w-]{1,64}$/.test(kept.id)) return undefined;
     if (!(typeof kept.at === "number" && now - kept.at < KEEP_MS)) {
-      place(person).removeItem(key(person, shape));
+      localStorage.removeItem(key(person, shape));
       return undefined;
     }
     const inputs = Object.entries(kept.inputs as object).filter(([, value]) => texts(value));
@@ -66,9 +55,9 @@ export function keepDraft(
   if (person && deviceWritesEnded({ webId: person })) return;
   attempt(() => {
     const body = JSON.stringify({ ...draft, at: now });
-    if (body.length <= MAX_CHARS) place(person).setItem(key(person, shape), body);
+    if (body.length <= MAX_CHARS) localStorage.setItem(key(person, shape), body);
   });
 }
 export function dropDraft(person: string | undefined, shape: string): void {
-  attempt(() => place(person).removeItem(key(person, shape)));
+  attempt(() => localStorage.removeItem(key(person, shape)));
 }
