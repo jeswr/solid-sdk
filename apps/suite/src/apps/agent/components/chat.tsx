@@ -112,8 +112,8 @@ function Offline({ lastSeen, address }: { lastSeen: string | undefined; address:
 }
 
 const onHash = (changed: () => void) => {
-  window.addEventListener("hashchange", changed);
-  return () => window.removeEventListener("hashchange", changed);
+  addEventListener("hashchange", changed);
+  return () => removeEventListener("hashchange", changed);
 };
 /** The question that a link brings. After the `#`, it is never a part of a request. */
 function questionInHash(): string {

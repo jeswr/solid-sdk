@@ -74,7 +74,6 @@ const sentences = ({ columns, rows }: PodTable) =>
         .join(", "),
     )
     .join("\n");
-export const rows = (csv: string): string => sentences(table(csv));
 /** The cells of a sheet with the same as text. One that can't be read as a table is only text. */
 function sheet(body: string, name?: string): { text: string; tables: PodTable[] } {
   try {

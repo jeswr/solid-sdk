@@ -339,6 +339,30 @@ describe("changes the demo can't make", () => {
   });
 });
 
+describe("things to change, and things to send", () => {
+  it.each([
+    "Mark the poster task as done",
+    "Add sun cream to the packing list",
+    "Move the launch to Friday",
+    "Please cancel my dentist appointment",
+    "Tick off milk",
+  ])("says that “%s” is for the app itself", async (wish) => {
+    const reply = await say(wish);
+    expect(reply.text).toContain("I can't change what is already in your apps in this demo");
+    expect(reply.draft).toBeUndefined();
+  });
+  it("can't attach a file, and says how to write about it", async () => {
+    const reply = await say("Email Bram the launch slides");
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toContain("I can't attach files in this demo. I can write to Bram about it");
+  });
+  it("names the people it can write to when asked for somebody else", async () => {
+    const reply = await say("Tell Tomas I am running late");
+    expect(reply.draft).toBeUndefined();
+    expect(reply.text).toMatch(/^I can't write to Tomas: .*Those are .*Dana/);
+  });
+});
+
 describe("tasks and events", () => {
   it.each([
     ["Add a task to buy milk tomorrow", "press Add to Tasks"],

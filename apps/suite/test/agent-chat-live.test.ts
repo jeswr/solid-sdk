@@ -325,7 +325,8 @@ it("looks once for a request that isn't there, and says so", async () => {
     }),
   );
   await until(() => f.view.host.textContent?.includes("Here it is."));
-  await wait(900);
+  // It says so once the look is over, however long that takes on a busy machine.
+  await until(() => f.view.host.textContent?.includes("It may have been removed"));
   f.requests.length = 0;
   await wait(500);
   expect(f.requests.filter(({ url }) => url.includes("proposals"))).toEqual([]);

@@ -830,6 +830,19 @@ describe("tables and boxes to tick", () => {
     expect(found).not.toHaveProperty("checks");
     expect(await one(file("Meters.csv", "A\n1"))).not.toHaveProperty("group");
   });
+  it("keeps a file that is no table as text", async () => {
+    const found = await one(file("drive/Broken.csv", 'Part,Cost\n"Chain,12\n'));
+    expect(found.text).toContain("Chain");
+    expect(found.tables ?? []).toEqual([]);
+  });
+  it("leaves out a file in a folder of trips or payments that is neither", async () => {
+    const found = await read(
+      file("trips/readme.txt", "Trips"),
+      file("money/readme.txt", "Money"),
+      rdf("money/x.ttl", `<#it> a pd:Document; dct:title "Money"; pd:body "Notes".`),
+    );
+    expect(found.filter(({ app }) => app === "trips" || app === "money")).toEqual([]);
+  });
   it("reads the boxes of a Markdown file and of a note", async () => {
     const expected = [
       { text: "Flights", done: true },
