@@ -319,6 +319,7 @@ export const en = {
     close: "Close",
   },
   signin: {
+    signingOut: "Finishing signing out…",
     storage: {
       title: "Choose where to keep your data",
       description:

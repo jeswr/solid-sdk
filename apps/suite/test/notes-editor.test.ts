@@ -34,6 +34,29 @@ it("loads capture HTML and card checkbox edits into the Notes editor profile", (
     editor.destroy();
   }
 });
+it("names each checkbox by its own words, with the names of linked items", () => {
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: notesExtensions(),
+    content: taskListHtml([
+      { text: "Buy fruit", checked: false },
+      { text: "Apples", checked: false, indent: 1 },
+      { text: "", checked: false },
+    ]),
+  });
+  try {
+    editor.commands.insertContentAt(editor.state.doc.content.size - 3, {
+      type: "chip",
+      attrs: { kind: "document", href: "https://pod.example/docs/a.ttl", label: "Shopping plan" },
+    });
+    const names = [...editor.view.dom.querySelectorAll("input[type=checkbox]")].map((box) =>
+      box.getAttribute("aria-label"),
+    );
+    expect(names).toEqual(["Buy fruit", "Apples", "Shopping plan"]);
+  } finally {
+    editor.destroy();
+  }
+});
 it("rejects unsafe links and always serializes protective rel attributes", () => {
   const editor = new Editor({
     element: document.createElement("div"),

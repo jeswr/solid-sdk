@@ -8,7 +8,7 @@ import { useAccounts } from "../session/accounts-context";
 /** Shared by the welcome demo action and walkthrough links. */
 export function useDemoStart() {
   const t = useT();
-  const { signInDemo, status } = useAccounts();
+  const { signInDemo, status, signingOut } = useAccounts();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const start = async () => {
@@ -25,6 +25,8 @@ export function useDemoStart() {
     }
   };
   // Translated at render, so the message follows a language change.
-  // Until the shell knows who is signed in here, there is nothing to start.
-  return { busy: busy || status === "loading", error: failed ? t("signin.demoFailed") : "", start };
+  // Until the shell knows who is signed in here, or while someone's sign-out finishes, there is
+  // nothing to start.
+  const waiting = status === "loading" || signingOut === true;
+  return { busy: busy || waiting, error: failed ? t("signin.demoFailed") : "", start };
 }

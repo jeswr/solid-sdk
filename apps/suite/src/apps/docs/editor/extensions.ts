@@ -287,7 +287,10 @@ export function baseExtensions(fetchImpl: typeof fetch, images?: ImageConsent) {
     TaskList,
     AccessibleTaskItem.configure({
       nested: true,
-      a11y: { checkboxLabel: (node) => itemName(node) || "Empty checklist item" },
+      // The item's own words: items nested in it have checkboxes of their own.
+      a11y: {
+        checkboxLabel: (node) => itemName(node.firstChild ?? node) || "Empty checklist item",
+      },
     }),
     // A selected image aligns with the same actions; see lib/editor/image-figure.ts.
     TextAlign.configure({ types: ["heading", "paragraph", "image"] }),

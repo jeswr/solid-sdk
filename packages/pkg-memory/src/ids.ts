@@ -213,14 +213,43 @@ export function validateAssertionTerms(quads: Iterable<Quad>): void {
   for (const q of quads) checkedQuad(q);
 }
 
+type CanonicalOptions = { maxWork?: number; requiredUniqueNodes?: ReadonlySet<string> };
+
 /** Internal graph comparison preserves RDF terms; only blank-node labels change. */
 export function canonicalizeGraphWithLabels(
   dataset: DatasetCore,
-  {
-    maxWork = 10000,
-    requiredUniqueNodes,
-  }: { maxWork?: number; requiredUniqueNodes?: ReadonlySet<string> } = {},
+  options: CanonicalOptions = {},
 ): { id: string; dataset: Store; labels: Map<string, string> } {
+  const { digest, labels: names } = graphDigest(dataset, options);
+  const skolem = (t: Term): Term =>
+    t.termType === "BlankNode"
+      ? df.namedNode(pkgId("assertion", digest, "node", names.get(t.value) as string))
+      : t;
+  const out = new Store();
+  for (const q of dataset)
+    out.addQuad(
+      df.quad(
+        skolem(q.subject) as typeof q.subject,
+        q.predicate,
+        skolem(q.object) as typeof q.object,
+      ),
+    );
+  return { id: pkgId("assertion", digest), dataset: out, labels: names };
+}
+
+/** The identity and labels of canonicalizeGraphWithLabels, without building the renamed graph. */
+export function graphIdentity(
+  dataset: DatasetCore,
+  options: CanonicalOptions = {},
+): { id: string; labels: Map<string, string> } {
+  const { digest, labels: names } = graphDigest(dataset, options);
+  return { id: pkgId("assertion", digest), labels: names };
+}
+
+function graphDigest(
+  dataset: DatasetCore,
+  { maxWork = 10000, requiredUniqueNodes }: CanonicalOptions,
+): { digest: string; labels: Map<string, string> } {
   if (dataset.size === 0) throw new Error("Empty assertion");
   for (const q of dataset) {
     if (q.graph.termType !== "DefaultGraph")
@@ -236,19 +265,8 @@ export function canonicalizeGraphWithLabels(
         `${[q.subject, q.predicate, q.object].map((t) => termN3(canonical(t), true)).join(" ")} .`,
     )
     .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  const digest = createHash("sha256").update(lines.join("\n")).digest("hex");
-  const skolem = (t: Term): Term =>
-    t.termType === "BlankNode"
-      ? df.namedNode(pkgId("assertion", digest, "node", names.get(t.value) as string))
-      : t;
-  const out = new Store();
-  for (const q of dataset)
-    out.addQuad(
-      df.quad(
-        skolem(q.subject) as typeof q.subject,
-        q.predicate,
-        skolem(q.object) as typeof q.object,
-      ),
-    );
-  return { id: pkgId("assertion", digest), dataset: out, labels: names };
+  return {
+    digest: createHash("sha256").update(lines.join("\n")).digest("hex"),
+    labels: names,
+  };
 }

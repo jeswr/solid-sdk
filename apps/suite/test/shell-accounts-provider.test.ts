@@ -566,6 +566,40 @@ it("finishes a sign-out that the page closed on, instead of signing the person b
   await third.unmount();
 });
 
+it("says while a sign-out finishes, here or at the next start, and refuses a sign-in until then", async () => {
+  let ended = Promise.withResolvers<void>();
+  const slow = { ...backend(one), signOut: vi.fn(() => ended.promise) };
+  const first = await mount(h(AccountsProvider, { backends: [slow], children: h(Probe) }));
+  expect(accounts.signingOut).toBe(false);
+  await act(async () => {
+    void accounts.signOut("one");
+  });
+  // The account has left the screen, and its session is still ending.
+  expect(accounts.accounts.map(({ id }) => id)).not.toContain("one");
+  expect(accounts.signingOut).toBe(true);
+  await expect(accounts.signIn({ webId: one.webId })).rejects.toMatchObject({
+    code: "in-progress",
+  });
+  await first.unmount();
+
+  const second = await mount(h(AccountsProvider, { backends: [slow], children: h(Probe) }));
+  expect(accounts.signingOut).toBe(true);
+  await act(async () => ended.resolve());
+  expect(accounts.signingOut).toBe(false);
+  await act(async () => {
+    await accounts.signIn({ webId: one.webId });
+  });
+  expect(accounts.isSignedInAccount?.("one")).toBe(true);
+  ended = Promise.withResolvers<void>();
+  await act(async () => {
+    void accounts.signOutAll();
+  });
+  expect(accounts.signingOut).toBe(true);
+  await act(async () => ended.resolve());
+  expect(accounts.signingOut).toBe(false);
+  await second.unmount();
+});
+
 it("waits for every backend that may hold an account before it calls the session ended", async () => {
   const other = { ...two, kind: one.kind };
   localStorage.setItem(

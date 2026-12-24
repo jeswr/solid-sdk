@@ -841,7 +841,9 @@ async function runTrash(
   const trash = trashFolderOf(driveRoot);
   const entries = items.map((item) => {
     const slot = `${trash}${crypto.randomUUID()}/`;
-    const to = childUrl(slot, item.workbook ? nameOf(item.url) : item.name, item.kind === "folder");
+    // What another app made is listed by its title, but keeps its own file name in the slot.
+    const file = item.workbook || item.app ? nameOf(item.url) : item.name;
+    const to = childUrl(slot, file, item.kind === "folder");
     return {
       url: to,
       original: item.url,
@@ -981,13 +983,16 @@ function slotOf(driveRoot: string, entry: Pick<TrashEntry, "url">): string {
 function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEntry): void {
   try {
     const original = new URL(entry.original);
-    // Docs and Sheets keep their resources beside Drive, in the same pod.
+    // Docs, Sheets and Slides keep their resources beside Drive, in the same pod.
     const docs = new URL("docs/", client.storageUrl).href;
     const documentPath = entry.original.slice(docs.length);
     const docsItem = entry.original.startsWith(docs) && /^[^/]+(?:\.ttl|\/)$/.test(documentPath);
     const sheets = new URL("sheets/", client.storageUrl).href;
     const sheetsItem =
       entry.original.startsWith(sheets) && /^[^/]+\/$/.test(entry.original.slice(sheets.length));
+    const slides = new URL("slides/", client.storageUrl).href;
+    const slidesItem =
+      entry.original.startsWith(slides) && /^[^/]+\.ttl$/.test(entry.original.slice(slides.length));
     if (
       original.href !== entry.original ||
       original.search ||
@@ -995,7 +1000,8 @@ function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEn
       (!entry.original.startsWith(driveRoot) &&
         !mayChange(entry.original, { storageUrl: client.storageUrl, driveRoot }) &&
         !docsItem &&
-        !sheetsItem) ||
+        !sheetsItem &&
+        !slidesItem) ||
       entry.original === driveRoot ||
       entry.original.startsWith(trashFolderOf(driveRoot)) ||
       /%2f|%5c/i.test(original.pathname) ||
@@ -1433,13 +1439,15 @@ async function restoreEntriesUnlocked(
       if (restoredLocation)
         validateOriginal(client, driveRoot, { ...entry, original: restoredLocation });
       const occupied = status !== "partial" && (await exists(client, entry.original));
-      // Workbook RDF contains absolute internal links. Restoring to a different slug
-      // would leave them pointing at the occupied workbook, so retain the trash copy.
+      // Workbook and presentation RDF contains absolute internal links. Restoring to a different slug
+      // would leave them pointing at the file now there, so retain the trash copy.
       // Recorded restores instead resume through the identity/content checks below.
       if (
         restoredLocation === undefined &&
         occupied &&
-        entry.original.startsWith(new URL("sheets/", client.storageUrl).href)
+        ["sheets/", "slides/"].some((own) =>
+          entry.original.startsWith(new URL(own, client.storageUrl).href),
+        )
       )
         throw new DriveError("conflict", 409, entry.original);
       const folder = entry.original.endsWith("/");

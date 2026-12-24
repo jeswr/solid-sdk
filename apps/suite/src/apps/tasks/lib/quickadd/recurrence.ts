@@ -14,7 +14,7 @@ const weekdays: Weekday[] = [
 const mondayFirst: Weekday[] = [...weekdays.slice(1), "Sunday"];
 const dayPattern =
   "(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)";
-const dayListPattern = `${dayPattern}(?:\\s*(?:,\\s*(?:and\\s+)?|&|/|\\s+and\\s+)\\s*${dayPattern})*`;
+const dayListPattern = `${dayPattern}(?:(?:\\s*(?:,\\s*(?:and\\s+)?|[&/]\\s*)|\\s+and\\s+)${dayPattern})*`;
 // Mask invalid ordinals as a whole so they cannot become a partial rule/date.
 export const recurrencePattern = new RegExp(
   `\\b(?:(?:monthly|every\\s+(?:\\d+\\s+|other\\s+)?months?)\\s+on\\s+(?:the\\s+)?(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?)|daily|weekly|monthly|yearly|every\\s+(?:last\\s+${dayPattern}|\\d+(?:st|nd|rd|th)(?:\\s+${dayPattern})?|(?:\\d+\\s+|other\\s+)?weeks?\\s+on\\s+${dayListPattern}|(?:\\d+\\s+|other\\s+)?(?:days?|weeks?|months?|years?)|weekday|weekend|(?:other\\s+)?${dayListPattern}))(?![\\p{L}\\p{N}_])`,

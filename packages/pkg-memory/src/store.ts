@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { type OdrlPolicy, policyToTurtle } from "@jeswr/solid-odrl";
@@ -7,7 +8,7 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { DataFactory as df } from "n3";
 import { compareDateTimes } from "./chronology.js";
 import { correspondenceBatches } from "./correspondence.js";
-import { canonicalizeGraphWithLabels, pkgId } from "./ids.js";
+import { graphIdentity, pkgId } from "./ids.js";
 import {
   buildNanopublications,
   type Nanopublication,
@@ -83,8 +84,11 @@ export class NanopubStore {
   async put(value: Nanopublications): Promise<string[]> {
     const parsed = await parseNanopublications(await serializeNanopublications(value));
     const parts = nanopubParts(parsed);
-    validateBlankNodeSharing(parsed.dataset, parts);
-    await this.validatePut(parts);
+    validateBlankNodeSharing(parsed);
+    // The check runs again under the lock, on a fresh read; what has the same bytes is not
+    // parsed and compared from the start a second time.
+    const checked = new Map<string, Checked>();
+    await this.validatePut(parts, checked);
     const resources = await Promise.all(
       parts.map(async ({ np, dataset }) => ({
         url: this.url(np.id),
@@ -102,7 +106,7 @@ export class NanopubStore {
     const condition = this.condition(lock);
     try {
       // A writer may have completed since the mutation-free preflight above.
-      await this.validatePut(parts);
+      await this.validatePut(parts, checked);
       for (const resource of resources) await this.writeNanopub(resource.url, resource.bytes);
     } finally {
       await this.pod.delete(lockUrl, condition);
@@ -110,9 +114,11 @@ export class NanopubStore {
     return resources.map((resource) => resource.url);
   }
 
-  private async validatePut(parts: ReturnType<typeof nanopubParts>): Promise<void> {
-    const collection: Nanopublications = { dataset: new Store(), nanopubs: [] };
-    const shared = new Map<string, string>();
+  private async validatePut(
+    parts: ReturnType<typeof nanopubParts>,
+    checked: Map<string, Checked>,
+  ): Promise<void> {
+    const merged = new MergedNanopublications();
     let entries: Awaited<ReturnType<PodPort["list"]>>;
     try {
       entries = await this.pod.list(this.container);
@@ -121,44 +127,55 @@ export class NanopubStore {
       entries = [];
     }
     for (const id of this.resourceIds(entries)) {
-      const stored = await this.get(id);
+      const { value: stored, graphs } = await this.load(id, checked);
       const names = sharedGraphNames(stored.nanopubs[0] as Nanopublication, stored.dataset);
-      for (const { dataset, sharedGraphs } of parts) {
-        const common = new Set(sharedGraphs.filter((name) => names.includes(name)));
+      for (const part of parts) {
+        const common = new Set(part.sharedGraphs.filter((name) => names.includes(name)));
         // Later batches may share fewer graphs than this call's resources do.
         // Check each stored copy using only graphs list() can use in either order.
-        if (sharedGraphLabels(dataset, common).id !== sharedGraphLabels(stored.dataset, common).id)
+        if (part.graphs.joint(common).id !== graphs.joint(common).id)
           throw new Error("Conflicting copies of a shared nanopublication graph");
       }
-      mergeNanopublication(collection, shared, stored);
+      merged.add(stored, graphs);
     }
-    for (const { np, dataset } of parts)
-      mergeNanopublication(collection, shared, { dataset, nanopubs: [np] });
+    for (const { np, dataset, graphs } of parts) merged.add({ dataset, nanopubs: [np] }, graphs);
     // Check all aligned resources, including when a bridging copy was loaded
     // first: nodes need a common graph in every resource that refers to them.
-    validateBlankNodeSharing(collection.dataset, nanopubParts(collection));
+    validateBlankNodeSharing(merged.collection);
   }
 
   /** Read TriG or the sole permitted byte-preserving fallback and validate identity. */
   async get(id: string): Promise<Nanopublications> {
+    return (await this.load(id)).value;
+  }
+
+  /** Always reads the resource; `checked` only saves parsing the very same bytes again. */
+  private async load(id: string, checked?: Map<string, Checked>): Promise<Checked> {
     const result = await this.pod.read(this.url(id));
     const type = result.contentType.split(";")[0]?.trim().toLowerCase();
     if (type !== "application/trig" && type !== "application/octet-stream")
       throw new Error("Unsupported nanopublication media type");
-    const value = await parseNanopublications(decode(result.body));
+    const before = checked?.get(id);
+    if (before && equalBytes(before.body, result.body)) return before;
+    // A copy, before anything waits: the port may reuse its buffer.
+    const body = new Uint8Array(result.body);
+    const value = await parseNanopublications(decode(body));
     if (value.nanopubs.length !== 1 || value.nanopubs[0]?.id !== id)
       throw new Error("Nanopublication resource identity mismatch");
-    return value;
+    const loaded = { body, value, graphs: new SharedGraphs(value.dataset) };
+    checked?.set(id, loaded);
+    return loaded;
   }
 
   /** Load immediate UUID resources only; never traverse listing-provided URLs. */
   async list(): Promise<Nanopublications> {
-    const collection: Nanopublications = { dataset: new Store(), nanopubs: [] };
-    const shared = new Map<string, string>();
-    for (const id of this.resourceIds(await this.pod.list(this.container)))
-      mergeNanopublication(collection, shared, await this.get(id));
-    validateBlankNodeSharing(collection.dataset, nanopubParts(collection));
-    return collection;
+    const merged = new MergedNanopublications();
+    for (const id of this.resourceIds(await this.pod.list(this.container))) {
+      const { value, graphs } = await this.load(id);
+      merged.add(value, graphs);
+    }
+    validateBlankNodeSharing(merged.collection);
+    return merged.collection;
   }
 
   private resourceIds(entries: Awaited<ReturnType<PodPort["list"]>>): Set<string> {
@@ -350,88 +367,150 @@ function sharedGraphNames(np: Nanopublication, dataset: DatasetCore): string[] {
   ];
 }
 
+/** An incoming create may repeat a stored identity; it is still one resource. */
+const distinct = (nanopubs: Nanopublication[]) => [
+  ...new Map(nanopubs.map((np) => [np.id, np])).values(),
+];
+
 function nanopubParts(value: Nanopublications) {
-  // An incoming create may repeat a stored identity; it is still one resource.
-  const nanopubs = new Map(value.nanopubs.map((np) => [np.id, np]));
-  return [...nanopubs.values()].map((np) => {
+  return distinct(value.nanopubs).map((np) => {
     const sharedGraphs = sharedGraphNames(np, value.dataset);
     const dataset = new Store();
     for (const name of [np.id, np.provenanceId, np.pubinfoId, ...sharedGraphs])
       putGraph(dataset, name, graph(value.dataset, name));
-    return { np, dataset, sharedGraphs };
+    return { np, dataset, sharedGraphs, graphs: new SharedGraphs(dataset) };
   });
 }
 
-/** Match each resource against all graphs retained in the collection so far. */
-function mergeNanopublication(
-  collection: Nanopublications,
-  shared: Map<string, string>,
-  result: Nanopublications,
-): void {
-  const np = result.nanopubs[0] as Nanopublication;
-  const privateNames = [np.id, np.provenanceId, np.pubinfoId];
-  const sharedNames = sharedGraphNames(np, result.dataset);
-  const declared = new Set([...privateNames, ...sharedNames]);
-  // Only declared graphs participate in fingerprinting and node correspondence.
-  for (const quad of result.dataset)
-    if (quad.graph.termType !== "NamedNode" || !declared.has(quad.graph.value))
-      throw new Error("Undeclared nanopublication graph");
-  // Repeated creates still reach the Pod's create-only identity check.
-  if (
-    !collection.nanopubs.some((previous) => previous.id === np.id) &&
-    privateNames.some(
-      (name) => collection.dataset.match(null, null, null, df.namedNode(name)).size > 0,
-    )
-  )
-    throw new Error("Reused private nanopublication graph");
-  for (const previous of collection.nanopubs) {
-    if (previous.id === np.id) continue;
-    const previousPrivate = [previous.id, previous.provenanceId, previous.pubinfoId];
-    if (
-      previousPrivate.some(
-        (name) => result.dataset.match(null, null, null, df.namedNode(name)).size > 0,
-      )
-    )
-      throw new Error("Reused private nanopublication graph");
+/** A stored resource as last read in one put. */
+interface Checked {
+  body: Uint8Array;
+  value: Nanopublications;
+  graphs: SharedGraphs;
+}
+
+/**
+ * Identities of a dataset's shared graphs, each worked out once; `forget` a graph that gains
+ * statements. Every resource of a batch repeats the batch's graphs, so working these out
+ * for each comparison made one save take seconds with some 80 facts stored.
+ */
+class SharedGraphs {
+  private readonly single = new Map<string, { id: string; blank: boolean }>();
+  private readonly joined = new Map<string, { id: string; labels: Map<string, string> }>();
+
+  constructor(private readonly dataset: DatasetCore) {}
+
+  /** A batch's missing graph can still gain statements: another resource may use its name. */
+  forget(name: string): void {
+    if (this.single.delete(name)) this.joined.clear();
   }
-  const graphs = sharedNames.map((name) => {
-    const contents = graph(result.dataset, name);
-    const canonical =
-      contents.size === 0
-        ? { id: "", labels: new Map<string, string>() }
-        : canonicalizeGraphWithLabels(contents);
-    return { name, fingerprint: canonical.id, previous: shared.get(name) };
-  });
-  // Blank-node labels are document-local. Keep one validated graph instead
-  // of unioning copies, and align references throughout the incoming dataset.
-  const duplicates = new Set<string>();
-  for (const { name, fingerprint, previous } of graphs) {
-    if (previous === undefined) continue;
-    if (previous !== fingerprint)
-      throw new Error("Conflicting copies of a shared nanopublication graph");
-    duplicates.add(name);
+
+  /** The identity of one graph; "" when it is empty. */
+  one(name: string): { id: string; blank: boolean } {
+    let known = this.single.get(name);
+    if (!known) {
+      const contents = graph(this.dataset, name);
+      const { id, labels } =
+        contents.size === 0 ? { id: "", labels: new Map() } : graphIdentity(contents);
+      known = { id, blank: labels.size > 0 };
+      this.single.set(name, known);
+    }
+    return known;
   }
-  // Match duplicate graphs jointly; unresolved structural ties must reject
-  // rather than choose a correspondence based on document-local ordering.
-  const incoming = sharedGraphLabels(result.dataset, duplicates);
-  const retained = sharedGraphLabels(collection.dataset, duplicates);
-  if (incoming.id !== retained.id)
-    throw new Error("Conflicting blank-node references in shared graphs");
-  const retainedNodes = new Map([...retained.labels].map(([node, label]) => [label, node]));
-  const replacements = new Map(
-    [...incoming.labels].map(([node, label]) => [node, retainedNodes.get(label) as string]),
-  );
-  const remap = <T extends Term>(term: T) =>
-    term.termType === "BlankNode" && replacements.has(term.value)
-      ? df.blankNode(replacements.get(term.value) as string)
-      : term;
-  for (const quad of result.dataset)
-    if (!duplicates.has(quad.graph.value))
-      collection.dataset.add(
-        df.quad(remap(quad.subject), quad.predicate, remap(quad.object), remap(quad.graph)),
+
+  /**
+   * The identity of several graphs that share their blank nodes, and those nodes' labels.
+   * A graph without blank nodes has nothing to line up: its own identity settles it.
+   */
+  joint(names: ReadonlySet<string>): { id: string; labels: Map<string, string> } {
+    const sorted = [...names].sort();
+    const key = JSON.stringify(sorted);
+    let known = this.joined.get(key);
+    if (!known) {
+      const settled = sorted.filter((name) => !this.one(name).blank);
+      const { id, labels } = sharedGraphLabels(
+        this.dataset,
+        new Set(sorted.filter((name) => this.one(name).blank)),
       );
-  for (const { name, fingerprint } of graphs) shared.set(name, fingerprint);
-  collection.nanopubs.push(...result.nanopubs);
+      known = {
+        id: JSON.stringify([id, ...settled.map((name) => [name, this.one(name).id])]),
+        labels,
+      };
+      this.joined.set(key, known);
+    }
+    return known;
+  }
+}
+
+/** Nanopublications joined into one dataset, each matched against all the graphs before it. */
+class MergedNanopublications {
+  readonly collection: Nanopublications = { dataset: new Store(), nanopubs: [] };
+  /** Identity of each shared graph in the collection. */
+  private readonly shared = new Map<string, string>();
+  private readonly retained = new SharedGraphs(this.collection.dataset);
+  /** Graph names with statements in the collection. */
+  private readonly present = new Set<string>();
+  /** Which nanopublications call a graph their own. */
+  private readonly owners = new Map<string, Set<string>>();
+
+  add(result: Nanopublications, resultGraphs: SharedGraphs): void {
+    const { collection } = this;
+    const np = result.nanopubs[0] as Nanopublication;
+    const privateNames = [np.id, np.provenanceId, np.pubinfoId];
+    const sharedNames = sharedGraphNames(np, result.dataset);
+    const declared = new Set([...privateNames, ...sharedNames]);
+    const used = new Set<string>();
+    // Only declared graphs participate in fingerprinting and node correspondence.
+    for (const quad of result.dataset) {
+      if (quad.graph.termType !== "NamedNode" || !declared.has(quad.graph.value))
+        throw new Error("Undeclared nanopublication graph");
+      used.add(quad.graph.value);
+    }
+    // Repeated creates still reach the Pod's create-only identity check.
+    if (!this.owners.get(np.id)?.has(np.id) && privateNames.some((name) => this.present.has(name)))
+      throw new Error("Reused private nanopublication graph");
+    for (const name of used)
+      for (const owner of this.owners.get(name) ?? [])
+        if (owner !== np.id) throw new Error("Reused private nanopublication graph");
+    // Blank-node labels are document-local. Keep one validated graph instead
+    // of unioning copies, and align references throughout the incoming dataset.
+    const duplicates = new Set<string>();
+    for (const name of sharedNames) {
+      const { id } = resultGraphs.one(name);
+      const previous = this.shared.get(name);
+      if (previous === undefined) continue;
+      if (previous !== id) throw new Error("Conflicting copies of a shared nanopublication graph");
+      duplicates.add(name);
+    }
+    // Match duplicate graphs jointly; unresolved structural ties must reject
+    // rather than choose a correspondence based on document-local ordering.
+    const incoming = resultGraphs.joint(duplicates);
+    const retained = this.retained.joint(duplicates);
+    if (incoming.id !== retained.id)
+      throw new Error("Conflicting blank-node references in shared graphs");
+    const retainedNodes = new Map([...retained.labels].map(([node, label]) => [label, node]));
+    const replacements = new Map(
+      [...incoming.labels].map(([node, label]) => [node, retainedNodes.get(label) as string]),
+    );
+    const remap = <T extends Term>(term: T) =>
+      term.termType === "BlankNode" && replacements.has(term.value)
+        ? df.blankNode(replacements.get(term.value) as string)
+        : term;
+    for (const quad of result.dataset)
+      if (!duplicates.has(quad.graph.value)) {
+        collection.dataset.add(
+          df.quad(remap(quad.subject), quad.predicate, remap(quad.object), remap(quad.graph)),
+        );
+        this.present.add(quad.graph.value);
+        this.retained.forget(quad.graph.value);
+      }
+    for (const name of sharedNames) this.shared.set(name, resultGraphs.one(name).id);
+    for (const name of privateNames) {
+      const owners = this.owners.get(name) ?? new Set<string>();
+      this.owners.set(name, owners.add(np.id));
+    }
+    collection.nanopubs.push(...result.nanopubs);
+  }
 }
 
 /** Encode (graph, predicate) pairs only for joint matching, never for stored RDF. */
@@ -453,23 +532,27 @@ function sharedGraphLabels(
     }
   return combined.size === 0
     ? { id: "", labels: new Map<string, string>() }
-    : canonicalizeGraphWithLabels(combined, { requiredUniqueNodes: requiredUniqueNodes ?? nodes });
+    : graphIdentity(combined, { requiredUniqueNodes: requiredUniqueNodes ?? nodes });
 }
 
 /** Every cross-resource node needs a common graph through which list() can align it. */
-function validateBlankNodeSharing(
-  dataset: DatasetCore,
-  parts: { dataset: DatasetCore; sharedGraphs: string[] }[],
-): void {
+function validateBlankNodeSharing({ dataset, nanopubs }: Nanopublications): void {
+  const blankNodes = new Map<string, Set<string>>();
+  for (const quad of dataset)
+    for (const term of [quad.subject, quad.object])
+      if (term.termType === "BlankNode" && quad.graph.termType === "NamedNode") {
+        const nodes = blankNodes.get(quad.graph.value) ?? new Set<string>();
+        blankNodes.set(quad.graph.value, nodes.add(term.value));
+      }
   const anchors = new Map<string, Set<string>>();
-  for (const { dataset, sharedGraphs } of parts) {
+  for (const np of distinct(nanopubs)) {
+    const sharedGraphs = new Set(sharedGraphNames(np, dataset));
     const nodes = new Map<string, Set<string>>();
-    for (const quad of dataset)
-      for (const term of [quad.subject, quad.object]) {
-        if (term.termType !== "BlankNode") continue;
-        const names = nodes.get(term.value) ?? new Set<string>();
-        if (sharedGraphs.includes(quad.graph.value)) names.add(quad.graph.value);
-        nodes.set(term.value, names);
+    for (const name of new Set([np.id, np.provenanceId, np.pubinfoId, ...sharedGraphs]))
+      for (const node of blankNodes.get(name) ?? []) {
+        const names = nodes.get(node) ?? new Set<string>();
+        if (sharedGraphs.has(name)) names.add(name);
+        nodes.set(node, names);
       }
     for (const [node, names] of nodes) {
       const previous = anchors.get(node);

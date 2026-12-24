@@ -28,7 +28,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
 } from "@jeswr/suite-ui";
 import { FileDown, MoreHorizontal, Plus, Presentation } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -46,6 +45,7 @@ import {
 import { whenChanged } from "../lib/when";
 import { forgetSharedDeck, readSharedDecks, type SharedDeck } from "../state/shared-decks";
 import { useSlides } from "../state/slides-context";
+import { deleteWithUndo } from "./delete-deck";
 import { ImportDialog } from "./import-dialog";
 import { SaveState } from "./save-state";
 import { ShareDeck } from "./share-deck";
@@ -195,16 +195,7 @@ function DeckCard({
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => {
-                  store.remove(url);
-                  toast.success(`Deleted “${name}”`, {
-                    action: {
-                      label: "Undo",
-                      onClick: () => {
-                        if (store.undo(url)) toast.success(`Restored “${name}”`);
-                      },
-                    },
-                    duration: 6000,
-                  });
+                  deleteWithUndo(store, url, name);
                 }}
               >
                 Delete

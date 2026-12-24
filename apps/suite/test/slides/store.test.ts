@@ -203,6 +203,40 @@ describe("delete with undo", () => {
     );
     store.dispose();
   });
+  it("saves the last edits before the file goes to Trash, also after a reload", async () => {
+    const { store, repo, persist } = setup();
+    store.edit(item().url, newDeck("Edited"));
+    store.remove(item().url);
+    const saved = persist.mock.calls.at(-1)?.[0] as string;
+    await vi.advanceTimersByTimeAsync(6000);
+    const edited = expect.objectContaining({ name: "Edited" });
+    expect(vi.mocked(repo.save).mock.lastCall?.[1]).toEqual(edited);
+    expect(repo.remove).toHaveBeenCalledWith(expect.objectContaining({ deck: edited }));
+    expect(store.getSnapshot().pending).toBe(0);
+    const next = setup();
+    next.store.restore(saved);
+    // Edits that can't be saved come back with the presentation.
+    vi.mocked(next.repo.save).mockRejectedValueOnce(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(next.repo.remove).not.toHaveBeenCalled();
+    expect(next.store.getSnapshot().decks[0]?.deck.name).toBe("Edited");
+    store.dispose();
+    next.store.dispose();
+  });
+  it("moves a file once, and can't take it back while it moves", async () => {
+    const { store, repo, report } = setup();
+    const move = deferred<void>();
+    vi.mocked(repo.remove).mockReturnValueOnce(move.promise);
+    store.remove(item().url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(store.undo(item().url)).toBe(false);
+    expect(store.getSnapshot().decks).toEqual([]);
+    const closed = store.dispose();
+    move.resolve();
+    await closed;
+    expect(repo.remove).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
+  });
   it("restores deletion intents across navigation", async () => {
     const { store, persist } = setup();
     store.remove(item().url);

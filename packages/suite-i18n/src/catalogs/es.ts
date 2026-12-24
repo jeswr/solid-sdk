@@ -326,6 +326,7 @@ export const es = {
     close: "Cerrar",
   },
   signin: {
+    signingOut: "Terminando de cerrar sesión…",
     storage: {
       title: "Elige dónde guardar tus datos",
       description:

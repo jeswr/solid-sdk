@@ -2,7 +2,11 @@
 import { expect, it, vi } from "vitest";
 import { h, mount } from "./drive-ui-dom";
 
-const fixture = vi.hoisted(() => ({ status: "loading", signInDemo: vi.fn(async () => {}) }));
+const fixture = vi.hoisted(() => ({
+  status: "loading",
+  signingOut: false,
+  signInDemo: vi.fn(async () => {}),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("../src/shell/environment", () => ({
   useSuiteEnvironment: () => ({ NEXT_PUBLIC_SUITE_DEMO: true }),
@@ -18,4 +22,8 @@ it("offers the demo only once the accounts on this device are known", async () =
   fixture.status = "signed-out";
   await view.render(h(DemoButton));
   expect(button?.disabled).toBe(false);
+  // Nor while a sign-out finishes: starting it would fail.
+  fixture.signingOut = true;
+  await view.render(h(DemoButton));
+  expect(button?.disabled).toBe(true);
 });

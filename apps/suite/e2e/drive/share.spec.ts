@@ -105,6 +105,8 @@ test("the first click on Add shares with an address that was just typed", async 
   if (!at) throw new Error("Add is not on screen");
   // One press where the button is: `click()` would wait for it, and try again if it moved.
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2, { delay: 60 });
+  // The press counted: the address was looked up, and nobody answers at it.
+  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Viewer");
 });
 

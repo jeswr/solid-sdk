@@ -326,6 +326,7 @@ export const fr = {
     close: "Fermer",
   },
   signin: {
+    signingOut: "Fin de la déconnexion…",
     storage: {
       title: "Choisissez où conserver vos données",
       description:

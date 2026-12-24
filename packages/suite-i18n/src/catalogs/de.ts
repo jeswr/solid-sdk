@@ -325,6 +325,7 @@ export const de = {
     close: "Schließen",
   },
   signin: {
+    signingOut: "Abmeldung wird abgeschlossen …",
     storage: {
       title: "Wähle, wo deine Daten gespeichert werden",
       description:

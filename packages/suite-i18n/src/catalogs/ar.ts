@@ -326,6 +326,7 @@ export const ar = {
     close: "إغلاق",
   },
   signin: {
+    signingOut: "جارٍ إكمال تسجيل الخروج…",
     storage: {
       title: "اختر مكان حفظ بياناتك",
       description:
