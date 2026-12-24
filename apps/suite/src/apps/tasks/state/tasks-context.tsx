@@ -18,6 +18,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { classifyError } from "../lib/model/errors";
+import { projectFolder } from "../lib/model/rdf";
 import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
 import { ensurePrivateIndexAccess, ensurePrivateTasksAccess, supportsTasksSharing } from "./access";
@@ -197,7 +198,8 @@ function useTasksValue(session: PodSession) {
             fetch: session.fetch,
             webId: session.webId,
             trackerUrl: project.url,
-            folderUrl: project.url.replace(/\.ttl$/, "/"),
+            folderUrl: projectFolder(project.url),
+            storageUrl: session.storageUrl,
             projectsContainer: cache.isOwnProject(project.url) ? cache.store.projects : undefined,
             ensurePrivate: (url, owner) => ensurePrivateTasksAccess(session, url, owner),
             syncMembers: async (webId, granted) => {

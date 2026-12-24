@@ -3,8 +3,8 @@
 import { useT } from "@jeswr/suite-i18n/react";
 import { CountBadge, IconButton, Popover, PopoverContent, PopoverTrigger } from "@jeswr/suite-ui";
 import { Bell } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { ShellLink } from "../shell-link";
 import styles from "./notifications.module.css";
 import { NotificationsTray } from "./notifications-tray";
 import { useNotifications } from "./provider";
@@ -44,14 +44,14 @@ export function NotificationsBell({
   if (mobile)
     return (
       <span className={styles.mobileBell}>
-        <Link
+        <ShellLink
           className="suite-shell-icon-button"
           href="/notifications"
           aria-label={label}
           title={label}
         >
           {content}
-        </Link>
+        </ShellLink>
         <span role="status" aria-live="polite" className="suite-sr-only">
           {announcement}
         </span>

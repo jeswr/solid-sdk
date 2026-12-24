@@ -119,9 +119,15 @@ Signing out writes the Solid account to `suite.accounts.signing-out.v1` in `loca
 for anything (`signed-out.ts`). The record is removed when the backend has finished, or when that
 account signs in again.
 
-- Every other tab hears of it through the `storage` event and removes the account at once, checked or
-  not, with its saved copies. Its backend's `signedOutElsewhere` lets go of the session that tab holds and
-  never touches a newer sign-in.
+- Every other tab hears of it through the `storage` event and takes the account off its screen at once,
+  checked or not. Its backend's `signedOutElsewhere` lets go of that tab's session without ending the
+  stored grant, which the signing-out tab may still be saving open documents with. The tab never edits
+  the stored list for it, which may by then hold a newer sign-in.
+- The signing-out tab holds a Web Lock per account until its documents are closed. Other tabs clean up
+  the account's saved copies, and a new tab finishes a recorded sign-out, only after that lock. A
+  tab that closes lets go of it. Without Web Locks both happen at once.
+- Until the sign-out is done, this tab refuses to sign in. A sign-in made in another tab while this one
+  waited clears the record and stands: this tab then only lets go.
 - If the tab closes first, or the backend fails, the next start does not list the account and
   finishes the sign-out.
 - Cleanup that needs the live session gets 10 seconds; the sign-out then goes on without it.
@@ -153,6 +159,33 @@ a new approval. The notice names the side panel's "Revoke", which ends the bindi
 
 `beforeSignOut` handlers run while the account's session is still live, through a fetch
 confined to that account's storage origin.
+
+`src/lib/session/device-storage.ts` and `device-databases.ts` list every per-account
+`localStorage`, `sessionStorage` and IndexedDB name, and what signing out does with it: delete
+it, keep it as unsaved work (counted in the sign-out notice, which offers Discard), or keep it
+as a setting. Sign-out, "Sign out of all accounts", accounts that ended elsewhere and Settings >
+Offline > "Clear saved copies" all follow that list. `test/device-storage.test.ts` fails when the
+source builds a storage name from an account that is not listed. Docs and Sheets copies are
+deleted when everything in them reached the pod; one that cannot be read to tell counts as
+unsaved. Unsaved whiteboards, presentations and Publish pages are kept and counted like notes.
+Sign-out first closes open documents and saves open boards and presentations (`open-copies.ts`),
+while the session still works. Discard does nothing for an account that has signed in again, in
+any tab.
+
+Work that sign-out does delete (a Journal entry or a task being written) is asked about first:
+`unsaved-drafts.ts` names the apps, for this account or, for "Sign out of all accounts", for
+everyone on the device.
+
+## Several tabs
+
+Tabs share the stored account list (`suite.accounts.v1`), and each keeps its own active account.
+A tab writes its own accounts plus those another tab added, so neither tab's sign-in is lost, and
+it lists the added ones after a reload. An account that leaves the stored list signed out
+elsewhere: the tab drops it, cleans up after it, says so, and never writes it back. The recorded
+sign-out above usually arrives first; the list covers accounts that aren't recorded, such as the
+extension's. "Sign out of
+all accounts" covers this tab's accounts, the stored list and every stored sign-in the backend
+remembers (`SessionBackend.storedAccounts`).
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 ## Native refresh token and unlock (MOB-P4 S12)

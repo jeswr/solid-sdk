@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import type { ImageResolver } from "@jeswr/suite-ui";
+import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 
 /** Read a body into a Blob, refusing more than `maxBytes` (declared or streamed). */
 export async function boundedBlob(
@@ -52,7 +54,13 @@ export function createPreviewImageResolver(
         : await boundedBlob(response, options.maxBytes, signal);
     // An injected transport may finish even after cancellation.
     if (!blob || signal.aborted) return undefined;
-    const objectUrl = URL.createObjectURL(blob);
+    // Bytes that are not an image are as unavailable as a missing one.
+    const objectUrl = await imageBlobUrl(blob).catch(() => undefined);
+    if (!objectUrl) return undefined;
+    if (signal.aborted) {
+      URL.revokeObjectURL(objectUrl);
+      return undefined;
+    }
     signal.addEventListener("abort", () => URL.revokeObjectURL(objectUrl), { once: true });
     return objectUrl;
   };

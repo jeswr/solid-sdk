@@ -47,6 +47,8 @@ function resolveDue(wall: string, timeZone: string): number {
   return after * 1000;
 }
 
+/** The most doses worked out in one call. */
+export const MAX_DOSES = 1024;
 /** One call's conservative work allowance and reusable inverse conversions. */
 export class DoseConversions {
   private reserved = 0;
@@ -55,7 +57,7 @@ export class DoseConversions {
   constructor(private readonly timeZone: string) {}
 
   reserve(count: number): void {
-    if (this.reserved + count > 1024) throw new MedicationError("limit-exceeded");
+    if (this.reserved + count > MAX_DOSES) throw new MedicationError("limit-exceeded");
     this.reserved += count;
   }
 

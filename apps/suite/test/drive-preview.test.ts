@@ -47,7 +47,9 @@ test("passes a session-backed image resolver through the typed preview slot", as
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const session = {
     storageUrl: STORAGE,
-    fetch: vi.fn<typeof fetch>(async () => new Response("private image")),
+    fetch: vi.fn<typeof fetch>(
+      async () => new Response("private image", { headers: { "content-type": "image/png" } }),
+    ),
   };
   const html = renderToStaticMarkup(
     createElement(DrivePreview, { session, resourceUrl: RESOURCE, source, data }),

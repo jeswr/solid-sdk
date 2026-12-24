@@ -191,9 +191,10 @@ describe("Insights source boundaries", () => {
     "https://other.example/tasks/",
     "https://pod.example/alice-other/tasks/",
     profile,
-  ])("refuses a tracker state store outside the selected pod before dispatch (%s)", async (folder) => {
+  ])("never reads a tracker state store outside the selected pod (%s)", async (folder) => {
     const { account, fetch, publicFetch } = await taskSession(404, folder);
-    await expect(readCompletedTasks(account)).rejects.toThrow();
+    // The project waits for its repair; it doesn't stop the source for the others.
+    await expect(readCompletedTasks(account)).resolves.toEqual([]);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([projects, indexUrl, trackerUrl]);
     expect(publicFetch).toHaveBeenCalledTimes(1);
   });

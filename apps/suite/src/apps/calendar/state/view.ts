@@ -48,6 +48,8 @@ export interface CalendarInfo {
   colour: string;
   etag: string | null;
   container: string;
+  /** Written by an import, which replaces it when it next runs: shown, never changed here. */
+  imported?: true;
 }
 export interface Occurrence extends StoredItem<CalendarEvent> {
   id: string;
@@ -389,6 +391,9 @@ export function openingMinute(events: Occurrence[], days: readonly string[], now
   return starts.length ? Math.max(0, Math.min(...starts) - 30) : 480;
 }
 
+/** Whether a calendar is the one that failed, or in the folder of imports that did. */
+const within = (calendar: string, failed: string) =>
+  calendar === failed || (failed.endsWith("/") && calendar.startsWith(failed));
 /** Reconcile only a selection that intersects the refreshed range. */
 export function reconcileOccurrence(
   selected: Occurrence | undefined,
@@ -397,7 +402,8 @@ export function reconcileOccurrence(
   to: string,
   failedCalendars: string[] = [],
 ): Occurrence | undefined {
-  if (!selected || failedCalendars.includes(selected.calendar.url)) return selected;
+  if (!selected || failedCalendars.some((url) => within(selected.calendar.url, url)))
+    return selected;
   const start = dateKey(selected.data.start);
   if (start >= to || (start < from && !occursOn(selected.data, from))) return selected;
   return events.find((event) => event.id === selected.id);

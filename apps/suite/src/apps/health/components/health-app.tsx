@@ -28,11 +28,14 @@ import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { CATALOGUE, type MetricId } from "../lib/data/metrics";
+import type { Measurement } from "../lib/model";
 import { HealthProvider, useHealth } from "../state/health-context";
 import { FolderRepair } from "./folder-repair";
 import { MeasurementSheet } from "./measurement-sheet";
 
-const MeasurementContext = createContext<(metric?: MetricId) => void>(() => {});
+/** Opens the measurement form: empty for a metric, or filled in with a saved reading. */
+type OpenMeasurement = (metric?: MetricId, editing?: readonly Measurement[]) => void;
+const MeasurementContext = createContext<OpenMeasurement>(() => {});
 export function useMeasurement() {
   return useContext(MeasurementContext);
 }
@@ -133,9 +136,12 @@ function Chrome({ children }: { children: ReactNode }) {
     /^\/health\/(?:knowledge|diary|medications|conditions|immunisations|workouts|import|export|w\/|m\/)/.test(
       pathname ?? "",
     );
-  const [measurement, setMeasurement] = useState<MetricId | null>(null);
+  const [measurement, setMeasurement] = useState<{
+    metric: MetricId;
+    editing?: readonly Measurement[] | undefined;
+  } | null>(null);
   return (
-    <MeasurementContext value={(metric = "weight") => setMeasurement(metric)}>
+    <MeasurementContext value={(metric = "weight", editing) => setMeasurement({ metric, editing })}>
       <AppFrame
         app="health"
         flush
@@ -150,7 +156,7 @@ function Chrome({ children }: { children: ReactNode }) {
             <Button
               size="sm"
               aria-label="Add measurement"
-              onClick={() => setMeasurement("weight")}
+              onClick={() => setMeasurement({ metric: "weight" })}
               disabled={boot.status !== "ready"}
             >
               <Plus size={16} aria-hidden="true" />
@@ -184,7 +190,11 @@ function Chrome({ children }: { children: ReactNode }) {
         <div className="hlt-save-status" role="status">
           {saving ? "Saving to your pod…" : ""}
         </div>
-        <MeasurementSheet metric={measurement} onClose={() => setMeasurement(null)} />
+        <MeasurementSheet
+          metric={measurement?.metric ?? null}
+          editing={measurement?.editing}
+          onClose={() => setMeasurement(null)}
+        />
       </AppFrame>
     </MeasurementContext>
   );

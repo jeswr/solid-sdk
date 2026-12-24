@@ -64,6 +64,11 @@ export interface SessionBackend {
    * a provider that did not answer), rather than ended. Read once a restore has settled.
    */
   unverified?(account: SuiteAccount): boolean;
+  /**
+   * Every account this backend holds a stored sign-in for, whichever tab made it and whether or
+   * not it restored. "Sign out of all accounts" ends these too.
+   */
+  storedAccounts?(): Promise<SuiteAccount[]>;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
   /**

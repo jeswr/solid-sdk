@@ -1,12 +1,23 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
-import { Plus } from "lucide-react";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingSkeleton,
+} from "@jeswr/suite-ui";
+import { MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { average } from "../lib/data/dashboard";
 import { CATALOGUE } from "../lib/data/metrics";
+import { canChange } from "../lib/data/readings";
 import { diaryDay } from "../lib/diary-time";
 import {
   chartValueText,
@@ -51,6 +62,8 @@ interface Entry {
   at: Date;
   note: string | undefined;
   source: string;
+  /** What is stored for it: systolic before diastolic. */
+  readings: Measurement[];
 }
 /** Both halves of a blood pressure reading make one entry. */
 function entriesOf(
@@ -58,7 +71,13 @@ function entriesOf(
   first: readonly Measurement[],
   second: readonly Measurement[],
 ): Entry[] {
-  const common = ({ iri, at, note, source }: Measurement) => ({ key: iri, at, note, source });
+  const common = (entry: Measurement, match?: Measurement) => ({
+    key: entry.iri,
+    at: entry.at,
+    note: entry.note ?? match?.note,
+    source: entry.source,
+    readings: match ? [entry, match] : [entry],
+  });
   if (kind !== "systolic")
     return first.map((entry) => ({ ...common(entry), text: readingText(kind, entry.value) }));
   const lower = [...second];
@@ -66,7 +85,7 @@ function entriesOf(
     const index = lower.findIndex((other) => other.at.getTime() === entry.at.getTime());
     const match = index === -1 ? undefined : lower.splice(index, 1)[0];
     return {
-      ...common(entry),
+      ...common(entry, match),
       text: `${valueText("systolic", entry.value)} / ${match ? valueText("diastolic", match.value) : "—"} mmHg`,
     };
   });
@@ -84,7 +103,9 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const primary = useMetric(kind, range);
   // A null secondary metric keeps hook order fixed without duplicate shard reads.
   const secondary = useMetric(card.kinds[1] ?? null, range);
-  const { invalidate } = useHealth();
+  const { invalidate, removeReading, store } = useHealth();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const deleted = useRef(false);
   const add = useMeasurement();
   const pressure = card.id === "blood-pressure";
   const weekly = range === "1y";
@@ -221,7 +242,9 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
           </dl>
           <section>
             <div className="hlt-section-heading">
-              <h2>Entries</h2>
+              <h2 ref={heading} tabIndex={-1}>
+                Entries
+              </h2>
               {sources.size === 1 && (
                 <span className="hlt-muted">Source: {[...sources][0] || "not recorded"}</span>
               )}
@@ -233,10 +256,47 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                     <strong>{entry.text}</strong>
                     {entry.note && <p>{entry.note}</p>}
                   </div>
-                  <p className="hlt-muted hlt-small">
-                    {momentLabel(entry.at, now)}
-                    {sources.size > 1 && ` · ${entry.source || "Source not recorded"}`}
-                  </p>
+                  <div className="hlt-entry-end">
+                    <p className="hlt-muted hlt-small">
+                      {momentLabel(entry.at, now)}
+                      {sources.size > 1 && ` · ${entry.source || "Source not recorded"}`}
+                    </p>
+                    {entry.readings.every((reading) => canChange(store, reading)) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <IconButton
+                            variant="ghost"
+                            label={`Actions for ${entry.text}, ${momentLabel(entry.at, now)}`}
+                          >
+                            <MoreHorizontal size={18} aria-hidden="true" />
+                          </IconButton>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          onCloseAutoFocus={(event) => {
+                            if (!deleted.current) return;
+                            // The row has gone, so focus goes to the list it was in.
+                            deleted.current = false;
+                            event.preventDefault();
+                            (heading.current ?? document.getElementById("main-content"))?.focus();
+                          }}
+                        >
+                          <DropdownMenuItem onSelect={() => add(card.id, entry.readings)}>
+                            Edit
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => {
+                              deleted.current = true;
+                              void removeReading(entry.readings, entry.text);
+                            }}
+                          >
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
                 </article>
               ))}
             </div>
@@ -245,9 +305,6 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                 Show more
               </Button>
             )}
-            <p className="hlt-muted hlt-small">
-              Saved readings can't be changed yet. Add a new one to record a correction.
-            </p>
           </section>
         </>
       )}

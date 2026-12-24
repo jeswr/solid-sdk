@@ -51,6 +51,7 @@ async function fixture() {
     webId: owner,
     trackerUrl: project.url,
     folderUrl: folder,
+    storageUrl: root,
     projectsContainer: store.projects,
     ensurePrivate,
     syncMembers,
@@ -379,7 +380,7 @@ describe("Tasks named sharing", () => {
     expect((await f.store.readProject(f.project.url)).tracker.groupMembers).not.toContain(bob);
   });
 
-  it("widens on load after confirming a committed grant whose response was lost", async () => {
+  it("reports a committed grant whose response was lost, and widens only when asked", async () => {
     const f = await fixture();
     await f.load();
     f.intercept(async (url, init) => {
@@ -394,6 +395,10 @@ describe("Tasks named sharing", () => {
     const state = await f.load();
     expect(state.people).toContainEqual({ webId: bob, role: "editor" });
     expect(state.pendingAccess).toBe(false);
+    expect(state.behind).toEqual({ people: [bob], resource: "the project's tasks" });
+    expect((await f.grants(f.folder)).some((grant) => grant.agents.includes(bob))).toBe(false);
+    await f.adapter.matchAccess(f.project.url, [bob]);
+    expect((await f.load()).behind).toBeUndefined();
     expect((await f.grants(f.folder)).find((grant) => grant.agents.includes(bob))?.modes).toContain(
       `${ACL}Write`,
     );
@@ -453,7 +458,7 @@ describe("Tasks named sharing", () => {
     expect(f.notice).not.toHaveBeenCalled();
   });
 
-  it("syncs a committed grant even when folder widening returns 412, then repairs on load", async () => {
+  it("syncs a committed grant even when folder widening returns 412, then repairs on request", async () => {
     const f = await fixture();
     await f.load();
     let folderWrites = 0;
@@ -469,7 +474,10 @@ describe("Tasks named sharing", () => {
     expect((await f.grants(f.folder)).some((grant) => grant.agents.includes(bob))).toBe(false);
     f.intercept(undefined);
     const fresh = new TasksSharingAdapter(f.options);
-    await fresh.load(f.project.url, new AbortController().signal);
+    const state = await fresh.load(f.project.url, new AbortController().signal);
+    expect(state.behind?.people).toEqual([bob]);
+    expect((await f.grants(f.folder)).some((grant) => grant.agents.includes(bob))).toBe(false);
+    await fresh.matchAccess(f.project.url, [bob]);
     expect((await f.grants(f.folder)).find((grant) => grant.agents.includes(bob))?.modes).toContain(
       `${ACL}Write`,
     );
@@ -532,6 +540,8 @@ describe("Tasks named sharing", () => {
     }
     f.intercept(undefined);
     await f.adapter.setPerson(f.project.url, "https://carol.test/#me", "viewer");
+    expect((await f.load()).behind?.people).toEqual([bob]);
+    await f.adapter.matchAccess(f.project.url, [bob]);
     expect((await f.grants(f.folder)).find((grant) => grant.agents.includes(bob))?.modes).toContain(
       `${ACL}Control`,
     );
@@ -551,14 +561,16 @@ describe("Tasks named sharing", () => {
     expect(f.syncMembers).not.toHaveBeenCalled();
   });
 
-  it("creates a missing folder ACL to match tracker grants only when the owner loads", async () => {
+  it("creates a missing folder ACL to match tracker grants only when the owner asks", async () => {
     const f = await fixture();
     await installAcl(f, f.project.url, [
       { webId: owner, owner: true },
       { webId: bob, editor: true },
     ]);
     f.requests.length = 0;
-    await f.load();
+    expect((await f.load()).behind?.people).toEqual([bob]);
+    expect(puts(f)).toEqual([]);
+    await f.adapter.matchAccess(f.project.url, [bob]);
     expect(puts(f).map((request) => request.url)).toEqual([`${f.folder}.acl`]);
     expect(new Headers(puts(f)[0]?.init.headers).get("if-none-match")).toBe("*");
     expect((await f.grants(f.folder)).find((grant) => grant.agents.includes(bob))?.modes).toContain(
@@ -570,6 +582,31 @@ describe("Tasks named sharing", () => {
     await f.load();
     expect(puts(f)).toEqual([]);
     expect(f.syncMembers).not.toHaveBeenCalled();
+  });
+
+  it("keeps folder access that was taken away elsewhere away until the owner gives it back", async () => {
+    const f = await fixture();
+    const carol = "https://carol.example/profile#me";
+    await f.adapter.setPerson(f.project.url, bob, "editor");
+    await installAcl(f, f.folder, [{ webId: owner, owner: true }]);
+    const has = async (webId: string) =>
+      (await f.grants(f.folder)).some((grant) => grant.agents.includes(webId));
+    f.requests.length = 0;
+    const state = await new TasksSharingAdapter(f.options).load(
+      f.project.url,
+      new AbortController().signal,
+    );
+    expect(puts(f)).toEqual([]);
+    expect(state.people).toContainEqual({ webId: bob, role: "editor" });
+    expect(state.behind).toEqual({ people: [bob], resource: "the project's tasks" });
+    // Changing one person's access says nothing about another's.
+    await f.adapter.setPerson(f.project.url, carol, "viewer");
+    expect([await has(carol), await has(bob)]).toEqual([true, false]);
+    await f.adapter.setPerson(f.project.url, carol, null);
+    expect([await has(carol), await has(bob)]).toEqual([false, false]);
+    await f.adapter.matchAccess(f.project.url, [bob]);
+    expect(await has(bob)).toBe(true);
+    expect((await f.load()).behind).toBeUndefined();
   });
 
   it("narrows an outdated editor folder grant to the tracker's viewer role on load", async () => {
@@ -1000,7 +1037,7 @@ it.each([
   }
 });
 
-it("refuses tampered stateStore in both the adapter binding and freshly read tracker", async () => {
+it("refuses another folder binding, and keeps to the project's own folder when its tracker names another", async () => {
   const f = await fixture();
   const other = new TasksSharingAdapter({ ...f.options, folderUrl: `${root}drive/` });
   await expect(other.setPerson(f.project.url, bob, "editor")).rejects.toMatchObject({
@@ -1010,11 +1047,15 @@ it("refuses tampered stateStore in both the adapter binding and freshly read tra
     tracker.stateStore = `${root}drive/`;
   });
   f.requests.length = 0;
-  await expect(f.load()).rejects.toMatchObject({ code: "unsupported" });
-  await expect(f.adapter.setPerson(f.project.url, bob, "editor")).rejects.toMatchObject({
-    code: "unsupported",
-  });
-  expect(puts(f)).toEqual([]);
+  // The owner can still see and change who has access, for example to take it away.
+  await f.load();
+  await f.adapter.setPerson(f.project.url, bob, "editor");
+  await f.adapter.setPerson(f.project.url, bob, null);
+  expect(f.syncMembers).not.toHaveBeenCalled();
+  expect(new Set(puts(f).map((request) => request.url))).toEqual(
+    new Set([`${f.project.url}.acl`, `${f.folder}.acl`]),
+  );
+  expect(f.requests.some((request) => request.url.startsWith(`${root}drive/`))).toBe(false);
 });
 it("refuses an owned tracker outside the direct projects container", async () => {
   const f = await fixture();
@@ -1056,4 +1097,27 @@ it("rejects documents that cease to be trackers before writing access", async ()
     code: "unsupported",
   });
   expect(puts(f)).toEqual([]);
+});
+
+it("takes a removed person off tasks that have their own access", async () => {
+  const f = await fixture();
+  await f.adapter.setPerson(f.project.url, bob, "viewer");
+  const task = await f.store.createTask(f.project, { title: "Own sharing", state: "open" });
+  const access = { fetch: f.pod.fetch, root, webId: owner, model: "wac" as const };
+  const carol = { type: "webid" as const, id: "https://carol.test/#me" };
+  await addGrant(
+    [task.url],
+    { agent: carol, role: "viewer", inherited: false, source: "" },
+    access,
+  );
+  const named = async () => (await f.grants(task.url)).flatMap((grant) => grant.agents);
+  expect(await named()).toContain(bob);
+  await f.adapter.setPerson(f.project.url, bob, null);
+  const { changed } = await f.adapter.clearInside(f.folder, { type: "webid", id: bob });
+  expect(changed).toEqual([task.url]);
+  expect(await named()).not.toContain(bob);
+  expect(await named()).toContain(carol.id);
+  await expect(
+    f.adapter.clearInside(`${root}drive/`, { type: "webid", id: bob }),
+  ).rejects.toMatchObject({ code: "unsupported" });
 });

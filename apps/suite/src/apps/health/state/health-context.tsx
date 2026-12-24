@@ -33,6 +33,7 @@ import {
   type RecordDraft,
   saveRecord,
   scheduleChange,
+  timesOf,
 } from "../lib/data/records";
 import { createHealthDataStore } from "../lib/data/store";
 import { PartialGpxImportError } from "../lib/data/workouts";
@@ -40,12 +41,13 @@ import { diaryDay } from "../lib/diary-time";
 import type { Measurement, MetricKind, Precondition } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { DiaryProvider } from "./diary-context";
+import { type ReadingActions, showEdits, useReadingEdits } from "./readings";
 
 export type AsyncState<T> =
   | { status: "loading" }
   | { status: "error"; error: unknown }
   | { status: "ready" | "empty"; data: T };
-interface HealthContextValue {
+interface HealthContextValue extends ReadingActions {
   session: PodSession;
   store: HealthStore;
   revision: number;
@@ -203,6 +205,10 @@ export function HealthProvider({
     },
     [invalidate],
   );
+  const forget = useCallback((iris: ReadonlySet<string>) => {
+    setPending((current) => current.filter((entry) => !iris.has(entry.iri)));
+  }, []);
+  const readings = useReadingEdits(store, mutate, forget);
   const add = useCallback(
     async (
       kind: MetricKind | "blood-pressure",
@@ -248,10 +254,11 @@ export function HealthProvider({
   const save = useCallback(
     async (
       kind: ClinicalKind,
-      draft: RecordDraft,
+      input: RecordDraft,
       existing?: ClinicalRecord,
       operation?: { id: string; at: Date },
     ) => {
+      const draft = { ...input, times: timesOf(input) };
       const id = existing?.id ?? operation?.id ?? crypto.randomUUID();
       const iri = existing?.iri ?? `${store.base}${kind}/${id}.ttl#it`;
       if (existing && !existing.etag)
@@ -309,6 +316,7 @@ export function HealthProvider({
         add,
         save,
         removeRecord,
+        ...readings,
       }}
     >
       <DiaryProvider key={`${session.webId}:${session.storageUrl}`}>{children}</DiaryProvider>
@@ -349,19 +357,20 @@ export function useHealthResource<T>(
 const EMPTY_MEASUREMENTS: Measurement[] = [];
 const noEntries = (data: { entries: Measurement[] }) => data.entries.length === 0;
 export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
-  const { store, pending, clock, acknowledge } = useHealth();
+  const { store, pending, clock, acknowledge, readingEdits, readingReadGeneration } = useHealth();
   const day = diaryDay(clock);
   const bounds = useMemo(() => metricRange(range, new Date(`${day}T12:00:00`)), [range, day]);
   const signature = `${kind}:${range}:${day}`;
-  const loader = useCallback(
-    async () => ({
+  const loader = useCallback(async () => {
+    const generation = readingReadGeneration();
+    return {
       ...(kind
         ? await loadMetric(store, kind, bounds, range === "1y" ? "week" : "day")
         : summarizeMetric([], "weight", "day")),
       signature,
-    }),
-    [store, kind, bounds, range, signature],
-  );
+      generation,
+    };
+  }, [store, kind, bounds, range, signature, readingReadGeneration]);
   const state = useHealthResource(loader, noEntries);
   const loaded =
     state.status === "ready" || state.status === "empty" ? state.data.entries : EMPTY_MEASUREMENTS;
@@ -372,6 +381,11 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
   for (const entry of pending)
     if (entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end)
       entries.set(entry.iri, entry);
+  showEdits(
+    entries,
+    readingEdits.filter(({ generation }) => generation > state.data.generation),
+    (entry) => entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end,
+  );
   const data = summarizeMetric(
     [...entries.values()],
     kind ?? "weight",

@@ -223,7 +223,11 @@ describe("Calendar repository discovery and demo", () => {
     const missing = altered(account, (url) =>
       url === `${root}calendar/` ? new Response(null, { status: 404 }) : undefined,
     );
-    expect(await discoverCalendars(missing)).toEqual({ calendars: [], warnings: [] });
+    expect(await discoverCalendars(missing)).toEqual({
+      calendars: [],
+      importFolders: [],
+      warnings: [],
+    });
     const denied = altered(account, (url) =>
       url === `${root}calendar/` ? new Response(null, { status: 403 }) : undefined,
     );

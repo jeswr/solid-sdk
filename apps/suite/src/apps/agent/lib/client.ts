@@ -127,6 +127,17 @@ export function createAgentClient(options: {
       if (!etag.trim()) throw new Error("A validator is required to replace a record");
       return write(url, body, contentType, { "if-match": etag });
     },
+    /** Delete one record, only as it was when read. */
+    async remove(url: string, etag: string | null): Promise<void> {
+      if (!etag?.trim()) throw new Error("A validator is required to remove a record");
+      const response = await scoped(check(url), {
+        method: "DELETE",
+        headers: { "if-match": etag },
+      });
+      if (response.status === 412) throw new ConflictError();
+      if (!response.ok && response.status !== 404 && response.status !== 410)
+        throw new Error(`Couldn't remove the record (${response.status})`);
+    },
   };
 }
 export type AgentClient = ReturnType<typeof createAgentClient>;

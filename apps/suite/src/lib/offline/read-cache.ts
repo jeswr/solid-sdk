@@ -11,7 +11,9 @@ import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
  * (`offline()`: the browser's flag by default). A session or permission error, or a `TypeError`
  * from a bug while the device is online, is passed on unchanged, so an expired session never
  * looks like an offline app. HTTP errors are never replaced: a 404 or 410 removes the saved
- * document. Writes never read the copy.
+ * document, and so does a 401 or 403 at once, whether or not a load is running or succeeds:
+ * someone who may no longer read a document must not read it offline either. Writes never read
+ * the copy.
  *
  * The copy is capped at `MAX_CACHE_CHARS`. By default a copy over the cap (or one storage
  * refuses) is not kept at all, because a partial copy would look complete offline (Contacts).
@@ -61,6 +63,8 @@ export interface ReadCacheOptions {
    * group) instead of the whole copy. Default: off.
    */
   evict?: boolean;
+  /** With `evict`: documents that may be dropped even when the newest load read them. */
+  expendable?: (url: string) => boolean;
 }
 /** One load's record of the documents it read (or found missing: null). */
 export interface CacheLoad {
@@ -207,9 +211,12 @@ export class OfflineReadCache {
         if (saved.etag !== null) headers.set("etag", saved.etag);
         return new Response(saved.body, { status: 200, headers });
       }
-      if (method !== "GET" || this.enabled === false || !loads.length) return response;
+      if (method !== "GET" || this.enabled === false) return response;
+      const refused = response.status === 401 || response.status === 403;
+      if (refused) this.forget(url);
+      if (!loads.length) return response;
       let doc: CachedDocument | null | undefined;
-      if (response.status === 404 || response.status === 410) doc = null;
+      if (refused || response.status === 404 || response.status === 410) doc = null;
       else if (response.ok) {
         try {
           doc = {
@@ -232,6 +239,18 @@ export class OfflineReadCache {
       }
       return response;
     };
+  }
+
+  /** Take one document out of the saved copy now. */
+  private forget(url: string) {
+    const saved = this.load();
+    if (!saved.has(url)) return;
+    const next = new Map(saved);
+    next.delete(url);
+    for (const urls of this.pinned.values()) urls.delete(url);
+    this.saved = next;
+    if (this.enabled === null) this.unsaved = true;
+    else this.write(next);
   }
 
   /** fetch's network failure, while the device is known to be offline. */
@@ -272,7 +291,11 @@ export class OfflineReadCache {
     }
     this.pinned.set(
       current.group,
-      new Set([...current.changes].flatMap(([url, doc]) => (doc ? [url] : []))),
+      new Set(
+        [...current.changes].flatMap(([url, doc]) =>
+          doc && !this.options.expendable?.(url) ? [url] : [],
+        ),
+      ),
     );
     this.saved = next;
     if (this.enabled === null) this.unsaved = true;

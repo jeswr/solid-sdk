@@ -1045,3 +1045,18 @@ describe("a session that cannot be checked at start-up", () => {
     expect(ids(await tab(f).shell.restoreAll())).toEqual([bob.id]);
   });
 });
+
+it("lists every stored sign-in, another tab's included, and can end one it never restored", async () => {
+  const f = fixture();
+  const first = f.backend();
+  const alice = await f.signIn(first, "alice");
+  await f.signIn(f.backend(), "bob");
+  const remembered = await first.storedAccounts();
+  expect(remembered.map(({ webId }) => webId).sort()).toEqual(Object.values(f.webIds).sort());
+  expect(remembered).toContain(alice);
+  for (const account of remembered) expect(await first.signOut(account)).toBeUndefined();
+  expect(f.ops.bob.stats.revocations).toBeGreaterThan(0);
+  const reload = f.backend();
+  expect(await reload.storedAccounts()).toEqual([]);
+  expect(await reload.restoreAll()).toEqual([]);
+});

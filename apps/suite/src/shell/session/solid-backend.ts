@@ -925,6 +925,25 @@ export class SolidBackend implements SessionBackend {
     );
   }
 
+  /** Every account with a stored grant, this tab's or another's, restorable or not. */
+  async storedAccounts(): Promise<SuiteAccount[]> {
+    if (!this.#options.createManager && typeof window === "undefined") return [];
+    const pointers = (await this.#accounts().remembered?.()) ?? [];
+    return pointers.map(({ webId }) => {
+      const id = accountId(webId);
+      return (
+        this.#live.get(id)?.account ?? {
+          id,
+          webId,
+          name: webId,
+          // The pointer names no storage, and nothing may be read or cleaned up under a guess.
+          storageUrl: webId,
+          kind: "solid",
+        }
+      );
+    });
+  }
+
   async restore(): Promise<SuiteAccount | null> {
     const accounts = await this.restoreAll();
     const active = this.#manager?.active()?.webId;
@@ -1189,8 +1208,9 @@ export class SolidBackend implements SessionBackend {
   }
 
   /**
-   * Another tab signed this account out: end it here at once. Only the session this tab holds is
-   * removed, never a newer sign-in of the same WebID.
+   * Another tab signed this account out: let go of it here at once, and never take it up again.
+   * The tabs share one stored grant. Ending that is for the tab that signs out, which may still
+   * be saving open documents with it, or for the next start.
    */
   signedOutElsewhere(account: SuiteAccount): void {
     const { id, webId } = account;
@@ -1200,7 +1220,6 @@ export class SolidBackend implements SessionBackend {
     if (!live) return;
     this.#live.delete(id);
     this.#ended.set(webId, live.identity.grantId);
-    void this.#manager?.remove(webId).catch(() => undefined);
   }
 
   /** The exact live account and grant this handle was made for, or nothing. */

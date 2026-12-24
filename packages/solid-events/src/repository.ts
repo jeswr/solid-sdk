@@ -25,7 +25,7 @@ import {
   StorageError,
   type WriteResult,
 } from "@jeswr/storage-client";
-import { isExactChildUrl } from "@jeswr/storage-client/helpers";
+import { discoveryScopedFetch, isExactChildUrl } from "@jeswr/storage-client/helpers";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import {
   checkEventRoot,
@@ -475,7 +475,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   const discover = () =>
     (client ??= (async () => {
       if (supplied) return { storage: supplied, features: supplied.features };
-      if (!demo) return createPodClient({ fetch, storage: storageRoot });
+      if (!demo) {
+        const scope = discoveryScopedFetch(storageRoot, options.fetch);
+        return createPodClient({ fetch: scope.fetch, storage: storageRoot }).finally(scope.confine);
+      }
       const response = await fetch(storageRoot, { method: "HEAD", redirect: "error" });
       if (response.headers.get("x-solid-demo-access-control") !== "none")
         throw new Error("The demo adapter requires the in-browser fixture");
@@ -1342,7 +1345,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       }
     },
     async notify(event: Invitation, webIds: readonly string[]) {
-      const notify = createNotify({ fetch: options.fetch, webId: owner });
+      const notify = createNotify({
+        fetch: options.fetch,
+        webId: owner,
+        ownStorageRoots: [options.storageRoot],
+      });
       return Promise.all(
         // No name or date: an inbox can be readable by others, and the invitation says them.
         webIds.map((webId) =>

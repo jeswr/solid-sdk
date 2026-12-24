@@ -124,7 +124,8 @@ it("asks before a sign-out that would delete work only this device has", async (
     "{}",
   );
   localStorage.setItem(`solid-slides:drafts:demo:${webId}:${demoAccount.storageUrl}`, "{}");
-  // Not work: a reply that was sent, and a note about a public site.
+  // Boards and presentations are kept for the account. A reply that was sent and a note about a
+  // public site are not work.
   localStorage.setItem(`events:reply:${webId}:party`, "{}");
   localStorage.setItem(
     `publish:outdated:1:${JSON.stringify([webId, `demo:${demoAccount.storageUrl}`])}`,
@@ -141,9 +142,7 @@ it("asks before a sign-out that would delete work only this device has", async (
   menu();
   leave();
   const question = await screen.findByRole("alertdialog");
-  expect(question.textContent).toContain(
-    "Work in Journal, Slides, Tasks and Whiteboard hasn't been saved",
-  );
+  expect(question.textContent).toContain("Work in Journal and Tasks hasn't been saved");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Account: / }));

@@ -94,10 +94,11 @@ async function resolveDriveRoot(
   signal: AbortSignal,
   provision: boolean,
 ): Promise<string> {
+  const created = new Set<string>();
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
-      return await resolveDriveRootAttempt(client, session, signal, provision);
+      return await resolveDriveRootAttempt(client, session, signal, provision, created);
     } catch (error) {
       const conflict =
         error instanceof BootstrapIdentityError ||
@@ -115,6 +116,7 @@ async function resolveDriveRootAttempt(
   session: PodSession,
   signal: AbortSignal,
   provision: boolean,
+  created: Set<string>,
 ): Promise<string> {
   try {
     const discover = () =>
@@ -146,10 +148,16 @@ async function resolveDriveRootAttempt(
   if (session.mode === "extension") return session.storageUrl;
   const root = `${session.storageUrl}drive/`;
   if (!provision) return root;
-  try {
-    await client.createFolder(root, { kind: "inherit-verified" });
-  } catch (error) {
-    if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
+  // The suite's own first set-up often links the index at the same moment, so registering has to
+  // start again. The folder is settled by then and need not be.
+  if (!created.has(root)) {
+    try {
+      await client.createFolder(root, { kind: "inherit-verified" });
+      // A conflict means another tab is creating it and may yet withdraw it: check again.
+      created.add(root);
+    } catch (error) {
+      if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
+    }
   }
   // Register the root so other apps (and Drive on another device) find it.
   await ensureTypeRegistrations({

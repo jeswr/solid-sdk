@@ -31,6 +31,11 @@ function fixture(body: string, link = `<${DESCRIPTION}>; rel="${REL}"`) {
     },
   };
 }
+/** Serve the owner's own profile; everything else stays as the fixture has it. */
+function profile(http: ReturnType<typeof fixture>["http"], body: string) {
+  const rest = http.getMockImplementation() as typeof fetch;
+  http.mockImplementation(async (url, init) => (url === WEBID ? rdf(body) : rest(url, init)));
+}
 it("owns only items inside the session storage root, including other apps' folders", async () => {
   const f = fixture("");
   expect(await resolveItemOwner(`${f.session.storageUrl}docs/a`, f.session)).toEqual({
@@ -58,7 +63,8 @@ it.each([
     if (init?.method === "HEAD")
       return new Response(null, { headers: { link: `<${DESCRIPTION}>; rel="other ${REL}"` } });
     if (url === DESCRIPTION) return rdf(`<${ROOT}> <${OWNER}> <${WEBID}>.`);
-    if (url === WEBID) return rdf(`<${WEBID}> <${VCARD}> "Bob"; <${FOAF}> "Robert".`);
+    if (url === WEBID)
+      return rdf(`<${WEBID}> <${STORAGE}> <${ROOT}>; <${VCARD}> "Bob"; <${FOAF}> "Robert".`);
     return new Response(null, { status: 404 });
   });
   expect(await resolveItemOwner(kind === "file" ? ITEM : `${ROOT}public/`, f.session)).toEqual({
@@ -70,21 +76,23 @@ it("uses pim:storage only when it contains the opened item, ignoring malformed s
   const f = fixture(
     `<https://id.example/wrong> <${STORAGE}> <https://other.example/>. <${WEBID}> <${STORAGE}> "bad", <${ROOT}>; <${FOAF}> "Bob".`,
   );
+  profile(f.http, `<${WEBID}> <${STORAGE}> "bad", <${ROOT}>; <${FOAF}> "Bob".`);
   expect(await resolveItemOwner(ITEM, f.session)).toEqual({ webId: WEBID, label: "Bob" });
 });
 it.each([
-  "",
-  `<${WEBID}> <${FOAF}> <https://bad.example/>.`,
-])("keeps a discovered WebID if its profile has no usable name (%s)", async (profile) => {
+  `<${WEBID}> <${STORAGE}> <${ROOT}>.`,
+  `<${WEBID}> <${STORAGE}> <${ROOT}>; <${FOAF}> <https://bad.example/>.`,
+])("keeps a confirmed WebID if its profile has no usable name (%s)", async (body) => {
   const f = fixture(`<${ROOT}> <${OWNER}> <${WEBID}>.`);
-  const http = f.http.getMockImplementation();
-  f.http.mockImplementation(async (url, init) =>
-    url === WEBID ? rdf(profile) : (http as typeof fetch)(url, init),
-  );
+  profile(f.http, body);
   expect(await resolveItemOwner(ITEM, f.session)).toEqual({ webId: WEBID, label: WEBID });
 });
 it("falls back from a malformed vcard name to foaf:name", async () => {
   const f = fixture(
+    `<${WEBID}> <${STORAGE}> <${ROOT}>; <${VCARD}> <https://bad.example/>; <${FOAF}> "Bob".`,
+  );
+  profile(
+    f.http,
     `<${WEBID}> <${STORAGE}> <${ROOT}>; <${VCARD}> <https://bad.example/>; <${FOAF}> "Bob".`,
   );
   expect(await resolveItemOwner(ITEM, f.session)).toEqual({ webId: WEBID, label: "Bob" });
@@ -97,6 +105,7 @@ it("uses solid:owner on the storage root when HEAD or storage descriptions are u
       return rdf(
         `<${ROOT}> <${OWNER}> "invalid", <urn:invalid>, <${WEBID}>. <${WEBID}> <${FOAF}> "Bob".`,
       );
+    if (url === WEBID) return rdf(`<${WEBID}> <${STORAGE}> <${ROOT}>; <${FOAF}> "Bob".`);
     return new Response(null, { status: 403 });
   });
   expect(await resolveItemOwner(ITEM, f.session)).toEqual({ webId: WEBID, label: "Bob" });
@@ -126,9 +135,27 @@ it("rejects owner assertions on a file or another storage and preserves valid fa
   const f = fixture(
     `<${ITEM}> <${OWNER}> <https://id.example/wrong>. <https://other.example/> <${OWNER}> <https://id.example/wrong>. <${ROOT}> <${OWNER}> "not an IRI". <${WEBID}> <${STORAGE}> <${ROOT}>.`,
   );
+  profile(f.http, `<${WEBID}> <${STORAGE}> <${ROOT}>.`);
   expect(await resolveItemOwner(ITEM, f.session)).toEqual({ webId: WEBID, label: WEBID });
 });
 it("leaves ownership unknown after unreadable or malformed RDF", async () => {
   const f = fixture("not turtle");
   expect(await resolveItemOwner(ITEM, f.session)).toBeUndefined();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it.each([
+  ["unreadable", undefined],
+  [
+    "silent about this storage",
+    `<${WEBID}> <${STORAGE}> <https://other.example/>; <${FOAF}> "Bob".`,
+  ],
+])("shows the host, and the owner only as a claim, when the owner's profile is %s", async (_state, body) => {
+  // The host may also supply a name for the account it claims; that name is never used.
+  const f = fixture(`<${ROOT}> <${OWNER}> <${WEBID}>. <${WEBID}> <${VCARD}> "Your Bank".`);
+  if (body) profile(f.http, body);
+  expect(await resolveItemOwner(ITEM, f.session)).toEqual({
+    label: "pod.example",
+    claimed: WEBID,
+  });
 });

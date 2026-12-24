@@ -6,7 +6,7 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { SsrfError } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { writeWac } from "@jeswr/pod-access";
-import { StorageError } from "@jeswr/storage-client";
+import { createPodClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { beforeEach, expect, it, vi } from "vitest";
 import { publishAccess, sealNewResource } from "../src/access.js";
@@ -29,8 +29,11 @@ vi.mock("@jeswr/storage-client", async (original) => ({
 vi.mock("@jeswr/ldp-container", () => ({ readContainerMembers: vi.fn() }));
 vi.mock("@jeswr/storage-client/solid", () => ({ createSolidBackend: vi.fn() }));
 vi.mock("@jeswr/pod-type-index", () => ({ createTypeIndex: vi.fn() }));
+const { createNotify } = vi.hoisted(() => ({ createNotify: vi.fn() }));
 vi.mock("@jeswr/pod-access/notify", () => ({
-  createNotify: () => vi.fn().mockResolvedValue({ delivered: true }),
+  createNotify: createNotify.mockImplementation(() =>
+    vi.fn().mockResolvedValue({ delivered: true }),
+  ),
   roomInvitation: (url: string) => ({ type: "Offer", object: url }),
 }));
 beforeEach(() => vi.clearAllMocks());
@@ -79,6 +82,10 @@ it("persists and discovers invitations, independent invitees, replies, notificat
     { webId: invited.webId, event: entities.Event.subject(event.url) },
   ]);
   expect(await repository.notify(event, [invited.webId])).toEqual([{ delivered: true }]);
+  // An invitee's profile cannot name an inbox inside the organiser's own storage.
+  expect(createNotify).toHaveBeenCalledWith(
+    expect.objectContaining({ ownStorageRoots: [expect.stringMatching(/^https:\/\/.*\/$/)] }),
+  );
   const first = await appendRsvp(fetch, event, {
     agent: invited.webId,
     event: entities.Event.subject(event.url),
@@ -677,6 +684,27 @@ it("requires the explicit demo header, retries adapter discovery and builds only
   expect(vi.mocked(createSolidBackend).mock.calls[1]?.[0]?.features?.accessControl).toMatchObject({
     evidence: "explicit-demo-fixture",
   });
+});
+// A pod kept under a path is described at the server's origin. Saving failed there unless another
+// part of the app had already read that description, because the pod-scoped fetch refused it.
+it("discovers a pod whose storage is described outside its own folder", async () => {
+  harness();
+  const description = `${ROOT}.well-known/solid`;
+  const transport = vi.fn<typeof globalThis.fetch>(async () => new Response("{}"));
+  let discovery: typeof globalThis.fetch | undefined;
+  vi.mocked(createPodClient).mockImplementation(async ({ fetch }) => {
+    discovery = fetch;
+    await fetch(description);
+    throw new Error("described");
+  });
+  const repository = createEventsRepository({
+    fetch: transport,
+    storageRoot: `${ROOT}alice/`,
+    owner: OWNER,
+  });
+  await expect(repository.create(eventData())).rejects.toThrow("described");
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([description]);
+  await expect(discovery?.(description)).rejects.toThrow(/escapes/);
 });
 it("preserves container HEAD failures and requires a publishing version", async () => {
   const { repository, storage } = harness();

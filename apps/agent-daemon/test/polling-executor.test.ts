@@ -120,6 +120,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
     proposals: stores.proposals,
     approvals: stores.approvalStore,
     controls: stores.controls,
+    accountRecord: stores.accountRecord,
     transmissions: stores.transmissions,
     audit: stores.audit,
     clock: { now: () => new Date() },

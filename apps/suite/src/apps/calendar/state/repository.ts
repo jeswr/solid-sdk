@@ -19,6 +19,7 @@ import {
   TypeIndexDataset,
 } from "../../docs/lib/model/type-index";
 import { CALENDAR_CLASS, type CalendarEvent, CalendarHttpError, calendarIO } from "../lib/model";
+import { IMPORTED_EVENT_CLASS, importedEventsInRange, isImportFolder } from "./imported";
 import { type CalendarInfo, calendarColour, type Occurrence } from "./view";
 
 export interface CalendarAccount {
@@ -130,9 +131,12 @@ function begin<T>(read: Promise<T>): Promise<T> {
   read.catch(() => {});
   return read;
 }
-export async function discoverCalendars(
-  account: CalendarAccount,
-): Promise<{ calendars: CalendarInfo[]; warnings: CalendarWarning[] }> {
+export async function discoverCalendars(account: CalendarAccount): Promise<{
+  calendars: CalendarInfo[];
+  /** Folders that hold imported events (`discoverImports` reads them); no request is made here. */
+  importFolders: string[];
+  warnings: CalendarWarning[];
+}> {
   const fetch = createPodScopedFetch(account.storageUrl, { fetch: account.fetch });
   const io = calendarIO(account.fetch, account.storageUrl);
   const profileUrl = calendarDocument(account.webId);
@@ -151,10 +155,19 @@ export async function discoverCalendars(
       indexes.add(index);
   }
   const urls = new Set<string>();
+  const importFolders = new Set<string>();
   for (const read of [...indexes].map((index) => begin(fetchRdf(index, { fetch })))) {
     try {
       const { dataset: graph } = await read;
-      const locations = [...new TypeIndexDataset(graph, DataFactory).all()]
+      const registered = new TypeIndexDataset(graph, DataFactory).all();
+      for (const { forClass, container } of registered)
+        if (
+          container &&
+          termsEqual(forClass, IMPORTED_EVENT_CLASS) &&
+          isImportFolder(account.storageUrl, container)
+        )
+          importFolders.add(container);
+      const locations = registered
         .filter((location) => termsEqual(location.forClass, CALENDAR_CLASS))
         .map(({ instance, container }) => ({
           instance,
@@ -218,7 +231,7 @@ export async function discoverCalendars(
         container: eventContainer(item.url),
       });
   }
-  return { calendars, warnings };
+  return { calendars, importFolders: [...importFolders], warnings };
 }
 /** What an incomplete attempt created: the document's ETag, and the events folder's if it made one. */
 interface Creation {
@@ -404,19 +417,18 @@ export async function loadRange(
   await Promise.all(
     calendars.map(async (calendar) => {
       try {
-        // eventsInRange expands each series exactly once with expandEvent, retaining source identity/ETag.
-        for (const item of await io.eventsInRange(
-          calendar.container,
-          from,
-          to,
-          timeZone,
-          (url, error) =>
-            warnings.push({
-              calendarUrl: calendar.url,
-              title: `An event in ${calendar.title} could not be read (${url})`,
-              error,
-            }),
-        ))
+        const unreadable = (title: string, error: unknown) =>
+          warnings.push({ calendarUrl: calendar.url, title, error });
+        // Both expand each series exactly once with expandEvent, retaining source identity/ETag.
+        const items = calendar.imported
+          ? importedEventsInRange(account, calendar, from, to, timeZone, (_url, error) =>
+              // One line however many there are: nobody can mend them here.
+              unreadable(`Some events in ${calendar.title} could not be read`, error),
+            )
+          : io.eventsInRange(calendar.container, from, to, timeZone, (url, error) =>
+              unreadable(`An event in ${calendar.title} could not be read (${url})`, error),
+            );
+        for (const item of await items)
           events.push({ ...item, id: JSON.stringify([item.url, item.data.start]), calendar });
       } catch (error) {
         warnings.push({

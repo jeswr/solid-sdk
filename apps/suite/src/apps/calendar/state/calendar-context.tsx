@@ -21,10 +21,12 @@ import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, expandEvent, validateEvent } from "../lib/model";
 import { eventDocument } from "./editing";
+import { discoverImports } from "./imported";
 import { intentsKey } from "./intents";
 import { CalendarReadCache, calendarCacheStorage, deviceOffline } from "./offline-cache";
 import { createEventOutbox } from "./outbox";
 import {
+  type CalendarAccount,
   CalendarPrivacyError,
   compareOccurrences,
   createCalendar,
@@ -51,10 +53,16 @@ import {
   storedPreferences,
 } from "./view";
 
+/** The person's own calendars, and beside them the imported ones, which are only shown. */
+async function loadCalendars(account: CalendarAccount) {
+  const { calendars, importFolders, warnings } = await discoverCalendars(account);
+  const imports = await discoverImports(account, importFolders);
+  return { calendars, imported: imports.imported, warnings: [...warnings, ...imports.warnings] };
+}
 type CalendarsState =
   | { status: "loading" }
   | { status: "error"; error: unknown }
-  | ({ status: "ready" } & Awaited<ReturnType<typeof discoverCalendars>>);
+  | ({ status: "ready" } & Awaited<ReturnType<typeof loadCalendars>>);
 type RangeResult = Awaited<ReturnType<typeof loadRange>> & { acknowledged: EventWrite[] };
 type EventsState =
   | { status: "loading" }
@@ -221,7 +229,7 @@ function SessionCalendarProvider({
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision explicitly requests rediscovery
   useEffect(() => {
     let live = true;
-    track(discoverCalendars, "calendars").then(
+    track(loadCalendars, "calendars").then(
       (result) => live && setCalendars({ status: "ready", ...result }),
       (error: unknown) =>
         live &&
@@ -475,7 +483,7 @@ export function useEventsInRange(
   latestWrites.current = writes;
   const visible =
     calendars.status === "ready"
-      ? calendars.calendars.filter((c) => !prefs.hidden.includes(c.url))
+      ? [...calendars.calendars, ...calendars.imported].filter((c) => !prefs.hidden.includes(c.url))
       : [];
   // Load the month-aligned window around the range (two months each side) and filter it here.
   const identities = visible.map((c) => JSON.stringify([c.url, c.etag, c.title, c.colour]));

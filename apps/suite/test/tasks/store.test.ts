@@ -6,7 +6,11 @@
 import type { OwnerOnlySweep } from "@jeswr/pod-access";
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyError, ModelError } from "../../src/apps/tasks/lib/model/errors";
+import {
+  classifyError,
+  ModelError,
+  ProjectFolderError,
+} from "../../src/apps/tasks/lib/model/errors";
 import { RdfIO, requireEtag } from "../../src/apps/tasks/lib/model/io";
 import {
   DataFactory,
@@ -234,6 +238,27 @@ describe("project discovery and first use", () => {
     ])
       expect(alone(target), target).toBe(true);
   });
+  it("checks a new project's tracker and folder side by side, and writes only after both", async () => {
+    // One after another, these two walks made the first ever visit to Tasks half a second slower.
+    const pod = new Pod();
+    const targets = [`${projects}private.ttl`, `${projects}private/`];
+    const waiting = new Map<string, () => void>();
+    const verify = vi.fn((url: string) =>
+      targets.includes(url)
+        ? new Promise<boolean>((resolve) => waiting.set(url, () => resolve(true)))
+        : Promise.resolve(true),
+    );
+    const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
+    const creating = tasks.createProject("Private");
+    await vi.waitFor(() => expect([...waiting.keys()]).toEqual(targets));
+    for (const target of targets) {
+      expect(pod.files.has(`${projects}private.ttl`)).toBe(false);
+      expect(pod.files.has(`${projects}private/`)).toBe(false);
+      waiting.get(target)?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(creating).resolves.toMatchObject({ url: targets[0] });
+  });
   it.each(["create", "adopt"])("awaits stateStore privacy before %s writes", async (mode) => {
     const pod = new Pod();
     if (mode === "adopt") await store(pod, { typeIndex: false }).bootstrapInbox();
@@ -328,7 +353,10 @@ describe("project discovery and first use", () => {
     const url = `${projects}home.ttl`;
     pod.intercept = (request) => {
       if (request.method === "PUT" && request.url === `${projects}home/`) {
-        pod.seed(url, `<#this> a <${NS.WF}Tracker>; <${NS.DCT}title> "Concurrent".`);
+        pod.seed(
+          url,
+          `<#this> a <${NS.WF}Tracker>; <${NS.WF}stateStore> <home/>; <${NS.DCT}title> "Concurrent".`,
+        );
         return new Response(null, { status: 503 });
       }
       return undefined;
@@ -955,7 +983,10 @@ describe("project discovery and first use", () => {
         return new Response(null, { status: 503 });
       if (request.method === "DELETE" && request.url === url) {
         deletions++;
-        pod.seed(url, `<#this> a <${NS.WF}Tracker>; <${NS.DCT}title> "Adopted".`);
+        pod.seed(
+          url,
+          `<#this> a <${NS.WF}Tracker>; <${NS.WF}stateStore> <home/>; <${NS.DCT}title> "Adopted".`,
+        );
       }
       return undefined;
     };
@@ -1058,7 +1089,7 @@ describe("project discovery and first use", () => {
     expect((await store(pod).bootstrapInbox()).tracker.title).toBe("Inbox");
     const invalid = new Pod();
     invalid.seed(`${projects}inbox.ttl`, `<#this> a <${NS.WF}Tracker>.`);
-    await expect(store(invalid).bootstrapInbox()).rejects.toThrow("stateStore");
+    await expect(store(invalid).bootstrapInbox()).rejects.toThrow(ProjectFolderError);
     const conflicting = new Pod();
     conflicting.intercept = (request) =>
       request.method === "PUT" && request.url === `${projects}inbox.ttl`
@@ -1080,18 +1111,18 @@ describe("project discovery and first use", () => {
     const tasks = store(pod);
     const home = await tasks.createProject("Home");
     const team = `${storage}issues/team.ttl`;
-    const teamDataset = createTracker(
-      team,
-      "Team",
-      `${storage}issues/state/`,
-      [webId],
-      now,
-    ).dataset;
+    const teamDataset = createTracker(team, "Team", `${storage}issues/team/`, [webId], now).dataset;
     node(`${team}#this`, teamDataset).setIri(`${NS.WF}issueClass`, `${storage}workflow#Issue`);
     pod.seed(team, await serialize(teamDataset));
     const foreign = `${storage}foreign/`;
     await pod.emptyContainer(foreign);
-    const archive = createTracker(`${foreign}archive.ttl`, "Archived", foreign, [], now);
+    const archive = createTracker(
+      `${foreign}archive.ttl`,
+      "Archived",
+      `${foreign}archive/`,
+      [],
+      now,
+    );
     archive.tracker.position = -1;
     archive.tracker.archivedAt = now;
     pod.seed(`${foreign}archive.ttl`, await serialize(archive.dataset));
@@ -1150,7 +1181,7 @@ describe("project discovery and first use", () => {
     const inbox = await tasks.bootstrapInbox();
     const deleted = `${storage}issues/deleted.ttl`;
     const active = `${storage}issues/active.ttl`;
-    const tracker = createTracker(active, "Active", `${storage}issues/state/`, [webId], now);
+    const tracker = createTracker(active, "Active", `${storage}issues/active/`, [webId], now);
     pod.seed(active, await serialize(tracker.dataset));
     const index = new TypeIndex(new RdfIO(pod.fetch), storage, webId, pod.ensurePrivateIndexAccess);
     await index.register([
@@ -1462,11 +1493,11 @@ describe("task conditional CRUD", () => {
     ).rejects.toThrow("identifier");
     home.tracker.stateStore = undefined;
     await expect(tasks.createTask(home, { title: "No", state: "open" })).rejects.toThrow(
-      "stateStore",
+      ProjectFolderError,
     );
     home.tracker.stateStore = `${projects}home.ttl`;
     await expect(tasks.createTask(home, { title: "No", state: "open" })).rejects.toThrow(
-      "stateStore",
+      ProjectFolderError,
     );
     expect(pod.mutations()).toHaveLength(before);
   });
@@ -2229,7 +2260,7 @@ describe("detail project moves", () => {
   });
 });
 
-it("keeps directly registered trackers without a .ttl suffix in a scoped family listing", async () => {
+it("reports directly registered trackers without a folder of their own in a scoped family listing", async () => {
   const pod = new Pod();
   const tasks = store(pod);
   const inbox = await tasks.bootstrapInbox();
@@ -2244,8 +2275,10 @@ it("keeps directly registered trackers without a .ttl suffix in a scoped family 
     { forClass: `${NS.WF}Tracker`, location: `${importedUrl}#this`, kind: "instance" },
     { forClass: `${NS.WF}Tracker`, location: `${foreignUrl}#this`, kind: "instance" },
   ]);
-  const family = await tasks.listProjects(undefined, { strict: true, collection: projects });
-  expect(family.map((project) => project.url).sort()).toEqual([importedUrl, inbox.url].sort());
+  const reported = vi.fn();
+  const family = await tasks.listProjects(reported, { strict: true, collection: projects });
+  expect(family.map((project) => project.url)).toEqual([inbox.url]);
+  expect(reported).toHaveBeenCalledExactlyOnceWith(importedUrl, expect.any(ProjectFolderError));
 });
 
 // Browsers refuse a keepalive request once 64 KiB of them are being sent.

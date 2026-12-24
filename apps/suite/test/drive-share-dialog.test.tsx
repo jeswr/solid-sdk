@@ -259,7 +259,7 @@ it("shows a read-only reason with every change disabled, and folder and app note
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
-it("notes that a folder's items with their own sharing won't change", async () => {
+it("notes how a folder's items with their own sharing are affected", async () => {
   load.mockResolvedValue({ ...snapshot(), resource: "https://example.org/drive/Work/" });
   show({ item: { name: "Work", url: "https://example.org/drive/Work/" } });
   await ready();

@@ -67,7 +67,7 @@ it.each([
     note: "",
     date: at.toISOString().slice(0, 10),
     frequency: "none" as const,
-    time: "08:00",
+    times: ["08:00"],
     timeZone: "UTC",
   };
   await addMeasurement(store, "weight", "weight", 71, "kg", at);
@@ -224,7 +224,7 @@ it("refreshes after a 412, preserves external record edits and writes pressure a
     dose: "As recorded",
     date: new Date().toISOString().slice(0, 10),
     frequency: "daily" as const,
-    time: "08:00",
+    times: ["08:00"],
     timeZone: "UTC",
     note: "",
   };

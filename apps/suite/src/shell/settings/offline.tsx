@@ -15,7 +15,13 @@ import {
 } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useState } from "react";
 import { OfflineItems } from "@/apps/drive/components/offline-items";
-import { clearSavedCopies, countKeptChanges, keptChangesMessage } from "../lib/settings-offline";
+import { settleCopies } from "@/lib/session/device-databases";
+import {
+  clearSavedCopies,
+  countKeptChanges,
+  keptChangesMessage,
+  keptCopies,
+} from "../lib/settings-offline";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { usePreferences } from "./preferences";
 
@@ -77,7 +83,15 @@ export function OfflineSettings() {
         <AlertDialog
           open={open}
           onOpenChange={(next) => {
-            if (next) setKept(keptChangesMessage(countKeptChanges(webIds, localStorage)));
+            if (next) {
+              const waiting = countKeptChanges(webIds, localStorage);
+              setKept(keptChangesMessage(waiting));
+              // Every account's documents are cleared, so every account's unsaved ones count.
+              void settleCopies(undefined, { remove: false }).then((copies) => {
+                const { queued: _, ...documents } = keptCopies(copies);
+                setKept(keptChangesMessage({ ...waiting, ...documents }));
+              });
+            }
             setOpen(next);
           }}
         >

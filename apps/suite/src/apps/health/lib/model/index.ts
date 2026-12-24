@@ -5,6 +5,7 @@ export * from "./gpx.js";
 export * from "./io.js";
 export * from "./metrics.js";
 export * from "./model.js";
+export * from "./readings.js";
 export * from "./records.js";
 export * from "./serialise.js";
 export * from "./vocab.js";

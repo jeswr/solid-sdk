@@ -12,45 +12,59 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { DateTimeField } from "@jeswr/suite-ui/date-time";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { measurementTime } from "../lib/browser/measurement-time";
-import { CATALOGUE, type MetricId } from "../lib/data/metrics";
+import {
+  CATALOGUE,
+  canonicalValue,
+  displayValue,
+  isImported,
+  type MetricId,
+} from "../lib/data/metrics";
+import { changesTo } from "../lib/data/readings";
+import type { Measurement } from "../lib/model";
 import { useHealth } from "../state/health-context";
 
-const schema = z
-  .object({
-    metric: z.enum(["steps", "heartRate", "sleep", "weight", "blood-pressure"]),
-    value: z
-      .string()
-      .refine(
-        (value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) > 0,
-        "Enter a positive number",
-      ),
-    second: z.string(),
-    unit: z.string(),
-    at: z.string().refine((value) => Number.isFinite(Date.parse(value)), "Choose a date and time"),
-    note: z.string().max(2000, "Keep notes under 2,000 characters"),
-  })
-  .superRefine((value, context) => {
-    if (value.metric === "steps" && !Number.isInteger(Number(value.value)))
-      context.addIssue({
-        code: "custom",
-        path: ["value"],
-        message: "Enter a whole number of steps",
-      });
-    if (
-      value.metric === "blood-pressure" &&
-      (!value.second.trim() || !Number.isFinite(Number(value.second)) || Number(value.second) <= 0)
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["second"],
-        message: "Enter a positive diastolic value",
-      });
-  });
-type Fields = z.infer<typeof schema>;
+const schema = (parts: number) =>
+  z
+    .object({
+      metric: z.enum(["steps", "heartRate", "sleep", "weight", "blood-pressure"]),
+      value: z
+        .string()
+        .refine(
+          (value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) > 0,
+          "Enter a positive number",
+        ),
+      second: z.string(),
+      unit: z.string(),
+      at: z
+        .string()
+        .refine((value) => Number.isFinite(Date.parse(value)), "Choose a date and time"),
+      note: z.string().max(2000, "Keep notes under 2,000 characters"),
+    })
+    .superRefine((value, context) => {
+      if (value.metric === "steps" && !Number.isInteger(Number(value.value)))
+        context.addIssue({
+          code: "custom",
+          path: ["value"],
+          message: "Enter a whole number of steps",
+        });
+      if (
+        value.metric === "blood-pressure" &&
+        parts > 1 &&
+        (!value.second.trim() ||
+          !Number.isFinite(Number(value.second)) ||
+          Number(value.second) <= 0)
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["second"],
+          message: "Enter a positive diastolic value",
+        });
+    });
+type Fields = z.infer<ReturnType<typeof schema>>;
 const UNITS: Record<MetricId, { code: string; label: string }[]> = {
   steps: [{ code: "1", label: "steps" }],
   heartRate: [{ code: "/min", label: "bpm" }],
@@ -64,6 +78,28 @@ const UNITS: Record<MetricId, { code: string; label: string }[]> = {
   ],
   "blood-pressure": [{ code: "mmHg", label: "mmHg" }],
 };
+/** A stored value as the form shows it. Saving it untouched keeps the exact one. */
+const shown = ({ kind, value }: Measurement) =>
+  String(Math.round(displayValue(kind, value) * 100) / 100);
+/** The fields as they start out: empty, or what the reading being changed says. */
+function initial(metric: MetricId, editing: readonly Measurement[] | undefined): Fields {
+  const [first, second] = editing ?? [];
+  return {
+    metric,
+    value: first ? shown(first) : "",
+    second: second ? shown(second) : "",
+    unit: UNITS[metric][0]?.code ?? "",
+    at: (first?.at ?? new Date()).toISOString(),
+    note: first?.note ?? "",
+  };
+}
+/** What a sheet gives focus back to: for a menu item, the button of the menu, which outlives it. */
+export function openedBy(): HTMLElement | null {
+  const active = document.activeElement;
+  const menu = active?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+  const opener = menu ? document.getElementById(menu) : active;
+  return opener instanceof HTMLElement ? opener : null;
+}
 export function useSheetSide() {
   const [side, setSide] = useState<"bottom" | "right">("right");
   useEffect(() => {
@@ -77,26 +113,26 @@ export function useSheetSide() {
 }
 export function MeasurementSheet({
   metric,
+  editing,
   onClose,
 }: {
   metric: MetricId | null;
+  /** The saved reading to change; two for blood pressure, systolic first. */
+  editing?: readonly Measurement[] | undefined;
   onClose(): void;
 }) {
-  const { add } = useHealth();
+  const { add, editReading, store } = useHealth();
   const side = useSheetSide();
   const trigger = useRef<HTMLElement | null>(null);
   const generation = useRef(0);
   const operationId = useRef("");
+  // What an unfinished move to another month saved there, so a retry leaves nothing twice.
+  const copies = useRef(new Set<string>());
+  const parts = editing?.length ?? 2;
+  const resolver = useMemo(() => zodResolver(schema(parts)), [parts]);
   const form = useForm<Fields>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      metric: metric ?? "weight",
-      value: "",
-      second: "",
-      unit: "kg",
-      at: new Date().toISOString(),
-      note: "",
-    },
+    resolver,
+    defaultValues: initial(metric ?? "weight", undefined),
   });
   const selected = form.watch("metric");
   const [error, setError] = useState("");
@@ -105,20 +141,29 @@ export function MeasurementSheet({
     generation.current++;
     if (metric) {
       operationId.current = crypto.randomUUID();
-      reset({
-        metric,
-        value: "",
-        second: "",
-        unit: UNITS[metric][0]?.code ?? "",
-        at: new Date().toISOString(),
-        note: "",
-      });
+      copies.current = new Set();
+      reset(initial(metric, editing));
       setError("");
     }
-  }, [metric, reset]);
+  }, [metric, editing, reset]);
   useEffect(() => {
     setValue("unit", UNITS[selected][0]?.code ?? "");
   }, [selected, setValue]);
+  const imported = editing?.some(isImported) ?? false;
+  const change = async (values: Fields, readings: readonly Measurement[]) => {
+    const at = new Date(values.at);
+    const start = initial(values.metric, readings);
+    const edits = readings.map((from, index) => {
+      const field = index ? "second" : "value";
+      const same = values[field] === start[field] && values.unit === start.unit;
+      const value = same
+        ? from.value
+        : canonicalValue(from.kind, Number(values[field]), values.unit);
+      return [from, { value, at, note: values.note }] as const;
+    });
+    await editReading(changesTo(store, edits), copies.current);
+  };
+  const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
   return (
     <Sheet
       open={metric !== null}
@@ -130,8 +175,7 @@ export function MeasurementSheet({
         className="hlt-sheet"
         side={side}
         onOpenAutoFocus={() => {
-          trigger.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          trigger.current = openedBy();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -139,15 +183,22 @@ export function MeasurementSheet({
           (target?.isConnected ? target : document.getElementById("main-content"))?.focus();
         }}
       >
-        <SheetTitle>Add measurement</SheetTitle>
-        <SheetDescription>Save a reading to your private Health records.</SheetDescription>
+        <SheetTitle>{editing ? "Edit measurement" : "Add measurement"}</SheetTitle>
+        <SheetDescription>
+          {!editing
+            ? "Save a reading to your private Health records."
+            : imported
+              ? "This reading was imported. Importing the same file again puts back what it said, as a second reading if you moved this one to another month."
+              : "Correct this reading or its note."}
+        </SheetDescription>
         <form
           className="hlt-form"
           onSubmit={form.handleSubmit(async (values) => {
             const request = generation.current;
             setError("");
             try {
-              if (values.metric === "blood-pressure") {
+              if (editing) await change(values, editing);
+              else if (values.metric === "blood-pressure") {
                 await add(
                   "blood-pressure",
                   Number(values.value),
@@ -171,20 +222,30 @@ export function MeasurementSheet({
             } catch {
               if (request !== generation.current) return;
               setError(
-                "Couldn't save this measurement. Check your connection and try again. Your storage must allow private Health records.",
+                copies.current.size
+                  ? "The change wasn't finished, so this reading may be listed twice. Save again to finish it."
+                  : editing
+                    ? "Couldn't save this change. If the reading changed elsewhere, close this form and open it again. Otherwise check your connection and try again."
+                    : "Couldn't save this measurement. Check your connection and try again. Your storage must allow private Health records.",
               );
             }
           })}
         >
-          <label htmlFor="hlt-metric">Metric</label>
-          <select id="hlt-metric" {...form.register("metric")}>
-            {CATALOGUE.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="hlt-value">{selected === "blood-pressure" ? "Systolic" : "Value"}</label>
+          {!editing && (
+            <>
+              <label htmlFor="hlt-metric">Metric</label>
+              <select id="hlt-metric" {...form.register("metric")}>
+                {CATALOGUE.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <label htmlFor="hlt-value">
+            {onlyDiastolic ? "Diastolic" : selected === "blood-pressure" ? "Systolic" : "Value"}
+          </label>
           <Input
             id="hlt-value"
             inputMode="decimal"
@@ -195,7 +256,7 @@ export function MeasurementSheet({
           <p id="hlt-value-error" role="alert">
             {form.formState.errors.value?.message}
           </p>
-          {selected === "blood-pressure" && (
+          {selected === "blood-pressure" && parts > 1 && (
             <>
               <label htmlFor="hlt-second">Diastolic</label>
               <Input
@@ -223,7 +284,13 @@ export function MeasurementSheet({
             name="at"
             render={({ field }) => (
               <DateTimeField
-                label={selected === "sleep" ? "When you woke up" : "Date and time"}
+                label={
+                  selected !== "sleep"
+                    ? "Date and time"
+                    : imported
+                      ? "When you fell asleep"
+                      : "When you woke up"
+                }
                 value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
                 onChange={(value) => field.onChange(measurementTime(value))}
               />

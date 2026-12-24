@@ -5,6 +5,7 @@
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { type Deck, readSlideImage, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
 import { Button } from "@jeswr/suite-ui";
+import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { loadSlideDrawing, type SlideDrawing } from "../lib/data/drawing";
@@ -88,11 +89,15 @@ function SlidePicture({
             (picture): SlideDrawing => ({ picture }),
           )
     )
-      .then(({ picture, title }) => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(picture);
+      .then(async ({ picture, title }) => {
+        const loaded = await imageBlobUrl(picture);
+        if (!active) {
+          URL.revokeObjectURL(loaded);
+          return;
+        }
+        objectUrl = loaded;
         setTitle(title);
-        setSource(objectUrl);
+        setSource(loaded);
       })
       .catch(() => {
         if (active) setFailed(true);

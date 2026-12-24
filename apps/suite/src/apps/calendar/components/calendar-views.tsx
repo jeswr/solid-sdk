@@ -122,7 +122,9 @@ export function EventButton({
           {note && ` · ${note}`}
         </span>
       )}
-      {resizable && <span className="cal-resize-handle" aria-hidden="true" />}
+      {resizable && !event.calendar.imported && (
+        <span className="cal-resize-handle" aria-hidden="true" />
+      )}
     </button>
   );
 }
@@ -1120,6 +1122,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
           empty:
             calendars.status === "ready" &&
             calendars.calendars.length === 0 &&
+            calendars.imported.length === 0 &&
             !calendars.warnings.length ? (
               <CalendarFirstRun date={date} view={view} />
             ) : undefined,

@@ -32,15 +32,18 @@ window.__e2e = {
     }
   };
   const readers = [0, 1, 2, 3].map(reader);
+  const stop = async () => {
+    reading = false;
+    await Promise.all(readers);
+    state.done = true;
+  };
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       state.drawnAfter = Math.round(performance.now());
+      // The driver ends a paused round itself, once Android has paused the app a few times.
+      if (location.search.startsWith("?paused=")) window.__e2eStopReading = stop;
       // Android reports the first drawing to the app a little after it happens.
-      setTimeout(async () => {
-        reading = false;
-        await Promise.all(readers);
-        state.done = true;
-      }, 750);
+      else setTimeout(stop, 750);
     }),
   );
 })();

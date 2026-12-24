@@ -47,6 +47,7 @@ export function EventDetails() {
   }, []);
   if (!selected) return null;
   const event = selected.data;
+  const { imported } = selected.calendar;
   const back = calendarHref(view, date);
   const source = entrySource(event.uid, session.storageUrl);
   const remove = async (mode: SeriesMode) => {
@@ -97,16 +98,24 @@ export function EventDetails() {
       ) : (
         <p>No reminders</p>
       )}
+      {imported && (
+        <p className="cal-muted">
+          Imported from Google. Change it there and import again, or duplicate it into a calendar of
+          your own.
+        </p>
+      )}
       <div className="cal-details-actions">
-        <Button
-          onClick={() => {
-            closeEvent();
-            router.push(editorHref(selected.url, event.start, back));
-          }}
-        >
-          <Pencil size={16} aria-hidden="true" />
-          Edit
-        </Button>
+        {!imported && (
+          <Button
+            onClick={() => {
+              closeEvent();
+              router.push(editorHref(selected.url, event.start, back));
+            }}
+          >
+            <Pencil size={16} aria-hidden="true" />
+            Edit
+          </Button>
+        )}
         <Button
           variant="outline"
           onClick={() => {
@@ -117,18 +126,20 @@ export function EventDetails() {
           <Copy size={16} aria-hidden="true" />
           Duplicate
         </Button>
-        <Button
-          variant="ghost"
-          className="cal-delete"
-          disabled={busy}
-          onClick={() => {
-            if (event.recurrence) setScope(true);
-            else void remove("all");
-          }}
-        >
-          <Trash2 size={16} aria-hidden="true" />
-          Delete
-        </Button>
+        {!imported && (
+          <Button
+            variant="ghost"
+            className="cal-delete"
+            disabled={busy}
+            onClick={() => {
+              if (event.recurrence) setScope(true);
+              else void remove("all");
+            }}
+          >
+            <Trash2 size={16} aria-hidden="true" />
+            Delete
+          </Button>
+        )}
       </div>
       <SeriesScopeDialog
         action={scope ? "delete" : undefined}

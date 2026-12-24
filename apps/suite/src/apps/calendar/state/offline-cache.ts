@@ -1,10 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import {
-  type CacheLoad,
-  type CacheStorage,
-  OfflineReadCache,
-  removeSavedEntries,
-} from "@/lib/offline/read-cache";
+import { type CacheLoad, type CacheStorage, OfflineReadCache } from "@/lib/offline/read-cache";
 import type { CalendarAccount } from "./repository";
 
 /**
@@ -16,8 +11,9 @@ import type { CalendarAccount } from "./repository";
  * (`@/lib/offline/read-cache`), as Contacts does, so the rules are the same: a saved document
  * stands in only when fetch itself fails with a network `TypeError` while the device is known
  * to be offline. Session and permission errors, and HTTP
- * errors, pass through unchanged; writes never read the copy. Settings > Offline turns it off
- * (which removes it) and the shell removes it at sign-out with `clearCalendarCachesFor`.
+ * errors, pass through unchanged, and a refused document leaves the copy at once; writes never
+ * read the copy. Settings > Offline turns it off
+ * (which removes it) and the shell removes it at sign-out (`@/lib/session/device-storage`).
  *
  * Unlike Contacts, the copy grows as the visitor moves between windows. Over the shared cap the
  * least recently read documents are dropped first (`evict`), never the newest calendar list nor
@@ -26,14 +22,6 @@ import type { CalendarAccount } from "./repository";
 export const CALENDAR_CACHE_PREFIX = "suite.calendar.cache.v1.";
 export const calendarCacheKey = (webId: string, storageUrl: string) =>
   `${CALENDAR_CACHE_PREFIX}${webId}\u0000${storageUrl}`;
-
-/** Remove every saved Calendar copy of one account, whichever storage it was read from. */
-export function clearCalendarCachesFor(
-  webId: string,
-  storage?: Pick<Storage, "key" | "length" | "removeItem">,
-): void {
-  removeSavedEntries(`${CALENDAR_CACHE_PREFIX}${webId}\u0000`, storage);
-}
 
 /** The device's storage for the copy; none for the in-browser demo pod, which needs no copy. */
 export function calendarCacheStorage(mode: string | undefined): CacheStorage | null {
@@ -75,6 +63,9 @@ export class CalendarReadCache {
     this.copy = new OfflineReadCache(storage, calendarCacheKey(account.webId, account.storageUrl), {
       ...options,
       evict: true,
+      // An import can be larger than everything else together: it never costs the person the
+      // copy of their own calendars.
+      expendable: (url) => url.startsWith(new URL("integrations/", account.storageUrl).href),
     });
     this.account = {
       ...account,

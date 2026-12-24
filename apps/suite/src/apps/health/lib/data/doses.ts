@@ -10,17 +10,15 @@ import {
   type DoseRecord,
   doses,
   dropDose,
-  emptyHealthDocument,
   type HealthDocument,
   HealthIoError,
   MedicationStatement,
   monthKey,
   monthKeys,
-  type Precondition,
   putDose,
   type Range,
 } from "../model";
-import { type HealthStore, readShard } from "./metrics";
+import { changeShard, type HealthStore, readShard } from "./metrics";
 import { type ClinicalRecord, canDelete, deleteRecord, scheduleFor } from "./records";
 
 export type { DoseOutcome, DoseRecord } from "../model";
@@ -44,36 +42,11 @@ export async function loadDoses(store: HealthStore, range: Range): Promise<DoseR
     return at >= range.start && at < range.end;
   });
 }
-const ATTEMPTS = 4;
-/**
- * One month's document, changed by re-reading it whenever somebody else wrote it first, so a dose
- * logged on another device at the same moment is kept rather than overwritten.
- */
-async function change(
+const change = (
   store: HealthStore,
   path: string,
   edit: (document: HealthDocument) => boolean,
-): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    const found = await readShard(store, path);
-    let condition: Precondition = { create: true };
-    if (found) {
-      if (!found.etag) throw new TypeError("A strong ETag is required");
-      condition = { etag: found.etag };
-    }
-    const document = found?.document ?? emptyHealthDocument();
-    if (!edit(document)) return;
-    await store.initialize();
-    if (!found) await store.ensureFolder("doses/");
-    try {
-      await store.write(path, document, condition);
-      return;
-    } catch (error) {
-      const raced = error instanceof HealthIoError && error.status === 412;
-      if (!raced || attempt === ATTEMPTS) throw error;
-    }
-  }
-}
+): Promise<void> => changeShard(store, path, edit, "doses/");
 export interface DoseLogInput {
   /** Kept for a retry, so a lost response never logs the same dose twice. */
   id: string;
@@ -152,6 +125,8 @@ export interface ScheduledDose {
   dose: DoseRecord | null;
   state: DoseState;
 }
+/** How far a time can be moved and still be the same dose, when the schedule changed as well. */
+const CLOSE = 2 * 3_600_000;
 const second = (at: Date) => Math.floor(at.getTime() / 1000) * 1000;
 function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
   if (!record.date) return record.reminders.filter((at) => at >= start && at < end);
@@ -169,8 +144,10 @@ function dueTimes(record: ClinicalRecord, start: Date, end: Date): Date[] {
 }
 /**
  * The doses due in [start, end) and what became of each. A dose logged before its time of day was
- * changed still counts for that day. The days before the schedule itself changed followed one that
- * is no longer known, so only a dose logged then is listed: nothing there is "missed".
+ * moved still counts for that day, for whichever unanswered time is closest. Once the schedule
+ * itself changed, a dose logged before that answers only a time close to its own that had passed by
+ * then: with the morning dose taken and its time removed, the evening one is still to come. The days before followed a schedule
+ * that is no longer known, so only a dose logged then is listed: nothing there is "missed".
  */
 export function scheduledDoses(
   record: ClinicalRecord,
@@ -191,11 +168,31 @@ export function scheduledDoses(
     ? own.filter((dose) => dose.scheduledAt && !times.has(dose.scheduledAt.getTime()))
     : [];
   const dayIn = (at: Date) => instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
+  const open = due.filter((at) => !exact.has(at.getTime()));
+  const answers = new Map<number, DoseRecord>();
+  const used = new Set<DoseRecord>();
+  const days = moved.length ? open.map((at) => ({ at: at.getTime(), day: dayIn(at) })) : [];
+  const pairs = (days.length ? moved : [])
+    .flatMap((dose) => {
+      const was = dose.scheduledAt as Date;
+      const day = dayIn(was);
+      return days
+        .filter((entry) => entry.day === day)
+        .map(({ at }) => ({ at, dose, apart: Math.abs(at - was.getTime()) }))
+        .filter(
+          ({ at, apart }) =>
+            !since || dose.at >= since || (apart <= CLOSE && at <= since.getTime()),
+        );
+    })
+    .sort((a, b) => a.apart - b.apart);
+  for (const { at, dose } of pairs)
+    if (!answers.has(at) && !used.has(dose)) {
+      answers.set(at, dose);
+      used.add(dose);
+    }
   return due.map((scheduledAt) => {
-    const index = moved.findIndex((dose) => dayIn(dose.scheduledAt as Date) === dayIn(scheduledAt));
-    const dose =
-      exact.get(scheduledAt.getTime()) ??
-      (index === -1 ? null : (moved.splice(index, 1)[0] as DoseRecord));
+    const at = scheduledAt.getTime();
+    const dose = exact.get(at) ?? answers.get(at) ?? null;
     const state = dose
       ? dose.outcome
       : scheduledAt > now

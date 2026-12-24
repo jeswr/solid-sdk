@@ -86,6 +86,7 @@ vi.mock("../src/apps/contacts/lib/model/book", () => {
 const profiles: Record<string, string> = {
   [ALICE.replace("#me", "")]: "Alice Hartley",
   [BOB.replace("#me", "")]: "Bob Meadow",
+  [DANA.replace("#me", "")]: "Dana Finch",
 };
 const read: typeof fetch = async (input) => {
   const url = String(input instanceof Request ? input.url : input);

@@ -150,6 +150,7 @@ export const RECORD_MAPPINGS: Readonly<
     fields: {
       approves: ref("approves"),
       termsDigest: f("termsDigest"),
+      shownDigest: f("shownDigest"),
       expires: time("expires"),
       decision: f("decision"),
       attributedTo: ref("attributedTo", `${PROV}wasAttributedTo`),

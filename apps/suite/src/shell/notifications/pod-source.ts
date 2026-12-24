@@ -10,6 +10,7 @@ import {
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
 import { eventInvitationHref } from "../../lib/event-invitation";
 import { encodeRef } from "../../lib/refs";
+import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
 import {
   type NotificationSource,
   type SuiteNotification,
@@ -51,7 +52,10 @@ function invitationOf(
   }
 }
 
-function notificationHref(notification: InboxNotification): string | undefined {
+function notificationHref(
+  notification: InboxNotification,
+  storageUrl?: string,
+): string | undefined {
   const kind = notificationKind(notification);
   const object = kind === "mention" ? notification.target : notification.object;
   if (!object) return undefined;
@@ -60,7 +64,10 @@ function notificationHref(notification: InboxNotification): string | undefined {
     const document = new URL(object);
     document.hash = "";
     // The same references used by Drive and shell search; encodeRef permits only http(s).
-    return `/drive/${document.pathname.endsWith("/") ? "f" : "p"}/${encodeRef(document.href)}`;
+    const href = `/drive/${document.pathname.endsWith("/") ? "f" : "p"}/${encodeRef(document.href)}`;
+    // Outside the user's storage the address is the sender's choice: Drive keeps that mark, so it
+    // is requested only when the user opens it.
+    return storageUrl && document.href.startsWith(storageUrl) ? href : `${href}?${ANNOUNCED_QUERY}`;
   } catch {
     return undefined;
   }
@@ -77,7 +84,8 @@ function suiteNotification(
   const title = invitation?.title ?? presentation[type].title;
   const published = Date.parse(notification.published ?? "");
   const body = notification.content?.trim();
-  const href = type === "invitation" ? invitation?.href : notificationHref(notification);
+  const href =
+    type === "invitation" ? invitation?.href : notificationHref(notification, storageUrl);
   return {
     id: notification.url,
     kind,

@@ -314,6 +314,7 @@ function LedgerView({
     category,
     query: query.trim(),
     sign: sign === "all" ? undefined : (sign as "in" | "out"),
+    accountNames: new Map(money.accounts.map((row) => [row.id, row.label])),
   };
   const mine = money.transactions.filter((row) => !account || row.account === account.id);
   const known = new Set(money.accounts.map((row) => row.id));

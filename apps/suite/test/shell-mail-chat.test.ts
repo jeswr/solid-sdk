@@ -52,8 +52,8 @@ vi.mock("../src/lib/session/pod-session", () => ({
   usePodSessionState: () => ({ status: mocks.podStatus, session: mocks.session, mode: mocks.mode }),
 }));
 vi.mock("../src/shell/app-frame-loaders", () => ({
-  loadShell: async () => ({ SuiteShell: TestShell }),
-  loadGuard: async () => ({ SessionGuard: () => h("p", null, "Sign in required") }),
+  LazyShell: (props: Parameters<typeof TestShell>[0]) => h(TestShell, props),
+  LazyGuard: () => h("p", null, "Sign in required"),
 }));
 
 let registered: readonly RegisteredShortcut[] = [];

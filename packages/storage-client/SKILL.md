@@ -92,6 +92,9 @@ and scoped to `description.root`; an LWS storage id never authorises a foreign f
   redirect, wrong kind/parent, auxiliary evidence) has no `committedUrl`. Solid refuses a
   server-named create with `bad-request` before I/O when the container path itself fails
   the auxiliary screen; `name` (exact PUT) remains available there.
+- To confine a client to one pod's folder, pass `createPodClient` the fetch from
+  `discoveryScopedFetch(root, transport)` (`./helpers`) and call `confine()` once it settles. A
+  plain pod-scoped fetch refuses the description of a pod kept under a path.
 - Fixed Solid URLs use `createAt(client, url, body, options?)` from `./helpers`, returning
   the backend's `WriteResult`. Options omit `name`; set `kind: 'container'` for a trailing-slash
   container. Before calling `create`, it verifies parent + `encodeURIComponent(decodedName)`

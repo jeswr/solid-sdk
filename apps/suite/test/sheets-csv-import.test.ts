@@ -259,4 +259,33 @@ describe("downloaded CSV files", () => {
         `-4,-5,true,=1+2,=cmd,-6,\r\n`,
     );
   });
+
+  it("writes linked text and text in number cells as text in a downloaded CSV", () => {
+    const label = "=1+1 and ";
+    const linked = {
+      p: {
+        id: "linked",
+        documentStyle: {},
+        body: {
+          dataStream: `${label}site\r\n`,
+          customRanges: [
+            {
+              rangeId: "link",
+              rangeType: 0,
+              startIndex: label.length,
+              endIndex: label.length + 3,
+              properties: { url: "https://example.org/" },
+            },
+          ],
+        },
+      },
+    };
+    const snapshot = book({ 0: { 0: linked, 1: { v: "=1+1", t: 2 }, 2: { v: "  =1+1" } } });
+    expect(workbookToCsv(snapshot, "s", { escapeFormulas: true })).toBe(
+      "'=1+1 and site (https://example.org/),'=1+1,'  =1+1\r\n",
+    );
+    expect(workbookToCsv(snapshot, "s")).toBe(
+      "=1+1 and site (https://example.org/),=1+1,  =1+1\r\n",
+    );
+  });
 });

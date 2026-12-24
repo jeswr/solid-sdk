@@ -22,6 +22,7 @@ import {
   SafeMarkdown,
   Textarea,
 } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { CalendarClock, CloudSun, ImagePlus, Lightbulb, MapPin, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -511,7 +512,12 @@ export function Editor({
 function NewPhoto({ file }: { file: File }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
-    const url = URL.createObjectURL(file);
+    let url: string;
+    try {
+      url = rasterBlobUrl(file);
+    } catch {
+      return;
+    }
     setSrc(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);

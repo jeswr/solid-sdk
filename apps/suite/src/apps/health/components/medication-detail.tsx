@@ -40,7 +40,8 @@ export function scheduleText(record: ClinicalRecord): string {
         ? "Every week"
         : "Every day";
   const zone = record.timeZone === localZone() ? "" : ` ${zoneName(record.timeZone)} time`;
-  return `${days} at ${clockLabel(record.time)}${zone}`;
+  const times = new Intl.ListFormat(undefined).format(record.times.map(clockLabel));
+  return `${days} at ${times}${zone}`;
 }
 export function adherenceText(
   value: ReturnType<typeof adherence>,
@@ -86,6 +87,10 @@ export function MedicationDetail({
     const day = diaryDay(scheduledAt);
     return day === today || (first !== undefined && day >= first);
   });
+  // With more than one dose a day, each needs its time to be told from the others.
+  const several =
+    record.times.length > 1 ||
+    new Set(shown.map(({ scheduledAt }) => diaryDay(scheduledAt))).size < shown.length;
   const week = adherenceText(adherence(record, logged, clock), clock);
   const month = adherenceText(adherence(record, logged, clock, 30), clock, 30);
   const untimed = !followsSchedule(record);
@@ -142,7 +147,10 @@ export function MedicationDetail({
             )}
             <ul className="hlt-history">
               {shown.map(({ scheduledAt, dose, state }) => {
-                const day = shortDay(scheduledAt, clock);
+                const day = [
+                  shortDay(scheduledAt, clock),
+                  ...(several ? [timeLabel(scheduledAt)] : []),
+                ].join(", ");
                 const mark = (outcome: DoseOutcome) => (event: MouseEvent) =>
                   press(event, () =>
                     doses.log(

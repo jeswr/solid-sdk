@@ -64,12 +64,15 @@ export async function deliverInvitations(
   actor: string,
   room: { url: string; name: string; isDirect: boolean; members: readonly string[] },
   displayName: string,
+  /** The sender's own storage: a member's profile cannot name an inbox inside it. */
+  storage: string,
   signal?: AbortSignal,
 ): Promise<InvitationDelivery[]> {
   // The sender is the signed-in actor; the notifier refuses activities asserting anyone else.
   const notify = createNotify({
     webId: actor,
     fetch: signal ? withAbortSignal(fetch, signal) : fetch,
+    ownStorageRoots: [storage],
   });
   const members = [...new Set(room.members)].filter((member) => member !== actor);
   const results: InvitationDelivery[] = [];

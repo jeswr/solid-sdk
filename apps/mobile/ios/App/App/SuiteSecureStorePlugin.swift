@@ -88,7 +88,10 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
         queue.async { if case .success(let store)? = result { store.teardown() } }
     }
 
-    @objc private func backgrounded() { cancelReads() }
+    @objc private func backgrounded() {
+        cancellation.paused()
+        queue.async { (try? self.loaded?.get())?.cancelInvalidated() }
+    }
 
     func navigationChanged() {
         cancellation.documentChanged()

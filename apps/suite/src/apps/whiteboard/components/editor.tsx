@@ -78,6 +78,7 @@ import {
 import { createPortal } from "react-dom";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import { fillPictures } from "../lib/drafts";
+import { BoardCanvasError } from "../lib/drawing-io";
 import { downloadBoard, scenePng } from "../lib/export";
 import { readImage } from "../lib/images";
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
@@ -217,6 +218,8 @@ export function BoardEditor({
     [keep, setKeep] = useState(false),
     [view, setView] = useState(INITIAL_VIEW),
     [saveStatus, setSaveStatus] = useState<SaveState>("saved"),
+    // The board names a canvas it can't be saved to: only a new board can hold the drawing.
+    [foreign, setForeign] = useState(false),
     [remote, setRemote] = useState<Board | null>(null),
     [conflict, setConflict] = useState<Scene | null>(null),
     [marquee, setMarquee] = useState<Bounds | null>(null),
@@ -286,16 +289,20 @@ export function BoardEditor({
       read: (url) => pod.current.read(url),
       save: (...args) => pod.current.save(...args),
     };
-    return new BoardAutosave(access, board, (status, saved) => {
+    return new BoardAutosave(access, board, (status, saved, error) => {
       setSaveStatus(status);
       const pending = status !== "saved";
       const kept = pending ? latest.current : saved.scene;
       callbacks.current.retain({ ...saved, scene: kept }, pending);
       callbacks.current.onChange({ ...saved, scene: kept });
+      setForeign(status === "error" && error instanceof BoardCanvasError);
       if (status === "error")
-        toast.error("Couldn't save. Your board is kept in this browser; retry or export a copy.", {
-          id: "whiteboard-save",
-        });
+        toast.error(
+          error instanceof BoardCanvasError
+            ? `${error.message} Save it as a new board to go on. Your changes are kept in this browser.`
+            : "Couldn't save. Your board is kept in this browser; retry or export a copy.",
+          { id: "whiteboard-save" },
+        );
       if (status === "conflict") {
         setConflict(latest.current);
         void access.read(saved.descriptor).then(setRemote, (error) => {
@@ -1339,6 +1346,24 @@ export function BoardEditor({
                   root.current?.focus({ preventScroll: true });
               }}
             />
+          )}
+          {saveStatus === "error" && foreign && (
+            <Button
+              size="sm"
+              onClick={() => {
+                retireWriter();
+                // The new board holds the drawing; this one goes back to what the pod has.
+                callbacks.current.onCopy(current.current.present);
+                callbacks.current.retain(board, false);
+                void repository.read(board.descriptor).then(
+                  (stored) => callbacks.current.onChange(stored, true),
+                  () => {},
+                );
+                onBack();
+              }}
+            >
+              Save as a new board
+            </Button>
           )}
         </div>
         {missing && (

@@ -45,7 +45,10 @@ export function GroupSharing({
   url,
   disabled,
   onSaved,
+  onRemoved,
+  onShared,
   hold,
+  removeOnly = false,
   targets = [url],
   onChoices,
   ref,
@@ -55,10 +58,22 @@ export function GroupSharing({
   disabled?: boolean;
   onSaved?(): void;
   /**
+   * AUTHORED-BY Claude Opus 5.6: a group's access to every target was removed. `unclear`: saving
+   * took too long, so it may have been.
+   */
+  onRemoved?(group: { id: string; name: string }, unclear?: boolean): void;
+  /** AUTHORED-BY Claude Opus 5.6: a group was given access. */
+  onShared?(group: { id: string; name: string }): void;
+  /**
    * AUTHORED-BY Claude Opus 5.5: take the dialog's hold for one group write; call the returned
    * release once the write settles or times out, never earlier (also not on unmount: sst-5446).
    */
   hold?(): () => void;
+  /**
+   * AUTHORED-BY Claude Opus 5.6: name the groups that have access and let the owner remove it,
+   * without offering to add one (for items that aren't shared with groups from their own app).
+   */
+  removeOnly?: boolean;
   targets?: string[] | undefined;
   /**
    * Told which groups can be added, including those that an unfinished save left with access to
@@ -143,7 +158,7 @@ export function GroupSharing({
       displayName: `${group.name} · ${group.members.length} members`,
     }));
     return [
-      named.filter((group) => !complete.has(group.webId)),
+      removeOnly ? [] : named.filter((group) => !complete.has(group.webId)),
       [
         ...named.filter((group) => complete.has(group.webId)),
         // Someone else's group: it can't be added here, and is no person either.
@@ -154,27 +169,45 @@ export function GroupSharing({
         ),
       ],
     ];
-  }, [ready, groups, grants, complete]);
+  }, [ready, groups, grants, complete, removeOnly]);
   useEffect(() => onChoices?.(choices, shared), [onChoices, choices, shared]);
   // The dialog checks its own state before calling; `disabled` may be one render behind here.
   useImperativeHandle(ref, () => ({
     share: (ids, role) => save((signal) => share(signal, ids, role)),
   }));
   /** `removing` is the group that `write` takes access from. */
-  async function save(write: (signal: AbortSignal) => Promise<void>, removing?: string) {
+  async function save(
+    write: (signal: AbortSignal, onGone: () => void) => Promise<void>,
+    removing?: string,
+  ) {
     if (writing.current || !ready || connection.disabled) return false;
     writing.current = true;
     setSaving(true);
     setMessage("");
     const release = hold?.();
     const cancel = removing ? undefined : closing.current.signal;
+    const leaving = removing
+      ? { id: removing, name: groups.find((g) => g.id === removing)?.name ?? removing }
+      : undefined;
+    let removed = false;
     const settled = removing ? onRemoval?.(removing) : undefined;
     try {
-      await bounded(write, SAVE_WRITE_TIMEOUT_MS, "Group sharing write", cancel).finally(settled);
+      await bounded(
+        (signal) =>
+          write(signal, () => {
+            // The grant is gone now, whatever becomes of the steps after it.
+            removed = true;
+            if (leaving) onRemoved?.(leaving);
+          }),
+        SAVE_WRITE_TIMEOUT_MS,
+        "Group sharing write",
+        cancel,
+      ).finally(settled);
       onSaved?.();
       return true;
     } catch (error) {
       const unknown = error instanceof ShareTimeoutError;
+      if (unknown && leaving && !removed) onRemoved?.(leaving, true);
       setMessage(
         unknown
           ? "Saving group access is taking too long. Review Permissions before retrying."
@@ -196,6 +229,7 @@ export function GroupSharing({
     for (const id of ids) {
       signal.throwIfAborted();
       const results = await directory.share(id, targets, role, { signal });
+      onShared?.({ id, name: groups.find((group) => group.id === id)?.name ?? id });
       if (results.some((result) => !result.delivered)) {
         const message = "Access saved. Some members could not receive a notification.";
         setMessage(message);
@@ -203,13 +237,13 @@ export function GroupSharing({
       }
     }
   }
-  async function remove(signal: AbortSignal, id: string) {
+  async function remove(signal: AbortSignal, id: string, onGone: () => void) {
     // The session fetch, stopped once the dialog gives up on this write.
     const fetch: typeof globalThis.fetch = (input, init) => {
       signal.throwIfAborted();
       return session.fetch(input, { ...init, signal: init?.signal ?? signal });
     };
-    await groupDirectory(session);
+    const directory = await groupDirectory(session);
     // Data first, the item last: if a later removal fails, the item still lists the group.
     for (const target of [...targets].reverse()) {
       signal.throwIfAborted();
@@ -226,6 +260,14 @@ export function GroupSharing({
       );
       if (result.failed.length) throw result.failed[0]?.error;
     }
+    onGone();
+    // An app that follows removals takes back what these contain itself, however much there is.
+    if (onRemoval) return;
+    // What the group could open only because it was in one of these (a shared album's photos).
+    let left = 0;
+    for (const target of new Set([url, ...targets]))
+      left += (await directory.retract(target, { group: id })).failed.length;
+    if (left) throw new Error("The group may still open some of what this contains.");
   }
   return (
     <section className="su-stack" aria-label="Group sharing">
@@ -242,6 +284,8 @@ export function GroupSharing({
             <strong>
               {group?.name ?? groupId} · {grant.role}
             </strong>
+            {group && <span className="su-account-id">{groupId}</span>}
+            {grant.inherited && <p>This access comes from a folder. Remove it there.</p>}
             <details>
               <summary>{group?.members.length ?? "Unknown"} members</summary>
               <GroupMembers members={group?.members ?? []} />
@@ -249,7 +293,9 @@ export function GroupSharing({
             <Button
               variant="ghost"
               disabled={disabled || saving || grant.inherited || connection.disabled}
-              onClick={() => void save((signal) => remove(signal, groupId), groupId)}
+              onClick={() =>
+                void save((signal, onGone) => remove(signal, groupId, onGone), groupId)
+              }
             >
               Remove group access
             </Button>

@@ -5,6 +5,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import type { AddressBookData, ContactData, ContactGroupData } from "../lib/model";
 // The model barrel also exports the server-side DAV importer. Keep the browser graph
 // on its client-safe modules so bundlers never pull in Node's HTTP implementation.
@@ -269,7 +270,8 @@ export function replayFailure(
   const cause = error instanceof PartialWriteError ? error.cause : error;
   if (cause instanceof OfflineChangeConflict || cause instanceof IntentConflictError)
     return "conflict";
-  if (network || cause instanceof ContactsOfflineError) return "wait";
+  if (network || cause instanceof ContactsOfflineError || cause instanceof PrivateContainerError)
+    return "wait";
   const status =
     cause instanceof ContactsWriteError || cause instanceof RdfFetchError
       ? cause.status
@@ -286,7 +288,8 @@ export function writeMessage(error: unknown): string {
   if (
     error instanceof IntentConflictError ||
     error instanceof PendingMergeError ||
-    error instanceof OfflineChangeConflict
+    error instanceof OfflineChangeConflict ||
+    error instanceof PrivateContainerError
   )
     return error.message;
   if (error instanceof PartialWriteError) return writeMessage(error.cause);
@@ -300,6 +303,14 @@ interface Opening {
   url: string;
   opened: ReturnType<ContactsController["openBook"]>;
 }
+
+/** Whether a write stopped because others can read the folder it would go in. */
+function privacyRefusal(error: unknown): boolean {
+  return error instanceof PartialWriteError
+    ? privacyRefusal(error.cause)
+    : error instanceof PrivateContainerError;
+}
+
 /** One load's recovery that could not reach the pod; rethrown unless the load is the saved copy. */
 interface Load {
   deferred?: { error: unknown };
@@ -309,6 +320,8 @@ interface Load {
 interface Mutation {
   apply(data: ContactsData): ContactsData;
   write(data: ContactsData): Promise<void>;
+  /** False for a reload, which saves nothing. */
+  saves?: false;
 }
 /** Shared index writes are serial. Visible state is the confirmed baseline plus queued intentions. */
 export class ContactsController {
@@ -339,6 +352,13 @@ export class ContactsController {
     private onDeleted: (token: ContactDeleteToken) => void = () => {},
     private cache: ContactsReadCache | null = null,
     private outbox: ContactsOutbox | null = null,
+    /**
+     * Makes sure an address book's folder may be saved to, before a change is journaled: a change
+     * refused part-way would stay pending, and be refused again by every load. Resolves to the
+     * pod's answer when the pod could not be asked.
+     */
+    private prepareFolder: (folder: string) => Promise<Response | undefined> = async () =>
+      undefined,
   ) {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
@@ -444,7 +464,8 @@ export class ContactsController {
           try {
             await this.runner.run(journal, intent);
           } catch (error) {
-            if (!(error instanceof IntentConflictError)) throw error;
+            // A folder that may not be saved to keeps the change for later; the list still opens.
+            if (!(error instanceof IntentConflictError) && !privacyRefusal(error)) throw error;
             this.onError(writeMessage(error));
           }
         }
@@ -784,7 +805,7 @@ export class ContactsController {
     };
     // On failure (offline again) the saved changes stay queued; the next pass finds them saved.
     const reload = () =>
-      this.mutate({ apply: (data) => data, write: async () => {} }).then(
+      this.mutate({ apply: (data) => data, write: async () => {}, saves: false }).then(
         () => {
           reloaded();
           return true;
@@ -985,11 +1006,19 @@ export class ContactsController {
     this.publish();
     const work = this.tail.then(async () => {
       let failure: unknown;
+      let writing = false;
       try {
+        const folder = new URL(".", this.bookUrl).href;
+        const refused = mutation.saves === false ? undefined : await this.prepareFolder(folder);
+        if (refused)
+          throw new ContactsWriteError(refused.status, folder, refused.headers.get("etag"));
+        writing = true;
         await mutation.write(this.baseline);
       } catch (error) {
         failure = error;
-        if (!(error instanceof KeptForLater)) this.onError(writeMessage(error));
+        // A change from this device's queue that was never tried stays there without a word.
+        const waits = error instanceof KeptForLater || (!writing && this.replaying !== undefined);
+        if (!waits) this.onError(writeMessage(error));
       }
       if (!failure && !reload) {
         this.pending = this.pending.filter((item) => item !== mutation);
@@ -1035,7 +1064,7 @@ export class ContactsController {
       apply: (data) => data,
       write: async () => {
         this.registrationPending = true;
-        await this.perform(
+        const intent = await this.perform(
           this.bookUrl,
           (intent) => intent.kind === "book",
           async () =>
@@ -1048,7 +1077,7 @@ export class ContactsController {
               ],
             }),
         );
-        this.registrationPending = false;
+        this.registrationPending = !intent.completed.includes("registration");
       },
     });
   }
@@ -1259,7 +1288,7 @@ export class ContactsController {
     }
     if (unqueued) return;
     // Saved or dropped, perhaps by another tab: the pod says which.
-    await this.mutate({ apply: (data) => data, write: async () => {} });
+    await this.mutate({ apply: (data) => data, write: async () => {}, saves: false });
     const item = this.baseline.trash.find((entry) => entry.data.original === url);
     if (item) return this.restoreTrash(item.url);
     if (this.baseline.people.some((person) => person.url === url)) return;

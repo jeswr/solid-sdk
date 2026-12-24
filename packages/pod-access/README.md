@@ -89,6 +89,13 @@ each listing and use it with one storage only. Never keep one for a later check,
 check that guards a write share another check's: it must see the policy as it is now. A sweep made for that one check is fine. A failed read is not kept: a later check asks again.
 Checks waiting for the same read share its failure, including another check's abort, as a refusal.
 
+When a resource has no access document of its own, a check asks for the headers of every container
+above it, and of their access documents, at the same time. It still takes the answers nearest first
+and reads only the policy it reaches, so the verdict and every refusal are those of asking one at a
+time; a server may see header requests for containers above the policy that decides.
+`checkOwnerOnlyAuto` without a sweep reads everything again to judge, after it has detected the
+model.
+
 Use `createOwnerOnlyDestinationVerifier({ podRoot, ownerWebId, openStorage, signal?, acpDialect? })`
 when a Solid document's parent containers may need provisioning. The factory returns
 an async boolean verifier callable as `verify(url)`. It lazily opens storage, creates missing containers
@@ -521,7 +528,12 @@ Notification delivery lives at `@jeswr/pod-access/notify`:
 ```ts
 import { assignmentAnnounce, createInboxManager, createNotify } from '@jeswr/pod-access/notify';
 
-const notify = createNotify({ fetch: auth.fetch, webId: auth.webId });
+const notify = createNotify({
+  fetch: auth.fetch,
+  webId: auth.webId,
+  // Required. Refuses an inbox inside the sender's own storage, whatever the recipient's profile says.
+  ownStorageRoots: [storageRoot],
+});
 const result = await notify(assigneeWebId, {
   ...assignmentAnnounce(task, tracker, assignerName, title),
   actor: senderWebId,
@@ -1025,7 +1037,9 @@ could not be read are kept. Because copies are judged by current inheritance, th
 of a grant that was not revoked when a newer folder ACL inside the folder no longer gives it. A folder with no ACL of its own passes its parent's
 answer down. Only rules naming the agent are read, so
 another principal's conditional rule (`acl:origin`) never blocks the sweep, while a conditional
-rule naming the agent fails that place. Each
+rule naming the agent fails that place. The agent is a person, a group or the public; for a group
+or the public, a place where the caller does not hold Control in their own name is left as it is and listed
+in `failed`, and the cursor carries `agentType`. Each
 change is re-read and saved with If-Match; races, unreadable places and refused documents go to
 `failed` and the walk continues. `incomplete` is set when a limit is hit, a listing has a
 member that cannot be used or does not describe the folder, so the result never claims a full sweep it did not make.

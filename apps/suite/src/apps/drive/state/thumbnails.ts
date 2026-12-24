@@ -4,6 +4,7 @@
  * Pictures for the rows and cards that are on screen. Each file is read once with the listing's
  * own guarded client, a few at a time, and only the small picture is kept.
  */
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { type RefObject, useEffect, useState } from "react";
 import type { DriveClient, DriveItem } from "../lib/client/client";
 import { makeThumbnail, thumbnailKind, thumbnailLimit } from "../lib/preview/thumbnail";
@@ -101,7 +102,7 @@ function load(client: DriveClient, item: DriveItem, limit: number): Entry {
     const kind = thumbnailKind(item);
     const made = blob && kind ? await makeThumbnail(kind, blob, signal) : undefined;
     signal.throwIfAborted();
-    return made?.kind === "image" ? { kind: "image", url: URL.createObjectURL(made.blob) } : made;
+    return made?.kind === "image" ? { kind: "image", url: rasterBlobUrl(made.blob) } : made;
   }).catch(() => undefined);
   const entry: Entry = { result, settled: false, failed: false, users: 0, controller };
   void result.then((view) => {
