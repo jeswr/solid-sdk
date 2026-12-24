@@ -392,7 +392,7 @@ export class CollaborationBridge {
       );
       this.installStyles(new Map(this.doc.getMap<IStyleData>("styles")));
       for (const [id, state] of sheetStates(this.doc)) {
-        if (!workbook.sheets[id]) continue; // Sheet list remains snapshot-managed.
+        if (!Object.hasOwn(workbook.sheets, id)) continue; // Sheet list remains snapshot-managed.
         const previous = this.positions.get(id) ?? snapshotAxes(this.read(), id, state);
         const next = axes(state);
         for (const axis of ["rowIds", "colIds"] as const) {

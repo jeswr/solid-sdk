@@ -55,6 +55,22 @@ describe("mergeSnapshots", () => {
     expect(result.snapshot).toEqual(mine);
   });
 
+  it("reads only numbered rows and columns, so no cell reaches a shared prototype", () => {
+    const odd = JSON.parse(
+      '{"0":{"0":{"v":1},"__proto__":{"v":"x"}},"__proto__":{"seen":{"v":2}}}',
+    );
+    const rows = JSON.parse('{"1":{"h":30},"__proto__":{"seen":1}}');
+    const result = merged(book(), book(), withSheet({ cellData: odd, rowData: rows }), {
+      live: false,
+    });
+    expect(({} as Json).seen).toBeUndefined();
+    expect(inSheet(result)).toMatchObject({
+      cellData: { 0: { 0: { v: 1 } } },
+      rowData: { 1: { h: 30 } },
+    });
+    expect(JSON.stringify(inSheet(result))).not.toContain("seen");
+  });
+
   it("takes what they changed, keeps what this screen changed, and prefers this screen", () => {
     const base = withSheet({ tabColor: "red", freeze: { x: 0, y: 0 }, hidden: 0 });
     const result = merged(

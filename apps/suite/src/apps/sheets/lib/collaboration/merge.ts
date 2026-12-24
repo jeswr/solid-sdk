@@ -36,6 +36,10 @@ type AxesOf = [Axes | undefined, Axes | undefined, Axes | undefined];
 const plain = (value: unknown): value is Plain =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+/** The rows, columns or cells of a sheet, which are keyed by number. */
+const numbered = (value: unknown) =>
+  Object.entries(plain(value) ? value : {}).filter(([key]) => /^\d+$/.test(key));
+
 /** JSON with sorted keys; a field that is null, undefined or absent reads the same. */
 function canonical(value: unknown): string {
   return (
@@ -180,7 +184,7 @@ class Merge {
     const [base, mine, theirs] = data.map((rows, side) => {
       const names = ids[side];
       return Object.fromEntries(
-        Object.entries(plain(rows) ? rows : {}).flatMap(([index, value]) => {
+        numbered(rows).flatMap(([index, value]) => {
           const id = names ? names[Number(index)] : index;
           return id === undefined ? [] : [[id, value]];
         }),
@@ -263,8 +267,8 @@ class Merge {
     const [base, mine, theirs] = data.map((rows, side) => {
       const at = axes[side];
       const cells = new Map<string, unknown>();
-      for (const [r, row] of Object.entries(plain(rows) ? rows : {}))
-        for (const [c, cell] of Object.entries(plain(row) ? row : {}))
+      for (const [r, row] of numbered(rows))
+        for (const [c, cell] of numbered(row))
           cells.set(at ? `${at.rowIds[Number(r)]}|${at.colIds[Number(c)]}` : `${r}|${c}`, cell);
       return cells;
     }) as [Map<string, unknown>, Map<string, unknown>, Map<string, unknown>];
