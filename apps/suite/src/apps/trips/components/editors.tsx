@@ -128,6 +128,8 @@ export function TripEditor({
         {unkept && <Refusal message={unkept.message} replaces={!!trip} />}
         <form
           className="tr-form"
+          // The browser's own messages differ from one to the next.
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             const place = destination.trim();
@@ -135,6 +137,8 @@ export function TripEditor({
             if (!title) return setError("Give the trip a destination or a name.");
             if (!start || !end) return setError("Choose the dates of your trip.");
             if (start > end) return setError("The last day must be on or after the first.");
+            if (cover.trim() && !/^https?:\/\/[^/\s]/i.test(cover.trim()))
+              return setError("The picture's address must start with https://.");
             const patch = {
               name: title,
               destination: place || undefined,

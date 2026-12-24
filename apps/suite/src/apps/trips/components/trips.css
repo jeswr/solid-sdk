@@ -181,6 +181,7 @@
   color: var(--foreground-muted);
 }
 .tr-trip-body h2 {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 18px;
   font-weight: 600;
@@ -303,7 +304,8 @@
   margin-top: 24px;
 }
 .tr-dialog.tr-map {
-  max-width: min(calc(100vw - 32px), 720px);
+  width: min(calc(100vw - 32px), 720px);
+  max-width: none;
 }
 .tr-map .pl-map[data-embedded] .pl-map-frame {
   height: clamp(220px, 38dvh, 360px);
@@ -670,7 +672,10 @@
   margin-bottom: calc(-1 * var(--tr-dialog-edge, 24px));
   padding-block: 12px;
   border-top: 1px solid var(--border);
-  background: var(--background);
+  background: var(--surface);
+}
+.dark .tr-form-actions {
+  background: var(--surface-3);
 }
 .tr-found {
   display: grid;

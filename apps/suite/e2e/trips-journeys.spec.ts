@@ -232,13 +232,12 @@ test("the trip is put on a map only when asked, one place at a time", async ({ p
   await expect(map.getByText("2 bookings have no address, so they aren't here.")).toBeVisible();
   expect(asked).toEqual([]);
   await press(map, "Find 5 places");
-  await expect(map.getByText("4 places on the map", { exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
-  expect(asked).toEqual([...Object.keys(known), "Philadelphia"]);
   await expect(map.getByRole("listitem").filter({ hasText: "Philadelphia" })).toContainText(
     "Not found on the map",
+    { timeout: 15_000 },
   );
+  await expect(map.getByText("4 places on the map", { exact: true })).toBeVisible();
+  expect(asked).toEqual([...Object.keys(known), "Philadelphia"]);
   await map
     .getByRole("button", { name: /^Hudson Example Hotel/ })
     .first()
