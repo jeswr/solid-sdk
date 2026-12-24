@@ -18,7 +18,7 @@ const file = (name: string, text: string) => ({
 });
 const card = (version: string, ...lines: string[]) =>
   ["BEGIN:VCARD", `VERSION:${version}`, ...lines, "END:VCARD", ""].join("\r\n");
-/** An iPhone, an Android phone and Outlook, each with something Contacts has no field for. */
+/** An iPhone, an Android phone and Outlook, each with a detail that is easy to lose. */
 const FILES = [
   file(
     "iphone.vcf",
@@ -59,8 +59,8 @@ test("files from a phone and Outlook keep every detail, their groups and their p
   await accessible(page);
   await page.getByLabel("Choose files", { exact: true }).setInputFiles(FILES);
   await expect(page.getByRole("heading", { name: "Preview contacts", exact: true })).toBeFocused();
-  await expect(page.getByText(/^3 ready, 1 photo, 1 job title.* kept in notes\.$/)).toBeVisible();
-  await expect(page.getByText("Birthday: 2 January", { exact: true })).toBeVisible();
+  // Nothing is left over for the notes.
+  await expect(page.getByText("3 ready, 1 photo.", { exact: true })).toBeVisible();
   // Two people with one phone number are still two people.
   for (const name of ["Import Aster", "Import Birch", "Import Clover"])
     await expect(
@@ -78,7 +78,10 @@ test("files from a phone and Outlook keep every detail, their groups and their p
   await expect(contactCount(page)).toHaveText("3 contacts");
   await contactRow(page, "Import Aster").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
-  await expect(detail.getByText("Birthday: 2 January")).toBeVisible();
+  await expect(detail.getByText(/^(2 January|January 2)$/)).toBeVisible();
+  await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
+  await contactRow(page, "Import Clover").press("Enter");
+  await expect(detail.getByText("Baker", { exact: true })).toBeVisible();
   await page.goto("/contacts");
   await navigateContacts(page, /^Import walkers/);
   await expect(contactCount(page)).toHaveText("1 contact");

@@ -477,12 +477,21 @@
   color: var(--muted-foreground);
   margin: 0;
 }
+/* Up to four in one row, however narrow the card. */
 .con-quick {
   display: flex;
-  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
   margin-bottom: 16px;
+}
+.con-quick > [data-slot="button"] {
+  flex: 0 1 88px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  height: auto;
+  padding: 8px 4px;
+  font-size: var(--text-sm);
 }
 .con-contact-points {
   display: grid;
@@ -897,6 +906,23 @@
 }
 .con-kind-field .con-select {
   width: 100%;
+}
+/* On a phone an address needs the whole width, so what it is for goes below it. */
+@media (max-width: 639px) {
+  .con-point-row:has(.con-kind-field) {
+    flex-wrap: wrap;
+  }
+  .con-point-row:has(.con-kind-field) .con-field:not(.con-kind-field) {
+    flex-basis: calc(100% - 56px);
+  }
+  .con-point-row .con-kind-field {
+    order: 1;
+    flex: 0 0 calc(100% - 52px);
+  }
+  .con-kind-field label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 .con-birthday {
   display: flex;

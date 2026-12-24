@@ -80,7 +80,7 @@ test("a contact keeps what each number is for, a job title, a website and a birt
   await cardAction(page, "Export (.vcf)");
   const text = await readFile(await (await download).path(), "utf8");
   expect(text).toContain("TITLE:Nurse");
-  expect(text).toMatch(/TEL;TYPE="?(work,fax|fax,work)"?.*ext=12/i);
+  expect(text).toMatch(/TEL;VALUE=uri;TYPE=work,fax:tel:\+12025550148;ext=12/);
   expect(text).toContain("URL:https://petra.example/about");
 });
 
@@ -132,6 +132,7 @@ test("the list filters as you type, and going back and reloading keep it", async
   await expect(card(page).getByRole("heading", { name: "Lena Frost" })).toBeVisible();
   await expect(search).toHaveValue("frost");
   await card(page).getByRole("button", { name: "Back to contacts", exact: true }).click();
+  await expect(page).toHaveURL(/\/contacts\?q=frost$/);
   await expect(contactCount(page)).toHaveText("2 contacts matching “frost”");
   await page.reload();
   await expect(contactCount(page)).toHaveText("2 contacts matching “frost”");

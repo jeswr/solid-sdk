@@ -255,7 +255,14 @@ test("Contacts keeps a new person's first contact, with a label", async ({ page 
   await expect(box("Full name")).toBeFocused();
   await page.keyboard.type("Hazel Fenn");
   await box("Email 1").fill("hazel@example.org");
+  await page.getByRole("combobox", { name: "Email 1 Label", exact: true }).selectOption("Home");
   await box("Phone 1").fill("+44 20 7946 0018");
+  await page.getByRole("combobox", { name: "Phone 1 Label", exact: true }).selectOption("Work");
+  await box("Job title").fill("Gardener");
+  await button(page, "Add website").click();
+  await box("Website 1").fill("https://hazel.example/garden");
+  await box("Day").fill("14");
+  await page.getByRole("combobox", { name: "Month", exact: true }).selectOption("March");
   await box("New label").fill("Allotment");
   await box("New label").press("Enter");
   await button(page, "Save contact").click();
@@ -266,7 +273,15 @@ test("Contacts keeps a new person's first contact, with a label", async ({ page 
   await reload(page);
   await expect(card.getByRole("heading", { name: "Hazel Fenn", exact: true })).toBeVisible();
   await expect(card).toContainText("Allotment");
-  await expect(card).toContainText("+44 20 7946 0018");
+  await expect(
+    card.getByRole("link", { name: "Call Hazel Fenn: +44 20 7946 0018 (work)", exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("link", { name: "Email Hazel Fenn: hazel@example.org (home)", exact: true }),
+  ).toBeVisible();
+  await expect(card.getByText("Gardener", { exact: true })).toBeVisible();
+  await expect(card).toContainText("hazel.example/garden");
+  await expect(card.getByText(/^(14 March|March 14)$/)).toBeVisible();
   await reload(page, "/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contact");
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
