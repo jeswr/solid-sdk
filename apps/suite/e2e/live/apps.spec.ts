@@ -599,7 +599,10 @@ test("Wallet keeps a card, and puts its renewal in Tasks", async ({ page }) => {
   await add.getByLabel("Name for this card", { exact: true }).fill("Allotment cover");
   await add.getByLabel("Expires", { exact: true }).fill(nextMonth);
   // The first save: Wallet makes its three folders and closes them to everyone else.
-  await withinBudget(page, { chain: 8, requests: 24 }, async () => {
+  // Checking what the folders above let others do takes longer where their rules add up (ACP).
+  const acp = process.env.SUITE_CSS_ACCESS?.startsWith("acp");
+  const budget = acp ? { chain: 16, requests: 48 } : { chain: 9, requests: 16 };
+  await withinBudget(page, budget, async () => {
     await add.getByRole("button", { name: "Add to wallet", exact: true }).click();
     await expect(button(page, "Allotment cover")).toBeVisible();
   });

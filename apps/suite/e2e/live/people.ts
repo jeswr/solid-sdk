@@ -42,12 +42,15 @@ const track = (page: Page) => {
   const active = new Set<Request>();
   pending.set(page, active);
   asked.set(page, []);
-  page.on("requestfinished", (request) => {
+  // When it is answered, not when it finishes: an answer whose body is never read, as after most
+  // saves, ends as a failed request.
+  page.on("response", (response) => {
+    const request = response.request();
     if (!onServer(request.url())) return;
-    const { startTime, responseEnd } = request.timing();
+    const { startTime, responseStart } = request.timing();
     asked.get(page)?.push({
       start: startTime,
-      end: startTime + responseEnd,
+      end: startTime + responseStart,
       request: `${request.method()} ${request.url()}`,
     });
   });
@@ -323,7 +326,8 @@ export async function podRequests(page: Page): Promise<Sent[]> {
 /**
  * Do something that saves, and hold what it asks the pod to a budget. Each request that waits for
  * the one before adds a journey to the server and back, which this machine hides and a pod in
- * another country does not: twenty in a row is seconds before anything is saved.
+ * another country does not: twenty in a row is seconds before anything is saved. What the page
+ * reads after its last write holds up no save, and how much of that lines up is chance.
  */
 export async function withinBudget(
   page: Page,
@@ -333,7 +337,9 @@ export async function withinBudget(
   await podRequests(page);
   await save();
   const sent = await podRequests(page);
-  const chain = longestChain(sent);
+  const lastWrite = sent.findLastIndex(({ request }) => !/^(GET|HEAD|OPTIONS) /.test(request));
+  expect(lastWrite, "saves something").toBeGreaterThanOrEqual(0);
+  const chain = longestChain(sent.slice(0, lastWrite + 1));
   const description = `${chain.length} in sequence, ${sent.length} requests`;
   test.info().annotations.push({ type: "pod", description });
   expect
