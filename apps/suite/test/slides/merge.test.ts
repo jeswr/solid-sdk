@@ -95,6 +95,10 @@ describe("two people's presentations", () => {
     expect(ids(mergeDecks(before, fewer, edited))).toBe("abc");
     expect(ids(mergeDecks(before, edited, fewer))).toBe("abc");
   });
+  it("takes this person's version of a slide that both have and neither had before", () => {
+    const [mine, theirs] = ["Mine", "Theirs"].map((body) => deck([slide("d", { body })]));
+    expect(mergeDecks(deck([]), mine as Deck, theirs as Deck)?.slides[0]?.body).toBe("Mine");
+  });
   it("knows a deleted slide was untouched although the pod leaves out what is empty", () => {
     const { body: _, notes: _n, hidden: _h, ...bare } = slide("b");
     expect(
