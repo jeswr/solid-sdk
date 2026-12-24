@@ -100,7 +100,16 @@ test.describe("two people", () => {
   let alice: SignedIn;
   let bob: SignedIn;
   test.beforeAll(async ({ browser }) => {
-    [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
+    // Each is kept as soon as it is there, so that one failing still closes the other.
+    const people = await Promise.allSettled([
+      signedIn(browser, "Alice").then((person) => {
+        alice = person;
+      }),
+      signedIn(browser, "Bob").then((person) => {
+        bob = person;
+      }),
+    ]);
+    for (const person of people) if (person.status === "rejected") throw person.reason;
   });
   test.afterAll(async () => {
     const closed = await Promise.allSettled([alice?.close(), bob?.close()]);

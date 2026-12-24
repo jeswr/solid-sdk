@@ -315,7 +315,7 @@ export const de = {
     storage: {
       title: "Wähle, wo deine Daten gespeichert werden",
       description:
-        "Dein Konto hat mehrere Speicher. Solid Suite legt deine Dokumente, Dateien und anderen Daten in dem Speicher ab, den du auswählst. Um später einen anderen zu verwenden, melde dich ab und wieder an.",
+        "Dein Profil nennt den Speicher unten. Solid Suite legt deine Dokumente, Dateien und anderen Daten in dem Speicher ab, den du auswählst. Um später einen anderen zu verwenden, melde dich ab und wieder an.",
     },
     errors: {
       "invalid-url": "Unter dieser Adresse wurde kein Anmeldedienst gefunden",

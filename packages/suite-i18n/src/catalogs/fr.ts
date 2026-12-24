@@ -316,7 +316,7 @@ export const fr = {
     storage: {
       title: "Choisissez où conserver vos données",
       description:
-        "Votre compte a plusieurs stockages. Solid Suite garde vos documents, fichiers et autres données dans celui que vous choisissez. Pour en utiliser un autre plus tard, déconnectez-vous puis reconnectez-vous.",
+        "Votre profil indique le stockage ci-dessous. Solid Suite garde vos documents, fichiers et autres données dans celui que vous choisissez. Pour en utiliser un autre plus tard, déconnectez-vous puis reconnectez-vous.",
     },
     errors: {
       "invalid-url": "Aucun service de connexion trouvé à cette adresse",

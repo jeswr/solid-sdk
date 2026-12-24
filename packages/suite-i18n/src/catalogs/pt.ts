@@ -315,7 +315,7 @@ export const pt = {
     storage: {
       title: "Escolha onde guardar os seus dados",
       description:
-        "A sua conta tem mais do que um armazenamento. O Solid Suite guarda os seus documentos, ficheiros e outros dados no que escolher. Para usar outro mais tarde, termine a sessão e inicie-a novamente.",
+        "O seu perfil indica o armazenamento abaixo. O Solid Suite guarda os seus documentos, ficheiros e outros dados no que escolher. Para usar outro mais tarde, termine a sessão e inicie-a novamente.",
     },
     errors: {
       "invalid-url": "Não encontrámos um serviço de início de sessão nesse endereço",

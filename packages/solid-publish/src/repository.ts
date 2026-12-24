@@ -611,9 +611,11 @@ export function publishRepository(
     if (!(await exists(directory))) return false;
     const access = await currentGrants(directory);
     if (!access.grants.some((grant) => !grant.inherited)) return false;
-    // A public grant from above reaches an ACP folder whatever its own rules say.
-    if (access.grants.some((grant) => !grant.inherited && grant.agent.type === "public"))
-      return false;
+    const open = access.grants.filter((grant) => grant.agent.type === "public");
+    if (open.some((grant) => !grant.inherited)) return false;
+    // A public grant from above reaches an ACP folder whatever its own rules say, so there only
+    // the page tells a live folder with sharing of its own from one left by an unpublish.
+    if (open.length && (await exists(new URL("index.html", directory).href))) return false;
     // Some pods list the folder's own access document.
     const policies = new Set(access.grants.map((grant) => grant.source));
     for await (const entry of storage.listAll(directory)) if (!policies.has(entry.url)) return true;

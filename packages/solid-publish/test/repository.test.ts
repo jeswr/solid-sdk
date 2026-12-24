@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { checkOwnerOnly, readWac } from "@jeswr/pod-access";
+import { readGrants, setGrants } from "@jeswr/pod-access/roles";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
@@ -82,6 +83,26 @@ describe("pod source, Type Index and public artifacts", () => {
     await expect(repo.publish(left.site, left.page, left.page.data, true)).rejects.toBeInstanceOf(
       RetainedFilesError,
     );
+  });
+  it("keeps updating an ACP site whose live page folder has sharing of its own", async () => {
+    const pod = await podFixture(owner, "acp");
+    const repo = publishRepository(pod.storage, pod.fetch, owner);
+    const created = await repo.createSite("field", siteData);
+    const page = await repo.createPage(created, "first", pageData);
+    const { site } = await repo.publish(created, page, page.data, true);
+    const folder = `${repo.publicUrl(site)}${pageData.slug}/`;
+    const options = {
+      ...{ fetch: pod.fetch, webId: owner, root, model: "acp" as const },
+      kind: "folder" as const,
+    };
+    const expected = await readGrants(folder, options);
+    const agent = (id: string, role: "manager" | "editor") => ({
+      ...{ agent: { type: "webid" as const, id }, role, inherited: false, source: "" },
+    });
+    const shared = [agent(owner, "manager"), agent("https://bob.example/#me", "editor")];
+    const result = await setGrants([folder], shared, { ...options, expected, ownOnly: true });
+    expect(result.failed).toEqual([]);
+    await expect(repo.refreshPublic(site)).resolves.toBeDefined();
   });
   it("saves on a server that sends no version with a write, unless another writer got in", async () => {
     // Community Solid Server's PUT has no ETag, so no site could be created there at all.

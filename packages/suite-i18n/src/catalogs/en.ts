@@ -310,7 +310,7 @@ export const en = {
     storage: {
       title: "Choose where to keep your data",
       description:
-        "Your account has more than one storage. Solid Suite keeps your documents, files and other data in the one you choose. To use another later, sign out and sign in again.",
+        "Your profile lists the storage below. Solid Suite keeps your documents, files and other data in the one you choose. To use another later, sign out and sign in again.",
     },
     errors: {
       "invalid-url": "We couldn't find a sign-in service at that address",
