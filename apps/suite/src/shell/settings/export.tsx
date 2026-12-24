@@ -3,7 +3,7 @@
 import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { sampleUrls } from "../../lib/demo-pod/assets";
-import { getDemoPod } from "../../lib/demo-pod/browser";
+import { getDemoPod } from "../../lib/demo-pod/open";
 import { companionApps } from "../../welcome/apps";
 import { warnBeforeLeaving } from "../lib/leave-warning";
 import { useAccounts } from "../session/accounts-provider";

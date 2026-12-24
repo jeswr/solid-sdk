@@ -922,10 +922,10 @@ export class OfflineTaskStore extends IssuesTaskStore {
     if (!this.online()) throw new OfflineRefusal("Reconnect to delete this project");
     return super.deleteProject(...args);
   }
-  override async bootstrapInbox() {
+  override async bootstrapInbox(...later: Parameters<TaskStore["bootstrapInbox"]>) {
     if (this.online()) {
       try {
-        return await super.bootstrapInbox();
+        return await super.bootstrapInbox(...later);
       } catch (error) {
         if (!(error instanceof ModelError && error.status === 0) && !networkError(error))
           throw error;

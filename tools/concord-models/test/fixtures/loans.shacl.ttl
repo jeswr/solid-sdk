@@ -1,0 +1,251 @@
+# Written by Concord 0.72.0 (before its release) for test/rules.test.ts.
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix v: <https://example.org/loans#> .
+@prefix vsh: <https://example.org/loans/shapes#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://example.org/loans/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Loans"@en ;
+    dcterms:source <https://example.org/loans/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+vsh:LoanShape a sh:NodeShape ;
+    sh:codeIdentifier "Loan" ;
+    sh:name "loan"@en ;
+    sh:property [ sh:class v:Person ;
+            sh:codeIdentifier "borrower" ;
+            sh:maxCount 3 ;
+            sh:path v:borrower ] ,
+        [ sh:class v:Person ;
+            sh:codeIdentifier "guarantor" ;
+            sh:path v:guarantor ] ,
+        [ sh:codeIdentifier "amount" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path v:amount ] ,
+        [ sh:codeIdentifier "closedOn" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path v:closedOn ] ,
+        [ sh:codeIdentifier "count" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path v:count ] ,
+        [ sh:codeIdentifier "email" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path v:email ] ,
+        [ sh:codeIdentifier "endDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path v:endDate ] ,
+        [ sh:codeIdentifier "limit" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path v:limit ] ,
+        [ sh:codeIdentifier "open" ;
+            sh:datatype xsd:boolean ;
+            sh:maxCount 1 ;
+            sh:path v:open ] ,
+        [ sh:codeIdentifier "phone" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path v:phone ] ,
+        [ sh:codeIdentifier "post" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path v:post ] ,
+        [ sh:codeIdentifier "signedAt" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path v:signedAt ] ,
+        [ sh:codeIdentifier "startDate" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path v:startDate ] ,
+        [ sh:codeIdentifier "status" ;
+            sh:in ( v:active v:closed v:lapsed ) ;
+            sh:path v:status ] ,
+        [ sh:description "Amount must not be more than limit"@en ;
+            sh:lessThanOrEquals v:limit ;
+            sh:message "Amount must not be more than limit"@en ;
+            sh:path v:amount ] ,
+        [ sh:description "Borrower must be different from guarantor"@en ;
+            sh:disjoint v:guarantor ;
+            sh:message "Borrower must be different from guarantor"@en ;
+            sh:path v:borrower ] ,
+        [ sh:description "Email should be the same as post"@en ;
+            sh:equals v:post ;
+            sh:message "Email should be the same as post"@en ;
+            sh:path v:email ;
+            sh:severity sh:Warning ] ,
+        [ sh:description "Start date must be before end date"@en ;
+            sh:lessThan v:endDate ;
+            sh:message "A loan has to end after it starts."@en , "Ende nach Anfang."@de ;
+            sh:path v:startDate ] ,
+        [ sh:message "Say who borrows."@en ;
+            sh:minCount 1 ;
+            sh:path v:borrower ] ,
+        [ sh:minCount 1 ;
+            sh:path v:amount ;
+            sh:severity sh:Warning ] ;
+    sh:targetClass v:Loan .
+
+vsh:LoanShape-atLeastOne-email-phone-post a sh:NodeShape ;
+    sh:description "At least one of email, phone and post must be given"@en ;
+    sh:message "At least one of email, phone and post must be given"@en ;
+    sh:or (
+            [ sh:minCount 1 ;
+                sh:path v:email ]
+            [ sh:minCount 1 ;
+                sh:path v:phone ]
+            [ sh:minCount 1 ;
+                sh:path v:post ]
+        ) ;
+    sh:targetClass v:Loan .
+
+vsh:LoanShape-atMostOne-phone-post-signedAt a sh:NodeShape ;
+    sh:description "No more than one of phone, post and signed at may be given"@en ;
+    sh:message "No more than one of phone, post and signed at may be given"@en ;
+    sh:or (
+            [ sh:property [ sh:maxCount 0 ;
+                        sh:path v:post ] ,
+                    [ sh:maxCount 0 ;
+                        sh:path v:signedAt ] ]
+            [ sh:property [ sh:maxCount 0 ;
+                        sh:path v:phone ] ,
+                    [ sh:maxCount 0 ;
+                        sh:path v:signedAt ] ]
+            [ sh:property [ sh:maxCount 0 ;
+                        sh:path v:phone ] ,
+                    [ sh:maxCount 0 ;
+                        sh:path v:post ] ]
+        ) ;
+    sh:targetClass v:Loan .
+
+vsh:LoanShape-exactlyOne-email-phone-post a sh:NodeShape ;
+    sh:description "Exactly one of email, phone and post should be given (a suggestion)"@en ;
+    sh:message "Exactly one of email, phone and post should be given (a suggestion)"@en ;
+    sh:severity sh:Info ;
+    sh:targetClass v:Loan ;
+    sh:xone (
+            [ sh:minCount 1 ;
+                sh:path v:email ]
+            [ sh:minCount 1 ;
+                sh:path v:phone ]
+            [ sh:minCount 1 ;
+                sh:path v:post ]
+        ) .
+
+vsh:LoanShape-when-count-status a sh:NodeShape ;
+    sh:description "When count is 5 or 7, status must be active"@en ;
+    sh:message "When count is 5 or 7, status must be active"@en ;
+    sh:or (
+            [ sh:path v:count ;
+                sh:qualifiedMaxCount 0 ;
+                sh:qualifiedValueShape [ sh:or (
+                                [ sh:maxInclusive 5 ;
+                                    sh:minInclusive 5 ]
+                                [ sh:maxInclusive 7 ;
+                                    sh:minInclusive 7 ]
+                            ) ] ]
+            [ sh:in ( v:active ) ;
+                sh:minCount 1 ;
+                sh:path v:status ]
+        ) ;
+    sh:targetClass v:Loan .
+
+vsh:LoanShape-when-open-closedOn a sh:NodeShape ;
+    sh:description "When open is yes, closed on must not be given"@en ;
+    sh:message "When open is yes, closed on must not be given"@en ;
+    sh:or (
+            [ sh:path v:open ;
+                sh:qualifiedMaxCount 0 ;
+                sh:qualifiedValueShape [ sh:in ( true "1"^^xsd:boolean ) ] ]
+            [ sh:maxCount 0 ;
+                sh:path v:closedOn ]
+        ) ;
+    sh:targetClass v:Loan .
+
+vsh:LoanShape-when-signedAt-open a sh:NodeShape ;
+    sh:description "When signed at is not given, open must be no"@en ;
+    sh:message "When signed at is not given, open must be no"@en ;
+    sh:or (
+            [ sh:minCount 1 ;
+                sh:path v:signedAt ]
+            [ sh:in ( false "0"^^xsd:boolean ) ;
+                sh:minCount 1 ;
+                sh:path v:open ]
+        ) ;
+    sh:targetClass v:Loan .
+
+vsh:LoanShape-when-status-closedOn a sh:NodeShape ;
+    sh:description "When status is closed or lapsed, closed on must be given"@en ;
+    sh:message "When status is closed or lapsed, closed on must be given"@en ;
+    sh:or (
+            [ sh:path v:status ;
+                sh:qualifiedMaxCount 0 ;
+                sh:qualifiedValueShape [ sh:in ( v:closed v:lapsed ) ] ]
+            [ sh:minCount 1 ;
+                sh:path v:closedOn ]
+        ) ;
+    sh:targetClass v:Loan .
+
+vsh:PersonShape a sh:NodeShape ;
+    sh:codeIdentifier "Person" ;
+    sh:name "person"@en ;
+    sh:targetClass v:Person .

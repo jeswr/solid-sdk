@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { nameOf } from "@/apps/drive/lib/files/paths";
 import { hrefFor } from "@/apps/drive/lib/files/urls";
-import { getDemoPod } from "../../lib/demo-pod/browser";
+import { getDemoPod } from "../../lib/demo-pod/open";
 import { capabilityRows } from "../lib/settings-capabilities";
 import {
   demoUsage,

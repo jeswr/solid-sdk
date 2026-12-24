@@ -1,9 +1,10 @@
 ---
 name: solid-task-model
-description: Use when reading or writing shared wf:Task data, regenerating the Task core, maintaining the public Task facade or hardened IRI reads, or distinguishing the generated Task from hand-written tracker and contacts models.
+description: Use when reading or writing shared wf:Task data, regenerating the Task core, maintaining the public Task facade or hardened IRI reads, or distinguishing the generated Task from hand-written tracker and contacts models. Also covers contacts, including types of phones and emails, telephone addresses, birthdays without a year, job titles and websites.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Shared Task model
 
@@ -43,6 +44,24 @@ canonical-only aliases would lose dual writes. Preserve the generic Store serial
 tracker and contacts also call it, and it must preserve their graphs and byte order.
 The root, `/task`, `/tracker` and `/contacts` entries are browser-safe; filesystem shape
 readers belong only to `/shape`.
+
+## Contacts
+
+`src/contacts.ts` has the wrappers, and `src/contact-points.ts` the phones, emails and websites. The
+generator cannot write the blank nodes SolidOS reads, so these are hand-written (README, "Why
+contacts are not generated").
+
+- `phones` and `emails` are lists of `tel:` and `mailto:` addresses; `phoneTypes` and `emailTypes`
+  hold the types by address. Show `contactPointKind(types)` and change it with
+  `withContactPointKind(types, kind)`, which keeps types such as fax. An address without an entry
+  keeps the types it has. `Contact.phoneTypes` always has every type; `parsePerson` leaves out a map
+  of defaults.
+- Make a `tel:` address from what a person typed with `phoneIri`; never strip `;ext=`.
+- `birthday` is always a full date. A day without a year is in `birthdayMonthDay` (`--MM-DD`).
+- Edit a stored contact through the setters of `Contact`. They keep nodes, types and statements that
+  other apps wrote. Do not rebuild the nodes or delete links yourself: other apps use named nodes.
+- Set `webId` before `websites`: a contact without a `vcard:WebId` node has its first `vcard:url`
+  read as the WebID.
 
 From the workspace root:
 

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { capabilities, resolveStorageDescription } from "@jeswr/storage-capabilities";
+import { discoverStorage } from "@jeswr/storage-capabilities";
 import { createLwsBackend } from "./lws.js";
 import { createSolidBackend } from "./solid.js";
 import type { PodClient, PodClientOptions } from "./types.js";
@@ -15,14 +15,12 @@ export async function createPodClient(options: PodClientOptions): Promise<PodCli
     throw new TypeError("backend must be 'solid' or 'lws'");
   }
   options.signal?.throwIfAborted();
-  const resolveOptions = {
+  const { description, features } = await discoverStorage(options.storage, {
     fetch: options.fetch,
     cache: options.capabilities,
     now: options.clock,
     signal: options.signal,
-  };
-  const description = await resolveStorageDescription(options.storage, resolveOptions);
-  const features = await capabilities(options.storage, resolveOptions);
+  });
   options.signal?.throwIfAborted();
   const backend = options.backend ?? description.protocol;
   const common = { fetch: options.fetch, root: description.root, features };
