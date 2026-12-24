@@ -12,6 +12,10 @@ cap on delegations at three replies and no longer calls it a parameter. That cha
 version 0.2 of `register-chain`. Version 0.1 is unchanged: it is the text at the revision
 its registry entry pins, and it stays selectable as published (CORE-L-15).
 
+Revised 24 December 2026: TF-5 requires a status in every answer. For `register-chain` that is
+part of version 0.2. For the other profiles it holds from their next version. No published
+version changes.
+
 The [trust roots draft](21-trust-roots.md) proposes a revision to the trust anchor store and lookup rules.
 
 **Question: why should I accept this party or source at all?**
@@ -54,7 +58,11 @@ to attest face checks at this level".
   within what was delegated to it.
 - **TF-5. Answers.** What a register's answer contains: the party, its key or keys, what it
   is accepted for, its status, when the answer was made and when it expires. Answers are
-  signed and are verified like any other message (CORE-K-2).
+  signed and are verified like any other message (CORE-K-2). An answer MUST state the status
+  in terms the profile defines, and one status of the profile means accepted. An agent MUST
+  NOT read an answer without a status, or with a status the profile does not define, as
+  accepted: it does not establish the party, and the check gives `fail` with
+  `source-not-authoritative`.
 - **TF-6. Path.** That the agent keeps the path of every lookup with the decision it
   supported (CORE-IN-6): each party asked, what it said, how fresh it was.
 - **TF-7. Order and conflict.** The order in which sources are consulted, and what happens
@@ -100,6 +108,10 @@ A lookup runs in this order and stops at the first source that answers.
    selects version 0.1 is read as the pinned text says, and a configuration takes this
    cap by selecting version 0.2. Version 0.2 has no description in the registry on 15
    December 2026, so no published configuration selects it yet.
+
+Version 0.2 also requires a status in every answer (TF-5). It is `authorized`, `suspended` or
+`withdrawn`, and only `authorized` means accepted. An answer with `suspended` or `withdrawn`
+gives `fail` with `source-not-authoritative`.
 
 Each reply passes the inbound checks. The integrity check verifies it with the sending party's
 key, and the trust framework check evaluates it against the delegation above it. The agent
