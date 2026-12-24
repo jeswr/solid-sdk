@@ -8,7 +8,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
 import { ModifiedTime } from "./modified-time";
-import { VersionAction } from "./version-history";
+import { VersionAction } from "./version-action";
 
 export type MentionSearch = (query: string, signal: AbortSignal) => Promise<SharingPerson[]>;
 function useMentionProfile() {
@@ -175,6 +175,8 @@ export function CommentComposer({
 }
 export interface CommentActions {
   owner?: boolean;
+  /** False for someone who may add comments but not change what is there. */
+  change?: boolean;
   reply: (root: DocumentComment, text: string, mentions?: string[]) => Promise<boolean>;
   edit: (comment: DocumentComment, text: string) => Promise<boolean>;
   delete: (comment: DocumentComment) => Promise<boolean>;
@@ -274,7 +276,7 @@ function CommentMessage({
                     </VersionAction>
                   </>
                 )}
-                {root && comment.resolved && (
+                {root && comment.resolved && actions.change !== false && (
                   <VersionAction
                     variant="ghost"
                     reason={reason}
@@ -328,6 +330,7 @@ export function CommentsSidebar({
   search,
   actions,
   orphan,
+  orphanNote = "The text these comments were about has changed or been removed.",
 }: {
   threads: CommentThread[];
   authorName: (webId: string) => string;
@@ -347,6 +350,7 @@ export function CommentsSidebar({
   create: (text: string, mentions?: string[]) => Promise<boolean>;
   actions: CommentActions;
   orphan: (comment: DocumentComment) => boolean;
+  orphanNote?: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -407,13 +411,15 @@ export function CommentsSidebar({
       ))}
       {!root.resolved && (
         <div className="docs-comment-actions">
-          <VersionAction
-            variant="outline"
-            reason={reason}
-            run={() => void actions.resolve(root, true)}
-          >
-            <Check aria-hidden="true" size={16} /> Resolve
-          </VersionAction>
+          {actions.change !== false && (
+            <VersionAction
+              variant="outline"
+              reason={reason}
+              run={() => void actions.resolve(root, true)}
+            >
+              <Check aria-hidden="true" size={16} /> Resolve
+            </VersionAction>
+          )}
           <VersionAction variant="ghost" reason={reason} run={() => setReplying(root.url)}>
             Reply to thread
           </VersionAction>
@@ -491,7 +497,7 @@ export function CommentsSidebar({
       {unanchored.length > 0 && (
         <section className="docs-comment-unanchored" aria-labelledby={unanchoredId}>
           <h3 id={unanchoredId}>Unanchored</h3>
-          <p>The text these comments were about has changed or been removed.</p>
+          <p>{orphanNote}</p>
           {unanchored.map(renderThread)}
         </section>
       )}

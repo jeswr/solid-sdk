@@ -48,6 +48,7 @@ function FilmstripItem({
   actions,
   help,
   coarse,
+  comments = 0,
 }: {
   slide: Slide;
   deck: Deck;
@@ -56,6 +57,8 @@ function FilmstripItem({
   actions: SlideActions;
   help: string;
   coarse: boolean;
+  /** Conversations still open about this slide. */
+  comments: number | undefined;
 }) {
   const sortable = useSortable({ id: slide.id, disabled: readOnly });
   const item = useRef<HTMLButtonElement>(null);
@@ -108,7 +111,7 @@ function FilmstripItem({
       type="button"
       className="sld-film-slide"
       aria-current={selected ? "true" : undefined}
-      aria-label={slideName(slide)}
+      aria-label={`${slideName(slide)}${comments ? `, ${comments} ${comments === 1 ? "comment" : "comments"}` : ""}`}
       aria-describedby={readOnly ? undefined : help}
       // One stop for the whole strip: the arrow keys move within it.
       tabIndex={selected ? 0 : -1}
@@ -127,6 +130,7 @@ function FilmstripItem({
             <EyeOff size={14} />
           </span>
         )}
+        {comments > 0 && <span className="sld-film-comments">{comments}</span>}
       </span>
     </button>
   );
@@ -192,11 +196,14 @@ export function Filmstrip({
   selected,
   readOnly = false,
   actions,
+  comments,
 }: {
   deck: Deck;
   selected: string | undefined;
   readOnly?: boolean;
   actions: SlideActions;
+  /** How many conversations are open on each slide. */
+  comments?: ReadonlyMap<string, number>;
 }) {
   const help = useId();
   const [coarse, setCoarse] = useState(false);
@@ -243,6 +250,7 @@ export function Filmstrip({
                 actions={actions}
                 help={help}
                 coarse={coarse}
+                comments={comments?.get(slide.id)}
               />
             ))}
           </ol>

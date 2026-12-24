@@ -39,8 +39,26 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
-import { ArrowLeft, Ellipsis, MonitorPlay, Play, Plus, Share2 } from "lucide-react";
-import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Ellipsis,
+  MessageSquareText,
+  MonitorPlay,
+  Play,
+  Plus,
+  Share2,
+} from "lucide-react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { AppFrame } from "@/shell/app-frame";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
@@ -63,6 +81,9 @@ import { shortcutKeys } from "./shortcut-keys";
 import { SlideSessionContext } from "./slide-picture";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
+import { useSlideComments } from "./use-slide-comments";
+
+const CommentsPanel = lazy(() => import("./comments-panel"));
 
 /** Marks a field whose text is the deck itself; see `historyShortcut` for what that changes. */
 const deckField = { [DECK_FIELD]: "" };
@@ -219,9 +240,33 @@ export function DeckEditor({
   const editors = useRef<Partial<Record<SlideField, Editor>>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const name = useRef<HTMLInputElement>(null);
+  const commentsButton = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const notesId = useId();
   const altId = useId();
+  const [consented, setConsented] = useState(0);
+  const comments = useSlideComments(store.resolveUrl(url), deck, store.isSaved(url), consented);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  /** The slide a comment is being written about. */
+  const [commenting, setCommenting] = useState<string>();
+  const [linkedComment, setLinkedComment] = useState<string>();
+  useEffect(() => {
+    // A link to a comment opens on it.
+    const read = () => {
+      const id = new URLSearchParams(location.hash.slice(1)).get("comment");
+      if (!id) return;
+      setLinkedComment(id);
+      setCommentsOpen(true);
+    };
+    read();
+    addEventListener("hashchange", read);
+    return () => removeEventListener("hashchange", read);
+  }, []);
+  const comment = () => {
+    if (!slide) return;
+    setCommenting(slide.id);
+    setCommentsOpen(true);
+  };
   // Undo, moving and deleting change the slides silently, so a polite live region says what
   // happened. Repeating a message toggles a trailing space so it is announced again.
   const [announcement, setAnnouncement] = useState("");
@@ -376,7 +421,7 @@ export function DeckEditor({
   };
   const print = () => setPrinting("ask");
   // The listeners are attached once; the ref lets them reach the latest deck and selection.
-  const shortcuts = useRef({ step, idle: true, newSlide: () => {}, print });
+  const shortcuts = useRef({ step, idle: true, newSlide: () => {}, print, comment });
   shortcuts.current = {
     step,
     idle: !presenting && !dialog,
@@ -385,14 +430,17 @@ export function DeckEditor({
       showSlide(true);
     },
     print,
+    comment,
   };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { idle, step, newSlide, print } = shortcuts.current;
+      const { idle, step, newSlide, print, comment } = shortcuts.current;
       if (!idle || event.defaultPrevented) return;
       const action = readOnly ? null : historyShortcut(event);
       const command = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
       if (action) step(action);
+      // The physical key: Option changes the letter on a Mac.
+      else if ((event.metaKey || event.ctrlKey) && event.altKey && event.code === "KeyM") comment();
       else if (command && event.key === "p") print();
       else if (event.ctrlKey && command && event.key === "m" && !readOnly) newSlide();
       else return;
@@ -567,6 +615,14 @@ export function DeckEditor({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={choose(comment)}>
+                Comment on this slide
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl Alt M")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setCommentsOpen(true)}>
+                Show comments{comments.open > 0 && ` (${comments.open})`}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
               {own && <DropdownMenuItem onSelect={choose(share)}>Share</DropdownMenuItem>}
               <DropdownMenuSub>
@@ -606,6 +662,19 @@ export function DeckEditor({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          <Button
+            ref={commentsButton}
+            variant="outline"
+            size="sm"
+            className="sld-wide"
+            aria-expanded={commentsOpen}
+            aria-label={`Comments, ${comments.open} open`}
+            title="Comments"
+            onClick={() => setCommentsOpen((now) => !now)}
+          >
+            <MessageSquareText aria-hidden="true" size={18} />
+            {comments.open > 0 && <span>{comments.open}</span>}
+          </Button>
           {own && (
             <Button variant="outline" size="sm" onClick={share}>
               <Share2 aria-hidden="true" size={16} />
@@ -628,7 +697,12 @@ export function DeckEditor({
         </div>
       }
     >
-      <div ref={root} className="sld-editor" data-read-only={readOnly || undefined}>
+      <div
+        ref={root}
+        className="sld-editor"
+        data-read-only={readOnly || undefined}
+        data-comments={commentsOpen || undefined}
+      >
         {notice}
         {!readOnly && (
           <EditorToolbar
@@ -653,7 +727,13 @@ export function DeckEditor({
             actions={actions}
           />
         )}
-        <Filmstrip deck={deck} selected={slide?.id} readOnly={readOnly} actions={actions} />
+        <Filmstrip
+          deck={deck}
+          selected={slide?.id}
+          readOnly={readOnly}
+          actions={actions}
+          comments={comments.counts}
+        />
         {slide ? (
           <section className="sld-work" aria-label={slideName(slide)} data-ratio={deck.aspectRatio}>
             <div className="sld-stage">
@@ -747,6 +827,32 @@ export function DeckEditor({
               }
             />
           </section>
+        )}
+        {commentsOpen && (
+          <Suspense
+            fallback={
+              <div className="sld-comments">
+                <p role="status">Opening comments…</p>
+              </div>
+            }
+          >
+            <CommentsPanel
+              url={store.resolveUrl(url)}
+              deck={deck}
+              slide={slide}
+              comments={comments}
+              linked={linkedComment}
+              writing={commenting}
+              setWriting={setCommenting}
+              onSelect={setSelected}
+              onConsent={() => setConsented((count) => count + 1)}
+              onClose={() => {
+                setCommentsOpen(false);
+                setCommenting(undefined);
+                commentsButton.current?.focus();
+              }}
+            />
+          </Suspense>
         )}
         <p className="sr-only" role="status" aria-live="polite">
           {announcement}
