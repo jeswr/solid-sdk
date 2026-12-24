@@ -140,7 +140,7 @@ function Section({
                   key={where}
                   variant="ghost"
                   label={`Move ${item.name} ${where}`}
-                  aria-disabled={off}
+                  disabled={off}
                   onClick={(event) => move(index, to, event.currentTarget)}
                 >
                   <Icon size={18} aria-hidden="true" />
