@@ -148,6 +148,16 @@ export function isShareNotification(
   );
 }
 
+/** An owner's answer to an access request the reader sent (pod-access `decide`). */
+export function isAccessAnswer(
+  notification: InboxNotification,
+): notification is InboxNotification & { type: "Accept" | "Reject"; object: string } {
+  return (
+    (notification.type === "Accept" || notification.type === "Reject") &&
+    notification.object !== undefined
+  );
+}
+
 /** Same bound as the Requests listing (`listRequests`' MAX_MEMBERS). */
 export const SHARED_INBOX_LIMIT = 100;
 
@@ -186,6 +196,8 @@ export interface ShareNotificationUrlsOptions extends InboxTransportOptions {
   signal?: AbortSignal;
   /** Direct inbox children considered, in listing order (default 100, `listRequests`' bound). */
   maxItems?: number;
+  /** Which notifications count (default {@link isShareNotification}). */
+  recognise?: (notification: InboxNotification) => boolean;
 }
 
 /**
@@ -227,9 +239,8 @@ export async function shareNotificationUrls(
   if (!discovered || !isOwnPodIri(discovered, options.storageUrl)) return new Set();
   inbox = new URL(discovered).href;
   const items = await reader.list(discovered, options.signal ? { signal: options.signal } : {});
-  return new Set(
-    items.filter((item) => wanted.has(item.url) && isShareNotification(item)).map((n) => n.url),
-  );
+  const recognise = options.recognise ?? isShareNotification;
+  return new Set(items.filter((item) => wanted.has(item.url) && recognise(item)).map((n) => n.url));
 }
 
 /** Why Shared with me could not read the inbox, as opposed to the inbox holding nothing. */

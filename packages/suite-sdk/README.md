@@ -501,8 +501,9 @@ grants or resource reads occur here.
 
 `isShareNotification(n)` is the share Announce test `sharedItemsFromInbox` applies (summary
 `Shared with you as …` and an http(s) object without credentials), regardless of storage.
-`shareNotificationUrls(candidates, { fetch, webId, storageUrl, publicFetch?, inbox?, pinningFetch?, signal?, maxItems? })`
-returns the candidate inbox members that are share Announces, read through the pod-access inbox
+`shareNotificationUrls(candidates, { fetch, webId, storageUrl, publicFetch?, inbox?, pinningFetch?, signal?, maxItems?, recognise? })`
+returns the candidate inbox members that are share Announces (or that `recognise` accepts, such as
+`isAccessAnswer`, an owner's Accept or Reject of a request this account sent), read through the pod-access inbox
 reader. It requests only the profile (skipped when `inbox` is given), the inbox container and
 the candidates; every other URL is answered locally with 404, which the reader skips. Home's
 Requests page uses it so share notifications, which `listRequests` reports as unreadable, are
