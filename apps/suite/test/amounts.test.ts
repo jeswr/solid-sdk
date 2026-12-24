@@ -18,6 +18,7 @@ it("reads a sign that is an abbreviation with its full stop", () => {
   expect(value("Rs.500", { currency: "PKR", digits: 2 })).toBe("500");
   // The point could be the code's or the number's.
   expect(value("EUR.500", { currency: "EUR", digits: 2 })).toBe("unreadable");
+  expect(value("CHF.50", { currency: "CHF", digits: 2 })).toBe("unreadable");
   expect(value("£.50")).toBe("0.50");
 });
 

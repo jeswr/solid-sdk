@@ -212,6 +212,28 @@ it("keeps what the person changed on the entry, and asks before taking such an e
   press(info);
   await vi.waitFor(async () => expect(await entries()).toEqual([]));
 });
+it("follows edits that come while an earlier one is still being saved", async () => {
+  const follow = ownCalendar(session);
+  const first = await controller.submit(data({ publication: "draft" }), nobody);
+  const live = { ...first, publication: "published" as const };
+  const renamed = { ...live, name: "Dinner" };
+  const later = { ...renamed, description: "At eight" };
+  await Promise.all([follow(live, first), follow(renamed, live), follow(later, renamed)]);
+  expect((await entry()).said).toMatchObject({ name: "Dinner", description: "At eight" });
+  // One more arrives in the middle of a write.
+  const fetch = session.fetch;
+  let during: Promise<void> | undefined;
+  (session as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "PUT") during ??= follow({ ...later, name: "Supper" }, moved);
+    return fetch(input, init);
+  };
+  const moved = { ...later, location: "The harbour" };
+  await follow(moved, later);
+  await during;
+  (session as { fetch: typeof fetch }).fetch = fetch;
+  expect((await entry()).said.name).toBe("Supper");
+  expect((await entry()).said.location).toBeUndefined();
+});
 it("updates the entry on a second try as if the first had worked", async () => {
   const live = await save(data(), nobody);
   refuse = (method, url) => (method === "PUT" && url.includes("/calendar") ? 503 : undefined);

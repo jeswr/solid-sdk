@@ -5,7 +5,7 @@ import { dateLocale } from "@/lib/dates";
 import { cleanName } from "../../../../lib/profile/display-name";
 import { decodeRef, encodeRef } from "../../../../lib/refs";
 import type { HomeCaps } from "./caps";
-import { splitGroupsFolder } from "./groups-folder";
+import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import type { AgentRow, PermissionLine } from "./types";
 
 export type PermissionsView = "overview" | "advanced";
@@ -293,6 +293,14 @@ export function dataTypeLabels(row: AgentRow, storage: string): string[] {
 export const GROUPS_STAY_PUBLIC =
   "Your groups folder stays public, because sharing with a group needs it: anyone can read your groups' names and members.";
 
+/** Said when public access to the groups folder has to go because it lets others change it. */
+export const GROUPS_STOP =
+  "Anyone can change your groups folder now, so its public access goes too. Sharing with your groups then stops until you repair it in Settings, under Groups.";
+
+/** Said once that has happened. */
+export const GROUPS_STOPPED =
+  "Anyone could change your groups folder, so its public access was removed too. To share with your groups again, repair it in Settings, under Groups.";
+
 export function revokeCopy(
   row: AgentRow,
   storage: string,
@@ -307,6 +315,7 @@ export function revokeCopy(
       description: [
         `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
         groups.length ? GROUPS_STAY_PUBLIC : "",
+        endsGroupSharing(row, storage) ? GROUPS_STOP : "",
         rest,
       ]
         .filter(Boolean)

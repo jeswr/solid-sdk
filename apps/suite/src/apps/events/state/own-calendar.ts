@@ -54,6 +54,7 @@ export function ownCalendar(session: PodSession) {
         },
       });
     if (!entries.length) complete(warnings);
+    return entries.length > 0;
   }
   async function takeOut(
     event: Invitation,
@@ -86,22 +87,27 @@ export function ownCalendar(session: PodSession) {
     if (!live(event)) await takeOut(event, sure ? undefined : was, found);
     else {
       let target: CalendarInfo | undefined;
+      let visible: CalendarInfo | undefined;
       if (adding) {
         target = usualCalendar(
           session.webId,
           found.calendars.filter(({ imported }) => !imported),
         );
         if (target && !sure && !(await isPrivateCalendar(session, target))) {
-          toast.info(
-            `'${event.name}' isn't in your calendar. Other people may be able to see your ${target.title} calendar.`,
-            { action: { label: "Add it anyway", onClick: () => void run(url, true, true) } },
-          );
+          visible = target;
           target = undefined;
         }
       }
-      await put(event, was, found, target);
+      const there = await put(event, was, found, target);
+      if (visible && !there)
+        toast.info(
+          `'${event.name}' isn't in your calendar. Other people may be able to see your ${visible.title} calendar.`,
+          { action: { label: "Add it anyway", onClick: () => void run(url, true, true) } },
+        );
     }
-    shown.delete(url);
+    // A newer version can have been saved meanwhile: its turn starts from what this one wrote.
+    if (latest.get(url) === event) shown.delete(url);
+    else shown.set(url, event);
   }
   function run(url: string, adding: boolean, sure = false): Promise<void> {
     queue = queue

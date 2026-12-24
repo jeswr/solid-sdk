@@ -137,12 +137,24 @@ it("Back closes the layer and leaves the page alone, and the next Back leaves th
 
 it("a page that loads on a layer's entry goes back to the page's own, so one Back leaves it", async () => {
   history.pushState({ suiteLayer: { depth: 1, path: "/drive" } }, "");
+  const loading = vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
   settleAfterLoad();
+  await later();
+  expect(history.state).toHaveProperty("suiteLayer");
+  window.dispatchEvent(new Event("load"));
+  loading.mockRestore();
   await later();
   expect(history.state).toEqual({ page: "drive" });
   expect(router).not.toHaveBeenCalled();
   await move(-1);
   expect(place()).toBe("/home");
+});
+
+it("a page that has loaded already is put right at once", async () => {
+  history.pushState({ suiteLayer: { depth: 1, path: "/drive" } }, "");
+  settleAfterLoad();
+  await later();
+  expect(history.state).toEqual({ page: "drive" });
 });
 
 it("closing by its button takes the history entry away, unseen by the router", async () => {

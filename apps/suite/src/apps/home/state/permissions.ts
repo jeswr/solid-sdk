@@ -17,6 +17,7 @@ import {
   type AgentRow,
   applyRevoke,
   type ClientMetadata,
+  endsGroupSharing,
   isClientIdDocument,
   LockoutError,
   loadPermissions,
@@ -36,6 +37,7 @@ import {
   agentName,
   consequenceText,
   GROUPS_STAY_PUBLIC,
+  GROUPS_STOPPED,
   type LabelCaps,
   leftText,
   type PermissionsView,
@@ -656,7 +658,8 @@ export function usePermissions() {
       if (line && current.removed[line.key]) return;
       // Group sharing needs these, so no single switch or "Make private" takes them away.
       const splits = rows.map((r) => splitGroupsFolder(r, session.storageUrl));
-      if (line && splits.some(({ groups }) => groups.some((held) => held.key === line.key))) return;
+      const own = line && splits.flatMap(({ row }) => row.lines).find((l) => l.key === line.key);
+      if (line && !own) return;
       const kept =
         target === "makePrivate"
           ? splits.flatMap(({ row, groups }) => (groups.length ? [{ ...row, lines: groups }] : []))
@@ -668,8 +671,8 @@ export function usePermissions() {
       dispatch({ type: "start", row, ...(line ? { line } : {}) });
       let plan: RevokePlan = { changes: [] };
       try {
-        plan = line
-          ? planRevoke(line, "line")
+        plan = own
+          ? planRevoke(own, "line")
           : target === "makePrivate"
             ? planRevoke(
                 {
@@ -695,7 +698,14 @@ export function usePermissions() {
         }
         // What this did not cover: a toast must not say access ended when it has not.
         const left = accessLeft(row, current, line);
-        const rest = [kept.length ? GROUPS_STAY_PUBLIC : "", leftText(name, left)]
+        const stops =
+          target === "makePrivate" &&
+          activeRows.some((active) => endsGroupSharing(active, session.storageUrl));
+        const rest = [
+          kept.length ? GROUPS_STAY_PUBLIC : "",
+          stops ? GROUPS_STOPPED : "",
+          leftText(name, left),
+        ]
           .filter(Boolean)
           .join(" ");
         toast.success(

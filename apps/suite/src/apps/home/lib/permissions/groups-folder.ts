@@ -22,18 +22,42 @@ export function isGroupsFolderGrant(
 }
 
 /**
- * The public row without its access to the groups folder, which group sharing needs,
- * and that access. Any other row is returned whole: its access there can be removed.
+ * The public row without its access to the groups folder, which group sharing needs, and that
+ * access. One line can hold both, and is then in both answers under the same key. Any other row is
+ * returned whole: its access there can be removed.
  */
 export function splitGroupsFolder(
   row: AgentRow,
   storage: string,
 ): { row: AgentRow; groups: PermissionLine[] } {
   if (row.kind !== "public") return { row, groups: [] };
-  const groups = row.lines.filter((line) =>
-    line.resources.every((resource) => isGroupsFolderGrant(resource, storage)),
+  const part = (held: boolean) =>
+    row.lines.flatMap((line) => {
+      const resources = line.resources.filter(
+        (resource) => isGroupsFolderGrant(resource, storage) === held,
+      );
+      if (!resources.length) return [];
+      return [resources.length === line.resources.length ? line : { ...line, resources }];
+    });
+  const groups = part(true);
+  return groups.length ? { row: { ...row, lines: part(false) }, groups } : { row, groups };
+}
+
+/**
+ * Whether taking away all of a public row but what `splitGroupsFolder` keeps ends group sharing:
+ * one rule there gives more than Read, so Read goes with it. Settings > Groups can put it back.
+ */
+export function endsGroupSharing(row: AgentRow, storage: string): boolean {
+  if (row.kind !== "public") return false;
+  const { groups } = splitGroupsFolder(row, storage);
+  const folder = new URL("groups/", storage).href;
+  return (
+    !groups.length &&
+    row.lines.some((line) =>
+      line.resources.some(
+        ({ url, inheritedFrom, modes }) =>
+          (inheritedFrom ?? url) === folder && modes.includes("read"),
+      ),
+    )
   );
-  return groups.length
-    ? { row: { ...row, lines: row.lines.filter((line) => !groups.includes(line)) }, groups }
-    : { row, groups };
 }

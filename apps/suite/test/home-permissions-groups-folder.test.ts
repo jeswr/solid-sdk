@@ -7,13 +7,14 @@ import { describe, expect, it } from "vitest";
 import {
   type AgentRow,
   applyRevoke,
+  endsGroupSharing,
   isGroupsFolderGrant,
   loadPermissions,
   type PermissionLine,
   planRevoke,
   splitGroupsFolder,
 } from "../src/apps/home/lib/permissions";
-import { GROUPS_STAY_PUBLIC, revokeCopy } from "../src/apps/home/lib/permissions/view";
+import { GROUPS_STAY_PUBLIC, GROUPS_STOP, revokeCopy } from "../src/apps/home/lib/permissions/view";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 
@@ -137,15 +138,32 @@ describe("which grants are the groups folder's own", () => {
   it("splits a public row, but never a person's", () => {
     const own = line(`${root}groups/`);
     const mixed = line(`${root}groups/`, `${root}docs/a.ttl`);
+    // One line can hold both, and is then in both parts.
+    const [folder, file] = mixed.resources.map((resource) => [resource]) as [
+      typeof mixed.resources,
+      typeof mixed.resources,
+    ];
     expect(splitGroupsFolder(row("public", own, mixed), root)).toEqual({
-      row: row("public", mixed),
-      groups: [own],
+      row: row("public", { ...mixed, resources: file }),
+      groups: [own, { ...mixed, resources: folder }],
     });
     expect(splitGroupsFolder(row("authenticated", own), root).groups).toEqual([]);
     expect(splitGroupsFolder(row("person", own), root).groups).toEqual([]);
     // One line can cover both: only the part outside the groups folder is taken.
     const plan = planRevoke(row("public", own, mixed), "make-private", root);
     expect(plan.changes.map((change) => change.resource)).toEqual([`${root}docs/a.ttl`]);
+  });
+  it("says when group sharing ends, because one rule lets everybody change the folder", () => {
+    const own = line(`${root}groups/`);
+    const wider = own.resources.map((r) => ({ ...r, modes: ["read" as const, "write" as const] }));
+    const open = row("public", { ...own, resources: wider });
+    expect(endsGroupSharing(open, root)).toBe(true);
+    expect(revokeCopy(open, root).description).toContain(GROUPS_STOP);
+    expect(endsGroupSharing({ ...open, kind: "person" }, root)).toBe(false);
+    // Read in a rule of its own stays when the other rule goes.
+    const both = row("public", { ...own, resources: [...own.resources, ...wider] });
+    expect(endsGroupSharing(both, root)).toBe(false);
+    expect(splitGroupsFolder(both, root).row.lines[0]?.resources).toEqual(wider);
   });
   it("says in the question that the groups folder stays public", () => {
     const copy = revokeCopy(row("public", line(`${root}groups/`), line(`${root}a/`)), root);

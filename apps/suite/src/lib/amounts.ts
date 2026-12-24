@@ -35,8 +35,11 @@ function signsOf(currency: string): string[] {
       .map(({ value }) => value.toLowerCase()),
   );
   // An abbreviation can end in a full stop: "kr.500" is five hundred, not a half.
-  const dotted = signs.filter((sign) => /\p{L}$/u.test(sign)).map((sign) => `${sign}.`);
-  return [currency.toLowerCase(), ...signs, ...dotted].sort((a, b) => b.length - a.length);
+  const code = currency.toLowerCase();
+  const dotted = signs
+    .filter((sign) => sign !== code && /\p{L}$/u.test(sign))
+    .map((sign) => `${sign}.`);
+  return [code, ...signs, ...dotted].sort((a, b) => b.length - a.length);
 }
 /** Takes off the currency's own sign. "5k" and "$5" in pounds keep theirs, and so are refused. */
 function withoutSign(text: string, currency: string): string {
