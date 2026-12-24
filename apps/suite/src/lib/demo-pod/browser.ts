@@ -304,8 +304,6 @@ async function connect(db: IDBDatabase | undefined): Promise<DemoPod> {
 
 /** Throw away the saved demo pod; other tabs reload through the same channel. */
 export async function resetDemoPod(): Promise<void> {
-  // Queued Chat messages would replay into the fresh pod, or fail there (#601 F14).
-  await discardUnsentChat({ webId: DEMO_WEBID, storageUrl: DEMO_ROOT });
   const db = await openDb();
   if (db) {
     try {
@@ -314,6 +312,8 @@ export async function resetDemoPod(): Promise<void> {
       db.close();
     }
   }
+  // Queued Chat messages would replay into the fresh pod, or fail there (#601 F14).
+  await discardUnsentChat({ webId: DEMO_WEBID, storageUrl: DEMO_ROOT });
   // Only now: when the saved pod can't be cleared, the open one has to keep working.
   dispose?.();
   dispose = undefined;

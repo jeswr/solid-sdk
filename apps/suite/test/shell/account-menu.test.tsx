@@ -112,15 +112,25 @@ it("asks before a sign-out that would delete work only this device has", async (
     signOut,
   };
   localStorage.setItem(
-    `journal:draft:1:${JSON.stringify([webId, "https://pod.example/", "1"])}`,
+    `journal:draft:1:${JSON.stringify([webId, demoAccount.storageUrl, "1"])}`,
     "{}",
   );
   localStorage.setItem(
     `journal:draft:1:${JSON.stringify(["https://bob.example/#me", "/", "2"])}`,
     "{}",
   );
-  for (const board of ["a", "b"])
-    localStorage.setItem(`whiteboard.drafts.v1:${encodeURIComponent(webId)}:root:${board}`, "{}");
+  localStorage.setItem(
+    `whiteboard.drafts.v1:${encodeURIComponent(webId)}:${encodeURIComponent(demoAccount.storageUrl)}:a`,
+    "{}",
+  );
+  localStorage.setItem(`solid-slides:drafts:demo:${webId}:${demoAccount.storageUrl}`, "{}");
+  // Not work: a reply that was sent, and a note about a public site.
+  localStorage.setItem(`events:reply:${webId}:party`, "{}");
+  localStorage.setItem(
+    `publish:outdated:1:${JSON.stringify([webId, `demo:${demoAccount.storageUrl}`])}`,
+    "[]",
+  );
+  sessionStorage.setItem(`suite.tasks.draft.v1:${webId}:inbox`, "{}");
   render(
     <AccountsContext.Provider value={value}>
       <AccountMenu />
@@ -131,9 +141,12 @@ it("asks before a sign-out that would delete work only this device has", async (
   menu();
   leave();
   const question = await screen.findByRole("alertdialog");
-  expect(question.textContent).toContain("1 journal entry and 2 whiteboards");
+  expect(question.textContent).toContain(
+    "Work in Journal, Slides, Tasks and Whiteboard hasn't been saved",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Account: / }));
   expect(signOut).not.toHaveBeenCalled();
   menu();
   leave();
@@ -141,4 +154,5 @@ it("asks before a sign-out that would delete work only this device has", async (
   leave();
   await waitFor(() => expect(signOut).toHaveBeenCalledExactlyOnceWith(demoAccount.id));
   localStorage.clear();
+  sessionStorage.clear();
 });

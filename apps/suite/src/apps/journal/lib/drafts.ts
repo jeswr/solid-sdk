@@ -49,9 +49,6 @@ function draftKeys(storage: DraftStorage, wanted: (webId: unknown, root: unknown
   }
   return keys;
 }
-/** How many unsaved entries this browser holds for an account, in any of its pods. */
-export const countDrafts = (storage: DraftStorage, webId: string): number =>
-  draftKeys(storage, (owner) => owner === webId).length;
 /** Remove the drafts of every account that `keep` does not list, such as one that signed out. */
 export function purgeDrafts(
   storage: () => DraftStorage,

@@ -83,7 +83,9 @@ export async function resetDemo(
   ]);
   clearKeys();
   // Apps save open drafts as the page goes.
-  window.addEventListener("pagehide", clearKeys, { once: true });
+  window.addEventListener("pagehide", clearKeys);
+  // Chrome fires this one after it, and some save then too.
+  window.addEventListener("visibilitychange", clearKeys);
   leaveWithoutAsking();
   load(href);
 }

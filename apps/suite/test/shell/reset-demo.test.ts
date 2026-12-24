@@ -87,6 +87,9 @@ it("clears the demo pod and what the browser kept for it, and nothing of anyone 
   localStorage.setItem(demoKeys[0] as string, "{}");
   window.dispatchEvent(new Event("pagehide"));
   expect(keys(localStorage)).toEqual([...kept].sort());
+  localStorage.setItem(demoKeys[0] as string, "{}");
+  document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  expect(keys(localStorage)).toEqual([...kept].sort());
 });
 
 it("doesn't ask about unsaved work that the reset has deleted", async () => {

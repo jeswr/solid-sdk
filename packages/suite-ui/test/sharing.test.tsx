@@ -252,7 +252,7 @@ describe("people validation", () => {
       "Bram from profile",
     );
   });
-  it("matches addresses only as someone would type them, not by a part that isn't shown", () => {
+  it("matches the account ID, which is shown, and an email only from its start", () => {
     render(<Picker />);
     const input = screen.getByRole("combobox");
     fireEvent.focus(input);
@@ -263,8 +263,7 @@ describe("people validation", () => {
     expect(found("bram")).toBe(1);
     expect(found("bram@ex")).toBe(1);
     expect(found("bram.example/")).toBe(1);
-    expect(found("https")).toBe(0);
-    expect(found("example")).toBe(0);
+    expect(found("example.com")).toBe(0);
   });
   it("updates search results when a filtered contact's profile resolves or changes", () => {
     const updates = new Map<string, (profile: SharingProfile) => void>();

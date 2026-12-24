@@ -14,22 +14,15 @@ export interface DraftStorage {
 }
 const PREFIX = "whiteboard.drafts.v1:";
 const OWNER_KEY = "whiteboard.drafts.owner";
-/** The keys of an account's unsaved boards, in any of its pods. */
-function draftKeys(storage: DraftStorage, owner: string): string[] {
+/** Purge only an account that has signed out, even when another account is active. */
+export function purgeDraftOwner(storage: DraftStorage, owner: string): void {
   const prefix = `${PREFIX}${encodeURIComponent(owner)}:`;
   const keys: string[] = [];
   for (let i = 0; i < (storage.length ?? 0); i++) {
     const name = storage.key?.(i);
     if (name?.startsWith(prefix)) keys.push(name);
   }
-  return keys;
-}
-/** How many unsaved boards this browser holds for an account. */
-export const countDrafts = (storage: DraftStorage, owner: string): number =>
-  draftKeys(storage, owner).length;
-/** Purge only an account that has signed out, even when another account is active. */
-export function purgeDraftOwner(storage: DraftStorage, owner: string): void {
-  for (const name of draftKeys(storage, owner)) storage.removeItem(name);
+  for (const name of keys) storage.removeItem(name);
   if (storage.getItem(OWNER_KEY) === owner) storage.setItem(OWNER_KEY, "");
 }
 /** Every account with stored drafts, including accounts that signed out while the app was closed. */

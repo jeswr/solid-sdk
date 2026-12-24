@@ -1,31 +1,35 @@
 // AUTHORED-BY Claude Opus 5.6
-import { countDrafts as countEntries } from "@/apps/journal/lib/drafts";
-import { countDrafts as countBoards } from "@/apps/whiteboard/lib/drafts";
+import { isAccountDraftKey } from "@/lib/session/app-draft-cleanup";
+import type { SuiteAccount } from "./types";
 
-const counted = (count: number, one: string, many: string) =>
-  count ? [`${count} ${count === 1 ? one : many}`] : [];
+/** Unsaved work by the start of its key. Reply receipts and notes about sites are not work. */
+const WORK = [
+  ["journal:draft:", "Journal"],
+  ["publish:editor:", "Publish"],
+  ["solid-slides:drafts:", "Slides"],
+  ["suite.tasks.draft.", "Tasks"],
+  ["whiteboard.drafts.", "Whiteboard"],
+] as const;
 
 /**
- * What signing out of these accounts deletes for good: work that only this browser has, because
- * saving it to the pod failed or was never finished. Undefined when there is none. Changes that
- * wait in the shell's own queue are not listed: signing out keeps those.
+ * The apps holding work that only this device has and that signing out of these accounts deletes
+ * (`purgeAccountDrafts`), because saving it to the pod failed or was never finished: "Journal and
+ * Slides". Undefined when there is none. Changes that wait in the shell's own queue are not
+ * counted: signing out keeps those.
  */
-export function unsavedDrafts(webIds: Iterable<string>): string | undefined {
-  try {
-    let entries = 0;
-    let boards = 0;
-    for (const webId of new Set(webIds)) {
-      entries += countEntries(localStorage, webId);
-      boards += countBoards(localStorage, webId);
+export function unsavedDrafts(
+  accounts: readonly Pick<SuiteAccount, "webId" | "storageUrl" | "kind">[],
+): string | undefined {
+  const found = new Set<string>();
+  for (const area of ["localStorage", "sessionStorage"] as const)
+    try {
+      for (const key of Object.keys(window[area])) {
+        const work = WORK.find(([start]) => key.startsWith(start));
+        if (work && accounts.some((account) => isAccountDraftKey(key, account))) found.add(work[1]);
+      }
+    } catch {
+      // Blocked storage holds no drafts.
     }
-    return (
-      [
-        ...counted(entries, "journal entry", "journal entries"),
-        ...counted(boards, "whiteboard", "whiteboards"),
-      ].join(" and ") || undefined
-    );
-  } catch {
-    // Blocked storage holds no drafts.
-    return undefined;
-  }
+  if (!found.size) return undefined;
+  return new Intl.ListFormat("en-GB").format([...found].sort());
 }

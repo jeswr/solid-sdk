@@ -61,10 +61,7 @@ export function AccountMenu() {
     }
   };
   const askToSignOut = (all: boolean) => {
-    // Drafts belong to the person, so another listed account of theirs keeps them.
-    const kept = accounts.some(({ id, webId }) => id !== active.id && webId === active.webId);
-    const leaving = all ? accounts : kept ? [] : [active];
-    const what = unsavedDrafts(leaving.map(({ webId }) => webId));
+    const what = unsavedDrafts(all ? accounts : [active]);
     if (!what) return void signout(all);
     nextDialog.current = () => setLosing({ all, what });
     setOpen(false);
@@ -290,12 +287,17 @@ export function AccountMenu() {
         </AlertDialogContent>
       </AlertDialog>
       <AlertDialog open={!!losing} onOpenChange={(value) => !value && setLosing(undefined)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out and lose unsaved work?</AlertDialogTitle>
             <AlertDialogDescription>
-              Only this device has {losing?.what} that you haven't saved to your pod. Signing out
-              deletes that work. To keep it, cancel and save it first.
+              Work in {losing?.what} hasn't been saved to your pod, and signing out deletes it from
+              this device. To keep it, cancel and save it there first.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
