@@ -59,6 +59,25 @@ async function picture(page: Page) {
 const addPicture = async (page: Page) =>
   page.getByLabel("Choose pictures", { exact: true }).setInputFiles(await picture(page));
 
+// The picture stays selected so that it can be described, and the next letter took its place.
+test("words typed after adding a picture go under it", async ({ page }) => {
+  await createSite(page, "Pictures and words");
+  await button(page, "Start writing").click();
+  await title(page).fill("A hill");
+  await title(page).press("Enter");
+  await page.keyboard.type("Above");
+  await addPicture(page);
+  await expect(text(page).locator("img")).toBeVisible();
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.type("Below");
+  await expect(text(page).locator("img")).toBeVisible();
+  await expect(
+    text(page)
+      .locator("p")
+      .filter({ hasText: /^(Above|Below)$/ }),
+  ).toHaveText(["Above", "Below"]);
+});
+
 test("goes from nothing to a published post with a picture, then updates and unpublishes it", async ({
   page,
 }) => {
