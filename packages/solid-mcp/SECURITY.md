@@ -24,7 +24,7 @@ text in the pod, which other people may have written.
   or copied.
 - **New items stay private.** The everyday tools prove that a place is readable only by the owner
   before saving and again afterwards. They refuse a shared place unless the call says
-  `allowShared`, and always refuse one whose rules cannot be read (including ACP pods). New words
+  `allowShared`, and always refuse one whose rules, WAC or ACP, cannot be read. New words
   in an existing event, task, note, contact or link get the same check from every update tool. A
   change of date, time, length, repeat, priority or archive state, and ticking a task or list item,
   do not: whoever can read the item already sees the change, without being asked about.

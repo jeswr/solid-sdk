@@ -291,6 +291,8 @@ export async function requireNoOwnAccess(pod: PodPort, url: string, app: string)
   } catch {
     // Unknown, as below.
   }
+  // Under ACP every item may have rules of its own. Nothing is lost while they name only the owner.
+  if (own === undefined && (await audience(pod, url)) === "private") return;
   if (own !== false)
     throw new EverydayToolError(
       own

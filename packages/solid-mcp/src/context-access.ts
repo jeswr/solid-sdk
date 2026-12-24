@@ -126,13 +126,31 @@ export async function verifyContextAcl(
 async function effectiveAcl(
   pod: PodPort,
   url: string,
-): Promise<{ dataset: Store; target: string } | "public" | "unverifiable"> {
+): Promise<{ dataset: Store; target: string } | "public" | "acp" | "unverifiable"> {
   if (!pod.head) return "unverifiable";
   const near = lookAhead(pod, url);
   let target = url;
+  const above = () =>
+    requirePodScopedUrl(
+      { podRoot: pod.root },
+      new URL(target.endsWith("/") ? "../" : ".", target).href,
+    );
+  let silent = false;
   for (;;) {
     const metadata = (await near.head?.(target)) as PodHeadResult;
-    if (metadata.aclError || metadata.acr?.length || !metadata.acl) return "unverifiable";
+    if (metadata.aclError) return "unverifiable";
+    // Community Solid Server advertises ACP rules by the same link as WAC's, under another name.
+    // Its document says which they are; the check for ACP reads that for itself.
+    if (metadata.acr?.length || (metadata.acl && /\.acr$/.test(new URL(metadata.acl).pathname)))
+      return "acp";
+    if (!metadata.acl && metadata.exists === false && target !== pod.root) {
+      // Some servers say nothing about access to what isn't there. That may still turn out to be
+      // ACP, which has a check for it; for WAC it stays unknown.
+      silent = true;
+      target = above();
+      continue;
+    }
+    if (silent || !metadata.acl) return "unverifiable";
     // WAC-Allow describes the resource itself. On an ancestor it reports that folder's own
     // access, not what `url` inherits from its default rules, so only `url`'s counts (r4 L7).
     if (target === url && metadata.wacAllow !== undefined) {
@@ -150,10 +168,7 @@ async function effectiveAcl(
       return { dataset: (await aclDataset(near, acl)).dataset, target };
     } catch (error) {
       if (status(error) !== 404 || target === pod.root) return "unverifiable";
-      target = requirePodScopedUrl(
-        { podRoot: pod.root },
-        new URL(target.endsWith("/") ? "../" : ".", target).href,
-      );
+      target = above();
     }
   }
 }
@@ -181,7 +196,8 @@ export async function verifyPrivateAcl(pod: PodPort, url: string, owner: string)
  * alone does not make everything below it shared.
  * - `private`: every rule that applies names the owner alone.
  * - `shared`: a rule that applies names someone else, a group, an origin or the public.
- * - `unverifiable`: ACP, a missing, unreadable or malformed ACL, or no owner or HEAD support.
+ * - `unverifiable`: a missing, unreadable or malformed ACL, or no owner or HEAD support.
+ * ACP is judged by the port's own `audience`, and is `unverifiable` when it has none.
  */
 export async function ownerAudience(
   pod: PodPort,
@@ -191,6 +207,7 @@ export async function ownerAudience(
   if (!owner) return "unverifiable";
   const found = await effectiveAcl(pod, url);
   if (found === "public") return "shared";
+  if (found === "acp") return (await pod.audience?.(url, owner)) ?? "unverifiable";
   if (found === "unverifiable") return found;
   const inherited = found.target !== url;
   const applies = inherited ? ["default", "defaultForNew"] : ["accessTo"];

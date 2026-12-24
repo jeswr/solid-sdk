@@ -63,5 +63,5 @@ export function useContents(file: File, match: ExportMatch | undefined): FileCon
   }, [file, match, adapter]);
   if (!adapter) return UNKNOWN;
   // What was found out about another choice says nothing about this one.
-  return found?.match === match ? found.contents : { state: "looking" };
+  return found && found.match === match ? found.contents : { state: "looking" };
 }

@@ -241,10 +241,13 @@ assistant adds appears in the Tasks app.
   sentence such as `Thu 24 Dec 2026, 15:30`. A tool uses the call's IANA `timeZone`, else the
   server's `timeZone` option (the CLI passes its computer's own; set `TZ` to change it), else UTC,
   and then says so. Saving a time or a relative day needs a known zone.
-- **Adding** always creates (`If-None-Match: *`). The server first proves from the WAC rules that
-  the place is readable only by the owner, checks again afterwards, and takes the item back if that
-  changed. A shared place is refused unless the call passes `allowShared: true`; a place whose rules
-  cannot be read, including any ACP pod, is always refused. An existing Inbox or calendar that can't
+- **Adding** always creates (`If-None-Match: *`). The server first proves from the WAC or ACP rules
+  that the place is readable only by the owner, checks again afterwards, and takes the item back if
+  that changed. A shared place is refused unless the call passes `allowShared: true`; a place whose
+  rules cannot be read is always refused. ACP is judged by `PodPort.audience`, which both built-in
+  ports have (the check is `@jeswr/pod-access`'s, the one the Suite's apps use). On a Community Solid
+  Server it also needs `SolidMcpConfig.publicFetch`, or the storage port's discovery fetch, to ask
+  whether the folders above the pod are open to everybody. An existing Inbox or calendar that can't
   be read is reported as such, never as a reason to write over it.
 - **Changing** uses `If-Match`, and rewrites only the statements that differ, so data an app or
   another program added stays. New words in an item that others can read need `allowShared: true`, as
