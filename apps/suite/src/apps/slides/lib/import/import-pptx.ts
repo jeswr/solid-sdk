@@ -58,11 +58,16 @@ export async function importPptx(
       "The presentation couldn't be saved to your pod. Check your connection and try again.",
     );
   }
-  for (const { id, position } of deck.slides) {
-    const picture = pictures.get(id);
-    if (!picture) continue;
-    if (!saved.has(picture)) skip(skipped, "unsavedPicture", position + 1);
-    else if (uncut.has(picture)) skip(skipped, "crop", position + 1);
+  for (const { id, position, objects = [] } of deck.slides) {
+    // The slide's own picture may also be one of its objects.
+    const shown = new Set(
+      [id, ...objects.map((object) => object.id)].map((id) => pictures.get(id)),
+    );
+    for (const picture of shown) {
+      if (!picture) continue;
+      if (!saved.has(picture)) skip(skipped, "unsavedPicture", position + 1);
+      else if (uncut.has(picture)) skip(skipped, "crop", position + 1);
+    }
   }
   return { item, skipped };
 }
@@ -89,8 +94,14 @@ const withPictures = (
 ): Deck => ({
   ...deck,
   slides: deck.slides.map((slide) => {
-    const image = saved.get(pictures.get(slide.id) as ImportedPicture);
-    return image ? { ...slide, image } : slide;
+    const shown = <T extends { id: string }>(holder: T): T => {
+      const image = saved.get(pictures.get(holder.id) as ImportedPicture);
+      return image ? { ...holder, image } : holder;
+    };
+    const { objects, ...rest } = shown(slide);
+    // One whose picture couldn't be saved would be an empty box.
+    const kept = objects?.map(shown).filter(({ id, image }) => image || !pictures.has(id));
+    return kept?.length ? { ...rest, objects: kept } : rest;
   }),
 });
 

@@ -5,14 +5,28 @@
  *
  * What comes in: slide order, titles, text with its lists, bold, italic, strikethrough, code and
  * links, tables, the words of diagrams, two columns, speaker notes, hidden slides, the shape of the
- * slides, and one picture for each slide with its crop and description. Everything else is counted in `skipped`, to be told to the
- * person. Reading happens in memory: nothing is requested from the network, whatever the file
+ * slides, and pictures with their crop and description. Everything else is counted in `skipped`, to
+ * be told to the person.
+ *
+ * A slide's words and its one picture are laid out as Slides does it. With several pictures, where
+ * each thing is belongs to what the slide says: its pictures, words, shapes and lines then stay
+ * where they were, as objects placed freely. What Slides itself placed freely always does. Reading happens in memory: nothing is requested from the network, whatever the file
  * points at, and nothing is written.
  */
-import { type Deck, decodeDeck, newDeck, newSlide, type Slide, THEMES } from "@jeswr/solid-slides";
-import type { Box } from "../design";
+import {
+  type Deck,
+  decodeDeck,
+  newDeck,
+  newSlide,
+  type Slide,
+  type SlideObject,
+  THEMES,
+} from "@jeswr/solid-slides";
+import { type Box, SLIDE_WIDTH, slideHeight } from "../design";
+import { lineBetween, type Point, SHAPES, type Shape, type ThemeColour, whole } from "../objects";
 import { PICTURE_LIMIT } from "../picture-files";
-import { type BlockNote, blockNote } from "../pptx-text";
+import { THEME_SLOTS } from "../pptx";
+import { type BlockNote, blockNote, OWN_PICTURE_NOTE, readPlacedNote } from "../pptx-text";
 import { UNTITLED } from "../templates";
 import { isSlideLink, type TextMark, type TextNode } from "../text/markdown";
 import type { Crop } from "./crop";
@@ -40,7 +54,7 @@ export interface ImportedPicture {
 }
 export interface ImportedDeck {
   deck: Deck;
-  /** The picture for a slide, by the slide's identifier. Slides may share one. */
+  /** The picture for a slide, or for an object on one, by its identifier. They may share one. */
   pictures: Map<string, ImportedPicture>;
   skipped: Skipped;
 }
@@ -172,17 +186,53 @@ function cropOf(edges: Element | undefined): Crop | undefined {
   return left || top || right || bottom ? crop : undefined;
 }
 
-interface TextShape {
+/** Where something is and what it looks like, for when it stays there. */
+interface Placed {
+  /** Its turn in the pile, the lowest first. */
+  order: number;
+  /** Missing for what the file gives no place. */
+  object?: SlideObject | undefined;
+  /** Slides placed it there itself. */
+  noted?: boolean;
+}
+interface TextShape extends Placed {
   mark: Element | undefined;
   box: Box | undefined;
   paragraphs: ImportedParagraph[];
 }
-interface PictureShape {
+interface PictureShape extends Placed {
   path: string;
   alt: string;
   area: number;
   crop: Crop | undefined;
+  /** The slide's own picture, moved from where its layout puts it. */
+  own?: boolean;
 }
+/** More than this many things on one slide are arranged as text instead. */
+export const MAX_PLACED = 200;
+const PRESETS = new Map<string, Shape>([
+  ...(Object.entries(SHAPES) as [Shape, { preset: string }][])
+    .filter(([shape]) => shape !== "arrow")
+    .map(([shape, { preset }]): [string, Shape] => [preset, shape]),
+  ["straightConnector1", "line"],
+]);
+const SLOTS = new Map(
+  Object.entries(THEME_SLOTS).map(([name, slot]) => [slot, name as ThemeColour]),
+);
+/** What a master's colour map says where it says nothing unusual. */
+const THEME_NAMES: Record<string, string> = { bg1: "lt1", tx1: "dk1", bg2: "lt2", tx2: "dk2" };
+const EMU_PER_POINT = 12700;
+const isDark = (colour: string) =>
+  [1, 3, 5].reduce(
+    (sum, at, index) =>
+      sum + Number.parseInt(colour.slice(at, at + 2), 16) * ([0.3, 0.59, 0.11][index] as number),
+    0,
+  ) < 140;
+const notesOf = (shape: Element) =>
+  [...shape.children]
+    .filter((child) => /^nv/.test(child.localName))
+    .flatMap((child) => kids(kid(child, "cNvPr", "extLst"), "ext"))
+    .map((note) => note.getAttribute("uri") ?? "");
 const hasText = ({ paragraphs }: TextShape) =>
   paragraphs.some(({ nodes, table }) => table || plainText(nodes).trim());
 const plainShape = ({ paragraphs }: TextShape) =>
@@ -192,6 +242,8 @@ const plainShape = ({ paragraphs }: TextShape) =>
 const LOGO = 0.08;
 /** More cells than this can't be read on a slide, and a file could claim millions. */
 export const MAX_CELLS = 2_000;
+/** The most points, or lines between them, that a diagram is read with. */
+export const MAX_POINTS = 2_000;
 interface ReadCell {
   paragraphs: ImportedParagraph[];
   align: "center" | "right" | undefined;
@@ -236,17 +288,33 @@ function tableOf(read: readonly ReadCell[][], width: number): ImportedParagraph[
       content: columns.map((x, column) => {
         const lines = (cells[x]?.paragraphs ?? []).filter(({ nodes }) => plainText(nodes).trim());
         const align = aligned[column];
+        /** The last number given at each level of the cell's lists. */
+        const numbers: (number | undefined)[] = [];
+        // A cell can't hold a list, so a bullet or number becomes part of its line.
+        const sign = ({ marker, level }: ImportedParagraph) => {
+          numbers.length = level + 1;
+          const last = numbers[level];
+          numbers[level] =
+            typeof marker === "object" ? (last === undefined ? marker.start : last + 1) : undefined;
+          return typeof marker === "object"
+            ? `${numbers[level]}. `
+            : marker && lines.length > 1
+              ? "• "
+              : "";
+        };
         return {
           type: y ? "tableCell" : "tableHeader",
           ...(align ? { attrs: { align } } : {}),
-          content: lines.map(({ nodes, marker }) => ({
-            type: "paragraph",
-            content: [
-              // A cell can't hold a list, so a bullet becomes part of its line.
-              ...(marker === "bullet" && lines.length > 1 ? [{ type: "text", text: "• " }] : []),
-              ...(y ? nodes : nodes.map(withoutBold)),
-            ],
-          })),
+          content: lines.map((line) => {
+            const text = sign(line);
+            return {
+              type: "paragraph",
+              content: [
+                ...(text ? [{ type: "text", text }] : []),
+                ...(y ? line.nodes : line.nodes.map(withoutBold)),
+              ],
+            };
+          }),
         };
       }),
     })),
@@ -272,6 +340,28 @@ class PresentationReader {
     /** Whether Slides made the file, whose layouts are then taken at their word. */
     private own: boolean,
   ) {}
+
+  /** A theme's colours by their names, such as `accent1`. */
+  private palette = new Map<string, Map<string, string>>();
+  private themeColour(master: string | undefined, name: string): string | undefined {
+    const path = master && this.related(master, "theme");
+    if (!path || this.file.size(path) === undefined) return undefined;
+    let colours = this.palette.get(path);
+    if (!colours) {
+      const scheme = all(this.file.xml(path), "clrScheme")[0];
+      colours = new Map(
+        [...(scheme?.children ?? [])].map((entry) => {
+          const [colour] = entry.children;
+          return [
+            entry.localName,
+            colour?.getAttribute("lastClr") ?? colour?.getAttribute("val") ?? "",
+          ];
+        }),
+      );
+      this.palette.set(path, colours);
+    }
+    return colours.get(THEME_NAMES[name] ?? name);
+  }
 
   private sheet(path: string): Sheet {
     const known = this.sheets.get(path);
@@ -334,14 +424,17 @@ class PresentationReader {
   /** The points of a diagram, each one level below the point it belongs to. */
   private diagram(path: string, note: (kind: SkippedKind) => void): ImportedParagraph[] {
     const model = this.file.size(path) === undefined ? undefined : this.file.xml(path);
-    const points = new Map(
-      kids(kid(model, "ptLst"), "pt").map((point) => [point.getAttribute("modelId"), point]),
-    );
+    const listed = kids(kid(model, "ptLst"), "pt");
+    const joined = kids(kid(model, "cxnLst"), "cxn");
+    if (Math.max(listed.length, joined.length) > MAX_POINTS) return [];
+    const points = new Map(listed.map((point) => [point.getAttribute("modelId"), point]));
     const below = new Map<string | null, Element[]>();
-    for (const line of kids(kid(model, "cxnLst"), "cxn")) {
+    for (const line of joined) {
       if (!/^(?:parOf)?$/.test(line.getAttribute("type") ?? "")) continue;
       const from = line.getAttribute("srcId");
-      below.set(from, [...(below.get(from) ?? []), line]);
+      const others = below.get(from);
+      if (others) others.push(line);
+      else below.set(from, [line]);
     }
     const found: ImportedParagraph[] = [];
     const visit = (id: string | null, level: number) => {
@@ -411,8 +504,108 @@ class PresentationReader {
     const note = (kind: SkippedKind) => skip(this.skipped, kind, position + 1);
     const texts: TextShape[] = [];
     const shown: PictureShape[] = [];
+    /** Shapes and lines without words. */
+    const drawn: Placed[] = [];
+    let order = 0;
 
-    const addPicture = (shape: Element, fill: Element | undefined, box: Box | undefined) => {
+    const master = layoutPath && this.related(layoutPath, "slideMaster");
+    /** A colour from a fill, an outline or a style: the theme's by name in a file of our own. */
+    const colourIn = (node: Element | undefined): string | undefined => {
+      const [scheme] = all(node, "schemeClr");
+      const [fixed] = all(node, "srgbClr");
+      const name = scheme?.getAttribute("val") ?? "";
+      const slot = this.own && scheme ? SLOTS.get(name as never) : undefined;
+      if (slot) return slot;
+      const value = fixed?.getAttribute("val") ?? (scheme && this.themeColour(master, name)) ?? "";
+      return /^[0-9a-f]{6}$/i.test(value) ? `#${value.toLowerCase()}` : undefined;
+    };
+    /** What fills a shape, or colours its outline, unless the file says that nothing does. */
+    const paint = (own: Element | undefined, style: Element | undefined): string | undefined => {
+      if (kid(own, "noFill")) return undefined;
+      const filled = kid(own, "solidFill") ?? kid(own, "gradFill");
+      if (filled) return colourIn(filled);
+      return number(style, "idx") ? colourIn(style) : undefined;
+    };
+    // The slide as large as it fits on one of ours, in the middle.
+    const height = slideHeight(aspectOf(size));
+    const scale = Math.min(SLIDE_WIDTH / size.w, height / size.h);
+    const limit = (value: number) => Math.max(-20_000, Math.min(20_000, value || 0));
+    const placeOf = ({ x, y, w, h }: Box) =>
+      whole({
+        x: limit(x * scale + (SLIDE_WIDTH - size.w * scale) / 2),
+        y: limit(y * scale + (height - size.h * scale) / 2),
+        width: limit(w * scale),
+        height: limit(h * scale),
+      });
+    const placed = (
+      shape: Element,
+      transform: Element | undefined,
+      box: Box | undefined,
+    ): SlideObject | undefined => {
+      if (!box) return undefined;
+      const turn = Math.round(number(transform, "rot") / 60000) % 360;
+      const flip = [isOn(transform?.getAttribute("flipH")), isOn(transform?.getAttribute("flipV"))];
+      const properties = kid(shape, "spPr");
+      const style = kid(shape, "style");
+      const outline = kid(properties, "ln");
+      const stroke = paint(outline, kid(style, "lnRef"));
+      const width = number(outline, "w", EMU_PER_POINT) * scale;
+      return {
+        id: crypto.randomUUID(),
+        ...placeOf(box),
+        ...(turn ? { rotation: (turn + 360) % 360 } : {}),
+        ...(flip[0] || flip[1]
+          ? { flip: flip[0] && flip[1] ? "both" : flip[0] ? "horizontal" : "vertical" }
+          : {}),
+        ...(stroke ? { stroke, strokeWidth: Math.max(1, Math.min(60, Math.round(width))) } : {}),
+      };
+    };
+    /** A shape's outline and fill, or undefined for one Slides has no drawing of. */
+    const shaped = (shape: Element, object: SlideObject, box: boolean): SlideObject | undefined => {
+      const properties = kid(shape, "spPr");
+      const name = kid(properties, "prstGeom")?.getAttribute("prst") ?? "";
+      const known = PRESETS.get(name);
+      const fill = paint(properties, kid(shape, "style", "fillRef"));
+      if (known === "line") return lineOf(shape, object);
+      if (box && (!known || known === "rectangle") && !object.stroke)
+        return { ...object, ...(fill ? { fill } : {}) };
+      return known && { ...object, shape: known, ...(fill ? { fill } : {}) };
+    };
+    const lineOf = (shape: Element, object: SlideObject): SlideObject => {
+      const outline = kid(shape, "spPr", "ln");
+      const head = (end: string) => {
+        const type = kid(outline, end)?.getAttribute("type") ?? "none";
+        return type !== "none";
+      };
+      const { rotation = 0, flip, ...rest } = object;
+      const angle = (rotation * Math.PI) / 180;
+      const middle = { x: object.x + object.width / 2, y: object.y + object.height / 2 };
+      // A line keeps its two ends and no turn.
+      const end = (far: boolean): Point => {
+        const across = flip === "horizontal" || flip === "both" ? !far : far;
+        const down = flip === "vertical" || flip === "both" ? !far : far;
+        const x = (across ? 0.5 : -0.5) * object.width;
+        const y = (down ? 0.5 : -0.5) * object.height;
+        return {
+          x: middle.x + x * Math.cos(angle) - y * Math.sin(angle),
+          y: middle.y + x * Math.sin(angle) + y * Math.cos(angle),
+        };
+      };
+      const back = head("headEnd") && !head("tailEnd");
+      return {
+        ...rest,
+        ...lineBetween(end(back), end(!back)),
+        shape: head("headEnd") || head("tailEnd") ? "arrow" : "line",
+        stroke: rest.stroke ?? "ink",
+      };
+    };
+
+    const addPicture = (
+      shape: Element,
+      fill: Element | undefined,
+      box: Box | undefined,
+      transform: Element | undefined,
+    ) => {
       const blip = kid(fill, "blip");
       const id = reference(blip, "embed");
       const relation = id === undefined ? undefined : relations.get(id);
@@ -423,9 +616,15 @@ class PresentationReader {
       const name = all(shape, "cNvPr")[0];
       const alt = name?.getAttribute("descr") || name?.getAttribute("title") || "";
       this.count(alt);
+      const notes = notesOf(shape);
+      const object = placed(shape, transform, box);
       shown.push({
+        order: order++,
+        object,
+        noted: !!object && notes.some((uri) => readPlacedNote(uri) !== undefined),
+        own: notes.includes(OWN_PICTURE_NOTE),
         path: resolvePart(path, relation.target),
-        alt: alt.replace(FILE_NAME, ""),
+        alt: this.own ? alt : alt.replace(FILE_NAME, ""),
         area: box ? box.w * box.h : 0,
         crop: cropOf(kid(fill, "srcRect")),
       });
@@ -476,7 +675,13 @@ class PresentationReader {
         rows.length * width === 1
           ? read.flat().flatMap(({ paragraphs }) => paragraphs)
           : tableOf(read, width);
-      texts.push({ mark: undefined, box, paragraphs });
+      texts.push({
+        order: order++,
+        object: placed(frame, undefined, box),
+        mark: undefined,
+        box,
+        paragraphs,
+      });
     };
     /** A diagram's words as the list its author typed, or false when it can't be read. */
     const addDiagram = (frame: Element, space: Space): boolean => {
@@ -486,8 +691,53 @@ class PresentationReader {
       const paragraphs = this.diagram(resolvePart(path, target.target), note);
       if (!paragraphs.length) return false;
       note("diagramText");
-      texts.push({ mark: undefined, box: boxOf(kid(frame, "xfrm"), space), paragraphs });
+      const box = boxOf(kid(frame, "xfrm"), space);
+      texts.push({
+        order: order++,
+        object: placed(frame, undefined, box),
+        mark: undefined,
+        box,
+        paragraphs,
+      });
       return true;
+    };
+    /** Size, colour and direction of the words in a box, from its first line. */
+    const textLook = (
+      body: Element | undefined,
+      styles: readonly (Element | undefined)[],
+      noted: number | undefined,
+      ground: string | undefined,
+    ): Partial<SlideObject> => {
+      const lines = kids(body, "p");
+      const run = lines
+        .flatMap((line) => kids(line, "r"))
+        .find((run) => kid(run, "t")?.textContent?.trim());
+      const look = kid(run, "rPr");
+      const levels = styles.map((style) => kid(style, "lvl1pPr"));
+      const points =
+        [look, ...levels.map((level) => kid(level, "defRPr"))]
+          .map((source) => number(source, "sz") / 100)
+          .find(Boolean) ?? 18;
+      const shrunk = number(kid(body, "bodyPr", "normAutofit"), "fontScale", 100_000) / 100_000;
+      const size = noted ?? Math.round(points * shrunk * EMU_PER_POINT * scale);
+      const side = [kid(lines[0], "pPr"), ...levels]
+        .map((source) => ALIGNED[source?.getAttribute("algn") ?? ""])
+        .find(Boolean);
+      const plain = lines
+        .filter((line) => !blockOf(kid(line, "pPr")).heading)
+        .flatMap((line) => kids(line, "r"))
+        .find((run) => !kid(run, "rPr", "hlinkClick"));
+      // Another app's colours are for its own background, so what can be read goes first.
+      const colour = this.own
+        ? colourIn(kid(plain, "rPr", "solidFill"))
+        : ground && isDark(ground)
+          ? "#ffffff"
+          : ground && "#000000";
+      return {
+        textSize: Math.max(4, Math.min(400, size)),
+        ...(colour && colour !== "ink" ? { textColour: colour } : {}),
+        ...(side ? { textAlign: side === "right" ? "end" : "center" } : {}),
+      };
     };
     const addShape = (shape: Element, space: Space) => {
       const own = kid(shape, "nvSpPr", "nvPr");
@@ -507,7 +757,26 @@ class PresentationReader {
         mark && !TITLES.includes(type) ? kid(master, "bodyStyle") : undefined,
       ];
       const paragraphs = paragraphsOf(body, styles);
-      const text = { mark, box, paragraphs };
+      const textBox = isOn(kid(shape, "nvSpPr", "cNvSpPr")?.getAttribute("txBox"));
+      const transform = kid(properties, "xfrm");
+      const base = placed(shape, transform, box);
+      const look = base && shaped(shape, base, textBox || !!mark);
+      const noted = notesOf(shape)
+        .map(readPlacedNote)
+        .find((size) => size !== undefined);
+      const words = paragraphs.some(({ nodes }) => plainText(nodes).trim());
+      const text: TextShape = {
+        order: order++,
+        // Words keep their place even in a shape that can't be drawn.
+        object: (look ?? base) && {
+          ...((look ?? base) as SlideObject),
+          ...(words ? textLook(body, styles, noted, look?.fill) : {}),
+        },
+        noted: noted !== undefined,
+        mark,
+        box,
+        paragraphs,
+      };
       const equations = all(body, "oMath");
       for (const _ of equations) note("equation");
       if (type === "ftr") {
@@ -515,9 +784,11 @@ class PresentationReader {
         return;
       }
       const fill = kid(properties, "blipFill");
-      if (fill) addPicture(shape, fill, box);
-      const textBox = isOn(kid(shape, "nvSpPr", "cNvSpPr")?.getAttribute("txBox"));
-      if (mark || textBox || hasText(text)) texts.push(text);
+      if (fill) addPicture(shape, fill, box, transform);
+      if (text.noted && !words) drawn.push(text);
+      else if (mark || textBox || hasText(text)) texts.push(text);
+      else if (look && !fill && !equations.length && !isOn(own?.getAttribute("userDrawn")))
+        drawn.push({ order: text.order, object: look });
       // Decorations that Slides' own export draws are marked as not part of the slide's content.
       else if (!fill && !equations.length && !isOn(own?.getAttribute("userDrawn"))) note("shape");
     };
@@ -544,6 +815,7 @@ class PresentationReader {
                   inherited(kid(own, "ph") ?? child, layout)
                     .map((source) => boxOf(kid(source, "spPr", "xfrm"), SLIDE))
                     .find(Boolean),
+                kid(child, "spPr", "xfrm"),
               );
             break;
           }
@@ -558,9 +830,18 @@ class PresentationReader {
           case "grpSp":
             walk(child, groupSpace(child, space));
             break;
-          case "cxnSp":
-            note("shape");
+          case "cxnSp": {
+            const transform = kid(child, "spPr", "xfrm");
+            const object = placed(child, transform, boxOf(transform, space));
+            if (object)
+              drawn.push({
+                order: order++,
+                object: lineOf(child, object),
+                noted: notesOf(child).some((uri) => readPlacedNote(uri) !== undefined),
+              });
+            else note("shape");
             break;
+          }
           case "contentPart":
             note("ink");
             break;
@@ -578,32 +859,81 @@ class PresentationReader {
       note("animation");
     if ([...relations.values()].some(({ type }) => type === "comments")) note("comment");
 
-    // A picture takes half the slide, which a table needs more than a logo does.
     const tabled = texts.some(({ paragraphs }) => paragraphs.some(({ table }) => table));
+    const isLogo = ({ area }: PictureShape) => tabled && area < LOGO * size.w * size.h;
+    // Several pictures: what is where says something, so everything stays there.
+    const several = shown.filter(
+      ({ object, noted, path }) =>
+        // Too small to see is no picture to its author.
+        !noted &&
+        Math.min(object?.width ?? 0, object?.height ?? 0) > 3 &&
+        typeof this.picture(path) !== "string",
+    );
+    const stays =
+      several.length > 1 &&
+      !several.every(isLogo) &&
+      texts.length + shown.length + drawn.length <= MAX_PLACED;
+    const heading = stays
+      ? arrange(
+          texts.filter(({ noted }) => !noted),
+          size,
+        ).heading
+      : undefined;
+    const opens = stays && /^(?:title|secHead)$/.test(layout?.type ?? "");
+    const free = ({ object, noted }: Placed) => !!object && (noted || stays);
+    /** The last of the slide's own words: what comes before them is behind them. */
+    const own = Math.max(-1, ...texts.filter(({ mark }) => mark).map((text) => text.order));
+    const objects: (SlideObject & { order: number })[] = [];
+    const keep = ({ object, order, noted }: Placed, more: Partial<SlideObject>) =>
+      objects.push({
+        ...(object as SlideObject),
+        ...more,
+        ...(noted && order < own ? { behindText: true } : {}),
+        order,
+      });
+    const flowing = texts.filter((text) => {
+      if (!free(text) || text === heading || (opens && text.mark) || !hasText(text)) return true;
+      keep(text, { text: paragraphsToMarkdown(text.paragraphs) });
+      return false;
+    });
+    for (const shape of drawn) {
+      if (free(shape)) keep(shape, {});
+      else note("shape");
+    }
+
+    // A picture takes half the slide, which a table needs more than a logo does.
     let picture: ImportedPicture | undefined;
     let alt = "";
     for (const shape of shown.sort((a, b) => b.area - a.area)) {
-      const loaded = picture
-        ? "extraPicture"
-        : tabled && shape.area < LOGO * size.w * size.h
-          ? "tablePicture"
-          : this.picture(shape.path);
+      const apart = free(shape);
+      const loaded =
+        picture && !apart
+          ? "extraPicture"
+          : isLogo(shape) && !apart
+            ? "tablePicture"
+            : this.picture(shape.path);
       if (typeof loaded === "string") {
         note(loaded);
         continue;
       }
-      picture = shape.crop ? this.cropped(shape.path, loaded, shape.crop) : loaded;
+      const shownPart = shape.crop ? this.cropped(shape.path, loaded, shape.crop) : loaded;
+      if (apart) {
+        keep(shape, shape.alt ? { alt: shape.alt } : {});
+        this.pictures.set((shape.object as SlideObject).id, shownPart);
+        if (!shape.own) continue;
+      }
+      picture = shownPart;
       alt = shape.alt;
     }
 
-    const { title, columns } = arrange(texts, size);
+    const { title, columns } = arrange(flowing, size);
     const [body = "", second = ""] = columns.map((column) =>
       paragraphsToMarkdown(column.flatMap(({ paragraphs }) => paragraphs)),
     );
     const kind = layout?.type ?? "";
     const both = [body, second].filter(Boolean).join("\n\n");
     // Some decks put every slide on the title layout. An opening has room for a few lines only.
-    const said = texts.flatMap(({ paragraphs }) => paragraphs);
+    const said = flowing.flatMap(({ paragraphs }) => paragraphs);
     const brief =
       this.own ||
       (both.length <= OPENING_LETTERS &&
@@ -628,6 +958,13 @@ class PresentationReader {
       body: both,
       notes: this.notes(path),
       hidden: /^(?:0|false)$/.test(root.getAttribute("show") ?? ""),
+      ...(objects.length
+        ? {
+            objects: objects
+              .sort((a, b) => a.order - b.order)
+              .map(({ order: _, ...object }) => object),
+          }
+        : {}),
     };
     if (picture) {
       this.pictures.set(slide.id, picture);
@@ -648,7 +985,7 @@ const LONGEST_HEADING = 120;
 function arrange(
   texts: readonly TextShape[],
   size: { w: number; h: number },
-): { title: string; columns: TextShape[][] } {
+): { title: string; heading: TextShape | undefined; columns: TextShape[][] } {
   // Shapes that start within a twentieth of the slide's height of each other share a row.
   const row = ({ box = NOWHERE }: TextShape) => Math.round(box.y / (size.h / 20));
   const left = ({ box = NOWHERE }: TextShape) => box.x;
@@ -689,9 +1026,12 @@ function arrange(
     rest.every((shape) => lefts.includes(shape) !== rights.includes(shape)) &&
     top(lefts) < bottom(rights) &&
     top(rights) < bottom(lefts);
-  return { title, columns: beside ? [lefts, rights] : [rest] };
+  return { title, heading, columns: beside ? [lefts, rights] : [rest] };
 }
 
+// Halfway between 4:3 and 16:9.
+const aspectOf = ({ w, h }: { w: number; h: number }): Deck["aspectRatio"] =>
+  w / h < 1.55 ? "4:3" : "16:9";
 /** `name` is the file's: people know a presentation by that, not by a title kept inside it. */
 export function readPptx(data: Uint8Array, name: string, now = new Date()): ImportedDeck {
   try {
@@ -729,8 +1069,7 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
         now,
       ),
       theme: look ?? "light",
-      // Halfway between 4:3 and 16:9.
-      aspectRatio: size.w / size.h < 1.55 ? "4:3" : "16:9",
+      aspectRatio: aspectOf(size),
       slides,
     };
     return {

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Slide text as the paragraphs a PowerPoint text box holds, read with the editor's own parser. */
 import { BODY_SIZE, type Box, fitScale } from "./design";
-import { parseSlideMarkdown, type TextNode } from "./text/markdown";
+import { parseSlideMarkdown, shownTable, type TextNode } from "./text/markdown";
 
 export interface PptxRun {
   text: string;
@@ -35,6 +35,14 @@ export type BlockNote = "heading-1" | "heading-2" | "heading-3" | "quote" | "rul
  * paragraph, in the place the format keeps for an app's own notes, so that import finds them again.
  */
 export const blockNote = (name: BlockNote) => `solid-slides:${name}`;
+/** The same for something placed on a slide: PowerPoint keeps the size its text was fitted to. */
+export const placedNote = (textSize: number) => `solid-slides:placed-${textSize}`;
+/** Beside it, on the slide's own picture once that was moved from where its layout puts it. */
+export const OWN_PICTURE_NOTE = "solid-slides:own-picture";
+export const readPlacedNote = (uri: string): number | undefined => {
+  const size = /^solid-slides:placed-(\d{1,3})$/.exec(uri)?.[1];
+  return size === undefined ? undefined : Number(size);
+};
 
 const HEADING_SCALE = { 1: 1.45, 2: 1.25, 3: 1.08 } as const;
 const QUOTE_SCALE = 1.2;
@@ -169,9 +177,10 @@ function pptxTable(node: TextNode): PptxTable {
 }
 export function markdownParts(markdown: string): PptxPart[] {
   const parts: PptxPart[] = [];
-  for (const { node } of parseSlideMarkdown(markdown).blocks) {
+  for (const { node, raw } of parseSlideMarkdown(markdown).blocks) {
     const last = parts.at(-1);
-    if (node.type === "table") parts.push(pptxTable(node));
+    const table = node.type === "table" ? node : shownTable(raw);
+    if (table) parts.push(pptxTable(table));
     else if (last && !isPptxTable(last)) last.push(...paragraphs(node, 0, false));
     else parts.push(paragraphs(node, 0, false));
   }

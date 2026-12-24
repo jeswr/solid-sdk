@@ -27,6 +27,7 @@ import {
 } from "../../src/apps/slides/lib/import/package";
 import {
   MAX_PICTURE_BYTES,
+  MAX_POINTS,
   MAX_SLIDES,
   MAX_TEXT,
   readPptx,
@@ -362,7 +363,7 @@ it("shows the largest picture that works and says what became of the others", ()
     "2 embedded files, on slide 1",
     "1 ink drawing, on slide 1",
     "2 shapes or lines, on slide 1",
-    "1 smaller picture (a slide holds one), on slide 1",
+    "1 smaller picture, on slide 1",
     "1 picture of a type Slides can't show, on slide 1",
     "1 picture that is too large, on slide 1",
     "4 pictures that aren't in the file, on slide 1",
@@ -634,6 +635,30 @@ it("leaves out what the author has hidden, and says so", () => {
   expect(JSON.stringify(slide)).not.toContain("SECRET");
   expect(left).toEqual(["1 hidden object, on slide 1"]);
 });
+it("keeps the numbers of the lines in a table's cell", () => {
+  const numbered = (text: string, start = "", level = 0) =>
+    para(
+      run(text),
+      `<a:pPr lvl="${level}"><a:buAutoNum type="arabicPeriod"${start && ` startAt="${start}"`}/></a:pPr>`,
+    );
+  const { slide } = only(
+    slideXml(
+      table([
+        cell(para(run("Steps"))) + cell(para(run("No."))),
+        cell(
+          numbered("Open") +
+            numbered("Look", "", 1) +
+            numbered("Close") +
+            para(run("Then")) +
+            numbered("Rest", "4"),
+        ) + cell(numbered("Third", "3")),
+      ]),
+    ),
+  );
+  expect(slide.body.split("\n").at(-1)).toBe(
+    "| 1. Open<br>1. Look<br>2. Close<br>Then<br>4. Rest | 3. Third |",
+  );
+});
 it("counts very many things left out without slowing down", () => {
   const skipped: Skipped = new Map();
   const started = performance.now();
@@ -766,6 +791,15 @@ it("reads a diagram's words as a list, in order, and survives one that goes in c
     shown(ids, [["dm", "diagramData", "../diagrams/gone.xml"]]),
   ])
     expect(missing.left).toEqual(["1 diagram, on slide 1"]);
+  // One that would take minutes to read is left out as a whole.
+  const huge = only(
+    slideXml(diagram(ids)),
+    { rels: [["dm", "diagramData", "../diagrams/data1.xml"]] },
+    {
+      "ppt/diagrams/data1.xml": `<dgm:dataModel ${D}><dgm:ptLst>${point("root", "", "doc")}</dgm:ptLst><dgm:cxnLst>${'<dgm:cxn srcId="z" destId="y"/>'.repeat(MAX_POINTS + 1)}</dgm:cxnLst></dgm:dataModel>`,
+    },
+  );
+  expect(huge.left).toEqual(["1 diagram, on slide 1"]);
 });
 it("takes a crop from the file only where it leaves something", () => {
   const cropped = (edges: string) => {
@@ -808,5 +842,7 @@ it("saves the part of a picture that was shown, once for each way it is cropped"
   const whole = pod();
   const left = await importPptx(file(files), whole);
   expect(whole.uploadImage.mock.calls[0]?.[0].size).toBe(PNG.length);
-  expect(skippedLines(left.skipped)).toEqual(["Picture cropping, on slides 1, 2 and 3"]);
+  expect(skippedLines(left.skipped)).toEqual([
+    "Picture cropping (the parts that were hidden now show), on slides 1, 2 and 3",
+  ]);
 });
