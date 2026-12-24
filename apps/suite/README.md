@@ -84,7 +84,9 @@ deployed suite (the service has to be able to read the suite's client ID documen
 variable `POD_HOSTS`, for example `["inrupt"]`. It does nothing until that is set.
 
 Each service needs two accounts used for nothing else: an owner, and a guest that things are shared
-with. Keep their details in the GitHub environment `pod-host-<service>`, limited to `main`:
+with. Keep their details in the GitHub environment `pod-host-<service>`, limited to `main`.
+Set that limit before adding the secrets: without it any branch could read them.
+
 
 | Kind | Names |
 | --- | --- |

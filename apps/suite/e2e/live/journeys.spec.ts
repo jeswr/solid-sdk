@@ -103,8 +103,8 @@ test.describe("two people", () => {
     [alice, bob] = await Promise.all([signedIn(browser, "Alice"), signedIn(browser, "Bob")]);
   });
   test.afterAll(async () => {
-    await alice?.close();
-    await bob?.close();
+    const closed = await Promise.allSettled([alice?.close(), bob?.close()]);
+    for (const result of closed) if (result.status === "rejected") throw result.reason;
   });
 
   /** Give Bob a role in an open share dialog, where he then appears by name. */

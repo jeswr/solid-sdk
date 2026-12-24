@@ -567,10 +567,18 @@ export function publishRepository(
       await remove(directory);
     } catch (error) {
       if (!(error instanceof StorageError && error.code === "conflict")) throw error;
-      // Keep unrelated files. An own ACL prevents the site's public defaults applying here.
+      // Keep unrelated files. On WAC an own ACL prevents the site's public defaults applying here.
+      // ACP adds the site's public rule to the folder's own, so say what the check finds.
       await permissions(directory, false);
+      const { private: closed } = await checkOwnerOnly({
+        ...{ storage, url: directory, ownerWebId: owner },
+      });
       onWarning(
-        `Publish removed its page from ${directory}. Extra files were left in this folder, which is now owner-only.`,
+        `Publish removed its page from ${directory}. Extra files were left in this folder, which ${
+          closed
+            ? "is now owner-only."
+            : "others may still be able to read. Move or delete them if they should be private."
+        }`,
       );
     }
   }
@@ -603,7 +611,9 @@ export function publishRepository(
     if (!(await exists(directory))) return false;
     const access = await currentGrants(directory);
     if (!access.grants.some((grant) => !grant.inherited)) return false;
-    if (access.grants.some((grant) => grant.agent.type === "public")) return false;
+    // A public grant from above reaches an ACP folder whatever its own rules say.
+    if (access.grants.some((grant) => !grant.inherited && grant.agent.type === "public"))
+      return false;
     // Some pods list the folder's own access document.
     const policies = new Set(access.grants.map((grant) => grant.source));
     for await (const entry of storage.listAll(directory)) if (!policies.has(entry.url)) return true;

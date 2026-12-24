@@ -52,6 +52,8 @@ interface DestinationOptions {
    * (the largest timer delay); any other value throws a `RangeError` when the checks are created.
    */
   readonly confirmationTimeoutMs?: number;
+  /** As for `checkOwnerOnly`: asks as the public, on CSS ACP pods only. */
+  readonly publicFetch?: typeof globalThis.fetch;
 }
 
 const CONFIRMATION_TIMEOUT_MS = 30_000;
@@ -73,7 +75,7 @@ function destinationChecks(
   options: DestinationOptions,
   independent: boolean,
 ): PrivateDestinationChecks {
-  const { ownerWebId, openStorage, signal, acpDialect } = options;
+  const { ownerWebId, openStorage, signal, acpDialect, publicFetch } = options;
   const preset = options.checkPresetAccess === true;
   const root = normalizePodBase(options.podRoot);
   const timeout = options.confirmationTimeoutMs ?? CONFIRMATION_TIMEOUT_MS;
@@ -140,7 +142,10 @@ function destinationChecks(
     forNewMember = false,
   ) {
     signal?.throwIfAborted();
-    const check = { storage, url, ownerWebId, forNewMember, ...(signal && { signal }) };
+    const check = {
+      ...{ storage, url, ownerWebId, forNewMember, publicFetch },
+      ...(signal && { signal }),
+    };
     if (acpDialect === "detect") return (await checkOwnerOnlyAuto(check)).private;
     return (await checkOwnerOnly({ ...check, ...(acpDialect && { acpDialect }) })).private;
   }
@@ -331,6 +336,8 @@ export function createOwnerOnlyDestinationVerifier(options: {
   readonly acpDialect?: "css" | "ess" | "detect";
   /** As for `createOwnerOnlyDestinationChecks`: also check a missing document's preset access. */
   readonly checkPresetAccess?: boolean;
+  /** As for `checkOwnerOnly`: asks as the public, on CSS ACP pods only. */
+  readonly publicFetch?: typeof globalThis.fetch;
 }): PrivateDestinationVerifier {
   return destinationChecks(
     {

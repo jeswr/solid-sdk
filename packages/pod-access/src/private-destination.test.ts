@@ -1072,17 +1072,22 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
         });
       });
       const storage = createSolidBackend({ root, fetch: acpPod });
+      const publicFetch = vi.fn(async () => new Response(null, { status: 401 }));
       for (const acpDialect of ["detect", dialect === "css" ? "ess" : "css"] as const) {
         const checks = createOwnerOnlyDestinationChecks({
           podRoot: root,
           ownerWebId,
           openStorage: () => storage,
           acpDialect,
+          publicFetch,
         });
         const expected = acpDialect === "detect";
         expect(await checks.verifyPrivateDestination(acpTarget)).toBe(expected);
         expect(await checks.confirmPrivateWrite(acpTarget, { etag: '"v1"' })).toBe(expected);
       }
+      // Only CSS applies the rules of the folders above the pod.
+      if (dialect === "css") expect(publicFetch).toHaveBeenCalled();
+      else expect(publicFetch).not.toHaveBeenCalled();
     }
   });
 

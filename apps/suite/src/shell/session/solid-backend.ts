@@ -735,9 +735,10 @@ export class SolidBackend implements SessionBackend {
   }
 
   /**
-   * The storage to use for a verified identity: its only one, else the one this device already
-   * uses for the account, else the one the person picks now. Nothing when none of these gives
-   * an answer; the suite never picks among several pods itself.
+   * The storage to use for a verified identity: the one this device already uses for the account,
+   * else its only one, else the one the person picks now. Nothing when none of these gives an
+   * answer. The suite never picks among several pods itself, nor moves an account to the one
+   * left when its own is gone from the profile: new data would go there without a word.
    */
   async #selectStorage(
     identity: Identity,
@@ -746,14 +747,17 @@ export class SolidBackend implements SessionBackend {
   ): Promise<string | undefined> {
     const { webId } = identity;
     const storages = storageRoots(identity);
-    if (!webId || storages.length < 2) return storages[0];
+    if (!webId || !storages.length) return undefined;
     const used = rememberedStorage(webId);
     if (used !== undefined && storages.includes(used)) return used;
+    if (used === undefined && storages.length === 1) return storages[0];
     if (!choose || !signal) return undefined;
     // Signing in is done: its window must not cover the question.
     this.#popup?.close();
     this.#popup = undefined;
-    const picked = await choose({ webId, storages }, signal).catch(() => undefined);
+    const picked = signal.aborted
+      ? undefined
+      : await choose({ webId, storages }, signal).catch(() => undefined);
     if (picked !== undefined && storages.includes(picked) && !signal.aborted) return picked;
     if (this.#holds(identity)) await this.#manager?.remove(webId).catch(() => undefined);
     throw new SignInError("cancelled");
@@ -772,9 +776,9 @@ export class SolidBackend implements SessionBackend {
     const webId = identity.webId;
     if (!webId || !storageUrl) {
       // An account listed here whose storage left its profile keeps its grant: it shows as
-      // ended, and signing in again asks which of the others to use.
+      // ended, and signing in again asks which of those left to use.
       const undecided =
-        webId && storageRoots(identity).length > 1 && rememberedStorage(webId) !== undefined;
+        webId && storageRoots(identity).length > 0 && rememberedStorage(webId) !== undefined;
       if (webId && !undecided && this.#holds(identity))
         await this.#manager?.remove(webId).catch(() => undefined);
       throw new SignInError(
@@ -1018,9 +1022,6 @@ export class SolidBackend implements SessionBackend {
         target.kind === "webid" ? { webId: target.webId } : { issuer: target.issuer },
         { signal: attempt.signal },
       );
-      // Once pod-auth has committed the grant, cancellation belongs to the completed attempt.
-      // Display metadata is best effort and cannot abandon an already committed session.
-      options.signal?.removeEventListener("abort", onAbort);
       this.#authorizing = undefined;
       // A provider address could not know its account in advance, so an account that was live
       // when the attempt began was exempt above. If the login landed in an account whose unlock
@@ -1028,6 +1029,8 @@ export class SolidBackend implements SessionBackend {
       // instead of surfacing a session over the grant the user just declined to unlock.
       if (target.kind === "issuer" && identity.webId) refused(identity.webId);
       const epoch = this.#epoch(identity.webId ?? "");
+      // Cancelling still reaches the question which storage to use. After it, display metadata
+      // is best effort and cannot abandon an already committed session.
       const storageUrl = await this.#selectStorage(identity, attempt.signal, choose);
       return await this.#accept(identity, epoch, storageUrl);
     } catch (error) {

@@ -2,8 +2,13 @@
 import { checkOwnerOnly, readWac } from "@jeswr/pod-access";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
-import { describe, expect, it } from "vitest";
-import { openPublishRepository, parsePage, publishRepository } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  openPublishRepository,
+  parsePage,
+  publishRepository,
+  RetainedFilesError,
+} from "../src/index.js";
 import { at, editSourceDirectly, owner, pageData, podFixture, root, siteData } from "./fixtures.js";
 
 async function prepared() {
@@ -48,6 +53,35 @@ describe("pod source, Type Index and public artifacts", () => {
     expect((await repo.listSites()).items).toHaveLength(1);
     const discovered = await openPublishRepository(pod.fetch, root, owner);
     expect((await discovered.listSites()).items).toHaveLength(1);
+  });
+  it("says what is left in an unpublished folder stays readable on ACP, and never reuses it", async () => {
+    // The site's public rule reaches every folder below it, whatever a folder's own rules say,
+    // so Publish used to call files owner-only that anyone could still read.
+    const pod = await podFixture(owner, "acp");
+    const warning = vi.fn();
+    const repo = publishRepository(pod.storage, pod.fetch, owner, warning);
+    let site = await repo.createSite("field", siteData);
+    const pages = [];
+    for (const slug of ["one", "two"]) {
+      const page = await repo.createPage(site, slug, { ...pageData, slug });
+      const published = await repo.publish(site, page, page.data, true);
+      site = published.site;
+      pages.push(published.page);
+    }
+    const folder = `${repo.publicUrl(site)}two/`;
+    await pod.storage.create(folder, "mine", { name: "extra.txt", contentType: "text/plain" });
+    const left = await repo.unpublish(site, pages[1] as (typeof pages)[number]);
+    expect(
+      await checkOwnerOnly({
+        ...{ storage: pod.storage, url: `${folder}extra.txt`, ownerWebId: owner },
+        acpDialect: "css",
+      }),
+    ).toMatchObject({ private: false });
+    expect(warning.mock.calls.flat().join()).toContain("others may still be able to read");
+    expect(warning.mock.calls.flat().join()).not.toContain("now owner-only");
+    await expect(repo.publish(left.site, left.page, left.page.data, true)).rejects.toBeInstanceOf(
+      RetainedFilesError,
+    );
   });
   it("saves on a server that sends no version with a write, unless another writer got in", async () => {
     // Community Solid Server's PUT has no ETag, so no site could be created there at all.

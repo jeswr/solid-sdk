@@ -3,6 +3,7 @@
 import { useT } from "@jeswr/suite-i18n/react";
 import {
   AlertDialog,
+  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -49,9 +50,8 @@ export function StorageChoiceDialog() {
           ))}
         </ul>
         <AlertDialogFooter>
-          <Button variant="ghost" onClick={() => request.answer()}>
-            {t("signin.cancel")}
-          </Button>
+          {/* Closing answers. Radix moves focus here, the one safe place to start. */}
+          <AlertDialogCancel variant="ghost">{t("signin.cancel")}</AlertDialogCancel>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

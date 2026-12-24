@@ -88,6 +88,13 @@ describe("choosing among a WebID's storages", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("moves focus into the question", async () => {
+    // Focus used to stay on the page behind, which is hidden from assistive technology.
+    open();
+    await start();
+    expect(document.activeElement?.textContent).toBe("Cancel");
+  });
+
   it("closes when the sign-in itself is cancelled", async () => {
     const attempt = new AbortController();
     open(attempt.signal);

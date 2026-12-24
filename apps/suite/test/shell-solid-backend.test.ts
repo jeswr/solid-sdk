@@ -2192,6 +2192,48 @@ describe("Solid shell over the account manager", () => {
       expect(h.manager.remove).not.toHaveBeenCalled();
     });
 
+    it("withdraws the question when the sign-in is cancelled, before or while it is open", async () => {
+      listed();
+      const h = harness();
+      const attempt = new AbortController();
+      const options = {
+        signal: attempt.signal,
+        chooseStorage: vi.fn(
+          (_choice: unknown, signal: AbortSignal) =>
+            new Promise<undefined>((resolve) => {
+              signal.addEventListener("abort", () => resolve(undefined));
+              attempt.abort();
+            }),
+        ),
+      };
+      signedInto(h);
+      await expect(h.backend.signIn({ issuer: alice.issuer }, options)).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.held.size).toBe(0);
+      const early = new AbortController();
+      h.manager.add.mockImplementationOnce(async () => {
+        early.abort();
+        return h.commit(several);
+      });
+      options.chooseStorage.mockClear();
+      await expect(
+        h.backend.signIn({ issuer: alice.issuer }, { ...options, signal: early.signal }),
+      ).rejects.toMatchObject({ code: "cancelled" });
+      expect(options.chooseStorage).not.toHaveBeenCalled();
+    });
+
+    it("asks before moving an account whose own storage is gone to the one left", async () => {
+      listed("https://gone.example/");
+      const h = harness();
+      h.remembered.set(alice.webId, alice);
+      expect(await h.backend.restoreAll()).toEqual([]);
+      const chooseStorage = vi.fn(async () => alice.storages[0]);
+      const account = await h.backend.signIn({ webId: alice.webId }, { chooseStorage });
+      expect(account.storageUrl).toBe(alice.storages[0]);
+      expect(chooseStorage).toHaveBeenCalledOnce();
+    });
+
     it("keeps using the one this device already uses, at sign-in and at start-up", async () => {
       listed(second);
       const h = harness();

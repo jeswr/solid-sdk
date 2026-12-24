@@ -205,8 +205,9 @@ and Control over everything below it, pods included. The owner cannot read those
 CSS-dialect ACP pod that is not at its server's root a private verdict also needs an anonymous HEAD
 of a random name in the pod to be refused (401 or 403): 404 or a success is reported as public Read,
 anything else as `unknown`. The request uses `publicFetch` (default `globalThis.fetch`), once per
-check or sweep. It cannot show a rule above the pod for signed-in people or one other person, which
-only the server's operator can write.
+check or sweep. It cannot show a rule above the pod for signed-in people or one other person, or one
+that lets the public write but not read, which only the server's operator can write. In Node, pass
+the guarded fetch you use elsewhere; the destination checks take `publicFetch` too.
 
 `checkOwnerOnly` uses the same public `storage` and optional trusted `acpDialect: 'css' | 'ess'`
 inputs as `createAccessClient`, plus `url` and `ownerWebId`. It follows advertised access

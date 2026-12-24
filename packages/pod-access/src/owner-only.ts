@@ -78,7 +78,8 @@ export interface OwnerOnlyOptions extends Pick<AccessClientOptions, "storage" | 
    * ACP pod below its server's root. There the rules of the folders above the pod reach into it,
    * and the owner cannot read them, so a `private: true` verdict also needs one HEAD of a name
    * that does not exist in the pod to be refused to the public. That cannot show a rule above the
-   * pod for signed-in people or for one other person: only the server's operator can write those.
+   * pod for signed-in people or for one other person, or one that lets the public write but not
+   * read: only the server's operator can write those.
    */
   publicFetch?: typeof globalThis.fetch | undefined;
 }

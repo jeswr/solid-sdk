@@ -29,6 +29,20 @@ export async function ensureOwnerOnly(
   // Owner-only is set once, when the container has no ACL of its own. An existing ACL is the
   // owner's choice (for example, deliberately sharing settings) and is never rewritten here.
   // AUTHORED-BY Claude Opus 5.5
+  // On ACP no rule here can close what a rule above gives, whoever wrote either, so what the
+  // folders above pass on has to be private first.
+  // AUTHORED-BY Claude Opus 5.6
+  if (
+    model === "acp" &&
+    !(
+      await checkOwnerOnly({
+        ...{ storage, url: new URL("../", container).href, ownerWebId: webId, signal },
+        forNewMember: true,
+      })
+    ).private
+  )
+    throw new PreferencesError("unsupported-access");
+  active();
   try {
     await storage.head(url, { signal });
     active();
@@ -39,13 +53,6 @@ export async function ensureOwnerOnly(
   active();
   const parent = new URL(".", url).href;
   const name = decodeURIComponent(parsed.pathname.slice(parsed.pathname.lastIndexOf("/") + 1));
-  // An ACP rule here cannot close what a rule above gives, so ask before adding one.
-  if (
-    model === "acp" &&
-    !(await checkOwnerOnly({ storage, url: container, ownerWebId: webId, signal })).private
-  )
-    throw new PreferencesError("unsupported-access");
-  active();
   const body = await (model === "acp" ? writeAcp : writeWac)(policy, container, url);
   active();
   await storage.create(parent, body, {

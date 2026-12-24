@@ -479,7 +479,13 @@ test("no IndexedDB/BroadcastChannel degrades to memory and supports explicit rep
 });
 
 test("ACP provisioning adds an owner-only rule, unless a rule above lets others in", async () => {
-  for (const shared of [false, true]) {
+  // An owner-only rule already on the folder does not close what the rule above gives either.
+  for (const [shared, existing] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
     const { storage } = await fixture();
     storage.features.accessControl = {
       state: "available",
@@ -499,6 +505,9 @@ test("ACP provisioning adds an owner-only rule, unless a rule above lets others 
       name: ".acr",
       contentType: "text/turtle",
     });
+    const own = await writeAcp(ownerPolicy(webId, true), container, `${container}.acr`);
+    if (existing)
+      await storage.create(container, own, { name: ".acr", contentType: "text/turtle" });
     const head = storage.head;
     vi.spyOn(storage, "head").mockImplementation(async (url, ...rest) => ({
       ...(await head(url, ...rest)),
@@ -511,7 +520,8 @@ test("ACP provisioning adds an owner-only rule, unless a rule above lets others 
     const provision = ensureOwnerOnly(storage, container, webId, new AbortController().signal);
     if (shared) {
       await expect(provision).rejects.toMatchObject({ code: "unsupported-access" });
-      await expect(storage.head(`${container}.acr`)).rejects.toMatchObject({ code: "not-found" });
+      if (!existing)
+        await expect(storage.head(`${container}.acr`)).rejects.toMatchObject({ code: "not-found" });
     } else {
       await provision;
       expect(await (await storage.read(`${container}.acr`)).text()).toContain(webId);
