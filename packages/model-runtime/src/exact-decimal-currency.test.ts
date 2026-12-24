@@ -11,6 +11,7 @@ import {
   exactDecimalMapper,
   fieldLiteralMapper,
   isExactDecimalLexical,
+  isTimeOfDay,
   isUpperAlpha3,
   literalMapper,
   type ManifestEntity,
@@ -251,6 +252,29 @@ describe("isUpperAlpha3 / matchesStringPattern", () => {
     for (const v of [123, null, undefined, ["USD"], { toString: () => "USD" }])
       expect(isUpperAlpha3(v)).toBe(false);
     expect(matchesStringPattern("other" as never, "USD")).toBe(false);
+  });
+  it("keeps a 24-hour time of day, and nothing that only looks like one", () => {
+    for (let minutes = 0; minutes < 24 * 60; minutes += 7) {
+      const two = (n: number) => String(n).padStart(2, "0");
+      const time = `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+      expect(matchesStringPattern("time-of-day", time)).toBe(true);
+    }
+    expect(matchesStringPattern("time-of-day", "23:59")).toBe(true);
+    for (const v of [
+      "24:00",
+      "19:60",
+      "8:30",
+      "08:30:00",
+      "08.30",
+      " 08:30",
+      "08:30\n",
+      "0８:30",
+      "ab:cd",
+      "-1:30",
+      "",
+    ])
+      expect(matchesStringPattern("time-of-day", v)).toBe(false);
+    for (const v of [830, null, undefined, ["08:30"]]) expect(isTimeOfDay(v)).toBe(false);
   });
 });
 

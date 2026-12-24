@@ -172,7 +172,8 @@ resolution used by the runtime, manifest validation and the generator's emitted 
 Exact values compare by lexical, not numeric value: in a set, `has("10.5")` and
 `delete("10.5")` do not match a stored `"10.50"`, and a parse of `10.5, 10.50` keeps both.
 
-**Closed string pattern.** `guards.stringPattern: "upper-alpha-3"` (only on an `xsd:string`
+**Closed string patterns.** There are two, `"time-of-day"` (exactly a 24-hour `HH:MM`, see
+`isTimeOfDay`) and the ISO 4217 one, and they behave alike. `guards.stringPattern: "upper-alpha-3"` (only on an `xsd:string`
 literal) keeps exactly three ASCII uppercase letters (`isUpperAlpha3`), the projection of
 `sh:pattern "^[A-Z]{3}$"` (the ISO 4217 alphabetic code shape; list membership is domain
 policy). It is checked character by character, never as a regex from manifest text, and the

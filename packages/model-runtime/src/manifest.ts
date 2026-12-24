@@ -30,6 +30,7 @@ import {
   isSafeAbsoluteIri,
   isTurtlePrefixName,
   matchesStringPattern,
+  STRING_PATTERNS,
   type StringPattern,
 } from "./guards.js";
 import {
@@ -91,7 +92,8 @@ export interface ManifestFieldGuards {
   nonBlank?: boolean;
   /**
    * Closed string pattern projected from a reviewed `sh:pattern` (`upper-alpha-3` ⇐
-   * exactly `^[A-Z]{3}$`) on an `xsd:string` literal field. A value outside it is dropped.
+   * exactly `^[A-Z]{3}$`, `time-of-day` ⇐ a 24-hour `HH:MM`) on an `xsd:string` literal field.
+   * A value outside it is dropped.
    */
   stringPattern?: StringPattern;
 }
@@ -438,9 +440,12 @@ function validateGuards(raw: unknown): ManifestFieldGuards {
     g.minLength = checkCount(raw.minLength, "field.guards.minLength");
   if (raw.nonBlank !== undefined) g.nonBlank = checkBoolean(raw.nonBlank, "field.guards.nonBlank");
   if (raw.stringPattern !== undefined) {
-    if (raw.stringPattern !== "upper-alpha-3")
-      fail('field.guards.stringPattern must be "upper-alpha-3"');
-    g.stringPattern = raw.stringPattern;
+    const pattern = STRING_PATTERNS.find((known) => known === raw.stringPattern);
+    if (pattern === undefined)
+      return fail(
+        `field.guards.stringPattern must be one of ${STRING_PATTERNS.map((p) => `"${p}"`).join(", ")}`,
+      );
+    g.stringPattern = pattern;
   }
   return g;
 }

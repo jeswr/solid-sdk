@@ -133,6 +133,15 @@ describe("stringPatternFor — exact pattern TEXT match, no regex compilation", 
     ])
       expect(stringPatternFor(p)).toBeUndefined();
   });
+  it("maps a 24-hour time of day, as written by hand and by Concord", () => {
+    for (const p of ["^([01][0-9]|2[0-3]):[0-5][0-9]$", "^(([01][0-9]|2[0-3]):[0-5][0-9])$"]) {
+      expect(stringPatternFor(p)).toBe("time-of-day");
+      expect(patternErrors({ currencyPattern: `"${p}"` })).toEqual([]);
+    }
+    for (const p of ["([01][0-9]|2[0-3]):[0-5][0-9]", "^[0-9][0-9]:[0-5][0-9]$"])
+      expect(stringPatternFor(p)).toBeUndefined();
+  });
+
   it("applies only to a literal typed exactly xsd:string", () => {
     const pattern = "^[A-Z]{3}$";
     expect(stringPatternGuard({ kind: "literal", datatype: "xsd:string", pattern })).toBe(

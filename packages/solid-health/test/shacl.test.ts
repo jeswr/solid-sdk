@@ -8,12 +8,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Quad } from "@rdfjs/types";
 import env from "@zazuko/env-node";
-import { Parser, type Store } from "n3";
+import { DataFactory, Parser, Store } from "n3";
 import SHACLValidator from "rdf-validate-shacl";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildDose,
   buildObservation,
+  buildSchedule,
   DOSE_STATUS,
   HEALTH,
   loincCode,
@@ -136,5 +137,21 @@ describe("exported health.shacl.ttl (sector conformance)", () => {
       [...store].filter((quad) => quad.predicate.value !== status),
     );
     expect(report.results.map((result) => result.path?.value)).toEqual([status]);
+  });
+
+  it("accepts schedules written by buildSchedule, and rejects a time that is not HH:MM", async () => {
+    const id = "https://pod.test/health/medications/pill.ttl#it-schedule";
+    const times = { time: "08:00", repeat: "P1D", timeZone: "Europe/London" } as const;
+    const modified = "2026-11-10T08:05:00Z";
+    for (const data of [times, { ...times, modified }, { modified }])
+      expect((await validate(exported, buildSchedule(id, data))).conforms).toBe(true);
+    const wrong = new Store([...buildSchedule(id, times)]);
+    const time = DataFactory.namedNode("https://schema.org/startTime");
+    wrong.removeMatches(null, time);
+    wrong.addQuad(DataFactory.namedNode(id), time, DataFactory.literal("8am"));
+    const report = await validate(exported, wrong);
+    expect(new Set(report.results.map((result) => result.path?.value))).toEqual(
+      new Set([time.value]),
+    );
   });
 });

@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.1.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.2.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -172,4 +172,29 @@
   sh:maxCount 1;
   sh:path <https://schema.org/startTime>;
   sh:datatype xsd:dateTime
+].
+<https://jeswr.org/ns/profiles/health/shapes#ScheduleShape> a sh:NodeShape;
+    sh:targetClass <https://schema.org/Schedule>;
+    sh:property [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "repeat";
+  sh:in ("P1D" "P1W");
+  sh:maxCount 1;
+  sh:path <https://schema.org/repeatFrequency>;
+  sh:datatype xsd:string
+], [
+  sh:name "timeZone";
+  sh:maxCount 1;
+  sh:path <https://schema.org/scheduleTimezone>;
+  sh:datatype xsd:string
+], [
+  sh:name "time";
+  sh:maxCount 1;
+  sh:path <https://schema.org/startTime>;
+  sh:datatype xsd:string;
+  sh:pattern "^(([01][0-9]|2[0-3]):[0-5][0-9])$"
 ].
