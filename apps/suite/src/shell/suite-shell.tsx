@@ -27,6 +27,7 @@ import { followsDrawerLink } from "@/components/interim-shell/suite-frame";
 import { useRoutePathname } from "@/lib/route-params";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
+import { BootFrame } from "./boot-frame";
 import { useSuiteEnvironment } from "./environment";
 import { setDocumentTitle } from "./lib/document-title";
 import { parseRailPreferences } from "./lib/preferences";
@@ -338,9 +339,10 @@ function ReadyShortcuts({ hasSidebar }: { hasSidebar: boolean }) {
 }
 
 export function SuiteShell(props: SuiteShellProps) {
+  const loading = <BootFrame sidebar={props.sidebar !== null} />;
   return (
-    <Suspense>
-      <SessionGuard>
+    <Suspense fallback={loading}>
+      <SessionGuard loading={loading}>
         <ShortcutsProvider>
           <ReadyShortcuts hasSidebar={props.sidebar !== null} />
           <Frame {...props} />
