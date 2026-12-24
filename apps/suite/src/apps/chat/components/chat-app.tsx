@@ -14,7 +14,15 @@ import {
 } from "@jeswr/suite-ui";
 import { MessageSquare, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
@@ -149,9 +157,19 @@ export function ChatEmpty() {
     </div>
   );
 }
+const focusDetailsToggle = () =>
+  document.querySelector<HTMLElement>('button[aria-label="Toggle details pane"]')?.focus();
 function Details({ url }: { url: string }) {
   const { client, setDetails, session } = useChat();
-  const inShell = useAppShell();
+  const narrow = useNarrow();
+  const pane = useRef<HTMLDivElement>(null);
+  // Closing the pane takes the keyboard back to the button that opens it.
+  useLayoutEffect(() => {
+    const node = pane.current;
+    return () => {
+      if (node?.contains(document.activeElement)) focusDetailsToggle();
+    };
+  }, []);
   const room = useRoom(url);
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
   const failure = (error: unknown, retry: () => void) =>
@@ -161,15 +179,22 @@ function Details({ url }: { url: string }) {
       <RemoteFailure url={url} error={error} retry={retry} />
     );
   return (
-    <div className="chat-details">
-      {!inShell && (
-        <div className="chat-details-heading">
-          <h2>Conversation details</h2>
-          <IconButton label="Close details" variant="ghost" onClick={() => setDetails(false)}>
-            <X size={18} aria-hidden="true" />
-          </IconButton>
-        </div>
-      )}
+    <div ref={pane} className="chat-details">
+      <div className="chat-details-heading">
+        {/* On a phone the pane is a dialog, which already has this as its name and heading. */}
+        {narrow ? <p aria-hidden="true">Conversation details</p> : <h2>Conversation details</h2>}
+        <IconButton
+          label="Close details"
+          variant="ghost"
+          onClick={() => {
+            // Not every browser focuses a button that is clicked.
+            focusDetailsToggle();
+            setDetails(false);
+          }}
+        >
+          <X size={18} aria-hidden="true" />
+        </IconButton>
+      </div>
       {room.data?.remote && (
         <p className="chat-hint">
           Kept at {roomHost(url)}. Whoever runs that pod can read and change everything in it.

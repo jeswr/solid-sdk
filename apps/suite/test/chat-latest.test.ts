@@ -189,3 +189,19 @@ it("knows a name once it has been read, and one's own from the start", async () 
   const name = await client.profile(BOB);
   expect(client.knownName(BOB)).toBe(name);
 });
+
+it("keeps a deleted reply in its thread", async () => {
+  vi.setSystemTime(NOW);
+  const room = await client.createRoom({ name: "Garden", members: [] });
+  const root = await client.send(room.url, "Beans are up", at("2026-11-20T09:00:00Z"));
+  const reply = await client.send(room.url, "Lovely", {
+    ...at("2026-11-20T10:00:00Z"),
+    inReplyTo: root.id,
+  });
+  await client.remove(room.url, reply.id);
+  const { messages } = await client.messages(room.url);
+  expect(messages.find(({ id }) => id === reply.id)).toMatchObject({
+    deleted: true,
+    inReplyTo: root.id,
+  });
+});
