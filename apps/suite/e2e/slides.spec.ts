@@ -691,8 +691,17 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await expect(deleted).toBeVisible();
   // The keyboard goes on from the next presentation, not from the top of the page.
   await expect(page.locator(":is([data-deck], [data-deck] *):focus")).toHaveCount(1);
+  const deleting = () =>
+    page.evaluate(() =>
+      Object.values(localStorage).some((value) => /trash\\?":\[\{/.test(String(value))),
+    );
+  await expect.poll(deleting).toBe(true);
+  // The message stays for as long as the pointer rests on it, and it can open under the pointer.
+  await page.mouse.move(0, 0);
   // It moves once it can no longer be undone.
   await expect(deleted).toBeHidden({ timeout: 10_000 });
+  // Loading another page while the file is moving stops it until Slides is opened again.
+  await expect.poll(deleting).toBe(false);
   const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
   await expect(async () => {
     await page.goto("/drive/trash");
