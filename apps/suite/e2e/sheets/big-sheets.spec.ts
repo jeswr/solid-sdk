@@ -61,7 +61,8 @@ async function listen(page: Page) {
     new MutationObserver(() => {
       for (const part of document.querySelectorAll('[role="status"], [data-sonner-toast]')) {
         const text = part.textContent?.trim();
-        if (text && !heard.includes(text)) heard.push(text);
+        const { width, height } = part.getBoundingClientRect();
+        if (text && width > 40 && height > 10 && !heard.includes(text)) heard.push(text);
       }
     }).observe(document.body, { childList: true, characterData: true, subtree: true });
   });
@@ -83,6 +84,8 @@ test("uploads 20,000 rows, edits them, takes the edits back and keeps the rest a
     },
   );
   expect(await heard(page)).toContain("Opening people.csv…");
+  // The grid's own loading bars had no width: the page was blank for seconds while it opened.
+  expect(await heard(page)).toContain("Opening this spreadsheet…");
   await expect(page.getByText("Opening people.csv…")).toHaveCount(0);
   expect(await cell(page, ROWS, 1)).toBe(`Person ${ROWS - 1}`);
 

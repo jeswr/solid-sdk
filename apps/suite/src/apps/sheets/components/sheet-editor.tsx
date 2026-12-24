@@ -407,11 +407,7 @@ function Grid({
               <Button onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
             </div>
           ) : (
-            <div className="sht-skeleton" role="status" aria-label="Loading spreadsheet grid">
-              <span />
-              <span />
-              <span />
-            </div>
+            <p role="status">Opening this spreadsheet…</p>
           )}
         </div>
       )}
