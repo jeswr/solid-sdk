@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { attachmentLabel, isAttachmentLink } from "./attachments";
+import { attachmentTitle, isAttachmentLink } from "./attachments";
 import { parseMessageText } from "./markdown";
 import type { InlineNode } from "./types";
 
@@ -16,7 +16,7 @@ function flatten(nodes: readonly InlineNode[], room: string | undefined): string
           return `@${node.label}`;
         case "link":
           return room !== undefined && isAttachmentLink(node.href, room)
-            ? attachmentLabel(node.href)
+            ? attachmentTitle(node.href)
             : node.label;
         default:
           return node.value;

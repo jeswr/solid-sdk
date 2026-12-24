@@ -45,6 +45,7 @@ let me: ChatClient;
 let bob: ChatClient;
 beforeEach(async () => {
   vi.restoreAllMocks();
+  vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   localStorage.clear();
   pod = createDemoPod({ root: ROOT });
   me = new ChatClient(pod.fetch, ROOT, ME, pod.fetch, "Alice", false, undefined, "demo");
@@ -94,8 +95,15 @@ const notice = () => {
   };
   return { title: title.props.children, description, action };
 };
+/** The dialog in front: the list of blocked people opens over Chat's settings. */
 const dialog = () =>
-  document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+  ([...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')].at(-1) ??
+    null) as HTMLElement;
+/** Opens Chat's settings, and from there the people who are blocked once they are known. */
+const openBlocked = async (host: ParentNode, count = 1) => {
+  await click(button(host, "Chat settings"));
+  await click(await vi.waitFor(() => button(dialog(), `Blocked people (${count})`)));
+};
 
 it("hides a blocked person's messages, shows one on request, and unblocks from the list", async () => {
   const room = await me.createRoom({ name: "Club", members: [BOB] });
@@ -130,12 +138,16 @@ it("hides a blocked person's messages, shows one on request, and unblocks from t
   expect(article(host, rude.id).textContent).not.toContain("rude");
   expect(document.activeElement).toBe(article(host, rude.id));
 
-  await click(button(host, "Blocked people (1)"));
+  await openBlocked(host);
   expect(dialog().textContent).toContain("Bob Fennick");
   await click(button(dialog(), "Unblock Bob Fennick"));
   await vi.waitFor(() => expect(dialog().textContent).toContain("You haven't blocked anyone"));
   expect((await me.blockedPeople()).people).toEqual([]);
   await vi.waitFor(() => expect(host.textContent).toContain("Something rude"));
+  // The button that opened the list went with the last person in it: focus stays in the settings.
+  await click(button(dialog(), "Close"));
+  await vi.waitFor(() => expect(dialog().contains(document.activeElement)).toBe(true));
+  expect(document.activeElement?.textContent).toContain("You haven't blocked anyone");
 });
 
 it("still knows by name whom you blocked, without asking them, until you unblock them", async () => {
@@ -144,8 +156,7 @@ it("still knows by name whom you blocked, without asking them, until you unblock
   local.setBlockedName(BOB, "Bob Fennick");
   const asked = vi.spyOn(ChatClient.prototype, "profile");
   const { host } = await mount(h(ChatApp, { children: null }));
-  await vi.waitFor(() => button(host, "Blocked people (1)"));
-  await click(button(host, "Blocked people (1)"));
+  await openBlocked(host);
   await click(button(dialog(), "Unblock Bob Fennick"));
   expect(asked).not.toHaveBeenCalledWith(BOB);
   await vi.waitFor(() => expect(local.blockedName(BOB)).toBeUndefined());
@@ -196,7 +207,8 @@ it("knows a blocked person however an invitation or a message spells their addre
       truncated: false,
     } as never);
     const { host, unmount } = await open(own.url);
-    await vi.waitFor(() => expect(host.textContent).toContain("Blocked people"));
+    await click(button(host, "Chat settings"));
+    await vi.waitFor(() => button(dialog(), "Blocked people (1)"));
     expect(host.textContent).not.toContain("Room invitation");
     await unmount();
   }
@@ -216,7 +228,8 @@ it("puts the list back when a block could not be saved", async () => {
   await vi.waitFor(() => button(dialog(), "Block"));
   await click(button(dialog(), "Block"));
   await vi.waitFor(() => expect(article(host, sent.id).textContent).toContain("Hello there"));
-  expect(host.textContent).not.toContain("Blocked people");
+  await click(button(host, "Chat settings"));
+  expect(dialog().textContent).toContain("You haven't blocked anyone");
 });
 
 it("offers, in your own room, to remove the person, block them and copy the report", async () => {
@@ -336,7 +349,7 @@ it("keeps a block on this device, and says so, when the pod can't keep the list 
   await vi.waitFor(() => expect(notice().title).toBe("Bob Fennick is blocked on this device"));
   expect(notice().description).toContain("couldn't confirm a private place for the list");
   expect((await me.blockedPeople()).people).toEqual([]);
-  await click(button(host, "Blocked people (1)"));
+  await openBlocked(host);
   expect(dialog().textContent).toContain("kept on this device only");
   expect(dialog().textContent).toContain("On this device only");
   expect(dialog().textContent).not.toContain("only you can open");
@@ -346,7 +359,7 @@ it("keeps a block on this device, and says so, when the pod can't keep the list 
   await vi.waitFor(() =>
     expect(again.host.textContent).toContain("Message from someone you blocked"),
   );
-  await click(button(again.host, "Blocked people (1)"));
+  await openBlocked(again.host);
   await click(button(dialog(), "Unblock Bob Fennick"));
   await vi.waitFor(() => expect(dialog().textContent).toContain("You haven't blocked anyone"));
   expect(new ChatLocalState(ME).blockedHere(ROOT)).toEqual([]);
@@ -358,8 +371,7 @@ it("says where the list is until it has moved out of the settings folder", async
     ifNoneMatch: "*",
   });
   const { host } = await mount(h(ChatApp, { children: null }));
-  await vi.waitFor(() => button(host, "Blocked people (1)"));
-  await click(button(host, "Blocked people (1)"));
+  await openBlocked(host);
   await vi.waitFor(() => expect(dialog().textContent).toContain("in your pod's settings folder"));
 });
 
@@ -372,7 +384,8 @@ it("says when it can't tell whom you've blocked, and looks again when asked", as
   await vi.waitFor(() => expect(host.textContent).toContain("Couldn't check whom you've blocked"));
   failing.mockRestore();
   await click(button(host, "Try again"));
-  await vi.waitFor(() => button(host, "Blocked people (1)"));
+  await click(button(host, "Chat settings"));
+  await vi.waitFor(() => button(dialog(), "Blocked people (1)"));
   expect(host.textContent).not.toContain("Couldn't check");
 });
 

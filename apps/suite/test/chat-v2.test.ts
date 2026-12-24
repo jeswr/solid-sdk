@@ -335,7 +335,7 @@ it("merges member days, binds authors, drops forged messages/Like/Undo, and igno
     (await client.messages(ROOM, { before: AT, since: AT, days: 1 })).messages.find(
       (m) => m.id === id,
     )?.reactions,
-  ).toEqual([{ emoji: "👍", count: 1, reactedByMe: false }]);
+  ).toEqual([{ emoji: "👍", count: 1, reactedByMe: false, people: [ALICE] }]);
   expect(
     pod.calls
       .filter((c) => c.method === "GET" && /2026\/11\/11.ttl$/.test(c.url))
@@ -678,7 +678,7 @@ it.each(
     const page = await client.messages(ROOM, { before: AT, since: AT, days: 1 });
     expect(page.dropped).toBe(counted ? 1 : 0);
     expect(page.messages.map((m) => m.id)).toEqual([message.id]);
-    expect(page.messages[0]?.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+    expect(page.messages[0]?.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true, people: [ALICE] }]);
     expect(await client.unreadCounts([{ url: ROOM }])).toEqual({ [ROOM]: 0 });
     const search = await client.search("garden", { days: 1, timeZone: "UTC" });
     expect(search.results.map((result) => result.message.id)).toEqual([message.id]);
@@ -829,6 +829,7 @@ it("preserves member-bound cached messages and reactions, reading index and targ
       emoji: "❤️",
       count: 1,
       reactedByMe: false,
+      people: [ALICE],
     });
   }
 });

@@ -121,20 +121,22 @@ test("a link names the person to write to, and later opens the same conversation
   );
 });
 
-test("the phone emoji menu fits the screen and leaves the room's header in view", async ({
-  page,
-}) => {
+test("the emoji picker fits the screen and leaves the room's header in view", async ({ page }) => {
   await createRoom(page, "Emoji room");
   await page.getByRole("button", { name: "Insert emoji", exact: true }).click();
-  const menu = page.getByRole("menu");
-  await expect(menu).toBeVisible();
-  const box = await menu.boundingBox();
-  expect(box?.x).toBeGreaterThanOrEqual(0);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
-  await menu
-    .getByRole("menuitem", { name: /^Insert/ })
-    .last()
-    .click();
+  const picker = page.getByRole("dialog", { name: "Insert emoji", exact: true });
+  await expect(picker.getByRole("gridcell").first()).toBeVisible();
+  // A sheet on a phone: it slides in, so wait until it is where it stays.
+  await expect(async () => {
+    const box = await picker.boundingBox();
+    const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect(box?.y).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height + 1);
+  }).toPass();
+  await picker.getByRole("gridcell").first().click();
+  await expect(picker).toBeHidden();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
   // Focus used to scroll the room itself, which cut its header off.
   expect(await page.locator(".chat-room").evaluate((room) => room.scrollTop)).toBe(0);

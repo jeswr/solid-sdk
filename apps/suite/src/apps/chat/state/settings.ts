@@ -3,7 +3,13 @@
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useSyncExternalStore } from "react";
 import type { ChatPreferences } from "../lib/client";
-import { type ChatSettings, changeRoomSetting, type RoomSetting } from "../lib/model";
+import {
+  type ChatSettings,
+  changeRoomSetting,
+  putRoomSettings,
+  type RoomSetting,
+  type RoomSettings,
+} from "../lib/model";
 import { useChat } from "./chat-context";
 
 /**
@@ -34,5 +40,10 @@ export function useChangeSettings() {
       change((settings) => changeRoomSetting(settings, room, setting, on)),
     [change],
   );
-  return { change, changeRoom };
+  /** One conversation's settings back as they were, for Undo. */
+  const restoreRoom = useCallback(
+    (before: RoomSettings) => change((settings) => putRoomSettings(settings, before)),
+    [change],
+  );
+  return { change, changeRoom, restoreRoom };
 }

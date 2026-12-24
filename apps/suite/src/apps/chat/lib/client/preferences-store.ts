@@ -5,12 +5,14 @@ import {
   CHAT_SETTINGS_KEY,
   ChatIoError,
   type ChatSettings,
+  changeRoomSetting,
   markRoomRead,
   parseChatSettings,
   type ReadPreferences,
   readPreferencesSchema,
   roomContainer,
   strongEtag,
+  unmarkRoomRead,
 } from "../model";
 
 type Document = Record<string, unknown>;
@@ -102,9 +104,38 @@ export class PreferencesStore {
         room,
         at,
       );
-      return { ...document, [CHAT_READ_PREFERENCE_KEY]: data };
+      const settings = parseChatSettings(document[CHAT_SETTINGS_KEY]);
+      const marked = settings.rooms.some(
+        (entry) => entry.unread && entry.roomId === roomContainer(room),
+      );
+      return {
+        ...document,
+        [CHAT_READ_PREFERENCE_KEY]: data,
+        // Reading it is what "Mark as unread" was waiting for.
+        ...(marked && { [CHAT_SETTINGS_KEY]: changeRoomSetting(settings, room, "unread", false) }),
+      };
     });
     return data;
+  }
+  /** Undoes `markRead(room, at)`: back to `before`, and marked as unread again if it was. */
+  async unmarkRead(room: string, at: Date, before: number | null, marked: boolean): Promise<void> {
+    await this.change((document) => ({
+      ...document,
+      [CHAT_READ_PREFERENCE_KEY]: unmarkRoomRead(
+        readPreferencesSchema.parse(document[CHAT_READ_PREFERENCE_KEY]),
+        room,
+        at,
+        before,
+      ),
+      ...(marked && {
+        [CHAT_SETTINGS_KEY]: changeRoomSetting(
+          parseChatSettings(document[CHAT_SETTINGS_KEY]),
+          room,
+          "unread",
+          true,
+        ),
+      }),
+    }));
   }
   async changeSettings(update: (settings: ChatSettings) => ChatSettings): Promise<void> {
     await this.change((document) => ({

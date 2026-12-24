@@ -1,50 +1,42 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  Button,
-  CountBadge,
-  EmptyState,
-  Label,
-  LoadingSkeleton,
-  renderAsync,
-  Switch,
-} from "@jeswr/suite-ui";
-import { BellOff, ChevronRight, MessageSquare, Pin, Plus } from "lucide-react";
+import { Button, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
+import { ChevronRight, MessageSquare, Plus } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CreateButton } from "@/components/create-button";
-import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppHeading } from "@/shell/app-frame";
-import { desktopPermission, requestDesktopPermission } from "@/shell/notifications/desktop";
-import { useNeedsConnection } from "@/shell/sync/requires-online";
+import { desktopPermission } from "@/shell/notifications/desktop";
 import {
-  classifyChatError,
+  type ChatClient,
   isClosedRoom,
   type JoinedRoom,
   type Room,
   type RoomSummary,
   type UnreadableRoom,
 } from "../lib/client";
-import { type RoomSettings, roomSettings } from "../lib/model";
-import { messagePreview, shortWhen } from "../lib/text";
+import { roomSettings } from "../lib/model";
 import { useDesktopAlerts } from "../state/alerts";
 import { useChat, useRoomSummaries, useRooms, useSolidOsChats } from "../state/chat-context";
 import { unreachable } from "../state/remembered";
-import { useChangeSettings, useChatPreferences } from "../state/settings";
+import { useChatPreferences } from "../state/settings";
 import { useUnreadTitle } from "../state/unread-title";
-import { ChatAvatar, RoomAvatar } from "./avatar";
-import { ChatFailure, PersonName, RoomName } from "./chat-app";
+import { ChatFailure } from "./chat-app";
+import { ChatSettingsEntry } from "./chat-settings";
+import {
+  ConversationRow,
+  isShown,
+  type Latest,
+  UnreadableRow,
+  type Unsent,
+} from "./conversation-row";
+import "./chat-list.css";
 import { Invitations } from "./invitations";
-import { ReopenRooms, roomHost } from "./remote-room";
-import { BlockedPeopleEntry, useHiddenRoom } from "./safety";
+import { ReopenRooms } from "./remote-room";
+import { BlockedUnknown, useHiddenRoom } from "./safety";
+import { ReadReceiptsSwitch } from "./seen";
 
-/** The newest thing said in a room, whether or not the pod has it yet. */
-interface Latest {
-  author: string | undefined;
-  content: string;
-  published: string;
-}
 const MINUTE = 60_000;
 /** The current minute, so "Yesterday" and today's times stay right on an open page. */
 function useMinute(): Date {
@@ -55,116 +47,21 @@ function useMinute(): Date {
   }, []);
   return now;
 }
-/** "You: " for one's own words, a first name in a room, and nothing for the person written to. */
-function Preview({ room, latest }: { room: Room; latest: Latest }) {
-  const { session } = useChat();
-  return (
-    <>
-      {latest.author === session.webId
-        ? "You: "
-        : !room.isDirect && (
-            <>
-              <PersonName webId={latest.author ?? ""} first />:{" "}
-            </>
-          )}
-      {messagePreview(latest.content, room.url)}
-    </>
-  );
-}
-function ConversationRow({
-  room,
-  unread = 0,
-  latest,
-  settings,
-  now,
-}: {
-  room: Room;
-  unread?: number;
-  latest?: Latest | undefined;
-  settings?: RoomSettings | undefined;
-  now: Date;
-}) {
-  const path = `/chat/r/${encodeRef(room.url)}`;
-  const pathname = useRoutePathname();
-  return (
-    <li>
-      <Link
-        href={path}
-        aria-current={pathname === path || pathname.startsWith(`${path}/`) ? "page" : undefined}
-        className="chat-room-link"
-        data-unread={unread > 0 && !settings?.muted ? "" : undefined}
-      >
-        <RoomAvatar room={room} />
-        <span className="chat-room-text">
-          <span className="chat-room-line">
-            <span className="chat-room-label">
-              <RoomName room={room} />
-            </span>
-            {settings?.pinned && <Pin className="chat-room-mark" size={14} aria-label="Pinned" />}
-            {settings?.muted && <BellOff className="chat-room-mark" size={14} aria-label="Muted" />}
-            {latest && (
-              <time className="chat-room-time" dateTime={latest.published}>
-                {shortWhen(new Date(latest.published), now)}
-              </time>
-            )}
-          </span>
-          {room.remote && <span className="chat-room-host">Kept at {roomHost(room.url)}</span>}
-          {(latest || unread > 0) && (
-            <span className="chat-room-line">
-              <span className="chat-room-preview">
-                {latest && <Preview room={room} latest={latest} />}
-              </span>
-              {unread > 0 && <CountBadge count={unread} />}
-            </span>
-          )}
-        </span>
-      </Link>
-    </li>
-  );
-}
-/** A joined room that shows no messages for now, and why. */
-function UnreadableRow({ room }: { room: UnreadableRoom }) {
-  const { client, outbox } = useChat();
-  const own = client.canOpen(room.url);
-  const host = roomHost(room.url);
-  const name = room.known?.name || (own ? "Unavailable room" : `Conversation at ${host}`);
-  const unsent = outbox.some((item) => item.room === room.url && item.status === "failed");
-  const category = classifyChatError(room.error);
-  const state = own
-    ? undefined
-    : isClosedRoom(room)
-      ? `Kept at ${host}`
-      : room.error === undefined
-        ? "Opening…"
-        : category === "unreachable"
-          ? `${host} isn't answering`
-          : category === "reauth" || category === "forbidden"
-            ? `${host} didn't let you in`
-            : "Couldn't be opened";
-  return (
-    <li className={own ? "chat-broken-room" : undefined}>
-      <Link href={`/chat/r/${encodeRef(room.url)}`} className={own ? undefined : "chat-room-link"}>
-        {own ? (
-          name
-        ) : (
-          <>
-            <ChatAvatar
-              id={room.known?.partner ?? room.url}
-              name={name}
-              room={!room.known?.partner}
-            />
-            <span className="chat-room-text">
-              <span className="chat-room-label">{name}</span>
-              <span className="chat-room-preview">
-                {state}
-                {unsent && " · Message not sent"}
-              </span>
-            </span>
-          </>
-        )}
-      </Link>
-    </li>
-  );
+/**
+ * How many messages of each room wait to be read. What was just read counts at once, before the
+ * rooms themselves are read again.
+ */
+function useUnread(summaries: Record<string, RoomSummary> | undefined): (url: string) => number {
+  const read = useChatPreferences()?.read;
+  return useMemo(() => {
+    const markers = new Map(read?.map(({ roomId, lastRead }) => [roomId, lastRead ?? -Infinity]));
+    return (url) => {
+      const summary = summaries?.[url];
+      if (!summary?.unread) return 0;
+      const newest = Date.parse(summary.latest?.published ?? "");
+      return newest <= (markers.get(url) ?? -Infinity) ? 0 : summary.unread;
+    };
+  }, [read, summaries]);
 }
 /** Unread messages that ask for attention: not those of a muted or archived conversation. */
 function useRoomSignals(
@@ -172,11 +69,12 @@ function useRoomSignals(
   summaries: Record<string, RoomSummary> | undefined,
 ) {
   const settings = useChatPreferences()?.settings;
+  const unread = useUnread(summaries);
   useDesktopAlerts(rooms, summaries);
   useUnreadTitle(
     rooms.reduce((total, { url }) => {
-      const { muted, archived } = roomSettings(settings, url);
-      return muted || archived ? total : total + (summaries?.[url]?.unread ?? 0);
+      const { muted, archived, unread: marked } = roomSettings(settings, url);
+      return muted || archived ? total : total + Math.max(unread(url), marked ? 1 : 0);
     }, 0),
   );
 }
@@ -199,41 +97,6 @@ function Watch() {
 export function BackgroundWatch() {
   const wanted = useChatPreferences()?.settings.alerts;
   return wanted && desktopPermission() === "granted" ? <Watch /> : null;
-}
-/** Asks the browser only when it is switched on here. */
-function AlertsSwitch() {
-  const id = useId();
-  const settings = useChatPreferences()?.settings;
-  const { change } = useChangeSettings();
-  const needsConnection = useNeedsConnection();
-  const [permission, setPermission] = useState(desktopPermission);
-  const [busy, setBusy] = useState(false);
-  if (permission === "unsupported" || !settings) return null;
-  const set = async (on: boolean) => {
-    const allowed = on ? await requestDesktopPermission() : permission;
-    setPermission(allowed);
-    if (!on || allowed === "granted") await change((now) => ({ ...now, alerts: on }));
-  };
-  return (
-    <div className="chat-alerts">
-      <Switch
-        id={id}
-        checked={settings.alerts && permission === "granted"}
-        disabled={busy || permission === "denied" || needsConnection.disabled}
-        aria-describedby={`${id}-hint`}
-        onCheckedChange={(on) => {
-          setBusy(true);
-          void set(on).finally(() => setBusy(false));
-        }}
-      />
-      <Label htmlFor={id}>Desktop alerts</Label>
-      <p className="chat-hint" id={`${id}-hint`}>
-        {permission === "denied"
-          ? "Your browser blocks alerts from this site. Allow them in its settings first."
-          : "For new messages, while Chat is open in the background."}
-      </p>
-    </div>
-  );
 }
 /** Newest conversation first; one with no known message sorts by when it was made. */
 export function sortConversations(
@@ -261,22 +124,77 @@ function SolidOsChats({ joined, now }: { joined: readonly JoinedRoom[] | undefin
       <h2>Made in SolidOS</h2>
       <ul>
         {rooms.map((room) => (
-          <ConversationRow key={room.url} room={room} now={now} />
+          <ConversationRow key={room.url} room={room} joined={false} now={now} />
         ))}
       </ul>
       <p className="chat-hint">Read them here; reply in SolidOS.</p>
     </section>
   );
 }
+type Filter = "all" | "unread" | "direct" | "rooms";
+const FILTERS: readonly (readonly [Filter, string])[] = [
+  ["all", "All"],
+  ["unread", "Unread"],
+  ["direct", "Direct"],
+  ["rooms", "Rooms"],
+];
+/** Fewer conversations than this are seen at a glance. */
+export const FILTERS_FROM = 6;
+/** The filter chosen last, so that going back from a conversation shows the same list. */
+const chosenFilter = new WeakMap<ChatClient, Filter>();
+function Filters({ value, onChange }: { value: Filter; onChange: (value: Filter) => void }) {
+  return (
+    <fieldset className="chat-filters">
+      <legend className="sr-only">Show</legend>
+      {FILTERS.map(([filter, label]) => (
+        <button
+          key={filter}
+          type="button"
+          aria-pressed={value === filter}
+          onClick={() => onChange(filter)}
+        >
+          {label}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+/** What was written in each conversation and not sent. The one on screen shows its own draft. */
+function useDrafts(rooms: readonly Room[]): Map<string, { text: string; at: number }> {
+  const { local } = useChat();
+  const pathname = useRoutePathname();
+  const read = () =>
+    JSON.stringify(
+      rooms.flatMap(({ url, solidOs }) => {
+        const text = solidOs ? "" : local.draft(url);
+        return text.trim() && !isShown(pathname, url) ? [[url, text, local.draftAt(url)]] : [];
+      }),
+    );
+  const key = useSyncExternalStore(local.subscribe, read, () => "[]");
+  return useMemo(
+    () =>
+      new Map(
+        (JSON.parse(key) as [string, string, number][]).map(([url, text, at]) => [
+          url,
+          { text, at },
+        ]),
+      ),
+    [key],
+  );
+}
 function Conversations({ page }: { page: boolean }) {
-  const { outbox } = useChat();
+  const { client, outbox } = useChat();
   const { rooms, hidden, joined } = useListedRooms();
   const summaries = useRoomSummaries(rooms.data);
   const settings = useChatPreferences()?.settings;
+  const unread = useUnread(summaries.data);
+  const drafts = useDrafts(joined);
+  const pathname = useRoutePathname();
   useRoomSignals(joined, summaries.data);
   const now = useMinute();
   const sorted = useMemo(() => {
     const newest = new Map<string, Latest>();
+    const failed = new Map<string, Unsent>();
     const offer = (room: string, message: Latest) => {
       const current = newest.get(room);
       if (!current || Date.parse(message.published) >= Date.parse(current.published))
@@ -290,30 +208,65 @@ function Conversations({ page }: { page: boolean }) {
           published: latest.published,
         });
     // A message on its way shows at once, as it does in the room.
-    for (const item of outbox)
+    for (const item of outbox) {
       if (item.published)
         offer(item.room, {
           author: item.author,
           content: item.content,
           published: item.published,
+          sending: item.status === "sending",
         });
-    return sortConversations(joined, (room) => newest.get(room.url)).map((room) => ({
-      room,
-      latest: newest.get(room.url),
-      unread: (summaries.data?.[room.url] as RoomSummary | undefined)?.unread ?? 0,
-      settings: roomSettings(settings, room.url),
-    }));
-  }, [joined, summaries.data, outbox, settings]);
-  const row = (entry: (typeof sorted)[number]) => (
-    <ConversationRow key={entry.room.url} {...entry} now={now} />
-  );
-  const listed = sorted.filter((entry) => !entry.settings.archived);
-  const archived = sorted.filter((entry) => entry.settings.archived);
+      if (item.status === "failed") failed.set(item.room, { kind: "failed", text: item.content });
+    }
+    // A conversation someone is still writing in stays near the top, at the time they last wrote.
+    const order = ({ url }: Room): Latest | undefined => {
+      const latest = newest.get(url);
+      const draft = drafts.get(url);
+      if (!draft || draft.at <= Date.parse(latest?.published ?? "")) return latest;
+      if (!draft.at) return latest;
+      return { author: undefined, content: "", published: new Date(draft.at).toISOString() };
+    };
+    return sortConversations(joined, order).map((room) => {
+      const draft = drafts.get(room.url);
+      return {
+        room,
+        latest: newest.get(room.url),
+        unsent:
+          failed.get(room.url) ?? (draft && ({ kind: "draft", text: draft.text } satisfies Unsent)),
+        unread: unread(room.url),
+        settings: roomSettings(settings, room.url),
+      };
+    });
+  }, [joined, summaries.data, outbox, settings, unread, drafts]);
+  type Entry = (typeof sorted)[number];
+  const row = (entry: Entry) => <ConversationRow key={entry.room.url} {...entry} now={now} />;
   const unreadable = (rooms.data ?? []).filter(
     (room): room is UnreadableRoom => "error" in room && !hidden(room),
   );
-  const closed = unreadable.filter(isClosedRoom);
-  const broken = unreadable.filter((room) => !closed.includes(room));
+  const [chosen, setChosen] = useState<Filter>(() => chosenFilter.get(client) ?? "all");
+  const filtered =
+    sorted.filter((entry) => !entry.settings.archived).length + unreadable.length >= FILTERS_FROM;
+  const filter = filtered ? chosen : "all";
+  // Opening an unread conversation reads it: it stays in the list until another is opened.
+  const kept = useRef(new Set<string>());
+  const wanted = ({ room, unread, settings }: Entry) =>
+    filter === "all" ||
+    (filter === "unread"
+      ? unread > 0 || settings.unread || (kept.current.has(room.url) && isShown(pathname, room.url))
+      : room.isDirect === (filter === "direct"));
+  const shown = sorted.filter(wanted);
+  useEffect(() => {
+    kept.current = new Set(filter === "unread" ? shown.map(({ room }) => room.url) : []);
+  });
+  const listed = shown.filter((entry) => !entry.settings.archived);
+  const archived = shown.filter((entry) => entry.settings.archived);
+  const known = unreadable.filter(
+    (room) =>
+      filter === "all" ||
+      (filter !== "unread" && (room.known?.partner !== undefined) === (filter === "direct")),
+  );
+  const closed = known.filter(isClosedRoom);
+  const broken = known.filter((room) => !closed.includes(room));
   return (
     <>
       {/* On a phone the page has the round button of the other apps instead. */}
@@ -324,6 +277,15 @@ function Conversations({ page }: { page: boolean }) {
         </Link>
       </Button>
       <Invitations />
+      {filtered && (
+        <Filters
+          value={filter}
+          onChange={(next) => {
+            chosenFilter.set(client, next);
+            setChosen(next);
+          }}
+        />
+      )}
       {renderAsync({
         loading: !rooms.data && rooms.status === "loading" && (
           <LoadingSkeleton preset="list" count={3} />
@@ -334,6 +296,17 @@ function Conversations({ page }: { page: boolean }) {
         children: (
           <section>
             <h2 className="sr-only">Conversations</h2>
+            {filter !== "all" && listed.length + broken.length === 0 && (
+              <p className="chat-hint" role="status">
+                {
+                  {
+                    unread: "No unread conversations.",
+                    direct: "No direct messages here.",
+                    rooms: "No rooms here.",
+                  }[filter]
+                }
+              </p>
+            )}
             {rooms.data?.length === 0 ? (
               page ? (
                 <EmptyState
@@ -379,7 +352,7 @@ function Conversations({ page }: { page: boolean }) {
           <ReopenRooms rooms={closed.map((room) => room.url)} />
         </section>
       )}
-      <SolidOsChats joined={rooms.data} now={now} />
+      {(filter === "all" || filter === "rooms") && <SolidOsChats joined={rooms.data} now={now} />}
       {rooms.data && unreachable(rooms) ? (
         <p className="chat-hint" role="status">
           Can't reach your storage. This is the list as it was last read.
@@ -395,8 +368,10 @@ function Conversations({ page }: { page: boolean }) {
           </p>
         )
       )}
-      <BlockedPeopleEntry />
-      {joined.length > 0 && <AlertsSwitch />}
+      <BlockedUnknown />
+      <ChatSettingsEntry>
+        <ReadReceiptsSwitch />
+      </ChatSettingsEntry>
     </>
   );
 }

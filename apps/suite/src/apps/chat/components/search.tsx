@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -14,6 +15,8 @@ import { SearchError, type SearchSnippet } from "../lib/search";
 import { useAsync, useChat, useRooms } from "../state/chat-context";
 import { messageHref } from "../state/search-items";
 import { ChatFailure, PersonName } from "./chat-app";
+import { GoToDateButton } from "./past-messages";
+import { starredHref } from "./starred";
 
 function Snippet({ snippet }: { snippet: SearchSnippet }) {
   const parts: ReactNode[] = [];
@@ -95,6 +98,17 @@ function RoomSearch({ room, term }: { room: string; term: string }) {
           Search all conversations
         </Link>
       </p>
+      {found && !("error" in found) && (
+        <div className="chat-search-more">
+          <GoToDateButton room={found} />
+          <Button asChild variant="outline">
+            <Link href={starredHref(room)}>
+              <Star size={16} aria-hidden="true" />
+              Starred messages
+            </Link>
+          </Button>
+        </div>
+      )}
     </>
   );
 }

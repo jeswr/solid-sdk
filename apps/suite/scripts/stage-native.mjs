@@ -92,7 +92,7 @@ export default function ChatLayout() {
 }
 `,
   );
-  for (const page of ["page.tsx", "new/page.tsx", "search/page.tsx"])
+  for (const page of ["page.tsx", "new/page.tsx", "search/page.tsx", "starred/page.tsx"])
     await writeFile(join(chat, page), "export default function Page() {\n  return null;\n}\n");
   await rm(join(chat, "r/[ref]/layout.tsx"));
   for (const path of await filesUnder(chat))

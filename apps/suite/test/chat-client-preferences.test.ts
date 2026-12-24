@@ -7,6 +7,7 @@ import {
   ChatIoError,
   changeRoomSetting,
   parseChatSettings,
+  putRoomSettings,
   type RoomSetting,
   roomSettings,
 } from "../src/apps/chat/lib/model";
@@ -108,6 +109,7 @@ const setting = (roomId: string, on: Partial<Record<RoomSetting, boolean>>) => (
   pinned: false,
   muted: false,
   archived: false,
+  unread: false,
   ...on,
 });
 it("keeps settings and read positions beside each other in one file", async () => {
@@ -186,4 +188,44 @@ it("holds a conversation either pinned or archived, and forgets one with neither
   now = changeRoomSetting(now, OTHER, "pinned", false);
   expect(now.rooms.map(({ roomId }) => roomId)).toEqual([ROOM]);
   expect(roomSettings(undefined, OTHER)).toEqual(setting(OTHER, {}));
+});
+it("keeps a conversation marked as unread until it is read, and can undo reading it", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const store = new PreferencesStore(pod.fetch, ROOT);
+  await store.markRead(ROOM, new Date(10));
+  await store.changeSettings((now) => changeRoomSetting(now, ROOM, "unread", true));
+  await store.changeSettings((now) => changeRoomSetting(now, OTHER, "unread", true));
+  await store.changeSettings((now) => changeRoomSetting(now, ROOM, "muted", true));
+  // Another device sees the mark, and reading there clears it in the same write.
+  const device = new PreferencesStore(pod.fetch, ROOT);
+  await device.read();
+  expect(roomSettings(device.snapshot()?.settings, ROOM).unread).toBe(true);
+  await device.markRead(ROOM, new Date(20));
+  expect(device.snapshot()?.settings.rooms).toEqual([
+    setting(ROOM, { muted: true }),
+    setting(OTHER, { unread: true }),
+  ]);
+  await device.unmarkRead(ROOM, new Date(20), 10, true);
+  expect(device.snapshot()).toEqual({
+    read: [{ roomId: ROOM, lastRead: 10 }],
+    settings: {
+      alerts: false,
+      rooms: [setting(ROOM, { muted: true, unread: true }), setting(OTHER, { unread: true })],
+    },
+  });
+  // Read further since then: undoing the earlier one changes nothing, and marks nothing.
+  await device.markRead(ROOM, new Date(30));
+  await device.markRead(ROOM, new Date(40));
+  await device.unmarkRead(ROOM, new Date(30), 10, false);
+  expect(device.snapshot()?.read).toEqual([{ roomId: ROOM, lastRead: 40 }]);
+  expect(roomSettings(device.snapshot()?.settings, ROOM).unread).toBe(false);
+});
+it("puts one conversation's settings back exactly, and drops an entry with nothing set", () => {
+  const before = roomSettings(
+    changeRoomSetting({ alerts: true, rooms: [] }, ROOM, "pinned", true),
+    ROOM,
+  );
+  const archived = changeRoomSetting({ alerts: true, rooms: [before] }, ROOM, "archived", true);
+  expect(putRoomSettings(archived, before)).toEqual({ alerts: true, rooms: [before] });
+  expect(putRoomSettings(archived, setting(ROOM, {}))).toEqual({ alerts: true, rooms: [] });
 });

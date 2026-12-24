@@ -24,6 +24,7 @@ import { appFolderFetch } from "@/lib/app-folder";
 import { demoPublicFetch } from "@/lib/demo-pod/constants";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { useSuiteEnvironment } from "@/shell/environment";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import {
   ChatClient,
@@ -35,10 +36,18 @@ import {
   type Room,
   type RoomSummary,
 } from "../lib/client";
-import { blockedUrl, ChatModelError, formerBlockedUrl, type ReadPreferences } from "../lib/model";
+import {
+  blockedUrl,
+  ChatModelError,
+  formerBlockedUrl,
+  type ReadPreferences,
+  type RoomAboutInput,
+  roomSettings,
+} from "../lib/model";
 import { type Blocked, useBlockedPeople } from "./blocked";
 import { isContact } from "./contact-people";
 import { liveQueueFactory } from "./discard-unsent";
+import { LIST_POLL_MS, podFeed, type RoomWatch, watchList, watchRoom } from "./live";
 import {
   type AccessMark,
   ChatLocalState,
@@ -51,10 +60,13 @@ import {
   chatOutboxNamespace,
   formerChatOutboxNamespace,
   type Outgoing,
+  type SendDetails,
 } from "./outbox";
+import { peoplePhotos } from "./people-photos";
 import { unreachable, useRemembered } from "./remembered";
 import { RemoteRooms, roomGrantsFor } from "./remote-rooms";
 
+export { LIST_POLL_MS, ROOM_POLL_MS } from "./live";
 export type { Outgoing } from "./outbox";
 
 /** The factory a live queue opens its database through, where the browser has IndexedDB. */
@@ -105,17 +117,16 @@ export type SafetyQuestion = {
   | { kind: "blocked-people" }
   | { kind: "report"; room: Room; message: Message; name: string }
 );
-/** How often the conversations are read again while Chat is on screen, on a pod on a server. */
-export const LIST_POLL_MS = 60_000;
-/** How often the conversation on screen is checked for something new, there. */
-export const ROOM_POLL_MS = 10_000;
-const MAX_ROOM_POLL_MS = 120_000;
 interface ChatContextValue {
   client: ChatClient;
   local: ChatLocalState;
   session: ChatSession;
   revision: number;
   invalidate: () => void;
+  /** How often one room's messages were read again by themselves (see `useRoomUpdates`). */
+  roomRevisions: Readonly<Record<string, number>>;
+  /** Reads one room's messages again, without the rest of Chat. */
+  refreshRoom: (url: string) => void;
   trackRooms: (rooms: JoinedRoom[]) => void;
   /** The open rooms in other pods (see `RemoteRooms`). */
   remote: RemoteRooms;
@@ -126,7 +137,7 @@ interface ChatContextValue {
   safety: SafetyQuestion | undefined;
   askSafety: (question: SafetyQuestion | undefined) => void;
   outbox: Outgoing[];
-  send: (room: string, text: string, inReplyTo?: string) => void;
+  send: (room: string, text: string, inReplyTo?: string, details?: SendDetails) => void;
   retrySend: (id: string) => void;
   discard: (id: string) => void;
   acknowledge: (ids: ReadonlySet<string>, stored?: readonly Message[]) => void;
@@ -268,9 +279,16 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
     void client.mendRooms(left.signal);
     return () => left.abort();
   }, [client, tracked]);
+  // Leaving Chat, or the account: let go of everybody's pictures.
+  useEffect(() => () => peoplePhotos(client).clear(), [client]);
   const [details, setDetails] = useState(false);
   const [currentRoom, setCurrentRoom] = useState<string>();
   const invalidate = useCallback(() => setRevision((value) => value + 1), []);
+  const [roomRevisions, setRoomRevisions] = useState<Readonly<Record<string, number>>>({});
+  const refreshRoom = useCallback(
+    (url: string) => setRoomRevisions((value) => ({ ...value, [url]: (value[url] ?? 0) + 1 })),
+    [],
+  );
   // Before the reads below it start, so what they count and preview already leaves them out.
   const applied = useRef<{ client: ChatClient; ids: ReadonlySet<string> }>(undefined);
   useLayoutEffect(() => {
@@ -326,6 +344,17 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       clearInterval(poll);
     };
   }, [client, session, invalidate, rereadBlocked]);
+  // The conversation on screen is looked at by itself, more often.
+  const opened = useRef(currentRoom);
+  opened.current = currentRoom;
+  useEffect(() => {
+    if (mode === "demo") return;
+    return watchList(
+      client,
+      () => rooms.current.filter((url) => url !== opened.current),
+      invalidate,
+    );
+  }, [client, mode, invalidate]);
   useEffect(() => {
     const disconnect = queue.connect();
     const online = () => {
@@ -355,6 +384,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       session,
       revision,
       invalidate,
+      roomRevisions,
+      refreshRoom,
       trackRooms,
       remote,
       grantRevision,
@@ -377,6 +408,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       session,
       revision,
       invalidate,
+      roomRevisions,
+      refreshRoom,
       trackRooms,
       remote,
       grantRevision,
@@ -404,6 +437,8 @@ export function useAsync<T>(
   load: (signal: AbortSignal) => Promise<T>,
   refresh = true,
   resource: unknown = load,
+  /** Reads again when this changes too. */
+  also = 0,
 ): AsyncResult<T> {
   const { revision } = useChat();
   const [attempt, setAttempt] = useState(0);
@@ -414,7 +449,7 @@ export function useAsync<T>(
     error: undefined,
   });
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  const key = refresh ? revision : 0;
+  const key = refresh ? `${revision} ${also}` : "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: key and attempt invalidate the current read
   useEffect(() => {
     let live = true;
@@ -463,68 +498,62 @@ export function useRooms() {
   );
   return { ...result, data };
 }
-/** Everything in a page of messages that shows, so an unchanged page is never read twice. */
-const signature = (messages: readonly Message[]): string =>
-  JSON.stringify(
-    messages.map(({ id, content, updated, deleted, task, reactions }) => [
-      id,
-      content,
-      updated,
-      deleted,
-      task?.title,
-      reactions.map(({ emoji, count }) => [emoji, count]),
-    ]),
-  );
+/** How long the rest of Chat may lag behind the open conversation, which is read by itself. */
+const CATCH_UP_MS = 5_000;
 /**
- * Look for new messages in the conversation on screen. A pod on a server does not say when
- * another person writes, so its newest day is read every few seconds, and the whole view only
- * when that changed. A pod that does not answer is asked less often.
+ * Keeps the conversation on screen up to date (see `live.ts`). A change there reads its messages
+ * again at once, and the rest of Chat a moment later, unless something else has by then.
  */
 export function useRoomUpdates(url: string, shown: readonly Message[] | undefined) {
-  const { client, session, invalidate } = useChat();
+  const { client, local, session, outbox, revision, invalidate, refreshRoom } = useChat();
+  const caps = useSuiteEnvironment().SUITE_TEST_CAPS;
   const onScreen = useRef(shown);
+  const read = useRef(revision);
   useLayoutEffect(() => {
     onScreen.current = shown;
-  }, [shown]);
+    read.current = revision;
+  }, [shown, revision]);
   const watched = session.mode !== "demo";
+  const feed = useMemo(
+    () =>
+      watched && caps.liveUpdates !== false && client.canOpen(url) ? podFeed(session) : undefined,
+    [watched, caps, client, url, session],
+  );
+  const watch = useRef<RoomWatch>(undefined);
   useEffect(() => {
     if (!watched) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let wait = ROOM_POLL_MS;
-    // What the last refresh was for: a view that still differs after it is not asked again.
-    let asked: string | undefined;
-    const look = async () => {
-      if (document.visibilityState === "visible" && navigator.onLine !== false) {
-        try {
-          const before = new Date();
-          const { messages } = await client.messages(url, {
-            before,
-            days: 1,
-            signal: controller.signal,
-            background: true,
-          });
-          const next = signature(messages);
-          if (controller.signal.aborted) return;
-          const day = `/${before.toISOString().slice(0, 10).replaceAll("-", "/")}`;
-          const now = onScreen.current?.filter(({ id }) => id.includes(day));
-          if (now && signature(now) !== next && asked !== next) {
-            asked = next;
-            invalidate();
-          }
-          wait = ROOM_POLL_MS;
-        } catch {
-          wait = Math.min(wait * 2, MAX_ROOM_POLL_MS);
-        }
-      }
-      if (!controller.signal.aborted) timer = setTimeout(look, wait);
-    };
-    timer = setTimeout(look, wait);
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const current = watchRoom({
+      client,
+      url,
+      shown: () => onScreen.current,
+      feed,
+      changed: () => {
+        refreshRoom(url);
+        const before = read.current;
+        rest ??= setTimeout(() => {
+          rest = undefined;
+          if (read.current === before) invalidate();
+        }, CATCH_UP_MS);
+      },
+    });
+    watch.current = current;
+    let draft = local.draft(url);
+    const typing = local.subscribe(() => {
+      const next = local.draft(url);
+      if (next !== draft) current.stir();
+      draft = next;
+    });
     return () => {
-      controller.abort();
-      clearTimeout(timer);
+      typing();
+      clearTimeout(rest);
+      current.stop();
     };
-  }, [client, invalidate, url, watched]);
+  }, [client, local, feed, invalidate, refreshRoom, url, watched]);
+  const sending = outbox.filter(({ room }) => room === url).length;
+  useEffect(() => {
+    if (sending) watch.current?.stir();
+  }, [sending]);
 }
 /**
  * Chats SolidOS registered in the owner's type index (read-only rooms). Read once per client,
@@ -545,7 +574,7 @@ export function useRoom(url: string) {
   return { ...room, data: room.data ?? known };
 }
 export function useMessages(url: string, since?: string) {
-  const { client, acknowledge } = useChat();
+  const { client, acknowledge, roomRevisions } = useChat();
   const resource = useMemo(() => ({ client, url }), [client, url]);
   const [paging, setPaging] = useState({ url, pages: 1 });
   const pages = paging.url === url ? paging.pages : 1;
@@ -603,6 +632,7 @@ export function useMessages(url: string, since?: string) {
     ),
     true,
     resource,
+    roomRevisions[url],
   );
   const result = useRemembered(client, `messages ${url}`, read);
   useEffect(() => {
@@ -838,8 +868,32 @@ export function useChatActions() {
         invalidate();
       },
       async markRead(url: string, at: Date) {
+        // The others wait for this, so it goes beside the marker. It never fails out loud.
+        void client.receipts.mark(url, at);
+        await client.preferences.markRead(url, at);
+        // Where that first read the settings, which say whether receipts are sent.
+        void client.receipts.mark(url, at);
+        invalidate();
+      },
+      /** Marks a conversation as read without opening it; resolves to what undoes that. */
+      async markAllRead(url: string, latest?: string): Promise<() => Promise<void>> {
+        const known = client.preferences.snapshot();
+        const before = known?.read.find(({ roomId }) => roomId === url)?.lastRead ?? null;
+        const { unread } = roomSettings(known?.settings, url);
+        // Another person's clock may be ahead of this one.
+        const at = new Date(Math.max(Date.now(), Date.parse(latest ?? "") || 0));
         await client.preferences.markRead(url, at);
         invalidate();
+        return async () => {
+          await client.preferences.unmarkRead(url, at, before, unread);
+          invalidate();
+        };
+      },
+      /** The creator's new name or description for a room. */
+      async describeRoom(url: string, about: RoomAboutInput) {
+        const room = await client.describeRoom(url, about);
+        invalidate();
+        return room;
       },
     };
   }, [client, local, invalidate]);

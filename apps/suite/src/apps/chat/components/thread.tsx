@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -19,6 +20,7 @@ import { Timeline } from "./timeline";
 export function ThreadPane({
   url,
   root,
+  messageId,
   messages,
   outgoing,
   state,
@@ -40,6 +42,8 @@ export function ThreadPane({
 }: {
   url: string;
   root: string;
+  /** A reply a link names: it is brought into view and marked. */
+  messageId?: string | undefined;
   messages: Message[];
   outgoing: Outgoing[];
   /** "loading" while the room's history is searched for the thread's first message. */
@@ -136,6 +140,7 @@ export function ThreadPane({
           <Timeline
             url={url}
             thread={root}
+            messageId={messageId === root ? undefined : messageId}
             messages={messages}
             outgoing={outgoing}
             loading={false}

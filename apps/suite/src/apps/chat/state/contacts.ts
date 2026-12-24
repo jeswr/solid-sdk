@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { SharingPerson } from "@jeswr/suite-ui";
-import { useEffect, useState } from "react";
-import type { ChatClient } from "../lib/client";
+import { useCallback, useEffect, useState } from "react";
+import { type ChatClient, classifyChatError } from "../lib/client";
 import { useChat } from "./chat-context";
 import { type ContactPeople, findContact, loadPeople } from "./contact-people";
 
@@ -22,21 +22,42 @@ export function matchingPeople(people: readonly SharingPerson[], query: string) 
   );
 }
 const NOBODY: ContactPeople = { people: [], withoutAccount: [] };
-/** People from Contacts for the pickers; empty while loading and when they can't be read. */
-export function useContactPeople(): ContactPeople {
+/** People from Contacts for the pickers; nobody while loading and when they can't be read. */
+export function useContactPeople(): ContactPeople & {
+  status: "loading" | "ready" | "error";
+  retry: () => void;
+} {
   const { client } = useChat();
-  const [state, setState] = useState<{ client: ChatClient; contacts: ContactPeople }>();
+  const [state, setState] = useState<{
+    client: ChatClient;
+    contacts: ContactPeople;
+    failed?: boolean;
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setState(undefined);
+    setAttempt((count) => count + 1);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another attempt reads them again.
   useEffect(() => {
     let live = true;
     void loadPeople(client).then(
       (contacts) => live && setState({ client, contacts }),
-      () => {},
+      // Somebody who has no address book yet has no contacts; that is not a failure.
+      (error: unknown) =>
+        live &&
+        setState({ client, contacts: NOBODY, failed: classifyChatError(error) !== "not-found" }),
     );
     return () => {
       live = false;
     };
-  }, [client]);
-  return state?.client === client ? state.contacts : NOBODY;
+  }, [client, attempt]);
+  const known = state?.client === client ? state : undefined;
+  return {
+    ...(known?.contacts ?? NOBODY),
+    status: known ? (known.failed ? "error" : "ready") : "loading",
+    retry,
+  };
 }
 
 /**

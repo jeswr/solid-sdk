@@ -20,13 +20,22 @@ export interface ChatMessage extends CanonicalMessage {
   id: string;
   updated: string | undefined;
   tombstone: boolean;
+  /** Its sender passed it on from another conversation; never which. */
+  forwarded?: true;
 }
+/**
+ * Marks a message its sender passed on: ActivityStreams' word for sharing something again. The
+ * activity's object, where it came from, is left out on purpose, because the address of a private
+ * conversation says who has it and what it is called.
+ */
+const FORWARDED = `${NS.AS}Announce`;
 export interface SendInput {
   id: string;
   author: string;
   content: string;
   at: Date;
   inReplyTo?: string;
+  forwarded?: boolean | undefined;
 }
 
 const NOTE_TYPES = [`${NS.AS}Note`, `${NS.SIOC}Note`, `${NS.AS}Tombstone`];
@@ -173,7 +182,14 @@ export function readMessages(
       newest === undefined
         ? readDate(graph, id, `${NS.AS}updated`)
         : readDate(graph, newest, `${NS.DCT}created`);
-    result.push({ ...message, id, tombstone, updated });
+    const forwarded = types.includes(FORWARDED) && !tombstone && message.deletedAt === undefined;
+    result.push({
+      ...message,
+      id,
+      tombstone,
+      updated,
+      ...(forwarded ? { forwarded: true as const } : {}),
+    });
   }
   return result.sort(
     (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
@@ -201,6 +217,7 @@ export function appendMessage(
     mediaType: "text/plain",
     ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
   });
+  if (input.forwarded) new ChatNode(id, message, DataFactory).types.add(FORWARDED);
   return new Store([...dataset, ...message]);
 }
 function ownMessage(dataset: DatasetCore, subject: string, actor: string, at: Date): Store {
@@ -241,6 +258,7 @@ export function tombstoneMessage(
     `${NS.SIOC}Note`,
     `${NS.SCHEMA}Message`,
     "http://schema.org/Message",
+    FORWARDED,
     `${NS.WF}Task`,
     `${NS.WF}Open`,
     `${NS.WF}Closed`,

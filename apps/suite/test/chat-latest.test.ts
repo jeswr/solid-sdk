@@ -150,6 +150,24 @@ it("finds the newest day up to a date, over a quiet month, year or none at all",
   expect(await client.dayBefore(room.url, new Date("2025-03-30T00:00:00Z"))).toBeNull();
 });
 
+it("finds the oldest day from a date on, in the same way", async () => {
+  vi.setSystemTime(new Date("2025-01-01T09:00:00Z"));
+  const room = await client.createRoom({ name: "Quiet", members: [BOB] });
+  const after = async (day: string) =>
+    (await client.dayAfter(room.url, new Date(`${day}T00:00:00Z`)))?.toISOString().slice(0, 10);
+  expect(await client.dayAfter(room.url, new Date())).toBeNull();
+  await client.send(room.url, "First", at("2025-03-31T09:00:00Z"));
+  await bob.send(room.url, "Second", at("2025-11-20T09:00:00Z"));
+  await client.send(room.url, "Third", at("2026-08-03T09:00:00Z"));
+  vi.setSystemTime(NOW);
+  expect(await after("2020-01-01")).toBe("2025-03-31");
+  expect(await after("2025-03-31")).toBe("2025-03-31");
+  // Nothing more in that month, nor in that writer's year: on to the other member's folder.
+  expect(await after("2025-04-01")).toBe("2025-11-20");
+  expect(await after("2025-12-31")).toBe("2026-08-03");
+  expect(await client.dayAfter(room.url, new Date("2026-08-04T00:00:00Z"))).toBeNull();
+});
+
 it("matches what a reader sees: chip titles and file names, never the addresses behind them", async () => {
   vi.setSystemTime(NOW);
   const room = await client.createRoom({ name: "Search", members: [] });

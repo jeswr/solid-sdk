@@ -38,7 +38,10 @@ function isWebId(webId: string): boolean {
 }
 
 /** Where a found message opens: a reply in its thread, the others in their conversation. */
-export function messageHref(room: string, { id, inReplyTo }: Pick<Message, "id" | "inReplyTo">) {
+export function messageHref(
+  room: string,
+  { id, inReplyTo }: { id: string; inReplyTo?: string | undefined },
+) {
   let href = "/chat";
   try {
     href = `/chat/r/${encodeRef(room)}`;

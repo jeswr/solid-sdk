@@ -17,20 +17,22 @@ import {
   PeoplePicker,
   type SharingPerson,
   toast,
+  validatePersonEntry,
 } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { nameList } from "@/apps/events/lib/format";
 import { encodeRef } from "@/lib/refs";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
-import type { CreatedRoom } from "../lib/client";
+import { type CreatedRoom, classifyChatError } from "../lib/client";
 import { httpIri } from "../lib/model";
 import { personLabel } from "../lib/text";
 import { useChat, useReadPreferences, useRooms } from "../state/chat-context";
-import { contactName, matchingPeople, useContactPeople } from "../state/contacts";
+import { contactName } from "../state/contacts";
 import { ChatEmpty, PersonName, useNarrow, useProfile } from "./chat-app";
 import { ConversationsPage } from "./conversation-list";
 import { emailInstead } from "./email-instead";
+import { PeopleNotes, usePickerContacts, WHO_HELP } from "./people-chooser";
 import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
 import { copyRoomLink, OtherPodNote } from "./share-link";
@@ -113,9 +115,8 @@ function NewConversation({
   onShown: (partner: string | undefined) => void;
 }) {
   useEffect(() => onShown(partner), [partner, onShown]);
-  const { client, currentRoom, invalidate } = useChat();
+  const { blocked, client, currentRoom, invalidate } = useChat();
   const narrow = useNarrow();
-  const contacts = useContactPeople();
   const accounts = useOptionalAccounts();
   const router = useRouter();
   const preferences = useReadPreferences();
@@ -136,6 +137,8 @@ function NewConversation({
   const [name, setName] = useState("");
   const [people, setPeople] = useState<SharingPerson[]>(() => linked.map((webId) => ({ webId })));
   const [query, setQuery] = useState("");
+  const contacts = usePickerContacts(query);
+  const typed = query.trim();
   const group = people.length > 1;
   const isRoom = group || asRoom;
   // Everybody in it reads the same name, so it includes the person who made it, and the others go
@@ -242,9 +245,29 @@ function NewConversation({
               onSubmit={(event) => {
                 event.preventDefault();
                 setError("");
-                if (query.trim()) {
-                  setError("Choose “Add person” for the account you typed, or clear it.");
-                  return;
+                let chosen = people;
+                let added: string | undefined;
+                if (typed) {
+                  // Whoever is still in the box is one of the people meant.
+                  const entry = validatePersonEntry(typed, contacts.people);
+                  if (!entry.valid)
+                    return setError(
+                      contacts.people.length
+                        ? "Choose who you mean from the list, or clear what you typed."
+                        : entry.message,
+                    );
+                  const { person } = entry;
+                  setQuery("");
+                  setShared(undefined);
+                  if (!people.some(({ webId }) => webId === person.webId)) {
+                    chosen = [...people, person];
+                    // One from Contacts was checked by whoever saved it.
+                    if (!person.displayName) added = person.webId;
+                    setPeople(chosen);
+                  }
+                  // A direct message would become a room, or they are blocked: the form now says so,
+                  // and is sent again.
+                  if ((!isRoom && chosen.length > 1) || blocked.ids.has(person.webId)) return;
                 }
                 setBusy(true);
                 // A creation can outlive sign-out or an account switch; its notice must not
@@ -259,13 +282,17 @@ function NewConversation({
                   isRoom
                     ? client.createRoom({
                         name: name.trim() || usualName,
-                        members: people.map((person) => person.webId),
+                        members: chosen.map((person) => person.webId),
                       })
-                    : client.createDirect(people[0]?.webId as string);
+                    : client.createDirect(chosen[0]?.webId as string);
                 const asked = closeFolder !== undefined;
-                void (closeFolder ? closeFolder().then(start) : start())
+                const make = () => (closeFolder ? closeFolder().then(start) : start());
+                void (added ? client.isAccount(added) : Promise.resolve(undefined))
+                  // Nothing answers at the address just typed: they see that before it is made.
+                  .then((account) => (account === false ? undefined : make()))
                   .then(
                     (room) => {
+                      if (!room) return;
                       const failedInvitations = room.invitations.filter(
                         (invitation) => !invitation.delivered,
                       );
@@ -310,7 +337,9 @@ function NewConversation({
                       if (isFolderShared(failure)) return setShared({ failure, again: asked });
                       setShared(undefined);
                       setError(
-                        "Couldn't create this conversation. Check the details and try again.",
+                        classifyChatError(failure) === "unreachable"
+                          ? "Couldn't reach your storage. Check your connection and try again."
+                          : "Couldn't create this conversation. Try again.",
                       );
                     },
                   )
@@ -323,11 +352,8 @@ function NewConversation({
                 <PeoplePicker
                   label="To"
                   openOnFocus={false}
-                  contacts={{
-                    people: matchingPeople(contacts.people, query),
-                    withoutAccount: contacts.withoutAccount,
-                    state: { kind: "ready" },
-                  }}
+                  contacts={contacts}
+                  help={WHO_HELP}
                   instead={emailInstead}
                   value={people}
                   onChange={(chosen) => {
@@ -365,6 +391,7 @@ function NewConversation({
                   {asRoom ? "Make it a direct message" : "Make it a room, so others can join later"}
                 </Button>
               )}
+              <PeopleNotes people={people} query={query} contacts={contacts} />
               <OtherPodNote people={people.map((person) => person.webId)} />
               {shared && <SharedFolderNotice {...shared} />}
               {error && <p role="alert">{error}</p>}
@@ -377,7 +404,7 @@ function NewConversation({
                   disabled={
                     busy ||
                     // Two people in a room without a name would be a direct message.
-                    (isRoom ? !group && !name.trim() : people.length !== 1)
+                    (!typed && (isRoom ? !group && !name.trim() : people.length !== 1))
                   }
                 >
                   {busy

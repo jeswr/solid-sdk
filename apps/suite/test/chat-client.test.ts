@@ -148,17 +148,22 @@ it("toggles all of my matching Likes while counting each person once and preserv
   const reactions = async (reader = client) =>
     (await reader.messages(room.url)).messages[0]?.reactions;
   expect(await reactions()).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: true },
-    { emoji: "👍", count: 2, reactedByMe: true },
+    { emoji: "❤️", count: 1, reactedByMe: true, people: [ME] },
+    { emoji: "👍", count: 2, reactedByMe: true, people: [ME, BOB] },
   ]);
   expect(await reactions(bob)).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: false },
-    { emoji: "👍", count: 2, reactedByMe: true },
+    { emoji: "❤️", count: 1, reactedByMe: false, people: [ME] },
+    { emoji: "👍", count: 2, reactedByMe: true, people: [BOB, ME] },
+  ]);
+  // Somebody blocked is neither counted nor named.
+  bob.setBlocked(new Set([ME]));
+  expect(await reactions(bob)).toEqual([
+    { emoji: "👍", count: 1, reactedByMe: true, people: [BOB] },
   ]);
   await client.react(room.url, message.id, "👍");
   expect(await reactions()).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: true },
-    { emoji: "👍", count: 1, reactedByMe: false },
+    { emoji: "❤️", count: 1, reactedByMe: true, people: [ME] },
+    { emoji: "👍", count: 1, reactedByMe: false, people: [BOB] },
   ]);
   const document = await loadChat(pod.fetch, room.url, message.id.split("#")[0] as string);
   expect(
@@ -170,7 +175,9 @@ it("toggles all of my matching Likes while counting each person once and preserv
   await client.react(room.url, message.id, "❤️");
   expect(await reactions()).toEqual([]);
   await client.react(room.url, message.id, "👍");
-  expect(await reactions()).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+  expect(await reactions()).toEqual([
+    { emoji: "👍", count: 1, reactedByMe: true, people: [ME] },
+  ]);
 });
 it("never lets forged triples in one day replace another day's reactions", async () => {
   const room = await client.createRoom({ name: "Two days", members: [] });
@@ -194,7 +201,9 @@ it("never lets forged triples in one day replace another day's reactions", async
   const copies = messages.filter((message) => message.id === second.id);
   expect(copies.length).toBeGreaterThan(0);
   for (const copy of copies)
-    expect(copy.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+    expect(copy.reactions).toEqual([
+      { emoji: "👍", count: 1, reactedByMe: true, people: [ME] },
+    ]);
 });
 it("refuses reactions on missing, tombstoned and foreign-deleted messages, and propagates read failures", async () => {
   const room = await client.createRoom({ name: "Deleted reactions", members: [] });

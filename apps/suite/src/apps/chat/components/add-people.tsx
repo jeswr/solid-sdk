@@ -18,9 +18,9 @@ import { useState } from "react";
 import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessMark, useChat, useChatActions } from "../state/chat-context";
-import { matchingPeople, useContactPeople } from "../state/contacts";
 import { emailInstead } from "./email-instead";
 import { useKnownProfile } from "./new-room";
+import { PeopleNotes, usePickerContacts, WHO_HELP } from "./people-chooser";
 import { keepPickerFocus } from "./picker-focus";
 import { copyRoomLink, OtherPodNote } from "./share-link";
 import {
@@ -42,11 +42,10 @@ const UNVERIFIED =
  */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
   const { client } = useChat();
-  const { people: known, withoutAccount } = useContactPeople();
-  const contacts = known.filter((person) => !room.members.includes(person.webId));
   const actions = useChatActions();
   const [people, setPeople] = useState<SharingPerson[]>([]);
   const [query, setQuery] = useState("");
+  const contacts = usePickerContacts(query, room.members);
   const [running, setRunning] = useState<"add" | "check">();
   const [error, setError] = useState("");
   const [shared, setShared] = useState<{ failure: unknown; again: boolean }>();
@@ -142,11 +141,8 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             onPointerDownCapture={keepPickerFocus}
           >
             <PeoplePicker
-              contacts={{
-                people: matchingPeople(contacts, query),
-                withoutAccount,
-                state: { kind: "ready" },
-              }}
+              contacts={contacts}
+              help={WHO_HELP}
               instead={emailInstead}
               value={people}
               onChange={(chosen) => {
@@ -158,6 +154,7 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
               useProfile={useKnownProfile}
             />
           </fieldset>
+          <PeopleNotes people={fresh} query={query} contacts={contacts} />
           {people.length > 0 && !fresh.length && (
             <p className="chat-hint">Everyone you chose is already in this room.</p>
           )}

@@ -102,6 +102,14 @@ const set = (room: Room, setting: RoomSetting) =>
   act(() =>
     mine.preferences.changeSettings((now) => changeRoomSetting(now, room.url, setting, true)),
   );
+/** The switch for alerts, which is in Chat's own settings. */
+const alertsSwitch = async (host: Element) => {
+  await click(host.querySelector(".chat-settings-entry") as HTMLElement);
+  const label = [...document.querySelectorAll('[role="dialog"] label')].find(
+    (node) => node.textContent === "Desktop alerts",
+  );
+  return document.getElementById(label?.getAttribute("for") ?? "") as HTMLButtonElement;
+};
 const names = (host: Element, within = "section") =>
   [...host.querySelectorAll(`nav[aria-label="Conversations"] ${within} .chat-room-label`)].map(
     (node) => node.textContent,
@@ -171,7 +179,7 @@ it("alerts for new messages only once switched on, and only out of sight", async
   await bobs.send(garden.url, "Before Chat was open", { at: new Date(Date.now() - 1000) });
   const view = await open();
   await said(garden, "Not asked for");
-  const toggle = view.host.querySelector('[role="switch"]') as HTMLElement;
+  const toggle = await alertsSwitch(view.host);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   // Opening Chat asks for nothing.
   expect(permission).not.toHaveBeenCalled();
@@ -216,10 +224,10 @@ it("leaves the switch off where the browser refuses", async () => {
   allowed = "denied";
   await mine.preferences.changeSettings((now) => ({ ...now, alerts: true }));
   const view = await open();
-  const toggle = view.host.querySelector('[role="switch"]') as HTMLButtonElement;
+  const toggle = await alertsSwitch(view.host);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(toggle.disabled).toBe(true);
-  expect(view.host.querySelector(".chat-alerts")?.textContent).toContain("Your browser blocks");
+  expect(toggle.closest(".chat-setting")?.textContent).toContain("Your browser blocks");
 });
 
 it("listens beside a conversation too where the list is a page of its own", async () => {

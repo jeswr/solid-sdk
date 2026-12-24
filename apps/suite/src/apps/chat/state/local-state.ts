@@ -72,6 +72,7 @@ const keyFor = (kind: Kind, webId: string, room: string) =>
 /** Best-effort local intent storage. Identity and room are checked twice on read. */
 export class ChatLocalState {
   private drafts = new Map<string, string>();
+  private draftTimes = new Map<string, number>();
   private marks = new Map<string, AccessMark | undefined>();
   /** People blocked here whom storage would not keep: they stay blocked for this visit. */
   private unkept = new Map<string, readonly string[]>();
@@ -86,22 +87,25 @@ export class ChatLocalState {
     }
   }
   read(kind: Kind, room: string): unknown {
+    return this.envelope(kind, room)?.data;
+  }
+  private envelope(kind: Kind, room: string): { data: unknown; at?: unknown } | undefined {
     try {
       const raw = localStorage.getItem(keyFor(kind, this.webId, room));
       if (!raw) return undefined;
       const envelope = JSON.parse(raw);
       if (envelope.v === 1 && envelope.webId === this.webId && envelope.room === room)
-        return envelope.data;
+        return envelope;
     } catch {
       /* Disabled storage and corrupt entries are cache misses. */
     }
     return undefined;
   }
-  write(kind: Kind, room: string, data: unknown): boolean {
+  write(kind: Kind, room: string, data: unknown, at?: number): boolean {
     try {
       localStorage.setItem(
         keyFor(kind, this.webId, room),
-        JSON.stringify({ v: 1, webId: this.webId, room, data }),
+        JSON.stringify({ v: 1, webId: this.webId, room, data, at }),
       );
       return true;
     } catch {
@@ -193,9 +197,19 @@ export class ChatLocalState {
     }
     return this.drafts.get(room) as string;
   };
+  /** When the draft was last written, in this visit or an earlier one; 0 when that isn't known. */
+  draftAt(room: string): number {
+    if (!this.draftTimes.has(room)) {
+      const at = this.envelope("draft", room)?.at;
+      this.draftTimes.set(room, typeof at === "number" ? at : 0);
+    }
+    return this.draftTimes.get(room) as number;
+  }
   setDraft = (room: string, text: string): void => {
-    this.write("draft", room, text);
+    const at = Date.now();
+    this.write("draft", room, text, at);
     this.drafts.set(room, text);
+    this.draftTimes.set(room, at);
     for (const listener of this.listeners) listener();
   };
   /**

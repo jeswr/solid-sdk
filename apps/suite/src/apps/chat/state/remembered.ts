@@ -19,6 +19,13 @@ const answersOf = (client: ChatClient) => {
 export const rememberedAnswers = (client: ChatClient): ReadonlyMap<string, unknown> =>
   answers.get(client) ?? new Map();
 
+const listeners = new Set<() => void>();
+/** Called when any answer changes, for a view beside the one that asked. */
+export const subscribeRemembered = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
 /** Whether a read failed only because the pod could not be reached, so what is known still holds. */
 export const unreachable = ({ status, error }: Pick<AsyncResult<unknown>, "status" | "error">) =>
   status === "error" && classifyChatError(error) === "unreachable";
@@ -42,6 +49,7 @@ export function useRemembered<T>(
     if (status === "ready") {
       known.delete(key);
       known.set(key, data);
+      for (const listener of listeners) listener();
       for (const oldest of known.keys()) {
         if (known.size <= MAX_ANSWERS) break;
         known.delete(oldest);
