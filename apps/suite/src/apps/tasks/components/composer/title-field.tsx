@@ -10,10 +10,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Chip, ComposeContext } from "../../lib/compose/quick-add";
+import type { Chip } from "../../lib/compose/quick-add";
 import {
   acceptSuggestion,
   anticipates,
+  type SuggestContext,
   type Suggestion,
   type SuggestToken,
   suggestionsFor,
@@ -94,12 +95,12 @@ export function TitleField({
   placeholder: string;
   text: string;
   chips: readonly Chip[];
-  context: Pick<ComposeContext, "projects" | "labels" | "sections" | "people">;
+  context: SuggestContext;
   invalid: boolean;
   describedBy: string | undefined;
   ref: Ref<HTMLTextAreaElement>;
   onChange: (text: string) => void;
-  /** A project or label whose name cannot be typed as one word. */
+  /** A choice whose name cannot be typed: set beside the title. */
   onPick: (suggestion: Suggestion) => void;
   onSubmit: () => void;
   onEscape: () => void;

@@ -4,6 +4,7 @@ import {
   filterTasks,
   parseFilterQuery,
   serializeFilterQuery,
+  unwritten,
   writeFilter,
 } from "../../src/apps/tasks/lib/views/filter-query";
 import { MAX_QUERY, parseQuery, quoteName } from "../../src/apps/tasks/lib/views/query";
@@ -91,6 +92,7 @@ describe("filters written as text", () => {
     ["due before: 26 October 2026", ["Rent", "Expenses"]],
     ["after 26 October 2026", ["Later"]],
     ["26 October 2026", ["Train"]],
+    ["due before: 2026-10-26", ["Rent", "Expenses"]],
     ["due: 1 November 2026 9am", ["Later"]],
   ])("reads %s", (text, titles) => expect(match(text)).toEqual(titles));
 
@@ -124,6 +126,16 @@ describe("filters written as text", () => {
     ["milk", 'search: milk"'],
     ["due before: whenever", '"whenever" is not a date'],
     ["every friday", "doesn't know"],
+    // These used to match everything due that day, whatever else they said.
+    ["tomorrow #Work", "Join conditions"],
+    ["tomorrow @nope", "Join conditions"],
+    ["friday p1", "Join conditions"],
+    ["due before: friday @x", '"friday @x" is not a date'],
+    // March to some readers, April to others.
+    ["due before: 3/4/2027", "Write the month"],
+    ["due before: 3-4-2027", "Write the month"],
+    ["due before: 3.4.2027", "Write the month"],
+    ["C\\* x", 'know "C* x"'],
     [`search: ${"x".repeat(MAX_QUERY)}`, "under 500"],
   ])("says what is wrong with %j", (text, error) => {
     expect(parseQuery(text).error).toContain(error);
@@ -158,6 +170,30 @@ describe("filters written as text", () => {
     expect(writeFilter({ v: 1, due: "none" }, projects)).toBe("no date");
     expect(writeFilter({ v: 1, due: "overdue" }, projects)).toBe("overdue");
     expect(writeFilter({ v: 1 }, projects)).toBe("");
+  });
+
+  it("says which choices text can't hold", () => {
+    const gone = ["https://gone.test/p.ttl", "https://gone.test/q.ttl"];
+    expect(unwritten({ v: 1, projects: [home, ...gone.slice(1)] }, projects)).toEqual([
+      "1 project not open now",
+    ]);
+    expect(unwritten({ v: 1, projects: gone, includeCompleted: true }, projects)).toEqual([
+      "2 projects not open now",
+      "completed tasks",
+    ]);
+    expect(unwritten({ v: 1 }, projects)).toEqual([]);
+  });
+
+  it("finds names with a star or outer spaces of their own", () => {
+    const named = (title: string) => [{ url: home, title, labels: [] }];
+    const found = (text: string, title: string) =>
+      filterTasks(tasks, { v: 2, text }, named(title), now, webId).length > 0;
+    expect(quoteName("C* x")).toBe("C\\* x");
+    expect(found("#C\\* x", "C* x")).toBe(true);
+    expect(found("#C\\* x", "Cat x")).toBe(false);
+    expect(found("#C* x", "Cat x")).toBe(true);
+    expect(found("#Padded", " Padded ")).toBe(true);
+    expect(found("#Pad*", " Padded ")).toBe(true);
   });
 
   it("knows each stored project by name", () => {

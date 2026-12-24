@@ -258,6 +258,15 @@ describe("detail edits", () => {
     expect(repeating.recurrence).toMatchObject({ frequency: "WEEKLY", byDay: ["Monday"] });
     expect(repeating.dueDate?.getHours()).toBe(9);
     expect(label()).toContain("09:00");
+    // A time alone used to move the task to today.
+    const day = repeating.dueDate?.toDateString();
+    field = await openDue();
+    await type(field, "at 6pm");
+    await enter(field);
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const later = (await store.readTask(parent.url)).task;
+    expect(later.dueDate?.getHours()).toBe(18);
+    expect(later.dueDate?.toDateString()).toBe(day);
     field = await openDue();
     const none = [...document.querySelectorAll("button")].find(
       (button) => button.textContent === "No due date",

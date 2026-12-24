@@ -80,14 +80,18 @@ const aliases = new Map(
   }),
 );
 
+/** Stands for `\*`, a star that is part of a name; nobody can type it into a one-line field. */
+const STAR = "\u0001";
+const plain = (text: string) => text.replaceAll(STAR, "*");
+
 /** `work*` matches every name that starts with "work". */
 function nameMatcher(pattern: string): (name: string) => boolean {
-  const parts = pattern.toLowerCase().split("*");
-  if (parts.length === 1) return (name) => name.toLowerCase() === parts[0];
+  const parts = pattern.toLowerCase().split("*").map(plain);
+  if (parts.length === 1) return (name) => name.trim().toLowerCase() === parts[0];
   const [first = "", ...rest] = parts;
   const last = rest.pop() as string;
   return (name) => {
-    const text = name.toLowerCase();
+    const text = name.trim().toLowerCase();
     if (!text.startsWith(first)) return false;
     let at = first.length;
     for (const part of rest) {
@@ -101,13 +105,18 @@ function nameMatcher(pattern: string): (name: string) => boolean {
 
 function dayOf(phrase: string, now: Date): string | undefined {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { due, title, recurrence } = parseQuickAdd(phrase, { now, tz, locale: inputLocale() });
-  if (!due || title || recurrence) return undefined;
+  const { due, title, spans } = parseQuickAdd(phrase, { now, tz, locale: inputLocale() });
+  // "tomorrow #Work" is two conditions without the & between them, not a date.
+  if (!due || title || spans.some((span) => span.kind !== "due")) return undefined;
   return due.kind === "date" ? due.date : localDayKey(new Date(due.dateTime));
 }
 
 /** A date is read again each time, so "due before: friday" keeps meaning the next Friday. */
 function dated(phrase: string, test: (key: string, wanted: string) => boolean): Condition {
+  if (/\d[/-]\d|\d\.\d+\.\d/.test(phrase) && !/^\d{4}-\d{2}-\d{2}$/.test(phrase))
+    throw new Error(
+      `Write the month in "${phrase}" as a word, such as 3 Apr: people read such dates in two ways.`,
+    );
   if (!dayOf(phrase, new Date())) throw new Error(`"${phrase}" is not a date Tasks can read.`);
   return ({ now }) => {
     // Checked above. On a day when it can't be read, no comparison with it holds.
@@ -119,6 +128,8 @@ function dated(phrase: string, test: (key: string, wanted: string) => boolean): 
   };
 }
 
+const JOIN = "Join conditions with & (and) or | (or).";
+
 function condition(text: string): Condition {
   const term = text.toLowerCase().replace(/\s+/g, " ");
   const known = fixed.get(aliases.get(term) ?? term);
@@ -128,7 +139,7 @@ function condition(text: string): Condition {
   const days = /^(?:next )?(\d{1,3}) days?$/.exec(term);
   if (days) return within(Number(days[1]));
   const search = /^search:\s*(.+)$/i.exec(text);
-  if (search) return () => (task) => matchesText(task, search[1] as string);
+  if (search) return () => (task) => matchesText(task, plain(search[1] as string));
   const name = text.slice(1).trim();
   if (/^[@#/]/.test(text) && !name)
     throw new Error(
@@ -174,7 +185,9 @@ function condition(text: string): Condition {
     );
   const on = /^(?:(?:due|date):?\s+)?(.+)$/.exec(term)?.[1] as string;
   if (dayOf(on, new Date())) return dated(on, (key, wanted) => key === wanted);
-  throw new Error(`Tasks doesn't know "${text}". To look for words, write "search: ${text}".`);
+  if (/\S\s+(?:[@#/]\S|p[1-4]\b)/i.test(text)) throw new Error(JOIN);
+  const words = plain(text);
+  throw new Error(`Tasks doesn't know "${words}". To look for words, write "search: ${words}".`);
 }
 
 /** Operators split conditions; `\` before one keeps it as part of a name. */
@@ -187,8 +200,10 @@ function tokens(text: string): string[] {
   };
   for (let at = 0; at < text.length; at++) {
     const char = text[at] as string;
-    if (char === "\\" && at + 1 < text.length) word += text[++at];
-    else if ("&|()".includes(char) || (char === "!" && !word.trim())) {
+    if (char === "\\" && at + 1 < text.length) {
+      const next = text[++at] as string;
+      word += next === "*" ? STAR : next;
+    } else if ("&|()".includes(char) || (char === "!" && !word.trim())) {
       end();
       result.push(char);
     } else word += char;
@@ -251,11 +266,7 @@ export function parseQuery(text: string): ParsedQuery {
     if (text.length > MAX_QUERY) throw new Error(`Keep the filter under ${MAX_QUERY} characters.`);
     const matches = either();
     if (at < list.length)
-      throw new Error(
-        list[at] === ")"
-          ? "There is a closing bracket too many."
-          : "Join conditions with & (and) or | (or).",
-      );
+      throw new Error(list[at] === ")" ? "There is a closing bracket too many." : JOIN);
     return { matches };
   } catch (error) {
     return { error: (error as Error).message };
@@ -263,4 +274,4 @@ export function parseQuery(text: string): ParsedQuery {
 }
 
 /** Keeps a name's own signs from being read as operators. */
-export const quoteName = (name: string) => name.replace(/[&|()\\]/g, "\\$&");
+export const quoteName = (name: string) => name.replace(/[&|()*\\]/g, "\\$&");

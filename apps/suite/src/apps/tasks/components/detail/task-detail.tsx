@@ -409,7 +409,7 @@ export function TaskDetail({
                     }}
                   />
                 </label>
-                <Link href={href(child.url)}>{child.title}</Link>
+                <Link href={href(child.url)}>{child.title}</Link>{" "}
                 {child.due && (
                   <span className="tsk-due" data-overdue={isOverdue(child, now) || undefined}>
                     {formatDue(child, now)}

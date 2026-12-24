@@ -81,9 +81,11 @@ export function UpcomingView() {
   const tomorrowKey = localDayKey(addDays(now, 1));
   // Late tasks still need doing, so a plan that includes today starts with them.
   const overdue =
-    range.from <= todayKey && range.to >= todayKey
-      ? todayGroups(views, now).overdue.filter((task) => (taskDayKey(task) ?? "") < range.from)
-      : [];
+    range.from <= todayKey && range.to >= todayKey ? todayGroups(views, now).overdue : [];
+  // Each late task is listed once: in that group, not again under a day already past.
+  const listed = overdue.length
+    ? rows.filter((task) => (taskDayKey(task) as string) >= todayKey)
+    : rows;
   const days = rangeDays(range).map((dayKey) => ({
     dayKey,
     label: [
@@ -92,7 +94,7 @@ export function UpcomingView() {
     ]
       .filter(Boolean)
       .join(" · "),
-    tasks: rows.filter((task) => taskDayKey(task) === dayKey),
+    tasks: listed.filter((task) => taskDayKey(task) === dayKey),
   }));
   const shift = (direction: -1 | 1) =>
     change({
@@ -121,7 +123,7 @@ export function UpcomingView() {
     <CrossProjectView
       title="Upcoming"
       headingRef={heading}
-      rows={[...overdue, ...rows]}
+      rows={[...overdue, ...listed]}
       emptyTitle=""
       emptyIcon={<CalendarRange aria-hidden="true" />}
       toolbar={
@@ -180,7 +182,7 @@ export function UpcomingView() {
         </nav>
       }
     >
-      <GroupedTasks rows={[...overdue, ...rows]}>
+      <GroupedTasks rows={[...overdue, ...listed]}>
         <OverdueGroup rows={overdue} heading={heading} />
         <div ref={root}>
           {days.map((day) => (

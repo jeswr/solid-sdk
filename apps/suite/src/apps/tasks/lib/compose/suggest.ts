@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Suggestions while typing `#project`, `/section`, `+person`, `@label` or `!priority` in a new task's title. */
-import type { ComposeContext } from "./quick-add";
+import type { ComposeContext, ComposePerson } from "./quick-add";
+
+/** What the title can name, already narrowed to the task's project. */
+export type SuggestContext = Pick<ComposeContext, "projects" | "labels" | "sections"> & {
+  people?: readonly ComposePerson[];
+};
 
 export interface SuggestToken {
   marker: "#" | "/" | "+" | "@" | "!";
@@ -19,6 +24,8 @@ export interface Suggestion {
   /** Names with spaces cannot be written as one token, so they are set beside the title. */
   projectUrl?: string;
   labelName?: string;
+  /** Someone whose name another member shares, chosen beside the title for the same reason. */
+  assignee?: string;
 }
 const LIMIT = 6;
 const NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_-]*$/u;
@@ -57,10 +64,7 @@ function rank<T>(items: readonly T[], name: (item: T) => string, query: string):
   return [...starts, ...contains].slice(0, LIMIT);
 }
 
-export function suggestionsFor(
-  token: SuggestToken,
-  ctx: Pick<ComposeContext, "projects" | "labels" | "sections" | "people">,
-): Suggestion[] {
+export function suggestionsFor(token: SuggestToken, ctx: SuggestContext): Suggestion[] {
   const query = token.query.toLowerCase();
   // A finished token needs no help, and must leave Enter to add the task.
   const exact = (names: readonly string[]) => names.some((name) => name.toLowerCase() === query);
@@ -88,17 +92,19 @@ export function suggestionsFor(
   }
   if (token.marker === "+") {
     const people = ctx.people ?? [];
-    return exact(people.map((person) => person.name))
+    return exact(people.flatMap((person) => person.name ?? []))
       ? []
       : rank(
-          people.filter((person) => person.name === person.label),
+          people.filter(
+            ({ webId }, index) => people.findIndex((person) => person.webId === webId) === index,
+          ),
           (person) => person.label,
           query,
-        ).map((person) => ({
-          id: person.webId,
+        ).map(({ webId, name, label }) => ({
+          id: webId,
           kind: "assignee",
-          label: person.label,
-          insert: `+${person.label}`,
+          label,
+          ...(name === label ? { insert: `+${name}` } : { assignee: webId }),
         }));
   }
   if (token.marker === "@")

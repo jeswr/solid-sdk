@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // 06-tasks §5.7 in the detail Assignee field: one notice per real change, and the
 // "will see this when they open the project" hint returns when a notice cannot be delivered.
-import { useSyncExternalStore } from "react";
+import { type ContextType, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { act, click, h, mount } from "../drive-ui-dom";
@@ -76,6 +76,8 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   }),
 }));
 
+import { toast } from "@jeswr/suite-ui";
+import { SessionContext } from "@/lib/session/shell-pod-session";
 import { Composer } from "../../src/apps/tasks/components/composer/composer";
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
 
@@ -102,6 +104,20 @@ async function pick() {
   await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
+function titleField() {
+  const field = document.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
+  if (!field) throw new Error("Missing composer");
+  return field;
+}
+const typeTitle = (text: string) =>
+  act(() => {
+    const field = titleField();
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      text,
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 const HINT = "bob.example will see this when they open the project";
 
 it("announces a new assignee once, over the credential-free fetch", async () => {
@@ -166,20 +182,70 @@ it("tells someone about a task given to them while adding it", async () => {
   const project = cache.getSnapshot().projects[0];
   if (!project) throw new Error("Missing project");
   await mount(h(Composer, { project, onClose: vi.fn() }));
-  const field = document.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
-  if (!field) throw new Error("Missing composer");
-  await act(() => {
-    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
-      field,
-      "Mow lawn +bob.example",
-    );
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await typeTitle("Mow lawn +bob.example");
   expect(document.querySelector('[aria-label="Remove +bob.example"]')).toBeTruthy();
   await act(() =>
-    field.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    titleField().form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
   const added = () => cache.getSnapshot().views.find((task) => task.title === "Mow lawn");
   await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledOnce()));
   expect(added()?.assignee).toBe(bob);
+});
+
+it("says so when the person given a new task can't be told", async () => {
+  notify.mockResolvedValue({ delivered: false, inbox: null, reason: "no-inbox" });
+  const project = cache.getSnapshot().projects[0];
+  if (!project) throw new Error("Missing project");
+  await mount(h(Composer, { project, onClose: vi.fn() }));
+  await typeTitle("Rake leaves +bob.example");
+  await act(() => titleField().form?.requestSubmit());
+  await act(() =>
+    vi.waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("bob.example will see this when they open Inbox"),
+    ),
+  );
+});
+
+it("reads people's names only once one is being typed, and Enter waits for them", async () => {
+  // Opening the form used to ask every member of every shared project for their profile.
+  notify.mockResolvedValue({ delivered: true, inbox: "https://bob.example/inbox/" });
+  let answer = (_: Response) => {};
+  const readProfile = vi.fn(
+    () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const session = {
+    status: "ready",
+    session: {
+      webId,
+      storageUrl: storage,
+      displayName: "Alice",
+      mode: "solid",
+      publicFetch: readProfile,
+      fetch: vi.fn(),
+    },
+  } as unknown as ContextType<typeof SessionContext>;
+  const project = cache.getSnapshot().projects[0];
+  if (!project) throw new Error("Missing project");
+  await mount(
+    h(SessionContext.Provider, { value: session }, h(Composer, { project, onClose: vi.fn() })),
+  );
+  await typeTitle("Sweep the path");
+  expect(readProfile).not.toHaveBeenCalled();
+  await typeTitle("Sweep the path +robert");
+  expect(readProfile).toHaveBeenCalledOnce();
+  await act(() => titleField().form?.requestSubmit());
+  expect(document.querySelector(".tsk-composer-status")?.textContent).toBe("Reading names…");
+  expect(cache.getSnapshot().views).toEqual([]);
+  await act(() =>
+    answer(
+      new Response(`<${bob}> <http://xmlns.com/foaf/0.1/name> "Robert Hall" .`, {
+        headers: { "content-type": "text/turtle" },
+      }),
+    ),
+  );
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledOnce()));
+  expect(cache.getSnapshot().views).toMatchObject([{ title: "Sweep the path", assignee: bob }]);
 });

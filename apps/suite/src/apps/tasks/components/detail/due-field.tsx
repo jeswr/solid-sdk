@@ -21,6 +21,7 @@ export function DueField({ view }: { view: TaskView }) {
       open={open}
       onOpenChange={setOpen}
       align="start"
+      current={view}
       onSelect={(dayKey) => {
         void rescheduleTasks([view], dayKey, tasks);
       }}

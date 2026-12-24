@@ -10,6 +10,7 @@ import {
   type ComposeContext,
   type ComposeDue,
   type ComposeResult,
+  DEFAULT_SECTION,
   parseQuickAdd,
 } from "./quick-add";
 
@@ -82,7 +83,7 @@ export function applyControls(
     } else if (controls.projectUrl !== ctx.defaults?.projectUrl) {
       delete result.sectionId;
       replace("section", []);
-    } else if (ctx.defaults?.sectionId && !ctx.keepText?.has("section:0")) {
+    } else if (ctx.defaults?.sectionId && !ctx.keepText?.has(`section:${DEFAULT_SECTION}`)) {
       result.sectionId = ctx.defaults.sectionId;
       replace("section", [ctx.defaults.sectionName ?? "Section"]);
     }
@@ -104,9 +105,7 @@ export function applyControls(
   if (controls.assignee !== undefined || controls.projectUrl !== undefined) {
     // Only someone the task's project is shared with can be given it.
     const url = result.project?.kind === "existing" ? result.project.url : undefined;
-    const person = ctx.people?.find(
-      (person) => person.webId === result.assignee && person.projectUrl === url,
-    );
+    const person = url && ctx.people?.(url).find((person) => person.webId === result.assignee);
     if (!person) delete result.assignee;
     replace("assignee", person ? [`+${person.label}`] : []);
   }

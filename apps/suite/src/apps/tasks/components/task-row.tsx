@@ -548,6 +548,7 @@ export function TaskRow({
       <td className="tsk-actions-cell">
         <ReschedulePopover
           open={rescheduleOpen}
+          current={scheduling ? undefined : task}
           onOpenChange={(open) => {
             setRescheduleOpen(open);
             if (!open) setScheduling(undefined);

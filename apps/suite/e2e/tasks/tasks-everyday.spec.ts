@@ -122,7 +122,11 @@ test("closing the form while the task is still being saved asks nothing", async 
   });
   await expect(input).toBeHidden();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await expect(task(page, "Second")).toBeVisible();
+  // The form is empty when opened again, or Enter would add the same task twice.
+  await page.keyboard.press("q");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(task(page, "Second")).toHaveCount(1);
 });
 
 test("a section is picked by typing its name, in quick add", async ({ page }) => {
@@ -144,6 +148,50 @@ test("a section is picked by typing its name, in quick add", async ({ page }) =>
   await expect(input).toHaveValue("");
   await input.press("Escape");
   await expect(section.getByRole("link", { name: "Book train", exact: true })).toBeVisible();
+});
+
+test("a section of the project chosen beside the title is read too", async ({ page }) => {
+  await add(page, "Order bricks #Garden");
+  await page.goto("/tasks/inbox");
+  await (await sidebar(page))
+    .getByRole("link", { name: /^Garden/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Garden", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add section", exact: true }).click();
+  await page.getByRole("textbox", { name: "Section name", exact: true }).fill("Walls");
+  await page.keyboard.press("Enter");
+  const section = page.getByRole("region", { name: "Walls", exact: true });
+  await expect(section).toBeVisible();
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox", exact: true })).toBeVisible();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await page.getByRole("combobox", { name: "Project", exact: true }).click();
+  await page.getByRole("option", { name: "Garden", exact: true }).click();
+  await input.fill("Mix mortar /Walls");
+  await expect(page.getByRole("button", { name: "Remove /Walls", exact: true })).toBeVisible();
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await (await sidebar(page))
+    .getByRole("link", { name: /^Garden/ })
+    .first()
+    .click();
+  await expect(section.getByRole("link", { name: "Mix mortar", exact: true })).toBeVisible();
+});
+
+test("q in Today opens the form inside Today, and the task is due today", async ({ page }) => {
+  await add(page, "Water plants today");
+  await page.goto("/tasks/today");
+  await expect(task(page, "Water plants")).toBeVisible();
+  await page.keyboard.press("q");
+  const input = page.getByRole("textbox", { name: "Task title", exact: true });
+  await input.fill("Ring mum");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  await expect(task(page, "Ring mum").locator(".tsk-due")).toHaveText("Today");
 });
 
 test("a filter written with and, or and not finds the right tasks after a reload", async ({

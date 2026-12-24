@@ -39,6 +39,10 @@ export function parseTypedDue(text: string, now: Date): TypedDue | undefined {
   }
 }
 
+/** "6pm" or "at 18:00": a time that says nothing about the day. */
+const TIME_ONLY =
+  /^\s*(?:at\s+)?(?:\d{1,2}[:.]\d{2}\s*(?:[ap]m)?|\d{1,2}\s*[ap]m|noon|midnight)\s*$/i;
+
 /** A day keeps each task's time; a typed or picked time, or a repeat, replaces it. */
 export function ReschedulePopover({
   open,
@@ -50,6 +54,7 @@ export function ReschedulePopover({
   trigger,
   onCloseFocus,
   align = "end",
+  current,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -61,6 +66,8 @@ export function ReschedulePopover({
   trigger?: ReactNode;
   onCloseFocus?: () => void;
   align?: "start" | "end";
+  /** When the one task being moved is due now: where the picker starts, and the day a time is on. */
+  current?: { due?: Date | undefined; allDay?: string | undefined } | undefined;
 }) {
   const now = useNow();
   const id = useId();
@@ -73,6 +80,14 @@ export function ReschedulePopover({
     setUnclear(false);
     setPicked(null);
   }, [open]);
+  const day = current?.allDay ?? (current?.due && localDayKey(current.due));
+  const value: DateTimeValue | null =
+    picked ??
+    (current?.allDay
+      ? { kind: "date", date: current.allDay }
+      : current?.due && onDue
+        ? { kind: "dateTime", dateTime: current.due.toISOString() }
+        : null);
   const finish = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -92,7 +107,7 @@ export function ReschedulePopover({
         <PopoverAnchor asChild>{children}</PopoverAnchor>
       )}
       <PopoverContent
-        aria-label="Reschedule"
+        aria-label={current && !day ? "Set a date" : "Reschedule"}
         align={align}
         className="tsk-reschedule-popover"
         onOpenAutoFocus={(event) => {
@@ -116,7 +131,10 @@ export function ReschedulePopover({
             event.preventDefault();
             event.stopPropagation();
             if (!text.trim()) return;
-            const due = parseTypedDue(text, new Date());
+            const due = parseTypedDue(
+              day && TIME_ONLY.test(text) ? `${day} ${text}` : text,
+              new Date(),
+            );
             if (due) apply(due);
             else setUnclear(true);
           }}
@@ -148,7 +166,7 @@ export function ReschedulePopover({
           label="Pick date"
           locale={fieldLocale()}
           today={now}
-          value={picked}
+          value={value}
           onChange={setPicked}
         />
         {picked && (
@@ -162,7 +180,7 @@ export function ReschedulePopover({
               )
             }
           >
-            Reschedule
+            {current && !day ? "Set date" : "Reschedule"}
           </Button>
         )}
       </PopoverContent>

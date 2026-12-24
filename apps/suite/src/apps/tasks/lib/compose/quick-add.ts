@@ -17,8 +17,10 @@ export type ChipKind =
   | "assignee"
   | "reminder";
 export type ChipId = `${ChipKind}:${number}`;
+/** Apart from any place in the text, so removing a typed section does not remove the default. */
+export const DEFAULT_SECTION = -1;
 export interface Chip {
-  /** Stable for unchanged input: kind + UTF-16 span start (0 for defaults). */
+  /** Stable for unchanged input: kind + UTF-16 span start (0 or below for defaults). */
   id: ChipId;
   kind: ChipKind;
   label: string;
@@ -38,10 +40,10 @@ export interface ComposeSection {
 /** Someone a project is shared with; the same person has one entry for each name they go by. */
 export interface ComposePerson {
   webId: string;
-  name: string;
-  /** The name to show, when this entry is a shorter one. */
+  /** What can be typed for them. Absent when it could mean someone else too. */
+  name?: string;
+  /** The name to show. */
   label: string;
-  projectUrl: string;
 }
 export interface ComposeContext {
   now: Date;
@@ -51,8 +53,12 @@ export interface ComposeContext {
   labels: string[];
   /** Named with "/" once the task's project is known. */
   sections?: ComposeSection[];
-  /** Named with "+" once the task's project is known. */
-  people?: ComposePerson[];
+  /** Who a project's tasks can be given to: named with "+" once the task's project is known. */
+  people?: (projectUrl: string) => readonly ComposePerson[];
+  /** Chosen beside the title, so names are looked up there whatever project the title says. */
+  projectUrl?: string;
+  /** A sub-task stays where its parent is: "#" and "/" are only text. */
+  subtask?: boolean;
   defaults?: { projectUrl?: string; sectionId?: string; sectionName?: string; due?: ComposeDue };
   /** Suppressed chip ids from removeChip; those tokens remain literal title text. */
   keepText?: Set<ChipId>;
@@ -160,26 +166,26 @@ function dueValue(due: NonNullable<ReturnType<typeof parseTokens>["due"]>, tz: s
 }
 
 /** The longest of these names written after the marker, spaces included. */
-function namedToken<T extends { name: string }>(
+function namedToken<T extends { name?: string }>(
   text: string,
   kind: "section" | "assignee",
   options: readonly T[],
   ctx: ComposeContext,
 ) {
   const sorted = options
-    .filter((option) => option.name)
+    .flatMap((option) => (option.name ? [{ option, name: option.name }] : []))
     .sort((a, b) => b.name.length - a.name.length);
   const markers = kind === "section" ? /(?<!\S)\/(?=\S)/g : /(?<!\S)\+(?=\S)/g;
   for (const marker of [...text.matchAll(markers)].slice(0, MAX_MARKERS)) {
     const start = marker.index;
     if (ctx.keepText?.has(`${kind}:${start}`)) continue;
     const rest = text.slice(start + 1);
-    const option = sorted.find(
+    const found = sorted.find(
       ({ name }) =>
         rest.slice(0, name.length).toLowerCase() === name.toLowerCase() &&
-        /^(?:\s|$)/.test(rest.slice(name.length)),
+        /^[,.;!?]?(?:\s|$)/.test(rest.slice(name.length)),
     );
-    if (option) return { option, start, end: start + 1 + option.name.length };
+    if (found) return { option: found.option, start, end: start + 1 + found.name.length };
   }
 }
 
@@ -234,18 +240,34 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
   let parsed = parseTokens(working, ctx);
   const titles = ctx.projects.map((project) => project.title);
   const named = parsed.project && matchName(parsed.project, titles);
+  const projectSpan = parsed.spans.find((span) => span.kind === "project");
+  const namesProject =
+    projectSpan !== undefined &&
+    !ctx.subtask &&
+    !keep("project", projectSpan.start) &&
+    // "Fix bug #12" names a ticket, not a project, unless a project's name starts that way.
+    !(
+      /^\d+$/.test(parsed.project as string) &&
+      !ctx.projects.some((project) => project.title.startsWith(parsed.project as string))
+    );
+  // Undefined for a project that is still to be created: nothing in it can be named yet.
   const target =
-    ctx.projects.find((project) => project.title === named)?.url ?? ctx.defaults?.projectUrl;
-  const here = <T extends { projectUrl: string }>(options: readonly T[] = []) =>
-    options.filter((option) => option.projectUrl === target);
-  const inSection = namedToken(working, "section", here(ctx.sections), ctx);
-  const person = namedToken(working, "assignee", here(ctx.people), ctx);
+    ctx.projectUrl ??
+    (namesProject
+      ? ctx.projects.find((project) => project.title === named)?.url
+      : ctx.defaults?.projectUrl);
+  const inSection = namedToken(
+    working,
+    "section",
+    ctx.subtask ? [] : (ctx.sections ?? []).filter((section) => section.projectUrl === target),
+    ctx,
+  );
+  const person = namedToken(working, "assignee", (target && ctx.people?.(target)) || [], ctx);
   // A section called "Friday" is not a date.
   for (const token of [inSection, person]) if (token) mask(token.start, token.end);
   if (inSection || person) parsed = parseTokens(working, ctx);
   const dueSpan = parsed.spans.find((span) => span.kind === "due");
   const repeatSpan = parsed.spans.find((span) => span.kind === "recurrence");
-  const projectSpan = parsed.spans.find((span) => span.kind === "project");
   const prioritySpan = parsed.spans.find((span) => span.kind === "priority");
   const result: ComposeResult = {
     title: "",
@@ -272,14 +294,7 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
   }
   for (const span of parsed.spans) {
     const kind = span.kind === "recurrence" ? "repeat" : span.kind;
-    if (keep(kind, span.start)) continue;
-    // "Fix bug #12" names a ticket, not a project, unless a project's name starts that way.
-    if (
-      kind === "project" &&
-      /^\d+$/.test(parsed.project as string) &&
-      !ctx.projects.some((project) => project.title.startsWith(parsed.project as string))
-    )
-      continue;
+    if (kind === "project" ? !namesProject : keep(kind, span.start)) continue;
     let label: string;
     if (kind === "project") {
       const project = ctx.projects.find((project) => project.title === named);
@@ -306,10 +321,9 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
       span: { start: span.start, end: span.end },
     });
   }
-  if (!result.project && ctx.defaults?.projectUrl && !keep("project", projectSpan?.start))
+  if (!result.project && ctx.defaults?.projectUrl)
     result.project = { kind: "existing", url: ctx.defaults.projectUrl };
-  const placed = result.project?.kind === "existing" ? result.project.url : undefined;
-  if (person && placed === person.option.projectUrl) {
+  if (person) {
     result.assignee = person.option.webId;
     chips.push({
       id: `assignee:${person.start}`,
@@ -318,7 +332,7 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
       span: { start: person.start, end: person.end },
     });
   }
-  if (inSection && placed === inSection.option.projectUrl) {
+  if (inSection) {
     result.sectionId = inSection.option.id;
     chips.push({
       id: `section:${inSection.start}`,
@@ -328,13 +342,13 @@ export function parseQuickAdd(text: string, ctx: ComposeContext): ComposeResult 
     });
   } else if (
     ctx.defaults?.sectionId &&
-    !keep("section") &&
+    !keep("section", DEFAULT_SECTION) &&
     result.project?.kind === "existing" &&
     result.project.url === ctx.defaults.projectUrl
   ) {
     result.sectionId = ctx.defaults.sectionId;
     chips.push({
-      id: "section:0",
+      id: `section:${DEFAULT_SECTION}`,
       kind: "section",
       label: ctx.defaults.sectionName ?? "Section",
       span: { start: 0, end: 0 },

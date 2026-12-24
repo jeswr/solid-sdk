@@ -56,13 +56,18 @@ that only know version 1 leave a version 2 filter out of the sidebar and never c
 `&` is and, `|` is or, `!` is not, and brackets group; `&` binds tighter than `|`. `#` names a
 project, `@` a label and `/` a section, with `*` for any letters; a backslash keeps a sign
 inside a name. Names are matched when the filter runs, so renaming a project or label means
-editing the text. Text filters list open tasks only. Dates are read again each day.
+editing the text. Text filters list open tasks only. Dates are read again each day, so one without
+a year means the next one to come; a date in numbers alone is refused, because 3/4 is March to some
+readers and April to others.
 
 # Quick add names
 
-`/name` picks a section of the project the task is going to, spaces included. A slash
-that is not followed by one of that project's sections stays in the title.
-A sub-task always stays in its parent's project, so `#name` in its title is only text.
+`/name` picks a section of the project the task is going to, spaces included, and `+name` gives
+the task to someone that project is shared with. Text that names neither stays in the title.
+A name two members share can't be typed, only picked, and `+me` is always the person using the app.
+Names come from people's own servers, so they are read for the task's project only, and only once
+a `+` is typed or the Assignee menu is opened; Enter waits for them.
+A sub-task always stays where its parent is, so `#name` and `/name` in its title are only text.
 
 # Tasks repeats
 

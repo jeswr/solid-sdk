@@ -146,6 +146,17 @@ export function filterTasks(
   });
 }
 
+/** What `writeFilter` can't say as text, for the person to hear about. */
+export function unwritten(query: FilterQuery, projects: readonly QueryProject[]): string[] {
+  const missing = (query.projects ?? []).filter(
+    (url) => !projects.some((project) => project.url === url),
+  ).length;
+  return [
+    ...(missing ? [`${missing} ${missing === 1 ? "project" : "projects"} not open now`] : []),
+    ...(query.includeCompleted ? ["completed tasks"] : []),
+  ];
+}
+
 /** The ticked choices as text, so someone can start from them and refine. */
 export function writeFilter(query: FilterQuery, projects: readonly QueryProject[]): string {
   const any = (terms: string[]) => (terms.length > 1 ? [`(${terms.join(" | ")})`] : terms);

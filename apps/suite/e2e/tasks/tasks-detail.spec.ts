@@ -103,9 +103,11 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   const subtask = page.getByRole("textbox", { name: "Sub-task title", exact: true });
   await subtask.fill("Buy soil");
   await subtask.press("Enter");
-  await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("0/1");
+  await expect(subtask).toHaveValue("");
+  // On a phone the form is a sheet over the details.
   await subtask.press("Escape");
   await expect(detail).toBeVisible();
+  await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("0/1");
   await expect(detail.getByRole("button", { name: "Add sub-task", exact: true })).toBeFocused();
   await detail.getByRole("checkbox", { name: "Complete 'Buy soil'", exact: true }).click();
   await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("1/1");

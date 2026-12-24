@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { applyControls, preferTyped } from "../../src/apps/tasks/lib/compose/draft";
 import {
   composeContext,
+  planPaste,
   projectPeople,
   taskSubmission,
 } from "../../src/apps/tasks/lib/compose/planning";
@@ -67,12 +68,49 @@ describe("naming a section while adding a task", () => {
     expect(parse("Buy /up", { keepText })).toMatchObject({ title: "Buy /up" });
     expect(parse("Buy /up", { keepText }).sectionId).toBeUndefined();
   });
-  it("does not use a section when a ticket number is all that names its project", () => {
+  it("keeps to its own project when a ticket number is all that names another", () => {
     const projects = [...ctx.projects, { url: "https://pod.test/a", title: "A12" }];
-    const sections = [{ id: "a#up", name: "Up", projectUrl: "https://pod.test/a" }];
+    const sections = [
+      ...(ctx.sections ?? []),
+      { id: "a#up", name: "Up", projectUrl: "https://pod.test/a" },
+    ];
     const result = parse("Fix #12 /up", { projects, sections });
-    expect(result.sectionId).toBeUndefined();
-    expect(result.title).toBe("Fix #12 /up");
+    expect(result.sectionId).toBe("home#up");
+    expect(result.title).toBe("Fix #12");
+    // A project still to be made has no sections.
+    expect(parse("Fix #Zebra /up")).toMatchObject({ title: "Fix /up" });
+  });
+  it("looks in the project chosen beside the title, and leaves other names in the title", () => {
+    expect(parse("Report /friday", { projectUrl: work })).toMatchObject({
+      title: "Report",
+      sectionId: "work#friday",
+    });
+    // Choosing another project used to delete the words without a trace.
+    expect(parse("Report /up", { projectUrl: work }).title).toBe("Report /up");
+  });
+  it("keeps the section a form was opened in when a typed one is taken out", () => {
+    const defaults = { projectUrl: home, sectionId: "home#next", sectionName: "Up next" };
+    expect(parse("/up buy", { defaults }).sectionId).toBe("home#up");
+    const keepText = new Set<ChipId>(["section:0"]);
+    expect(parse("/up buy", { defaults, keepText })).toMatchObject({
+      title: "/up buy",
+      sectionId: "home#next",
+    });
+  });
+  it("leaves # and / alone in sub-tasks, typed or pasted", () => {
+    const defaults = { projectUrl: home, sectionId: "home#next" };
+    expect(parse("Call #Work /up", { subtask: true, defaults })).toMatchObject({
+      title: "Call #Work /up",
+      project: { kind: "existing", url: home },
+      sectionId: "home#next",
+    });
+    const [parent, child] = planPaste("Plant #Work /Friday\n  #garden soil", { ...ctx, defaults });
+    expect(parent?.result).toMatchObject({ title: "Plant", sectionId: "work#friday" });
+    expect(child?.result).toMatchObject({ title: "#garden soil", sectionId: "work#friday" });
+    const today = { date: ctx.now, allDay: "2026-10-30" };
+    const made = planPaste("Plant #Zebra\n  soil /up", { ...ctx, defaults: { due: today } });
+    expect(made[1]?.result).toMatchObject({ title: "soil /up", due: today });
+    expect(made[1]?.result.project).toBeUndefined();
   });
   it("keeps a typed section when its project is then chosen, and drops it for another", () => {
     const text = "Report /up";
@@ -102,17 +140,57 @@ describe("giving a task to someone while adding it", () => {
   const project = (url: string, groupMembers: string[]) =>
     ({ url, tracker: { title: "Home", labels: [], sections: [], groupMembers } }) as never;
   const people = projectPeople(project(home, [me, ben]), (id) => names[id] as string, me);
-  const shared = { people };
+  const shared = { people: (url: string) => (url === home ? people : []) };
 
   it("knows full names, first names only one person has, and me", () => {
     expect(people.map((person) => person.name)).toEqual(["You", "me", "Ben Okafor", "Ben"]);
     const both = projectPeople(project(home, [me, ben, bea]), (id) => names[id] as string, me);
     expect(both.map((person) => person.name)).toEqual(["You", "me", "Ben Okafor", "Ben Adler"]);
+    // First names are compared the way they are read, whatever their case.
+    const cased = projectPeople(
+      project(home, [me, ben, bea]),
+      (id) => ({ [me]: "You", [ben]: "ben Okafor", [bea]: "Ben Adler" })[id] as string,
+      me,
+    );
+    expect(cased.map((person) => person.name)).not.toContain("ben");
     expect(projectPeople(project(home, [me]), String, me)).toEqual([]);
     const context = (name?: (id: string) => string) =>
       composeContext([project(home, [me, ben])], undefined, ctx.now, "UTC", "en-GB", name, me);
-    expect(context().people).toEqual([]);
-    expect(context(String).people).toHaveLength(3);
+    expect(context().people).toBeUndefined();
+    expect(context(String).people?.(home)).toHaveLength(3);
+    expect(context(String).people?.(work)).toEqual([]);
+  });
+  it("never reads a name that could be someone else, and offers those to pick instead", () => {
+    // This used to give the task, and send its title, to whoever came first in the list.
+    const kim = "https://pods.test/kim/profile/card#me";
+    const kym = "https://pods.test/kym/profile/card#me";
+    const eve = "https://eve.test/#me";
+    const called: Record<string, string> = { [me]: "You", [kim]: "Kim", [kym]: "Kim", [eve]: "Me" };
+    const twins = projectPeople(
+      project(home, [eve, kim, kym, me]),
+      (id) => called[id] as string,
+      me,
+    );
+    const with_ = { people: () => twins };
+    expect(parse("Mow +kim", with_)).toMatchObject({ title: "Mow +kim" });
+    expect(parse("Mow +kim", with_).assignee).toBeUndefined();
+    expect(parse("Mow +me", with_).assignee).toBe(me);
+    const found = suggestionsFor(tokenAt("Mow +kim", 8) as SuggestToken, {
+      projects: [],
+      labels: [],
+      people: twins,
+    });
+    expect(found.map(({ label, insert, assignee }) => ({ label, insert, assignee }))).toEqual([
+      { label: "Kim (pods.test/kim)", insert: undefined, assignee: kim },
+      { label: "Kim (pods.test/kym)", insert: undefined, assignee: kym },
+    ]);
+  });
+  it("reads names before a comma or a full stop", () => {
+    expect(parse("Mow +ben, then rake /up.", shared)).toMatchObject({
+      title: "Mow , then rake .",
+      assignee: ben,
+      sectionId: "home#up",
+    });
   });
   it("reads the name in the title, and leaves sums and phone numbers alone", () => {
     const result = parse("Mow lawn +ben tomorrow /up", shared);
@@ -154,6 +232,8 @@ describe("giving a task to someone while adding it", () => {
     const found = suggestionsFor(token, { projects: [], labels: [], people });
     expect(found.map((item) => item.insert)).toEqual(["+You", "+Ben Okafor"]);
     expect(suggestionsFor(token, { projects: [], labels: [] })).toEqual([]);
-    expect(suggestionsFor(tokenAt("Mow +ben", 8) as SuggestToken, { ...ctx, people })).toEqual([]);
+    expect(
+      suggestionsFor(tokenAt("Mow +ben", 8) as SuggestToken, { ...ctx, people } as never),
+    ).toEqual([]);
   });
 });

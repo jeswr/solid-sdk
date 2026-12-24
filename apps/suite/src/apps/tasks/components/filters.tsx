@@ -28,6 +28,7 @@ import {
   filterTasks,
   type SavedFilter,
   savedFilters,
+  unwritten,
   writeFilter,
 } from "../lib/views/filter-query";
 import { parseQuery } from "../lib/views/query";
@@ -47,14 +48,23 @@ const EXAMPLES = [
   ["assigned to me & due before: friday", "yours, soon"],
 ] as const;
 
+/** An example goes after what is already written, never over it. */
+function addExample(text: string, example: string): string {
+  const group = (part: string) => (part.includes("|") ? `(${part})` : part);
+  return text.trim() ? `${group(text.trim())} & ${group(example)}` : example;
+}
+
 /** The filter as text, with what it finds as it is typed. */
 function WrittenQuery({
   id,
   text,
+  leftOut,
   onChange,
 }: {
   id: string;
   text: string;
+  /** Choices made before that text can't say. */
+  leftOut: readonly string[];
   onChange: (text: string) => void;
 }) {
   const tasks = useTasks();
@@ -85,6 +95,7 @@ function WrittenQuery({
       <p id={`${id}-found`} role="status" data-error={Boolean(text.trim() && error) || undefined}>
         {error ?? `${count} ${count === 1 ? "task matches" : "tasks match"} now`}
       </p>
+      {leftOut.length > 0 && <p role="note">Left out of the text: {leftOut.join(" and ")}.</p>}
       <p>
         Use <code>&amp;</code> for and, <code>|</code> for or, <code>!</code> for not, and brackets
         to group. <code>#</code> is a project, <code>@</code> a label and <code>/</code> a section.
@@ -93,7 +104,7 @@ function WrittenQuery({
       <ul aria-label="Examples">
         {EXAMPLES.map(([example, meaning]) => (
           <li key={example}>
-            <button type="button" onClick={() => onChange(example)}>
+            <button type="button" onClick={() => onChange(addExample(text, example))}>
               <code>{example}</code>
             </button>{" "}
             {meaning}
@@ -125,7 +136,9 @@ function FilterDialog({
   );
   const router = useRouter();
   const id = useId();
-  const query: FilterQuery = filter?.query.v === 1 ? filter.query : { v: 1 };
+  /** What was ticked when the text was written from it, to go back to. */
+  const [ticked, setTicked] = useState<{ query: FilterQuery; text: string }>();
+  const query: FilterQuery = ticked?.query ?? (filter?.query.v === 1 ? filter.query : { v: 1 });
   const [written, setWritten] = useState(filter?.query.v === 2 ? filter.query.text : undefined);
   const form = useRef<HTMLFormElement>(null);
   const labels = new Map(
@@ -206,7 +219,24 @@ function FilterDialog({
               <Input id={`${id}-name`} name="name" required defaultValue={filter?.name ?? ""} />
             </label>
             {!renameOnly && written !== undefined && (
-              <WrittenQuery id={id} text={written} onChange={setWritten} />
+              <>
+                <WrittenQuery
+                  id={id}
+                  text={written}
+                  leftOut={ticked ? unwritten(ticked.query, queryProjects(tasks.projects)) : []}
+                  onChange={setWritten}
+                />
+                {written === ticked?.text && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="tsk-filter-switch"
+                    onClick={() => setWritten(undefined)}
+                  >
+                    Back to the lists
+                  </Button>
+                )}
+              </>
             )}
             {!renameOnly && written === undefined && (
               <>
@@ -294,13 +324,11 @@ function FilterDialog({
                   variant="ghost"
                   className="tsk-filter-switch"
                   onClick={() => {
-                    if (form.current)
-                      setWritten(
-                        writeFilter(
-                          chosen(new FormData(form.current)),
-                          queryProjects(tasks.projects),
-                        ),
-                      );
+                    if (!form.current) return;
+                    const query = chosen(new FormData(form.current));
+                    const text = writeFilter(query, queryProjects(tasks.projects));
+                    setTicked({ query, text });
+                    setWritten(text);
                   }}
                 >
                   Write it as text, with and, or and not
