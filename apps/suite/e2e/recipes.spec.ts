@@ -572,22 +572,17 @@ test("keeps a note without a connection, and asks when the notes changed meanwhi
   await page.goto(address);
   await expect(notes).toHaveValue("Less salt");
   await expect(region.getByText(/^You haven't saved this yet/)).toBeVisible();
+  const draft = await page.evaluate(() =>
+    Object.keys(localStorage).find((key) => key.startsWith("recipes:note-drafts:")),
+  );
   await checkPage(page);
   await region.getByRole("button", { name: "Save", exact: true }).click();
   await expect(region.locator(".recipes-note")).toHaveText("Less salt");
   await saved(page);
   // As it is when another device saved "Less salt" while this was being written here.
-  const recipe = new URL(address).searchParams.get("recipe") as string;
   await page.evaluate(
-    ([recipe]) => {
-      const [box] = Object.keys(localStorage).filter((key) => key.startsWith("recipes:copy:"));
-      const owner = box?.slice("recipes:copy:".length).replace(/:(?:box|list):.*$/, "");
-      localStorage.setItem(
-        `recipes:note-drafts:${owner}:${recipe}`,
-        JSON.stringify({ from: "Older", text: "More dill" }),
-      );
-    },
-    [recipe],
+    (key) => localStorage.setItem(key, JSON.stringify({ from: "Older", text: "More dill" })),
+    draft as string,
   );
   await page.reload();
   await expect(region.getByText(/changed somewhere else while you were writing/)).toBeVisible();

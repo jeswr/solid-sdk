@@ -404,8 +404,9 @@ test("everything can be downloaded, and put back in an empty box as it was", asy
   await expect(page.locator(".recipes-card h2")).toHaveCount(cards.length + 1);
   const back = await page.locator(".recipes-card h2").allTextContents();
   expect([...back].sort()).toEqual([...cards, "Placeholder"].sort());
-  // The placeholder came on top, and every photo came back.
-  expect(await documents(page)).toHaveLength(old.length + 1);
+  // The placeholder came on top, and every photo came back. The shopping list isn't a recipe.
+  const recipes = old.filter((url) => !url.endsWith("/shopping/list.ttl"));
+  expect(await documents(page)).toHaveLength(recipes.length + 1);
   await show(page, "Ginger loaf");
   await expect(page.locator(".recipes-hero img")).toBeVisible();
   expect(await holding(page, "£1 of ginger")).toHaveLength(1);
