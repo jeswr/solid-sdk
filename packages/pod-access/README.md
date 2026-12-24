@@ -207,8 +207,8 @@ from 1 to 2 147 483 647; any other value throws a `RangeError` when the checks a
 Treat false or rejection as a refusal.
 
 **Rules above a CSS ACP pod.** CSS applies the member rules of every folder up to the server's
-root, above the pod as well, and the root of a stock CSS server with ACP gives everyone Read, Write
-and Control over everything below it, pods included. The owner cannot read those rules, so on a
+root, above the pod as well. The public root that CSS's `default.json` creates gives everyone Read,
+Write and Control over everything below it once ACP is switched on, pods included. The owner cannot read those rules, so on a
 CSS-dialect ACP pod that is not at its server's root a private verdict also needs an anonymous HEAD
 of a random name in the pod to be refused (401 or 403): 404 or a success is reported as public Read,
 anything else as `unknown`. The request uses `publicFetch` (default `globalThis.fetch`), once per

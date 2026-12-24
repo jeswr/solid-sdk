@@ -12,24 +12,6 @@ const server = {
 
 const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
   {
-    on: ({ acp }) => acp,
-    reason: "Drive reads and changes access with WAC only",
-    titles: [
-      "Drive keeps an uploaded file",
-      "a file shared from Drive opens for that person, until it is taken back",
-      "a private folder shared from Drive opens for that person",
-    ],
-  },
-  {
-    on: ({ acp }) => acp,
-    reason: "Notes, Sheets and Tasks share with WAC only",
-    titles: [
-      "a shared note opens for the other person",
-      "a shared spreadsheet opens for the other person",
-      "a shared Tasks project takes tasks from both people",
-    ],
-  },
-  {
     on: ({ subdomain }) => subdomain,
     reason: "Sign-up looks for the new pod under the server's own address",
     titles: ["sign up, first run, make something, sign out and come back to it"],

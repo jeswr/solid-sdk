@@ -10,6 +10,7 @@ import { wacAllowOf } from "@jeswr/storage-client";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { AclResource, Container, ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { wacView } from "../../../../lib/wac-view";
 import { wacOnlyFetch } from "../../../../shell/share/verified-wac-adapter";
 import { uploadPodImage } from "../../../docs/lib/editor/image-upload";
 import {
@@ -519,7 +520,7 @@ export class NotesStore {
   /** Remove only a verified owner-only own ACL before returning to private inheritance. */
   private async assertUnshared(url: string): Promise<void> {
     try {
-      const http = wacOnlyFetch(this.fetchImpl);
+      const http = wacOnlyFetch(wacView(this.fetchImpl, this.podRoot));
       const head = await http(url, { method: "HEAD", cache: "no-store" });
       const links = [...(head.headers.get("link") ?? "").matchAll(/<([^>]+)>\s*;\s*rel="acl"/g)];
       if (head.ok && links.length === 1 && links[0]?.[1] === `${url}.acl`) {

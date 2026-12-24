@@ -85,3 +85,4 @@ export type {
   RevocationKey,
   Subject,
 } from "./types.js";
+export { createWacView, type WacViewOptions, wacViewRefusal } from "./wac-view.js";

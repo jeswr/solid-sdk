@@ -421,7 +421,7 @@ export function accessControl(http: typeof globalThis.fetch, storageUrl: string)
     };
     await onWritten?.(written);
     const saved = await read(url, written);
-    if (saved.status !== "known" || !sameGraph(dataset, saved.policy.dataset))
+    if (saved.status !== "known" || !samePolicy(dataset, saved.policy.dataset))
       throw new DriveAccessError("Policy verification failed");
     return saved.policy;
   };
@@ -902,6 +902,34 @@ function materializeAccess(own: OwnAccess, resource: string): OwnAccess {
     deny.accessTo = resource;
   }
   return { ...own, dataset };
+}
+
+/** Every single permission a WAC document states: scope, target, principal, conditions, mode. */
+function permissions(dataset: Store): Set<string> {
+  const stated = new Set<string>();
+  for (const authorization of new AclResource(dataset, DataFactory).authorizations) {
+    const rule = new WritableAuthorization(authorization as Term, dataset, DataFactory);
+    const modes = new Set(rule.values(`${ACL}mode`));
+    if (modes.has(`${ACL}Write`)) modes.add(`${ACL}Append`);
+    const origins = [...rule.values(`${ACL}origin`)].sort();
+    for (const scope of ["accessTo", "default", "defaultForNew"])
+      for (const target of rule.values(ACL + scope))
+        for (const selector of [...SELECTORS, "origin"])
+          for (const agent of rule.values(ACL + selector))
+            for (const mode of modes)
+              stated.add(JSON.stringify([scope, target, selector, agent, origins, mode]));
+  }
+  return stated;
+}
+
+/**
+ * Whether two WAC documents say the same. A pod with ACP hands back its rules regrouped, so equal
+ * graphs are not required: each document must state exactly the other's permissions.
+ */
+export function samePolicy(expected: Store, actual: Store): boolean {
+  if (sameGraph(expected, actual)) return true;
+  const [left, right] = [permissions(expected), permissions(actual)];
+  return left.size === right.size && [...left].every((permission) => right.has(permission));
 }
 
 /** Rebase ACL targets with distinct rule identities, preserving principals and conditions. */

@@ -17,6 +17,7 @@ import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
+import { wacView } from "../../../../lib/wac-view";
 import { nameOf, parentOf } from "../files/paths";
 import { resolveContentType } from "../files/resolve-content-type";
 import { DriveResource } from "../model/model";
@@ -605,7 +606,7 @@ export function createSolidDriveClient(options: {
   onProtectionChange?: (url: string) => void;
 }): DriveClient {
   const { storageUrl } = options;
-  const http = options.fetch;
+  const http = wacView(options.fetch, storageUrl);
   const access = accessControl(http, storageUrl);
   const ledger = protectionLedger(http);
   const deletion = deletionControl(http, errorFor);

@@ -91,7 +91,7 @@ set-ups with ACP; the nightly gate runs every journey on all five combinations b
 | Variable | Values |
 | --- | --- |
 | `SUITE_CSS_VERSION` | `7` (default) or `8`, the preview |
-| `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root closed, as its operator has to; `acp-open` as it comes, where everyone can read every pod and the suite refuses to save |
+| `SUITE_CSS_ACCESS` | WAC by default. `acp` with the server's root passing nothing on, as in its ready-made `file-acp.json`; `acp-open` as `default.json` comes when ACP is switched on in it, where everyone can read every pod and the suite refuses to save |
 | `SUITE_CSS_PODS` | `subdomain` gives each pod its own hostname |
 
 Nightly: 7, 7 with ACP, 7 with subdomains, 8, and 8 with ACP. `e2e/live/known-gaps.ts` lists what is
