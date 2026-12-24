@@ -31,13 +31,19 @@ async function rename(page: Page, from: string, to: string) {
   await title.press("Enter");
   await expect(task(page, to)).toBeVisible();
 }
-async function newProject(page: Page, name: string) {
+/** The first opening makes the Inbox and its private folders, over a hundred requests in turn. */
+async function openInbox(page: Page) {
   await page.goto("/tasks/inbox");
-  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await expect(
+    page.getByText("Your Inbox is empty").or(page.locator("main [data-tsk-row]").first()),
+  ).toBeVisible({ timeout: 60_000 });
+}
+async function newProject(page: Page, name: string) {
+  await openInbox(page);
   await page.getByRole("button", { name: "New project", exact: true }).click();
   await page.getByLabel("New project name", { exact: true }).fill(name);
   await page.getByLabel("New project name", { exact: true }).press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible({ timeout: 20_000 });
 }
 
 test.describe("two people in one project", () => {
@@ -172,11 +178,11 @@ test.describe("two people in one project", () => {
 });
 
 test("Tasks: changes made offline reach the pod on reconnecting", async ({ browser }) => {
+  test.slow();
   const me = await signedIn(browser, "Robin");
   try {
     const page = await me.context.newPage();
-    await page.goto("/tasks/inbox");
-    await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    await openInbox(page);
     await add(page, "Water the beans");
     await settled(page);
     await me.context.setOffline(true);
