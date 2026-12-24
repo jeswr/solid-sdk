@@ -404,8 +404,18 @@
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
-    width: 56px;
-    flex: 0 0 56px;
+    width: 76px;
+    height: 28px;
+    flex: 0 0 76px;
+  }
+  /* Its own size is for a taller bar: the name was cut off, and its arrow lay over the next tool. */
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] {
+    width: 100%;
+    padding-block: 0;
+  }
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
+    padding-inline-end: 22px;
+    line-height: 28px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
