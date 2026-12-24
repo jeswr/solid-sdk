@@ -13,9 +13,6 @@ type Head = Awaited<ReturnType<Storage["head"]>>;
 const RDF_ACCEPT = "text/turtle, application/ld+json;q=0.9";
 const STRONG_OR_WEAK_ETAG = /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/;
 const MODE_NAMES = ["Read", "Write", "Append", "Control"];
-/** The vocabulary a standard mode IRI belongs to, by exact string comparison. */
-const modeVocabulary = (value: string) =>
-  [ACL, ACP].find((vocabulary) => MODE_NAMES.some((name) => value === vocabulary + name));
 const MAX_ANCESTORS = 64;
 const MAX_QUADS = 10_000;
 
@@ -304,26 +301,37 @@ export function shownModel(
 }
 
 /**
- * The ACP dialect the document's modes show: CSS grants with acl:* modes, ESS with acp:* modes.
- * No modes, or both vocabularies, show nothing (`undefined`).
+ * The ACP dialects the document shows. Both servers name modes acl:*, so ordinary rules show
+ * neither. They differ in who may change the rules: CSS gives that with the mode acl:Control, ESS
+ * with policies for the access document itself (acp:access and its member forms). The old acp:*
+ * mode names have only ever been used by ESS.
  */
+function dialectSigns(dataset: DatasetCore): { css: boolean; ess: boolean } {
+  const has = (name: string, object?: string) =>
+    dataset.match(
+      null,
+      DataFactory.namedNode(ACP + name),
+      object ? DataFactory.namedNode(object) : null,
+    ).size > 0;
+  return {
+    css: has("allow", `${ACL}Control`),
+    ess:
+      ["access", "memberAccess", "accessMembers"].some((name) => has(name)) ||
+      ["allow", "deny"].some((name) => MODE_NAMES.some((mode) => has(name, ACP + mode))),
+  };
+}
+
+/** The one ACP dialect the document shows; `undefined` when it shows none, or both. */
 export function shownDialect(dataset: DatasetCore): "css" | "ess" | undefined {
-  let css = false;
-  let ess = false;
-  for (const predicate of ["allow", "deny"])
-    for (const q of dataset.match(null, DataFactory.namedNode(`${ACP}${predicate}`))) {
-      const vocabulary = modeVocabulary(q.object.value);
-      if (vocabulary === ACP) ess = true;
-      if (vocabulary === ACL) css = true;
-    }
-  if (css === ess) return undefined;
-  return css ? "css" : "ess";
+  const { css, ess } = dialectSigns(dataset);
+  return css === ess ? undefined : css ? "css" : "ess";
 }
 
 /**
  * Determine the access-control model, and for ACP the dialect, for `url` from the resource's
  * access-control link relation and the access document it names, walking to the nearest
- * ancestor access document when the resource has none. Every read goes through the storage view's
+ * ancestor access document when the resource has none. An ACP document whose rules are the same in
+ * both dialects leaves the dialect to the nearest folder above that shows one. Every read goes through the storage view's
  * bounded, redirect-refusing, scope-checked HEAD/read. It never guesses from host names or URL
  * shapes, and decides WAC only when the resource's HEAD carried a WAC-Allow header. It never
  * throws: anything it cannot establish is `undecided` with a reason, a 401/403 as
@@ -349,6 +357,8 @@ export async function detect(
   walked: string[] = [],
 ): Promise<DetectedAccessControl> {
   let evidence = false;
+  /** The ACP document that decides the model, when only a folder above can show the dialect. */
+  let nearest: string | undefined;
   const undecided = (reason: UndecidedReason): DetectedAccessControl => ({
     model: "undecided",
     reason,
@@ -385,15 +395,20 @@ export async function detect(
       }
       const shown = shownModel(document.dataset, found.acpLink);
       if (shown === "mixed") return undecided("mixed-models");
+      if (nearest !== undefined && shown === "wac") return undecided("mixed-models");
       if (shown === "none") return undecided("unrecognised-document");
       // A document's vocabulary shows what someone wrote, not what the server enforces: an
       // ACP server advertises its ACRs with rel="acl" too. WAC needs the server's own say-so.
       if (shown === "wac" && !evidence) return undecided("no-wac-evidence");
       if (shown === "wac") return { model: "wac", accessDocument: found.endpoint };
-      const dialect = shownDialect(document.dataset);
-      if (!dialect) return undecided("ambiguous-dialect");
-      return { model: "acp", dialect, accessDocument: found.endpoint };
+      nearest ??= found.endpoint;
+      const { css, ess } = dialectSigns(document.dataset);
+      if (css && ess) return undecided("ambiguous-dialect");
+      if (css || ess)
+        return { model: "acp", dialect: css ? "css" : "ess", accessDocument: nearest };
+      current = parent(current, root);
     }
+    if (nearest !== undefined) return undecided("ambiguous-dialect");
     return undecided("no-access-document");
   } catch (error) {
     if (error instanceof StorageError)

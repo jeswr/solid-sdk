@@ -10,6 +10,7 @@ import { documentFolders, joinItems } from "./joined";
 import { leftOverCopies } from "./left-over";
 import { mergeRecord, recordForGrant } from "./records";
 import { roleForModes, unionModes } from "./roles";
+import { isSetUpPlace } from "./set-up";
 import type {
   AgentRow,
   GrantRecordIndex,
@@ -64,6 +65,9 @@ export function aggregateHoldings(
     classify(url: string): Classification | undefined;
     records?: GrantRecordIndex;
     nameOf?(url: string): string | undefined;
+    /** The check stopped before the end of the pod. */
+    truncated?: boolean;
+    storage?: string;
   },
 ): Omit<PermissionsSnapshot, "failures" | "truncated" | "warnings"> {
   nodes = nodes.map((node) => ({
@@ -87,6 +91,8 @@ export function aggregateHoldings(
     { row: AgentRow; url: string; resource?: PermissionLine; members?: PermissionLine }
   >();
   const publicItems = new Set<string>();
+  /** Those whose contents are public as well, not only the folder's own listing. */
+  const publicFolders = new Set<string>();
   for (const node of nodes) {
     const classification = ctx.classify(node.url);
     for (const grant of node.policy.grants) {
@@ -104,10 +110,11 @@ export function aggregateHoldings(
           if (
             agent.kind === "public" &&
             clause.every((atom) => atom.kind === "public" || isExposureCondition(atom)) &&
-            applies &&
             grant.modes.has("read")
-          )
-            publicItems.add(node.url);
+          ) {
+            if (applies) publicItems.add(node.url);
+            if (grant.appliesTo !== "resource") publicFolders.add(node.url);
+          }
           // Compact only descendants of the same data type. Other types still point
           // at the governing parent when revoked, but must remain visible.
           if (
@@ -276,12 +283,24 @@ export function aggregateHoldings(
       (Date.parse(b.lastChanged ?? "") || 0) - (Date.parse(a.lastChanged ?? "") || 0) ||
       (a.name ?? a.id).localeCompare(b.name ?? b.id),
   );
+  const publicPlaces = topPlaces(publicItems, publicFolders, folders);
+  const { storage } = ctx;
+  const publicSetUp = storage
+    ? publicPlaces.filter((url) =>
+        isSetUpPlace(
+          { url, modes: ["read"], scope: publicFolders.has(url) ? "members" : "resource" },
+          storage,
+          ctx.webId,
+        ),
+      ).length
+    : 0;
   return {
     rows: sorted,
     summary: {
       apps: sorted.filter((r) => r.kind === "app").length,
       people: sorted.filter((r) => r.kind === "person").length,
-      publicItems: publicPlaces(publicItems, folders),
+      publicItems: publicPlaces.length,
+      ...(publicSetUp ? { publicSetUp } : {}),
     },
   };
 }
@@ -291,8 +310,12 @@ export function aggregateHoldings(
  * that is public through it or on its own, and so does a public document with its own folder;
  * only places outside those add to the count.
  */
-function publicPlaces(urls: ReadonlySet<string>, documents: ReadonlyMap<string, string>): number {
-  const folders = [...urls].filter((url) => url.endsWith("/"));
+function topPlaces(
+  urls: ReadonlySet<string>,
+  open: ReadonlySet<string>,
+  documents: ReadonlyMap<string, string>,
+): string[] {
+  const folders = [...open].filter((url) => url.endsWith("/") && urls.has(url));
   const parts = [...documents].flatMap(([folder, document]) =>
     urls.has(document) ? [folder] : [],
   );
@@ -300,5 +323,5 @@ function publicPlaces(urls: ReadonlySet<string>, documents: ReadonlyMap<string, 
     (url) =>
       !folders.some((folder) => folder !== url && url.startsWith(folder)) &&
       !parts.some((folder) => url.startsWith(folder)),
-  ).length;
+  );
 }

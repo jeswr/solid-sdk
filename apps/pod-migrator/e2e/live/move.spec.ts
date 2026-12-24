@@ -51,7 +51,7 @@ test.beforeAll(async () => {
   ]);
   const browser = await chromium.launch({
     executablePath: process.env.SUITE_E2E_CHROMIUM,
-    args: [`--host-resolver-rules=MAP *.test:443 127.0.0.1:${stack.port}`, "--no-proxy-server"],
+    args: stack.browserArgs,
   });
   // This run's own certificate is self-signed.
   context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL: APP_ORIGIN });

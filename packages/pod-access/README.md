@@ -111,8 +111,8 @@ because servers commonly publish the root itself, as Community Solid Server does
 name of a folder created there is then as visible as the root's listing, and the new folder is
 verified in full before anything is written into it. Its single client observes the run signal, so a cancellation
 can interrupt a dispatched container create. Without `acpDialect` (trusted deployment knowledge,
-as for `checkOwnerOnly`) an ACP pod's dialect is read from each access document (CSS `acl:*` or ESS
-`acp:*` modes). `acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto`, which reads
+as for `checkOwnerOnly`) an ACP pod's dialect is read from each access document or the nearest
+folder above that shows one (see `detectAccessControl` below). `acpDialect: 'detect'` runs every check through `checkOwnerOnlyAuto`, which reads
 the model there too. It stays fail closed: an undecided model, an
 ambiguous dialect or a document that changes between detection and check refuses, and a dialect
 read from a document only ever decides how that owner-controlled document's modes are read.
@@ -176,7 +176,7 @@ named the way its container names its own access document: the container's adver
 minus the container URL must be a suffix such as `.acl`, `.acr` or `?ext=acr`, else it refuses. An
 absent candidate (revalidated 404) passes. An existing one passes only when every rule naming the
 document is held by the exact owner, read under the vocabulary it shows: WAC, or ACP in
-`acpDialect` (`'detect'`: the dialect its modes show; without a dialect ACP refuses). The model
+`acpDialect` (`'detect'`: the dialect it shows; a document that shows none counts only under a stated dialect). The model
 it shows must be the pod's: the one `storage.features` names, else ACP when the container
 advertises an `acp:accessControl` relation or `acpDialect` is `'css'` or `'ess'` (so a WAC-shaped
 document on an ACP pod refuses). Empty, unreadable, unparseable or unexpected documents refuse. It only ever adds a refusal, and a server
@@ -259,7 +259,7 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   `aspect` (`model` or `dialect`), `explicit` and `shown`, and only for callers that pass
   `accessModel`: when it contradicts positive discovered features, or what the access document
   shows (WAC authorizations versus ACP terms, an `acp:accessControl` link relation on an
-  explicit WAC resource, or acl:* versus acp:* modes against the stated `acpDialect`). It never
+  explicit WAC resource, or signs of the other server against the stated `acpDialect`). It never
   silently picks a side. A caller that does not pass `accessModel` never gets a throw: a
   discovered model or dialect the document contradicts stays a refusal
   (`unrepresentable`/`unknown`), as before. The message holds no
@@ -277,8 +277,10 @@ isOwnerOnlyConflictError(error: unknown): error is OwnerOnlyConflict
   `?ext=acr`); the one server-side signal it requires is `WAC-Allow` for WAC (above). A resource without its own access document walks to the nearest ancestor's; an
   `acp:accessControl` relation whose document is absent is `no-access-document`. The model is the vocabulary the document shows, with the WAC evidence rule (WAC
   `acl:Authorization` versus ACP terms; both, or an ACP relation on a WAC document, is
-  `mixed-models`). The ACP dialect is the vocabulary of the modes in `acp:allow`/`acp:deny`:
-  `acl:Read` etc. is `css`, `acp:Read` etc. is `ess`; none, unknown or both is
+  `mixed-models`). Both servers name modes `acl:*`, so an ordinary rule shows no ACP dialect. Who may change
+  the rules does: `acl:Control` in `acp:allow` is `css`; `acp:access`, `acp:memberAccess` or
+  `acp:accessMembers`, or an old `acp:Read`-style mode, is `ess`. When a document shows neither, the
+  nearest folder above that shows one decides; both in one document, or none up to the root, is
   `ambiguous-dialect`. Reasons: `unsupported-protocol`, `no-wac-evidence`, `out-of-scope`, `no-permission`
   (401/403 on the resource or its access document: never reported as private), `unreadable`,
   `no-access-link`, `ambiguous-link`, `no-access-document`, `invalid-document` (wrong content
@@ -420,8 +422,8 @@ targets: NSS can activate these inherited grants, and the sharing client has no 
 Legacy defaults for other targets are preserved. ACP requires an explicit trusted
 `acpDialect: 'css' | 'ess'` assertion; absent or unknown dialects return `unsupported` before I/O.
 Never infer the dialect from editable access RDF, hostname guesses, or capability diagnostics.
-Mode activation and serialization reuse the offline translation core: CSS uses `acl:*` modes,
-ESS uses `acp:*` modes. ACP uses one AccessControl, Policy and Matcher per grant,
+Mode activation and serialization reuse the offline translation core: CSS and
+ESS both use `acl:*` modes. ACP uses one AccessControl, Policy and Matcher per grant,
 with `acp:allOf` matching a single agent. ESS resource Control is inactive, so sharing Control
 on ESS is `unsupported`; its ACR access policies require a richer editor.
 Inheritance links the control through both `acp:accessControl` and `acp:memberAccessControl`.
@@ -770,7 +772,12 @@ offline exports expose no reader or error classes, so one caller cannot alter an
 through exported state or helper prototypes. Returned policies and reports are caller-owned.
 Patching shared JavaScript built-ins or dependencies directly is outside this trust boundary.
 
-Server dialects are trusted caller assertions, never inferred from editable RDF. Source readers
+Server dialects are trusted caller assertions, never inferred from editable RDF. An ESS source is read
+as Inrupt's client writes it: `acl:*` modes, `acp:anyOf` matchers, management through `acp:access` on the
+ACR or on one of its access controls, and an ACR without a type or `acp:resource`. Policies nothing links
+to, and matchers that name nobody, have no effect; rules kept in another document refuse. Clauses that only
+an access grant can satisfy are reported with `accessGrant`, and conditions on the source or target owner's
+own access are dropped without a report item, because the owner has full access anyway. Source readers
 retain conservative permissions; target readers use the widest established interpretation and refuse
 unsupported restrictions. Non-CSS ACP targets must fit the closed target allowlist. Unsupported
 conditions and denials retain the migrator's narrowing decisions; group expansion needs an explicitly
@@ -919,10 +926,11 @@ odd/partial permissions are omitted, never rounded up. Conditional or richer pol
 refused instead of silently replaced. Comments are read via `commentsContainer` when supplied;
 a commenter that depends on inherited Append names that comments ancestor as its source.
 Round-tripping those inherited rows preserves explicit Read and sends no writes.
-`implementation` is a trusted caller assertion (default `css`; `ess` selects ACP mode
-vocabulary, ACR management and client activation; `nss` enables legacy WAC defaultForNew),
-never inferred from editable RDF. ACP mode vocabulary must match the implementation
-(`acl:*` for CSS, `acp:*` for ESS); inactive vocabulary is refused before normalization.
+`implementation` is a trusted caller assertion (default `css`; `ess` selects
+ACR management and client activation; `nss` enables legacy WAC defaultForNew),
+never inferred from editable RDF. Modes must be `acl:*`; the
+inactive `acp:*` names are refused before normalization, and so is management that Inrupt's client
+links from an access control (`acp:access` on it).
 CSS-inactive ESS management forms and CSS foreign member bindings are refused. Ancestor
 bindings back to the selected child are also refused rather than hiding effective access.
 CSS ACR-self access controls remain unrelated RDF and do not project as resource access.
@@ -1757,7 +1765,7 @@ model recorded by the original approval (older records are WAC).
 CSS ACP uses `acl:*` modes and resource Control to protect its ACR. The request API uses this same
 CSS default as `./roles`; it does not infer ESS semantics from editable RDF. ESS `?ext=acr`
 endpoints are detected as ACP but refused because the roles writer cannot write query-addressed
-ACRs. ESS `acp:*` modes and `access`/`memberAccess` management forms are also unsupported here.
+ACRs. `acp:*` modes and the ESS `access`/`memberAccess` management forms are also unsupported here.
 
 For ACP records, verification reads raw ACRs through the roles layer's bounded discovery, without
 flattening policies into roles. Every reachable control, policy and matcher must be defined inside

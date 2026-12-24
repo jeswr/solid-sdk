@@ -38,7 +38,14 @@ const headless = await vi.hoisted(async () => {
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   const bridge = core.createIdentifier<{ getEditorDirty(): boolean }>("test.bridge");
-  return { core, sheets, create, bridge, current: null as ReturnType<typeof create> | null };
+  return {
+    core,
+    sheets,
+    formula,
+    create,
+    bridge,
+    current: null as ReturnType<typeof create> | null,
+  };
 });
 vi.mock("@univerjs/core", () => headless.core);
 vi.mock("@univerjs/sheets", () => headless.sheets);
@@ -60,7 +67,12 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   IEditorBridgeService: headless.bridge,
   ILayoutService: "layout",
   KeyCode: { F2: 113 },
-  BaseFunction: class {},
+  BaseFunction: headless.formula.BaseFunction,
+  NumberValueObject: headless.formula.NumberValueObject,
+  functionDate: headless.formula.functionDate,
+  FormulaDataModel: headless.formula.FormulaDataModel,
+  IDescriptionService: headless.formula.IDescriptionService,
+  ISheetClipboardService: "clipboard",
 }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),

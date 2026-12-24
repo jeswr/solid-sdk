@@ -4,7 +4,6 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { rewriteRdf } from "../../src/engine/executor.js";
 import {
   executeMigration,
   finalizePlan,
@@ -17,6 +16,7 @@ import {
   type ReportKind,
 } from "../../src/engine/index.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
+import { rewriteLinks } from "../../src/engine/rewrite.js";
 import { type CssAccount, createAccount } from "./account.js";
 import { boundedFetch } from "./auth.js";
 import {
@@ -381,13 +381,19 @@ describe.sequential("real CSS 7.2 migration security", () => {
               [
                 path,
                 path.endsWith(".ttl")
-                  ? await rewriteRdf(
-                      bytes,
-                      "text/turtle",
-                      source.side.root,
-                      destination.podRoot,
-                      source.side.root + path,
-                    )
+                  ? (
+                      await rewriteLinks(
+                        bytes,
+                        "text/turtle",
+                        source.side.root + path,
+                        destination.podRoot + path,
+                        {
+                          sourceRoot: source.side.root,
+                          targetRoot: destination.podRoot,
+                          links: true,
+                        },
+                      )
+                    ).bytes
                   : bytes,
               ] as const,
           ),
@@ -570,7 +576,7 @@ describe.sequential("real CSS 7.2 migration security", () => {
       assert.ok(etag, "Restoring the append test requires the current content ETag");
       const restore = await destination.fetch(shared, {
         method: "PUT",
-        headers: { "content-type": "application/trig", "if-match": etag },
+        headers: { "content-type": "text/turtle", "if-match": etag },
         body: new Uint8Array(copiedFiles.get("shared.ttl") as Uint8Array),
       });
       expect(restore.ok).toBe(true);

@@ -504,6 +504,9 @@
   align-items: baseline;
   padding-block: var(--space-2);
 }
+.hm-get-started li {
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+}
 .hm-today-when {
   color: var(--foreground-muted);
   font-size: var(--text-sm);

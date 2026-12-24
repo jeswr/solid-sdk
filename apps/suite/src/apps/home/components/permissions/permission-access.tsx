@@ -31,6 +31,7 @@ import {
   type PermissionLine,
   splitGroupsFolder,
 } from "../../lib/permissions";
+import { isSetUpOnly } from "../../lib/permissions/set-up";
 import {
   accessLeft,
   accountLine,
@@ -41,6 +42,7 @@ import {
   durationLabel,
   featureLabel,
   folderScopeLabel,
+  keptLines,
   leftOverLines,
   leftOverText,
   leftText,
@@ -54,6 +56,7 @@ import {
   relativePath,
   resourceScopeLabel,
   revokeCopy,
+  SET_UP_PUBLIC,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
 import { ChangeDuration } from "./change-duration";
@@ -175,13 +178,17 @@ export function PermissionLines({
   const name = agentName(row);
   const switches = useRef(new Map<string, HTMLButtonElement>());
   const labels = lineLabels(row.lines, storage);
+  const consequence = (line: PermissionLine) =>
+    consequenceText(line, name, storage, binding.caps, keptLines(row, line, binding.removed));
   return (
     <div className="hm-permission-lines">
       {row.lines.map((line, index) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
         const scopeLabel = folderScopeLabel(line, storage);
-        const places = scopeLabel ? "" : placesText([line], storage);
+        const named = scopeLabel ? "" : placesText([line], storage);
+        // "Whole pod" is already the heading.
+        const places = named === `your ${label.toLowerCase()}` ? "" : named;
         const lineLabel = labels[index] as string;
         const purpose = purposeText(line, binding.caps);
         const accessLabel = `${lineLabel} for ${name}`;
@@ -262,7 +269,7 @@ export function PermissionLines({
             )}
             {removed && (
               <div className="su-consequence" role="status">
-                <p>{consequenceText(line, name, storage, binding.caps)}</p>
+                <p>{consequence(line)}</p>
                 {removed.stale ? (
                   <p className="hm-permission-muted">
                     This access was changed elsewhere, so it can't be restored here
@@ -305,6 +312,7 @@ export function PermissionAccessRow({
   row: whole,
   binding,
   storage,
+  webId = "",
   view,
   technical,
   alwaysExpanded = false,
@@ -312,6 +320,8 @@ export function PermissionAccessRow({
   row: AgentRow;
   binding: PermissionsBinding;
   storage: string;
+  /** The pod's owner, whose public profile is no warning. */
+  webId?: string;
   view: PermissionsView;
   technical: boolean;
   alwaysExpanded?: boolean;
@@ -336,7 +346,10 @@ export function PermissionAccessRow({
     return () => header.remove();
   }, []);
   const name = agentName(row);
+  const consequence = (line: PermissionLine) =>
+    consequenceText(line, name, storage, binding.caps, keptLines(row, line, binding.removed));
   const pseudo = row.kind === "public" || row.kind === "authenticated";
+  const setUp = isSetUpOnly(row, storage, webId);
   const blocked = !binding.online
     ? "Reconnect to change access"
     : (row.lines.map(removalBlocked).find(Boolean) ?? "");
@@ -393,6 +406,7 @@ export function PermissionAccessRow({
         className="hm-permission-card"
         data-agent={row.id}
         data-pseudo={pseudo || undefined}
+        data-set-up={setUp || undefined}
         data-line-slot={!!slots || undefined}
         onKeyDown={(event) => {
           if (
@@ -441,7 +455,7 @@ export function PermissionAccessRow({
               duration: durationLabel(line, binding.caps),
               checked: !binding.removed[line.key],
               sources: [lineRole(line)],
-              consequence: consequenceText(line, name, storage, binding.caps),
+              consequence: consequence(line),
               ...(reason ? { disabled: true as const, reason } : {}),
             }))}
             onItemChange={(key, checked) => {
@@ -453,6 +467,7 @@ export function PermissionAccessRow({
             revokeConfirmation={allCopy}
           />
         </DisabledHint>
+        {setUp && row.lines.length > 0 && <p className="hm-permission-groups">{SET_UP_PUBLIC}</p>}
         {groups.length > 0 && <GroupsFolderNote />}
         {leftOver.length > 0 && binding.cleanUp && (
           <div className="hm-permission-notice">
@@ -513,7 +528,7 @@ export function PermissionAccessRow({
               <AlertDialogDescription>
                 {confirm && confirm !== "all"
                   ? [
-                      `${consequenceText(confirm, name, storage, binding.caps)}.`,
+                      `${consequence(confirm)}.`,
                       leftText(name, accessLeft(row, binding, confirm)),
                       accountLine(row),
                     ]

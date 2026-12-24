@@ -24,6 +24,20 @@ function places(items: readonly Item[], root: string): string {
   return paths.length > 3 ? `${shown} and ${(paths.length - 3).toLocaleString()} more` : shown;
 }
 
+/** The places one item for the whole pod is about. */
+function Affected({ urls, root }: { urls: readonly string[]; root: string }) {
+  return (
+    <ul>
+      {urls.slice(0, PAGE).map((url) => (
+        <li key={url} className="report-path">
+          {podPath(url, root)}
+        </li>
+      ))}
+      {urls.length > PAGE && <li>and {(urls.length - PAGE).toLocaleString()} more</li>}
+    </ul>
+  );
+}
+
 /** Every item of a question. A pod can have thousands, so rows are made when they are asked for. */
 function ItemList({
   label,
@@ -51,6 +65,7 @@ function ItemList({
               <li key={item.id}>
                 <span className="report-path">{path}</span>
                 <p className="muted">{item.explanation}</p>
+                {item.affected && <Affected urls={item.affected} root={root} />}
                 {item.sourceRuleTurtle && (
                   <details className="source-rule">
                     <summary>
@@ -179,7 +194,10 @@ export function PlanReport({
   sourceRoot,
   resolutions,
   onChange,
+  people = [],
 }: {
+  /** People whose access ends with the old service. */
+  people?: readonly string[];
   plan: MigrationPlan;
   sourceRoot: string;
   resolutions: Resolutions;
@@ -219,11 +237,30 @@ export function PlanReport({
           </section>
         );
       })}
-      {notes.length > 0 && (
+      {(notes.length > 0 || people.length > 0) && (
         <section aria-label="Good to know" className="report-group">
           <div className="group-heading">
             <h3>Good to know</h3>
           </div>
+          {people.length > 0 && (
+            <article className="report-item">
+              <strong>Some people have accounts with your old service too</strong>
+              <p className="muted">
+                Their access is copied. It ends when their own accounts close, so share with their
+                new accounts when they have them.
+              </p>
+              <details>
+                <summary>People ({people.length.toLocaleString()})</summary>
+                <ul>
+                  {people.map((person) => (
+                    <li key={person} className="report-path">
+                      {person}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </article>
+          )}
           {grouped(notes, (item) => item.kind).map((items) => {
             const { kind } = items[0] as Item;
             return (
@@ -231,7 +268,9 @@ export function PlanReport({
                 <strong>{kindWords[kind].title}</strong>
                 <p className="muted">{kindWords[kind].about}</p>
                 <ItemList
-                  label={`Where (${items.length.toLocaleString()})`}
+                  label={`Where (${items
+                    .reduce((sum, item) => sum + (item.affected?.length ?? 1), 0)
+                    .toLocaleString()})`}
                   items={items}
                   root={sourceRoot}
                   resolutions={resolutions}

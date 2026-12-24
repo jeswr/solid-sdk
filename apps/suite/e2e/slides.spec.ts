@@ -691,7 +691,8 @@ test("a deleted presentation waits in Trash, and opens again once restored", asy
   await expect(deleted).toBeVisible();
   // The keyboard goes on from the next presentation, not from the top of the page.
   await expect(page.locator(":is([data-deck], [data-deck] *):focus")).toHaveCount(1);
-  // It moves once it can no longer be undone.
+  // It moves once it can no longer be undone. A pointer over the notice keeps it open.
+  await page.mouse.move(0, 0);
   await expect(deleted).toBeHidden({ timeout: 10_000 });
   const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
   await expect(async () => {

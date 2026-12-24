@@ -4,7 +4,8 @@
  * connection. Signing out and "Clear saved copies" remove it (`@/lib/session/device-storage`), and
  * Settings > Offline turns it off.
  */
-import type { TodayLists } from "./today";
+import { localDayKey } from "@/apps/tasks/lib/views/days";
+import { DAYS_AHEAD, shiftDay, type TodayLists } from "./today";
 
 export const HOME_TODAY_PREFIX = "suite.home.today.v1.";
 type Account = { webId: string; storageUrl: string };
@@ -15,6 +16,20 @@ const keyFor = ({ webId, storageUrl }: Account) =>
 export interface TodayCopy extends TodayLists {
   /** When it was read from the pod (ms). */
   savedAt: number;
+}
+
+const dayOf = (time: number) => localDayKey(new Date(time));
+
+/**
+ * What a copy can't answer on a later day. It holds a week of events from the day it was made, so
+ * from the next day on the end of the week shown is missing; its tasks last the week.
+ */
+export function copyMisses(copy: TodayLists & { savedAt?: number }, now: Date) {
+  const made = new Date(copy.savedAt ?? now);
+  return {
+    events: copy.partial || localDayKey(made) < localDayKey(now),
+    tasks: copy.partial || localDayKey(shiftDay(made, DAYS_AHEAD)) < localDayKey(now),
+  };
 }
 
 export function readTodayCopy(account: Account, storage?: CopyStorage): TodayCopy | undefined {
@@ -35,9 +50,15 @@ export function readTodayCopy(account: Account, storage?: CopyStorage): TodayCop
   }
 }
 
-/** Lists that may miss something never replace a whole copy: that would look like a quiet day. */
+/**
+ * Lists that may miss something never replace a whole copy of the same day: that would look like a
+ * quiet day. An earlier day's copy ends earlier, so it misses something too.
+ */
 export function saveTodayCopy(account: Account, copy: TodayCopy, storage?: CopyStorage): void {
-  if (copy.partial && readTodayCopy(account, storage)?.partial === false) return;
+  if (copy.partial) {
+    const kept = readTodayCopy(account, storage);
+    if (kept?.partial === false && dayOf(kept.savedAt) === dayOf(copy.savedAt)) return;
+  }
   try {
     (storage ?? globalThis.localStorage).setItem(keyFor(account), JSON.stringify(copy));
   } catch {

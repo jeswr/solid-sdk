@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
-import { extractMediaType, parseRdf, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
+import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
-import { DataFactory, Store } from "n3";
+import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
 import { executions, proveExecutionPhases } from "./planner.js";
 import {
@@ -12,8 +12,17 @@ import {
   scopePolicy,
   unionPolicies,
 } from "./policy.js";
-import { aclLink, parent, parse, requireOk, requireRepresentation, serialize } from "./rdf.js";
+import {
+  aclLink,
+  PodFullError,
+  parent,
+  parse,
+  requireOk,
+  requireRepresentation,
+  requireStored,
+} from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
+import { rewriteLinks } from "./rewrite.js";
 import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import type {
   AccessDocument,
@@ -24,36 +33,6 @@ import type {
   Progress,
 } from "./types.js";
 
-/** Rewrite RDF term positions through the parsed dataset; literal strings remain verbatim. */
-export async function rewriteRdf(
-  bytes: Uint8Array,
-  contentType: string,
-  sourceRoot: string,
-  targetRoot: string,
-  sourceUrl: string,
-): Promise<Uint8Array> {
-  const dataset = await parseRdf(
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    contentType,
-    { baseIRI: sourceUrl },
-  );
-  const output = new Store();
-  const rewrite = (term: import("@rdfjs/types").Term) =>
-    term.termType === "NamedNode" && term.value.startsWith(sourceRoot)
-      ? DataFactory.namedNode(targetRoot + term.value.slice(sourceRoot.length))
-      : term;
-  // Existing RDF quads are mapped, not manually authored graphs.
-  for (const quad of dataset)
-    output.addQuad(
-      DataFactory.quad(
-        rewrite(quad.subject) as typeof quad.subject,
-        rewrite(quad.predicate) as typeof quad.predicate,
-        rewrite(quad.object) as typeof quad.object,
-        rewrite(quad.graph) as typeof quad.graph,
-      ),
-    );
-  return new TextEncoder().encode(await serialize(output));
-}
 export async function executeMigration(
   executable: ExecutablePlan,
   opts: {
@@ -107,8 +86,12 @@ export async function executeMigration(
       reason:
         entry.decision === "per-resource"
           ? "Already at the destination; kept as it is"
-          : "Skipped by review decision",
+          : entry.leftOut
+            ? "You left it out"
+            : "Skipped by review decision",
     });
+  for (const url of state.unmovable)
+    result.skipped.push({ url, reason: "The new pod can't hold this name" });
   const context = {
     sourceOwner: state.source.ownerWebId,
     targetOwner: state.target.ownerWebId,
@@ -119,7 +102,29 @@ export async function executeMigration(
   const aclEtags = new Map<string, string>();
   const bytesCopied = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const written = new Map<string, EffectivePolicy>();
+  const oldLinks: string[] = [];
   const checkCancel = () => opts.signal?.throwIfAborted();
+  /** Created in the step that is running, so still empty. */
+  let created: string | undefined;
+  /** Nothing more fits: say so once, and take back the empty item that was being filled. */
+  async function podFull(error: unknown): Promise<void> {
+    if (!(error instanceof PodFullError)) throw error;
+    if (!result.stopped) result.failed.push({ url: current, error: error.message });
+    result.stopped = "quota";
+    log("warn", `${error.message}; stopped at ${current}`);
+    const item = created;
+    created = undefined;
+    if (item === undefined) return;
+    try {
+      // A server refuses to delete a folder with something in it.
+      const empty =
+        item.endsWith("/") ||
+        (await state.target.http.head(item)).headers.get("content-length") === "0";
+      if (empty) requireOk(await state.target.http.delete(item));
+    } catch {
+      log("warn", `An empty item stays at ${item}`);
+    }
+  }
   async function currentDocuments(
     side: PodSide,
     urls: string[],
@@ -326,6 +331,11 @@ export async function executeMigration(
     }
     proveExecutionPhases(state, resources, targetDocs);
     const files = active.filter((e) => e.state.resource.kind === "resource");
+    const { rewriteIris, rewriteWebId } = state;
+    const rewrites = rewriteIris || rewriteWebId;
+    const places = new Map(
+      resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),
+    );
     const validated = new Map<string, { bytes: Uint8Array; contentType: string }>();
     // Validate and retain every body before the attempt creates any destination state.
     for (const entry of files) {
@@ -337,48 +347,44 @@ export async function executeMigration(
       let bytes = await readResourceBytes(source, entry.state.resource.sourceUrl, {
         http: state.source.http,
         signal: opts.signal,
-        verbatim: !state.rewriteIris,
+        verbatim: !rewrites,
         onGraphProofOnly: (reason) =>
           log(
             "warn",
             `${reason}. Copied the received bytes; their RDF graph matches the complete source graph, but duplicate triples, comments or formatting may differ.`,
           ),
       });
-      let contentType = source.headers.get("content-type") ?? "application/octet-stream";
-      if (
-        state.rewriteIris &&
-        SUPPORTED_RDF_MEDIA_TYPES.some((type) => type === extractMediaType(contentType))
-      ) {
-        bytes = await rewriteRdf(
-          bytes,
-          contentType,
-          state.source.root,
-          new URL(
-            current.slice(
-              0,
-              current.length -
-                entry.state.resource.sourceUrl.slice(state.source.root.length).length,
-            ),
-          ).href,
-          entry.state.resource.sourceUrl,
-        );
-        contentType = "application/trig";
+      const contentType = source.headers.get("content-type") ?? "application/octet-stream";
+      if (rewrites) {
+        const { sourceUrl, targetUrl } = entry.state.resource;
+        const rewritten = await rewriteLinks(bytes, contentType, sourceUrl, targetUrl, {
+          sourceRoot: state.source.root,
+          targetRoot: places.get(state.source.root) as string,
+          links: rewriteIris,
+          places,
+          ...(rewriteWebId
+            ? { webId: { from: state.source.ownerWebId, to: state.target.ownerWebId } }
+            : {}),
+        });
+        bytes = rewritten.bytes;
+        if (rewritten.oldLinks) oldLinks.push(targetUrl);
       }
       validated.set(current, { bytes, contentType });
     }
     const containers = active
       .filter((e) => e.state.resource.kind === "container")
       .sort((a, b) => a.state.resource.targetUrl.length - b.state.resource.targetUrl.length);
-    for (const [index, entry] of containers.entries()) {
+    const lockFolder = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
       if (!entry.state.exists) {
-        const response = requireOk(
+        const response = requireStored(
           await state.target.http.put(current, "", {
             contentType: "text/turtle",
             ifNoneMatch: "*",
           }),
         );
+        created = current;
         const acl =
           aclLink(response, current, state.target.root) ??
           aclLink(await state.target.http.head(current), current, state.target.root);
@@ -388,9 +394,10 @@ export async function executeMigration(
         }
         await writeAcl(current, ownerPolicy(state.target.ownerWebId, true));
       }
+      created = undefined;
       progress("lock", index + 1, containers.length, current);
-    }
-    for (const [index, entry] of files.entries()) {
+    };
+    const copyFile = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
       const { bytes, contentType } = validated.get(current) as {
@@ -400,9 +407,10 @@ export async function executeMigration(
       checkCancel();
       let etag = entry.state.targetEtag;
       if (!entry.state.exists) {
-        const placeholder = requireOk(
+        const placeholder = requireStored(
           await state.target.http.put(current, new Uint8Array(), { contentType, ifNoneMatch: "*" }),
         );
+        created = current;
         etag = placeholder.headers.get("etag") ?? undefined;
         // CSS answers a create with 201 and no ETag: read it from the empty placeholder.
         let acl = aclLink(placeholder, current, state.target.root);
@@ -420,13 +428,28 @@ export async function executeMigration(
       }
       if (!etag) throw new TypeError("Safe content writes require an ETag");
       checkCancel();
-      requireOk(await state.target.http.put(current, bytes, { contentType, ifMatch: etag }));
+      requireStored(await state.target.http.put(current, bytes, { contentType, ifMatch: etag }));
+      created = undefined;
       bytesCopied.set(current, { bytes, contentType });
       result.copied.push(current);
       log("info", `Copied ${current}`);
       progress("copy", index + 1, files.length, current);
+    };
+    try {
+      for (const [index, entry] of containers.entries()) await lockFolder(index, entry);
+      for (const [index, entry] of files.entries()) await copyFile(index, entry);
+    } catch (error) {
+      await podFull(error);
     }
-    const grants = active
+    // After a full pod, only what arrived gets its sharing and is checked.
+    const arrived = result.stopped
+      ? active.filter(({ state: { resource, exists } }) =>
+          resource.kind === "container"
+            ? exists || written.has(resource.targetUrl)
+            : bytesCopied.has(resource.targetUrl),
+        )
+      : active;
+    const grants = arrived
       .filter((e) => e.decision !== "overwrite")
       .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
     const finalPolicy = (entry: (typeof active)[number]) =>
@@ -439,7 +462,7 @@ export async function executeMigration(
     const finalDocs = new Map<string, Pick<AccessDocument, "policy"> | undefined>(targetDocs);
     for (const entry of grants)
       finalDocs.set(entry.state.resource.targetUrl, { policy: finalPolicy(entry) });
-    for (const [index, entry] of grants.entries()) {
+    const share = async (index: number, entry: (typeof active)[number]) => {
       checkCancel();
       current = entry.state.resource.targetUrl;
       const policy = finalPolicy(entry);
@@ -469,8 +492,18 @@ export async function executeMigration(
         entry.decision === "merge" ? entry.state.targetDocument : undefined,
       );
       progress("grant", index + 1, grants.length, current);
-    }
-    for (const [index, entry] of active.entries()) {
+    };
+    for (const [index, entry] of grants.entries())
+      try {
+        await share(index, entry);
+      } catch (error) {
+        await podFull(error);
+        result.sharingLeft = grants
+          .slice(index)
+          .map(({ state: { resource } }) => resource.targetUrl);
+        break;
+      }
+    for (const [index, entry] of arrived.entries()) {
       checkCancel();
       current = entry.state.resource.targetUrl;
       const expected = written.get(current);
@@ -510,7 +543,7 @@ export async function executeMigration(
           expected: copied.bytes,
         });
       }
-      progress("verify", index + 1, active.length, current);
+      progress("verify", index + 1, arrived.length, current);
     }
     current = state.target.root;
     // A read/parse refusal is not evidence that the owner lost Control. Preserve
@@ -522,8 +555,8 @@ export async function executeMigration(
     } catch {
       throw new TypeError("Target owner no longer controls the root");
     }
-    result.verified = true;
-    log("info", "Migration verified");
+    result.verified = !result.stopped;
+    log("info", result.stopped ? "What arrived is verified" : "Migration verified");
   } catch (error) {
     if (opts.signal?.aborted) {
       result.cancelled = true;
@@ -541,12 +574,19 @@ export async function executeMigration(
   for (const entry of active)
     if (
       entry.state.resource.kind === "resource" &&
-      !result.copied.includes(entry.state.resource.targetUrl)
+      !result.copied.includes(entry.state.resource.targetUrl) &&
+      !(result.stopped && result.failed[0]?.url === entry.state.resource.targetUrl)
     )
       result.skipped.push({
         url: entry.state.resource.sourceUrl,
-        reason: result.cancelled ? "Cancelled before copy completed" : "Copy did not complete",
+        reason: result.stopped
+          ? "The new pod is full"
+          : result.cancelled
+            ? "Cancelled before copy completed"
+            : "Copy did not complete",
       });
+  const mentions = oldLinks.filter((url) => result.copied.includes(url));
+  if (mentions.length) result.oldLinks = mentions;
   persist();
   return result;
 }

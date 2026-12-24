@@ -142,6 +142,22 @@ export const kindWords: Record<ReportKind, KindWords> = {
     title: "Unrecognized permission system",
     about: "How one of the pods controls access could not be confirmed.",
   },
+  "name-conflict": {
+    title: "Names the new pod can’t hold",
+    about:
+      "The new pod can’t have a file and a folder with the same name side by side, or a slash inside a name. Rename them in the old pod and plan again, or leave them out.",
+    options: { skip: { label: "Leave it out", effect: "It stays in the old pod only." } },
+  },
+  "access-grants-dropped": {
+    title: "Access you gave through a request is not moved",
+    about:
+      "In the old pod, apps and people could ask for access and you approved it. Those approvals belong to the old service. Share again in the new pod if someone still needs access.",
+  },
+  "inherited-access-dropped": {
+    title: "Files with their own sharing keep only that",
+    about:
+      "These have sharing of their own in the old pod. What the folders above them shared may not have counted for them, so it is left out. Share again in the new pod if someone is missing.",
+  },
   "owner-mapped": {
     title: "Your new account becomes the owner",
     about: "Access the old pod gave to its owner goes to your new account.",

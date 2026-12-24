@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConnectionState } from "../../src/auth/connections.js";
 import { ConnectionCard } from "../../src/ui/ConnectionCard.js";
@@ -11,6 +11,7 @@ import {
   fakeAuth,
   fakeConnections,
   samplePlan,
+  sessionFor,
   sourceRoot,
   sourceWebId,
 } from "./fixtures.js";
@@ -113,6 +114,66 @@ describe("server identity on connection cards", () => {
     await waitFor(() => expect(auth.restore).toHaveBeenCalled());
     await act(async () => connection.logout().catch(() => {}));
     expect(await screen.findByRole("alert")).toBeVisible();
+  });
+
+  it("says which pod to choose when the account has several", () => {
+    const roots = [sourceRoot, "https://storage.example/second/"];
+    render(
+      <ConnectionCard
+        connection={fakeConnections()[0]}
+        state={{ ...connected, status: "choose-storage", root: null, roots }}
+        side="source"
+        disabled={false}
+      />,
+    );
+    expect(
+      screen.getByRole("combobox", { name: /more than one pod\. Choose the one to move/ }),
+    ).toBeVisible();
+  });
+
+  it("explains an account that names no pod, and lets the person try again", async () => {
+    const auth = fakeAuth();
+    auth.publicFetch.mockImplementation(
+      async () => new Response("", { headers: { "content-type": "text/turtle" } }),
+    );
+    const identity = await auth.identity();
+    auth.identity.mockResolvedValue(identity && { ...identity, storages: [] });
+    const connection = connectionFor("source", auth);
+    await connection.updateSession(sessionFor(auth));
+    render(
+      <ConnectionCard
+        connection={connection}
+        state={connection.snapshot()}
+        side="source"
+        disabled={false}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/doesn’t say where your pod is/);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
+  it.each([
+    ["source", "Inrupt PodSpaces"],
+    ["target", "solidcommunity.net"],
+  ] as const)("offers the likely service first (%s), and a way to get a new pod", async (side, first) => {
+    const connection = connectionFor(side, fakeAuth(null));
+    render(
+      <ConnectionCard
+        connection={connection}
+        state={{ ...connected, status: "signed-out", root: null, roots: [], webId: null }}
+        side={side}
+        disabled={false}
+      />,
+    );
+    const providers = await screen.findByRole("list", { name: /provider/i });
+    expect(within(providers).getAllByRole("button")[0]).toHaveTextContent(first);
+    const page = screen.queryByRole("link", { name: "solidcommunity.net" });
+    if (side === "target")
+      expect(page).toHaveAttribute(
+        "href",
+        "https://solidcommunity.net/.account/login/password/register/",
+      );
+    else expect(page).not.toBeInTheDocument();
   });
 
   it("keeps an unknown-target plan actionable and offers no writable resolution", () => {

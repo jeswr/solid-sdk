@@ -67,6 +67,17 @@ function tree(
   );
 }
 
+it("closes the narrow drawer with Back, and stays on the page", async () => {
+  window.history.pushState({ page: "inbox" }, "", "/mail/inbox");
+  const view = await mount(tree());
+  await click(view.host.querySelector('[aria-label="Toggle sidebar"]') as HTMLElement);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  await vi.waitFor(() => expect(window.history.state).toHaveProperty("suiteLayer"));
+  await act(async () => window.history.back());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(window.history.state).toEqual({ page: "inbox" });
+});
+
 it.each([
   "mail",
   "chat",

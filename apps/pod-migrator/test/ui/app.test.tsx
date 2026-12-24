@@ -123,7 +123,7 @@ describe("review gating", () => {
     expect(createPodHttp).toHaveBeenCalledWith({ root: sourceRoot, fetch: connections[0].fetch });
     expect(createPodHttp).toHaveBeenCalledWith({ root: essRoot, fetch: connections[1].fetch });
     fireEvent.click(screen.getByRole("button", { name: "Back to options" }));
-    fireEvent.click(screen.getByRole("button", { name: /Swap source and target/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Swap old and new pod/ }));
     fireEvent.click(screen.getByRole("button", { name: /Create migration plan/ }));
     await screen.findByRole("button", { name: "Start migration" });
     expect(planMigration).toHaveBeenLastCalledWith(
@@ -143,7 +143,7 @@ describe("review gating", () => {
     vi.spyOn(connections[1], "updateSession").mockResolvedValue();
     render(<App connections={connections} />);
     expect(screen.getByRole("button", { name: /Continue to target/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Swap source and target/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Swap old and new pod/ })).toBeDisabled();
     expect(planMigration).not.toHaveBeenCalled();
   });
 
@@ -203,10 +203,12 @@ describe("review gating", () => {
   it("swaps credentials and roots together, persists direction, and resets destination options", async () => {
     const connections = await options();
     fireEvent.click(screen.getByRole("checkbox", { name: /Update links/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Swap source and target/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Swap old and new pod/ }));
     expect(screen.getByRole("checkbox", { name: /Update links/ })).not.toBeChecked();
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Target folder URL" })).toHaveValue(sourceRoot),
+      expect(screen.getByRole("textbox", { name: "Folder in your new pod" })).toHaveValue(
+        sourceRoot,
+      ),
     );
     expect(
       within(screen.getByRole("region", { name: "source connection" })).getByText(targetRoot),
@@ -266,7 +268,7 @@ describe("review gating", () => {
     "https://storage.example/bob/?query=1",
   ])("refuses destination %s before planning", async (url) => {
     await options();
-    fireEvent.change(screen.getByRole("textbox", { name: "Target folder URL" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Folder in your new pod" }), {
       target: { value: url },
     });
     expect(screen.getByRole("button", { name: /Create migration plan/ })).toBeDisabled();
@@ -348,7 +350,7 @@ describe("running and results", () => {
   it("starts another migration with fresh options for the same connections", async () => {
     await options();
     const folder = `${targetRoot}old/`;
-    fireEvent.change(screen.getByRole("textbox", { name: "Target folder URL" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Folder in your new pod" }), {
       target: { value: folder },
     });
     fireEvent.click(screen.getByRole("checkbox", { name: /Update links/ }));
@@ -363,7 +365,7 @@ describe("running and results", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Plan another migration" }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to target/ }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to options/ }));
-    expect(screen.getByRole("textbox", { name: "Target folder URL" })).toHaveValue(targetRoot);
+    expect(screen.getByRole("textbox", { name: "Folder in your new pod" })).toHaveValue(targetRoot);
     expect(screen.getByRole("checkbox", { name: /Update links/ })).not.toBeChecked();
   });
 
@@ -373,11 +375,11 @@ describe("running and results", () => {
     accept();
     fireEvent.click(screen.getByRole("button", { name: "Start migration" }));
     await screen.findByRole("heading", { name: "Migration finished" });
-    expect(finalizePlan).toHaveBeenCalledExactlyOnceWith(samplePlan, {
-      owner: "acknowledge",
-      friends: "skip",
-      colleagues: "skip",
-    });
+    expect(finalizePlan).toHaveBeenCalledExactlyOnceWith(
+      samplePlan,
+      { owner: "acknowledge", friends: "skip", colleagues: "skip" },
+      [],
+    );
     expect(executeMigration).toHaveBeenCalledOnce();
     expect(screen.getByText("Verification passed")).toBeVisible();
     const saved = JSON.parse(sessionStorage.getItem("pod-migrator:run-report:v1") ?? "null");
