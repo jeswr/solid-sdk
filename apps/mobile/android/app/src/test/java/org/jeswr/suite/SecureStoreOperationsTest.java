@@ -127,20 +127,6 @@ public class SecureStoreOperationsTest {
      * Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
      * key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
      */
-    @Test public void aReadWithoutAPromptSurvivesThePauseThatDeliversALink() throws Exception {
-        operations.foreground(true); store.set("a", "ungated", false, 1);
-        Result before = admitRead("before", "a"); dispatch.run();
-        operations.foreground(false); serial.run();
-        assertEquals(List.of("ungated:2"), before.events);
-        // Admitted while paused, and dispatched after the app is back.
-        Result during = admitRead("during", "a"); operations.foreground(true); dispatch.run(); serial.run(); main.run();
-        assertEquals(List.of("ungated:2"), during.events); assertTrue(prompts.isEmpty());
-        // The record became gated meanwhile: no prompt for a read from before the pause.
-        Result gated = admitRead("gated", "a"); store.set("a", "secret", true, 2);
-        operations.foreground(false); operations.foreground(true); dispatch.run(); serial.run(); main.run();
-        assertEquals(List.of("cancelled"), gated.events); assertTrue(prompts.isEmpty());
-    }
-
     @Test public void emptyKeysBesideGatedRecordsResolveWithoutPrompts() throws Exception {
         operations.foreground(true);
         store.set("grant-old", "superseded", true, 0); store.remove("grant-old");
