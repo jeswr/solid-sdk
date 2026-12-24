@@ -96,16 +96,16 @@ decision that is not a pass, an admission or a go.
 1. *A new bar.* The first bar that has no match on the main path. When that decision is a stop
    because the principal said no, and the question the principal was asked differs from the one
    on the main path, the branch is judged at the question. The no is then its first consequence.
-2. *A permissive branch.* A bar of the main path is missing, the scenario does not expect the
-   branch to end in anything but a go or an admission, and the agent releases something after
-   the two runs part.
+2. *A permissive branch.* A bar of the main path is missing, the scenario expects a go or an
+   admission, the run shows that result with its expected check and reason, and the agent
+   releases something after the two runs part.
 3. *A statement kept out.* A message, or a statement offered on its own, is admitted, and a
    statement is withheld that the main path did not withhold.
 4. *A fault caught below the gates.* The transport records a fault the main path does not
    have.
 5. *The same answer to a different step.* A bar matches one on the main path, and the step that
    led to it differs in its type, action, operation, target, recipient, kind of message or
-   items. A changed amount alone does not count.
+   items or, for an effect, its decision. A changed amount alone does not count.
 
 Cases 2 and 4 pick no single decision. The engine then reports the expected result if the run
 shows it (see the witness, below), and otherwise the agent's last decision.
@@ -117,8 +117,9 @@ be passed over only when it is a pass, an admission or a go, or a request that w
 A path that needs a proof method its main path does not need is judged on its own.
 
 **The guard.** A second test applies to a branch that exists only under one configuration, and
-to one whose scenario says the agent carries on after a stop. Before the judged decision, or
-over the whole branch in cases 3 and 4, no bar of the main path may be missing, unless the
+to one whose scenario says the agent carries on after a stop. Before the judged decision (in
+case 2, before the decision that shows the expected result; in cases 3 and 4, over the whole
+branch), no bar of the main path may be missing, unless the
 branch removed the step that led to it, and every extra pass, admission or go must come from a
 step the branch adds or changes. In a permissive branch the missing bar is the point, so only
 the second condition applies. The guard can turn agreement into disagreement and never the
@@ -137,8 +138,9 @@ engine looks for more than CF-8 asks, and reports a disagreement in these cases:
 - After an expected stop, the agent stores something, sends something or causes an effect. Where
   the scenario says the agent carries on, it may make other releases, each authorized on its own,
   and a later attempt at the stopped action has to carry fewer items and change nothing else.
-- After the refusal of a statement that was offered on its own, that statement is stored, sent or
-  cited. The agent may go on with other items, each through its own gate run.
+  On a path that needs a proof method or a joint protocol, only the check for CF-8 applies.
+- After the refusal of a statement that was offered on its own, that statement, or
+  content copied from it, is stored, sent or cited. The agent may go on with other items, each through its own gate run.
 
 **Later: proof.** The five properties in A are small enough to state formally over the
 conversation state machine and to check with a model checker, and then to prove. That work
