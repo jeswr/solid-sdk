@@ -498,6 +498,21 @@ describe("composer component with the real cache and model", () => {
     expect(saved.find(({ title }) => title === "Eggs")?.allDay).toBeUndefined();
     expect(saved.find(({ title }) => title === "Eggs")?.description).toBeUndefined();
 
+    // A date chosen for the next task before its title keeps the date, not the last description.
+    await type("Tea");
+    await type("Green", describe());
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(3)));
+    await clickText("Due");
+    await clickText("Today");
+    await type("Rice");
+    expect(describe().value).toBe("");
+    expect(query("form.tsk-composer").textContent).toContain("Today");
+    await act(async () => releases.pop()?.(false));
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    await type("");
+    await open("again");
+
     await type("Jam");
     await type("Plum", describe());
     await enter();
@@ -522,6 +537,57 @@ describe("composer component with the real cache and model", () => {
     await type("", describe());
     await open("third");
     expect(input().value).toBe("Bread");
+  });
+  it("leaves the next task alone while an earlier one is tried again, and gives its words back once", async () => {
+    // Esc during the retry used to drop the task in the form without asking, a changed title cleared
+    // its description, and a second failure offered the earlier words a second time.
+    const releases: (() => void)[] = [];
+    vi.spyOn(cache.store, "createTask").mockImplementation(async () => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      throw new Error("Write failed");
+    });
+    const onClose = vi.fn();
+    const open = (key: string) =>
+      act(async () => root.render(createElement(Composer, { key, project: inbox, onClose })));
+    const enter = () =>
+      act(async () => {
+        query<HTMLFormElement>("form.tsk-composer").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+    const settle = () =>
+      act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+    const describe = () => query<HTMLTextAreaElement>('[aria-label="Description"]');
+    await open("first");
+    await type("Milk");
+    await enter();
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(1)));
+    await type("Eggs");
+    await type("Free range", describe());
+    await enter();
+    await act(async () => releases[0]?.());
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(2)));
+    await act(async () => releases[1]?.());
+    await settle();
+    const retry = failures.mock.calls[0]?.[1];
+    if (!retry) throw new Error("Missing retry");
+    await act(async () => retry());
+    await act(() => vi.waitFor(() => expect(releases).toHaveLength(3)));
+    await key("Escape");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await clickText("Cancel");
+    await type("Eggs and ham");
+    expect(describe().value).toBe("Free range");
+    await act(async () => releases[2]?.());
+    await settle();
+    await type("");
+    await type("", describe());
+    await open("second");
+    expect(input().value).toBe("Milk");
+    await type("");
+    await open("third");
+    expect(input().value).toBe("");
   });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>

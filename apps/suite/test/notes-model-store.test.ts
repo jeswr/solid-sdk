@@ -499,6 +499,16 @@ describe("notes store", () => {
       body: "<p>Milk</p><p>Rye bread</p>",
       labels: ["food"],
     });
+    // Reading back can fail: the note is saved all the same.
+    s.intercept(async (url, init) =>
+      url !== note.url
+        ? undefined
+        : ((await unnamed(url, init)) ?? new Response(null, { status: 500 })),
+    );
+    const unread = await s.store.save(note, { title: "Food" }, note.etag);
+    expect(unread).toMatchObject({ title: "Food", etag: null });
+    s.intercept(unnamed);
+    note = await s.store.save(unread, { labels: [] }, unread.etag);
     expect((await s.store.archive(note)).location).toBe("archived");
   });
 

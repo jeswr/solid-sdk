@@ -249,8 +249,9 @@ export function TaskDetail({
             <DropdownMenuItem
               disabled={!stored.etag}
               onSelect={() => {
-                void deleteTask(view, tasks);
+                // First, so that nothing says the open task isn't here any more.
                 onClose();
+                void deleteTask(view, tasks);
               }}
             >
               Delete

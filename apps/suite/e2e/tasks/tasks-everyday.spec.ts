@@ -232,7 +232,9 @@ test("a row shows its notes and offers priority, a copy and a link in its menu",
     .getByRole("textbox", { name: "Description", exact: true })
     .fill("Ask about **hot** water");
   await detail.getByRole("textbox", { name: "Description", exact: true }).press("Tab");
-  await page.goto("/tasks/inbox");
+  // Closed, not reloaded: a reload in the middle of the save keeps the note as a draft in the task.
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
   await expect(task(page, "Ring plumber").locator(".tsk-row-note")).toHaveText(
     "Ask about hot water",
   );
@@ -257,4 +259,51 @@ test("a row shows its notes and offers priority, a copy and a link in its menu",
   await expect(
     page.locator(".tsk-detail").getByRole("textbox", { name: "Task title" }),
   ).toHaveValue("Ring plumber");
+  await expect(detail.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
+    "Ask about **hot** water",
+  );
+});
+
+test("Tab passes through the list without changing it, and a filter says what it leaves", async ({
+  page,
+}) => {
+  await add(page, "Buy paint", "Call Carol yesterday p1", "Buy brushes");
+  const rows = page.locator("[data-tsk-row]");
+  const carol = page.getByRole("row", { name: /^Call Carol, .*overdue, priority 1$/ });
+  await expect(carol).toBeVisible();
+  await carol.focus();
+  // Tab used to make the task a sub-task of the one above it.
+  await page.keyboard.press("Tab");
+  await expect(carol).not.toBeFocused();
+  await expect(rows.and(page.locator('[aria-level="2"]'))).toHaveCount(0);
+  await carol.focus();
+  await page.keyboard.press("Control+]");
+  await expect(carol).toHaveAttribute("aria-level", "2");
+  await page.keyboard.press("Control+[");
+  await expect(carol).toHaveAttribute("aria-level", "1");
+  await accessible(page);
+  await page.keyboard.press("f");
+  await page.getByRole("searchbox", { name: "Filter tasks", exact: true }).fill("buy");
+  await expect(page.getByRole("status").filter({ hasText: "2 tasks match" })).toBeAttached();
+});
+
+test("deleting an open task never says that it isn't here any more", async ({ page }) => {
+  await add(page, "Old plan");
+  await page.getByRole("link", { name: "Old plan", exact: true }).click();
+  await page.evaluate(() => {
+    const seen = () => {
+      if (document.querySelector("#tsk-not-found-heading")) document.body.dataset.missing = "said";
+    };
+    new MutationObserver(seen).observe(document.body, { childList: true, subtree: true });
+  });
+  const detail = page.locator(".tsk-detail");
+  await detail.getByRole("button", { name: "Task actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted 'Old plan'")).toBeVisible();
+  await expect(detail).toBeHidden();
+  await expect(page.locator("body")).not.toHaveAttribute("data-missing");
+  // Undo, and the task opens again from the list.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("link", { name: "Old plan", exact: true }).click();
+  await expect(detail.getByRole("textbox", { name: "Task title" })).toHaveValue("Old plan");
 });

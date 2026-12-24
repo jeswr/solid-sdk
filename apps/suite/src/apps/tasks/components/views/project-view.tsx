@@ -30,7 +30,7 @@ import { LabelFilterBar } from "../label-filter-bar";
 import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskList } from "../task-list";
-import { NoTaskMatches } from "../view-search";
+import { NoTaskMatches, TaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
 import { ViewToolsSlot } from "../view-tools";
 import { GroupedTasks } from "./grouped-tasks";
@@ -116,6 +116,12 @@ export function ProjectView({
   // the first Enter must leave the add input open and focused.
   const content = (
     <>
+      <TaskMatches
+        count={groups.sections.reduce(
+          (count, { rows }) => count + rows.length,
+          groups.unsectioned.length,
+        )}
+      />
       {empty && query && (
         <div className="tsk-project-empty">
           <NoTaskMatches />
@@ -132,11 +138,7 @@ export function ProjectView({
               )
             }
             title={inbox ? "Your Inbox is empty" : "No tasks yet"}
-            body={
-              inbox
-                ? "Add anything you need to do. Press q anywhere to add a task."
-                : `Add the first task to ${title}`
-            }
+            body={inbox ? "Add anything you need to do." : `Add the first task to ${title}`}
             primaryAction={
               <Button className="tsk-empty-add" onClick={() => focusAddTask()}>
                 Add task
