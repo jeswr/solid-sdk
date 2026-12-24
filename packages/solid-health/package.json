@@ -2,7 +2,7 @@
   "$comment": "AUTHORED-BY Codex GPT-6.1-Sol",
   "name": "@jeswr/solid-health",
   "version": "0.1.0",
-  "description": "Generated health-sector model for imported observations and for doses of a medicine",
+  "description": "Generated health-sector model for imported observations and for doses of a medicine and the times it is due",
   "type": "module",
   "license": "MIT",
   "author": "Jesse Wright",

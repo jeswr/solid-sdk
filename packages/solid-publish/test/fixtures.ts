@@ -40,8 +40,17 @@ export async function editSourceDirectly(
   });
   return { url: page.url, etag: written.etag as string, data };
 }
+const wacRoot = (webId: string) =>
+  `@prefix acl: <http://www.w3.org/ns/auth/acl#>. <#owner> a acl:Authorization; acl:agent <${webId}>; acl:accessTo <${root}>; acl:default <${root}>; acl:mode acl:Read, acl:Write, acl:Control.`;
+/** The Community Solid Server's rules for a new pod: the public may read only the root itself. */
+const acpRoot = (webId: string) =>
+  `@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+  <#root> a acp:AccessControlResource; acp:resource <${root}>; acp:accessControl <#owner>, <#public>; acp:memberAccessControl <#owner>.
+  <#owner> a acp:AccessControl; acp:apply [ a acp:Policy; acp:allow acl:Read, acl:Write, acl:Control; acp:anyOf [ a acp:Matcher; acp:agent <${webId}> ] ].
+  <#public> a acp:AccessControl; acp:apply [ a acp:Policy; acp:allow acl:Read; acp:anyOf [ a acp:Matcher; acp:agent acp:PublicAgent ] ].`;
 /** Actual storage-client ETags and RDF; only the access-document HEAD seam is synthetic. */
-export async function podFixture(webId = owner) {
+export async function podFixture(webId = owner, model: "wac" | "acp" = "wac") {
+  const suffix = model === "wac" ? ".acl" : ".acr";
   const backing = createMemoryStorage({ root, protocol: "solid" });
   await backing.create(root, null, { name: "profile", kind: "container" });
   await backing.create(
@@ -49,11 +58,10 @@ export async function podFixture(webId = owner) {
     `@prefix pim: <http://www.w3.org/ns/pim/space#>. <${owner}> pim:storage <${root}>.`,
     { name: "card", contentType: "text/turtle" },
   );
-  await backing.create(
-    root,
-    `@prefix acl: <http://www.w3.org/ns/auth/acl#>. <#owner> a acl:Authorization; acl:agent <${webId}>; acl:accessTo <${root}>; acl:default <${root}>; acl:mode acl:Read, acl:Write, acl:Control.`,
-    { name: ".acl", contentType: "text/turtle" },
-  );
+  await backing.create(root, model === "wac" ? wacRoot(webId) : acpRoot(webId), {
+    name: suffix,
+    contentType: "text/turtle",
+  });
   const calls: { url: string; method: string; body: unknown }[] = [];
   let intercept: ((url: string, init: RequestInit) => Response | undefined) | undefined;
   const fetch: typeof globalThis.fetch = async (input, init = {}) => {
@@ -90,12 +98,12 @@ export async function podFixture(webId = owner) {
       const responseHeaders = new Headers({
         "content-type": result.contentType ?? "text/turtle",
         etag: result.etag as string,
-        "wac-allow": 'user="read write append control",public=""',
+        ...(model === "wac" ? { "wac-allow": 'user="read write append control",public=""' } : {}),
       });
-      if (!url.endsWith(".acl"))
+      if (!url.endsWith(suffix))
         responseHeaders.set(
           "link",
-          `<${url}.acl>; rel="acl"${url === root ? ', <http://www.w3.org/ns/pim/space#Storage>; rel="type"' : ""}`,
+          `<${url}${suffix}>; rel="acl"${url === root ? ', <http://www.w3.org/ns/pim/space#Storage>; rel="type"' : ""}`,
         );
       if (url === root) responseHeaders.set("updates-via", "wss://pod.example/");
       return new Response(method === "HEAD" ? null : await result.text(), {
@@ -117,7 +125,7 @@ export async function podFixture(webId = owner) {
       accessControl: {
         state: "available" as const,
         evidence: "fixture",
-        detail: { model: "wac" as const },
+        detail: { model },
       },
     },
   };

@@ -103,6 +103,13 @@
           "fields": {}
         }
       }
+    },
+    {
+      "name": "Schedule",
+      "targetClass": "https://schema.org/Schedule",
+      "subject": {
+        "convention": "self"
+      }
     }
   ]
 }

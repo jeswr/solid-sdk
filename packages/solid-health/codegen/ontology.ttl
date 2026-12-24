@@ -1,19 +1,19 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.1.0, without its rule classes. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.2.0, without its rule classes. Do not edit.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.1.0>;
-    owl:versionInfo "1.1.0";
-    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.0.0>;
-    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.0.0>;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.2.0>;
+    owl:versionInfo "1.2.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.1.0>;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.1.0>;
     <http://purl.org/dc/terms/title> "Health readings"@en;
-    <http://purl.org/dc/terms/description> "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en;
+    <http://purl.org/dc/terms/description> "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped, and the times of day a medicine is due. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
-    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.1.0. https://jeswr.org/ns/profiles/health";
-    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.2.0. https://jeswr.org/ns/profiles/health";
+    <http://purl.org/dc/terms/issued> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
-    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
     <http://purl.org/vocab/vann/preferredNamespacePrefix> "health";
     <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/health#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
@@ -24,7 +24,8 @@
 <http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
 <http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
 <http://purl.org/dc/terms/license> a owl:AnnotationProperty.
-<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:DatatypeProperty;
+    rdfs:label "modified"@en.
 <http://purl.org/dc/terms/type> a owl:AnnotationProperty.
 <http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
 <http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
@@ -122,6 +123,33 @@
     rdfs:label "UCUM unit code"@en.
 <https://jeswr.org/ns/sectors/health#hasCode> a owl:ObjectProperty;
     rdfs:label "code"@en.
+<https://schema.org/Schedule> a owl:Class;
+    rdfs:label "Schedule"@en.
+<https://schema.org/scheduleTimezone> a owl:DatatypeProperty;
+    rdfs:label "schedule time zone"@en.
+<https://schema.org/repeatFrequency> a owl:DatatypeProperty;
+    rdfs:label "repeat frequency"@en.
+<https://jeswr.org/ns/profiles/health#Repeat> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "how often it repeats"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-110#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "Every day (P1D) or every week (P1W)."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("P1D" "P1W")
+].
+<https://jeswr.org/ns/profiles/health#TimeOfDay> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "time of day"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-110#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "A time on a 24-hour clock, in hours and minutes, such as 08:30."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#pattern> "([01][0-9]|2[0-3]):[0-5][0-9]" ])
+].
 <https://jeswr.org/ns/sectors/health#SleepObservation> a owl:Class;
     rdfs:label "Sleep observation"@en;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
@@ -141,6 +169,9 @@
 <https://jeswr.org/ns/sectors/health#VitalSign> a owl:Class;
     rdfs:label "Vital sign"@en;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
+<http://purl.org/dc/terms/hasPart> a owl:ObjectProperty;
+    rdfs:label "has part"@en;
+    rdfs:comment "A part of the record. A medicine due at several times a day has one schema:Schedule for each."@en.
 <http://www.w3.org/2004/02/skos/core#broader> a owl:ObjectProperty.
 <http://www.w3.org/2004/02/skos/core#topConceptOf> a owl:ObjectProperty.
 <http://www.w3.org/2004/02/skos/core#notation> a owl:DatatypeProperty.

@@ -139,7 +139,8 @@ entries while retaining `notify:subscription` entries (SSD-CLI-16).
 
 Resolver changes must retain the HEAD/seed-header discovery order, LWS priority, bounded Solid
 ancestor walk, NSS fallback, and same-origin description validation for both protocols before GET
-(SSD-CLI-18). Reject and invalidate cached foreign descriptions before reuse or refresh.
+(SSD-CLI-18). A foreign Solid description is never read: the storage resolves without one, with
+`foreign-description-ignored` in its evidence. A foreign LWS one is an error. Reject and invalidate cached foreign descriptions before reuse or refresh.
 Fresh prefix hits make
 zero requests; expired descriptions make a direct conditional GET. A 304 preserves parsed data
 and a cached probe; replacement bodies discard the probe. 404/410 and root mismatch invalidate

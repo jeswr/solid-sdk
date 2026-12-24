@@ -19,6 +19,7 @@ import { PhoneChrome } from "@/shell/phone/phone-chrome";
 import { NativePushProvider } from "@/shell/push/provider";
 import { ShellSearchProvider } from "@/shell/search/search-context";
 import { AccountsProvider } from "@/shell/session/accounts-provider";
+import { StorageChoiceDialog } from "@/shell/session/storage-choice-dialog";
 import { AppearanceEffect, PreferencesProvider } from "@/shell/settings/preferences";
 import { OutboxSessionProvider } from "@/shell/sync/outbox-session";
 import {
@@ -66,6 +67,7 @@ export function Providers({
               <PreferencesProvider>
                 <SuiteI18nProvider>
                   <AppearanceEffect />
+                  <StorageChoiceDialog />
                   <ShellSearchProvider>
                     <UndoProvider>
                       <NotificationsProvider>

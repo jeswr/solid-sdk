@@ -10,6 +10,8 @@ export const HEALTH = {
   Sleep: `${NS.HEALTH}SleepObservation`,
   /** One occasion of taking, or skipping, a medicine. */
   Dose: `${NS.SCHEMA}ConsumeAction`,
+  /** One time of day a medicine is due. */
+  Schedule: `${NS.SCHEMA}Schedule`,
   Code: `${NS.HEALTH}CodeableConcept`,
   Person: `${NS.CORE}Person`,
   Instant: `${NS.TIME}Instant`,

@@ -234,24 +234,30 @@ export async function resolveStorageDescription(
           link.rel.includes("updates-via") ||
           link.rel.includes("http://www.w3.org/ns/solid/terms#updatesvia"),
       )?.target;
+    // SSD-CLI-18: a description on another origin is never read. A Solid server may still link one
+    // (CSS with a hostname per pod serves a single description from its own), so such a pod is
+    // taken as one without a description, and its features come from its own headers.
+    const foreign =
+      !lws && solid !== undefined && httpUrl(solid.target).origin !== httpUrl(resource).origin;
     if (!lws && !solid && !legacy) throw new CapabilitiesError("no-storage-link", resource);
     const discovery = lws
       ? { root: resource, evidence: [] }
       : await solidRoot(resource, headers, options);
+    const evidence = [...discovery.evidence, ...(foreign ? ["foreign-description-ignored"] : [])];
     let description: StorageDescription = {
       protocol: lws ? "lws" : "solid",
       id: lws ? lws.target : discovery.root,
       root: discovery.root,
       owner: null,
-      descriptionUrl: lws?.target ?? solid?.target ?? null,
+      descriptionUrl: lws?.target ?? (foreign ? null : solid?.target) ?? null,
       services: [],
       capabilities: [],
       verificationMethods: [],
-      sources: [lws ? "lws-cid" : solid ? "solid-description" : "probe"],
+      sources: [lws ? "lws-cid" : solid && !foreign ? "solid-description" : "probe"],
       fetchedAt: (options.now ?? Date.now)(),
       etag: null,
       maxAgeMs: maxAge(headers),
-      ...(discovery.evidence.length ? { evidence: discovery.evidence } : {}),
+      ...(evidence.length ? { evidence } : {}),
     };
     invalidationId = description.id;
     if (description.descriptionUrl !== null) {
@@ -262,10 +268,10 @@ export async function resolveStorageDescription(
         options,
         false,
       );
-    } else {
+    } else if (legacy) {
       let endpoint: URL;
       try {
-        endpoint = new URL(legacy as string, resource);
+        endpoint = new URL(legacy, resource);
         if (!["ws:", "wss:"].includes(endpoint.protocol) || endpoint.username || endpoint.password)
           throw new Error();
       } catch {

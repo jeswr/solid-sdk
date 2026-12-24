@@ -569,8 +569,8 @@ it("routes foreign note links to view only without mounting the owner's lists or
   );
 });
 
-it("shows an unsupported link state before any cross-origin fetch", async () => {
-  mock.pathname = `/notes/n/${encodeRef("https://elsewhere.example/notes/no.ttl")}`;
+it("shows an unsupported link state before any insecure fetch", async () => {
+  mock.pathname = `/notes/n/${encodeRef("http://elsewhere.example/notes/no.ttl")}`;
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   await mount(h(NotesApp, { children: null }));

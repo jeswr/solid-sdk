@@ -51,7 +51,8 @@ ontology (OWL/RDFS) + SHACL profile + codegen config
   `sh:class`/`sh:node` links, scalar `sh:hasValue`, and bounded node invariants (below). Only
   `^https?://`, `^https://` (emits `iriScheme: "https"`), the nonblank string pattern `\S`, and
   `^[A-Z]{3}$` on an `xsd:string` literal (emits `stringPattern: "upper-alpha-3"`, the ISO 4217
-  code shape) have reviewed closed guards, matched by exact pattern text; other patterns and components
+  code shape) or `^([01][0-9]|2[0-3]):[0-5][0-9]$` there (emits `"time-of-day"`, a 24-hour `HH:MM`; also
+  with a group around the whole, as Concord writes it) have reviewed closed guards, matched by exact pattern text; other patterns and components
   are admission errors, including on node shapes. Reject implicit class targets: a shape
   that is a SHACL instance of `rdfs:Class` or `owl:Class` in the shapes graph (directly or via
   `rdfs:subClassOf*` there) has no exact runtime projection. At the root,

@@ -11,7 +11,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LIVE_PORT, POD_ORIGIN, PUBLIC_ENV, SUITE_ORIGIN } from "./origins.ts";
+import { ID_ORIGIN, LIVE_PORT, POD_ORIGIN, PUBLIC_ENV, podUrl, SUITE_ORIGIN } from "./origins.ts";
 
 const app = fileURLToPath(new URL("../..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "suite-live-"));
@@ -27,11 +27,13 @@ async function freePort() {
   return port;
 }
 
-/** A throwaway self-signed certificate for the two .test names; it never leaves this run. */
+/** A throwaway self-signed certificate for the .test names; it never leaves this run. */
 function certificate() {
   const key = join(scratch, "key.pem");
   const cert = join(scratch, "cert.pem");
-  const names = [SUITE_ORIGIN, POD_ORIGIN].map((origin) => `DNS:${new URL(origin).hostname}`);
+  const names = [SUITE_ORIGIN, POD_ORIGIN, ID_ORIGIN, podUrl("*")].map(
+    (origin) => `DNS:${origin.split("/")[2]}`,
+  );
   execFileSync(
     "openssl",
     [
@@ -56,9 +58,9 @@ async function ready(response) {
   const answers = await Promise.all(
     [
       [suitePort, SUITE_ORIGIN, "/signin"],
-      [podPort, POD_ORIGIN, "/bob/profile/card"],
+      [podPort, podUrl("bob"), "profile/card"],
     ].map(([port, origin, path]) =>
-      fetch(`http://127.0.0.1:${port}${path}`, {
+      fetch(`http://127.0.0.1:${port}${new URL(path, origin).pathname}`, {
         headers: { "x-forwarded-host": new URL(origin).host, "x-forwarded-proto": "https" },
         signal: AbortSignal.timeout(60_000),
       }).then(
@@ -71,7 +73,9 @@ async function ready(response) {
 }
 
 function forward(request) {
-  const port = upstream.get(request.headers.host);
+  const { host = "" } = request.headers;
+  const port =
+    upstream.get(host) ?? (host.endsWith(`.${new URL(POD_ORIGIN).host}`) ? podPort : undefined);
   return (
     port && {
       host: "127.0.0.1",
@@ -87,11 +91,32 @@ function forward(request) {
   );
 }
 
+/** The web host for WebIDs: memory only, and open to every origin as a profile has to be. */
+const profiles = new Map();
+async function profileHost(request, response) {
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  if (request.method === "PUT") {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    profiles.set(request.url, body);
+  }
+  const profile = profiles.get(request.url);
+  const status = request.method === "OPTIONS" || profile !== undefined ? 200 : 404;
+  response.writeHead(status, {
+    ...cors,
+    "access-control-allow-methods": "GET, HEAD, PUT",
+    "content-type": "text/turtle",
+  });
+  response.end(request.method === "HEAD" ? undefined : profile);
+}
+
 const proxy = createServer(
   { key: readFileSync(tls.key), cert: readFileSync(tls.cert) },
   (request, response) => {
     if (request.url === "/ready" && request.headers.host === `127.0.0.1:${LIVE_PORT}`)
       return void ready(response);
+    if (request.headers.host === new URL(ID_ORIGIN).host)
+      return void profileHost(request, response);
     const target = forward(request);
     if (!target) return response.writeHead(421).end();
     const out = httpRequest(target, (answer) => {
