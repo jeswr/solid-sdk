@@ -14,7 +14,7 @@ import {
 import { createSolidMcpServer, createStoragePodPort } from "@jeswr/solid-mcp";
 import { createMcpHttpHandler, TemporarilyUnavailable } from "@jeswr/solid-mcp/http";
 import { createConnectionGate, provenanceId } from "./connections.js";
-import { consentContent, consentDetails } from "./consent.js";
+import { CHANGES_VERSION, consentContent, consentDetails } from "./consent.js";
 import { createVaultOAuthStores, decode, digest, encode, vaultSigningKey } from "./persistence.js";
 import { podLoginFor, podRootFor, withCssCompatibility } from "./pod.js";
 import { equalSecret, escapeHtml, form, page, publicOrigin, secureResponse } from "./security.js";
@@ -97,6 +97,13 @@ export async function createApp(
     now,
     upstreamFetch: options.upstreamFetch,
   });
+  const writable = options.readOnly === false;
+  const approvalKey = (grantId: string) => `approval:${digest(issuer)}:${digest(grantId)}`;
+  /** Whether the person saw the present list of changes when they allowed this connection. */
+  const approvedChanges = async (grantId: string) => {
+    const approved = await vault.get(approvalKey(grantId));
+    return approved !== undefined && decode<number>(approved) === CHANGES_VERSION;
+  };
   const as = (
     consent: (context: ConsentContext) => Promise<boolean>,
     provider = sessions,
@@ -140,7 +147,10 @@ export async function createApp(
       } catch {
         throw new TemporarilyUnavailable();
       }
-      const state = await connections.check(principal, podRoot);
+      const state =
+        writable && !(await approvedChanges(principal.grantId))
+          ? "revoked"
+          : await connections.check(principal, podRoot);
       if (state === "unavailable") throw new TemporarilyUnavailable();
       if (state === "revoked") {
         // Only a verified token selects this ID. Cleanup failure retains the same 401.
@@ -351,8 +361,15 @@ export async function createApp(
         const response = await as(
           async () => allowed,
           sessions,
-          (event) =>
-            connections.record(event, options.readOnly !== false ? "ReadOnly" : "ReadWrite"),
+          async (event) => {
+            await connections.record(event, writable ? "ReadWrite" : "ReadOnly");
+            if (writable)
+              await vault.put(
+                approvalKey(event.grant.id),
+                encode(CHANGES_VERSION),
+                Math.max(1, event.grant.expiresAt - now()),
+              );
+          },
         ).authorize(new Request(flow.authorizationUrl), flow.session);
         if (
           !allowed ||

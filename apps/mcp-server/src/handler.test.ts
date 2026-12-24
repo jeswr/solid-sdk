@@ -36,6 +36,7 @@ async function fixture(
   upstreamFetch?: typeof fetch,
   allowedOrigins: readonly string[] = [],
   metadataFetch?: typeof fetch,
+  settings: { readOnly?: boolean } = {},
 ) {
   let now = Math.floor(Date.now() / 1000);
   const pod = connectionPod();
@@ -67,6 +68,7 @@ async function fixture(
     upstreamFetch: upstreamFetch ?? pod.fetch,
     metadataFetch,
     allowedOrigins,
+    ...settings,
   };
   const app = await createApp(options);
   const registration = await app(
@@ -793,8 +795,8 @@ describe("OAuth composition", () => {
   });
 });
 
-async function connectedFixture() {
-  const f = await fixture();
+async function connectedFixture(settings: { readOnly?: boolean } = {}) {
+  const f = await fixture(undefined, [], undefined, settings);
   const consent = await f.consent();
   const approved = await f.app(
     post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "allow" }),
@@ -812,6 +814,36 @@ async function connectedFixture() {
     f.app(request("/mcp", { headers: { authorization: `Bearer ${tokens.access_token}` } }));
   return { ...f, tokens, url, mcp };
 }
+it("asks again before a server that now allows changes serves a connection approved without them", async () => {
+  const f = await connectedFixture();
+  expect((await f.mcp()).status).toBe(405);
+  const writable = await createApp({ ...f.options, readOnly: false });
+  const authorization = `Bearer ${f.tokens.access_token}`;
+  expect((await writable(request("/mcp", { headers: { authorization } }))).status).toBe(401);
+  // Without a new approval there is no new token either.
+  const refresh = await writable(
+    post("/auth/token", "", {
+      grant_type: "refresh_token",
+      client_id: f.clientId,
+      resource: `${ORIGIN}/mcp`,
+      refresh_token: f.tokens.refresh_token,
+    }),
+  );
+  expect(refresh.status).toBe(400);
+});
+it.each([undefined, 1])("asks again when changes were approved under list %s", async (version) => {
+  const f = await connectedFixture({ readOnly: false });
+  expect((await f.mcp()).status).toBe(405);
+  const get = f.options.vault.get;
+  vi.spyOn(f.options.vault, "get").mockImplementation(async (id) =>
+    id.startsWith("approval:")
+      ? version === undefined
+        ? undefined
+        : Buffer.from(String(version))
+      : get(id),
+  );
+  expect((await f.mcp()).status).toBe(401);
+});
 it("retires a verified grant irreversibly after owner revocation even if the record is recreated", async () => {
   const f = await connectedFixture();
   expect((await f.mcp()).status).toBe(405);

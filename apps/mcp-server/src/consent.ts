@@ -10,6 +10,11 @@ const READS = [
 /** Reading a health fact must be recorded in the pod, so a read-only server always refuses it. */
 const facts = (readOnly: boolean) =>
   `Read your profile, and facts assistants have saved about you, such as your address${readOnly ? "" : " or health"}, but only where your pod's rules allow it`;
+/**
+ * Raise this whenever CHANGES comes to allow something new. A connection approved under an older
+ * list, or under a read-only page, is asked for again before it can change anything.
+ */
+export const CHANGES_VERSION = 2;
 const CHANGES = [
   "Add, change and remove calendar events, tasks, contacts, notes and saved links",
   "Create files in your pod, and replace what is in an existing file",
