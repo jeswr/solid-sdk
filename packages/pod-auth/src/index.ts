@@ -32,7 +32,9 @@ import type {
 export {
   InteractionRequiredError,
   IssuerNotAuthorizedError,
+  ProviderNotIdentifiedError,
   ReplayBodyTooLargeError,
+  UnboundTokenError,
 } from "@jeswr/reactive-authentication";
 export type { ResourceGrant, ResourceGrantRefusal } from "./grants.js";
 export { ResourceGrantError, withinResourceGrants } from "./grants.js";

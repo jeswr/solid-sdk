@@ -67,7 +67,7 @@ Pass `auth.fetch` to [storage-client](../storage-client/SKILL.md),
 [LWS differences](../../skills/lws-vs-solid/SKILL.md) for storage and grant semantics.
 
 Construct one core per application session. `ui.getCode` must return the complete callback URL,
-including `state`, `code` and `iss`, honor cancellation and own popup/redirect cleanup. Choose among
+including `state`, `code` and `iss` (a code without `iss` is refused), honor cancellation and own popup/redirect cleanup. Choose among
 advertised issuers explicitly; omitting the chooser for multiple issuers throws `AmbiguousIssuerError`.
 Same-hint concurrent login is single-flight; different hints reject while login is pending. Log out
 before switching accounts on the same core, or use the account manager below. Pass `login(hint, { expectRemembered })` with the `remembered()` result the

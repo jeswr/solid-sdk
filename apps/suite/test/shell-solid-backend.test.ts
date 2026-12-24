@@ -8,6 +8,8 @@ import {
   IssuerNotAuthorizedError,
   type PodAuth,
   type PodAuthOptions,
+  ProviderNotIdentifiedError,
+  UnboundTokenError,
 } from "@jeswr/pod-auth";
 import { type AccountManager, UnknownAccountError } from "@jeswr/pod-auth/accounts";
 import { NotALoginAddressError, type resolveLoginTarget } from "@jeswr/pod-auth/directory";
@@ -2102,6 +2104,9 @@ describe("Solid shell over the account manager", () => {
 
   it.each([
     [new IssuerNotAuthorizedError(alice.webId, alice.issuer), "issuer-not-authorized"],
+    [new ProviderNotIdentifiedError(alice.issuer, "missing"), "provider-unconfirmed"],
+    [new ProviderNotIdentifiedError(alice.issuer, "different"), "provider-mismatch"],
+    [new UnboundTokenError(alice.issuer), "provider-unsupported"],
     [new AmbiguousIssuerError(), "ambiguous-issuer"],
     [new DOMException("cancel", "AbortError"), "cancelled"],
     [new Error("secret access_token=must-not-be-shown"), "failed"],
