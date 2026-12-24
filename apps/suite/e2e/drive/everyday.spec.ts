@@ -87,10 +87,12 @@ test("a box selects files, and they paste into another folder", async ({ page })
   test.skip(!desktop(page), "Needs a mouse, and the sidebar beside the list.");
   await openFolder(page, "Receipts");
   const area = await listing(page).boundingBox();
-  const first = await page.locator("tr[data-url]").nth(0).boundingBox();
-  if (!area || !first) throw new Error("No listing");
+  const first = await page.locator("tr[data-url]").first().boundingBox();
+  const last = await page.locator("tr[data-url]").last().boundingBox();
+  if (!area || !first || !last) throw new Error("No listing");
   const count = await page.locator("tr[data-url]").count();
-  const below = area.y + area.height - 6;
+  // The empty page under the last row belongs to the listing.
+  const below = last.y + last.height + 40;
   await page.mouse.move(area.x + 200, below);
   await page.mouse.down();
   await page.mouse.move(area.x + 100, first.y + first.height * 1.5, { steps: 5 });
