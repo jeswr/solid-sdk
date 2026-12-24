@@ -56,14 +56,16 @@ export interface PreviewPanelProps {
   previous?: DecisionPreview | undefined;
   /** The one file or folder asked for: only what its app shares with it is shown. */
   asked?: string | undefined;
+  /** Every file or folder the request names. Pictures its app adds to them are shown. */
+  requested?: readonly string[] | undefined;
 }
 /** The other files that approving covers: pictures to see, and the rest for whoever wants to know. */
 function AlsoShared({ preview, asked }: { preview: DecisionPreview; asked: string }) {
-  const shown = [asked, ...sharedPictures(preview.targets, asked)];
+  const shown = [asked, ...sharedPictures(preview.targets, [asked])];
   const others = preview.targets.filter(({ url }) => !shown.includes(url)).length;
   return (
     <>
-      <SharedPictures preview={preview} asked={asked} />
+      <SharedPictures preview={preview} requested={[asked]} />
       {others > 0 && (
         <details className="hm-request-also">
           <summary>
@@ -83,6 +85,7 @@ export function PreviewPanel({
   onRetry,
   previous,
   asked,
+  requested,
 }: PreviewPanelProps) {
   const headingId = useId();
   const changed = useRef<HTMLDivElement>(null);
@@ -114,7 +117,9 @@ export function PreviewPanel({
       {preview ? (
         <>
           <PreviewTargets preview={preview} label={previous ? "Now" : title} />
-          {asked && <SharedPictures preview={preview} asked={asked} />}
+          {requested && requested.length > 0 && (
+            <SharedPictures preview={preview} requested={requested} />
+          )}
           <p className="hm-request-muted">
             {preview.targets.some((target) => target.url.endsWith("/"))
               ? PREVIEW_FOLDER_SCOPE

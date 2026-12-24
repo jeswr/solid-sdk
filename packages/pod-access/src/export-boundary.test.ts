@@ -91,7 +91,7 @@ describe("public export boundary", () => {
         "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
         "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "MixedRequestError", "RequestControlDocumentError", "RequestConflictError",
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "auditClassApprovals", "MAX_AUDIT_RECORDS", "accmTerm", "canonicalizeAccmDataset",
-        "decide", "deny", "denyUnreadable", "deriveGrantId", "isMixedRequest", "listRequests", "previewDecision", "requestsInbox",
+        "decide", "deny", "denyUnreadable", "deriveGrantId", "isMixedRequest", "listRequests", "previewDecision", "recordsRefused", "requestsInbox",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
         "MAX_PURPOSE_LENGTH", "MAX_RECEIPT_RECORDS", "MAX_RECORD_READS", "MAX_REQUEST_TARGETS",
         "readGrantsWithReceipts", "request", "requestTurtle",

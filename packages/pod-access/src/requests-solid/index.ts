@@ -13,7 +13,14 @@ export type {
   RecordedChoices,
   RequestDecision,
 } from "./approval.js";
-export { decide, deny, deriveGrantId, PROJECTION_VERSION, previewDecision } from "./approval.js";
+export {
+  decide,
+  deny,
+  deriveGrantId,
+  PROJECTION_VERSION,
+  previewDecision,
+  recordsRefused,
+} from "./approval.js";
 export type {
   ApprovalAudit,
   ApprovalAuditFinding,

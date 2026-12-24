@@ -12,7 +12,15 @@ import {
   rootAclTurtle,
 } from "../../test/requests/fixtures.js";
 import type { PodStub } from "../../test/requests/pod-stub.js";
-import { type DecideOptions, decide, deny, denyUnreadable, listRequests } from "./index.js";
+import {
+  type DecideOptions,
+  decide,
+  deny,
+  denyUnreadable,
+  listRequests,
+  MAX_MEMBERS,
+  recordsRefused,
+} from "./index.js";
 
 const JUNK = `${INBOX}junk.ttl`;
 const opts = (pod: PodStub, extra: Partial<DecideOptions> = {}): DecideOptions => ({
@@ -158,34 +166,15 @@ describe("denyUnreadable where no record can be kept", () => {
     pod.seed(JUNK, `${PREFIXES}<${JUNK}> foaf:name "not a request" .`);
     return pod;
   }
-  const del = (pod: PodStub) => denyUnreadable({ id: JUNK }, { ...opts(pod), orDelete: true });
 
-  it("deletes the item only when asked to", async () => {
+  // It used to be deleted, and it can be an invitation or a message nobody else has a copy of.
+  it("deletes nothing, and says that no record can be kept", async () => {
     const pod = withJunk();
-    await expect(denyUnreadable({ id: JUNK }, opts(pod))).rejects.toThrow();
+    const error = await denyUnreadable({ id: JUNK }, opts(pod)).catch((cause: unknown) => cause);
+    expect(recordsRefused(error)).toBe(true);
     expect(writes(pod)).toEqual([]);
-    expect(await del(pod)).toEqual({ status: "denied" });
-    expect(writes(pod)).toEqual([{ method: "DELETE", url: JUNK }]);
-  });
-
-  it("deletes nothing it couldn't read, that changed, or that is a request", async () => {
-    const changed = withJunk();
-    const model = changed.intercept;
-    changed.intercept = (method, url) =>
-      method === "DELETE" ? new Response(null, { status: 412 }) : model?.(method, url);
-    await expect(del(changed)).rejects.toMatchObject({ name: "RequestConflictError" });
-    for (const status of [500, 404]) {
-      const unread = withJunk();
-      unread.intercept = (method, url) =>
-        method === "GET" && url === JUNK ? new Response(null, { status }) : model?.(method, url);
-      await expect(del(unread)).rejects.toThrow();
-      expect(unread.has(JUNK)).toBe(true);
-    }
-    const pod = withJunk();
-    await expect(denyUnreadable({ id: REQUEST }, { ...opts(pod), orDelete: true })).rejects.toThrow(
-      "review it instead",
-    );
-    expect(writes(pod)).toEqual([]);
+    expect(pod.has(JUNK)).toBe(true);
+    await expect(denyUnreadable({ id: REQUEST }, opts(pod))).rejects.toThrow("review it instead");
   });
 
   it("finds an item past the first hundred", async () => {
@@ -194,6 +183,19 @@ describe("denyUnreadable where no record can be kept", () => {
     for (const url of many) pod.seed(url, `${PREFIXES}<${url}> foaf:name "x" .`);
     const last = many.at(-1) as string;
     const { recordUrl } = await denyUnreadable({ id: last }, opts(pod));
-    expect(pod.body(recordUrl as string)).toContain(last);
+    expect(pod.body(recordUrl)).toContain(last);
+  });
+
+  it("lists as many of the newest as are asked for, and says what is left", async () => {
+    const pod = buildPod();
+    for (let i = 0; i < 150; i++)
+      pod.seed(`${INBOX}n${i}.ttl`, `${PREFIXES}<${INBOX}n${i}.ttl> foaf:name "x" .`);
+    const onTruncated = vi.fn();
+    expect(await listRequests({ ...opts(pod), onTruncated })).toHaveLength(MAX_MEMBERS);
+    expect(onTruncated).toHaveBeenLastCalledWith(151, MAX_MEMBERS);
+    expect(await listRequests({ ...opts(pod), limit: 0, onTruncated })).toHaveLength(1);
+    onTruncated.mockClear();
+    expect(await listRequests({ ...opts(pod), limit: 200, onTruncated })).toHaveLength(151);
+    expect(onTruncated).not.toHaveBeenCalled();
   });
 });

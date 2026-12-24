@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import { listRequests } from "@jeswr/pod-access/requests-solid";
+import { listRequests, MAX_MEMBERS } from "@jeswr/pod-access/requests-solid";
 import type { PodSession } from "@/lib/session/types";
 import {
   askedHeadline,
@@ -50,6 +50,8 @@ function trayItem(entry: ReadableRequest, asked?: string): SuiteNotification {
 
 /** Names are read for this many requests at a time in the tray; the rest say only who asked. */
 const NAMED = 10;
+/** Each item is read by itself, so the tray stops here and leaves the rest to the page above. */
+const MOST = 3 * MAX_MEMBERS;
 
 /**
  * Pending access requests in the signed-in owner's inbox (02-suite-shell §7 "access request").
@@ -70,18 +72,30 @@ export function createAccessRequestSource({
   /** People whose requests are left out of the tray. Their requests stay on the page above. */
   blocked?: BlockedSenders | undefined;
 }): NotificationSource {
+  let limit = MAX_MEMBERS;
+  let cut = false;
   return {
     id: "pod-access-requests",
     optional: true,
+    older: () => (cut ? { more: limit < MOST, overflowing: limit >= MOST } : undefined),
+    showOlder() {
+      limit = Math.min(limit + MAX_MEMBERS, MOST);
+    },
     async list(signal) {
       signal.throwIfAborted();
+      let truncated = false;
       const entries = await listRequests({
         fetch,
         webId,
         storage: storageUrl,
         ...(publicFetch ? { publicFetch } : {}),
         signal,
+        limit,
+        onTruncated: () => {
+          truncated = true;
+        },
       });
+      cut = truncated;
       const pending = entries.filter(isReadable).filter((entry) => entry.status === "pending");
       const isBlocked = pending.length > 0 ? await blocked?.() : undefined;
       const shown = pending.filter((entry) => !isBlocked?.(entry.requester));

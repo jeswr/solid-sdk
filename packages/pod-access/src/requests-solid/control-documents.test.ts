@@ -12,6 +12,7 @@ import {
   POD,
   PREFIXES,
   REQUEST,
+  rootAclTurtle,
 } from "../../test/requests/fixtures.js";
 import type { PodStub } from "../../test/requests/pod-stub.js";
 import { MAX_CHECKED_DOCUMENTS } from "./controls.js";
@@ -149,6 +150,26 @@ describe("places that control access or identity", () => {
       );
       await refused(pod, "can't be shared through an access request");
     }
+  });
+
+  // Every file used to be refused, since everything is inside the storage's own address.
+  it("keeps only the address itself when the Account ID is a folder's, even the storage's", async () => {
+    const at = async (webId: string, path: string, modes = ["read"]) => {
+      const pod = await asking(POD + path, { modes, body: `<#it> foaf:name "x" .` });
+      const document = webId.split("#")[0] as string;
+      pod.seed(`${POD}.acl`, rootAclTurtle().replaceAll(OWNER, webId));
+      pod.intercept = (method, url) =>
+        url === document && method === "GET"
+          ? new Response(`${PREFIXES}<${webId}> pim:storage <${POD}>; ldp:inbox <${INBOX}> .`, {
+              headers: { "content-type": "text/turtle" },
+            })
+          : undefined;
+      return previewDecision({ id: REQUEST }, { approve: true }, opts(pod, { webId }));
+    };
+    expect((await at(`${POD}#me`, "docs/report.ttl")).targets).toHaveLength(1);
+    expect((await at(`${POD}me/#it`, "me/report.ttl")).targets).toHaveLength(1);
+    for (const path of ["me/", "groups/a.ttl"])
+      await expect(at(`${POD}me/#it`, path)).rejects.toThrow("can't be shared through");
   });
 
   it("approves nothing while the profile can't be read, and ignores links that lead elsewhere", async () => {

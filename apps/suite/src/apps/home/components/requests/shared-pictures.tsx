@@ -57,10 +57,16 @@ function Picture({ url, name }: { url: string; name: string }) {
   );
 }
 
-export function SharedPictures({ preview, asked }: { preview: DecisionPreview; asked: string }) {
+export function SharedPictures({
+  preview,
+  requested,
+}: {
+  preview: DecisionPreview;
+  requested: readonly string[];
+}) {
   const id = useId();
   const [all, setAll] = useState(false);
-  const pictures = sharedPictures(preview.targets, asked);
+  const pictures = sharedPictures(preview.targets, requested);
   if (!pictures.length) return null;
   const one = pictures.length === 1;
   return (

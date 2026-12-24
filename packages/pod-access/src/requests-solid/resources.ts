@@ -80,21 +80,22 @@ export function isKeptPlace(target: string, owner: Sharing): boolean {
   const path = folded(target);
   const root = folded(owner.storage);
   const { origin } = new URL(target);
-  const kept = [
+  const own = (urls: readonly string[]) =>
+    urls.filter((url) => new URL(url).origin === origin).map(folded);
+  // The Account ID can be a folder's own address, even the storage's: that keeps the address
+  // itself, not everything below it.
+  const account = own([owner.webId]);
+  const folders = [
     ...KEPT.map((place) => root + place),
-    ...[new URL(".", owner.request).href, owner.webId, ...owner.linked]
-      .filter((url) => new URL(url).origin === origin)
-      .map(folded),
-  ];
+    ...own([new URL(".", owner.request).href, ...owner.linked]),
+  ].filter((place) => place !== root && !account.includes(place));
   return (
     KEPT_NAME.test(path.slice(root.length)) ||
-    kept.some(
+    [...account, ...folders].some(
       (place) =>
-        path === place ||
-        `${path}/` === place ||
-        (path.endsWith("/") && place.startsWith(path)) ||
-        (place.endsWith("/") && path.startsWith(place)),
-    )
+        path === place || `${path}/` === place || (path.endsWith("/") && place.startsWith(path)),
+    ) ||
+    folders.some((place) => place.endsWith("/") && path.startsWith(place))
   );
 }
 

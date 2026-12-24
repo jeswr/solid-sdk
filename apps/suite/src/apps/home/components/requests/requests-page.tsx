@@ -134,7 +134,7 @@ export function UnreadableNote({ count, onDismiss }: { count: number; onDismiss:
 
 /** Said whenever items are left out, so a waiting request is never silently missing. */
 export function truncatedText({ listed, read }: { listed: number; read: number }): string {
-  return `Your inbox holds ${listed.toLocaleString("en-GB")} items. Only the newest ${read} are shown here. To see older requests, choose Clear old notifications in Notifications.`;
+  return `Your inbox holds ${listed.toLocaleString("en-GB")} items. Only the newest ${read} are shown here, so an older request can be missing.`;
 }
 
 export const UNREADABLE_TITLE = "Couldn't read this request";
@@ -166,7 +166,7 @@ function RequestDeepLink({
 }
 
 export const REQUESTS_OFF =
-  "People can't ask you for access yet. Turn on requests to let anyone with an account send you one. Only you can read them.";
+  "People can't ask you for access yet. Turn on requests to let anyone who knows your address send you one. Only you can read them.";
 export const REQUESTS_FAILED =
   "Requests couldn't be turned on for this account. Try again, or share files from their own Share menu.";
 /** A new account has nowhere for a request to arrive until its owner wants one. */
@@ -253,7 +253,7 @@ export function UnreadableRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Deny this request?</AlertDialogTitle>
             <AlertDialogDescription>
-              Nothing will be shared, and it leaves your requests.
+              Nothing will be shared, and it leaves this list. The item itself isn't deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -278,6 +278,7 @@ export function UnreadableRow({
 export function RequestsPage() {
   const requests = useRequests();
   const [tab, setTab] = useState("pending");
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [reviewing, setReviewing] = useState<ReadableRequest>();
   const trigger = useRef<HTMLElement | null>(null);
   // Unreadable inbox items can't be answered, so they never count as waiting.
@@ -346,6 +347,19 @@ export function RequestsPage() {
           {requests.status === "ready" && requests.truncated && (
             <div className="hm-request-note">
               <p>{truncatedText(requests.truncated)}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-disabled={loadingOlder}
+                onClick={async () => {
+                  if (loadingOlder) return;
+                  setLoadingOlder(true);
+                  await requests.showOlder();
+                  setLoadingOlder(false);
+                }}
+              >
+                {loadingOlder ? "Loading older…" : "Show older"}
+              </Button>
             </div>
           )}
           {list(requests.pending, true)}

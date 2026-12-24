@@ -80,6 +80,8 @@ export interface ListRequestsOptions {
    */
   publicFetch?: typeof fetch;
   signal?: AbortSignal;
+  /** How many of the newest items to read, each a request of its own. MAX_MEMBERS when absent. */
+  limit?: number;
   /** Called when the inbox holds more than was read: the newest `read` of `listed` items. */
   onTruncated?: (listed: number, read: number) => void;
 }
@@ -302,7 +304,7 @@ export function isListedMember(member: string): boolean {
   return !member.endsWith("/") && !member.endsWith(".acl");
 }
 
-/** Discover ldp:inbox and list its newest MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
+/** Discover ldp:inbox and list its newest `limit`, each bounded to MAX_NOTIFICATION_BYTES. */
 export async function listInbox(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
   const fetchFn = transport(options.fetch, options.signal);
   const inbox = await discoverInbox(options, fetchFn);
@@ -310,7 +312,10 @@ export async function listInbox(options: ListRequestsOptions): Promise<AccessReq
   const listing = await read(inbox, transport(options.fetch, options.signal, MAX_LISTING_BYTES));
   if (!listing) return [];
   const all = childrenOf(listing.dataset, inbox).filter(isListedMember);
-  const newest = newestFirst(listing.dataset, all).slice(0, MAX_MEMBERS);
+  const newest = newestFirst(listing.dataset, all).slice(
+    0,
+    Math.max(1, options.limit ?? MAX_MEMBERS),
+  );
   if (newest.length < all.length) options.onTruncated?.(all.length, newest.length);
   const out: AccessRequestEntry[] = [];
   for (const member of newest) {

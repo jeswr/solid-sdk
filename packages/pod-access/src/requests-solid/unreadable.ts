@@ -8,22 +8,8 @@ import {
   recordsKey,
   UnsupportedAccessModelError,
 } from "./acl.js";
-import {
-  deriveGrantId,
-  readRecord,
-  recordBody,
-  recordsFolder,
-  recordsRefused,
-} from "./approval.js";
-import {
-  MAX_LISTING_BYTES,
-  put,
-  RequestConflictError,
-  read,
-  remove,
-  scoped,
-  transport,
-} from "./http.js";
+import { deriveGrantId, readRecord, recordBody, recordsFolder } from "./approval.js";
+import { MAX_LISTING_BYTES, put, read, scoped, transport } from "./http.js";
 import {
   type AccessRequestEntry,
   childrenOf,
@@ -35,8 +21,8 @@ import {
 
 export interface UnreadableDenial {
   status: "denied";
-  /** The owner's record of the denial. Absent when the item was deleted instead (`orDelete`). */
-  recordUrl?: string;
+  /** The owner's record of the denial. */
+  recordUrl: string;
 }
 
 function storageOf(storage: string): string {
@@ -66,12 +52,13 @@ async function isDenied(
  * listings leave it out. Fails closed before any write unless the id is a listed member of the
  * owner's own inbox inside `storage` and still can't be read as an access request (a readable
  * request must go through decide()). The member itself is not changed and nobody is notified.
- * Idempotent: a denial already recorded for the member is returned as it is. With `orDelete`, an item
- * that was read and is no request is deleted where the storage can't keep a private record.
+ * Idempotent: a denial already recorded for the member is returned as it is. Where the storage can't
+ * keep a private record it rejects with an error that `recordsRefused` recognises, and never deletes:
+ * the item can be an invitation or a message that the owner still wants.
  */
 export async function denyUnreadable(
   entry: Pick<AccessRequestEntry, "id">,
-  options: ListRequestsOptions & { orDelete?: boolean },
+  options: ListRequestsOptions,
 ): Promise<UnreadableDenial> {
   const storage = storageOf(options.storage);
   options = { ...options, storage };
@@ -83,25 +70,16 @@ export async function denyUnreadable(
   if (!listing || !isListedMember(id) || !childrenOf(listing.dataset, inbox).includes(id))
     throw new Error("This item is not in your inbox");
   let readable = false;
-  let etag: string | null = null;
   try {
     const document = await read(id, fetchFn);
-    if (document) {
-      etag = document.etag;
-      readable = project(id, document.dataset, etag).entry.status !== "unreadable";
-    }
+    readable =
+      document !== null &&
+      project(id, document.dataset, document.etag).entry.status !== "unreadable";
   } catch {
     options.signal?.throwIfAborted();
   }
   if (readable) throw new Error("This request can be read; review it instead");
-  try {
-    return { status: "denied", recordUrl: await record(id, storage, options.webId, fetchFn) };
-  } catch (error) {
-    // Deleting needs to have seen what is deleted: without a version there is nothing to compare.
-    if (!options.orDelete || etag === null || !recordsRefused(error)) throw error;
-    if (!(await remove(id, etag, fetchFn))) throw new RequestConflictError(id, "unreadable");
-    return { status: "denied" };
-  }
+  return { status: "denied", recordUrl: await record(id, storage, options.webId, fetchFn) };
 }
 
 /** The address of the owner's create-only record of this denial. */

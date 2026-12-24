@@ -662,6 +662,18 @@ describe("asking an owner the server does not name", () => {
       expect(await ask(pods, [`${POD}docs/a/b/c/rota.ttl`])).toEqual({ inbox: INBOX });
     });
 
+    // It used to look at three folders only, and ask the host's owner about Alice's file.
+    it("finds a storage however deep it is, and asks nobody when it can't look at every folder", async () => {
+      const deep = `${POD}org/team/alice/`;
+      const own = {
+        [`${POD}profile/card`]: profile(OWNER, POD),
+        [`${deep}profile/card`]: profile(`${deep}profile/card#me`, deep),
+      };
+      const pods = server(own, { storages: [POD, deep] });
+      expect(await ask(pods, [`${deep}docs/a.ttl`])).toEqual({ inbox: `${deep}inbox/` });
+      await refused(server(own, { storages: [POD, deep] }), [`${deep}${"x/".repeat(12)}a.ttl`]);
+    });
+
     it("needs no description where every folder can be looked at", async () => {
       const own = { [`${POD}profile/card`]: profile(OWNER, POD) };
       const open = (method: string, url: string) =>

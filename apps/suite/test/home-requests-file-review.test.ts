@@ -59,9 +59,14 @@ import {
   type AccessRequestEntry,
   type DecisionPreview,
   type DecisionTarget,
+  RequestControlDocumentError,
   RequestTargetMissingError,
 } from "@jeswr/pod-access/requests-solid";
-import { RequestReview } from "../src/apps/home/components/requests/request-review";
+import {
+  FEWER_INSTEAD,
+  RequestReview,
+  VIEWER_INSTEAD,
+} from "../src/apps/home/components/requests/request-review";
 import {
   REQUESTS_FAILED,
   REQUESTS_OFF,
@@ -340,7 +345,148 @@ it("says when older requests aren't shown", async () => {
   const view = await mount(h(RequestsPage));
   await settle();
   expect(view.host.textContent).toContain(
-    "Your inbox holds 1,510 items. Only the newest 100 are shown here.",
+    "Your inbox holds 1,510 items. Only the newest 100 are shown here",
+  );
+  expect(mocks.list.mock.calls.at(-1)?.[0]).toMatchObject({ limit: 100 });
+  await click(button(view.host, "Show older"));
+  await settle();
+  expect(mocks.list.mock.calls.at(-1)?.[0]).toMatchObject({ limit: 200 });
+});
+
+// It used to say that the request could only be denied, though Viewer works.
+it("offers Viewer when only editing can't be approved", async () => {
+  const approve = mocks.preview.getMockImplementation() as (...args: unknown[]) => unknown;
+  for (const refusal of [
+    new RequestControlDocumentError(`${ROOT}docs/team.ttl`),
+    new RangeError("Too many files to share"),
+  ]) {
+    mocks.preview.mockImplementation(async (entry, decision: { role?: string }) => {
+      if (decision.role !== "viewer") throw refusal;
+      return approve(entry, decision);
+    });
+    const view = await mount(h(RequestReview, { entry: request(), onDone: vi.fn() }));
+    await settle();
+    expect(dialog().textContent).toContain(VIEWER_INSTEAD);
+    expect(dialog().textContent).not.toContain("You can only deny it");
+    expect(button(dialog(), "Approve").disabled).toBe(true);
+    await click(dialog().querySelector('input[type="radio"]') as HTMLElement);
+    await settle();
+    expect(dialog().textContent).not.toContain(VIEWER_INSTEAD);
+    expect(button(dialog(), "Approve").disabled).toBe(false);
+    await view.unmount();
+  }
+  // When viewing is refused as well, denying is all that is left.
+  mocks.preview.mockRejectedValue(new RangeError("Too many files to share"));
+  await review();
+  await click(dialog().querySelector('input[type="radio"]') as HTMLElement);
+  await settle();
+  expect(dialog().textContent).toContain("too many files to share from here");
+  expect(() => button(dialog(), "Approve")).toThrow();
+});
+
+it("lets the owner untick the kind of data that can't be edited, and share the rest", async () => {
+  const contacts = "http://www.w3.org/2006/vcard/ns#Individual";
+  const recipes = "https://schema.org/Recipe";
+  const { resources: _, ...rest } = request();
+  const entry: Readable = {
+    ...rest,
+    dataTypes: [contacts, recipes],
+    modesByType: { [contacts]: ["read", "write"], [recipes]: ["read"] },
+  };
+  mocks.preview.mockImplementation(async (_entry, { dataTypes }: { dataTypes: string[] }) => {
+    if (dataTypes.includes(contacts)) throw new RequestControlDocumentError(`${ROOT}contacts/g`);
+    return {
+      requestId: entry.id,
+      webId: `${ROOT}profile#me`,
+      storage: ROOT,
+      requester: entry.requester,
+      approve: true,
+      model: "wac",
+      dataTypes,
+      targets: [target(`${ROOT}recipes/`, "viewer")],
+    };
+  });
+  await review(entry);
+  expect(dialog().textContent).toContain(FEWER_INSTEAD);
+  const box = [...dialog().querySelectorAll(".hm-request-card")]
+    .find((card) => card.textContent?.includes("People"))
+    ?.querySelector('[role="checkbox"]');
+  await click((box ?? dialog().querySelector('.hm-request-card [role="checkbox"]')) as HTMLElement);
+  await settle();
+  expect(dialog().textContent).not.toContain(FEWER_INSTEAD);
+  expect(button(dialog(), "Share").disabled).toBe(false);
+});
+
+// The list said "Until 1 January 2027", and the sheet nothing.
+it("says that access won't end by itself when an end was asked for", async () => {
+  const until = await mount(
+    h(RequestReview, {
+      entry: { ...request(), expiresAt: "2027-01-01T12:00:00Z" },
+      onDone: vi.fn(),
+    }),
+  );
+  await settle();
+  expect(dialog().textContent).toMatch(
+    /They asked for access until .*2027.* It won't end by itself here, so you will have to stop sharing\./,
+  );
+  await until.unmount();
+  const span = await mount(
+    h(RequestReview, { entry: { ...request(), requestedDuration: "P2W" }, onDone: vi.fn() }),
+  );
+  await settle();
+  expect(dialog().textContent).toContain("They asked for access for 2 weeks.");
+  await span.unmount();
+  await review();
+  expect(dialog().textContent).not.toContain("won't end by itself");
+});
+
+it("shows the pictures that come with a request for two files", async () => {
+  const other = `${ROOT}files/b.pdf`;
+  const picture = `${ROOT}notes/media/x.png`;
+  mocks.preview.mockImplementation(async (entry: Readable) => ({
+    requestId: entry.id,
+    webId: `${ROOT}profile#me`,
+    storage: ROOT,
+    requester: entry.requester,
+    approve: true,
+    model: "wac",
+    dataTypes: entry.dataTypes,
+    targets: [FILE, other, picture].map((url) => target(url, "viewer")),
+  }));
+  await review({
+    ...request(FILE, ["read"]),
+    dataTypes: [FILE, other],
+    resources: [FILE, other],
+    modesByType: { [FILE]: ["read"], [other]: ["read"] },
+  });
+  const section = dialog().querySelector(".hm-request-pictures");
+  expect(section?.textContent).toContain("Also shares this picture.");
+  expect(section?.textContent).toContain("notes/media/x.png");
+});
+
+it("shows the role that was recorded when finishing, not the one asked for", async () => {
+  await review({
+    ...request(),
+    status: "approving",
+    recorded: { dataTypes: [FILE], role: "viewer" },
+  } as Readable);
+  const roles = [...dialog().querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+  expect(roles.map((input) => input.checked)).toEqual([true, false]);
+});
+
+it("says that a document's comments and earlier versions are shared with it", async () => {
+  await review();
+  expect(dialog().textContent).toContain("Its comments and earlier versions are shared too");
+});
+
+it("says so when denying had to delete the request", async () => {
+  mocks.decide.mockResolvedValue({ status: "denied", notified: true, expiryEnforced: false });
+  await review();
+  await click(button(dialog(), "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
+  await settle();
+  expect(mocks.toast.success).toHaveBeenCalledWith(
+    "You denied Bob's request. It was deleted, because this storage can't keep a list of decisions.",
   );
 });
 

@@ -17,10 +17,13 @@ import {
   decide as decideRequest,
   deny as denyRequest,
   denyUnreadable as denyUnreadableRequest,
+  MAX_MEMBERS,
   previewDecision,
   type RequestDecision,
+  recordsRefused,
 } from "@jeswr/pod-access/requests-solid";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { type AccountIdSet, createAccountIdSet } from "@/lib/account-id-set";
 import type { PodSession } from "@/lib/session/pod-session";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 import { useSuiteEnvironment } from "@/shell/environment";
@@ -65,10 +68,17 @@ interface RequestsStore {
   generation: number;
   /** Requests decided in this session, hidden from the waiting lists whatever a listing says. */
   answered: Set<string>;
+  /** Items that aren't requests, denied where the storage can't keep a record: hidden here only. */
+  hidden: AccountIdSet;
+  /** How many of the newest inbox items are read. */
+  limit: number;
   /** The owner dismissed the note about unreadable inbox items for this session. */
   unreadableDismissed: boolean;
   listeners: Set<() => void>;
 }
+
+const HIDDEN_ITEMS_PREFIX = "suite.requests.hidden.v1:";
+const MAX_HIDDEN = 500;
 
 const stores = new WeakMap<typeof globalThis.fetch, RequestsStore>();
 
@@ -82,6 +92,12 @@ function storeFor(session: PodSession): RequestsStore {
       loadedAt: 0,
       generation: 0,
       answered: new Set(),
+      hidden: createAccountIdSet(
+        `${HIDDEN_ITEMS_PREFIX}${session.webId}`,
+        session.webId,
+        MAX_HIDDEN,
+      ),
+      limit: MAX_MEMBERS,
       unreadableDismissed: false,
       listeners: new Set(),
     };
@@ -123,7 +139,10 @@ function load(store: RequestsStore, session: PodSession): Promise<void> {
   const loading = (async () => {
     try {
       const shared = sharedInboxStore(session);
-      const listing = await listInboxRequests(requestOptions(session), shared.current);
+      const listing = await listInboxRequests(
+        { ...requestOptions(session), limit: store.limit },
+        shared.current,
+      );
       if (generation === store.generation) publish(store, { status: "ready", ...listing });
     } catch {
       // A failed refresh keeps the requests already shown.
@@ -142,6 +161,8 @@ export interface RequestsBinding extends RequestLists {
   status: RequestsSnapshot["status"];
   truncated: RequestsSnapshot["truncated"];
   refresh(): Promise<void>;
+  /** Read more of an inbox that `truncated` says was left out. */
+  showOlder(): Promise<void>;
   /**
    * One SDK decision; the inbox is re-listed afterwards whatever the outcome. A decided request
    * leaves the waiting lists as soon as the decision resolves, so it can't be decided twice while
@@ -168,7 +189,9 @@ export interface RequestsBinding extends RequestLists {
   /**
    * Deny an inbox item that couldn't be read (§5.4) through pod-access `denyUnreadable`, which
    * records the owner's denial so later listings leave it out. Like `decide`, the item leaves the
-   * list as soon as the denial resolves and the inbox is re-listed whatever the outcome.
+   * list as soon as the denial resolves and the inbox is re-listed whatever the outcome. Where the
+   * storage can't keep that record the item is hidden on this device, never deleted: it can be an
+   * invitation or a message, which the tray still shows.
    */
   denyUnreadable?: (entry: UnreadableRequest) => Promise<void>;
 }
@@ -192,6 +215,11 @@ export function useRequests(): RequestsBinding {
     store.loading = undefined;
     return load(store, session);
   }, [store, session]);
+
+  const showOlder = useCallback(() => {
+    store.limit += MAX_MEMBERS;
+    return refresh();
+  }, [store, refresh]);
 
   useEffect(() => {
     if (store.snapshot.status !== "ready" || store.loadedAt === 0) void load(store, session);
@@ -246,7 +274,10 @@ export function useRequests(): RequestsBinding {
   const denyUnreadable = useCallback(
     async (entry: UnreadableRequest) => {
       try {
-        await denyUnreadableRequest(entry, { ...requestOptions(session), orDelete: true });
+        await denyUnreadableRequest(entry, requestOptions(session)).catch((error: unknown) => {
+          if (!recordsRefused(error)) throw error;
+          store.hidden.save(new Set([entry.id]));
+        });
         store.answered.add(entry.id);
         publish(store, { ...store.snapshot });
       } finally {
@@ -264,8 +295,14 @@ export function useRequests(): RequestsBinding {
   return {
     status: snapshot.status,
     truncated: snapshot.truncated,
-    ...splitRequests(snapshot.entries, new Date(), store.answered, snapshot.shares),
+    ...splitRequests(
+      snapshot.entries,
+      new Date(),
+      store.answered,
+      new Set([...snapshot.shares, ...store.hidden.load()]),
+    ),
     refresh,
+    showOlder,
     decide,
     preview,
     unreadableDismissed: store.unreadableDismissed,

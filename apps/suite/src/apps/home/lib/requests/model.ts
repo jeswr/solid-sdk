@@ -325,8 +325,11 @@ export function sharedMessage(
   return `${name} can now ${VERB[role]} ${item}.${notified ? "" : NOT_TOLD(name)}`;
 }
 
-export function deniedMessage(name: string, notified: boolean): string {
-  return `You denied ${name}'s request.${notified ? "" : NOT_TOLD(name)}`;
+export function deniedMessage(name: string, notified: boolean, recorded = true): string {
+  const gone = recorded
+    ? ""
+    : " It was deleted, because this storage can't keep a list of decisions.";
+  return `You denied ${name}'s request.${gone}${notified ? "" : NOT_TOLD(name)}`;
 }
 
 /**
@@ -454,6 +457,8 @@ export type ReviewError =
       finish?: true;
       /** Approving can't work, but denying can: offer Deny first. */
       deny?: true;
+      /** The reason alone, where a smaller choice than this one can still be approved. */
+      less?: string;
     };
 
 /** Shown for any failure without a known plain-language cause; the raw error goes to the console. */
@@ -464,6 +469,8 @@ const CHANGED = "Something else changed this request at the same time. Try again
 const KNOWN_ERRORS: readonly {
   match: RegExp;
   message: string;
+  /** Set when only editing was refused: the reason alone, for an owner who can still allow less. */
+  less?: string;
   retry: boolean;
   finish?: true;
   deny?: true;
@@ -521,12 +528,13 @@ const KNOWN_ERRORS: readonly {
   {
     match: /can't be shared through an access request$/,
     message:
-      "This request asks for something that always stays private, such as your settings, your profile, your groups or your whole storage. You can only deny it.",
+      "This request asks for something that can't be shared from a request, such as your settings, your profile, your groups or your whole storage. You can only deny it.",
     retry: false,
     deny: true,
   },
   {
     match: /controls who has access, so editing it can't be approved from a request$/,
+    less: "This would let them change who can open your things, such as a group or your profile.",
     message:
       "This would let them change who can open your things, such as a group or your profile, so it can't be approved. You can only deny it.",
     retry: false,
@@ -545,6 +553,7 @@ const KNOWN_ERRORS: readonly {
   },
   {
     match: /^Too many files to share$/,
+    less: "This has too many files to check before letting someone edit them.",
     message:
       "This has too many files to share from here. Open it and choose Share there. You can then deny this request to clear it.",
     retry: false,
@@ -634,6 +643,7 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
       retry: known.retry,
       ...(known.finish && { finish: true as const }),
       ...(known.deny && { deny: true as const }),
+      ...(known.less && { less: known.less }),
     };
   console.error("Access request decision failed", error);
   return { kind: "error", category: "unknown", message: NOT_SAVED, retry: true };

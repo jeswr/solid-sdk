@@ -1434,8 +1434,8 @@ can't be read as a request (readable requests go through `decide()`). The denial
 record in the sealed `settings/access-records/` folder, named from the records key and the member
 URL; the member is not changed, nobody is notified, and repeating the call returns the same
 `{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
-With `orDelete: true`, an item that was read and is no request is deleted (`If-Match`) where the
-storage can't keep a private record, and the result has no `recordUrl`.
+Where the storage can't keep a private record it rejects, and `recordsRefused(error)` is true. It
+never deletes: the item can be an invitation or a message. The suite then hides it on the device.
 
 Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
 a session `fetch` it reads storage discovery on the first target's origin and uses the session

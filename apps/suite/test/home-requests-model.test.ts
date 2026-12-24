@@ -708,11 +708,11 @@ describe("errors and capabilities", () => {
       "photos/originals/p2.jpg",
       "notes/media/plan",
     ].map((path) => ({ url: ROOT + path, role: "viewer" as const, modes: [], dataTypes: [] }));
-    expect(sharedPictures(urls, `${ROOT}notes/media/plan`)).toEqual([
+    expect(sharedPictures(urls, [`${ROOT}notes/media/plan`])).toEqual([
       `${ROOT}photos/thumbs/p1.webp`,
       `${ROOT}photos/originals/p2.jpg`,
     ]);
-    expect(sharedPictures(urls, `${ROOT}docs/a1.ttl`)).toContain(`${ROOT}notes/media/plan`);
+    expect(sharedPictures(urls, [`${ROOT}docs/a1.ttl`])).toContain(`${ROOT}notes/media/plan`);
   });
 
   it("reads request capabilities from overrides, falling back to the public caps", () => {
@@ -769,7 +769,7 @@ describe("requests for one file or folder", () => {
   it("explains why a file can't be shared, without showing its address", () => {
     const cases = [
       [`${file} no longer exists, so it can't be shared`, "isn't in your storage any more", true],
-      [`${file} can't be shared through an access request`, "always stays private", true],
+      [`${file} can't be shared through an access request`, "can't be shared from a request", true],
       ["Too many files to share", "too many files", true],
       ["The parts of this item couldn't be checked", "couldn't check everything", undefined],
     ] as const;

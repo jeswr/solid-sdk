@@ -253,6 +253,8 @@ it("lists the owner's pending requests for review at /permissions/requests", asy
     webId: owner,
     storage: "https://pod.example/",
     signal,
+    limit: 100,
+    onTruncated: expect.any(Function),
   });
   const publicFetch = vi.fn<typeof globalThis.fetch>();
   await createAccessRequestSource({
@@ -275,6 +277,29 @@ it("lists the owner's pending requests for review at /permissions/requests", asy
     }).list(signal);
   expect(await list((person) => person === webId)).toEqual([]);
   expect(await list(() => false)).toHaveLength(2);
+});
+
+it("says when an inbox holds more than was read, and reads more up to a point", async () => {
+  vi.mocked(listRequests).mockImplementation(async ({ limit = 0, onTruncated }) => {
+    if (limit < 1510) onTruncated?.(1510, limit);
+    return [];
+  });
+  const source = createAccessRequestSource({
+    webId: owner,
+    storageUrl: "https://pod.example/",
+    fetch: vi.fn(),
+  });
+  const { signal } = new AbortController();
+  expect(source.older?.()).toBeUndefined();
+  await source.list(signal);
+  expect(source.older?.()).toEqual({ more: true, overflowing: false });
+  for (let page = 0; page < 4; page += 1) source.showOlder?.();
+  await source.list(signal);
+  expect(vi.mocked(listRequests).mock.lastCall?.[0].limit).toBe(300);
+  expect(source.older?.()).toEqual({ more: false, overflowing: true });
+  vi.mocked(listRequests).mockResolvedValue([]);
+  await source.list(signal);
+  expect(source.older?.()).toBeUndefined();
 });
 
 it("says who would like to do what with which file, by the owner's own name for it", async () => {

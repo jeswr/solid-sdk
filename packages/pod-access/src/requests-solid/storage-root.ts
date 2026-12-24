@@ -10,8 +10,8 @@ import { publicHttpsUrl } from "./http.js";
 import { RDF } from "./vocab.js";
 
 const STORAGE = "http://www.w3.org/ns/pim/space#Storage";
-/** Storage roots sit at the top of a host or just below it: `/`, `/alice/`, `/people/alice/`. */
-const MAX_ROOT_CANDIDATES = 3;
+/** Every folder above a file is looked at, each with a request of its own. */
+const MAX_FOLDERS = 12;
 
 /**
  * storage: the server says so. plain: the folder can be read and the server doesn't say so.
@@ -61,8 +61,9 @@ export async function establishedRoot(
 ): Promise<string | undefined> {
   const anchor = new URL(targets[0] as string);
   const folders = anchor.pathname.split("/").slice(0, -1);
+  // Leaving out the nearest could pass over somebody's storage and name the host's instead.
+  if (folders.length > MAX_FOLDERS) return undefined;
   const candidates = folders
-    .slice(0, MAX_ROOT_CANDIDATES)
     .map((_, depth) => `${anchor.origin}${folders.slice(0, depth + 1).join("/")}/`)
     .reverse();
   let hidden = false;

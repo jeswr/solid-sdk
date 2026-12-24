@@ -36,8 +36,13 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
-import { relativePath as plainPath } from "../../lib/permissions/view";
-import { type DurationSelection, expiresAtFor, initialDuration } from "../../lib/requests/duration";
+import { permissionDate, relativePath as plainPath } from "../../lib/permissions/view";
+import {
+  type DurationSelection,
+  endlessText,
+  expiresAtFor,
+  initialDuration,
+} from "../../lib/requests/duration";
 import {
   ADD_ONLY_TEXT,
   type AskedRole,
@@ -164,7 +169,13 @@ function CardItem({
 
 const FOLDER_WARNING =
   "This is a folder. Everything in it now, and anything you add later, will be shared.";
-const WORKBOOK_NOTE = "Its comments and earlier versions are shared too.";
+const HISTORY_NOTE =
+  "Its comments and earlier versions are shared too, with anything since removed from it.";
+/** Things whose comments and versions are kept beside them and shared with them. */
+const WITH_HISTORY: ReadonlySet<string> = new Set(["spreadsheet", "document"]);
+/** Editing was refused, and something less can still be approved. */
+export const VIEWER_INSTEAD = "They can't be given editing here, but you can choose Viewer.";
+export const FEWER_INSTEAD = "Untick what they would edit to share the rest.";
 const ROLES: readonly { role: AskedRole; label: string; about: string }[] = [
   { role: "viewer", label: "Viewer", about: "Can open it, but not change it" },
   { role: "editor", label: "Editor", about: "Can open and change it" },
@@ -215,7 +226,7 @@ function AskedItemPanel({
         </p>
       </div>
       {folder && thing !== "spreadsheet" && <p className="hm-request-warning">{FOLDER_WARNING}</p>}
-      {thing === "spreadsheet" && <p className="hm-request-muted">{WORKBOOK_NOTE}</p>}
+      {WITH_HISTORY.has(thing) && <p className="hm-request-muted">{HISTORY_NOTE}</p>}
       {choose && most === "editor" && (
         <fieldset className="hm-request-roles" disabled={disabled}>
           <legend>Share as</legend>
@@ -465,6 +476,13 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
         }
         // The same refusals decide() would hit: the actions left change the same way.
         if (failure.finish) setPinned((value) => value ?? "recorded");
+        // Refused for editing only: the choices stay, so that the owner can allow less.
+        const fewer = asked ? role === "editor" : shareable.length > 1;
+        if (failure.less && !fixed && !finishing && fewer) {
+          const instead = asked ? VIEWER_INSTEAD : FEWER_INSTEAD;
+          setChecked({ ...base, error: `${failure.less} ${instead}` });
+          return;
+        }
         if (failure.deny) {
           // Deny-only unmounts the preview panel that holds this message, so the reason stays
           // in the sheet's own announced error region instead.
@@ -499,7 +517,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
       const recorded = attempt === "deny" ? undefined : result.choices;
       let message =
         attempt === "deny"
-          ? deniedMessage(name, result.notified)
+          ? deniedMessage(name, result.notified, result.receiptUrl !== undefined)
           : asked && item
             ? sharedMessage(
                 name,
@@ -553,6 +571,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   // The editable cards don't represent an approval pinned outside this sheet.
   const unknownChoices = finishing || pinned === "recorded";
   const locked = saving || fixed;
+  // What was recorded, not what was asked for, is what finishing gives.
+  const shownRole = unknownChoices
+    ? (current?.preview?.targets.find(({ url }) => url === asked?.url)?.role ?? pin?.role ?? most)
+    : role;
+  const endless = caps.grantExpiry || denyOnly ? undefined : endlessText(entry, permissionDate);
   const durationProps = !caps.grantExpiry
     ? { disabled: true as const, reason: EXPIRY_UNAVAILABLE }
     : fixed
@@ -604,7 +627,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
               asked={asked}
               label={item as string}
               most={most}
-              role={role}
+              role={shownRole}
               choose={!denyOnly}
               disabled={locked || unknownChoices}
               onRole={setRole}
@@ -660,6 +683,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             {...durationProps}
           />
         )}
+        {endless && <p className="hm-request-warning">{endless}</p>}
         {plan && (
           <PreviewPanel
             title={finishing || pinned ? FINISH_PREVIEW_TITLE : SHARE_PREVIEW_TITLE}
@@ -668,6 +692,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             onRetry={current?.retry ? () => setCheck((value) => value + 1) : undefined}
             previous={previous && previous.key === planKey ? previous.preview : undefined}
             asked={asked?.url}
+            requested={entry.resources}
           />
         )}
         {/* A request that can only be denied didn't go wrong: say why, not that something failed. */}

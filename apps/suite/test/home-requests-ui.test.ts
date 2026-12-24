@@ -1071,6 +1071,26 @@ it("denies an unreadable item through pod-access and drops it from the list", as
   expect(mocks.list).toHaveBeenCalledTimes(2);
 });
 
+// It used to be deleted for good, and it can be an invitation or a message.
+it("only hides an item that isn't a request, where the storage can't keep a record", async () => {
+  const bad: AccessRequestEntry = { id: `${ROOT}inbox/kept`, status: "unreadable" };
+  mocks.list.mockResolvedValue([bad]);
+  mocks.denyUnreadable.mockRejectedValue(new UnsupportedAccessModelError("unknown"));
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host.querySelector(".hm-request-unreadable") as Element, "Deny"));
+  const confirm = document.querySelector('[role="alertdialog"]') as Element;
+  expect(confirm.textContent).toContain("The item itself isn't deleted.");
+  await click(button(confirm, "Deny"));
+  expect(mocks.denyUnreadable.mock.calls[0]?.[1]).not.toHaveProperty("orDelete");
+  await vi.waitFor(() => expect(view.host.querySelector(".hm-request-unreadable")).toBeNull());
+  await view.unmount();
+  // Hidden the next time as well: a new session starts with a list of its own.
+  mocks.session = { ...mocks.session, fetch: vi.fn() } as typeof mocks.session;
+  const again = await mount(h(RequestsPage));
+  await vi.waitFor(() => expect(again.host.textContent).toContain("No requests waiting"));
+  expect(again.host.querySelector(".hm-request-unreadable")).toBeNull();
+});
+
 it("keeps an unreadable item when its denial fails", async () => {
   const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
   mocks.list.mockResolvedValue([bad]);

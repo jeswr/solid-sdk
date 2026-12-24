@@ -98,6 +98,7 @@ it("lists with the session's fetch and splits pending, decided and unreadable", 
     webId: `${ROOT}profile#me`,
     storage: ROOT,
     inbox: `${ROOT}inbox/`,
+    limit: 100,
     onTruncated: expect.any(Function),
   });
 });
