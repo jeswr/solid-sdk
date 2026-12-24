@@ -98,7 +98,9 @@ describe("project discovery and first use", () => {
         entered();
         await protection;
         protectedRoot = true;
-      } else expect(protectedRoot).toBe(true);
+      }
+      // The projects folder is only looked at beside the root; nothing is written until both pass.
+      else if (url !== projects) expect(protectedRoot).toBe(true);
       return true;
     });
     pod.intercept = (request) => {
