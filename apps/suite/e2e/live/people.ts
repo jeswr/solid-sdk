@@ -177,7 +177,11 @@ export async function register(page: Page, { email, password }: Person) {
 }
 
 /** Create an account and a pod through the server's account API, in a throwaway browser context. */
-export async function createPerson(browser: Browser, label = "Robin"): Promise<Person> {
+export async function createPerson(
+  browser: Browser,
+  label = "Robin",
+  documents?: (person: Person) => Record<string, string>,
+): Promise<Person> {
   const id = randomUUID().slice(0, 8);
   const slug = `${label.toLowerCase()}-${id}`;
   const person: Person = {
@@ -192,11 +196,31 @@ export async function createPerson(browser: Browser, label = "Robin"): Promise<P
     const page = await context.newPage();
     const account = await register(page, person);
     await account.pod({ name: slug, settings: { name: person.name, linkStorage: true } });
+    if (documents) await account.put(person.webId, documents(person));
   } finally {
     await context.close();
   }
   return person;
 }
+
+/**
+ * An inbox that anyone may leave a notice in, named in the profile, as many servers give every
+ * account; this one's accounts have none. For a server that keeps access rules in `.acl` files.
+ */
+export const withInbox = ({ name, storage, webId }: Person): Record<string, string> => ({
+  [`${storage}inbox/`]: "",
+  [`${storage}inbox/.acl`]: `
+    @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+    <#owner> a acl:Authorization; acl:agent <${webId}>; acl:accessTo <./>; acl:default <./>;
+      acl:mode acl:Read, acl:Write, acl:Control.
+    <#anyone> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>;
+      acl:accessTo <./>; acl:mode acl:Append.`,
+  [webId.split("#")[0] as string]: `
+    <#me> a <http://xmlns.com/foaf/0.1/Person>; <http://xmlns.com/foaf/0.1/name> "${name}";
+      <http://www.w3.org/ns/solid/terms#oidcIssuer> <${POD_ORIGIN}/>;
+      <http://www.w3.org/ns/pim/space#storage> <${storage}>;
+      <http://www.w3.org/ns/ldp#inbox> <${storage}inbox/>.`,
+});
 
 /** Complete the server's own login page, and its consent page when it asks. */
 export async function logIn(page: Page, start: () => Promise<void>, person: Person) {

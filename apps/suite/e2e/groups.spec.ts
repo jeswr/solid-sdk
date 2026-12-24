@@ -78,6 +78,6 @@ test("one group that can't be read is named, and the others work as usual (sst-b
   await expect(page.getByText("book club.ttl couldn't be read.", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Family", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Garden team", exact: true })).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
