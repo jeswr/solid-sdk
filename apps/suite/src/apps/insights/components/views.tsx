@@ -264,14 +264,29 @@ function Choice({
  * run of days is written `soon`, once it rests on one.
  */
 function useAddress() {
-  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // Left waiting, it would change the address of the next page.
-  useEffect(() => () => clearTimeout(waiting.current), []);
+  const waiting = useRef<{ timer: ReturnType<typeof setTimeout>; write: () => void }>(undefined);
+  useEffect(() => {
+    // A link pressed at once leaves by this address, so Back finds the day that was read last.
+    const settle = () => {
+      const last = waiting.current;
+      waiting.current = undefined;
+      clearTimeout(last?.timer);
+      last?.write();
+    };
+    window.addEventListener("click", settle, true);
+    return () => {
+      window.removeEventListener("click", settle, true);
+      // Left waiting, it would change the address of the next page.
+      clearTimeout(waiting.current?.timer);
+    };
+  }, []);
   return (asked: Record<string, string>, soon = false) => {
-    clearTimeout(waiting.current);
-    const write = () =>
+    clearTimeout(waiting.current?.timer);
+    const write = () => {
+      waiting.current = undefined;
       window.history.replaceState(null, "", `?${new URLSearchParams(asked).toString()}`);
-    if (soon) waiting.current = setTimeout(write, 150);
+    };
+    if (soon) waiting.current = { timer: setTimeout(write, 150), write };
     else write();
   };
 }

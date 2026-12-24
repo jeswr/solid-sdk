@@ -567,6 +567,13 @@ describe("coming back to a day chosen on a chart", () => {
     show(<Explore />);
     expect(document.querySelector(".ins-day")?.textContent).toContain("Choose a day on the chart");
   });
+  it("writes the last day read before a link is followed", () => {
+    show(<Trends />);
+    fireEvent.focus(dots("Steps, 7-day average").at(-1) as SVGGElement);
+    expect(location.search).toBe("");
+    fireEvent.click(document.body);
+    expect(location.search).toContain("health.steps=2026-11-10");
+  });
   // A held arrow key passes dozens of days a second. Safari throws after 100 changes in 30 s.
   it("writes the address once for a run of days, and never after leaving the page", () => {
     show(<Trends />);

@@ -82,7 +82,7 @@ export class RouteRemovedError extends Error {
     readonly cause: unknown,
   ) {
     super(
-      "Couldn't delete the workout. Its entry is still listed, but its route has been deleted.",
+      "Couldn't delete the workout. Its entry is still listed, but its route may have been deleted.",
     );
   }
 }

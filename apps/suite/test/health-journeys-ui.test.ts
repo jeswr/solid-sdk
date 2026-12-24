@@ -499,7 +499,7 @@ it("offers to put a route back that was deleted without its workout", async () =
     string,
     { action: { label: string; onClick(): void } },
   ];
-  expect(message).toContain("its route has been deleted");
+  expect(message).toContain("its route may have been deleted");
   expect(options.action.label).toBe("Put the route back");
   expect(pod.has(`${path}route.gpx`)).toBe(false);
   offline = false;
