@@ -189,8 +189,70 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await accessible(page);
   await capture(page, info, "search");
+  // Whole messages are searched, and the filters narrow what is found.
+  await page.goto("/mail/search?q=garden");
+  const found = page.locator("tr[data-thread]");
+  await expect(found.first()).toBeVisible();
+  const before = await found.count();
+  const unread = page.getByRole("button", { name: "Unread", exact: true });
+  await unread.click();
+  await expect(unread).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/is%3Aunread/);
+  await page.getByRole("button", { name: "Dates", exact: true }).click();
+  await page.getByLabel("Until", { exact: true }).fill("2001-01-01");
+  await page.getByLabel("Until", { exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "No results for ‘garden’" })).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(found).toHaveCount(before);
 });
-test("shows import file guidance and query errors without losing navigation", async ({
+test("imports saved messages, files what the person wrote in Sent and knows mail it has", async ({
+  page,
+}) => {
+  const saved = (id: string, from: string, to: string) => ({
+    name: `${id}.eml`,
+    mimeType: "message/rfc822",
+    buffer: Buffer.from(
+      `Message-ID: <${id}@example.org>\r\nFrom: ${from}\r\nTo: ${to}\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nSubject: ${id}\r\nReply-To: desk@example.org\r\n\r\nHello\r\n`,
+    ),
+  });
+  const files = [
+    saved("Question", "Nora <nora@example.org>", "alice@example.org"),
+    saved("Answer", "Alice <alice@example.org>", "nora@example.org"),
+  ];
+  const run = async () => {
+    await page.goto("/mail/import");
+    await page.getByLabel("Mailbox file", { exact: true }).setInputFiles(files);
+    await expect(page.getByText("Question.eml, Answer.eml")).toBeVisible();
+    await page.getByLabel("Your email address (optional)").fill("alice@example.org");
+    await accessible(page);
+    await page.getByRole("button", { name: "Import mailbox", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Import complete", exact: true })).toBeVisible();
+  };
+  await run();
+  await expect(page.getByText("2 messages imported · 0 attachments · 0 failed")).toBeVisible();
+  await run();
+  await expect(
+    page.getByText("0 messages imported · 0 attachments · 2 already here · 0 failed"),
+  ).toBeVisible();
+  await page.goto("/mail/sent");
+  await expect(page.locator("tr[data-thread]")).toHaveCount(1);
+  await expect(page.locator("tr[data-thread]")).toContainText("Answer");
+  await page.goto("/mail/inbox");
+  await expect(page.locator("tr[data-thread]")).toHaveCount(1);
+  // The answer goes where the message asks for it.
+  await page
+    .getByRole("link", { name: /Question/ })
+    .first()
+    .click();
+  await page
+    .getByRole("navigation", { name: "Answer this message", exact: true })
+    .last()
+    .getByRole("link", { name: "Reply", exact: true })
+    .click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(/desk@example\.org/);
+});
+test("shows import file guidance and empty searches without losing navigation", async ({
   page,
 }, info) => {
   await page.goto("/mail/inbox");
@@ -203,9 +265,12 @@ test("shows import file guidance and query errors without losing navigation", as
     .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
   await expect(
     page.getByRole("form", { name: "Mailbox import", exact: true }).getByRole("alert"),
-  ).toContainText("Choose an .mbox, .mbx or Takeout .zip mailbox export.");
+  ).toContainText("Choose an .mbox, .mbx, .eml or Takeout .zip file.");
+  // Anything typed is searched for; what is no filter is read as words.
   await page.goto("/mail/search?q=unknown%3Aoperator");
-  await expect(page.locator(".mail-query-error")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "No results for ‘unknown:operator’" }),
+  ).toBeVisible();
   await page.goto("/mail/not-a-folder");
   await expect(page.getByRole("heading", { name: "This folder doesn't exist" })).toBeVisible();
 });
@@ -227,8 +292,9 @@ test("composes, saves, edits and discards a draft in the pod", async ({ page }, 
     .getByRole("link", { name: /Allotment rota/ })
     .first()
     .click();
-  await expect(page.getByText("Draft, not sent.")).toBeVisible();
-  await page.getByRole("link", { name: "Edit draft", exact: true }).click();
+  // Drafts open where they are written.
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await expect(page.getByLabel("Message", { exact: true })).toBeFocused();
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("bob@example.org");
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
     "Can you water on Thursday?",

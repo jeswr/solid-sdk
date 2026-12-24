@@ -48,6 +48,7 @@ const MBOX = [
   "From sender@example.org Thu Jan 01 00:00:00 2026",
   "Message-ID: <first@example.org>",
   "Delivered-To: sam@example.net",
+  "Received: from mx.example.org by mx.example.net; Sun, 01 Mar 2026 10:00:00 +0000",
   "From: Mira Vale <mira@example.org>",
   "To: Sam Owner <sam@example.net>",
   "Cc: Alex Moss <alex@example.org>",
@@ -466,5 +467,34 @@ it("does not accept a suggestion while the field is read-only", async () => {
   await key(input, "Enter");
   await click(view.host.querySelector('[role="option"]')!);
   expect(value).toBe("a");
+  await view.unmount();
+});
+
+it("puts the cursor above the quoted text of a reply, a reply to all and a forward", async () => {
+  // The focus used to be on nothing, and what was typed next was lost.
+  for (const mode of ["reply", "all", "forward"]) {
+    mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
+    const view = await mount(h(ComposePage));
+    await settle();
+    const message = field(view.host, "Message");
+    expect(message.value).toContain("Who waters on Thursday?");
+    expect(document.activeElement).toBe(message);
+    expect([message.selectionStart, message.selectionEnd]).toEqual([0, 0]);
+    await view.unmount();
+  }
+});
+it("opens a draft in its text and a new message at To", async () => {
+  const input = { to: [], cc: [], subject: "Rota", text: "Dear all," };
+  const draft = await client.saveDraft("personal", input);
+  mocks.params = new URLSearchParams({ draft: encodeRef(draft.iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  const message = field(edit.host, "Message");
+  expect(document.activeElement).toBe(message);
+  expect(message.selectionStart).toBe("Dear all,".length);
+  await edit.unmount();
+  mocks.params = new URLSearchParams();
+  const view = await mount(h(ComposePage));
+  expect(document.activeElement).toBe(field(view.host, "To"));
   await view.unmount();
 });

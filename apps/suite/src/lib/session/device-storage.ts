@@ -155,6 +155,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Often a name, a job and a phone number.
+  { prefix: "suite.mail.signature.v1.", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.mail.cache.v1.",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
   {
     prefix: CALENDAR_CACHE_PREFIX,
     owns: byWebId,

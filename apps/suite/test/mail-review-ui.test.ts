@@ -17,7 +17,7 @@ import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 import { shellTestAccounts } from "./shell-test-accounts";
 
 const mocks = vi.hoisted(() => ({
-  router: { push: vi.fn() },
+  router: { push: vi.fn(), replace: vi.fn() },
   params: new URLSearchParams(),
   pathname: "/mail/inbox",
   account: "imported",
@@ -84,6 +84,7 @@ const summary: ImportResult = {
   attachments: 0,
   bytes: 10,
   failed: 0,
+  already: 0,
   failures: [],
   aborted: true,
   typeIndex: "missing",
@@ -123,6 +124,7 @@ beforeEach(() => {
         starred: false,
         draft: false,
         demoSent: false,
+        fromMe: false,
         labels: [],
         attachments: [],
       },
@@ -358,12 +360,12 @@ it("has a single hidden file picker, a named form and accepts a Takeout ZIP", as
   });
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(form.querySelector('[role="alert"]')?.textContent).toBe(
-    "Choose an .mbox, .mbx or Takeout .zip mailbox export.",
+    "Choose an .mbox, .mbx, .eml or Takeout .zip file.",
   );
   expect(button(view.host, "Import mailbox").disabled).toBe(true);
   await view.unmount();
 });
-it("accepts a mailbox drop and rejects multiple files without extra upload controls", async () => {
+it("accepts one or several dropped files without extra upload controls", async () => {
   const view = await mount(h(ImportWizard));
   const zone = view.host.querySelector(".mail-file-picker")!;
   for (const files of [
@@ -374,7 +376,7 @@ it("accepts a mailbox drop and rejects multiple files without extra upload contr
     Object.defineProperty(event, "dataTransfer", { value: { files } });
     await act(() => zone.dispatchEvent(event));
     expect(view.host.textContent).toContain(
-      files.length === 1 ? "inbox.mbox" : "Choose one mailbox file at a time.",
+      files.length === 1 ? "inbox.mbox" : "one.mbox, two.mbox",
     );
   }
   await view.unmount();
@@ -586,7 +588,7 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   // The "Add label" select needs these DOM classes.
   for (const name of ["HTMLFormElement", "HTMLSelectElement", "DocumentFragment"] as const)
     vi.stubGlobal(name, window[name]);
-  const labelled = vi.spyOn(client, "label").mockResolvedValue(undefined);
+  const label = vi.spyOn(client, "label").mockResolvedValue(undefined);
   const view = await mount(h(ThreadView, { iri: conversation.iri }));
   const chips = [...view.host.querySelectorAll(".mail-chip")];
   expect(chips.map((chip) => chip.textContent)).toEqual([
@@ -598,8 +600,11 @@ it("offers to remove only a sent message's labels, not one on an unsent draft", 
   expect(chips[0]?.hasAttribute("title")).toBe(false);
   // The draft's label can still be added to the sent messages, where it then applies.
   expect(view.host.querySelector('[aria-label="Add label"]')).not.toBeNull();
-  await click(view.host.querySelector('[aria-label="Remove Work label"]')!);
-  expect(labelled).toHaveBeenCalledExactlyOnceWith(sent.iri, work, false);
+  await act(() => labelled("Remove Work label").focus());
+  await click(labelled("Remove Work label"));
+  // The button goes with its label; the focus used to go with it.
+  expect(document.activeElement).toBe(labelled("Add label"));
+  expect(label).toHaveBeenCalledExactlyOnceWith(sent.iri, work, false);
   await view.unmount();
 });
 
@@ -707,10 +712,22 @@ it("files the selected rows, or the focused one by key, and empties Trash after 
   expect(mocks.actions.empty).toHaveBeenCalledExactlyOnceWith("imported", "trash");
   await trash.unmount();
 });
+it("doesn't ask someone who has mail to import some when the Inbox is empty", async () => {
+  rows = [];
+  const [inbox] = folders;
+  folders = [
+    { ...inbox!, total: 0 },
+    { ...inbox!, key: "archive", title: "Archive", total: 3 },
+  ];
+  const view = await mount(h(FolderPage, { folderKey: "inbox" }));
+  expect(view.host.querySelector("h2")?.textContent).toBe("Your Inbox is empty");
+  expect(view.host.textContent).not.toContain("Import a mailbox");
+  await view.unmount();
+});
 it("keeps the keyboard's place when rows are filed or deleted", async () => {
   rows.push({ ...rows[0]!, iri: `${rows[0]!.iri}-3`, subject: "Seeds" });
   const all = rows;
-  const focused = () => document.activeElement?.getAttribute("aria-label");
+  const focused = () => document.activeElement?.querySelector(".mail-row-subject")?.textContent;
   const page = (key: string) => h(FolderPage, { folderKey: key });
   const row = (view: { host: HTMLElement }, index: number) =>
     view.host.querySelectorAll<HTMLElement>("tr")[index]!;
@@ -773,6 +790,17 @@ it("keeps the keyboard's place when rows are filed or deleted", async () => {
   expect(document.activeElement).toBe(trash.host.querySelector("h1"));
   await trash.unmount();
 });
+it("fills the reading pane beside search results, and not beside none", async () => {
+  mocks.pathname = "/mail/search";
+  mocks.params.set("q", "garden");
+  const view = await mount(h(SearchPage));
+  const pane = () => view.host.querySelector(".mail-reading-panel")?.textContent;
+  expect(pane()).toContain("Choose a conversation");
+  rows = [];
+  await view.render(h(SearchPage));
+  expect(pane()).toBe("");
+  await view.unmount();
+});
 it("shows formatted mail in a frame that can't run or load anything", async () => {
   conversation.messages[0]!.html =
     '<p>Hi <a href="mailto:mira@example.org">Mira</a><img alt=""></p>';
@@ -787,10 +815,10 @@ it("shows formatted mail in a frame that can't run or load anything", async () =
   const source = frame.getAttribute("srcdoc")!;
   expect(source).toContain("default-src 'none'; img-src 'none'");
   expect(source).toContain('<base target="_blank">');
-  expect(view.host.textContent).toContain("Images in this message aren't shown.");
+  expect(view.host.textContent).not.toContain("Images from the web");
   await view.unmount();
   conversation.messages[0]!.html = "<p>Hi</p>";
   const plain = await mount(h(ThreadView, { iri: conversation.iri }));
-  expect(plain.host.textContent).not.toContain("Images in this message");
+  expect(plain.host.textContent).not.toContain("Images from the web");
   await plain.unmount();
 });
