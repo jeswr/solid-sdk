@@ -138,6 +138,8 @@ export interface RequestCard {
   description: string;
   /** For a class the Home model doesn't sort: its full IRI, shown under the label. */
   classIri?: string;
+  /** The file or folder in the owner's storage this card stands for, instead of a data type. */
+  resource?: string;
   /** Home domain id, for item counts from the Home model. */
   domainId?: string;
   /** The request's data type IRIs this card stands for. */
@@ -150,6 +152,8 @@ export interface RequestCard {
   modes: RequestMode[];
 }
 
+const FILE_DESCRIPTION = "A file in your storage.";
+const FOLDER_DESCRIPTION = "A folder in your storage, with everything in it now and later.";
 const OTHER_DESCRIPTION = "Data this request names that isn't sorted into your usual data types.";
 /** Shown instead of a role for cards no sharing role can grant. */
 export const ADD_ONLY_TEXT = "Can only add — can't be shared yet";
@@ -178,13 +182,27 @@ function shareable(modes: readonly RequestMode[] | undefined): boolean {
 
 /**
  * One card per Home data type; requested IRIs of the same data type share a card. Each class the
- * Home model doesn't sort gets its own card, named after the class.
+ * Home model doesn't sort gets its own card, named after the class. Each file or folder asked for
+ * by its address gets one too, under the name in that address, never one the requester wrote.
  */
 export function requestCards(
-  entry: Pick<ReadableRequest, "dataTypes" | "modesByType">,
+  entry: Pick<ReadableRequest, "dataTypes" | "modesByType" | "resources">,
 ): RequestCard[] {
   const cards = new Map<string, RequestCard>();
   for (const iri of entry.dataTypes) {
+    if (entry.resources?.includes(iri)) {
+      const modes = entry.modesByType[iri] ?? [];
+      cards.set(iri, {
+        id: iri,
+        label: classLocalName(iri),
+        description: iri.endsWith("/") ? FOLDER_DESCRIPTION : FILE_DESCRIPTION,
+        resource: iri,
+        dataTypes: [iri],
+        shareableTypes: shareable(modes) ? [iri] : [],
+        modes: [...modes],
+      });
+      continue;
+    }
     const { domain, dataType } = classificationForClass(iri);
     const id = dataType?.id ?? iri;
     const card: RequestCard = cards.get(id) ?? {
@@ -249,6 +267,19 @@ export function cardLabels(cards: readonly RequestCard[], selected?: readonly st
     .map((card) => card.label);
 }
 
+export type AskedRole = "viewer" | "editor";
+/** The most that a request about one file or folder asks for. */
+export function askedRole(entry: Pick<ReadableRequest, "modesByType">): AskedRole {
+  return Object.values(entry.modesByType).some((modes) => modes.includes("write"))
+    ? "editor"
+    : "viewer";
+}
+const VERB: Record<AskedRole, string> = { viewer: "view", editor: "edit" };
+/** "Bob would like to view Trip plan". `item` is the owner's name for it, never the request's. */
+export function askedHeadline(name: string, role: AskedRole, item: string): string {
+  return `${name} would like to ${VERB[role]} ${item}`;
+}
+
 const NOT_TOLD = (name: string) =>
   ` We couldn't tell ${name}; they'll see it next time they check.`;
 
@@ -261,6 +292,16 @@ export function approvedMessage(
   const chosen = cards.filter((card) => selected.includes(card.id) && isShareable(card));
   const verb = chosen.some((card) => card.modes.includes("write")) ? "see and change" : "see";
   return `${name} can now ${verb} your ${listText(cardLabels(chosen))}.${notified ? "" : NOT_TOLD(name)}`;
+}
+
+/** What approving a request about one file or folder did. */
+export function sharedMessage(
+  name: string,
+  role: AskedRole,
+  item: string,
+  notified: boolean,
+): string {
+  return `${name} can now ${VERB[role]} ${item}.${notified ? "" : NOT_TOLD(name)}`;
 }
 
 export function deniedMessage(name: string, notified: boolean): string {
@@ -449,6 +490,32 @@ const KNOWN_ERRORS: readonly {
       "An earlier approval of this request, with different choices, is still finishing. Choose Finish approving to complete it as it was first chosen, or deny it.",
     retry: false,
     finish: true,
+  },
+  {
+    match: /no longer exists, so it can't be shared$/,
+    message: "This isn't in your storage any more, so it can't be shared. You can still deny it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /can't be shared through an access request$/,
+    message:
+      "This request asks for something that always stays private, such as your settings, your profile or your whole storage. You can only deny it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^Too many files to share$/,
+    message:
+      "This has too many files to share from here. Open it and choose Share there. You can then deny this request to clear it.",
+    retry: false,
+    deny: true,
+  },
+  {
+    match: /^The parts of this item couldn't be checked$/,
+    message:
+      "We couldn't check everything needed to open this. Try again, or open it and choose Share there.",
+    retry: true,
   },
   {
     match: /^Request no longer exists/,

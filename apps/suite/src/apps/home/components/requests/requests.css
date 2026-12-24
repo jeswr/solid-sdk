@@ -185,6 +185,55 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
+/* One file or folder, as its owner knows it, and what to allow. */
+.hm-request-asked,
+.hm-request-item {
+  display: grid;
+  gap: var(--space-3);
+}
+.hm-request-item {
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.hm-request-item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hm-request-warning {
+  padding: var(--space-3);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+}
+.hm-request-roles {
+  display: grid;
+  gap: var(--space-2);
+}
+.hm-request-roles legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+.hm-request-role {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  min-height: 44px;
+}
+.hm-request-role input {
+  margin-top: 4px;
+}
+.hm-request-role > span {
+  display: grid;
+}
+.hm-request-also summary {
+  min-height: 24px;
+  color: var(--foreground-muted);
+  cursor: pointer;
+}
+.hm-request-also ul {
+  margin-top: var(--space-2);
+}
 /* Permissions History: what is still shared, then every answer. */
 .hm-history-page section {
   margin-top: var(--space-6);

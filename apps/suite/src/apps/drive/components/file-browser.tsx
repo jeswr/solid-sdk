@@ -65,7 +65,14 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { type DocumentApp, type DriveItem, nameOf, parentOf } from "../lib/client/client";
+import { AskForAccess } from "@/shell/share/ask-for-access";
+import {
+  type DocumentApp,
+  DriveError,
+  type DriveItem,
+  nameOf,
+  parentOf,
+} from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
 import { appHref, appName, documentNoun } from "../lib/documents/documents";
@@ -999,6 +1006,9 @@ export function FileBrowser(props: FileBrowserProps) {
       <div className="drv-state" role="alert">
         <h2>Can't open this folder</h2>
         <p>{errorMessage(error, "The storage didn't respond")}</p>
+        {folder && error instanceof DriveError && error.status === 403 && (
+          <AskForAccess session={session} url={folder} />
+        )}
         {onRetry ? (
           <Button variant="outline" onClick={onRetry}>
             <RefreshCw aria-hidden="true" size={16} /> Retry

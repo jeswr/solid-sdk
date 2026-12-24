@@ -300,14 +300,14 @@ it("refreshes on focus at most once a minute", async () => {
   now.mockRestore();
 });
 
-it("defaults capabilities to no requests and no expiry", async () => {
+it("defaults capabilities to requests without expiry", async () => {
   let caps: ReturnType<typeof useRequestCaps> | undefined;
   const Caps = () => {
     caps = useRequestCaps();
     return null;
   };
   await mount(h(Caps));
-  expect(caps).toEqual({ accessRequests: false, grantExpiry: false });
+  expect(caps).toEqual({ accessRequests: true, grantExpiry: false });
 });
 
 async function stravaRun(): Promise<string> {

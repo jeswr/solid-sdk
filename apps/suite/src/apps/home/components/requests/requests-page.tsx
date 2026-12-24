@@ -30,9 +30,12 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { ensureInbox, hasInbox } from "@/shell/share/inbox";
 import { permissionDate } from "../../lib/permissions/view";
 import { requestedDurationText } from "../../lib/requests/duration";
 import {
+  askedHeadline,
+  askedRole,
   cardLabels,
   decidedText,
   initials,
@@ -44,7 +47,8 @@ import {
   requesterName,
   type UnreadableRequest,
 } from "../../lib/requests/model";
-import { useRequests } from "../../state/requests";
+import { useAsked, useRequests } from "../../state/requests";
+import { useHomeSession } from "../home-app";
 import { DisabledHint } from "../permissions/permission-access";
 import { RequestReview } from "./request-review";
 
@@ -76,11 +80,21 @@ export function RequestRow({
 }) {
   const purpose = purposeLine(entry.purpose);
   const message = messageText(entry.message);
+  const asked = useAsked(entry);
+  const labels = cardLabels(requestCards(entry)).join(", ");
   return (
     <li className="hm-request-row" aria-label={`Request from ${requesterName(entry)}`}>
       <Requester entry={entry} />
       <div className="hm-request-details">
-        <p className="hm-request-types">{cardLabels(requestCards(entry)).join(", ")}</p>
+        <p className="hm-request-types">
+          {asked
+            ? askedHeadline(
+                requesterName(entry),
+                askedRole(entry),
+                asked.status === "ready" ? asked.item.name : labels,
+              )
+            : labels}
+        </p>
         {purpose && <p>{purpose}</p>}
         {message && <p className="hm-request-message">“{message}”</p>}
         <p className="hm-request-muted">
@@ -144,6 +158,45 @@ function RequestDeepLink({
     onOpen(entry);
   }, [id, pending, ready, onOpen]);
   return null;
+}
+
+export const REQUESTS_OFF =
+  "People can't ask you for access yet. Turn on requests to let anyone with an account send you one. Only you can read them.";
+export const REQUESTS_FAILED =
+  "Requests couldn't be turned on for this account. Try again, or share files from their own Share menu.";
+/** A new account has nowhere for a request to arrive until its owner wants one. */
+export function RequestsOff() {
+  const session = useHomeSession();
+  const [state, setState] = useState<"unknown" | "off" | "saving" | "failed" | "on">("unknown");
+  useEffect(() => {
+    if (session.mode !== "solid") return;
+    let live = true;
+    void hasInbox(session).then((on) => live && on === false && setState("off"));
+    return () => {
+      live = false;
+    };
+  }, [session]);
+  if (state === "unknown" || state === "on") return null;
+  return (
+    <div className="hm-request-note">
+      <p role={state === "failed" ? "alert" : undefined}>
+        {state === "failed" ? REQUESTS_FAILED : REQUESTS_OFF}
+      </p>
+      <Button
+        variant="outline"
+        disabled={state === "saving"}
+        aria-busy={state === "saving" || undefined}
+        onClick={async () => {
+          setState("saving");
+          const on = await ensureInbox(session);
+          if (on) toast.success("People can now ask you for access");
+          setState(on ? "on" : "failed");
+        }}
+      >
+        Turn on requests
+      </Button>
+    </div>
+  );
 }
 
 export const DENY_UNREADABLE_UNAVAILABLE =
@@ -270,6 +323,7 @@ export function RequestsPage() {
         <AppHeading>Requests</AppHeading>
         <p className="hm-request-muted">Apps and people asking to use data in your pod.</p>
       </header>
+      <RequestsOff />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label="Requests" variant="line">
           <TabsTrigger value="pending">

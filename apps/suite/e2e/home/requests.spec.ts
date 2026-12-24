@@ -4,8 +4,8 @@
 // (with SUITE_E2E=1, without which it is ignored). The pages are statically exportable for the
 // native build, so the capabilities are read when the suite is built, not per request:
 //   SUITE_TEST_CAPS='{"accessRequests":true,"grantExpiry":true}'  scenario 9 (expiring access)
-//   SUITE_TEST_CAPS='{"accessRequests":true}'                     scenario 9 (WAC: no expiry)
-//   SUITE_TEST_CAPS unset                                         scenario 10
+//   SUITE_TEST_CAPS unset                                         scenario 9 (WAC: no expiry)
+//   SUITE_TEST_CAPS='{"accessRequests":false}'                    scenario 10
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -70,7 +70,7 @@ function objects(turtle: string, baseIRI: string, predicate: string): string[] {
 }
 
 test.describe("scenario 9: requests (accessRequests)", () => {
-  test.skip(caps.accessRequests !== true, "Needs SUITE_TEST_CAPS with accessRequests");
+  test.skip(caps.accessRequests === false, "Requests are switched off");
 
   test("review from the badge, approve with the requested duration, see it in Decided", async ({
     page,
@@ -198,8 +198,8 @@ test.describe("scenario 9: requests (accessRequests)", () => {
   });
 });
 
-test.describe("scenario 10: requests hidden (no accessRequests)", () => {
-  test.skip(caps.accessRequests === true, "Runs without accessRequests");
+test.describe("scenario 10: requests hidden (accessRequests off)", () => {
+  test.skip(caps.accessRequests !== false, "Runs with accessRequests off");
 
   test("no Requests tab, and the route redirects to Permissions", async ({ page }) => {
     await page.goto("/permissions");

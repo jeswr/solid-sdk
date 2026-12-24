@@ -201,6 +201,7 @@ it("adds a ready real account's inbox using its fenced authenticated fetch and k
     storageUrl: alice.storageUrl,
     fetch: expect.any(Function),
     blocked: expect.any(Function),
+    requestsElsewhere: true,
   });
   const fetch = fencedFetch(0);
   expect(fetch).not.toBe(accounts.current.fetch);
@@ -298,6 +299,7 @@ it("rebuilds for a changed WebID on the same account id", async () => {
     storageUrl: alice.storageUrl,
     fetch: expect.any(Function),
     blocked: expect.any(Function),
+    requestsElsewhere: true,
   });
 });
 

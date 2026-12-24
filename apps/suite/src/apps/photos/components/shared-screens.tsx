@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { AppHeading } from "@/shell/app-frame";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { AskForAccess } from "@/shell/share/ask-for-access";
 import { countItems, dateRange } from "../lib/data/collections";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
@@ -18,7 +19,7 @@ import {
   SharedLinkError,
   type SharedPhotos,
 } from "../lib/data/shared-library";
-import { photosFolder } from "../lib/data/shared-link";
+import { documentOf, photosFolder } from "../lib/data/shared-link";
 import { usePhotos } from "../state/photos-context";
 import { DensityControl, useDensity } from "./collections";
 import { downloadPhoto, fileName } from "./lightbox";
@@ -89,6 +90,7 @@ function Waiting({
   kind: Kind;
   shared: ReturnType<typeof useShared>;
 }) {
+  const { session } = usePhotos();
   const { host } = new URL(url);
   const noun = NOUN[kind];
   const home = (
@@ -129,7 +131,14 @@ function Waiting({
         icon={<Lock size={24} />}
         title={`You can't open this ${noun}`}
         body="Ask the person who sent the link to share it with your account."
-        primaryAction={home}
+        primaryAction={
+          <>
+            {reason === "denied" && (
+              <AskForAccess session={session} url={documentOf(url)} viewOnly />
+            )}
+            {home}
+          </>
+        }
       />
     );
   if (reason === "unreachable")

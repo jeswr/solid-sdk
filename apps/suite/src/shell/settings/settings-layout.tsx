@@ -11,6 +11,7 @@ import { useSuiteEnvironment } from "../environment";
 import { LegacyBanner } from "../legacy/banner";
 import { demoCapabilitiesWith } from "../lib/settings-capabilities";
 import { useAccounts } from "../session/accounts-provider";
+import { accessRequestsOn } from "../share/request-props";
 import { ShellLink } from "../shell-link";
 import { SuiteShell } from "../suite-shell";
 import { AutosaveStatus } from "./preferences";
@@ -25,7 +26,11 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
   const page = settingsPages.find(({ href }) => pathname === href)?.label;
   return (
     <CapabilityProvider
-      capabilities={active?.kind === "demo" ? demoCapabilitiesWith(env.SUITE_TEST_CAPS) : {}}
+      capabilities={
+        active?.kind === "demo"
+          ? demoCapabilitiesWith({ accessRequests: accessRequestsOn({}), ...env.SUITE_TEST_CAPS })
+          : { accessRequests: accessRequestsOn({}) }
+      }
     >
       <SuiteShell
         app="home"

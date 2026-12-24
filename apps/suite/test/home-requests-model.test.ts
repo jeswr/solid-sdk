@@ -30,6 +30,8 @@ import {
   ADD_ONLY_TEXT,
   accessText,
   approvedMessage,
+  askedHeadline,
+  askedRole,
   cardLabels,
   classLocalName,
   decidedText,
@@ -54,6 +56,7 @@ import {
   requesterName,
   reviewError,
   selectedDataTypes,
+  sharedMessage,
   splitRequests,
   targetRoleText,
 } from "../src/apps/home/lib/requests/model";
@@ -622,14 +625,71 @@ describe("errors and capabilities", () => {
   });
 
   it("reads request capabilities from overrides, falling back to the public caps", () => {
-    expect(requestCaps({})).toEqual({ accessRequests: false, grantExpiry: false });
-    expect(requestCaps({}, '{"accessRequests":true}')).toEqual({
-      accessRequests: true,
+    expect(requestCaps({})).toEqual({ accessRequests: true, grantExpiry: false });
+    expect(requestCaps({}, '{"accessRequests":false}')).toEqual({
+      accessRequests: false,
       grantExpiry: false,
     });
     expect(
       requestCaps({ accessRequests: false, grantExpiry: true }, '{"accessRequests":true}'),
     ).toEqual({ accessRequests: false, grantExpiry: true });
+  });
+});
+
+describe("requests for one file or folder", () => {
+  const file = "https://pod.test/docs/Trip%20plan.ttl";
+  const folder = "https://pod.test/files/photos/";
+  const asking = (iri: string, modes: ("read" | "write" | "append")[]) => ({
+    dataTypes: [iri],
+    modesByType: { [iri]: modes },
+    resources: [iri],
+  });
+
+  it("makes a card, checked at first, named by the file's own address", () => {
+    const [card] = requestCards(asking(file, ["read", "write"]));
+    expect(card).toEqual({
+      id: file,
+      label: "Trip plan.ttl",
+      description: "A file in your storage.",
+      resource: file,
+      dataTypes: [file],
+      shareableTypes: [file],
+      modes: ["read", "write"],
+    });
+    const cards = requestCards(asking(folder, ["read"]));
+    expect(cards[0]?.description).toContain("everything in it now and later");
+    expect(initialSelection(cards)).toEqual([folder]);
+    // Nothing a role can give, or no modes at all.
+    expect(requestCards(asking(file, ["append"]))[0]?.shareableTypes).toEqual([]);
+    expect(requestCards({ ...asking(file, []), modesByType: {} })[0]?.modes).toEqual([]);
+  });
+
+  it("says who would like to do what, and what they can do now", () => {
+    expect(askedRole(asking(file, ["read"]))).toBe("viewer");
+    expect(askedRole(asking(file, ["read", "write"]))).toBe("editor");
+    expect(askedHeadline("Bob", "viewer", "Trip plan")).toBe("Bob would like to view Trip plan");
+    expect(askedHeadline("Bob", "editor", "Trip plan")).toBe("Bob would like to edit Trip plan");
+    expect(sharedMessage("Bob", "editor", "Trip plan", true)).toBe("Bob can now edit Trip plan.");
+    expect(sharedMessage("Bob", "viewer", "Trip plan", false)).toBe(
+      "Bob can now view Trip plan. We couldn't tell Bob; they'll see it next time they check.",
+    );
+  });
+
+  it("explains why a file can't be shared, without showing its address", () => {
+    const cases = [
+      [`${file} no longer exists, so it can't be shared`, "isn't in your storage any more", true],
+      [`${file} can't be shared through an access request`, "always stays private", true],
+      ["Too many files to share", "too many files", true],
+      ["The parts of this item couldn't be checked", "couldn't check everything", undefined],
+    ] as const;
+    for (const [message, copy, deny] of cases) {
+      const failure = reviewError(new Error(message), true);
+      if (failure.kind !== "error") throw new Error("Expected an error");
+      expect(failure.message).toContain(copy);
+      expect(failure.message).not.toContain("https://");
+      expect(failure.deny).toBe(deny);
+      expect(failure.retry).toBe(deny === undefined);
+    }
   });
 });
 

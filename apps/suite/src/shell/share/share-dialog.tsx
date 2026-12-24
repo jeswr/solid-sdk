@@ -74,6 +74,15 @@ import {
 import { useAccountCheck } from "./use-account-check";
 import { InsideNotices, useInsideAccess } from "./use-inside-access";
 
+/**
+ * Someone who gets a link they can't open asks for access, and the owner has to be able to hear
+ * them. Sharing goes on whatever comes of it.
+ */
+function openToRequests(session: ReturnType<typeof useShareSession>) {
+  if (session?.mode === "solid")
+    void import("./inbox").then(({ ensureInbox }) => ensureInbox(session)).catch(() => undefined);
+}
+
 export interface ShareDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -717,7 +726,10 @@ function SharingContent({
           }
         },
         () => {
-          if (added.length) onPeopleAdded?.(added.length);
+          if (added.length) {
+            onPeopleAdded?.(added.length);
+            openToRequests(session);
+          }
           if (notify && caps.notifyAgents && adapter.notify)
             void adapter.notify(url, added, message || undefined).catch(() => {
               if (active())
@@ -1259,6 +1271,7 @@ function SharingContent({
             try {
               await navigator.clipboard.writeText(suiteHref);
               if (alive.current) setCopied(true);
+              openToRequests(session);
             } catch {
               if (alive.current) setError("Couldn't copy the link. Try again.");
             }

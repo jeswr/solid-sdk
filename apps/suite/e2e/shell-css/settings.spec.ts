@@ -67,7 +67,9 @@ test("scenario 11: the storage capability table matches SUITE_TEST_CAPS", async 
     const row = table.getByRole("row").filter({
       has: page.getByRole("rowheader", { name: label, exact: true }),
     });
-    await expect(row.getByRole("cell")).toHaveText(caps[key] === true ? "Yes" : "No");
+    await expect(row.getByRole("cell")).toHaveText(
+      (caps[key] ?? key === "accessRequests") ? "Yes" : "No",
+    );
   }
   await accessible(page);
 });

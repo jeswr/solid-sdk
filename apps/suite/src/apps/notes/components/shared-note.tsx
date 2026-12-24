@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { AskForAccess } from "@/shell/share/ask-for-access";
+import type { RequestingSession } from "@/shell/share/request-props";
 import { notesExtensions } from "../editor/extensions";
 import type { StoredNote } from "../lib/model/store";
 import { noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
@@ -37,6 +39,8 @@ interface SharedNoteProps {
     id: string;
     fetch: typeof fetch;
     grant: (url: string) => Promise<SessionResourceGrant>;
+    /** Whoever is asking, when the owner hasn't shared the note with them. */
+    session?: RequestingSession;
   };
 }
 export function SharedNote(props: SharedNoteProps) {
@@ -80,6 +84,13 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
               const handle = await account.grant(noteLink(reference, podRoot).url);
               setGranted({ fetch: account.fetch, handle });
             }}
+          />
+        )}
+        {error instanceof PrivateNoteError && error.reason === "denied" && (
+          <AskForAccess
+            session={account?.session}
+            url={noteLink(reference, podRoot).url}
+            viewOnly
           />
         )}
       </div>

@@ -18,6 +18,7 @@ import {
   type SuiteNotification,
   UNDATED,
 } from "../lib/notifications-model";
+import { askedBefore } from "../share/asked-before";
 import type { BlockedSenders } from "./blocked-senders";
 
 const presentation = {
@@ -78,29 +79,63 @@ function notificationHref(
   }
 }
 
+/**
+ * An owner's answer to a request for access. Anyone could have sent it, so it opens the page the
+ * person asked from when they did ask for this item here, and otherwise Drive's page for an
+ * announced item, like a share.
+ */
+function answerOf(
+  notification: InboxNotification,
+  webId: string,
+  storageUrl?: string,
+): { title: string; href?: string } | undefined {
+  const { type, target } = notification;
+  if ((type !== "Accept" && type !== "Reject") || !notification.object) return undefined;
+  const asked = target ? askedBefore(webId).find(({ url }) => url === target) : undefined;
+  if (type === "Reject")
+    return {
+      title: "Your request for access was declined",
+      ...(asked ? { href: asked.page } : {}),
+    };
+  const href =
+    asked?.page ?? (target && notificationHref({ ...notification, object: target }, storageUrl));
+  return {
+    title: `You can now open ${notification.summary?.trim() || "something you asked for"}`,
+    ...(href ? { href } : {}),
+  };
+}
+
 function suiteNotification(
   notification: InboxNotification,
+  webId: string,
   storageUrl?: string,
 ): SuiteNotification {
   const type = notificationKind(notification);
+  const answer = answerOf(notification, webId, storageUrl);
   const invitation =
     type === "invitation" ? invitationOf(notification.object, storageUrl) : undefined;
-  const { kind } = presentation[type];
-  const title = invitation?.title ?? presentation[type].title;
+  const kind = answer ? "shared" : presentation[type].kind;
+  const title =
+    answer?.title ||
+    notification.summary?.trim() ||
+    (invitation?.title ?? presentation[type].title);
   const published = Date.parse(notification.published ?? "");
   const body = notification.content?.trim();
-  const href =
-    type === "invitation" ? invitation?.href : notificationHref(notification, storageUrl);
+  const href = answer
+    ? answer.href
+    : type === "invitation"
+      ? invitation?.href
+      : notificationHref(notification, storageUrl);
   return {
     id: notification.url,
     kind,
-    title: notification.summary?.trim() || title,
+    title,
     ...(type === "mention" ? { category: "direct-mention" } : {}),
     ...((notification.target ?? notification.object)
       ? {
           target: {
             id: (notification.target ?? notification.object) as string,
-            title: notification.summary?.trim() || title,
+            title,
           },
         }
       : {}),
@@ -130,12 +165,23 @@ function withoutBlocked(reader: InboxReader, blocked: BlockedSenders): InboxRead
   };
 }
 
+function withoutRequests(reader: InboxReader): InboxReader {
+  return {
+    ...reader,
+    list: async (...request) =>
+      (await reader.list(...request)).filter(
+        (item) => item.object || notificationKind(item) !== "invitation",
+      ),
+  };
+}
+
 /** One reader/discovery cache per authenticated session; disposal fences late responses. */
 export function createPodNotificationSource({
   webId,
   storageUrl,
   fetch: authenticatedFetch,
   blocked,
+  requestsElsewhere = false,
   clock,
 }: {
   webId: string;
@@ -143,13 +189,19 @@ export function createPodNotificationSource({
   fetch: typeof globalThis.fetch;
   /** People whose notifications are left out, by the sender the tray would name. */
   blocked?: BlockedSenders;
+  /**
+   * Requests for access have a source of their own, which knows when one was answered. An Offer
+   * that names nothing is one of those, so it is left out here.
+   */
+  requestsElsewhere?: boolean;
   clock?: () => number;
 }): NotificationSource & { dispose(): void } {
   const lifetime = new AbortController();
   const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
   // Each refresh reads only inbox children this reader has not read (#600 F11).
   const inbox = createInboxReader({ fetch, remember: true, ...(clock ? { clock } : {}) });
-  const reader = blocked ? withoutBlocked(inbox, blocked) : inbox;
+  const wanted = requestsElsewhere ? withoutRequests(inbox) : inbox;
+  const reader = blocked ? withoutBlocked(wanted, blocked) : wanted;
   return {
     id: "pod-inbox",
     async list(requestSignal) {
@@ -175,7 +227,7 @@ export function createPodNotificationSource({
               // Keep malformed notifications in the tray without an actionable room link.
             }
           }
-          return { key, value: suiteNotification(notification, storageUrl) };
+          return { key, value: suiteNotification(notification, webId, storageUrl) };
         },
       });
     },

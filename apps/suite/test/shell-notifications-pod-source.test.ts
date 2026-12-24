@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createInboxReader, type InboxNotification } from "@jeswr/pod-access/notify";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeRef } from "../src/lib/refs";
+import { ANNOUNCED_QUERY } from "../src/lib/shared/announced";
 import { mergeNotifications, UNDATED } from "../src/shell/lib/notifications-model";
 import { createPodNotificationSource } from "../src/shell/notifications/pod-source";
+import { rememberAsked } from "../src/shell/share/asked-before";
 
 vi.mock("@jeswr/pod-access/notify", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access/notify")>()),
@@ -327,6 +329,66 @@ it("deduplicates invitation containers and canonical subjects with the shared re
   expect((await source().list(signal())).map((notification) => notification.id)).toEqual([
     `${inboxUrl}new`,
   ]);
+});
+
+describe("an owner's answer to a request for access", () => {
+  const target = "https://alice.example/docs/plan.ttl";
+  const answer = (fields: Partial<InboxNotification>) =>
+    item({ object: "https://alice.example/inbox/r1", target, ...fields });
+  const answers = async (...items: InboxNotification[]) => {
+    list.mockResolvedValue(items);
+    return source().list(signal());
+  };
+  beforeEach(() => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names the file and opens the page the person asked from", async () => {
+    rememberAsked(webId, { url: target, at: 1, page: "/docs/d/abc" });
+    expect(await answers(answer({ type: "Accept", summary: " Trip plan " }))).toMatchObject([
+      { kind: "shared", title: "You can now open Trip plan", href: "/docs/d/abc" },
+    ]);
+    expect(await answers(answer({ type: "Reject", summary: "Ignored" }))).toMatchObject([
+      { title: "Your request for access was declined", href: "/docs/d/abc" },
+    ]);
+  });
+
+  it("treats an answer nobody here asked for like any announced item", async () => {
+    // Asked from this browser, but for something else.
+    rememberAsked(webId, { url: "https://alice.example/docs/other.ttl", at: 1, page: "/docs/d/x" });
+    const [accepted] = await answers(answer({ type: "Accept" }));
+    expect(accepted?.title).toBe("You can now open something you asked for");
+    expect(accepted?.href).toBe(`/drive/p/${encodeRef(target)}?${ANNOUNCED_QUERY}`);
+    expect((await answers(answer({ type: "Reject" })))[0]).not.toHaveProperty("href");
+    const { target: _target, ...bare } = answer({ type: "Accept" });
+    expect((await answers(bare))[0]).not.toHaveProperty("href");
+    // Without a request it answers, it is an ordinary notification.
+    const { object: _object, ...nothing } = answer({ type: "Accept" });
+    expect((await answers(nothing))[0]?.title).toBe("New inbox notification");
+  });
+});
+
+it("leaves requests for access to their own source, which knows when one was answered", async () => {
+  list.mockResolvedValue([
+    item({ url: `${inboxUrl}request`, type: "Offer" }),
+    item({ url: `${inboxUrl}room`, type: "Offer", object: "https://bob.example/chat/rooms/a/" }),
+    item({ url: `${inboxUrl}note`, summary: "Hello" }),
+  ]);
+  const ids = async (requestsElsewhere?: boolean) =>
+    (
+      await createPodNotificationSource({
+        webId,
+        fetch,
+        ...(requestsElsewhere === undefined ? {} : { requestsElsewhere }),
+      }).list(signal())
+    ).map(({ id }) => id);
+  expect(await ids(true)).toEqual([`${inboxUrl}room`, `${inboxUrl}note`]);
+  expect(await ids()).toHaveLength(3);
 });
 
 it("uses the account storage root when validating own-pod room paths", async () => {

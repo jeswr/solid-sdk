@@ -19,14 +19,20 @@ import {
   requestsInbox,
 } from "@jeswr/pod-access/requests-solid";
 import {
+  isAccessAnswer,
   isShareNotification,
   type SharedInboxRead,
   shareNotificationUrls,
 } from "@jeswr/suite-sdk/shared";
 
+type Notification = Parameters<typeof isShareNotification>[0];
+/** Ordinary notifications: a share, or an owner's answer to a request this account sent. */
+const isOther = (notification: Notification) =>
+  isShareNotification(notification) || isAccessAnswer(notification);
+
 export interface InboxListing {
   entries: AccessRequestEntry[];
-  /** Unreadable entries' ids that are share notifications. */
+  /** Unreadable entries' ids that are share notifications or answers to this account's requests. */
   shares: ReadonlySet<string>;
 }
 
@@ -47,7 +53,7 @@ export async function listInboxRequests(
   const read = await sharedRead?.().catch(() => undefined);
   options.signal?.throwIfAborted();
   if (read?.status === "ok" && href(read.inbox) === href(inbox) && !read.truncated) {
-    const known = new Set(read.notifications.filter(isShareNotification).map((n) => href(n.url)));
+    const known = new Set(read.notifications.filter(isOther).map((n) => href(n.url)));
     return { entries, shares: new Set(unreadable.filter((id) => known.has(href(id)))) };
   }
   const shares = await shareNotificationUrls(unreadable, {
@@ -56,6 +62,7 @@ export async function listInboxRequests(
     // Credentials stay inside the storage; a profile elsewhere is read credential-free.
     storageUrl: options.storage,
     inbox,
+    recognise: isOther,
     ...(options.publicFetch && { publicFetch: options.publicFetch }),
     ...(options.signal && { signal: options.signal }),
   }).catch((): ReadonlySet<string> => {

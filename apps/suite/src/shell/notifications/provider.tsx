@@ -20,6 +20,7 @@ import type { Preferences } from "../lib/settings-preferences";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useOptionalPreferences } from "../settings/preferences";
+import { accessRequestsOn } from "../share/request-props";
 import { useOptionalUndo } from "../undo/provider";
 import { createBlockedSenders } from "./blocked-senders";
 import { createNotificationsController, type NotificationsController } from "./controller";
@@ -96,6 +97,7 @@ function PodNotificationSource({
             storageUrl: account.storageUrl,
             fetch,
             blocked,
+            requestsElsewhere: accessRequests,
           })
         : undefined;
     onSource({
@@ -253,7 +255,7 @@ function AccountNotifications({
         key={sessionKey}
         account={accounts.active}
         ready={accounts.status === "ready"}
-        accessRequests={capabilities.accessRequests === true}
+        accessRequests={accessRequestsOn(capabilities)}
         sessionKey={sessionKey}
         latest={latest}
         onSource={setPod}

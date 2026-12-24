@@ -36,11 +36,15 @@ import {
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
+import { relativePath as plainPath } from "../../lib/permissions/view";
 import { type DurationSelection, expiresAtFor, initialDuration } from "../../lib/requests/duration";
 import {
   ADD_ONLY_TEXT,
+  type AskedRole,
   accessText,
   approvedMessage,
+  askedHeadline,
+  askedRole,
   deniedMessage,
   EXPIRY_NOT_ENFORCED,
   finishedMessage,
@@ -57,8 +61,16 @@ import {
   requesterName,
   reviewError,
   selectedDataTypes,
+  sharedMessage,
 } from "../../lib/requests/model";
-import { useCardSummaries, useRequestCaps, useRequests } from "../../state/requests";
+import {
+  type Asked,
+  useAsked,
+  useCardSummaries,
+  useRequestCaps,
+  useRequests,
+} from "../../state/requests";
+import { useHomeSession } from "../home-app";
 import { PreviewPanel } from "./decision-preview";
 
 export { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
@@ -141,6 +153,82 @@ function CardItem({
   );
 }
 
+const FOLDER_WARNING =
+  "This is a folder. Everything in it now, and anything you add later, will be shared.";
+const WORKBOOK_NOTE = "Its comments and earlier versions are shared too.";
+const ROLES: readonly { role: AskedRole; label: string; about: string }[] = [
+  { role: "viewer", label: "Viewer", about: "Can open it, but not change it" },
+  { role: "editor", label: "Editor", about: "Can open and change it" },
+];
+
+/** The one file or folder asked for, as the owner knows it, and what to allow. */
+function AskedItemPanel({
+  asked,
+  label,
+  most,
+  role,
+  disabled,
+  onRole,
+}: {
+  asked: Asked;
+  label: string;
+  /** The most the request asks for: never more is offered. */
+  most: AskedRole;
+  role: AskedRole;
+  disabled: boolean;
+  onRole: (role: AskedRole) => void;
+}) {
+  const group = useId();
+  const session = useHomeSession();
+  const item = asked.status === "ready" ? asked.item : undefined;
+  const address = plainPath(asked.url, session.storageUrl);
+  const thing = item?.thing ?? (asked.url.endsWith("/") ? "folder" : "file");
+  return (
+    <div className="hm-request-asked">
+      <div className="hm-request-item">
+        <p className="hm-request-item-name">
+          {item && !item.missing ? (
+            <a href={item.href} target="_blank" rel="noreferrer">
+              {item.name}
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          ) : (
+            label
+          )}
+        </p>
+        <p className="hm-request-muted">
+          {thing[0]?.toUpperCase()}
+          {thing.slice(1)} at <span className="hm-request-target">{address}</span>
+        </p>
+      </div>
+      {thing === "folder" && <p className="hm-request-warning">{FOLDER_WARNING}</p>}
+      {thing === "spreadsheet" && <p className="hm-request-muted">{WORKBOOK_NOTE}</p>}
+      {most === "editor" && (
+        <fieldset className="hm-request-roles" disabled={disabled}>
+          <legend>Share as</legend>
+          {ROLES.map((option) => (
+            <label key={option.role} className="hm-request-role">
+              <input
+                type="radio"
+                name={group}
+                aria-describedby={`${group}-${option.role}`}
+                checked={role === option.role}
+                onChange={() => onRole(option.role)}
+              />
+              <span>
+                <span>{option.label}</span>
+                <span className="hm-request-muted" id={`${group}-${option.role}`} aria-hidden>
+                  {option.about}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 /*
  * No "Change account" here: decisions run on Home's own pod session (useHomeSession), not on the
  * active shell account, so switching accounts would not change who answers. Offer it again once
@@ -156,7 +244,7 @@ type Attempt = "share" | "retry" | "finish" | "deny";
 
 interface FrozenApproval {
   /** The exact approval that failed; Try again resends it unchanged. */
-  decision: { approve: true; dataTypes: string[]; expiresAt?: Date };
+  decision: { approve: true; dataTypes: string[]; expiresAt?: Date; role?: "viewer" };
   /** The card ids it was built from, for the success message. */
   selected: string[];
   /** Whether resending it can succeed: its own last failure's, never a later denial's. */
@@ -238,6 +326,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   const finishing = entry.status === "approving";
   const cards = useMemo(() => requestCards(entry), [entry]);
   const summaries = useCardSummaries(finishing ? [] : cards);
+  const asked = useAsked(entry);
+  const most = askedRole(entry);
+  const [role, setRole] = useState<AskedRole>(most);
+  const item =
+    asked?.status === "ready" ? asked.item.name : asked ? (cards[0]?.label ?? "this") : undefined;
   const [selected, setSelected] = useState<string[]>(() => initialSelection(cards));
   const [duration, setDuration] = useState<DurationSelection>(() =>
     caps.grantExpiry
@@ -295,13 +388,15 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   else if (!finishing && !fixed) {
     if (shareTypes.length && expiresAt !== null)
       plan = {
-        key: JSON.stringify(["share", shareTypes, caps.grantExpiry ? duration : null]),
+        key: JSON.stringify(["share", shareTypes, caps.grantExpiry ? duration : null, role]),
         build: () => {
           const sentExpiry = caps.grantExpiry ? expiresAtFor(duration, new Date()) : undefined;
           return {
             decision: {
               approve: true,
               dataTypes: shareTypes,
+              // The request stays the most that can be given: the owner may only choose less.
+              ...(role !== most ? { role: "viewer" as const } : {}),
               ...(sentExpiry ? { expiresAt: sentExpiry } : {}),
             },
             selected: [...selected],
@@ -380,11 +475,18 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
       let message =
         attempt === "deny"
           ? deniedMessage(name, result.notified)
-          : recorded
-            ? recordedMessage(name, cards, recorded, result.notified)
-            : approval
-              ? approvedMessage(name, cards, approval.selected, result.notified)
-              : finishedMessage(name, result.notified);
+          : asked && item
+            ? sharedMessage(
+                name,
+                recorded?.targetRoles[asked.url] ?? approval?.decision.role ?? most,
+                item,
+                result.notified,
+              )
+            : recorded
+              ? recordedMessage(name, cards, recorded, result.notified)
+              : approval
+                ? approvedMessage(name, cards, approval.selected, result.notified)
+                : finishedMessage(name, result.notified);
       // With no result choices or listed pin, an interrupted approval's end date is unknown.
       const endDate = recorded
         ? recorded.expiresAt !== undefined
@@ -445,7 +547,9 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
         onPointerDownOutside={(event) => event.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>{headline(name, entry.purpose)}</DialogTitle>
+          <DialogTitle>
+            {item ? askedHeadline(name, most, item) : headline(name, entry.purpose)}
+          </DialogTitle>
           <DialogDescription>
             {finishing
               ? denyRefused
@@ -455,7 +559,9 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 ? denyRefused
                   ? RECORDED_ONLY_TEXT
                   : RECORDED_TEXT
-                : "Choose what to share. You can revoke access at any time."}
+                : asked
+                  ? "You can stop sharing at any time."
+                  : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
           <p className="hm-request-id">Request from {requesterId(entry)}</p>
           {message && (
@@ -464,7 +570,20 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             </p>
           )}
         </DialogHeader>
-        {!unknownChoices && (
+        {asked && (
+          <>
+            {fixed && <p className="hm-request-muted">{FROZEN_NOTE}</p>}
+            <AskedItemPanel
+              asked={asked}
+              label={item as string}
+              most={most}
+              role={role}
+              disabled={locked || unknownChoices || denyOnly}
+              onRole={setRole}
+            />
+          </>
+        )}
+        {!unknownChoices && !asked && (
           <>
             {fixed && <p className="hm-request-muted">{FROZEN_NOTE}</p>}
             <div className="hm-request-check hm-request-all">
@@ -497,18 +616,18 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 />
               ))}
             </ul>
-            <DurationChips
-              value={duration.value}
-              onChange={(value: SharingDuration) =>
-                setDuration((current) => ({ ...current, value }))
-              }
-              customDate={duration.customDate}
-              onCustomDateChange={(customDate) =>
-                setDuration((current) => ({ ...current, customDate }))
-              }
-              {...durationProps}
-            />
           </>
+        )}
+        {!unknownChoices && (!asked || caps.grantExpiry) && (
+          <DurationChips
+            value={duration.value}
+            onChange={(value: SharingDuration) => setDuration((current) => ({ ...current, value }))}
+            customDate={duration.customDate}
+            onCustomDateChange={(customDate) =>
+              setDuration((current) => ({ ...current, customDate }))
+            }
+            {...durationProps}
+          />
         )}
         {plan && (
           <PreviewPanel
@@ -517,6 +636,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             error={current?.error}
             onRetry={current?.retry ? () => setCheck((value) => value + 1) : undefined}
             previous={previous && previous.key === planKey ? previous.preview : undefined}
+            asked={asked?.url}
           />
         )}
         {error && (
@@ -538,18 +658,21 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
             <>
               <DenyButton
                 name={name}
-                label="Cancel"
+                label={asked ? "Deny" : "Cancel"}
+                prominent={asked !== undefined && denyOnly}
                 disabled={saving || denyRefused}
                 onDeny={() => void run("deny")}
               />
-              <Button
-                variant="outline"
-                disabled={saving || !current?.preview}
-                aria-busy={saving || undefined}
-                onClick={() => void run("share")}
-              >
-                Share
-              </Button>
+              {!(asked && denyOnly) && (
+                <Button
+                  variant={asked ? "default" : "outline"}
+                  disabled={saving || !current?.preview}
+                  aria-busy={saving || undefined}
+                  onClick={() => void run("share")}
+                >
+                  {asked ? "Approve" : "Share"}
+                </Button>
+              )}
             </>
           ) : (
             <>

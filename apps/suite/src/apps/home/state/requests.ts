@@ -22,6 +22,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 import { useSuiteEnvironment } from "@/shell/environment";
+import { type AskedItem, askedCompanions, readAskedItem } from "@/shell/share/asked-item";
 import { useHomeSession } from "../components/home-app";
 import { discoverDomainItems } from "../lib/model/discovery";
 import { DiscoveryBudget } from "../lib/model/discovery-budget";
@@ -31,6 +32,7 @@ import { readTypeIndexes } from "../lib/model/type-index";
 import { type RequestCaps, requestCaps } from "../lib/requests/caps";
 import { listInboxRequests } from "../lib/requests/listing";
 import {
+  type ReadableRequest,
   type RequestCard,
   type RequestLists,
   splitRequests,
@@ -91,7 +93,18 @@ export function requestOptions(session: PodSession) {
     fetch: session.fetch,
     webId: session.webId,
     storage: session.storageUrl,
-    ...(session.mode === "extension" ? { publicFetch: session.publicFetch } : {}),
+    // The person who asked, and often their inbox, is on another server: it is reached without
+    // the owner's sign-in. The demo's people have no server.
+    ...(session.mode === "demo" ? {} : { publicFetch: session.publicFetch }),
+  };
+}
+
+/** For a request about one file or folder: the files its app needs, and the owner's name for it. */
+function resourceOptions(session: PodSession, entry: AccessRequestEntry) {
+  if (entry.status === "unreadable" || !entry.resources?.length) return {};
+  return {
+    companions: (resource: string, role: "viewer" | "editor") =>
+      askedCompanions(session, resource, role),
   };
 }
 
@@ -183,8 +196,19 @@ export function useRequests(): RequestsBinding {
   const decide = useCallback(
     async (entry: AccessRequestEntry, decision: RequestDecision, expected?: DecisionPreview) => {
       try {
+        const asked = entry.status === "unreadable" ? [] : (entry.resources ?? []);
+        // The person is told which file it is by the name its owner gave it.
+        const name =
+          decision.approve && asked.length === 1
+            ? await readAskedItem(session, asked[0] as string).then(
+                (item) => item.name,
+                () => undefined,
+              )
+            : undefined;
         const result = await decideRequest(entry, decision, {
           ...requestOptions(session),
+          ...resourceOptions(session, entry),
+          ...(name && { resourceName: name }),
           ...(expected && { expected }),
         });
         store.answered.add(entry.id);
@@ -199,7 +223,11 @@ export function useRequests(): RequestsBinding {
 
   const preview = useCallback(
     (entry: AccessRequestEntry, decision: RequestDecision, signal?: AbortSignal) =>
-      previewDecision(entry, decision, { ...requestOptions(session), ...(signal && { signal }) }),
+      previewDecision(entry, decision, {
+        ...requestOptions(session),
+        ...resourceOptions(session, entry),
+        ...(signal && { signal }),
+      }),
     [session],
   );
 
@@ -231,6 +259,30 @@ export function useRequests(): RequestsBinding {
     dismissUnreadable,
     denyUnreadable,
   };
+}
+
+/** The file or folder a request names, read from the owner's storage; absent for data types. */
+export type Asked =
+  | { status: "loading"; url: string }
+  | { status: "ready"; url: string; item: AskedItem }
+  | { status: "error"; url: string };
+export function useAsked(entry: ReadableRequest): Asked | undefined {
+  const session = useHomeSession();
+  const url = entry.resources?.length === 1 ? entry.resources[0] : undefined;
+  const [read, setRead] = useState<Asked>();
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    readAskedItem(session, url).then(
+      (item) => live && setRead({ status: "ready", url, item }),
+      () => live && setRead({ status: "error", url }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [session, url]);
+  if (!url) return undefined;
+  return read?.url === url ? read : { status: "loading", url };
 }
 
 /** Capability flags for the Requests surfaces, from the server-provided environment. */

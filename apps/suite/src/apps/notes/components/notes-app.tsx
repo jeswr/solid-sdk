@@ -191,6 +191,7 @@ function SessionGate({ children }: { children: ReactNode }) {
                     id: state.session.accountId ?? state.session.webId,
                     fetch: state.session.fetch,
                     grant: state.session.grantResource,
+                    session: state.session,
                   },
                 })}
             />

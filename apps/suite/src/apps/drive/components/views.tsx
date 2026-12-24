@@ -19,6 +19,7 @@ import { decodeRef, InvalidRefError } from "@/lib/refs";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
+import { AskForAccess } from "@/shell/share/ask-for-access";
 import { usePageRouteParams } from "../../../lib/route-params";
 import { groupRecentByDay } from "../lib/activity";
 import {
@@ -677,6 +678,7 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
               ? "Request access from the owner, then retry."
               : "The storage didn't respond. Try again."}
         </p>
+        {status === 403 && <AskForAccess session={session} url={url} />}
         <Button variant="outline" onClick={retry}>
           Retry
         </Button>

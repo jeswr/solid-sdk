@@ -111,7 +111,14 @@ it("asks the share reader about unreadable members, with the inbox and signal wh
     storageUrl: ROOT,
     inbox,
     signal,
+    recognise: expect.any(Function),
   });
+  // An owner's answer to a request this account sent is a notification too, not a broken request.
+  const { recognise } = mocks.shares.mock.calls[0]?.[1] ?? {};
+  const answer = { url: share.id, object: "https://bob.example/inbox/r1" };
+  expect(recognise({ ...answer, type: "Accept" })).toBe(true);
+  expect(recognise({ ...answer, type: "Reject" })).toBe(true);
+  expect(recognise({ ...answer, type: "Offer" })).toBe(false);
   // The public transport for a profile outside the storage is passed through.
   const publicFetch = vi.fn<typeof globalThis.fetch>();
   await listInboxRequests({ ...options, publicFetch });
