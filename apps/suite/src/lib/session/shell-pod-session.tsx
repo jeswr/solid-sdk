@@ -101,6 +101,8 @@ export function ShellPodSessionProvider({
   const binding = useRef({ account, version: 0 });
   const nativeCache = useRef<ReturnType<typeof openNativePodCache> | undefined>(undefined);
   const nativeListeners = useRef(new Set<(url: string) => void>());
+  /** On the phone: the app was opened without a network, and there has been none since. */
+  const openedOffline = useRef(typeof navigator !== "undefined" && !navigator.onLine);
   if (binding.current.account !== account)
     binding.current = { account, version: binding.current.version + 1 };
   const canGrant = accounts.grantResource !== undefined;
@@ -245,11 +247,17 @@ export function ShellPodSessionProvider({
       latest.current.status === "ready" &&
       latest.current.active === account &&
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
+    const stillOffline = () => {
+      if (navigator.onLine) openedOffline.current = false;
+      return openedOffline.current;
+    };
     const opened = openNativePodCache({
       webId: account.webId,
       storageRoot: account.storageUrl,
       usable,
       fetch: accountFetch(latest, account),
+      // What was read here before is all there is: show it, and send nothing.
+      savedOnly: () => stillOffline() || latest.current.isSignedInAccount?.(account.id) === false,
       onEvent: (event) => {
         if (event.event === "updated" && usable())
           for (const listener of nativeListeners.current) listener(event.url);
@@ -259,10 +267,17 @@ export function ShellPodSessionProvider({
     const start = () => {
       if (usable()) void opened.cache.start().catch(() => {});
     };
+    const onOnline = () => {
+      const wasOffline = openedOffline.current;
+      start();
+      // The apps show saved copies: have them read again.
+      if (wasOffline && !stillOffline() && usable())
+        for (const listener of nativeListeners.current) listener(account.storageUrl);
+    };
     start();
-    window.addEventListener("online", start);
+    window.addEventListener("online", onOnline);
     return () => {
-      window.removeEventListener("online", start);
+      window.removeEventListener("online", onOnline);
       opened.close();
       if (nativeCache.current === opened) nativeCache.current = undefined;
     };

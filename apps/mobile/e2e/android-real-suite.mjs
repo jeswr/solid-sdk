@@ -1159,17 +1159,59 @@ async function trustedRun(tlsDir) {
       bodyMatches: observed.body === PRIVATE_BODY,
     };
   }
-  /** MOB-P3c: a cold start with networking disabled reaches the sign-in card from the bundle. */
-  async function offlineStartScenario() {
+  /** No network, and no route to the pod server either: only the adb reverse led there. */
+  async function networkOff() {
     if (reversed) {
       await adb(["reverse", "--remove", "tcp:8443"]);
       reversed = false;
     }
     airplane = true;
     await shell("cmd", "connectivity", "airplane-mode", "enable");
-    const airplaneMode = await poll("airplane mode on", async () =>
+    return poll("airplane mode on", async () =>
       (await shell("settings", "get", "global", "airplane_mode_on")) === "1" ? "1" : false,
     );
+  }
+  async function networkOn() {
+    await shell("cmd", "connectivity", "airplane-mode", "disable");
+    await poll(
+      "airplane mode off",
+      async () => (await shell("settings", "get", "global", "airplane_mode_on")) === "0",
+    );
+    airplane = false;
+    await adb(["reverse", "--no-rebind", "tcp:8443", "tcp:8443"]);
+    reversed = true;
+  }
+  // AUTHORED-BY Claude Opus 5.6
+  /** Started again without a network, the signed-in app still shows a file it opened before. */
+  async function offlineCopyScenario() {
+    const path = drivePreviewPath();
+    await networkOff();
+    app?.close();
+    app = undefined;
+    await shell("am", "force-stop", APP);
+    await shell(...viewIntent(`${DEEP_LINK_PREFIX}${path}`));
+    const socket = await poll("offline signed-in app WebView socket", async () => {
+      const pid = await shell("pidof", APP);
+      return parseDevtoolsSockets(await shell("cat", "/proc/net/unix"), pid)[0];
+    });
+    app = await connect(
+      9227,
+      socket,
+      (page) => page.type === "page" && page.url.startsWith("https://localhost/"),
+    );
+    const body = await poll(
+      "the saved copy of the private file",
+      () => app.evaluate("document.querySelector('.drv-preview-text')?.textContent ?? null"),
+      60000,
+    );
+    const onLine = await app.evaluate("navigator.onLine");
+    await networkOn();
+    assert.deepEqual({ onLine, exact: body === PRIVATE_BODY }, { onLine: false, exact: true });
+    return { offline: true, exactBody: true };
+  }
+  /** MOB-P3c: a cold start with networking disabled reaches the sign-in card from the bundle. */
+  async function offlineStartScenario() {
+    const airplaneMode = await networkOff();
     app?.close();
     app = undefined;
     await shell("am", "force-stop", APP);
@@ -1243,14 +1285,7 @@ async function trustedRun(tlsDir) {
     ];
     report.offlineStart = { failures, navigatorOnLine: signIn.online, externalFetch, podFetch };
     // Back online for sign-in: airplane mode off, the pod server's reverse restored.
-    await shell("cmd", "connectivity", "airplane-mode", "disable");
-    await poll(
-      "airplane mode off",
-      async () => (await shell("settings", "get", "global", "airplane_mode_on")) === "0",
-    );
-    airplane = false;
-    await adb(["reverse", "--no-rebind", "tcp:8443", "tcp:8443"]);
-    reversed = true;
+    await networkOn();
     await navigate("/signin");
     assert.deepEqual(failures, []);
     return { offline: true, freshAppData: true, signInCard: true, navigatorOnLine: false };
@@ -1459,6 +1494,7 @@ async function trustedRun(tlsDir) {
     await scenario("Warm VIEW deep link opens only its validated path", warmDeepLinkScenario);
     await scenario("Notification tap intents reach the native launch slot", pushTapScenario);
     await scenario("Cold VIEW deep link starts at its path", coldDeepLinkScenario);
+    await scenario("Offline cold start shows a file read before", offlineCopyScenario);
     report.status = reportStatus(report.steps);
   } catch {
     report.status = "failed";

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 /**
  * IndexedDB metadata store — the client analogue of QLever: it makes the cache
  * queryable + revalidatable offline. Holds {@link CacheMetadata} records keyed
@@ -13,13 +14,29 @@ import { DEFAULT_DB_NAME, dbNameForWebId } from './scope.js';
 import type { ByteCache } from './swr.js';
 import type { CacheMetadata } from './types.js';
 
+/** The last answer to a read that the shared cache does not hold (see `saved-reads.ts`). */
+export interface SavedRead {
+  /** Method, address and what was asked for: one row for each. */
+  key: string;
+  method: 'GET' | 'HEAD';
+  url: string;
+  accept: string;
+  status: number;
+  headers: [string, string][];
+  body: ArrayBuffer;
+  savedAt: number;
+  /** Something changed after this was read, and the new answer is not here yet. */
+  due?: boolean;
+}
+
 // Re-export the scoping helpers from their canonical home so existing importers
 // (and the public API surface) keep working unchanged.
 export { DEFAULT_DB_NAME, dbNameForWebId };
 
 const STORE = 'metadata';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const BYTES = 'responses';
+const READS = 'reads';
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 
 /** Bound the cache's tee branch; leave the caller's network stream available. */
@@ -83,6 +100,8 @@ export async function openMetadataDb(
         os.createIndex('byUrl', 'url', { unique: false });
       }
       if (!db.objectStoreNames.contains(BYTES)) db.createObjectStore(BYTES);
+      if (!db.objectStoreNames.contains(READS))
+        db.createObjectStore(READS, { keyPath: 'key' }).createIndex('byUrl', 'url');
     };
     req.onsuccess = () => {
       req.result.onversionchange = () => req.result.close();
@@ -173,6 +192,38 @@ export class MetadataStore {
       return existed > 0;
     },
   };
+
+  async putRead(row: SavedRead): Promise<void> {
+    const tx = this.transaction(READS, 'readwrite');
+    tx.objectStore(READS).put(row);
+    await txDone(tx);
+  }
+
+  /** Change or drop (undefined) each saved read of one address, in one transaction. */
+  async updateReads(
+    url: string,
+    change: (row: SavedRead) => SavedRead | undefined,
+  ): Promise<number> {
+    const tx = this.transaction(READS, 'readwrite');
+    const done = txDone(tx);
+    const store = tx.objectStore(READS);
+    const rows = await promisifyRequest<SavedRead[]>(store.index('byUrl').getAll(url));
+    for (const row of rows) {
+      const next = change(row);
+      if (next) store.put(next);
+      else store.delete(row.key);
+    }
+    await done;
+    return rows.length;
+  }
+
+  /** Every saved read, or those of one address. */
+  async getReads(url?: string): Promise<SavedRead[]> {
+    const store = this.transaction(READS, 'readonly').objectStore(READS);
+    return promisifyRequest<SavedRead[]>(
+      url === undefined ? store.getAll() : store.index('byUrl').getAll(url),
+    );
+  }
 
   static async open(webId: string | undefined, factory?: IDBFactory): Promise<MetadataStore> {
     const db = await openMetadataDb(dbNameForWebId(webId), factory);

@@ -12,6 +12,7 @@ import { isPodCacheRequest, withCacheProvenance } from './cache-policy.js';
 import { handleNotification, resyncSweep } from './invalidation.js';
 import { type PurgeResult, purgeForWebId } from './logout.js';
 import { MetadataStore } from './metadata-store.js';
+import { createSavedReads } from './saved-reads.js';
 import { createPolicyStorage } from './storage.js';
 import { handleFetch } from './swr.js';
 import type { NotificationFrame, OfflineEvent } from './types.js';
@@ -22,6 +23,13 @@ export interface PageCacheOptions {
   fetch: typeof fetch;
   /** The session's live account/generation check, including uncommitted sign-out. */
   usable(): boolean;
+  /**
+   * Whether this session has nothing but the device to read from: opened without a network, or not
+   * checked yet. While it holds, every read is answered with what was last read here, whatever
+   * freshness it asks for, and every change is refused before it is sent. Once it stops holding it
+   * must not start again for the same session: a change could then rest on an old answer.
+   */
+  savedOnly?(): boolean;
   indexedDB?: IDBFactory;
   isOnline?(): boolean;
   now?(): number;
@@ -53,6 +61,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
   const beforeChange = (url: string) => {
     const revision = revisions.get(url);
     if (revision) revision.value++;
+    saved.changed(url);
   };
   let opening: Promise<MetadataStore> | undefined;
   let subscription: Subscription | undefined;
@@ -116,6 +125,14 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     check();
     return store;
   };
+  const saved = createSavedReads({
+    storageRoot: options.storageRoot,
+    isWithinStorage: boundary.isWithinStorage,
+    open: async () => (await meta()).withFence(check),
+    transport,
+    isOnline,
+    now,
+  });
   const broadcast = {
     postMessage: (event: OfflineEvent) => {
       if (!closed && options.usable()) {
@@ -205,25 +222,44 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       if (--revision.readers === 0) revisions.delete(request.url);
     }
   };
+  const readLive = async (request: Request): Promise<Response> => {
+    if (!isPodCacheRequest(request, boundary.isWithinStorage)) return transport(request);
+    // A change notice for a resource being read is ordinary: the server announces this account's
+    // own writes too. The caller must not see it as a failure, so the resource is read again.
+    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+      try {
+        const response = await readThrough(request);
+        void watch(request.url);
+        return response;
+      } catch (error) {
+        if (!(error instanceof ChangedDuringRead)) throw error;
+      }
+    }
+    const response = await transport(request);
+    return request.method === 'GET' ? withCacheProvenance(response, 'miss') : response;
+  };
   const adapter: PageCache = {
     fetch: async (input, init) => {
       check();
       const request = new Request(input, init);
       request.signal.throwIfAborted();
-      if (!isPodCacheRequest(request, boundary.isWithinStorage)) return transport(request);
-      // A change notice for a resource being read is ordinary: the server announces this account's
-      // own writes too. The caller must not see it as a failure, so the resource is read again.
-      for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-        try {
-          const response = await readThrough(request);
-          void watch(request.url);
-          return response;
-        } catch (error) {
-          if (!(error instanceof ChangedDuringRead)) throw error;
-        }
+      const reads = request.method === 'GET' || request.method === 'HEAD';
+      if (options.savedOnly?.()) {
+        // As fetch words it, so that apps treat it as the lost connection it is.
+        if (!reads) throw new TypeError('Failed to fetch');
+        const answer = await saved.answer(request).catch(() => undefined);
+        check();
+        request.signal.throwIfAborted();
+        return answer ?? transport(request);
       }
-      const response = await transport(request);
-      return request.method === 'GET' ? withCacheProvenance(response, 'miss') : response;
+      if (!reads) {
+        const response = await transport(request);
+        if (response.ok) saved.wrote(request.url);
+        return response;
+      }
+      const response = await readLive(request);
+      saved.remember(request, response);
+      return response;
     },
     notify: async (frame) => {
       check();
@@ -263,6 +299,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
       if (!isOnline()) return Promise.resolve();
       if (starting) return starting;
       starting = (async () => {
+        void saved.start().catch(() => {});
         const client =
           options.notificationsClient ??
           createNotifications({
@@ -291,6 +328,7 @@ export function createPageCache(options: PageCacheOptions): PageCache {
     close: () => {
       if (closed) return;
       closed = true;
+      saved.close();
       controller.abort();
       void subscription?.close().catch(() => {});
       for (const resource of resources) void resource.close().catch(() => {});
