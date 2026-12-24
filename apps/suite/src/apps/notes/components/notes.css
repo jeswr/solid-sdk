@@ -1037,13 +1037,28 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-card-meta {
     padding-inline: 12px;
   }
-  /* A narrow window used with a mouse: a card is less wide than its actions in one row. */
-  .notes-card-actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
+  .notes-find > .docs-find-bar.docs-find-bar {
+    column-gap: 4px;
   }
-  .notes-card-actions [data-slot="button"][data-slot] {
-    flex: none;
+  .notes-find > .docs-find-bar > input[data-slot][data-slot] {
+    flex: 1 1 96px;
+  }
+  .notes-find > .docs-find-bar .docs-find-count {
+    min-width: 44px;
+  }
+  .notes-find .docs-checkbox {
+    flex-basis: 100%;
+  }
+  /* A narrow window used with a mouse: the actions share the card's width in one row. More rows
+     covered a small card, so that it couldn't be opened. */
+  .notes-card-actions {
+    inset-inline: 4px;
+    max-width: none;
+    padding: 2px 0;
+  }
+  .notes-card-actions button[data-slot][data-slot] {
+    flex: 1 1 24px;
+    width: auto;
     min-width: 0;
     min-height: 0;
   }
@@ -1569,5 +1584,11 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 @media (pointer: coarse) {
   .notes-backlinks a {
     min-height: 44px;
+  }
+}
+/* As gridColumns in lib/ui/masonry.ts: two columns of this width would hold a word a line. */
+@media (max-width: 353px) {
+  .notes-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

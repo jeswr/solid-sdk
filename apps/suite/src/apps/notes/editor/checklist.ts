@@ -165,6 +165,16 @@ function atItemStart({ selection }: EditorState): boolean {
   );
 }
 
+/** The browser moves the caret first and tells the editor a moment later: a quick key is ahead. */
+function readCaret(view: EditorView) {
+  const caret = view.dom.ownerDocument.getSelection();
+  const { selection, doc, tr } = view.state;
+  if (!caret?.anchorNode || !caret.isCollapsed || !(selection instanceof TextSelection)) return;
+  if (!view.hasFocus() || !view.dom.contains(caret.anchorNode)) return;
+  const at = TextSelection.near(doc.resolve(view.posAtDOM(caret.anchorNode, caret.anchorOffset)));
+  if (!at.eq(selection)) view.dispatch(tr.setSelection(at));
+}
+
 /**
  * Tab leaves the note, as everywhere else on the page. It nests a list item only with the caret
  * at the start of one, and only once the person has clicked, typed or moved the caret here: a Tab
@@ -194,6 +204,7 @@ function tabKey(editor: Editor, announce: (message: string) => void) {
           // A checkbox or link in the text has the focus, not the caret.
           const here = event.target === view.dom && !event.isComposing;
           if (here && working && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            readCaret(view);
             const message =
               atItemStart(view.state) && nestItem(editor, event.shiftKey ? "outdent" : "indent");
             if (message) {

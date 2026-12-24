@@ -24,6 +24,8 @@ export async function audit(page: Page, state: string) {
         .map((item) => item.finished.catch(() => {})),
     ),
   );
+  // A page keeps no title for a moment while its address changes.
+  await expect(page).toHaveTitle(/\S/);
   const { violations } = await new AxeBuilder({ page }).analyze();
   const severe = violations.filter(
     (violation) => violation.impact === "serious" || violation.impact === "critical",
