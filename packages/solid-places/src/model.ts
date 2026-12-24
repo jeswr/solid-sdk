@@ -31,7 +31,8 @@ export async function serializeRecord(
     return entities.Place.serialize(url, data as PlaceData);
   }
   const span = data as VisitData;
-  // Cross-field ordering is domain policy beyond the generator's flat field constraints.
+  // Not a rule of the model: that would also refuse stored records with close times of which only one
+  // has a zone, which the reader accepts.
   if (!(span.startTime <= span.endTime)) throw new TypeError("End must follow start");
   if (kind === "Visit") {
     if (!entities.Visit.parse(url, entities.Visit.build(url, span)))
