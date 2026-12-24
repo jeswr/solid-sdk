@@ -11,7 +11,7 @@ import { bundledWorker } from "./helpers/worker.js";
 import { timeDemoFlows } from "./helpers/worker-timing.js";
 
 const hostMarker = "The shopping session is open in another tab.";
-const forbidden = /browser-external|async_hooks|agent-reference test key|test-double/;
+const forbidden = /browser-external|async_hooks|AsyncLocalStorage|agent-reference test key|test-double/;
 const hostBudget = 2_555_000;
 const artifactBudget = 2_893_000;
 const policyMeta = /<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content="([^"]+)"/i;
