@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCalendarState, useEventsInRange } from "../state/calendar-context";
 import { editorHref } from "../state/editing";
 import { type ReminderSink, scheduleReminders } from "../state/reminder-scheduler";
+import { selectionHref } from "../state/selection";
 import { addDays, calendarHref, dateKey, visibleRange } from "../state/view";
 /** Stable integration seam for the future shell notifications tray. */
 export const reminderSink: ReminderSink = {
@@ -67,10 +68,14 @@ export function CalendarReminders() {
         set: (fn, delay) => setTimeout(fn, delay),
         clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
       },
-      (event) =>
+      (event) => {
+        const week = calendarHref("week", dateKey(event.data.start));
         router.push(
-          editorHref(event.url, event.data.start, calendarHref("week", dateKey(event.data.start))),
-        ),
+          event.calendar.imported
+            ? selectionHref(new URL(week, location.href).href, event)
+            : editorHref(event.url, event.data.start, week),
+        );
+      },
     );
   }, [state, visible, session.webId, router]);
   return null;

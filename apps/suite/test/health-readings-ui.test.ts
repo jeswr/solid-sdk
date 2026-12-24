@@ -1,0 +1,355 @@
+// AUTHORED-BY Claude Opus 5.6
+import { beforeEach, expect, it, vi } from "vitest";
+import { writeSamples } from "../src/apps/health/lib/data/import";
+import { loadMetric } from "../src/apps/health/lib/data/metrics";
+import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { type Measurement, type MetricKind, monthKey } from "../src/apps/health/lib/model";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
+
+const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: notifications,
+}));
+// The sheet normally hangs off the app's frame; here the page's own opener drives it.
+const opener = vi.hoisted(() => ({ open: (..._: unknown[]) => {} }));
+vi.mock("../src/apps/health/components/health-app", () => ({
+  useMeasurement:
+    () =>
+    (...args: unknown[]) =>
+      opener.open(...args),
+}));
+// Radix portals must be imported after the DOM harness installs document.
+const { useState } = await import("react");
+const { HealthProvider } = await import("../src/apps/health/state/health-context");
+const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
+const { MetricView } = await import("../src/apps/health/components/metric-view");
+
+const ROOT = "https://readings-ui.test/";
+const OWNER = `${ROOT}profile#me`;
+type Opened = { metric: "weight"; editing?: readonly Measurement[] } | null;
+function Page({ metric }: { metric: string }) {
+  const [opened, setOpened] = useState<Opened>(null);
+  opener.open = (name, editing) =>
+    setOpened({ metric: name, editing } as unknown as NonNullable<Opened>);
+  return h(
+    "div",
+    null,
+    h(MetricView, { metric }),
+    h(MeasurementSheet, {
+      metric: opened?.metric ?? null,
+      editing: opened?.editing,
+      onClose: () => setOpened(null),
+    }),
+  );
+}
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", window.matchMedia);
+  notifications.error.mockClear();
+  notifications.success.mockClear();
+  notifications.message.mockClear();
+});
+const DAY = 86_400_000;
+const at = new Date(Date.now() - 2 * 3_600_000);
+async function setup(
+  metric: string,
+  samples: Partial<Measurement>[],
+  gate: (init: RequestInit | undefined, url: string) => Promise<Response | undefined> = async () =>
+    undefined,
+) {
+  const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
+  const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+  await writeSamples(
+    store,
+    samples.map((sample, index) => ({
+      iri: `${ROOT}x#sample-${index}`,
+      kind: "weight",
+      at,
+      value: 73.2,
+      source: "Manual entry",
+      ...sample,
+    })),
+    OWNER,
+    () => {},
+  );
+  const session: PodSession = {
+    mode: "demo",
+    webId: OWNER,
+    displayName: "Alice",
+    storageUrl: ROOT,
+    fetch: async (input, init) =>
+      (await gate(init, String(input))) ?? (await pod.fetch(input, init)),
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const view = await mount(h(HealthProvider, { session, children: h(Page, { metric }) }));
+  const stored = async (kind: MetricKind) =>
+    (
+      await loadMetric(store, kind, {
+        start: new Date(Date.now() - 80 * DAY),
+        end: new Date(Date.now() + DAY),
+      })
+    ).entries;
+  const listed = () =>
+    [...view.host.querySelectorAll(".hlt-entry strong")].map((item) => item.textContent);
+  await eventually(() => expect(listed()).not.toEqual([]));
+  return { stored, listed, store, host: view.host };
+}
+async function eventually(assert: () => unknown) {
+  await vi.waitFor(
+    async () => {
+      await act(async () => {});
+      await assert();
+    },
+    { timeout: 5000 },
+  );
+}
+const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null;
+async function choose(entry: string, action: "Edit" | "Delete") {
+  const trigger = [...document.querySelectorAll<HTMLElement>("button[aria-label]")].find((button) =>
+    button.getAttribute("aria-label")?.startsWith(`Actions for ${entry}, `),
+  );
+  if (!trigger) throw new Error(`No actions for ${entry}`);
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  await eventually(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    ({ textContent }) => textContent === action,
+  );
+  await click(item as HTMLElement);
+}
+async function fill(selector: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(selector);
+  if (!input) throw new Error(`Missing field: ${selector}`);
+  const prototype = selector === "#hlt-note" ? "HTMLTextAreaElement" : "HTMLInputElement";
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      (window as unknown as Record<string, typeof HTMLInputElement>)[prototype]?.prototype,
+      "value",
+    )?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+const submit = () =>
+  act(async () =>
+    dialog()
+      ?.querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+const value = (selector: string) => document.querySelector<HTMLInputElement>(selector)?.value;
+
+it("corrects a reading in the form it was added with, and shows it once throughout", async () => {
+  const release = deferred<void>();
+  let held = false;
+  const { stored, listed, host } = await setup(
+    "weight",
+    [{ value: 73.2468, note: "Before breakfast" }],
+    async (init, url) => {
+      if (init?.method === "PUT" && url.includes("/observations/")) {
+        held = true;
+        await release.promise;
+      }
+      return undefined;
+    },
+  );
+  expect(host.textContent).not.toContain("can't be changed");
+  const [before] = await stored("weight");
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()?.textContent).toContain("Edit measurement"));
+  expect(value("#hlt-value")).toBe("73.25");
+  expect(value("#hlt-note")).toBe("Before breakfast");
+  // What a reading measures can't change.
+  expect(document.querySelector("#hlt-metric")).toBeNull();
+  await fill("#hlt-value", "71.5");
+  await submit();
+  await eventually(() => expect(held).toBe(true));
+  expect(listed()).toEqual(["71.5 kg"]);
+  await act(async () => release.resolve());
+  await eventually(() => expect(dialog()).toBeNull());
+  await eventually(async () =>
+    expect(await stored("weight")).toEqual([{ ...before, value: 71.5 }]),
+  );
+  expect(listed()).toEqual(["71.5 kg"]);
+  // Only the note this time: the value keeps the digits the form doesn't show.
+  await choose("71.5 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-note", "After a run");
+  await submit();
+  await eventually(async () =>
+    expect(await stored("weight")).toEqual([{ ...before, value: 71.5, note: "After a run" }]),
+  );
+});
+
+it("keeps the exact stored value when only the note changes", async () => {
+  const { stored } = await setup("weight", [{ value: 73.2468 }]);
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  await fill("#hlt-note", "Tired");
+  await submit();
+  await eventually(async () =>
+    expect(await stored("weight")).toMatchObject([
+      { value: 73.2468, note: "Tired", source: "Manual entry" },
+    ]),
+  );
+});
+
+it("edits and deletes both halves of a blood pressure reading together", async () => {
+  const { stored, listed } = await setup("blood-pressure", [
+    { kind: "systolic", value: 120 },
+    { kind: "diastolic", value: 80 },
+    { kind: "diastolic", value: 77, at: new Date(at.getTime() - DAY) },
+  ]);
+  await eventually(() => expect(listed()).toEqual(["120 / 80 mmHg", "— / 77 mmHg"]));
+  await choose("120 / 80 mmHg", "Edit");
+  await eventually(() => expect(value("#hlt-second")).toBe("80"));
+  await fill("#hlt-value", "125");
+  await fill("#hlt-second", "84");
+  await submit();
+  await eventually(() => expect(listed()).toEqual(["125 / 84 mmHg", "— / 77 mmHg"]));
+  await eventually(() => expect(dialog()).toBeNull());
+  // Half a reading has one number to correct.
+  await choose("— / 77 mmHg", "Edit");
+  await eventually(() => expect(value("#hlt-value")).toBe("77"));
+  expect(document.querySelector('label[for="hlt-value"]')?.textContent).toBe("Diastolic");
+  expect(document.querySelector("#hlt-second")).toBeNull();
+  await fill("#hlt-value", "78");
+  await submit();
+  await eventually(() => expect(listed()).toEqual(["125 / 84 mmHg", "— / 78 mmHg"]));
+  await eventually(() => expect(dialog()).toBeNull());
+  await choose("125 / 84 mmHg", "Delete");
+  await eventually(() => expect(listed()).toEqual(["— / 78 mmHg"]));
+  await eventually(async () => expect(await stored("systolic")).toEqual([]));
+  expect((await stored("diastolic")).map((entry) => entry.value)).toEqual([78]);
+});
+
+it("deletes at once and brings back the same reading with Undo", async () => {
+  const { stored, listed } = await setup("weight", [
+    { note: "Before breakfast" },
+    { value: 80, iri: `${ROOT}x#apple-1`, source: "Watch", at: new Date(at.getTime() - DAY) },
+  ]);
+  const before = await stored("weight");
+  await choose("73.2 kg", "Delete");
+  expect(listed()).toEqual(["80 kg"]);
+  await eventually(() =>
+    expect(notifications.success).toHaveBeenCalledWith("Deleted “73.2 kg”", expect.anything()),
+  );
+  // Focus goes to the list, not to the button that went with the row.
+  await eventually(() => expect(document.activeElement?.textContent).toBe("Entries"));
+  expect(await stored("weight")).toHaveLength(1);
+  const options = notifications.success.mock.calls.at(-1)?.[1];
+  expect(options.description).toBeUndefined();
+  await act(async () => options.action.onClick());
+  await eventually(async () => expect(await stored("weight")).toEqual(before));
+  await eventually(() => expect(listed()).toEqual(["73.2 kg", "80 kg"]));
+  await choose("80 kg", "Delete");
+  await eventually(() => expect(notifications.success).toHaveBeenCalledTimes(2));
+  expect(notifications.success.mock.calls.at(-1)?.[1].description).toBe(
+    "Importing the same file again would bring it back.",
+  );
+});
+
+it("offers Undo again when it didn't finish, unless something took the reading's place", async () => {
+  let down = false;
+  const { stored, store, listed } = await setup("weight", [{}], async (init, url) =>
+    down && init?.method === "PUT" && url.includes("/observations/")
+      ? new Response(null, { status: 503 })
+      : undefined,
+  );
+  const before = await stored("weight");
+  await choose("73.2 kg", "Delete");
+  await eventually(() => expect(notifications.success).toHaveBeenCalled());
+  const undo = notifications.success.mock.calls[0]?.[1].action;
+  down = true;
+  // One failure used to lose the reading: nothing offered to bring it back again.
+  await act(async () => undo.onClick());
+  await eventually(() =>
+    expect(notifications.message).toHaveBeenCalledWith("Undo didn't finish", expect.anything()),
+  );
+  down = false;
+  await act(async () => notifications.message.mock.calls[0]?.[1].action.onClick());
+  await eventually(async () => expect(await stored("weight")).toEqual(before));
+  await eventually(() => expect(listed()).toEqual(["73.2 kg"]));
+  await choose("73.2 kg", "Delete");
+  await eventually(() => expect(notifications.success).toHaveBeenCalledTimes(2));
+  await writeSamples(store, [{ ...(before[0] as Measurement), value: 60 }], OWNER, () => {});
+  await act(async () => notifications.success.mock.calls[1]?.[1].action.onClick());
+  await eventually(() => expect(listed()).toEqual(["60 kg"]));
+  expect(notifications.message).toHaveBeenCalledOnce();
+});
+
+it("gives focus back to the entry's own button when its form closes", async () => {
+  await setup("weight", [{}]);
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  const cancel = [...(dialog()?.querySelectorAll("button") ?? [])].find(
+    ({ textContent }) => textContent === "Cancel",
+  );
+  await click(cancel as HTMLElement);
+  await eventually(() => expect(dialog()).toBeNull());
+  await eventually(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Actions for 73.2 kg/),
+  );
+});
+
+it("puts the reading back in the list when it couldn't be deleted", async () => {
+  const { stored, listed } = await setup("weight", [{}], async (init, url) =>
+    init?.method === "PUT" && url.includes("/observations/")
+      ? new Response(null, { status: 500 })
+      : undefined,
+  );
+  await choose("73.2 kg", "Delete");
+  await eventually(() => expect(notifications.error).toHaveBeenCalled());
+  await eventually(() => expect(listed()).toEqual(["73.2 kg"]));
+  expect(notifications.success).not.toHaveBeenCalled();
+  expect(await stored("weight")).toHaveLength(1);
+});
+
+it("says so when the reading changed elsewhere since it was opened", async () => {
+  const { stored, store, listed } = await setup("weight", [{}]);
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  const [opened] = (await stored("weight")) as [Measurement];
+  await writeSamples(store, [{ ...opened, value: 60 }], OWNER, () => {});
+  await fill("#hlt-value", "71");
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("changed elsewhere"));
+  expect(await stored("weight")).toMatchObject([{ value: 60 }]);
+  await eventually(() => expect(listed()).toEqual(["60 kg"]));
+});
+
+it("finishes a move to another month on the second try, with one reading in the end", async () => {
+  const month = monthKey(at);
+  let fail = true;
+  const { stored, listed } = await setup("weight", [{}], async (init, url) =>
+    fail && init?.method === "PUT" && url.endsWith(`/observations/${month}.ttl`)
+      ? new Response(null, { status: 500 })
+      : undefined,
+  );
+  await choose("73.2 kg", "Edit");
+  await eventually(() => expect(dialog()).not.toBeNull());
+  const day = new Date(at.getTime() - 32 * DAY).toLocaleDateString(navigator.language);
+  const date = [...(dialog()?.querySelectorAll<HTMLInputElement>("input") ?? [])].find(
+    (input) => !["hlt-value", "hlt-second"].includes(input.id),
+  ) as HTMLInputElement;
+  date.id ||= "date";
+  await fill(`[id="${date.id}"]`, day);
+  await act(async () => date.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("may be listed twice"));
+  expect(await stored("weight")).toHaveLength(2);
+  fail = false;
+  await submit();
+  await eventually(() => expect(dialog()).toBeNull());
+  const entries = await stored("weight");
+  expect(entries).toHaveLength(1);
+  expect(monthKey((entries[0] as Measurement).at)).not.toBe(month);
+  // More than 30 days ago, so this month's list no longer has it.
+  await eventually(() => expect(listed()).toEqual([]));
+});

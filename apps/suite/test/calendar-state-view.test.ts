@@ -267,6 +267,13 @@ it("reconciles renamed/deleted occurrences only inside the refreshed range", () 
   expect(
     reconcileOccurrence(original, [], "2026-11-01", "2026-11-02", [original.calendar.url]),
   ).toBe(original);
+  // The folder an imported calendar is in could not be listed; another folder says nothing.
+  const folder = "https://pod.example/integrations/google-calendar/calendar/";
+  const imported = { ...original, calendar: { ...original.calendar, url: `${folder}events.ttl` } };
+  const failed = (url: string) =>
+    reconcileOccurrence(imported, [], "2026-11-01", "2026-11-02", [url]);
+  expect(failed(folder)).toBe(imported);
+  expect(failed(`${folder}other/`)).toBeUndefined();
   const trip = occurrence({ name: "Trip", start: "2026-10-31", end: "2026-11-03" });
   expect(reconcileOccurrence(trip, [], "2026-11-01", "2026-11-02")).toBeUndefined();
 });
