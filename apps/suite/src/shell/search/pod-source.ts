@@ -13,6 +13,7 @@ import {
 import { createSearch, createSearchFeeder } from "@jeswr/suite-sdk/search";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
+import { rankResults } from "../lib/search-rank";
 import type { SearchSource } from "../lib/search-results";
 import { PodIndex, rdfContentType } from "./pod-index";
 import { podSearchResponse } from "./pod-results";
@@ -377,7 +378,8 @@ export function createPodSearchSource(
           local: { search: () => Promise.reject(new Error("Unused: the storage has search")) },
         }).search({ text: query, within: [storageUrl], limit: 1000 }, { signal: combined });
         combined.throwIfAborted();
-        return podSearchResponse(page, scope, account);
+        const found = podSearchResponse(page, scope, account);
+        return { ...found, results: rankResults(query, found.results) };
       }
       let failed = !pod;
       // Report a failure once instead of starting over; the search after that tries again.
@@ -401,8 +403,14 @@ export function createPodSearchSource(
       }
       failed ||= broken;
       broken = false;
+      const found = podSearchResponse(
+        { source: "local", results: index.search(query) },
+        scope,
+        account,
+      );
       return {
-        ...podSearchResponse({ source: "local", results: index.search(query) }, scope, account),
+        ...found,
+        results: rankResults(query, found.results),
         ...(updating ? { indexing: true } : {}),
         // A pod that could not be reached leaves the index as it was, which may be empty.
         ...(partial || failed || changes.size ? { partial: true } : {}),

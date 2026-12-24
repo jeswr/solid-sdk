@@ -369,6 +369,7 @@ export function Library() {
         action: "/bookmarks",
         scopeLabel: "in Bookmarks",
         query: search,
+        suggest: true,
         onSubmit: (words) => filter({ search: words }, "replace"),
       }}
     >

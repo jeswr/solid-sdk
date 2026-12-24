@@ -32,6 +32,7 @@ const MODIFIED = new Set([
   `${NS.DCT}modified`,
   ...SCHEMAS.map((schema) => `${schema}dateModified`),
 ]);
+const DUE = `${NS.WF}dateDue`;
 const TEXT_TYPES = new Set([`${NS.XSD}string`, `${NS.RDF}langString`]);
 /** Text searched per item. Finding a match reads all of it, so it also bounds a slow search. */
 const MAX_BODY = 5000;
@@ -69,6 +70,7 @@ interface Item {
   title: string;
   types: readonly string[];
   modified?: Date;
+  due?: Date;
   body: string;
 }
 interface IndexedItem extends Item {
@@ -107,6 +109,9 @@ export function describeDocument(url: string, dataset: DatasetCore): Map<string,
     } else if (literal && MODIFIED.has(predicate.value)) {
       const modified = new Date(literal.value);
       if (Number.isFinite(modified.getTime())) known.item.modified = modified;
+    } else if (literal && predicate.value === DUE) {
+      const due = new Date(literal.value);
+      if (Number.isFinite(due.getTime())) known.item.due = due;
     } else if (predicate.value === `${NS.RDF}type` && object.termType === "NamedNode")
       known.item.types = [...known.item.types, object.value];
   }
@@ -233,6 +238,7 @@ export class PodIndex {
         parent: containerOf(item.document),
         types: item.types,
         ...(item.modified ? { modified: item.modified } : {}),
+        ...(item.due ? { due: item.due } : {}),
         ...(item.contentType ? { contentType: item.contentType } : {}),
         ...(body ? { snippet: snippet.text.trim() } : {}),
       };

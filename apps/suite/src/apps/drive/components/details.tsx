@@ -56,9 +56,11 @@ function contentsLabel({ files, folders, partial }: FolderContents): string {
 
 function Location({ url }: { url: string }) {
   const { driveRoot, session } = useDrive();
-  const { mayLeavePreview } = useDriveUi();
+  const { leavePreview } = useDriveUi();
   const guardNavigation: MouseEventHandler<HTMLAnchorElement> = (event) => {
-    if (!mayLeavePreview()) event.preventDefault();
+    // Opened in a new tab, the link leaves the preview where it is.
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (!leavePreview()) event.preventDefault();
   };
   const parent = parentOf(url);
   if (!parent || !driveRoot) return <>—</>;

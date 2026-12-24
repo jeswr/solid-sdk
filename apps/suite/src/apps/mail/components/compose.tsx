@@ -413,7 +413,17 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       latest.current.ready &&
       !finished.current &&
       !same(latest.current.fields, latest.current.savedFields);
-    const release = warnBeforeLeaving(unsaved);
+    const release = warnBeforeLeaving(unsaved, {
+      // Moving on inside the suite keeps the draft and goes.
+      save: async () => {
+        // The address is no longer this form's: saving must not write the draft's into it.
+        leaving.current = true;
+        await saveNow.current();
+        const kept = !unsaved();
+        if (!kept) leaving.current = false;
+        return kept;
+      },
+    });
     // A followed link has had its default action replaced by the time the click gets here.
     const follow = (event: MouseEvent) => {
       if (event.defaultPrevented && (event.target as Element | null)?.closest?.("a[href]"))

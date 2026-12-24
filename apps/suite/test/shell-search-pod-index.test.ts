@@ -220,3 +220,17 @@ describe("the pod index", () => {
     expect(index.isCurrent(undated)).toBe(true);
   });
 });
+
+it("knows when a task is due", () => {
+  const url = `${root}tasks/a.ttl`;
+  const due = (value: string) =>
+    describeDocument(
+      url,
+      facts(
+        [`${url}#it`, `${NS.DCT}title`, "Water the peas"],
+        [`${url}#it`, `${NS.WF}dateDue`, value],
+      ),
+    ).get(`${url}#it`)?.due;
+  expect(due("2026-12-24T09:00:00Z")).toEqual(new Date("2026-12-24T09:00:00Z"));
+  expect(due("soon")).toBeUndefined();
+});

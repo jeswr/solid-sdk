@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { SearchIndex } from "../../lib/search";
+import { rankResults } from "../lib/search-rank";
 import type { SearchResult, SearchSource } from "../lib/search-results";
 
 export type LocalSearchItem = SearchResult & { body?: string };
@@ -18,7 +19,7 @@ export function createLocalSearchSource(items: readonly LocalSearchItem[]): Sear
         .search(query)
         .map((hit) => ({ ...(metadata.get(hit.document.id) as SearchResult) }))
         .filter((result) => !scope || result.app === scope);
-      return { results, source: "local", serverSearch: false };
+      return { results: rankResults(query, results), source: "local", serverSearch: false };
     },
   };
 }

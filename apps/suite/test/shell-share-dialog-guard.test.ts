@@ -265,3 +265,54 @@ it("names people whose related access is behind, and gives it back only when ask
   fireEvent.click(screen.getByRole("button", { name: "Give the access shown" }));
   await waitFor(() => expect(matchAccess).toHaveBeenCalledExactlyOnceWith(url, [ASH]));
 });
+
+it("moves on to the new person after adding them, with the people list closed", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  render(h(ShareDialog, defaults(adapter)));
+  await loaded();
+  const picker = screen.getByRole("combobox", { name: "Add people" });
+  picker.focus();
+  fireEvent.change(picker, { target: { value: "https://example.org/sage#me" } });
+  fireEvent.keyDown(picker, { key: "Enter" });
+  const add = screen.getByRole("button", { name: "Add" });
+  add.focus();
+  fireEvent.click(add);
+  await waitFor(() =>
+    expect(
+      document.activeElement?.closest("[data-share-row]")?.getAttribute("data-share-row"),
+    ).toBe("https://example.org/sage#me"),
+  );
+  expect(picker.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("closes on Back on a phone, but not while a save is under way", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} })),
+  );
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const pending = deferred<void>();
+  const write = adapter.setPerson.bind(adapter);
+  vi.spyOn(adapter, "setPerson").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return write(...args);
+  });
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  function Host() {
+    const [open, onOpenChange] = useState(true);
+    return h(ShareDialog, { ...defaults(adapter), open, onOpenChange });
+  }
+  render(h(Host));
+  await loaded();
+  await wait();
+  chooseRole("Ash Reed", "Editor");
+  const done = screen.getByRole("button", { name: "Done" }) as HTMLButtonElement;
+  await waitFor(() => expect(done.disabled).toBe(true));
+  window.history.back();
+  await wait();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  await act(() => pending.resolve());
+  await waitFor(() => expect(done.disabled).toBe(false));
+  window.history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});

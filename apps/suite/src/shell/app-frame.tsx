@@ -25,6 +25,8 @@ type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
   onDetailsOpenChange?: (open: boolean) => void;
   /** The app lays out its own edges and details heading, so the shell adds neither. */
   flush?: boolean;
+  /** What this page searches for, kept in the header's box. */
+  searchQuery?: string | undefined;
   /** One open document: its title replaces the app name, and search makes room for its actions. */
   editor?: boolean;
 };
@@ -91,6 +93,7 @@ export function AppFrame({
   onDetailsOpenChange,
   flush: flushProp = false,
   editor = false,
+  searchQuery,
   ...props
 }: AppFrameProps) {
   const t = useT();
@@ -119,7 +122,12 @@ export function AppFrame({
         context={props.context}
         contextOnly={editor}
         actions={props.actions}
-        search={editor ? null : props.search ? <AppSearch search={props.search} /> : undefined}
+        search={
+          editor ? null : props.search ? (
+            <AppSearch app={props.app} search={props.search} />
+          ) : undefined
+        }
+        {...(searchQuery === undefined ? {} : { searchQuery })}
         {...(props.details || detailsOpen !== undefined
           ? {
               details: {
@@ -140,8 +148,11 @@ export function AppFrame({
   );
 }
 
-/** The app's own page heading. The shell prints none, so level 1 is the page's one h1. */
+/**
+ * The app's own page heading. The shell prints none, so level 1 is the page's one h1. `shell.css`
+ * gives it the suite's one size.
+ */
 export function AppHeading({ level = 1, ...props }: ComponentProps<"h1"> & { level?: 1 | 2 }) {
   const Heading = level === 2 ? "h2" : "h1";
-  return <Heading {...props} />;
+  return <Heading {...(level === 1 ? { "data-page-heading": "" } : {})} {...props} />;
 }

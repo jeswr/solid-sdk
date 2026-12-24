@@ -26,12 +26,14 @@ import {
   type SearchResult,
   type SearchSource,
   searchCoverageNote,
+  searchPageHref,
   updateRecentSearches,
 } from "../lib/search-results";
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { useShortcut } from "../shortcuts/provider";
 import { SearchResultRow } from "./result-row";
+import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
 
 /** Stands for "See all results" among the options; no result or recent search has this ID. */
@@ -196,25 +198,15 @@ function SearchBox({
       <div className={styles.field}>
         <Search className={styles.icon} aria-hidden="true" size={18} strokeWidth={1.75} />
         {scope ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={styles.scope}
-            aria-label={
-              // Visible text leads the name (WCAG 2.5.3 label in name).
-              scopeEnabled
-                ? `in ${scope.label}, remove scope`
-                : `Everywhere, search only in ${scope.label}`
-            }
-            onClick={() => {
+          <ScopeChip
+            label={scope.label}
+            enabled={scopeEnabled}
+            onToggle={() => {
               setScopeEnabled(!scopeEnabled);
               setExpanded(true);
               input.current?.focus();
             }}
-          >
-            {scopeEnabled ? `in ${scope.label} ×` : "Everywhere"}
-          </Button>
+          />
         ) : null}
         <Input
           ref={input}
@@ -229,7 +221,7 @@ function SearchBox({
           }
           value={query}
           autoComplete="off"
-          placeholder={t("search.placeholder")}
+          placeholder={scope && scopeEnabled ? `Search in ${scope.label}` : t("search.placeholder")}
           onChange={(event) => {
             setQuery(event.target.value);
             setExpanded(true);
@@ -317,7 +309,7 @@ function SearchBox({
                   tabIndex={-1}
                   id={`${id}-option-${results.length}`}
                   className={styles.option}
-                  href={`/search?${new URLSearchParams({ q: term, ...(app ? { scope: app } : {}) })}`}
+                  href={searchPageHref(term, app)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     event.preventDefault();

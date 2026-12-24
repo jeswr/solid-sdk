@@ -44,20 +44,17 @@ describe("OfflinePill / SyncStatus", () => {
     const { rerender } = render(<OfflinePill snapshot={saved} onOpen={vi.fn()} />);
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<SyncStatus snapshot={{ ...saved, online: false }} onOpen={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Offline — showing saved copies" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Offline" })).toBeTruthy();
   });
   it.each([
-    [{ online: false }, "Offline — showing saved copies"],
+    [{ online: false }, "Offline"],
     [{ reconnecting: true }, "Reconnecting…"],
     [{ pending: [change] }, "1 change waiting"],
     [{ pending: [change, change, change] }, "3 changes waiting"],
     [{ conflicts: [conflict] }, "1 conflict"],
     [{ conflicts: [conflict, conflict, conflict] }, "3 conflicts"],
-    [{ online: false, pending: [change] }, "Offline — showing saved copies, 1 change waiting"],
-    [
-      { online: false, pending: [change, change, change] },
-      "Offline — showing saved copies, 3 changes waiting",
-    ],
+    [{ online: false, pending: [change] }, "Offline, 1 change waiting"],
+    [{ online: false, pending: [change, change, change] }, "Offline, 3 changes waiting"],
   ])("announces and opens %j", (overrides, label) => {
     const onOpen = vi.fn();
     render(<OfflinePill snapshot={{ ...saved, ...overrides }} onOpen={onOpen} />);
@@ -70,9 +67,9 @@ describe("OfflinePill / SyncStatus", () => {
     const user = userEvent.setup();
     render(<OfflinePill snapshot={{ ...saved, online: false }} onOpen={vi.fn()} variant="icon" />);
     await user.tab();
-    expect((await screen.findByRole("tooltip")).textContent).toBe("Offline — showing saved copies");
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Offline");
     expect(screen.getByRole("button").getAttribute("data-sync-variant")).toBe("icon");
-    expect(screen.getByRole("status").textContent).toBe("Offline — showing saved copies");
+    expect(screen.getByRole("status").textContent).toBe("Offline");
   });
 });
 

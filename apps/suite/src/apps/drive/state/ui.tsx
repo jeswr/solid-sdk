@@ -116,6 +116,8 @@ interface DriveUiValue {
   /** Editors register their dismissal check for dialog and page navigation. */
   readonly registerPreviewGuard: (guard: () => boolean) => () => void;
   readonly mayLeavePreview: () => boolean;
+  /** For a link inside the preview: closes it, after its question. False when the person stays. */
+  readonly leavePreview: () => boolean;
   readonly detailsOpen: boolean;
   readonly setDetailsOpen: (open: boolean | ((open: boolean) => boolean)) => void;
   /** Current Details targets, chosen by selection or explicitly opened. */
@@ -236,6 +238,12 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
     },
     [mayLeavePreview],
   );
+  const leavePreview = useCallback(() => {
+    if (!mayLeavePreview()) return false;
+    activePreview.current = undefined;
+    setPreviewState(undefined);
+    return true;
+  }, [mayLeavePreview]);
   const [detailsOpen, setDetailsOpenState] = useState(false);
   const [detailsItems, setDetailsItems] = useState<readonly DriveItem[]>([]);
   const detailsFocus = useRef<HTMLElement | null>(null);
@@ -323,6 +331,7 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       setPreview,
       registerPreviewGuard,
       mayLeavePreview,
+      leavePreview,
       detailsOpen,
       setDetailsOpen,
       detailsItems,
@@ -339,6 +348,7 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       setPreview,
       registerPreviewGuard,
       mayLeavePreview,
+      leavePreview,
       detailsOpen,
       detailsItems,
       uploadRequest,
