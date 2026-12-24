@@ -398,7 +398,7 @@ export function RecentView() {
       fixedOrder
       groupBy={groupByDay}
       empty={{
-        title: "Nothing recent yet",
+        title: left.length > 0 ? "No recent files to show" : "Nothing recent yet",
         body: "Files you open or change will show up here",
         icon: <Clock size={32} />,
       }}
@@ -617,7 +617,11 @@ export function SearchView() {
       onRetry={load}
       columns={["location", "modified", "size"]}
       empty={{
-        title: query ? "No results" : "Search your Drive",
+        title: !query
+          ? "Search your Drive"
+          : left.length > 0
+            ? "Nothing found in the folders that could be read"
+            : "No results",
         body: query ? "Try another name" : "Type a name in the search box",
         icon: <Search size={32} />,
       }}

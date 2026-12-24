@@ -334,6 +334,15 @@ describe("the bridge", () => {
     expect(asked).toHaveLength(5);
   });
 
+  it("takes no version for a new file sent without its kind", async () => {
+    const { fetch } = script(
+      answer(undefined, 201),
+      answer('"1"', 200, "a", { "content-type": "text/plain" }),
+    );
+    const init = { method: "PUT", body: new Blob(["a"]), headers: { "if-none-match": "*" } };
+    expect((await fetch(Url_, init)).headers.get("etag")).toBeNull();
+  });
+
   it("reads back an access document the server named", async () => {
     const type = { "content-type": "text/plain" };
     const { fetch } = script(
@@ -416,6 +425,7 @@ describe("reading back", () => {
   it("takes no version it can't be sure of", async () => {
     const url = `${FOLDER}a.txt`;
     expect(await stored("text", "text", "text/plain", url)).toBe('"1"');
+    expect(await stored("next", "text", "text/plain", url)).toBeUndefined();
     expect(await stored("", "x".repeat(5 * 1024 * 1024 + 1), "text/turtle", url)).toBeUndefined();
     const reply = (init: ResponseInit) =>
       storedValidator(async () => new Response("text", init), url, "text", "text/plain");

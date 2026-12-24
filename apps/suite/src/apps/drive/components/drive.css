@@ -365,7 +365,16 @@
   min-width: 0;
 }
 .drv-cell-name .drv-rename {
-  width: min(36ch, 40vw);
+  /* Lies over the row, so the columns stay where they are. */
+  position: relative;
+  z-index: 1;
+  width: 0;
+}
+.drv-cell-name .drv-rename > * {
+  width: min(30ch, 40vw);
+}
+.drv-cell-name:has(.drv-rename) .drv-star {
+  visibility: hidden;
 }
 .drv-cell-name .drv-rename input {
   height: 32px;
