@@ -179,7 +179,7 @@ export function AskWorkspace({
             maxLength={2000}
             enterKeyHint="search"
             placeholder={
-              started ? "Ask a follow-up, or something new" : "Ask about plans or people"
+              started ? "Ask a follow-up, or something new" : "Ask about your plans, people or money"
             }
             onChange={(event) => setQuestion(event.target.value)}
             onFocus={(event) => {

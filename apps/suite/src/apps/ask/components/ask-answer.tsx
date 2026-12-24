@@ -13,6 +13,8 @@ import type { AskState } from "../state/controller";
 export const appOf = (slug: string) => suiteApps.find((app) => app.slug === slug);
 const appName = (slug: string) => appOf(slug)?.name ?? slug;
 const FEW = 5;
+/** An answer that was not looked up: other words may get one. "You have no trips in May" stands. */
+const UNREAD = /^(?:I couldn't find an answer|I didn't understand|Nothing in your pod mentions)/u;
 
 function Source({
   item,
@@ -160,6 +162,8 @@ export function AskAnswer({
   if (!answer) return null;
   const byModel = written !== null && !written.notFound;
   const missing = answer.kind === "not-found" && !byModel;
+  // "Add milk to my list": the app that does it, when the answer names one.
+  const doer = byModel || !answer.open ? undefined : appOf(answer.open);
   const sources = byModel ? sent : answer.sources;
   const next = answer.followUps?.length
     ? answer.followUps
@@ -177,12 +181,20 @@ export function AskAnswer({
         ) : (
           <div className="ask-text" data-long={answer.text.length > 180 || undefined}>
             <p>
-              {missing && <SearchX size={22} aria-hidden="true" />}
+              {missing && !doer && <SearchX size={22} aria-hidden="true" />}
               {answer.text}
             </p>
           </div>
         )}
-        {missing && (
+        {doer && (
+          <Button asChild variant="outline" className="ask-open">
+            <Link href={doer.basePath} prefetch={false}>
+              <AppGlyph app={doer.slug} />
+              Open {doer.name}
+            </Link>
+          </Button>
+        )}
+        {missing && !doer && (scope || UNREAD.test(answer.text)) && (
           <p className="ask-muted">
             {scope
               ? `Only ${appName(scope)} was searched. Try all apps, or other words.`

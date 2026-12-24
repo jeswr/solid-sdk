@@ -157,6 +157,10 @@
   margin-left: auto;
   color: var(--foreground-muted);
 }
+.ask-open {
+  width: fit-content;
+  margin-top: var(--space-4);
+}
 .ask-understood span {
   color: var(--foreground);
 }
