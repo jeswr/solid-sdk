@@ -64,10 +64,13 @@ export function isUnusual(kind: MetricKind, value: number): boolean {
   const [least, most] = USUAL[kind];
   return value < least || value > most;
 }
-/** Whole days in the browser's time zone, ending with the day of `now`. */
-export function metricRange(range: "7d" | "30d" | "1y", now: Date): Range {
+/**
+ * Whole days in the browser's time zone, ending with the day of `now`, or `back` as many days
+ * before that.
+ */
+export function metricRange(range: "7d" | "30d" | "1y", now: Date, back = 0): Range {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 365;
-  return { start: shift(now, 1 - days), end: shift(now, 1) };
+  return { start: shift(now, 1 - days * (back + 1)), end: shift(now, 1 - days * back) };
 }
 /** Readings from a file have the same address each time that file is imported. */
 const IMPORTED = /#(?:apple|csv)-[^#]*$/;

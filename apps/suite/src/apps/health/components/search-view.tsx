@@ -9,7 +9,6 @@ import { diaryLabel } from "../lib/data/diary";
 import { CATALOGUE } from "../lib/data/metrics";
 import { loadRecords } from "../lib/data/records";
 import { workoutKind, workoutName } from "../lib/data/workout-stats";
-import { listWorkouts } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
 import { shortDay } from "../lib/format";
 import { useDiary } from "../state/diary-context";
@@ -25,14 +24,14 @@ const ALSO = {
 };
 const empty = (result: { items: { name: string; href: string }[] }) => result.items.length === 0;
 export function SearchView({ query }: { query: string }) {
-  const { store, session, invalidate } = useHealth();
+  const { store, invalidate } = useHealth();
   const { state: diary, failures } = useDiary();
   const loader = useCallback(async () => {
     const results = await Promise.allSettled([
       loadRecords(store, "medications"),
       loadRecords(store, "conditions"),
       loadRecords(store, "immunisations"),
-      listWorkouts(store, session.fetch),
+      store.loadWorkouts(),
     ]);
     const [medications, conditions, immunisations, workouts] = results;
     const records = [medications, conditions, immunisations].flatMap((result) =>
@@ -63,7 +62,7 @@ export function SearchView({ query }: { query: string }) {
         })),
       ],
     };
-  }, [store, session]);
+  }, [store]);
   const state = useHealthResource(loader, empty);
   const items = [
     ...(diary.status === "ready" || diary.status === "empty" ? diary.data : []).map((entry) => ({

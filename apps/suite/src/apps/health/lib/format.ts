@@ -67,6 +67,12 @@ export function spanLabel(first: Date, last: Date, now: Date): string {
   const start = first.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" });
   return `${start} – ${end}`;
 }
+/** "Dec 2024 – Dec 2025", for a period of about a year. */
+export function monthsLabel(first: Date, last: Date): string {
+  const month = (at: Date) =>
+    at.toLocaleDateString(dateLocale(), { month: "short", year: "numeric" });
+  return `${month(first)} – ${month(last)}`;
+}
 /** Seconds as people say them: "7 h 12 min". */
 export function durationText(seconds: number): string {
   const minutes = Math.round(seconds / 60);

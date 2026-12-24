@@ -5,26 +5,28 @@ import type { MetricKind } from "./metrics.js";
 
 /** QUDT units that Health can turn into its own, by the UCUM code that means the same. */
 const CODES = new Map<string, string>(
-  [
-    ["KiloGM", "kg"],
-    ["GM", "g"],
-    ["LB", "[lb_av]"],
-    ["LB_M", "[lb_av]"],
-    ["OZ", "[oz_av]"],
-    ["OZ_M", "[oz_av]"],
-    ["Stone_UK", "[stone_av]"],
-    ["MilliM_HG", "mm[Hg]"],
-    ["KiloPA", "kPa"],
-    ["MilliSEC", "ms"],
-    ["SEC", "s"],
-    ["MIN", "min"],
-    ["HR", "h"],
-    ["DAY", "d"],
-    ["BEAT-PER-MIN", "/min"],
-    ["PER-MIN", "/min"],
-    ["NUM", "1"],
-    ["UNITLESS", "1"],
-  ].map(([name, code]) => [`${NS.UNIT}${name}`, code] as const),
+  (
+    [
+      ["KiloGM", "kg"],
+      ["GM", "g"],
+      ["LB", "[lb_av]"],
+      ["LB_M", "[lb_av]"],
+      ["OZ", "[oz_av]"],
+      ["OZ_M", "[oz_av]"],
+      ["Stone_UK", "[stone_av]"],
+      ["MilliM_HG", "mm[Hg]"],
+      ["KiloPA", "kPa"],
+      ["MilliSEC", "ms"],
+      ["SEC", "s"],
+      ["MIN", "min"],
+      ["HR", "h"],
+      ["DAY", "d"],
+      ["BEAT-PER-MIN", "/min"],
+      ["PER-MIN", "/min"],
+      ["NUM", "1"],
+      ["UNITLESS", "1"],
+    ] as readonly (readonly [string, string])[]
+  ).map(([name, code]) => [`${NS.UNIT}${name}`, code] as const),
 );
 /** Heart rate and steps have one unit each, so nothing is converted. */
 const MEASURES: Partial<Record<MetricKind, Measure>> = {

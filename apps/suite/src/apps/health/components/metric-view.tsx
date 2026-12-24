@@ -12,17 +12,18 @@ import {
   IconButton,
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { average } from "../lib/data/dashboard";
-import { CATALOGUE } from "../lib/data/metrics";
+import { CATALOGUE, metricRange } from "../lib/data/metrics";
 import { periodChange } from "../lib/data/period-change";
 import { canChange } from "../lib/data/readings";
-import { diaryDay } from "../lib/diary-time";
+import { diaryDay, shift } from "../lib/diary-time";
 import {
   chartValueText,
   isTotal,
+  monthsLabel,
   readingText,
   spanLabel,
   unitText,
@@ -148,9 +149,11 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const [table, setTable] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const kind: MetricKind = card.kinds[0];
-  const primary = useMetric(kind, range);
+  /** How many periods before the current one. */
+  const [back, setBack] = useState(0);
+  const primary = useMetric(kind, range, back);
   // A null secondary metric keeps hook order fixed without duplicate shard reads.
-  const secondary = useMetric(card.kinds[1] ?? null, range);
+  const secondary = useMetric(card.kinds[1] ?? null, range, back);
   const { invalidate, removeReading, store } = useHealth();
   const heading = useRef<HTMLHeadingElement>(null);
   const deleted = useRef(false);
@@ -158,6 +161,13 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
   const pressure = card.id === "blood-pressure";
   const weekly = range === "1y";
   const now = new Date();
+  const period = metricRange(range, now, back);
+  const lastDay = shift(period.end, -1);
+  const span = weekly ? monthsLabel(period.start, lastDay) : spanLabel(period.start, lastDay, now);
+  const move = (by: number) => {
+    setBack(back + by);
+    setShown(PAGE);
+  };
   const primaryData =
     primary.status === "ready" || primary.status === "empty" ? primary.data : null;
   const secondaryData =
@@ -207,7 +217,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
       card.id,
       buckets.filter((bucket) => !partial || bucket.key !== diaryDay(now)),
       weekly,
-      diaryDay(now),
+      diaryDay(lastDay),
     ),
   );
   const entries = entriesOf(kind, primaryData?.entries ?? [], secondaryData?.entries ?? []);
@@ -236,6 +246,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
               aria-pressed={range === value}
               onClick={() => {
                 setRange(value);
+                setBack(0);
                 setShown(PAGE);
               }}
             >
@@ -247,6 +258,21 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
           {table ? "Show as chart" : "Show as table"}
         </button>
       </div>
+      <section className="hlt-week-nav" aria-label="Period">
+        <Button variant="ghost" size="sm" aria-label="Earlier" onClick={() => move(1)}>
+          <ChevronLeft size={20} aria-hidden="true" />
+        </Button>
+        <p role="status">{span}</p>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Later"
+          disabled={back === 0}
+          onClick={() => move(-1)}
+        >
+          <ChevronRight size={20} aria-hidden="true" />
+        </Button>
+      </section>
       {primary.status === "loading" || secondary.status === "loading" ? (
         <LoadingSkeleton preset="detail" label="Loading metric history" />
       ) : primary.status === "error" || secondary.status === "error" ? (
@@ -258,7 +284,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
             body={
               weekly
                 ? "Add a reading, or import some from Apple Health or a spreadsheet."
-                : "Choose a longer range or add a reading."
+                : "Choose a longer range, look earlier or add a reading."
             }
             primaryAction={
               <Button onClick={() => add(card.id)}>Add {card.label.toLowerCase()}</Button>
@@ -270,7 +296,8 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
         <>
           <section className="hlt-panel" aria-label={`${card.label} trend`}>
             <p className="hlt-latest">
-              {isTotal(kind) ? "Most recent entry" : "Latest"}: <strong>{latest.text}</strong>{" "}
+              {back ? "Last in this period" : isTotal(kind) ? "Most recent entry" : "Latest"}:{" "}
+              <strong>{latest.text}</strong>{" "}
               <span className="hlt-muted">{whenLabel(latest.readings[0] as Measurement, now)}</span>
             </p>
             {table ? (
@@ -286,7 +313,7 @@ function MetricContent({ card }: { card: (typeof CATALOGUE)[number] }) {
                 unit={card.unit}
                 format={format}
                 weekly={weekly}
-                label={`${card.label}, ${weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
+                label={`${card.label}, ${back ? `${weekly ? "each week's average" : "each day"}, ${span}` : weekly ? "each week's average over the last year" : `each day over the last ${range === "7d" ? "7" : "30"} days`}.`}
               />
             )}
             <ChangeText changes={changes} format={format} now={now} />

@@ -178,11 +178,12 @@ it("refuses a workout that isn't over, and one with impossible fields", async ()
 });
 
 it("keeps what was typed when saving fails, and says when the workout changed elsewhere", async () => {
-  const { pod, store, show, session } = await healthUi("https://own-conflict.test/");
-  const real = session.fetch;
   let failing = false;
-  session.fetch = async (url, init) =>
-    failing && init?.method === "PUT" ? new Response(null, { status: 500 }) : real(url, init);
+  const { pod, store, show } = await healthUi(
+    "https://own-conflict.test/",
+    (fetch) => async (url, init) =>
+      failing && init?.method === "PUT" ? new Response(null, { status: 500 }) : fetch(url, init),
+  );
   const list = await show(h(WorkoutsView));
   await eventually(() => control("Add workout"));
   failing = true;
@@ -224,5 +225,20 @@ it("offers no form for a workout imported from a file", async () => {
   await eventually(() => control("Delete"));
   expect(() => control("Edit")).toThrow();
   await says(page.host, "Climb");
+  await page.unmount();
+});
+
+// Searching read the route of every workout there is, to show their names.
+it("finds a workout without reading its route", async () => {
+  const read: string[] = [];
+  const { store, show } = await healthUi("https://own-search.test/", (fetch) => (input, init) => {
+    read.push(String(input));
+    return fetch(input, init);
+  });
+  const { sampleGpx } = await import("../src/apps/health/demo/sample");
+  await importGpx(store, "run", sampleGpx(new Date("2026-10-28T09:00:00Z")));
+  const page = await show(h(SearchView, { query: "riverside" }));
+  await says(page.host, "Riverside run");
+  expect(read.filter((url) => url.endsWith(".gpx"))).toEqual([]);
   await page.unmount();
 });

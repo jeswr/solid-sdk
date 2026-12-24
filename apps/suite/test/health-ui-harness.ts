@@ -6,7 +6,9 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import { act, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
 
-export async function healthUi(root: string) {
+type Fetch = typeof globalThis.fetch;
+/** `through` sees what the pages ask of the pod, and may answer instead. */
+export async function healthUi(root: string, through?: (pod: Fetch) => Fetch) {
   vi.stubGlobal("matchMedia", window.matchMedia);
   const owner = `${root}profile#me`;
   const pod = createDemoPod({ root });
@@ -16,7 +18,7 @@ export async function healthUi(root: string) {
     webId: owner,
     displayName: "Alice",
     storageUrl: root,
-    fetch: (input, init) => pod.fetch(input, init),
+    fetch: through?.(pod.fetch) ?? pod.fetch,
     subscribe: pod.subscribe,
     reset: async () => {},
   };

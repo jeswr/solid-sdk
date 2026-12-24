@@ -294,6 +294,19 @@ test("a workout is imported, deleted with its route, and brought back", async ({
   await expect(page.getByRole("heading", { level: 1, name: "Import" })).toBeVisible();
 });
 
+test("earlier weeks of a measure can be looked back at", async ({ page }) => {
+  await ready(page, "/health/m/weight", "Weight");
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  const period = page.getByRole("region", { name: "Period", exact: true });
+  await expect(period.getByRole("status")).toHaveText(/26 Oct – 1 Nov/);
+  await expect(period.getByRole("button", { name: "Later", exact: true })).toBeDisabled();
+  await period.getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(period.getByRole("status")).toHaveText(/19 Oct – 25 Oct/);
+  await expect(page.getByText(/^Last in this period:/)).toBeVisible();
+  await accessible(page);
+  await noSidewaysScroll(page);
+});
+
 test("a workout is added by hand, counted this week, changed, deleted and brought back", async ({
   page,
 }) => {

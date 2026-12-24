@@ -62,6 +62,7 @@ async function setup(readings: readonly Stored[]) {
     displayName: "Alice",
     storageUrl: ROOT,
     fetch: pod.fetch,
+    publicFetch: pod.fetch,
     subscribe: pod.subscribe,
   };
   return { store, session };

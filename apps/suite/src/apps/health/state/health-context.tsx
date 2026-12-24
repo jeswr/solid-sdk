@@ -360,11 +360,14 @@ export function useHealthResource<T>(
 }
 const EMPTY_MEASUREMENTS: Measurement[] = [];
 const noEntries = (data: { entries: Measurement[] }) => data.entries.length === 0;
-export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
+export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", back = 0) {
   const { store, pending, clock, acknowledge, readingEdits, readingReadGeneration } = useHealth();
   const day = diaryDay(clock);
-  const bounds = useMemo(() => metricRange(range, new Date(`${day}T12:00:00`)), [range, day]);
-  const signature = `${kind}:${range}:${day}`;
+  const bounds = useMemo(
+    () => metricRange(range, new Date(`${day}T12:00:00`), back),
+    [range, day, back],
+  );
+  const signature = `${kind}:${range}:${day}:${back}`;
   const loader = useCallback(async () => {
     const generation = readingReadGeneration();
     return {
