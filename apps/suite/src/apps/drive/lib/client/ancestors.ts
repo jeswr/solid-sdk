@@ -16,6 +16,7 @@ import {
   ownAccessGuards,
   privateAcl,
   requireAccess,
+  samePolicy,
 } from "./access";
 import { discardVersion, ownsEmptyContainer } from "./cleanup";
 import {
@@ -27,7 +28,6 @@ import {
 } from "./commit";
 import { rethrowPendingDeletion } from "./deletion";
 import { type ProtectionRequirement, protectionLedger } from "./protection-ledger";
-import { sameGraph } from "./rdf";
 
 // Shared by all clients in this tab, including the fresh client used by undo.
 const provisioning = new Map<string, Promise<void>>();
@@ -175,7 +175,7 @@ export function ancestorGuard(options: {
     }
     if (
       own.status !== "known" ||
-      !sameGraph(
+      !samePolicy(
         access.retarget(policy, required.from, url, own.policy.url).dataset,
         own.policy.dataset,
       )
@@ -432,7 +432,7 @@ export function ancestorGuard(options: {
             const own = await access.snapshot(container, current.headers);
             if (
               own.status !== "known" ||
-              !sameGraph(
+              !samePolicy(
                 access.retarget(plan.policy, container, container, own.policy.url).dataset,
                 own.policy.dataset,
               )

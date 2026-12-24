@@ -99,10 +99,15 @@ function ConfirmAction({
   );
 }
 
+const REMOVE_FAILURES: Record<string, string> = {
+  "access-unverified":
+    "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people.",
+  "access-elsewhere":
+    "Removed from the member list, but they can still open this room: a folder it is in is shared with them or with everyone. Change who can open that folder in Permissions.",
+};
 const removeMemberFailure = (failure: unknown): string =>
-  failure instanceof ChatModelError && failure.code === "access-unverified"
-    ? "Removed from the member list, but couldn't confirm their access was removed. Check access from Add people."
-    : "Couldn't remove this person. Try again.";
+  (failure instanceof ChatModelError && REMOVE_FAILURES[failure.code]) ||
+  "Couldn't remove this person. Try again.";
 /**
  * The creator's Remove control for one member, named for them (`name` is plain text). The person
  * loses access to the room; what they already posted stays in its history.

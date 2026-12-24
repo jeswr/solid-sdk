@@ -14,6 +14,7 @@ import { peopleWac, preserveGroupWac, wacGroupIds } from "@jeswr/suite-groups";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { wacView } from "../../../../lib/wac-view";
 import {
   clearInside,
   type InsideAccess,
@@ -116,7 +117,7 @@ export class TasksSharingAdapter implements SharingAdapter {
   constructor(private readonly options: Options) {
     this.caps = { ...tasksShareCapabilities, notifyAgents: options.announce !== undefined };
     this.contents = options.folderUrl;
-    this.fetch = refuseRedirects(options.fetch);
+    this.fetch = refuseRedirects(wacView(options.fetch, options.storageUrl));
     this.io = new RdfIO(this.fetch);
     this.tracker = new WacSharingAdapter({
       fetch: async (input, init) => {

@@ -138,9 +138,10 @@ async function seedAccount(name) {
 }
 
 /**
- * A stock CSS root with ACP gives everyone Read, Write and Control over every pod below it, and
- * the suite refuses to keep anything private there. Close it as an operator has to: the root
- * stays listed and passes nothing on. SUITE_CSS_ACCESS=acp-open leaves it as it comes.
+ * CSS's `default.json` creates a public root. Under ACP that gives everyone Read, Write and Control
+ * over every pod below it, and the suite refuses to keep anything private there. Close it as an
+ * operator has to: the root stays listed and passes nothing on. SUITE_CSS_ACCESS=acp-open leaves
+ * it as it comes. (CSS's own `file-acp.json` creates no root, so its pods are closed.)
  */
 async function closeAcpRoot() {
   const url = new URL(".acr", origin);

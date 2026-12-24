@@ -8,6 +8,7 @@ import { verifyPrivateIndexAccess } from "../../apps/docs/lib/model/type-index-a
 import { privateAcl } from "../../apps/drive/lib/client/access";
 import type { SharingSession } from "../../apps/drive/lib/sharing/adapter";
 import { ensurePrivateTasksAccess } from "../../apps/tasks/state/access";
+import { wacView } from "../../lib/wac-view";
 import { clearInside, type InsideOptions } from "./inside-access";
 import { ShareError } from "./types";
 import { WacSharingAdapter } from "./wac-adapter";
@@ -68,7 +69,7 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
   private readonly http: typeof fetch;
   private readonly loaded = new Set<string>();
   constructor(private readonly session: SharingSession & { mode: string }) {
-    const http = wacOnlyFetch(session.fetch);
+    const http = wacOnlyFetch(wacView(session.fetch, session.storageUrl));
     super({ ...session, fetch: http });
     this.http = http;
   }

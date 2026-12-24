@@ -798,6 +798,82 @@ test.each([
   expect(heads).toBe(2);
 });
 
+/** Answers for a server that gives each pod a hostname; every other address is the host's own. */
+function ownHostFixture(answer: () => Response | Promise<Response>) {
+  const f = fixture();
+  const own = new URL(base);
+  own.hostname = `alice.${own.hostname}`;
+  const card = `${own.href}profile/card#me`;
+  const heads: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (init?.method === "HEAD") heads.push(url);
+    return url === own.href ? answer() : f.fetch(input, init);
+  };
+  const login = vi.fn(async () => ({ ...identity, webId: card, storages: [own.href] }));
+  const podAuth = { fetch: f.profileFetch, login } as unknown as PodAuth;
+  f.responses.set("/webid", () => Response.json({ webIdLinks: { [card]: "/unused-link" } }));
+  const client = createRegistration({ accountApi: index, podAuth, fetch });
+  return { ...f, own: own.href, card, heads, client };
+}
+
+test("a server may give the new pod a hostname of its own", async () => {
+  const f = ownHostFixture(() => new Response(null, { status: 404 }));
+  f.responses.set("/pod", () => Response.json({ pod: f.own, webId: f.card }));
+  expect(await f.client.register(request)).toMatchObject({ webId: f.card, storages: [f.own] });
+  expect(String(f.profileFetch.mock.calls[0]![0])).toBe(f.card.split("#")[0]);
+});
+
+test.each([
+  ["another name's hostname", "https://mallory.HOST/", undefined],
+  ["another host", "https://alice.attacker.example/", undefined],
+  ["a folder on the hostname", "OWNx/", undefined],
+  ["a WebID outside the pod", "OWN", webId],
+])("a pod address that is not this name's is refused: %s", async (_name, address, card) => {
+  const f = ownHostFixture(() => new Response(null, { status: 404 }));
+  const pod = address.replace("HOST", new URL(base).host).replace("OWN", f.own);
+  f.responses.set("/pod", () => Response.json({ pod, webId: card ?? `${pod}profile/card#me` }));
+  await expect(f.client.register(request)).rejects.toMatchObject({
+    code: "invalid-response",
+    step: "pod",
+  });
+  expect(f.profileFetch).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["taken", () => new Response(null, { status: 200 }), "username-taken"],
+  ["private", () => new Response(null, { status: 401 }), "username-taken"],
+  ["free", () => new Response(null, { status: 404 }), "registration-failed"],
+  ["unresolvable", () => Promise.reject(new TypeError("Failed to fetch")), "registration-failed"],
+])("a refused pod is also looked for at its own hostname: %s", async (_name, answer, code) => {
+  const f = ownHostFixture(answer);
+  f.responses.set("/pod", () => new Response("secret", { status: 400 }));
+  await expect(f.client.register(request)).rejects.toMatchObject({ step: "pod", code });
+  expect(f.heads.at(-1)).toBe(f.own);
+});
+
+test("a server at an IP address has no hostnames for pods", async () => {
+  const f = fixture();
+  const heads: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (init?.method === "HEAD") heads.push(url);
+    return url === "https://127.0.0.1/" ? new Response(null) : f.fetch(input, init);
+  };
+  const client = createRegistration({
+    accountApi: "https://127.0.0.1/.account/",
+    podAuth: f.podAuth,
+    fetch,
+  });
+  f.responses.set("/pod", () => new Response(null, { status: 400 }));
+  await expect(client.register(request)).rejects.toMatchObject({ code: "registration-failed" });
+  expect(heads).not.toContain("https://127.0.0.1/");
+  f.responses.set("/pod", () =>
+    Response.json({ pod: "https://127.0.0.1/", webId: "https://127.0.0.1/profile/card#me" }),
+  );
+  await expect(client.register(request)).rejects.toMatchObject({ code: "invalid-response" });
+});
+
 test("a password login rejection is not mistaken for a weak enrollment password", async () => {
   const f = fixture();
   f.responses.set("/login", () => new Response(null, { status: 400 }));

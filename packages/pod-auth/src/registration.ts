@@ -122,6 +122,16 @@ export function createRegistration(options: RegistrationOptions): Registration {
     const pod = new URL(`${name}/`, `${host.replace(/\/+$/, "")}/`).href;
     return { pod, webId: `${pod}profile/card#me` };
   };
+  /** The same name as a hostname of its own, as servers with a subdomain per pod give it. */
+  const ownHost = (name: string): RegistrationPreview | undefined => {
+    const pod = new URL(previewUrls(name).pod);
+    pod.pathname = pod.pathname.slice(0, -`${name}/`.length);
+    const hostname = `${name}.${pod.hostname}`;
+    pod.hostname = hostname;
+    // An IP address has no hostnames below it, and the assignment leaves it as it was.
+    if (pod.hostname !== hostname) return undefined;
+    return { pod: pod.href, webId: `${pod.href}profile/card#me` };
+  };
   const control = (document: Json, group: string, key: string): string => {
     const value = object(object(document.controls)[group])[key];
     if (typeof value !== "string" || value.length === 0)
@@ -168,7 +178,8 @@ export function createRegistration(options: RegistrationOptions): Registration {
       if (
         response.status === 400 &&
         typeof body?.name === "string" &&
-        (await checkUsername(body.name, { signal })) !== "available"
+        ((await probe(previewUrls(body.name).pod, signal)) !== "available" ||
+          (await takenAtOwnHost(body.name, signal)))
       )
         throw new RegistrationError("username-taken", "pod");
       // The local password policy already passed, so a 400 from password enrollment means the
@@ -187,19 +198,16 @@ export function createRegistration(options: RegistrationOptions): Registration {
     }
     return object(await response.json());
   };
-  const checkUsername: Registration["checkUsername"] = async (name, opts) => {
-    if (!validUsername(name)) return "invalid";
+  const probe = async (
+    pod: string,
+    signal: AbortSignal | undefined,
+  ): Promise<UsernameAvailability> => {
     try {
-      opts?.signal?.throwIfAborted();
-      const response = await publicFetch(previewUrls(name).pod, {
-        method: "HEAD",
-        credentials: "omit",
-        signal: opts?.signal,
-      });
-      opts?.signal?.throwIfAborted();
+      signal?.throwIfAborted();
+      const response = await publicFetch(pod, { method: "HEAD", credentials: "omit", signal });
+      signal?.throwIfAborted();
       void response.body?.cancel().catch(() => {});
-      if (response.redirected || (response.url !== "" && response.url !== previewUrls(name).pod))
-        throw new Error();
+      if (response.redirected || (response.url !== "" && response.url !== pod)) throw new Error();
       if (response.status === 404) return "available";
       if (response.ok) return "taken";
       if (response.status === 401 || response.status === 403) return "unknown";
@@ -208,6 +216,15 @@ export function createRegistration(options: RegistrationOptions): Registration {
       throw new RegistrationError("registration-failed", "check");
     }
   };
+  /** A pod with a hostname of its own shows only there. A name that does not resolve is free. */
+  const takenAtOwnHost = async (name: string, signal: AbortSignal | undefined) => {
+    const own = ownHost(name);
+    return (
+      own !== undefined && (await probe(own.pod, signal).catch(() => "available")) !== "available"
+    );
+  };
+  const checkUsername: Registration["checkUsername"] = async (name, opts) =>
+    validUsername(name) ? probe(previewUrls(name).pod, opts?.signal) : "invalid";
   return {
     methods: Object.freeze(["password"]),
     previewUrls,
@@ -245,7 +262,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
         opts = { signal: opts.signal, onStep: opts.onStep };
         if (api === null || issuer === null)
           throw new RegistrationError("registration-closed", step);
-        const preview = previewUrls(username);
+        let preview = previewUrls(username);
         if (
           !displayName.trim() ||
           // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject controls n3 can emit literally.
@@ -291,6 +308,10 @@ export function createRegistration(options: RegistrationOptions): Registration {
           name: username,
           settings: { linkStorage: true },
         });
+        // The server decides between a path and a hostname of the pod's own. Only the two addresses
+        // this name can have at this host are taken from it.
+        const own = ownHost(username);
+        if (own && result.pod === own.pod) preview = own;
         if (result.pod !== preview.pod) throw new RegistrationError("invalid-response", step);
         created.podUrl = preview.pod;
         if (result.webId !== preview.webId) throw new RegistrationError("invalid-response", step);

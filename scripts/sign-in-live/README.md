@@ -22,5 +22,9 @@ Run the protocol check locally with `node scripts/sign-in-live/check.mjs`. Set
 
 `providers.json` → `removed` records providers taken off the sign-in screens because the check
 showed apps cannot sign in there. solidweb.org (Node Solid Server) was removed on 2026-11-11: its
-`/authorize` rejects Client Identifier Document client IDs with 401. The suite's own test IdP
+`/authorize` rejects Client Identifier Document client IDs with 401. Registering the app with the
+server instead is not a safe way round (read from Node Solid Server 6.0.0, `@solid/oidc-op`): it never checks
+a PKCE verifier, so a stolen code is enough to sign in; it returns DPoP-bound tokens labelled
+`Bearer`, which our client refuses as a downgrade; and its metadata claims Solid-OIDC support, so it
+cannot be told apart from a server that works. The fix belongs in that server. The suite's own test IdP
 (idp.solid-test.jeswr.org) was removed on 2026-11-19 when its AWS host was retired.

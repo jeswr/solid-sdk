@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
+import { wacView } from "../../../lib/wac-view";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
 import type { SharingAdapter } from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter, wacOnlyFetch } from "../../../shell/share/verified-wac-adapter";
@@ -56,7 +57,7 @@ export async function discoverNoteShares(
   found: (url: string, shared: boolean, collaborators: string[]) => void,
   adapter: SharingAdapter = new WacSharingAdapter({
     ...session,
-    fetch: wacOnlyFetch(session.fetch),
+    fetch: wacOnlyFetch(wacView(session.fetch, session.storageUrl)),
   }),
 ) {
   for (let offset = 0; offset < urls.length && !signal.aborted; offset += 4) {
