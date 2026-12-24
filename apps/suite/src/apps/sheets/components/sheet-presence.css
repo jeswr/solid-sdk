@@ -15,7 +15,8 @@
   overflow: hidden;
   padding: 1px var(--space-1);
   background: var(--sht-person);
-  color: #000;
+  /* The same colours in both themes, all light enough for black. */
+  color: black;
   font: 600 11px / 14px var(--font-ui);
   text-overflow: ellipsis;
   white-space: nowrap;

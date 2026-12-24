@@ -3,10 +3,12 @@
  * The ready-made spreadsheets. Each is a whole workbook: formulas, formats, drop-downs and a few
  * example rows to type over. Dates start from today, in the order the reader writes them.
  */
+
 import { dateLocale } from "@/lib/dates";
 import type { Snapshot } from "../model/snapshot";
 import { indexToColumn } from "../refs/notation";
 import { CONDITIONAL_FORMATS, VALIDATIONS } from "../xlsx/rules";
+import { COLOURS } from "./colours";
 
 interface Style {
   [key: string]: Style | string | number;
@@ -28,13 +30,12 @@ interface Rule {
   rule: Record<string, unknown>;
 }
 
-const GREEN = "#0f6e56";
-const EDGE = { s: 1, cl: { rgb: "#b9c4c0" } };
+const EDGE = { s: 1, cl: { rgb: COLOURS.edge } };
 const style = {
   title: { fs: 20, bl: 1, vt: 2 },
-  hint: { cl: { rgb: "#5f6b67" }, vt: 2 },
-  head: { bl: 1, bg: { rgb: GREEN }, cl: { rgb: "#ffffff" }, vt: 2 },
-  headEnd: { bl: 1, bg: { rgb: GREEN }, cl: { rgb: "#ffffff" }, ht: 3, vt: 2 },
+  hint: { cl: { rgb: COLOURS.quiet }, vt: 2 },
+  head: { bl: 1, bg: { rgb: COLOURS.heading }, cl: { rgb: COLOURS.headingText }, vt: 2 },
+  headEnd: { bl: 1, bg: { rgb: COLOURS.heading }, cl: { rgb: COLOURS.headingText }, ht: 3, vt: 2 },
   label: { bl: 1 },
   end: { ht: 3 },
   wrap: { tb: 3, vt: 1 },
@@ -43,7 +44,7 @@ const style = {
   totalMoney: { bl: 1, bd: { t: EDGE }, n: { pattern: "#,##0.00" } },
   percent: { n: { pattern: "0%" } },
   number: { n: { pattern: "0000" }, ht: 1 },
-  time: { n: { pattern: "hh:mm" }, cl: { rgb: "#5f6b67" }, ht: 3, vt: 1 },
+  time: { n: { pattern: "hh:mm" }, cl: { rgb: COLOURS.quiet }, ht: 3, vt: 1 },
 } satisfies Record<string, Style>;
 
 /** The numbers of a date in the reader's order: 24/12/2026, 12/24/2026 or 24.12.2026. */
@@ -180,11 +181,14 @@ const rows = (startColumn: number, endColumn: number, first: number, last: numbe
 const between = (first: number, last: number) =>
   Array.from({ length: last - first + 1 }, (_, index) => first + index);
 
-const RED = { cl: { rgb: "#b3261e" } };
-const chip = (cl: string, bg: string): Style => ({ cl: { rgb: cl }, bg: { rgb: bg } });
-const DONE = chip("#0b5d46", "#d3efe4");
-const DOING = chip("#7a4b00", "#fdebc8");
-const STUCK = chip("#93201a", "#fbdcd9");
+const RED = { cl: { rgb: COLOURS.warning } };
+const chip = ({ text, fill }: { text: string; fill: string }): Style => ({
+  cl: { rgb: text },
+  bg: { rgb: fill },
+});
+const DONE = chip(COLOURS.done);
+const DOING = chip(COLOURS.doing);
+const STUCK = chip(COLOURS.stuck);
 
 interface Today {
   date: string;
@@ -283,7 +287,7 @@ function todo({ date, today }: Today) {
     .choices(2, [first, last], ["High", "Medium", "Low"])
     .when(all(1), `$B${first}="Done"`, DONE)
     .when(all(1), `$B${first}="Doing"`, DOING)
-    .when(all(0), `$B${first}="Done"`, { cl: { rgb: "#5f6b67" }, st: { s: 1 } })
+    .when(all(0), `$B${first}="Done"`, { cl: { rgb: COLOURS.quiet }, st: { s: 1 } })
     .when(all(2), `AND($C${first}="High",$B${first}<>"Done")`, { ...RED, bl: 1 })
     .when(all(3), `AND($D${first}<>"",$D${first}<TODAY(),$B${first}<>"Done")`, { ...RED, bl: 1 })
     .snapshot(date);
@@ -425,8 +429,8 @@ function tracker({ date, today }: Today) {
         min: { type: "num", value: 0 },
         max: { type: "num", value: 1 },
         isGradient: false,
-        positiveColor: "#a5dbc8",
-        nativeColor: "#a5dbc8",
+        positiveColor: COLOURS.bar,
+        nativeColor: COLOURS.bar,
       },
     })
     .snapshot(date);
