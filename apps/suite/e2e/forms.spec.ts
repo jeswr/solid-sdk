@@ -450,6 +450,9 @@ test("a grid asks for every row, and a file comes with the answer", async ({ pag
   await fits(page);
   const link = await openToAll(page);
 
+  // A chat that shows the link says what it is for, before anything of the form is read.
+  const seen = await (await page.request.get(link)).text();
+  expect(seen).toContain('property="og:title" content="You&#x27;re invited to answer a form"');
   await page.goto(link);
   const row = (name: string) => page.getByRole("radiogroup", { name });
   await row("The route").getByRole("radio", { name: "Good" }).click();
