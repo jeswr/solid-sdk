@@ -54,6 +54,38 @@ it("retries an over-size message page with half the rows instead of stalling (re
   expect(state(result.next).seen).toEqual({ [chatKey]: at(12) });
 });
 
+it("reads a page again with fewer rows when its rows outgrow the cursor once escaped", async () => {
+  // Quotes double when a row is quoted, and double again inside the cursor.
+  const rows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      row({
+        id: `q${from + i}`,
+        lastModifiedDateTime: at(59 - from - i),
+        body: { contentType: "text", content: '"'.repeat(8_000) },
+      }),
+    );
+  const next = `${base}${path}?$skiptoken=2&$top=25`;
+  const full = page(rows(0, 40));
+  expect(Buffer.byteLength(JSON.stringify(full))).toBeLessThan(1024 * 1024);
+  const r = reader([full, page(rows(0, 25), next), page(rows(25, 15))]);
+  const start = watermarked({ jobs: [chatJob()], seen: { [chatKey]: at(10) } });
+  const items = [];
+  let saved = start;
+  do {
+    const result = await r.binding.ingest.list(account, saved, { ...bounds, maxItems: 7 });
+    expect(result.refusals).toBeUndefined();
+    items.push(...result.items);
+    saved = result.next;
+  } while (state(saved).jobs.length || state(saved).pending.length);
+  expect(ids(items)).toEqual(Array.from({ length: 40 }, (_, i) => `q${i}`));
+  expect(r.requests.map((request) => request.url.searchParams.get("$top"))).toEqual([
+    "50",
+    "25",
+    "25",
+  ]);
+  expect(state(saved).seen).toEqual({ [chatKey]: at(59) });
+});
+
 it("adds a $top to a continuation that carried none, and treats an unparseable page as over-size", async () => {
   const r = reader([
     huge(),
