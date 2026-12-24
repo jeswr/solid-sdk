@@ -213,6 +213,7 @@ describe("doses another app repeated or wrote loosely", () => {
     ["the due time twice", schema("scheduledTime"), dateTime("2026-11-10T08:00:00.0Z")],
     ["the time taken twice", schema("startTime"), dateTime("2026-11-10T08:05:00.0Z")],
     ["a second reference", namedNode(`${NS.DCT}references`), namedNode(`${ROOT}else`)],
+    ["an outcome in words", schema("actionStatus"), literal("missed")],
   ])("still reads the dose with %s", (_, predicate, object) => {
     const document = written();
     document.add(quad(namedNode(iri), predicate, object));
