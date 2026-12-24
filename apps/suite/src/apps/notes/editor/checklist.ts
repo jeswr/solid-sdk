@@ -4,6 +4,7 @@ import { Fragment, type Node } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { type Editor, Extension, isiOS, isMacOS } from "@tiptap/react";
+import { itemName } from "../../docs/lib/editor/item-name";
 import { blockEnd, moveRows, type RowStep, stepRows } from "../lib/ui/task-tree";
 
 /** Width of one level of nesting, matching the list's padding in notes.css. */
@@ -74,7 +75,7 @@ function checklistAt(doc: Node, pos: number) {
   return { list, listPos, rows, index: rows.findIndex((row) => row.pos === $pos.before(item)) };
 }
 
-const itemText = (node: Node) => (node.firstChild?.textContent ?? "").trim() || "Item";
+const itemText = (node: Node) => itemName(node.firstChild ?? node) || "Item";
 
 const rowElement = (view: EditorView, row: TaskRow) => view.nodeDOM(row.pos) as HTMLElement;
 

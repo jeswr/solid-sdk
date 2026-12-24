@@ -548,3 +548,38 @@ test("a link that leads nowhere says so", async ({ page }) => {
   await page.getByRole("button", { name: "All presentations", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Presentations", exact: true })).toBeVisible();
 });
+test("a deleted presentation waits in Trash, and opens again once restored", async ({ page }) => {
+  await blank(page);
+  await page.getByLabel("Presentation name", { exact: true }).fill("Spring fair");
+  await saved(page);
+  await page.getByRole("button", { name: "All presentations", exact: true }).click();
+  await choose(page, "Options for Spring fair", "Delete");
+  await expect(page.getByText("Deleted “Spring fair”")).toBeVisible();
+  const restore = page.getByRole("button", { name: "Restore: Spring fair", exact: true });
+  await expect(async () => {
+    await page.goto("/drive/trash");
+    await expect(restore).toBeVisible({ timeout: 4000 });
+  }).toPass();
+  await restore.click();
+  await expect(page.getByText("Restored Spring fair")).toBeVisible();
+  await page.goto("/slides");
+  await page.getByRole("button", { name: "Spring fair", exact: true }).click();
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Spring fair");
+});
+test("Drive opens a PowerPoint file with Slides and keeps the file", async ({ page }) => {
+  const name = "Harbour map.pptx";
+  await page.goto("/drive/my");
+  await page
+    .getByTestId("drive-upload-input")
+    .setInputFiles({ name, mimeType: "", buffer: Buffer.from(zip(powerPointFile())) });
+  const row = page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
+  await row.click({ button: "right" });
+  const trigger = page.getByRole("menuitem", { name: "Open with", exact: true });
+  await trigger.focus();
+  await trigger.press("ArrowRight");
+  await page.getByRole("menuitem", { name: /^Slides/ }).click();
+  await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Harbour map");
+  await expect(page.getByText(/1 chart, on slide 2/)).toBeVisible();
+  await page.goto("/drive/my");
+  await expect(row).toBeVisible();
+});

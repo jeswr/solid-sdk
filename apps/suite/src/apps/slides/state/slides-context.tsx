@@ -22,6 +22,7 @@ import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { SlideSessionContext } from "../components/slide-picture";
 import { seedSlides } from "../demo/sample";
 import { connectSlides } from "../lib/data/connect";
+import { deletingToTrash } from "../lib/data/trash";
 import { createDraftStorage, type DraftStorage } from "./draft-storage";
 import { SlidesStore } from "./slides-store";
 
@@ -113,7 +114,7 @@ export function SlidesProvider({
       }
       drafts = local;
       store = new SlidesStore(
-        opened,
+        deletingToTrash(opened, session),
         listing.decks,
         (message) => toast.error(message),
         // A save that fails after the person signed out and discarded the drafts must not put

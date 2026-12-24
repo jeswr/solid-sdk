@@ -45,6 +45,7 @@ import {
   Music,
   Palette,
   Pencil,
+  Presentation,
   RotateCcw,
   Share2,
   Star,
@@ -61,6 +62,7 @@ import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
 import { useOpenWithMusic } from "../state/open-with-music";
 import { useOpenWithSheets } from "../state/open-with-sheets";
+import { useOpenWithSlides } from "../state/open-with-slides";
 import { pinItem, unpin } from "../state/pins";
 import { useDriveRules } from "../state/rules";
 import { pinRoot, toggleShortcut, useSavedItems } from "../state/saved-items";
@@ -105,6 +107,7 @@ export function useItemMenu(
   const saved = useSavedItems(session);
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
   const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
+  const openWithSlides = useOpenWithSlides(targets.length === 1 ? targets[0] : undefined);
   const openWithMusic = useOpenWithMusic(targets.length === 1 ? targets[0] : undefined);
   const hasWorkbook = targets.some(isWorkbookLike);
   const movable = rules.canMove(targets);
@@ -128,7 +131,7 @@ export function useItemMenu(
       shortcut: "Enter",
       onSelect: () => actions.open(first, siblings, ui.setPreview),
     });
-    if (openWithDocs || openWithSheets || openWithMusic) {
+    if (openWithDocs || openWithSheets || openWithSlides || openWithMusic) {
       const disabledReason =
         openWithDocs?.kind === "convert" ? openWithDocs.disabledReason : undefined;
       entries.push({
@@ -162,6 +165,23 @@ export function useItemMenu(
                     ? { hint: openWithSheets.disabledReason }
                     : {}),
                   onSelect: () => void openWithSheets.run(),
+                },
+              ]
+            : []),
+          ...(openWithSlides
+            ? [
+                {
+                  id: "open-with-slides",
+                  label: "Slides",
+                  icon: Presentation,
+                  disabled:
+                    (openWithSlides.kind === "convert" &&
+                      openWithSlides.disabledReason !== undefined) ||
+                    openWithSlides.pending,
+                  ...(openWithSlides.kind === "convert" && openWithSlides.disabledReason
+                    ? { hint: openWithSlides.disabledReason }
+                    : {}),
+                  onSelect: () => void openWithSlides.run(),
                 },
               ]
             : []),

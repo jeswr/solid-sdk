@@ -31,6 +31,7 @@ import {
   FileText,
   Info,
   Music,
+  Presentation,
   Star,
   Table2,
   X,
@@ -58,6 +59,7 @@ import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
 import { useOpenWithMusic } from "../state/open-with-music";
 import { useOpenWithSheets } from "../state/open-with-sheets";
+import { useOpenWithSlides } from "../state/open-with-slides";
 import { forgetPictures, readAhead, takePicture } from "../state/picture-cache";
 import { useLiveResource, useResourceVersion } from "../state/resource";
 import { useRecordSharedOpen } from "../state/shared";
@@ -540,6 +542,7 @@ function PreviewHeader({
   const starred = actions.starred.has(item.url);
   const docs = useOpenWithDocs(item);
   const sheets = useOpenWithSheets(item);
+  const slides = useOpenWithSlides(item);
   const music = useOpenWithMusic(item);
   return (
     <header className="drv-preview-header">
@@ -556,6 +559,11 @@ function PreviewHeader({
           control={sheets}
           name="Sheets"
           icon={<Table2 aria-hidden="true" size={16} />}
+        />
+        <OpenWithButton
+          control={slides}
+          name="Slides"
+          icon={<Presentation aria-hidden="true" size={16} />}
         />
         <OpenWithButton
           control={music}
