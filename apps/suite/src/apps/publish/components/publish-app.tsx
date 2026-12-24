@@ -13,6 +13,7 @@ import { RequiresOnline } from "@/shell/sync/requires-online";
 import { previewPages } from "../lib/preview";
 import { pageUrlFor, siteKeyOf, siteUrlFor } from "../lib/route";
 import { PublishProvider, usePublish } from "../state/publish-context";
+import { usePublishSearchItems } from "../state/use-search-items";
 import { PageEditor } from "./page-editor";
 import { goTo, PlaceLink, usePlace } from "./place";
 import { copyLink } from "./public-link";
@@ -109,6 +110,7 @@ function SiteCard({ site, pages }: { site: StoredSite; pages: StoredPage[] }) {
   );
 }
 function Workspace() {
+  usePublishSearchItems();
   const { snapshot, workspace, session } = usePublish();
   const place = usePlace();
   const [creating, setCreating] = useState(false);

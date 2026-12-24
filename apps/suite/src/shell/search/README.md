@@ -30,3 +30,8 @@ palette opens), the create links in `../lib/registry.ts` (only creates with a re
 Recent searches are stored per account (`recentSearchesKeyFor`); the old device-wide list is
 removed unread because it cannot be attributed to an account. With Settings › Advanced ›
 "Show technical details" on, result rows also show the item's storage address.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and
+Publish do). They are kept in memory for the signed-in account only, come before other results, and
+are the whole answer to a search within that app.
