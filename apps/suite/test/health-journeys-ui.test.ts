@@ -552,3 +552,25 @@ it("keeps the date labels under narrow charts inside the page", () => {
   expect(label).toContain("min-width: 0");
   expect(label).not.toContain("nowrap");
 });
+// A suggestion picked on the page that is already open changed the address and nothing else.
+it("opens another record that is asked for while its page is open", async () => {
+  const { session, record } = await setup();
+  await record("conditions", "first", { name: "Hay fever", dose: "" });
+  await record("conditions", "second", { name: "Low iron", dose: "" });
+  const show = () =>
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "conditions" }) });
+  const view = await mount(show());
+  await eventually(() => expect(view.host.textContent).toContain("Low iron"));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  for (const [id, name] of [
+    ["first", "Hay fever"],
+    ["second", "Low iron"],
+  ]) {
+    route.query = `open=${encodeRef(`${ROOT}health/conditions/${id}.ttl#it`)}`;
+    await view.render(show());
+    await eventually(() =>
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(name),
+    );
+  }
+  await view.unmount();
+});

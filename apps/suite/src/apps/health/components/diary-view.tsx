@@ -14,14 +14,14 @@ import {
   Utensils,
 } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { type DiaryDraft, type DiaryEntry, diaryLabel } from "../lib/data/diary";
 import { commonMeals, repeatMeal } from "../lib/data/diary-insights";
 import { diaryDay, diaryWeek, shift } from "../lib/diary-time";
 import { capital, dayLabel, durationText, shortDay, spanLabel, timeLabel } from "../lib/format";
-import { useDiary } from "../state/diary-context";
+import { useAskedEntry, useDiary } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
 import { useHealth } from "../state/health-context";
 import { DiaryModeSettings } from "./diary-mode-settings";
@@ -125,7 +125,12 @@ function DiaryRow({
 export function DiaryView() {
   const { clock } = useHealth();
   const query = useSearchParams();
-  const queryDate = query.get("date");
+  const asked = query.get("open");
+  const answer = useAskedEntry(asked);
+  const found = answer?.status === "ready" ? answer.data : null;
+  const router = useRouter();
+  // An entry that was asked for is shown in its own week.
+  const queryDate = found ? diaryDay(found.at) : query.get("date");
   const queryMode = query.get("mode");
   const mode = useDiaryMode();
   const modeUnavailable = mode.loading;
@@ -179,8 +184,28 @@ export function DiaryView() {
     window.addEventListener("hashchange", focusAnchor);
     return () => window.removeEventListener("hashchange", focusAnchor);
   }, [state.status, queryDate, anchorEntries]);
-  const repeat = (meal: Meal) => {
+  const shownFor = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an address opens its entry once, when its week is there
+  useEffect(() => {
+    if (!asked) shownFor.current = null;
+    if (!asked || !found || modeUnavailable || shownFor.current === asked) return;
+    if (state.status !== "ready") return;
+    shownFor.current = asked;
+    const row = document.getElementById(`diary-${encodeRef(found.url)}`);
+    row?.scrollIntoView?.({ block: "center" });
+    // Where focus goes back to when the entry is closed.
+    (row?.querySelector("button") ?? row)?.focus({ preventScroll: true });
+    if (!found.readOnly)
+      setForm({ kind: found.kind, entry: entries.find(({ url }) => url === found.url) ?? found });
+  }, [asked, found, modeUnavailable, state.status]);
+  const closeForm = () => {
     setForm(null);
+    // The address then says which week it is, and going back to it doesn't open the entry again.
+    if (asked)
+      router.replace(`/health/diary${queryDate ? `?date=${queryDate}` : ""}`, { scroll: false });
+  };
+  const repeat = (meal: Meal) => {
+    closeForm();
     setFailure("");
     void save(
       repeatMeal(meal, new Date(Math.floor(Date.now() / 60000) * 60000)),
@@ -190,7 +215,7 @@ export function DiaryView() {
     );
   };
   const drop = (entry: DiaryEntry) => {
-    setForm(null);
+    closeForm();
     setFailure("");
     void remove(entry).catch(() =>
       setFailure(
@@ -255,8 +280,16 @@ export function DiaryView() {
         </Link>
       </div>
       {failure && <p role="alert">{failure}</p>}
+      {answer?.status === "empty" && (
+        <p role="status" className="hlt-info-note">
+          That entry is no longer in your diary.
+        </p>
+      )}
+      {answer?.status === "error" && (
+        <p role="alert">Couldn't open that entry. Check your connection and try again.</p>
+      )}
       <DiaryReadNote count={failures.length} />
-      {state.status === "loading" ? (
+      {state.status === "loading" || answer?.status === "loading" ? (
         <LoadingSkeleton preset="list" label="Loading diary" />
       ) : state.status === "error" ? (
         <ErrorState error="unreachable" actions={{ retry }}>
@@ -339,7 +372,7 @@ export function DiaryView() {
         <DiarySheet
           key={mode.trigger}
           {...form}
-          onClose={() => setForm(null)}
+          onClose={closeForm}
           {...(editing ? { onDelete: () => drop(editing) } : {})}
           {...(editing?.kind === "meal" ? { onRepeat: () => repeat(editing) } : {})}
         />

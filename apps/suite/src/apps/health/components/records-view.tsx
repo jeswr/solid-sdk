@@ -122,6 +122,12 @@ function Records({
   const asked = useSearchParams().get("open");
   const router = useRouter();
   const [open, setOpen] = useState<Open | null>(asked ? { mode: "detail", ref: asked } : null);
+  // A search made on this page can ask for another one.
+  const [answered, setAnswered] = useState(asked);
+  if (asked !== answered) {
+    setAnswered(asked);
+    if (asked) setOpen({ mode: "detail", ref: asked });
+  }
   const title = TITLES[kind];
   const singular = SINGULAR[kind];
   const close = () => {

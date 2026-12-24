@@ -69,6 +69,23 @@ function fixtureOn(pod: ReturnType<typeof createDemoPod>, intercept?: Intercepto
   return { pod, fetch, diary: createDiaryStore(fetch, ROOT, OWNER) };
 }
 describe("private Health diary on the demo pod", () => {
+  it("finds the entry at an address, and nothing where there is none", async () => {
+    let failing = false;
+    const { diary } = fixture((input, init, fetch) =>
+      failing ? Promise.resolve(new Response(null, { status: 503 })) : fetch(input, init),
+    );
+    const saved = await diary.save(meal, "found");
+    expect(await diary.find(saved.url)).toMatchObject({ url: saved.url, note: "At home" });
+    for (const url of [
+      `${diary.base}2026-11/gone.ttl`,
+      `${diary.base}2026-11/`,
+      `${ROOT}health/goals.ttl`,
+      "",
+    ])
+      expect(await diary.find(url), url).toBeNull();
+    failing = true;
+    await expect(diary.find(saved.url)).rejects.toThrow();
+  });
   it("preserves product metadata, per-item ingredients and derived exposures when editing", async () => {
     const { diary, health, pod } = fixture();
     const first = await diary.save(meal, "products");

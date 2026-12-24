@@ -408,6 +408,31 @@ test("a workout is logged from the summary by keyboard, and Escape keeps what wa
   await noSidewaysScroll(page);
 });
 
+test("what is typed in the search box is suggested, and opens itself", async ({ page }) => {
+  await ready(page, "/health/conditions", "Conditions");
+  const box = page.getByRole("searchbox", { name: "Search in Health", exact: true });
+  const suggest = async (text: string, name: RegExp) => {
+    if (!(await box.isVisible()))
+      await page.getByRole("button", { name: "Search in Health", exact: true }).click();
+    await box.fill(text);
+    await page
+      .getByRole("list", { name: "Matches in Health", exact: true })
+      .getByRole("link", { name })
+      .first()
+      .click({ timeout: 30000 });
+  };
+  // On the page that is open already, and on another.
+  await suggest("hay", /^Hay fever/);
+  await expect(page.getByRole("dialog", { name: "Hay fever", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await suggest("vitamin d", /^Vitamin D/);
+  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Vitamin D", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await suggest("harbour", /^Harbour loop/);
+  await expect(page.getByRole("heading", { level: 1, name: "Harbour loop" })).toBeVisible();
+});
+
 test("somebody with coeliac disease isn't told to keep eating gluten", async ({ page }) => {
   const warning = page.getByText(/Don't cut out gluten yet/);
   await ready(page, "/health/diary?mode=coeliac", "Diary");

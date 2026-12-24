@@ -144,6 +144,7 @@ function Frame({ onAdd, children }: { onAdd?: (() => void) | undefined; children
         placeholder: "Search in Health",
         action: "/health/search",
         scopeLabel: "in Health",
+        suggest: true,
       }}
       actions={
         !ownAction && (

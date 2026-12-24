@@ -246,6 +246,9 @@ export function diaryLabel(entry: DiaryDraft): string {
   return entry.kind === "meal" ? entry.foods.join(", ") : entry.symptomType.replaceAll("-", " ");
 }
 
+const ENTRY = /^\d{4}-\d{2}\/[A-Za-z0-9_-]+\.ttl$/;
+/** An entry of the Coeliac app. */
+const LEGACY_ENTRY = /^(meals|symptoms)\/(?:\d{4}\/(?:0[1-9]|1[0-2])\/)?[A-Za-z0-9_-]+\.ttl$/;
 /** Account-scoped diary operations; Health's existing store owns privacy verification. */
 export function createDiaryStore(
   fetch: typeof globalThis.fetch,
@@ -267,15 +270,12 @@ export function createDiaryStore(
   const originals = new WeakMap<DiaryEntry, DatasetCore>();
   const scoped = (url: string) => {
     const safe = assertWithinPodScope(base, url);
-    if (!/^\d{4}-\d{2}\/[A-Za-z0-9_-]+\.ttl$/.test(safe.slice(base.length)))
-      throw new TypeError("Invalid diary entry URL");
+    if (!ENTRY.test(safe.slice(base.length))) throw new TypeError("Invalid diary entry URL");
     return safe;
   };
   async function readEntry(url: string, priority = false): Promise<DiaryEntry | null> {
     const safe = assertWithinPodScope(base, url);
-    const legacy = /^(meals|symptoms)\/(?:\d{4}\/(?:0[1-9]|1[0-2])\/)?[A-Za-z0-9_-]+\.ttl$/.test(
-      safe.slice(base.length),
-    );
+    const legacy = LEGACY_ENTRY.test(safe.slice(base.length));
     if (!legacy) scoped(url);
     const { document, etag } = await readDocument(url, priority);
     const entry = parseEntry(url, document, etag, legacy);
@@ -337,6 +337,17 @@ export function createDiaryStore(
     const entry = await readEntry(url, true);
     if (!entry) throw new TypeError("This diary entry could not be read");
     return entry;
+  }
+  /** The entry at an address somebody followed, or null when there is none. */
+  async function find(url: string): Promise<DiaryEntry | null> {
+    const path = url.startsWith(base) ? url.slice(base.length) : "";
+    if (!ENTRY.test(path) && !LEGACY_ENTRY.test(path)) return null;
+    try {
+      return await readEntry(url, true);
+    } catch (error) {
+      if (missing(error)) return null;
+      throw error;
+    }
   }
   type MonthResult = { entries: DiaryEntry[]; failures: DiaryReadFailure[] };
   let catalogue: Promise<string[]> | undefined;
@@ -720,7 +731,7 @@ export function createDiaryStore(
     throw new HealthIoError(response.status, "delete diary entry");
   }
   const restore = (entry: DiaryEntry) => save(entry, "restore", undefined, entry.url);
-  return { base, list, read, save, remove, restore, invalidate };
+  return { base, list, read, find, save, remove, restore, invalidate };
 }
 export { HealthPrivacyError } from "../model/privacy";
 export type DiaryStore = ReturnType<typeof createDiaryStore>;
