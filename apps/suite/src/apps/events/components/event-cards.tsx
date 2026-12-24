@@ -9,6 +9,8 @@ import { dateLocale } from "@/lib/dates";
 import { hostOf, moment, period } from "../lib/format";
 import { type InvitedRow, responseText, senderText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
+import type { EventsController } from "../state/controller";
+import { useHostedList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
 import { statusOf } from "./event-view";
 
@@ -58,15 +60,19 @@ export function EventCard({
   event,
   href,
   fetch,
+  controller,
   now,
 }: {
   event: Invitation;
   href: string;
   fetch: typeof globalThis.fetch;
+  controller: EventsController;
   now: Date;
 }) {
   const shared = event.publication === "published" && event.etag !== null;
   const { state } = useReplies(fetch, event.url, shared);
+  // Guests' list of who's coming follows the replies as soon as Events is opened.
+  useHostedList(controller, fetch, event, state, true);
   const status = statusOf(event, now);
   const summary = summariseRsvps(
     state.replies,

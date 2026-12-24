@@ -10,6 +10,7 @@ import {
   type InviteeData,
   PublicationError,
   readReplies,
+  summariseRsvps,
 } from "@jeswr/solid-events";
 import {
   AlertDialog,
@@ -56,10 +57,12 @@ import { count, moment } from "../lib/format";
 import { guestPage, invitationEmail } from "../lib/links";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
+import { useHostedList } from "../state/guest-list";
 import { allRead, useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
 import { EventForm, type GuestChanges } from "./event-form";
 import { EventHeader } from "./event-view";
+import { GuestListSwitch } from "./guest-list";
 import { GuestsDialog, guestName } from "./guests-dialog";
 import { RepliesPanel } from "./replies-panel";
 import { RsvpPanel } from "./rsvp-panel";
@@ -145,6 +148,8 @@ export function OrganiserDetail({
   // A publication that failed part way can leave people able to open what is a draft again.
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
+  const hosted = useHostedList(controller, fetch, event, replies.state, settled);
+  const current = summariseRsvps(replies.state.replies, event);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
   useEffect(() => {
     if (!stored || !draft || !settled) return;
@@ -504,7 +509,26 @@ export function OrganiserDetail({
                   </Button>
                 )
               }
-            />
+            >
+              {event.visibility === "link" && (live || event.guestListVisible) && (
+                <GuestListSwitch
+                  shown={event.guestListVisible}
+                  list={hosted}
+                  answered={current.latest.length + current.unverified.length}
+                  disabled={busy}
+                  onShow={() =>
+                    void controller.showGuests(event, true).then((done) => {
+                      if (done) toast.success("Guests can see who's coming");
+                    })
+                  }
+                  onHide={() =>
+                    void controller.showGuests(event, false).then((done) => {
+                      if (done) toast.success("The list is hidden from guests again");
+                    })
+                  }
+                />
+              )}
+            </RepliesPanel>
           )}
         </div>
         <div className="ev-column">
@@ -522,9 +546,9 @@ export function OrganiserDetail({
                       : "Only the people you invited"}
                 </dd>
               </div>
-              {event.visibility === "invitees" && (
+              {(event.visibility === "invitees" || draft) && (
                 <div>
-                  <dt>Guests see each other's replies</dt>
+                  <dt>{`Guests see ${event.visibility === "link" ? "who's coming" : "each other's replies"}`}</dt>
                   <dd>{event.guestListVisible ? "Yes" : "No"}</dd>
                 </div>
               )}

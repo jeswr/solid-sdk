@@ -7,6 +7,7 @@ import {
   AddressTakenError,
   EVENT_STATUS,
   type EventData,
+  GuestListError,
   type Invitation,
   InviteesError,
   PublicationError,
@@ -54,6 +55,8 @@ function fixture() {
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
     unshare: vi.fn(),
+    showGuestList: vi.fn(),
+    hideGuestList: vi.fn(),
     isShared: vi.fn(),
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
@@ -313,6 +316,21 @@ it("stops sharing through the repository, queued like reshare (sst-4dzw)", async
   repository.unshare.mockRejectedValueOnce(error);
   await expect(controller.unshare(event)).resolves.toBe(false);
   expect(failure).toHaveBeenCalledWith(error);
+});
+it("shows the guest list and hides it again, and says when that isn't sure", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const shown = { ...event, guestListVisible: true, etag: '"two"' };
+  repository.showGuestList.mockResolvedValueOnce(shown);
+  await expect(controller.showGuests(event, true)).resolves.toBe(true);
+  expect(repository.showGuestList).toHaveBeenCalledWith(event);
+  const error = new GuestListError("hide", false);
+  repository.hideGuestList.mockRejectedValueOnce(error);
+  await expect(controller.showGuests(shown, false)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledWith(error);
+  expect(explain(error)).toBe(error.message);
+  repository.hideGuestList.mockResolvedValueOnce({ ...event, etag: '"three"' });
+  await expect(controller.showGuests(shown, false)).resolves.toBe(true);
 });
 it("opens with a listing already under way, unless it is empty, failed or overtaken", async () => {
   const opened = fixture();

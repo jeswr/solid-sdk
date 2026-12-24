@@ -361,7 +361,7 @@ export function EventForm({
                 <p className="ev-muted">
                   {visibility === "link"
                     ? "Anyone with the link."
-                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who is coming." : ""}`}{" "}
+                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who's coming." : ""}`}{" "}
                   To change this, duplicate the event.
                 </p>
               ) : (
@@ -458,16 +458,6 @@ export function EventForm({
                       .
                     </p>
                   )}
-                  {!existing && visibility === "invitees" && (
-                    <Label className="ev-check">
-                      <input
-                        type="checkbox"
-                        name="guestListVisible"
-                        defaultChecked={from?.guestListVisible}
-                      />
-                      Guests can see who else is coming
-                    </Label>
-                  )}
                   {(visibility === "invitees" || people.length > 0) && (
                     <Label className="ev-check">
                       <input
@@ -481,6 +471,23 @@ export function EventForm({
                     </Label>
                   )}
                 </>
+              )}
+              {(visibility === "link" ? draft : !existing) && (
+                <Label className="ev-check" key={visibility}>
+                  <input
+                    type="checkbox"
+                    name="guestListVisible"
+                    defaultChecked={from?.visibility === visibility && from.guestListVisible}
+                  />
+                  <span>
+                    Guests can see who's coming
+                    <small>
+                      {visibility === "link"
+                        ? "Anyone with the link sees names and answers, not notes."
+                        : "Everyone you invite sees names, answers and notes."}
+                    </small>
+                  </span>
+                </Label>
               )}
             </fieldset>
             <details

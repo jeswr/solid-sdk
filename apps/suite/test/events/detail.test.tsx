@@ -18,6 +18,7 @@ import { EventForm, type GuestChanges } from "../../src/apps/events/components/e
 import { EventHeader } from "../../src/apps/events/components/event-view";
 import { GuestInvitation } from "../../src/apps/events/components/guest-invitation";
 import { RepliesPanel } from "../../src/apps/events/components/replies-panel";
+import { writeReceipt } from "../../src/apps/events/lib/invitations";
 import { EventDeletionError } from "../../src/apps/events/state/controller";
 import { useReplies } from "../../src/apps/events/state/replies";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -332,7 +333,26 @@ it("never offers other guests a list of raw replies on a link invitation", async
   const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
   expect(view.host.textContent).toContain("Will you be there?");
   expect(readReplies).not.toHaveBeenCalled();
-  expect(view.host.textContent).toContain("Only the host can see your reply.");
+  expect(view.host.textContent).toContain("Only the host sees the rest.");
+});
+it("tells somebody who answered when the plan has changed since", async () => {
+  const before = { ...event, visibility: "link" as const, location: "The barn" };
+  const answer = { ...reply("gia"), repliedAt: new Date() };
+  writeReceipt(undefined, event.url, answer, before);
+  const page = async (now: Invitation) => {
+    read.invitation.mockResolvedValue(now);
+    const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+    await vi.waitFor(() => expect(view.host.querySelector("h1")).not.toBeNull());
+    return view.host.querySelector(".ev-changed")?.textContent;
+  };
+  expect(await page(before)).toBeUndefined();
+  expect(await page({ ...before, location: "The long room" })).toMatch(
+    /place has changed.*The barn.*Update your reply/,
+  );
+  // Called off says that instead.
+  expect(
+    await page({ ...before, location: "x", eventStatus: EVENT_STATUS.cancelled }),
+  ).toBeUndefined();
 });
 it("asks before it uses the person's account at the host, naming both addresses", async () => {
   const denied = Object.assign(new Error("no"), { status: 403 });
@@ -378,6 +398,7 @@ const organise = (patch: Record<string, unknown> = {}, invitees: InviteeData[] =
     repository: {
       invitees: vi.fn().mockResolvedValue(invitees),
       isShared: vi.fn().mockResolvedValue(false),
+      updateGuestList: vi.fn(async () => undefined),
       notify: vi.fn(async (_event: Invitation, ids: string[]) =>
         ids.map(() => ({ delivered: true })),
       ),
@@ -812,6 +833,24 @@ it("sends invitations to the stored list, not to someone removed in another tab"
   await vi.waitFor(() =>
     expect(controller.repository.notify).toHaveBeenCalledWith(event, ["https://maya.example/me"]),
   );
+});
+it("lets the host of a link invitation show the guest list, and hide it again", async () => {
+  const showGuests = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  organise({ showGuests });
+  const link = { ...event, visibility: "link" as const, guestListVisible: false };
+  const view = await mount(detail(link));
+  for (const told of [0, 1]) {
+    await press(view.host, "Show to guests");
+    await press(view.host.querySelector('[role="dialog"]') as Element, "Show to guests");
+    expect(showGuests).toHaveBeenLastCalledWith(link, true);
+    expect(notices.success).toHaveBeenCalledTimes(told);
+  }
+  await view.render(detail({ ...link, guestListVisible: true }));
+  await press(view.host, "Hide from guests");
+  expect(showGuests).toHaveBeenLastCalledWith({ ...link, guestListVisible: true }, false);
+  // People on a guest list are asked in the event's own form.
+  const named = await mount(detail(event));
+  expect(buttonIn(named.host, "Hide from guests")).toBeUndefined();
 });
 type Undo = { action: { label: string; onClick: () => void } };
 it("deletes a draft at once, and offers Undo until it has worked", async () => {
