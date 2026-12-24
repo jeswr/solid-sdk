@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { h } from "./drive-ui-dom";
+import { act, h } from "./drive-ui-dom";
 
 // The tray links are the shell's, which navigate through the app router.
 vi.mock("next/navigation", () => ({
@@ -118,6 +119,18 @@ it("groups, approves Editor with retry, clears the badge, dismisses all and has 
     fireEvent.click(dismiss);
   await screen.findByText("You're all caught up");
   await accessible();
+});
+// AUTHORED-BY Claude Opus 5.6
+it("leaves the Escape that closes the panel to the panel, and the phone's badge on the screen", async () => {
+  tray();
+  const [dismiss] = await screen.findAllByRole("button", { name: /^Dismiss / });
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  await act(() => dismiss?.focus());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.activeElement).toBe(dismiss);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  const css = readFileSync("src/shell/notifications/notifications.module.css", "utf8");
+  expect(css).toMatch(/\.mobileBell \.badge \{\s*inset-block-start: 0;/);
 });
 it("explains unsupported expiry, disables duration choices and confirms denial inline", async () => {
   tray(false);

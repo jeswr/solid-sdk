@@ -8,10 +8,12 @@ import { safeNext } from "@/shell/lib/next";
 import { DemoButton } from "@/shell/public/demo-button";
 import { useRegistration } from "@/shell/registration/use-registration";
 import { companionApps, welcomeApps } from "./apps";
+import { useDemoLinks } from "./demo-link";
 import { WelcomeVideos } from "./videos";
 
 function Welcome() {
   const registration = useRegistration();
+  const { link, startsDemo, error } = useDemoLinks();
   const next = useSearchParams().get("next");
   const suffix = next ? `?next=${encodeURIComponent(safeNext(next))}` : "";
   return (
@@ -50,12 +52,16 @@ function Welcome() {
       </section>
       <section className="welcome-section" aria-labelledby="apps-title">
         <h2 id="apps-title">The apps</h2>
-        <p>Pick an app to explore. Early apps are still taking shape.</p>
+        <p>
+          Pick an app to explore. {startsDemo && "It opens with made-up things in the demo pod. "}
+          Early apps are still taking shape.
+        </p>
+        {error && <p role="alert">{error}</p>}
         <nav className="welcome-app-grid" aria-label="Suite apps">
           {welcomeApps.map((app) => (
             <Link
               key={app.slug}
-              href={app.basePath}
+              {...link(app.basePath)}
               className="welcome-card welcome-app-card"
               data-app={app.slug}
             >

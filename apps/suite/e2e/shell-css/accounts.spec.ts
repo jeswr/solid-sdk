@@ -123,7 +123,7 @@ async function addAccount(page: Page, current: AccountName, name: AccountName) {
     { timeout: 30_000 },
   );
   await accessible(page);
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill(account.webId);
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(account.webId);
   const [popup] = await Promise.all([
     page.context().waitForEvent("page"),
     page.getByRole("button", { name: "Continue", exact: true }).click(),

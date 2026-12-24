@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import {
   DEVICE_DATABASES,
   discardCopies,
@@ -317,6 +318,17 @@ describe("purging and counting", () => {
     localStorage.setItem(key, JSON.stringify({ sealed: { a: [{ who, direct: false }] } }));
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("deletes Home's saved day at sign-out and with Clear saved copies", () => {
+    const lists = { events: [], tasks: [], partial: false, savedAt: 1 };
+    saveTodayCopy(alice, lists);
+    saveTodayCopy(bob, lists);
+    purgeDeviceKeys(alice, [bob], [localStorage]);
+    expect(readTodayCopy(alice)).toBeUndefined();
+    expect(readTodayCopy(bob)).toEqual(lists);
+    clearCopiedKeys([bob.webId], localStorage);
+    expect(readTodayCopy(bob)).toBeUndefined();
   });
 
   it("clears saved copies only of the given WebIDs, and no drafts", () => {

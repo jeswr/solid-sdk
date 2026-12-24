@@ -119,7 +119,7 @@ export async function signIn(page: Page, name: AccountName, options: SignInOptio
     if (options.method === "webid") {
       await typeInto(
         page,
-        page.getByRole("textbox", { name: "WebID", exact: true }),
+        page.getByRole("textbox", { name: "Account ID", exact: true }),
         account.webId,
         keyboardOnly,
       );

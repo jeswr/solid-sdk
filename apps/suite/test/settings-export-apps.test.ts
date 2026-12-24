@@ -21,8 +21,16 @@ it("uses the SDK Type Index and scopes registration hints", async () => {
     new Map([
       [
         `${NS.POD_DOCS}Document`,
-        [`${root}docs/#this`, "https://evil.example/foreign", `${root}docs/?q`],
+        [
+          `${root}docs/#this`,
+          "https://evil.example/foreign",
+          `${root}docs/?q`,
+          `${root}notes/`,
+          `${root}letters/`,
+        ],
       ],
+      [`${NS.SCHEMA}TextDigitalDocument`, [`${root}notes/`]],
+      [`${NS.VCARD}AddressBook`, [root]],
     ]),
   );
   const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response());
@@ -32,7 +40,12 @@ it("uses the SDK Type Index and scopes registration hints", async () => {
     `${root}profile/card#me`,
     new AbortController().signal,
   );
-  expect(result).toEqual([{ url: `${root}docs/`, label: "Docs — /alice/docs/" }]);
+  // Each app once, by name; a folder named after an app is that app's.
+  expect(result).toEqual([
+    { label: "Contacts", urls: [root] },
+    { label: "Docs", urls: [`${root}docs/`, `${root}letters/`] },
+    { label: "Notes", urls: [`${root}notes/`] },
+  ]);
   const transport = mocks.client.mock.calls[0]?.[0].fetch as typeof globalThis.fetch;
   await expect(transport("https://evil.example/foreign")).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();

@@ -22,6 +22,7 @@ export function HomeHeader({
   now,
   offline = false,
   asOf,
+  todayOnly = false,
 }: {
   displayName: string;
   now: number;
@@ -29,6 +30,8 @@ export function HomeHeader({
   offline?: boolean;
   /** When the shown copy was read from the pod (ms). */
   asOf?: number | undefined;
+  /** Only the events and tasks were kept on this device. */
+  todayOnly?: boolean;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -42,7 +45,10 @@ export function HomeHeader({
         {today.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}
       </p>
       {offline && asOf !== undefined ? (
-        <p className="hm-muted">You're offline. This is your pod as of {asOfTime(asOf)}.</p>
+        <p className="hm-muted">
+          You're offline. {todayOnly ? "These are your events and tasks" : "This is your pod"} as of{" "}
+          {asOfTime(asOf, now)}.
+        </p>
       ) : null}
     </header>
   );

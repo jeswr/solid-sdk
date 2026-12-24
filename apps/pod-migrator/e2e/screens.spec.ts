@@ -27,12 +27,12 @@ test("connection, options, review, run, and result screens", async ({ page }, in
     const card = page.getByRole("region", { name: `${side} connection` });
     expect((await card.boundingBox())?.width).toBeGreaterThan(280);
     expect(
-      (await card.getByRole("textbox", { name: "WebID" }).boundingBox())?.width,
+      (await card.getByRole("textbox", { name: "Account ID" }).boundingBox())?.width,
     ).toBeGreaterThan(200);
   };
   await page.goto("/?signed-out=both");
   await expect(
-    page.getByRole("region", { name: "source connection" }).getByRole("textbox", { name: "WebID" }),
+    page.getByRole("region", { name: "source connection" }).getByRole("textbox", { name: "Account ID" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue to target" })).toBeDisabled();
   await expect(page.getByText("Finish signing in in the other window.").first()).toBeHidden();

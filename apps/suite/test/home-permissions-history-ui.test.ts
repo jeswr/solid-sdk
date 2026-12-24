@@ -356,8 +356,14 @@ it("is reached from Permissions beside Requests, and only where access requests 
   const hidden = await mount(h(PermissionsPage));
   expect(hidden.host.querySelector('a[href="/permissions/history"]')).toBeNull();
   await hidden.unmount();
-  await mount(h(HistoryRoute));
-  expect(mocks.replace).toHaveBeenCalledWith("/permissions");
+  // An old link says why there is nothing here, instead of opening another page without a word.
+  const gated = await mount(h(HistoryRoute));
+  expect(gated.host.querySelector("h1")?.textContent).toBe("History");
+  expect(gated.host.textContent).toContain("This storage can't receive access requests");
+  expect(gated.host.querySelector('a[href="/permissions"]')?.textContent).toBe(
+    "See who has access",
+  );
+  expect(mocks.replace).not.toHaveBeenCalled();
 });
 
 it("says an expiry date is only what was asked for, and marks one that has passed", () => {

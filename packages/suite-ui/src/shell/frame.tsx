@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   type ReactNode,
   type RefObject,
@@ -14,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { DetailsPane, type DetailsPaneProps } from "./details-pane.js";
+import { useShellNames } from "./names.js";
 import { SidebarNav, type SidebarNavProps } from "./navigation.js";
 import {
   isShellShortcut,
@@ -27,6 +29,9 @@ import { TopBar, type TopBarProps } from "./top-bar.js";
 const desktopQuery = "(min-width: 1024px)";
 const desktopSnapshot = () => window.matchMedia(desktopQuery).matches;
 const serverSnapshot = () => false;
+type Pane = "sidebar" | "details";
+/** The button in the top bar that opens a pane, whatever language its name is in. */
+const toggleOf = (pane: Pane) => `[data-slot="top-bar-${pane}-toggle"]`;
 
 export interface ShellFrameProps {
   pageTitle: string;
@@ -84,19 +89,21 @@ export function ShellFrame({
   heading = "frame",
   flush = false,
 }: ShellFrameProps) {
+  const t = useT();
+  const names = useShellNames();
   const frame = useRef<HTMLDivElement>(null);
   const sidebarRegion = useRef<HTMLDivElement>(null);
   const detailsRegion = useRef<HTMLDivElement>(null);
-  const breakpointFocus = useRef<string | null>(null);
+  const breakpointFocus = useRef<Pane | null>(null);
   const subscribe = useCallback((listener: () => void) => {
     const media = window.matchMedia(desktopQuery);
     const onChange = () => {
       // Capture focus before React removes the desktop content on a narrow viewport.
       breakpointFocus.current = !desktopSnapshot()
         ? sidebarRegion.current?.contains(document.activeElement)
-          ? "Toggle sidebar"
+          ? "sidebar"
           : detailsRegion.current?.contains(document.activeElement)
-            ? "Toggle details pane"
+            ? "details"
             : null
         : null;
       listener();
@@ -158,8 +165,7 @@ export function ShellFrame({
   };
   const toggleDetails = () => setDetails(!detailsExpanded);
   const restoreFocus = useCallback(
-    (label: string) =>
-      frame.current?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.focus(),
+    (pane: Pane) => frame.current?.querySelector<HTMLElement>(toggleOf(pane))?.focus(),
     [],
   );
 
@@ -167,9 +173,7 @@ export function ShellFrame({
   const restoreDetailsFocus = useCallback(() => {
     const opener = detailsReturnFocus?.current;
     if (opener?.isConnected) return opener.focus();
-    const toggle = frame.current?.querySelector<HTMLElement>(
-      'button[aria-label="Toggle details pane"]',
-    );
+    const toggle = frame.current?.querySelector<HTMLElement>(toggleOf("details"));
     (toggle ?? frame.current?.querySelector<HTMLElement>("#main-content"))?.focus();
   }, [detailsReturnFocus]);
 
@@ -182,9 +186,9 @@ export function ShellFrame({
       return;
     }
     if (!sidebarOpen && sidebarRegion.current?.contains(document.activeElement))
-      restoreFocus("Toggle sidebar");
+      restoreFocus("sidebar");
     if (!detailsOpen && detailsRegion.current?.contains(document.activeElement))
-      restoreFocus("Toggle details pane");
+      restoreFocus("details");
   }, [desktop, sidebarOpen, detailsOpen, narrowSheet, restoreFocus]);
 
   useEffect(() => {
@@ -221,7 +225,7 @@ export function ShellFrame({
     >
       {skipLink && (
         <a className="suite-skip-link" href="#main-content">
-          Skip to main content
+          {t("shell.skip")}
         </a>
       )}
       <div className="suite-rail-slot">{rail}</div>
@@ -309,7 +313,7 @@ export function ShellFrame({
               side="left"
               title={sidebar.label}
               restoreFocus={() => {
-                if (drawerClosedByPerson.current) restoreFocus("Toggle sidebar");
+                if (drawerClosedByPerson.current) restoreFocus("sidebar");
                 else frame.current?.querySelector<HTMLElement>("#main-content")?.focus();
                 drawerClosedByPerson.current = false;
               }}
@@ -329,8 +333,8 @@ export function ShellFrame({
               open={narrowSheet === "details"}
               onOpenChange={setDetails}
               side="right"
-              title={detailsContent.title || "Details"}
-              closeLabel="Close details"
+              title={detailsContent.title || t("shell.details")}
+              closeLabel={names.close(t("shell.details"))}
               bare={detailsContent.bare ?? false}
               restoreFocus={restoreDetailsFocus}
             >

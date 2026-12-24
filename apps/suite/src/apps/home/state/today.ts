@@ -28,8 +28,8 @@ export interface TodayEvent {
   /** The local day it is listed under, `yyyy-mm-dd`; a running event is listed today. */
   day: string;
   /** Absent for an all-day event. */
-  start?: Date;
-  end?: Date;
+  start?: Date | undefined;
+  end?: Date | undefined;
   location?: string | undefined;
 }
 
@@ -39,7 +39,15 @@ export interface TodayTask {
   day: string;
   overdue: boolean;
   /** Absent for a task due on a day, not at a time. */
-  due?: Date;
+  due?: Date | undefined;
+}
+
+/** What the Events and Tasks cards show, without the records it was read from. */
+export interface TodayLists {
+  events: (Omit<TodayEvent, "item"> & { href: string })[];
+  tasks: (Omit<TodayTask, "item"> & { href: string; url: string })[];
+  /** Something may be missing. */
+  partial: boolean;
 }
 
 function shiftDay(now: Date, days: number): Date {
@@ -142,12 +150,15 @@ export function mayMissToday(data: {
 }
 
 /** All-day events last the day; a timed one goes when it ends. */
-export function stillOn(event: TodayEvent, now: Date): boolean {
+export function stillOn(event: Pick<TodayEvent, "start" | "end">, now: Date): boolean {
   return !event.start || !event.end || event.end > now || event.start >= now;
 }
 
 /** What fits on Home: timed events first, so all-day ones never push out a meeting. */
-export function headline(events: readonly TodayEvent[], limit: number): TodayEvent[] {
+export function headline<E extends Pick<TodayEvent, "day" | "start">>(
+  events: readonly E[],
+  limit: number,
+): E[] {
   if (events.length <= limit) return [...events];
   const day = events[0]?.day;
   const chosen = new Set(
@@ -197,6 +208,51 @@ export function openIn(item: DomainItem, storageUrl: string) {
   return href.startsWith("/drive/") && item.dataType?.id !== "files"
     ? { app: "home" as const, href: itemHref(item) }
     : { app, href };
+}
+
+/**
+ * The coming week's events and tasks. More than one day of tasks, because a saved copy may be
+ * opened tomorrow; `listsOn` picks a day's.
+ */
+export function todayLists(
+  items: readonly DomainItem[],
+  now: Date,
+  zone: string,
+  storageUrl: string,
+): TodayLists {
+  const { events, unread } = weekEvents(items, now, zone);
+  return {
+    partial: unread,
+    events: events.map(({ item, ...event }) => ({
+      ...event,
+      href: openIn(item, storageUrl).href,
+    })),
+    tasks: dueTasks(items, shiftDay(now, DAYS_AHEAD)).map(({ item, ...task }) => ({
+      ...task,
+      url: item.url,
+      href: openIn(item, storageUrl).href,
+    })),
+  };
+}
+
+/** The part of the lists that belongs to `now`, whichever day they were made on. */
+export function listsOn({ events, tasks }: TodayLists, now: Date) {
+  const today = localDayKey(now);
+  return {
+    events: events.flatMap((event) =>
+      event.day >= today
+        ? stillOn(event, now)
+          ? [event]
+          : []
+        : // Listed under an earlier day: only a timed event says whether it still runs.
+          event.end && event.end > now
+          ? [{ ...event, day: today }]
+          : [],
+    ),
+    tasks: tasks
+      .filter((task) => task.day <= today)
+      .map((task) => ({ ...task, overdue: task.day < today })),
+  };
 }
 
 /**

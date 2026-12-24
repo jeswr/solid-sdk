@@ -29,7 +29,7 @@ test.describe("Login surface", () => {
     await expect(picker.getByRole("button").first()).toHaveAccessibleName("Local provider");
     await expect(picker.getByRole("button", { name: "solidcommunity.net", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Get a pod", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "What is a WebID?", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "What is an account ID?", exact: true })).toBeVisible();
   });
 
   test("expands another provider inline", async ({ page }) => {
@@ -41,15 +41,15 @@ test.describe("Login surface", () => {
 
   test("rejects a malformed pod address without navigating away", async ({ page }) => {
     await revealSignInForm(page);
-    await page.getByRole("textbox", { name: "WebID", exact: true }).fill("not-a-valid-url");
+    await page.getByRole("textbox", { name: "Account ID", exact: true }).fill("not-a-valid-url");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("region", { name: "Sign in", exact: true }).getByRole("alert")).toContainText("That address isn't a WebID");
-    await expect(page.getByRole("textbox", { name: "WebID", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Account ID", exact: true })).toBeVisible();
   });
 
   test("surfaces an unreachable / non-Solid address with a clear error", async ({ page }) => {
     await revealSignInForm(page);
-    await page.getByRole("textbox", { name: "WebID", exact: true }).fill("https://nonexistent.invalid/profile/card#me");
+    await page.getByRole("textbox", { name: "Account ID", exact: true }).fill("https://nonexistent.invalid/profile/card#me");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     // Scope to the form's own error (Next injects its own role="alert" route announcer).
     await expect(page.getByRole("region", { name: "Sign in", exact: true }).getByRole("alert")).toBeVisible({ timeout: 20_000 });
@@ -62,7 +62,7 @@ test.describe("Login with a bare issuer (no WebID)", () => {
 
     // A brand-new user has no WebID to type: the provider's address alone
     // must work (the WebID comes back in the ID token's webid claim).
-    await page.getByRole("textbox", { name: "WebID", exact: true }).fill(CSS_ORIGIN);
+    await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(CSS_ORIGIN);
 
     const nextPage = bufferPages(context);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -89,7 +89,7 @@ test.describe("Golden path: login → My data", () => {
     });
     expect(probe.status()).toBe(401);
 
-    await page.getByRole("textbox", { name: "WebID", exact: true }).fill(WEBID);
+    await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(WEBID);
 
     // Subscribe BEFORE clicking (see bufferPages docs in helpers.ts).
     const nextPage = bufferPages(context);
@@ -122,7 +122,7 @@ test.describe("Golden path: login → My data", () => {
     // windows — the brief popup/tab a returning user used to see is gone,
     // because restore is now a token-endpoint fetch (refresh_token grant).
     await revealSignInForm(page);
-    await page.getByRole("textbox", { name: "WebID", exact: true }).fill(WEBID);
+    await page.getByRole("textbox", { name: "Account ID", exact: true }).fill(WEBID);
     const firstLoginPages = bufferPages(context);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const popup = await waitForLoginPopup(firstLoginPages);

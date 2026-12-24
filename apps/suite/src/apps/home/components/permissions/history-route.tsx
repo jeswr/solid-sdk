@@ -6,7 +6,7 @@ import { HistoryPage } from "./history-page";
 /** Answered requests exist only where access requests do. */
 export function HistoryRoute() {
   return (
-    <AccessRequestsGate>
+    <AccessRequestsGate title="History">
       <HistoryPage />
     </AccessRequestsGate>
   );

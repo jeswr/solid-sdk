@@ -2,9 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import { X } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { IconButton } from "../components/ui/icon-button.js";
+import { useShellNames } from "./names.js";
 
 export interface DetailsPaneProps {
   title: string;
@@ -32,6 +34,8 @@ export function DetailsPane({
   heading = true,
 }: DetailsPaneProps) {
   const titleId = useId();
+  const t = useT();
+  const names = useShellNames();
   if (bare)
     return (
       <aside className="suite-details-pane" data-bare="" aria-label={title}>
@@ -53,7 +57,7 @@ export function DetailsPane({
               data-slot="details-pane-close"
               className="suite-shell-icon-button"
               onClick={onClose}
-              label="Close details"
+              label={names.close(t("shell.details"))}
             >
               <X size={20} strokeWidth={1.75} aria-hidden="true" />
             </IconButton>

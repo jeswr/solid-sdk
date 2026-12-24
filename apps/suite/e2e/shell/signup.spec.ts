@@ -44,20 +44,21 @@ const alert = (page: Page) =>
     .filter({ hasText: /\S/ })
     .and(page.locator(":not(#__next-route-announcer__)"));
 
-test("signup is hidden and redirects to sign-in when registration is off", async ({ page }) => {
+test("signup says where to get an account when registration is off", async ({ page }) => {
   await page.goto("/welcome");
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Create account", exact: true })).toHaveCount(0);
   await page.goto("/signin");
-  await expect(page.getByRole("textbox", { name: "WebID", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Account ID", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   await page.goto("/signup");
-  await expect(page).toHaveURL(/\/signin\?signup=unavailable$/);
-  await expect(
-    page.getByRole("status").filter({
-      hasText: "Account creation isn't offered here yet — sign in with an existing account.",
-    }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Get an account");
+  await expect(page.getByRole("link", { name: /opens in a new tab/ })).not.toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try it with a demo pod" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "I have an account" })).toHaveAttribute(
+    "href",
+    "/signin",
+  );
   await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
   await accessible(page);
 });
