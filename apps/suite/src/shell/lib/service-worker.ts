@@ -103,6 +103,8 @@ export function installServiceWorker(
   const pagesName = `suite-pages-${version}`;
   const ownCaches = ["app-shell-", "suite-pages-"];
   const pagesLimit = 30;
+  /** Old builds' leftovers end here, and what is missed is fetched again on its next use. */
+  const carriedLimit = 120;
   const origin = sw.location.origin;
   const absolute = (path: string) => `${origin}${path}`;
   const isPage = (response: Response) =>
@@ -238,6 +240,30 @@ export function installServiceWorker(
     return [...new Set(found)].slice(-pagesLimit);
   }
 
+  /**
+   * Keep the assets the previous worker fetched when they were first needed. A page of this build
+   * may have loaded some of them (a module that opens a card offline, say) while that worker was
+   * still in charge, and nothing would fetch them again before the connection goes. Their names
+   * change with their content, so an old one is never wrong.
+   */
+  async function carryAssets(): Promise<void> {
+    const shell = await sw.caches.open(shellName);
+    const found: { from: CacheLike; key: Request }[] = [];
+    for (const name of await sw.caches.keys()) {
+      if (!name.startsWith("app-shell-") || name === shellName) continue;
+      const from = await sw.caches.open(name);
+      for (const key of await from.keys())
+        if (new URL(key.url).pathname.startsWith("/_next/static/") && !(await shell.match(key)))
+          found.push({ from, key });
+    }
+    // The last ones fetched, which a cache lists last.
+    await Promise.allSettled(
+      found
+        .slice(-carriedLimit)
+        .map(async ({ from, key }) => shell.put(key, (await from.match(key)) as Response)),
+    );
+  }
+
   sw.addEventListener("install", (event) => {
     event.waitUntil(
       (async () => {
@@ -260,6 +286,11 @@ export function installServiceWorker(
   sw.addEventListener("activate", (event) => {
     event.waitUntil(
       (async () => {
+        try {
+          await carryAssets();
+        } catch {
+          /* A full or unreadable cache: they are fetched again on their next use. */
+        }
         const names = await sw.caches.keys();
         await Promise.all(
           names
